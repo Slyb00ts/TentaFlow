@@ -19268,7 +19268,9 @@
       "taken_by": "Der Modellname wird bereits vom Flow „{flow}“ verwendet.",
       "alias": "Der Modellname wird bereits von einem Modell-Alias verwendet.",
       "generic": "Die Einstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut."
-    }
+    },
+    "saved_tool": "Der Flow ist als flow.{name} ein Agenten-Werkzeug",
+    "saved_tool_off": "Der Flow ist kein Agenten-Werkzeug mehr"
   },
   "robots": {
     "title": "Roboter",
@@ -19745,9 +19747,6 @@
     "run_status_skipped": "Übersprungen"
   },
   "flow_agent_tool": {
-    "button": "Agenten-Werkzeug",
-    "title": "Flow als Agenten-Werkzeug",
-    "hint": "Ein freigegebener Flow erscheint in der Werkzeugliste des Agenten-Editors als flow.<Name>. Ein Agent, der ihn auf seiner Liste hat, kann ihn mit einer Frage aufrufen und erhält sein Ergebnis.",
     "enabled": "Diesen Flow Agenten als Werkzeug anbieten",
     "name": "Werkzeugname",
     "name_hint": "Kleinbuchstaben a-z, Ziffern, _ und -, bis zu 48 Zeichen. Ein Agent ruft den Flow als flow.<Name> auf.",
@@ -19756,13 +19755,10 @@
     "target": "Womit er arbeitet",
     "target_none": "Nur mit der Frage",
     "target_project": "Mit der Wissensbasis eines Projekts (wie der Projekt-Chat)",
-    "save": "Speichern",
-    "cancel": "Abbrechen",
     "err_name": "Der Werkzeugname darf nur Kleinbuchstaben a-z, Ziffern, _ und - enthalten, 1 bis 48 Zeichen.",
     "err_description": "Geben Sie eine Beschreibung ein: Ohne sie weiß das Modell nicht, wozu das Werkzeug dient.",
-    "saved_on": "Der Flow wird nach dem Speichern zum Werkzeug flow.{name}.",
-    "saved_off": "Der Flow ist nach dem Speichern kein Werkzeug mehr.",
     "group": "Flows",
-    "group_desc": "Flows, die Agenten als Werkzeuge angeboten werden."
+    "group_desc": "Flows, die Agenten als Werkzeuge angeboten werden.",
+    "err_taken": "Diesen Werkzeugnamen verwendet bereits ein anderer Flow."
   }
 }

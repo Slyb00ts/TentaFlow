@@ -2647,6 +2647,8 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         .clone()
         .unwrap_or_else(|| existing.flow_json.clone());
     validate_flow_json_str(ctx, &new_flow_json)?;
+    crate::agents::flow_tools::ensure_name_free(&ctx.state.db, flow_id, &new_flow_json)
+        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     let new_status = payload
         .status
         .clone()

@@ -1,7 +1,8 @@
-// ===== File: modules/flows-builder/publication.js - "Ustawienia przepływu": offer a flow as a /v1 model =====
+// ===== File: modules/flows-builder/publication.js - "Ustawienia przepływu": how a flow is offered outside the builder =====
 //
 // A flow with a publish name is a model of the /v1 API: callers name it in the `model` field. The server
 // trims the name, refuses one that another flow or an active alias already holds, and unpublishes on "".
+// The same window declares the flow as an agent tool (`agent-tool.js`): both say who may call the flow.
 // The rules here are pure; `openPublicationWindow` is the window of the mockups (2c, 2d).
 
 import { I18n } from '/js/i18n.js';
@@ -11,6 +12,9 @@ import { buildField } from '/js/lib/actions/fields.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-input.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
+import {
+  buildAgentToolSection, declarationOf, isToolNameClash, sameDeclaration, withDeclaration,
+} from '/js/modules/flows-builder/agent-tool.js';
 
 export const MODEL_NAME_MAX = 64;
 
@@ -84,8 +88,11 @@ export async function currentPublication(flowId, readList = readFlowList) {
 }
 
 /**
- * Opens the window for `flow` (`{ id, name }`) published as `current` (`null` = not published).
- * `onSaved({ publishedModelName })` runs after the server accepted the change; `deps` is for tests.
+ * Opens the window for `flow` (`{ id, name, flowJson }`) published as `current` (`null` = not published).
+ * `flowJson` is the flow as the server stores it: the agent tool declaration lives in it, so a change of
+ * the declaration is saved into that JSON and never into unsaved edits of the canvas.
+ * `onSaved({ publishedModelName, agentTool, flowJson })` runs after the server accepted the change;
+ * `deps` is for tests.
  */
 export function openPublicationWindow({ flow, current, onSaved = () => {}, anchor = null, deps = {} }) {
   const call = deps.call ?? ((payload) => ApiBinary.action('flowUpdateRequest', payload));
@@ -130,13 +137,17 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
   section.className = 'tf-act__content';
   section.append(toggleField, nameField.el, addressField);
 
+  const storedTool = declarationOf(flow.flowJson);
+  const agentTool = buildAgentToolSection(storedTool);
+
   return openFormWindow({
     title: T('title'),
     icon: 'settings',
     subject: T('subject', { name: flow.name }),
-    sections: [section],
+    sections: [section, agentTool.el],
     fields: [],
     validate: () => {
+      if (!agentTool.validate()) return false;
       if (!enabled()) return true;
       const problem = modelNameProblem(nameField.read());
       if (problem) {
@@ -146,15 +157,21 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
       }
       return true;
     },
-    collect: () => ({ enabled: enabled(), name: nameField.read() }),
+    collect: () => ({ enabled: enabled(), name: nameField.read(), agentTool: agentTool.read() }),
     submitLabel: T('submit'),
     errorMessage: (err) => (err?.onField ? '' : T('error.generic')),
     onSubmit: async (values) => {
-      const change = publicationChange(current, values);
-      if (!change) return { message: T('saved_unchanged') };
+      const change = publicationChange(current, values) ?? {};
+      const toolChanged = !sameDeclaration(storedTool, values.agentTool);
+      if (toolChanged) change.flowJson = withDeclaration(flow.flowJson, values.agentTool);
+      if (!Object.keys(change).length) return { message: T('saved_unchanged') };
       try {
         await call({ flowId: flow.id, ...change });
       } catch (err) {
+        if (isToolNameClash(err)) {
+          agentTool.markNameTaken();
+          throw Object.assign(new Error(''), { onField: true });
+        }
         const clash = nameClash(err);
         if (!clash) throw err;
         const holder = clash.kind === 'flow' ? await holderOf(values.name.trim(), flow.id, readList) : null;
@@ -163,8 +180,16 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
         // The window keeps its error line empty: the refusal is shown on the field.
         throw Object.assign(new Error(''), { onField: true });
       }
-      onSaved({ publishedModelName: change.publishedModelName || null });
-      return { message: change.publishedModelName ? T('saved_published', { name: change.publishedModelName }) : T('saved_unpublished') };
+      const publishedModelName = 'publishedModelName' in change ? (change.publishedModelName || null) : current;
+      onSaved({
+        publishedModelName,
+        agentTool: values.agentTool,
+        flowJson: change.flowJson ?? flow.flowJson,
+      });
+      if ('publishedModelName' in change) {
+        return { message: publishedModelName ? T('saved_published', { name: publishedModelName }) : T('saved_unpublished') };
+      }
+      return { message: values.agentTool ? T('saved_tool', { name: values.agentTool.name }) : T('saved_tool_off') };
     },
     anchor,
   });

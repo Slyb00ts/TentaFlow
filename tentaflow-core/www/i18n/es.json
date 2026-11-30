@@ -19268,7 +19268,9 @@
       "taken_by": "El nombre del modelo ya lo usa el flujo «{flow}».",
       "alias": "El nombre del modelo ya lo usa un alias de modelo.",
       "generic": "No se pudieron guardar los ajustes. Inténtalo de nuevo."
-    }
+    },
+    "saved_tool": "El flow es una herramienta de agente como flow.{name}",
+    "saved_tool_off": "El flow ya no es una herramienta de agente"
   },
   "robots": {
     "title": "Robots",
@@ -19745,9 +19747,6 @@
     "run_status_skipped": "Omitida"
   },
   "flow_agent_tool": {
-    "button": "Herramienta de agente",
-    "title": "Flow como herramienta de agente",
-    "hint": "Un flow publicado aparece en la lista de herramientas del editor de agentes como flow.<nombre>. Un agente que lo tiene en su lista puede llamarlo con una pregunta y recibe su resultado.",
     "enabled": "Ofrecer este flow a los agentes como herramienta",
     "name": "Nombre de la herramienta",
     "name_hint": "Minúsculas a-z, dígitos, _ y -, hasta 48 caracteres. Un agente llama al flow como flow.<nombre>.",
@@ -19756,13 +19755,10 @@
     "target": "Sobre qué trabaja",
     "target_none": "Solo sobre la pregunta",
     "target_project": "Sobre la base de conocimiento de un proyecto (como el chat del proyecto)",
-    "save": "Guardar",
-    "cancel": "Cancelar",
     "err_name": "El nombre de la herramienta solo puede contener minúsculas a-z, dígitos, _ y -, de 1 a 48 caracteres.",
     "err_description": "Introduce una descripción: sin ella el modelo no sabe para qué sirve la herramienta.",
-    "saved_on": "El flow será la herramienta flow.{name} al guardar.",
-    "saved_off": "El flow dejará de ser una herramienta al guardar.",
     "group": "Flows",
-    "group_desc": "Flows ofrecidos a los agentes como herramientas."
+    "group_desc": "Flows ofrecidos a los agentes como herramientas.",
+    "err_taken": "Otro flow ya usa este nombre de herramienta."
   }
 }

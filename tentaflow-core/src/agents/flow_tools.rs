@@ -145,6 +145,28 @@ pub fn find(db: &DbPool, public_name: &str) -> Result<Option<FlowTool>> {
         .find(|tool| tool.public_name() == public_name))
 }
 
+/// Refuses a declaration in `flow_json` whose tool name another flow holds.
+/// Two flows under one name would leave the caller with whichever has the
+/// lower id, so the second one is stopped at save.
+pub fn ensure_name_free(db: &DbPool, flow_id: &str, flow_json: &str) -> Result<()> {
+    let Some(tool) = declaration(flow_json) else {
+        return Ok(());
+    };
+    for flow in repository::list_flows(db, 0, LISTED_FLOWS)? {
+        if flow.id == flow_id || flow.status != "active" {
+            continue;
+        }
+        if declaration(&flow.flow_json).is_some_and(|other| other.name == tool.name) {
+            return Err(anyhow!(
+                "agent tool name '{}' is already used by flow '{}'",
+                tool.name,
+                flow.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

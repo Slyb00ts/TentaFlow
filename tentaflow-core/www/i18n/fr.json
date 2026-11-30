@@ -19268,7 +19268,9 @@
       "taken_by": "Le nom du modèle est déjà utilisé par le flux « {flow} ».",
       "alias": "Le nom du modèle est déjà utilisé par un alias de modèle.",
       "generic": "Impossible d’enregistrer les paramètres. Réessayez."
-    }
+    },
+    "saved_tool": "Le flow est un outil d'agent sous le nom flow.{name}",
+    "saved_tool_off": "Le flow n'est plus un outil d'agent"
   },
   "robots": {
     "title": "Robots",
@@ -19745,9 +19747,6 @@
     "run_status_skipped": "Ignorée"
   },
   "flow_agent_tool": {
-    "button": "Outil d'agent",
-    "title": "Flow comme outil d'agent",
-    "hint": "Un flow publié apparaît dans la liste d'outils de l'éditeur d'agent sous le nom flow.<nom>. Un agent qui l'a dans sa liste peut l'appeler avec une question et reçoit son résultat.",
     "enabled": "Proposer ce flow aux agents comme outil",
     "name": "Nom de l'outil",
     "name_hint": "Minuscules a-z, chiffres, _ et -, 48 caractères au plus. Un agent appelle le flow sous le nom flow.<nom>.",
@@ -19756,13 +19755,10 @@
     "target": "Sur quoi il travaille",
     "target_none": "La question seule",
     "target_project": "La base de connaissances d'un projet (comme le chat du projet)",
-    "save": "Enregistrer",
-    "cancel": "Annuler",
     "err_name": "Le nom de l'outil ne peut contenir que des minuscules a-z, des chiffres, _ et -, de 1 à 48 caractères.",
     "err_description": "Saisissez une description : sans elle, le modèle ne sait pas à quoi sert l'outil.",
-    "saved_on": "Le flow deviendra l'outil flow.{name} après l'enregistrement.",
-    "saved_off": "Le flow ne sera plus un outil après l'enregistrement.",
     "group": "Flows",
-    "group_desc": "Flows proposés aux agents comme outils."
+    "group_desc": "Flows proposés aux agents comme outils.",
+    "err_taken": "Un autre flow porte déjà ce nom d'outil."
   }
 }

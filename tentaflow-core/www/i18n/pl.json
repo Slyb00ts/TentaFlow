@@ -19268,7 +19268,9 @@
       "taken_by": "Nazwa modelu jest już zajęta przez przepływ „{flow}”.",
       "alias": "Nazwa modelu jest już zajęta przez alias modelu.",
       "generic": "Nie udało się zapisać ustawień. Spróbuj ponownie."
-    }
+    },
+    "saved_tool": "Przepływ jest narzędziem agentów jako flow.{name}",
+    "saved_tool_off": "Przepływ nie jest już narzędziem agentów"
   },
   "robots": {
     "title": "Roboty",
@@ -19745,24 +19747,18 @@
     "run_status_skipped": "Pominięte"
   },
   "flow_agent_tool": {
-    "button": "Narzędzie agenta",
-    "title": "Flow jako narzędzie agenta",
-    "hint": "Udostępniony flow pojawia się na liście narzędzi w edytorze agenta jako flow.<nazwa>. Agent, który ma go na liście, może go wywołać z pytaniem i dostaje jego wynik.",
-    "enabled": "Udostępnij ten flow agentom jako narzędzie",
+    "enabled": "Udostępnij agentom jako narzędzie",
     "name": "Nazwa narzędzia",
-    "name_hint": "Małe litery a-z, cyfry, _ i -, do 48 znaków. Agent wywołuje flow jako flow.<nazwa>.",
+    "name_hint": "Małe litery a-z, cyfry, _ i -, do 48 znaków. Agent wywołuje przepływ jako flow.<nazwa>.",
     "description": "Opis dla modelu",
-    "description_hint": "To wszystko, co model wie o tym flow: napisz, co robi i kiedy go użyć.",
+    "description_hint": "To wszystko, co model wie o tym przepływie: napisz, co robi i kiedy go użyć.",
     "target": "Na czym pracuje",
     "target_none": "Tylko na pytaniu",
     "target_project": "Na bazie wiedzy projektu (jak czat projektu)",
-    "save": "Zapisz",
-    "cancel": "Anuluj",
     "err_name": "Nazwa narzędzia może zawierać tylko małe litery a-z, cyfry, _ i -, od 1 do 48 znaków.",
     "err_description": "Podaj opis: bez niego model nie wie, do czego służy narzędzie.",
-    "saved_on": "Flow będzie narzędziem flow.{name} po zapisaniu.",
-    "saved_off": "Flow przestanie być narzędziem po zapisaniu.",
     "group": "Przepływy",
-    "group_desc": "Przepływy udostępnione agentom jako narzędzia."
+    "group_desc": "Przepływy udostępnione agentom jako narzędzia.",
+    "err_taken": "Tę nazwę narzędzia ma już inny przepływ."
   }
 }

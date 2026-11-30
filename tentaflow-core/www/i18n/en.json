@@ -19268,7 +19268,9 @@
       "taken_by": "The model name is already used by the flow “{flow}”.",
       "alias": "The model name is already used by a model alias.",
       "generic": "The settings could not be saved. Try again."
-    }
+    },
+    "saved_tool": "The flow is an agent tool as flow.{name}",
+    "saved_tool_off": "The flow is no longer an agent tool"
   },
   "robots": {
     "title": "Robots",
@@ -19745,9 +19747,6 @@
     "run_status_skipped": "Skipped"
   },
   "flow_agent_tool": {
-    "button": "Agent tool",
-    "title": "Flow as an agent tool",
-    "hint": "A published flow appears in the agent editor's tool list as flow.<name>. An agent that has it on its list can call it with a question and gets its result.",
     "enabled": "Offer this flow to agents as a tool",
     "name": "Tool name",
     "name_hint": "Lowercase a-z, digits, _ and -, up to 48 characters. An agent calls the flow as flow.<name>.",
@@ -19756,13 +19755,10 @@
     "target": "What it works on",
     "target_none": "The question only",
     "target_project": "A project's knowledge base (like the project chat)",
-    "save": "Save",
-    "cancel": "Cancel",
     "err_name": "The tool name may contain only lowercase a-z, digits, _ and -, 1 to 48 characters.",
     "err_description": "Enter a description: without it the model does not know what the tool is for.",
-    "saved_on": "The flow becomes the tool flow.{name} once saved.",
-    "saved_off": "The flow stops being a tool once saved.",
     "group": "Flows",
-    "group_desc": "Flows offered to agents as tools."
+    "group_desc": "Flows offered to agents as tools.",
+    "err_taken": "Another flow already holds this tool name."
   }
 }

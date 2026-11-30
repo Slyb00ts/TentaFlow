@@ -12,7 +12,6 @@ import { FlowCanvas } from '/js/modules/flows-builder/canvas.js';
 import { FlowPalette } from '/js/modules/flows-builder/palette.js';
 import { FlowConfig } from '/js/modules/flows-builder/config.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
-import { openAgentToolEditor } from '/js/modules/flows-builder/agent-tool.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { I18n } from '/js/i18n.js';
@@ -88,7 +87,6 @@ const FlowBuilderScreen = {
           <tf-menu data-role="more-menu" placement="bottom-end">
             <tf-menu-item icon="fit" data-role="zoom-fit-more" hidden>${escapeHtml(I18n.t('flows_builder.zoom_fit'))}</tf-menu-item>
             <tf-menu-item icon="code" data-role="variables">${escapeHtml(I18n.t('flows_vars.button'))}</tf-menu-item>
-            ${process ? '' : `<tf-menu-item icon="brain" data-role="agent-tool">${escapeHtml(I18n.t('flow_agent_tool.button'))}</tf-menu-item>`}
             <tf-menu-item icon="arrow-up" data-role="import">${escapeHtml(I18n.t('bpmn.import_xml'))}</tf-menu-item>
             <tf-menu-item icon="download" data-role="export">${escapeHtml(I18n.t('bpmn.export_xml'))}</tf-menu-item>
             <tf-menu-divider></tf-menu-divider>
@@ -433,7 +431,6 @@ const FlowBuilderScreen = {
     root.querySelector('[data-role="zoom-fit-more"]')?.addEventListener('click', () => state.canvas.fitToContent());
     root.querySelector('[data-role="save"]').addEventListener('click', () => this._save());
     root.querySelector('[data-role="variables"]').addEventListener('click', () => this._openVariables());
-    root.querySelector('[data-role="agent-tool"]')?.addEventListener('click', () => this._openAgentTool());
     root.querySelector('[data-role="flow-settings"]')?.addEventListener('click', (event) => this._openPublication(event.currentTarget));
     root.querySelector('[data-role="history"]').addEventListener('click', () => this._openHistory());
 
@@ -1661,10 +1658,15 @@ const FlowBuilderScreen = {
     }
     if (!this._current(s)) return;
     openPublicationWindow({
-      flow: { id: String(s.flowId), name: s.flow?.name ?? '' },
+      flow: { id: String(s.flowId), name: s.flow?.name ?? '', flowJson: s.flow?.flow_json ?? '' },
       current,
       anchor,
-      onSaved: ({ publishedModelName }) => { s.flow = { ...s.flow, publishedModelName }; },
+      // The declaration is also kept for the next save of the canvas, which
+      // writes the whole flow JSON again.
+      onSaved: ({ publishedModelName, agentTool, flowJson }) => {
+        s.flow = { ...s.flow, publishedModelName, flow_json: flowJson };
+        s.flowAgentTool = agentTool;
+      },
     });
   },
 
@@ -1684,17 +1686,6 @@ const FlowBuilderScreen = {
     s.flowVariables = result;
     this._markDirty();
     toast(I18n.t('flows_vars.saved', { count: result.length }), 'success');
-  },
-
-  // Whether agents may call this flow as a tool, and under which name.
-  async _openAgentTool() {
-    const s = this._state;
-    if (!s || s.readOnly || s.mode === 'bpmn') return;
-    const result = await openAgentToolEditor(s.flowAgentTool);
-    if (result === undefined || !this._current(s)) return;
-    s.flowAgentTool = result;
-    this._markDirty();
-    toast(I18n.t(result ? 'flow_agent_tool.saved_on' : 'flow_agent_tool.saved_off', { name: result?.name ?? '' }), 'success');
   },
 
   _onKey(ev) {
