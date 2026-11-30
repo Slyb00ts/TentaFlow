@@ -76,6 +76,7 @@ typedef int (*tentaflow_generate_fn_t)(
     int max_tokens,
     float temperature,
     float top_p,
+    int top_k,
     float repeat_penalty,
     int max_context_tokens,
     int memory_budget_mb,

@@ -13,7 +13,9 @@ use super::{
     build_new_service, category_tag, host_os_supported, models_from_manifest, resolve_display_name,
     DeployError, DeployResult, DeployStrategy, LogSink, PreparedDeploy, RuntimeHandle,
 };
-use crate::services::manifest::{Category, ModelPreset, NativeRuntime, ServiceManifest};
+use crate::services::manifest::{
+    Category, ModelPreset, NativeRuntime, SamplingDefaults, ServiceManifest,
+};
 use crate::services::transport::Transport;
 use crate::services_repo::services::{self as services_repo, DeployMethod, ServiceStatus};
 
@@ -31,6 +33,9 @@ struct EmbeddedLlmSelection {
     repo: String,
     quantization: Option<String>,
     model_file: Option<String>,
+    /// The chosen preset's `[model_preset.sampling]`; `None` for an explicit
+    /// `model_repo`, which names no preset.
+    sampling: Option<SamplingDefaults>,
 }
 
 /// The model an embedded engine loads, from its manifest and the service's
@@ -54,6 +59,7 @@ fn select_embedded_model(
             repo: repo.to_string(),
             quantization: None,
             model_file: text("model_file").map(str::to_string),
+            sampling: None,
         });
     }
 
@@ -67,7 +73,29 @@ fn select_embedded_model(
         repo: p.repo.clone(),
         quantization: p.quantization.clone(),
         model_file: None,
+        sampling: p.sampling.clone(),
     })
+}
+
+/// Sampling an MLX model runs with when a request sets none of its own: the
+/// preset's recommendation, field by field over the checkpoint's
+/// `generation_config.json`. Both come from the model's author; the preset
+/// wins because it is where we correct an author's file. A missing file is
+/// normal (not every checkpoint ships one); an unreadable one is logged and
+/// skipped, never a failed deploy.
+pub(crate) fn recommended_sampling(
+    preset: Option<&SamplingDefaults>,
+    model_dir: &Path,
+) -> SamplingDefaults {
+    let path = model_dir.join("generation_config.json");
+    let from_file = match std::fs::read_to_string(&path) {
+        Ok(text) => SamplingDefaults::from_generation_config(&text).unwrap_or_else(|e| {
+            tracing::warn!("ignoring unreadable {}: {e}", path.display());
+            SamplingDefaults::default()
+        }),
+        Err(_) => SamplingDefaults::default(),
+    };
+    preset.cloned().unwrap_or_default().or(from_file)
 }
 
 /// Name under which an embedded LLM service keeps its model resident in
@@ -882,6 +910,14 @@ impl EmbeddedDeploy {
             // CUDA_VISIBLE_DEVICES ustawiane po starcie nie dziala - zawezenie do
             // wybranych kart idzie tylko tymi parametrami ladowania do FFI.
             apply_gpu_selection_llamacpp(&self.user_config, &mut app.llamacpp);
+            // The author's sampling becomes the default a request falls back to
+            // (request > deploy parameter > preset > generation_config.json >
+            // engine default). Without it every Gemma turn sampled at the
+            // engine's 0.7 / 0.9 / no top-k instead of 1.0 / 0.95 / 64.
+            if preferred_backend == "mlx" && load_path.is_dir() {
+                recommended_sampling(selection.sampling.as_ref(), &load_path)
+                    .fill_mlx_defaults(&mut app.mlx);
+            }
 
             let deploy_params = crate::inference::DeployParamsSnapshot {
                 llamacpp: app.llamacpp.clone(),

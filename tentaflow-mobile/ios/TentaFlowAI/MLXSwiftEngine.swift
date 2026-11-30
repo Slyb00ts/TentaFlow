@@ -228,6 +228,7 @@ class MLXSwiftEngine: @unchecked Sendable {
         maxTokens: Int,
         temperature: Float,
         topP: Float,
+        topK: Int,
         repeatPenalty: Float,
         maxContextTokens: Int,
         memoryBudgetMB: Int,
@@ -254,7 +255,7 @@ class MLXSwiftEngine: @unchecked Sendable {
             return -1
         }
 
-        print("[MLXSwift] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
+        print("[MLXSwift] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), topK=\(topK), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
         print("[MLXSwift] Prompt (\(prompt.count) znakow): \(prompt.prefix(200))")
 
         // Twardy limit pamieci (relaxed:false -> blad zamiast OOM). Na iOS budzet
@@ -272,6 +273,7 @@ class MLXSwiftEngine: @unchecked Sendable {
         let parameters = GenerateParameters(
             temperature: temperature,
             topP: topP,
+            topK: topK,
             repetitionPenalty: repeatPenalty > 0 && repeatPenalty != 1 ? repeatPenalty : nil,
             repetitionContextSize: 20
         )
@@ -459,6 +461,7 @@ private func swiftGenerate(
     maxTokens: Int32,
     temperature: Float,
     topP: Float,
+    topK: Int32,
     repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
@@ -479,6 +482,7 @@ private func swiftGenerate(
         maxTokens: Int(maxTokens),
         temperature: temperature,
         topP: topP,
+        topK: Int(topK),
         repeatPenalty: repeatPenalty,
         maxContextTokens: Int(maxContextTokens),
         memoryBudgetMB: Int(memoryBudgetMB)

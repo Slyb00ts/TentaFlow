@@ -29,6 +29,7 @@ type GenerateFn = unsafe extern "C" fn(
     max_tokens: i32,
     temperature: f32,
     top_p: f32,
+    top_k: i32,
     repeat_penalty: f32,
     max_context_tokens: i32,
     memory_budget_mb: i32,

@@ -908,3 +908,137 @@ mod grammar_dump {
         println!("=== GRAMATYKA ===\n{}", tool_call_grammar(&tools).unwrap());
     }
 }
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::LocalInferenceHandler;
+    use crate::api::openai::types::ChatCompletionRequest;
+    use crate::inference::DeployParamsSnapshot;
+    use crate::routing::chat_template::ChatTemplate;
+    use crate::services::deploy::embedded::recommended_sampling;
+    use crate::services::manifest::SamplingDefaults;
+
+    // What mlx-community's Gemma 4 checkpoints ship, minus the token ids.
+    const GEMMA_GENERATION_CONFIG: &str =
+        r#"{"bos_token_id": 2, "do_sample": true, "temperature": 1.0, "top_k": 64, "top_p": 0.95}"#;
+
+    fn request(extra: serde_json::Value) -> ChatCompletionRequest {
+        let mut body = serde_json::json!({
+            "model": "gemma",
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(body).unwrap()
+    }
+
+    /// The deploy path end to end: preset and model directory into the mlx
+    /// map, the mlx map and the request into `GenerateParams`.
+    fn effective(
+        req: &ChatCompletionRequest,
+        preset: Option<&SamplingDefaults>,
+        generation_config: Option<&str>,
+        mut mlx: std::collections::HashMap<String, serde_json::Value>,
+    ) -> (f32, f32, u32) {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(text) = generation_config {
+            std::fs::write(dir.path().join("generation_config.json"), text).unwrap();
+        }
+        recommended_sampling(preset, dir.path()).fill_mlx_defaults(&mut mlx);
+        let snapshot = DeployParamsSnapshot {
+            llamacpp: Default::default(),
+            mlx,
+        };
+        let p = LocalInferenceHandler::request_to_generate_params(
+            req,
+            &ChatTemplate::Plain,
+            &snapshot,
+            Some(4096),
+            None,
+        );
+        (p.temperature, p.top_p, p.top_k)
+    }
+
+    #[test]
+    fn the_checkpoint_config_replaces_the_engine_default() {
+        let got = effective(
+            &request(serde_json::json!({})),
+            None,
+            Some(GEMMA_GENERATION_CONFIG),
+            Default::default(),
+        );
+        assert_eq!(got, (1.0, 0.95, 64));
+    }
+
+    #[test]
+    fn without_any_recommendation_the_engine_default_stays() {
+        let got = effective(
+            &request(serde_json::json!({})),
+            None,
+            None,
+            Default::default(),
+        );
+        assert_eq!(got, (0.7, 0.9, 40));
+    }
+
+    #[test]
+    fn the_preset_beats_the_checkpoint_config_field_by_field() {
+        let preset = SamplingDefaults {
+            temperature: Some(0.6),
+            top_k: Some(20),
+            ..Default::default()
+        };
+        let got = effective(
+            &request(serde_json::json!({})),
+            Some(&preset),
+            Some(GEMMA_GENERATION_CONFIG),
+            Default::default(),
+        );
+        // top_p is not in the preset, so the checkpoint's value fills it.
+        assert_eq!(got, (0.6, 0.95, 20));
+    }
+
+    #[test]
+    fn the_request_beats_every_recommendation() {
+        let preset = SamplingDefaults {
+            temperature: Some(1.0),
+            top_p: Some(0.95),
+            top_k: Some(64),
+            ..Default::default()
+        };
+        // The RAG judge and answer agents ask for temperature 0: it must reach
+        // the engine as 0, which MLX samples greedily whatever top-k / top-p say.
+        let got = effective(
+            &request(serde_json::json!({"temperature": 0.0, "top_p": 0.5})),
+            Some(&preset),
+            Some(GEMMA_GENERATION_CONFIG),
+            Default::default(),
+        );
+        assert_eq!(got, (0.0, 0.5, 64));
+    }
+
+    #[test]
+    fn an_explicit_deploy_parameter_beats_the_preset() {
+        let preset = SamplingDefaults {
+            temperature: Some(1.0),
+            ..Default::default()
+        };
+        let mlx = [("default_temperature".to_string(), serde_json::json!(0.3))]
+            .into_iter()
+            .collect();
+        let got = effective(&request(serde_json::json!({})), Some(&preset), None, mlx);
+        assert_eq!(got.0, 0.3);
+    }
+
+    #[test]
+    fn an_unreadable_checkpoint_config_falls_back_to_the_engine_default() {
+        let got = effective(
+            &request(serde_json::json!({})),
+            None,
+            Some("{ not json"),
+            Default::default(),
+        );
+        assert_eq!(got, (0.7, 0.9, 40));
+    }
+}

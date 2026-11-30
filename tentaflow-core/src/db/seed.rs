@@ -2123,8 +2123,11 @@ pub fn agent_run_flow_json() -> String {
              // a node budget shorter than the agent's own run budget kills the
              // run from the inside - the run reports failure while still well
              // inside the time the operator gave it.
-             "config": {"model": "", "temperature": 0.7, "stream": true,
-                        "timeout_secs": 1800}},
+             //
+             // No temperature: a node value outranks the agent's own
+             // (`agents.params_json`, carried in meta), and an unset one lets
+             // the model run with the sampling its author recommends.
+             "config": {"model": "", "stream": true, "timeout_secs": 1800}},
             {"id": "x1", "type": "tool_exec", "position": {"x": 1800, "y": 0},
              "region": "agent_turn",
              "config": {"max_tool_calls_per_iteration": 8}},

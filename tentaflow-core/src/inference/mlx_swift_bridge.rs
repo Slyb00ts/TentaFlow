@@ -30,8 +30,8 @@ type LoadModelFn = extern "C" fn(model_path: *const c_char, context: *mut c_void
 type UnloadModelFn = extern "C" fn(model_path: *const c_char, context: *mut c_void);
 
 /// Callback: generuj tekst modelem zaladowanym z `model_path` (Swift trzyma ich
-/// kilka naraz). prompt=C string, max_tokens, temperature, top_p, repeat_penalty
-/// (multiplicative, 1.0 = off).
+/// kilka naraz). prompt=C string, max_tokens, temperature, top_p, top_k
+/// (0 = off), repeat_penalty (multiplicative, 1.0 = off).
 /// Dla kazdego wygenerowanego tokena Swift wywoluje token_callback.
 /// Zwraca 0=OK, <0=blad
 type GenerateFn = extern "C" fn(
@@ -40,6 +40,7 @@ type GenerateFn = extern "C" fn(
     max_tokens: i32,
     temperature: f32,
     top_p: f32,
+    top_k: i32,
     repeat_penalty: f32,
     max_context_tokens: i32,
     memory_budget_mb: i32,
@@ -584,6 +585,7 @@ impl InferenceEngine for MlxSwiftEngine {
         let max_tokens = params.max_tokens as i32;
         let temperature = params.temperature;
         let top_p = params.top_p;
+        let top_k = i32::try_from(params.top_k).unwrap_or(i32::MAX);
         let repeat_penalty = params.repeat_penalty;
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
@@ -605,6 +607,7 @@ impl InferenceEngine for MlxSwiftEngine {
                 max_tokens,
                 temperature,
                 top_p,
+                top_k,
                 repeat_penalty,
                 max_context_tokens,
                 memory_budget_mb,
@@ -706,6 +709,7 @@ impl InferenceEngine for MlxSwiftEngine {
         let max_tokens = params.max_tokens as i32;
         let temperature = params.temperature;
         let top_p = params.top_p;
+        let top_k = i32::try_from(params.top_k).unwrap_or(i32::MAX);
         let repeat_penalty = params.repeat_penalty;
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
@@ -725,6 +729,7 @@ impl InferenceEngine for MlxSwiftEngine {
                 max_tokens,
                 temperature,
                 top_p,
+                top_k,
                 repeat_penalty,
                 max_context_tokens,
                 memory_budget_mb,

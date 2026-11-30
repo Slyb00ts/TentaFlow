@@ -1357,7 +1357,62 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "sla_breaches_call_counts",
             MigrationStep::Sql(SLA_BREACHES_CALL_COUNTS),
         ),
+        (
+            215,
+            "agent_run_unpinned_temperature",
+            MigrationStep::Rust(unpin_agent_run_temperature),
+        ),
     ]
+}
+
+/// The temperature the "Agent Run" harness used to seed on its `llm` node.
+const AGENT_RUN_SEEDED_TEMPERATURE: f64 = 0.7;
+
+/// v215 - takes the seeded temperature off the "Agent Run" `llm` node (`m1`).
+/// A node value outranks the agent's own temperature, so every agent ran at
+/// 0.7 whatever its definition said, and no model ever got the sampling its
+/// author recommends. Only the seeded 0.7 on `m1` is removed: any other value
+/// there is an operator's choice and stays. A missing row or node is a no-op.
+fn unpin_agent_run_temperature(conn: &Connection) -> Result<()> {
+    use rusqlite::OptionalExtension;
+
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT flow_json FROM flows WHERE id = ?1",
+            rusqlite::params![AGENT_RUN_FLOW_ID],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(stored) = stored else {
+        return Ok(());
+    };
+    let mut flow: serde_json::Value = match serde_json::from_str(&stored) {
+        Ok(flow) => flow,
+        Err(_) => return Ok(()),
+    };
+    let unpinned = flow
+        .get_mut("nodes")
+        .and_then(|n| n.as_array_mut())
+        .and_then(|nodes| {
+            nodes.iter_mut().find(|n| {
+                n.get("id").and_then(|v| v.as_str()) == Some("m1")
+                    && n.get("type").and_then(|v| v.as_str()) == Some("llm")
+            })
+        })
+        .and_then(|node| node.get_mut("config"))
+        .and_then(|c| c.as_object_mut())
+        .filter(|config| {
+            config.get("temperature").and_then(|v| v.as_f64()) == Some(AGENT_RUN_SEEDED_TEMPERATURE)
+        })
+        .map(|config| config.remove("temperature"))
+        .is_some();
+    if unpinned {
+        conn.execute(
+            "UPDATE flows SET flow_json = ?1 WHERE id = ?2",
+            rusqlite::params![serde_json::to_string(&flow)?, AGENT_RUN_FLOW_ID],
+        )?;
+    }
+    Ok(())
 }
 
 /// v211 - TB-03 service SLA policies (ML 90, ML 91). A policy is a named set of
@@ -14914,6 +14969,51 @@ mod tests {
         assert_eq!(count, 0, "absent row stays absent");
     }
 
+    /// v215 drops only the seeded 0.7 from the harness `llm` node; an
+    /// operator's own value on it survives.
+    #[test]
+    fn migration_v215_unpins_only_the_seeded_agent_run_temperature() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        let shape = |temperature: &str| {
+            format!(
+                r#"{{"nodes":[{{"id":"m1","type":"llm","config":{{"model":"","temperature":{temperature},"stream":true}}}}],"edges":[]}}"#
+            )
+        };
+        let stored = |conn: &Connection| -> serde_json::Value {
+            let text: String = conn
+                .query_row(
+                    "SELECT flow_json FROM flows WHERE id = ?1",
+                    rusqlite::params![AGENT_RUN_FLOW_ID],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        conn.execute(
+            "INSERT INTO flows (id, name, flow_json, status, is_default) \
+             VALUES (?1, 'Agent Run', ?2, 'active', 0)",
+            rusqlite::params![AGENT_RUN_FLOW_ID, shape("0.7")],
+        )
+        .unwrap();
+
+        unpin_agent_run_temperature(&conn).unwrap();
+        let config = stored(&conn)["nodes"][0]["config"].clone();
+        assert!(config.get("temperature").is_none());
+        assert_eq!(config["stream"], serde_json::json!(true));
+
+        conn.execute(
+            "UPDATE flows SET flow_json = ?1 WHERE id = ?2",
+            rusqlite::params![shape("0.3"), AGENT_RUN_FLOW_ID],
+        )
+        .unwrap();
+        unpin_agent_run_temperature(&conn).unwrap();
+        assert_eq!(
+            stored(&conn)["nodes"][0]["config"]["temperature"],
+            serde_json::json!(0.3)
+        );
+    }
+
     /// v72 upgrades a v71-shaped "Agent Run" row (inline region, blocking
     /// persist→output) to the region-streaming shape (region exit streams to
     /// output, persist on the blocking finalizer path). The target is
@@ -17345,7 +17445,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 214);
+        assert_eq!(head, 215);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17364,7 +17464,7 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(applied_after_179.len(), 35);
+        assert_eq!(applied_after_179.len(), 36);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17388,6 +17488,7 @@ mod tests {
         assert_eq!(applied_after_179[32], "sla_breaches_and_samples");
         assert_eq!(applied_after_179[33], "sla_manage_permission");
         assert_eq!(applied_after_179[34], "sla_breaches_call_counts");
+        assert_eq!(applied_after_179[35], "agent_run_unpinned_temperature");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

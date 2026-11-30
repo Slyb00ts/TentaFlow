@@ -468,6 +468,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         maxTokens: Int,
         temperature: Float,
         topP: Float,
+        topK: Int,
         repeatPenalty: Float,
         maxContextTokens: Int,
         memoryBudgetMB: Int,
@@ -493,7 +494,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
             return -1
         }
 
-        print("[MLXBridge] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
+        print("[MLXBridge] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), topK=\(topK), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
         print("[MLXBridge] Prompt (\(prompt.count) znakow): \(prompt.prefix(200))")
 
         // Limit pamieci MLX z relaxed:true: pozwala MLX zwalniac cache/eviction
@@ -521,6 +522,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         let parameters = GenerateParameters(
             temperature: temperature,
             topP: topP,
+            topK: topK,
             repetitionPenalty: repeatPenalty > 0 && repeatPenalty != 1 ? repeatPenalty : nil,
             repetitionContextSize: 20
         )
@@ -852,6 +854,7 @@ public func MLXBridge_generate(
     maxTokens: Int32,
     temperature: Float,
     topP: Float,
+    topK: Int32,
     repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
@@ -872,6 +875,7 @@ public func MLXBridge_generate(
         maxTokens: Int(maxTokens),
         temperature: temperature,
         topP: topP,
+        topK: Int(topK),
         repeatPenalty: repeatPenalty,
         maxContextTokens: Int(maxContextTokens),
         memoryBudgetMB: Int(memoryBudgetMB)

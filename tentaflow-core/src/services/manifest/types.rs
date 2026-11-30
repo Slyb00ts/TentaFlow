@@ -823,7 +823,7 @@ pub struct ModelPreset {
 
 /// Domyslny sampling presetu (`[model_preset.sampling]`). Kazde pole opcjonalne -
 /// wysylamy do silnika tylko te, ktore manifest faktycznie deklaruje.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SamplingDefaults {
     #[serde(default)]
     pub temperature: Option<f64>,
@@ -857,6 +857,52 @@ impl SamplingDefaults {
         }
         serde_json::to_string(&serde_json::Value::Object(m)).ok()
     }
+
+    /// Sampling a checkpoint's `generation_config.json` recommends. The file
+    /// names the fields the same way as `[model_preset.sampling]`; anything
+    /// else in it (token ids, `do_sample`) is not sampling we pass on.
+    /// `do_sample` is deliberately ignored, as vLLM does: transformers defaults
+    /// it to false, so honouring it would turn every config that omits it into
+    /// greedy decoding the author never asked for.
+    pub fn from_generation_config(json: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    /// Field by field: a value this block declares, else the one `fallback`
+    /// declares.
+    pub fn or(self, fallback: SamplingDefaults) -> SamplingDefaults {
+        SamplingDefaults {
+            temperature: self.temperature.or(fallback.temperature),
+            top_p: self.top_p.or(fallback.top_p),
+            top_k: self.top_k.or(fallback.top_k),
+            min_p: self.min_p.or(fallback.min_p),
+        }
+    }
+
+    /// Writes the block as the MLX request-time defaults (`default_temperature`,
+    /// `default_top_p`, `default_top_k` - the keys
+    /// `GenerateParams::from_mlx_deploy_defaults` reads), never over a key the
+    /// deploy's own parameters already set: an operator's explicit value is
+    /// more specific than the checkpoint author's recommendation. A top-k of
+    /// zero or below means "off" in transformers and in MLX alike. `min_p` is
+    /// not passed: the bridge has no slot for it.
+    pub fn fill_mlx_defaults(
+        &self,
+        mlx: &mut std::collections::HashMap<String, serde_json::Value>,
+    ) {
+        if let Some(v) = self.temperature {
+            mlx.entry("default_temperature".into())
+                .or_insert_with(|| serde_json::json!(v));
+        }
+        if let Some(v) = self.top_p {
+            mlx.entry("default_top_p".into())
+                .or_insert_with(|| serde_json::json!(v));
+        }
+        if let Some(v) = self.top_k {
+            mlx.entry("default_top_k".into())
+                .or_insert_with(|| serde_json::json!(v.max(0)));
+        }
+    }
 }
 
 /// Jeden wariant kwantyzacji presetu - kwantyzacja + repo HF pod nia.
@@ -885,7 +931,7 @@ pub struct VllmPreset {
 
 #[cfg(test)]
 mod tests {
-    use super::is_cuda_vllm_backend;
+    use super::{is_cuda_vllm_backend, SamplingDefaults};
 
     #[test]
     fn cuda_vllm_backend_matches_vllm_except_metal() {
@@ -895,5 +941,49 @@ mod tests {
         assert!(!is_cuda_vllm_backend(Some("vllm"), "vllm-metal"));
         assert!(!is_cuda_vllm_backend(None, "whisper"));
         assert!(!is_cuda_vllm_backend(Some("sherpa"), "sherpa-onnx"));
+    }
+
+    #[test]
+    fn a_generation_config_yields_only_its_sampling() {
+        let parsed = SamplingDefaults::from_generation_config(
+            r#"{"bos_token_id": 2, "do_sample": true, "eos_token_id": [1, 106, 50],
+                "temperature": 1.0, "top_k": 64, "top_p": 0.95,
+                "transformers_version": "5.5.0.dev0"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            SamplingDefaults {
+                temperature: Some(1.0),
+                top_p: Some(0.95),
+                top_k: Some(64),
+                min_p: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_generation_config_without_sampling_declares_nothing() {
+        let parsed =
+            SamplingDefaults::from_generation_config(r#"{"bos_token_id": 2, "do_sample": false}"#)
+                .unwrap();
+        assert_eq!(parsed, SamplingDefaults::default());
+    }
+
+    #[test]
+    fn mlx_defaults_keep_an_explicit_value_and_treat_negative_top_k_as_off() {
+        let mut mlx = std::collections::HashMap::new();
+        mlx.insert("default_top_p".to_string(), serde_json::json!(0.5));
+        SamplingDefaults {
+            temperature: Some(1.0),
+            top_p: Some(0.95),
+            top_k: Some(-1),
+            min_p: Some(0.05),
+        }
+        .fill_mlx_defaults(&mut mlx);
+        assert_eq!(mlx["default_temperature"], serde_json::json!(1.0));
+        assert_eq!(mlx["default_top_p"], serde_json::json!(0.5));
+        assert_eq!(mlx["default_top_k"], serde_json::json!(0));
+        assert_eq!(mlx.len(), 3, "min_p has no slot in the bridge");
     }
 }

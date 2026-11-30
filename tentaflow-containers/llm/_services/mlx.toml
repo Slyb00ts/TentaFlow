@@ -70,12 +70,20 @@ repo = "mlx-community/Qwen3.5-4B-MLX-4bit"
 quantization = "int4"
 reasoning_levels = ["high"]
 
+# Gemma 4 sampling is Google's recommendation (the checkpoints' own
+# generation_config.json says the same): it becomes the default for any request
+# that sets no temperature / top_p of its own. A request's own values still win.
 [[model_preset]]
 id = "gemma-4-e2b-it-mlx-4bit"
 display_name = "Gemma 4 E2B (MLX 4-bit)"
 repo = "mlx-community/gemma-4-e2b-it-4bit"
 quantization = "int4"
 reasoning_levels = ["high"]
+
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
 
 [[model_preset]]
 id = "gemma-4-e4b-it-mlx-4bit"
@@ -84,12 +92,22 @@ repo = "mlx-community/gemma-4-e4b-it-4bit"
 quantization = "int4"
 reasoning_levels = ["high"]
 
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
+
 [[model_preset]]
 id = "gemma-4-e4b-it-mlx-8bit"
 display_name = "Gemma 4 E4B (MLX 8-bit)"
 repo = "mlx-community/gemma-4-e4b-it-8bit"
 quantization = "int8"
 reasoning_levels = ["high"]
+
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
 
 [[model_preset]]
 id = "granite-4-2-8b-mlx-4bit"
@@ -111,6 +129,11 @@ repo = "mlx-community/gemma-4-12B-it-4bit"
 quantization = "int4"
 reasoning_levels = ["high"]
 
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
+
 # Workstation-sized (17.5 GB of weights): needs a Mac with 32 GB or more.
 [[model_preset]]
 id = "gemma-4-31b-it-mlx-4bit"
@@ -118,6 +141,11 @@ display_name = "Gemma 4 31B (MLX 4-bit)"
 repo = "mlx-community/gemma-4-31b-it-4bit"
 quantization = "int4"
 reasoning_levels = ["high"]
+
+[model_preset.sampling]
+temperature = 1.0
+top_p = 0.95
+top_k = 64
 
 # Bielik PL Minitron 7B (agentGreg) - pruned Minitron 7B w MLX 4-bit, polski.
 # featured = osobny kafelek w katalogu LLM (mlx-swift, tylko macOS/iOS).
