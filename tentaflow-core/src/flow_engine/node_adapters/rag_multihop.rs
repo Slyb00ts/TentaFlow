@@ -52,6 +52,41 @@ const MAX_NEXT_QUERY_CHARS_LIMIT: usize = 8192;
 /// pierwszym hopie). Sędzia i finalna odpowiedź zawsze widzą ORYGINALNE pytanie,
 /// nie bieżące pod-pytanie.
 pub const META_ORIGINAL_QUESTION: &str = "rag_original_question";
+
+/// Writes `-` into the empty cells of table rows (`| a |  | c |`). A model
+/// reading "|  | 120 000 | 17% |" under the header "| ponad | do | |" took the
+/// one number for the lower bound: with nothing in a cell it cannot tell which
+/// column a value stands in. Rows of other text are left as they are.
+pub fn explicit_empty_cells(text: &str) -> std::borrow::Cow<'_, str> {
+    // The cells of a table row, or `None` for any other line.
+    fn cells(line: &str) -> Option<Vec<&str>> {
+        let line = line.trim();
+        (line.len() > 2 && line.starts_with('|') && line.ends_with('|'))
+            .then(|| line[1..line.len() - 1].split('|').map(str::trim).collect())
+    }
+    let has_gap = |line: &str| cells(line).is_some_and(|row| row.iter().any(|c| c.is_empty()));
+    if !text.lines().any(has_gap) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        match cells(line) {
+            Some(row) => {
+                out.push('|');
+                for cell in row {
+                    out.push(' ');
+                    out.push_str(if cell.is_empty() { "-" } else { cell });
+                    out.push_str(" |");
+                }
+            }
+            None => out.push_str(line),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
 /// Meta-klucz: bieżące pod-pytanie tego hopu (init = oryginalne pytanie).
 const META_CURRENT_QUERY: &str = "rag_current_query";
 /// Every query a round has already searched for, in the comparable form of
@@ -233,6 +268,7 @@ fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: 
         // there - and it carries a letter because a bare number is also what
         // a numbered list inside the text looks like: asked for "[n]", a model
         // cited "[6]" for item 6 of a list in a context of five fragments.
+        let text = explicit_empty_cells(text);
         s.push_str(&format!(
             "=== Fragment [F{}] - plik: {source} ===\n{text}\n\n",
             i + 1
@@ -1115,6 +1151,7 @@ impl NodeAdapter for RagAnswerCheckNodeAdapter {
             let n = fragment.get("n").and_then(|v| v.as_u64()).unwrap_or(0);
             let body = fragment.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let file = fragment.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let body = explicit_empty_cells(body);
             text.push_str(&format!(
                 "=== Fragment [F{n}] - plik: {file} ===\n{body}\n\n"
             ));
@@ -1396,6 +1433,17 @@ impl NodeAdapter for RagPlanNodeAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_table_cell_is_written_out() {
+        let table = "skala:\n| ponad | do |  |\n|  | 120 000 | 12% minus 3600 zł |\n| 120 000 |  | 10 800 zł + 32% |\nkoniec";
+        assert_eq!(
+            explicit_empty_cells(table),
+            "skala:\n| ponad | do | - |\n| - | 120 000 | 12% minus 3600 zł |\n| 120 000 | - | 10 800 zł + 32% |\nkoniec"
+        );
+        let plain = "a | b\n| pełny | wiersz |";
+        assert!(matches!(explicit_empty_cells(plain), std::borrow::Cow::Borrowed(_)));
+    }
     use crate::flow_engine::node_adapter::test_support::stub_ctx;
     use crate::flow_engine::node_adapters::output::OUTPUT_MODE_STREAM;
     use serde_json::json;

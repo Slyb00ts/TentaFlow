@@ -484,7 +484,16 @@ impl LlmNodeAdapter {
         let already_said = Self::live_tail(envelope, prior)
             .iter()
             .rev()
-            .find(|m| matches!(m.role, ChatRole::User | ChatRole::Assistant))
+            // An assistant message that is only a tool request said nothing:
+            // the last thing said is whatever stands in front of it.
+            .find(|m| match m.role {
+                ChatRole::User => true,
+                ChatRole::Assistant => {
+                    m.tool_calls.as_ref().is_none_or(|calls| calls.is_empty())
+                        || m.text().is_some_and(|text| !text.is_empty())
+                }
+                _ => false,
+            })
             .is_some_and(|m| m.text() == Some(t.as_str()));
         if already_said {
             None

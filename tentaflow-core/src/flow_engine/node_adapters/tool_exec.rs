@@ -288,7 +288,7 @@ impl ToolExecNodeAdapter {
         user_id: &str,
         project_id: &str,
         question: &str,
-    ) -> Result<Value> {
+    ) -> Result<String> {
         let record = project_knowledge::require_member(org, project_id, user_id)?;
         let project_model = crate::project_studio::rag_settings::search_target(project_id)
             .and_then(|(_, model)| model);
@@ -310,28 +310,27 @@ impl ToolExecNodeAdapter {
             answered.payload.as_text().unwrap_or_default(),
             &answered.meta,
         );
-        // The fragments' text is what the answer was written from; the caller
-        // gets the answer and where it came from, not the whole context again.
-        let sources: Vec<Value> = settled
+        // The caller gets the answer and the files it came from, not the
+        // fragments again: their text is what the answer was written from.
+        let mut files: Vec<&str> = Vec::new();
+        for citation in settled
             .citations
             .as_ref()
             .and_then(|v| v.as_array())
             .into_iter()
             .flatten()
-            .map(|citation| {
-                let mut source = citation.clone();
-                if let Some(fields) = source.as_object_mut() {
-                    fields.remove("text");
+        {
+            if let Some(path) = citation.get("path").and_then(|v| v.as_str()) {
+                if !files.contains(&path) {
+                    files.push(path);
                 }
-                source
-            })
-            .collect();
-        Ok(serde_json::json!({
-            "project_id": project_id,
-            "project": record.name,
-            "answer": settled.text,
-            "sources": sources,
-        }))
+            }
+        }
+        let mut answer = format!("Project: {}\n{}", record.name, settled.text.trim());
+        if !files.is_empty() {
+            answer.push_str(&format!("\nSources: {}", files.join(", ")));
+        }
+        Ok(answer)
     }
 
     /// A flow called as a tool (`agents::flow_tools`). The model supplies the
@@ -392,9 +391,7 @@ impl ToolExecNodeAdapter {
                 let mut child = ctx.clone();
                 child.session_id = None;
                 match runner.run(&tool.flow_id, asked, &child, 1, false).await {
-                    Ok(answered) => serde_json::json!({
-                        "answer": answered.payload.as_text().unwrap_or_default(),
-                    }),
+                    Ok(answered) => answered.payload.as_text().unwrap_or_default().to_string(),
                     Err(e) => return error_result(call, e.to_string()),
                 }
             }
@@ -441,26 +438,26 @@ impl ToolExecNodeAdapter {
                     )
                 }))
                 .await;
-                let mut answers = Vec::with_capacity(asked.len());
+                // Plain text, one block per project: a small model reads an
+                // answer far better than the same answer escaped inside JSON.
+                let mut blocks = Vec::with_capacity(asked.len());
+                let mut answered = 0;
                 for (project_id, outcome) in project_ids.iter().zip(asked) {
-                    answers.push(match outcome {
-                        Ok(answer) => answer,
-                        Err(e) => serde_json::json!({
-                            "project_id": project_id,
-                            "error": e.to_string(),
-                        }),
+                    blocks.push(match outcome {
+                        Ok(answer) => {
+                            answered += 1;
+                            answer
+                        }
+                        Err(e) => format!("Project {project_id}: not asked - {e}"),
                     });
                 }
-                if answers.iter().all(|answer| answer.get("error").is_some()) {
-                    return error_result(
-                        call,
-                        serde_json::json!({ "answers": answers }).to_string(),
-                    );
+                let mut output = blocks.join("\n\n---\n\n");
+                if answered == 0 {
+                    return error_result(call, output);
                 }
-                let mut output = serde_json::json!({ "answers": answers });
                 if skipped > 0 {
-                    output["note"] = Value::String(format!(
-                        "{skipped} more projects were not asked; name them in project_ids to ask them"
+                    output.push_str(&format!(
+                        "\n\n{skipped} more projects were not asked; name them in project_ids to ask them."
                     ));
                 }
                 output
@@ -469,7 +466,7 @@ impl ToolExecNodeAdapter {
         ToolCallResult {
             tool_call_id: call.id.clone(),
             name: call.name.clone(),
-            content: output.to_string(),
+            content: output,
             success: true,
         }
     }
