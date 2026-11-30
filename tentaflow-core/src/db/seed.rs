@@ -3229,8 +3229,15 @@ const GENERAL_AGENT_DELEGATE_ONLY_PROMPT: &str = concat!(
 /// Parameters of a freshly seeded `general`: its delegates' tools are withheld
 /// until their results are back (`agent_context::DELEGATE_FIRST_PARAM`), and an
 /// answer written from those results is checked figure by figure against them
-/// (`agent_context::FIGURE_NOTICE_PARAM`).
-const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym."}"#;
+/// (`agent_context::FIGURE_NOTICE_PARAM`). The temperature is its own: at the
+/// model's recommended 1.0 a small model delegated a question in 4 runs of 8
+/// and answered "I cannot check that" or made results up in the rest, at 0.3
+/// in 10 of 10; it stays above zero because this agent also just talks.
+const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym.","temperature":0.3}"#;
+
+/// The parameters `general` had while it ran at the model's own temperature.
+/// Upgrade guard.
+const GENERAL_AGENT_CHECKED_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym."}"#;
 
 /// The parameters `general` had before its answers were checked. Upgrade guard.
 const GENERAL_AGENT_DELEGATE_FIRST_PARAMS: &str = r#"{"delegate_first":true}"#;
@@ -3379,8 +3386,14 @@ const PROJECT_RESEARCHER_AGENT_TOOLS: &str =
 
 /// Parameters of `project-researcher`: what the project search flow answered is
 /// what the run returns (`agent_context::ANSWER_TOOL_PARAM`), so the answer
-/// reaches `general` without one more retelling by a small model.
-const PROJECT_RESEARCHER_AGENT_PARAMS: &str = r#"{"answer_with_tool":"flow.project_knowledge"}"#;
+/// reaches `general` without one more retelling by a small model. It only
+/// calls that tool and hands the answer on, so it samples nothing.
+const PROJECT_RESEARCHER_AGENT_PARAMS: &str =
+    r#"{"answer_with_tool":"flow.project_knowledge","temperature":0}"#;
+
+/// The parameters `project-researcher` had while it ran at the model's own
+/// temperature. Upgrade guard.
+const PROJECT_RESEARCHER_AGENT_RELAY_PARAMS: &str = r#"{"answer_with_tool":"flow.project_knowledge"}"#;
 
 /// Prompt of `project-researcher`. The search itself is the project search
 /// flow, called as a tool, so the prompt only says how to ask it: one question
@@ -3545,16 +3558,17 @@ fn seed_system_agents(conn: &Connection) -> Result<()> {
     // not only sentences of the prompt: a small model that sees a search tool
     // beside a search agent calls the tool, and one that retells a result
     // changes its numbers. Only a row that still carries the seed's prompt and
-    // no parameters or the seed's earlier ones - an admin who set a
-    // temperature keeps the whole bag.
+    // no parameters or the seed's earlier ones - an admin who changed the bag
+    // keeps the whole of it.
     let delegating = conn.execute(
         "UPDATE agents SET params_json = ?2, updated_at = datetime('now') \
-         WHERE id = ?1 AND params_json IN ('{}', ?4) AND system_prompt = ?3",
+         WHERE id = ?1 AND params_json IN ('{}', ?4, ?5) AND system_prompt = ?3",
         rusqlite::params![
             GENERAL_AGENT_ID,
             GENERAL_AGENT_PARAMS,
             GENERAL_AGENT_PROMPT,
-            GENERAL_AGENT_DELEGATE_FIRST_PARAMS
+            GENERAL_AGENT_DELEGATE_FIRST_PARAMS,
+            GENERAL_AGENT_CHECKED_PARAMS
         ],
     )?;
     if delegating > 0 {
@@ -3608,16 +3622,17 @@ fn seed_system_agents(conn: &Connection) -> Result<()> {
         debug!("Utworzono systemowego agenta 'project-researcher'");
     }
 
-    // A worker seeded before it relayed the search answer verbatim: only a row
-    // whose prompt, tools and parameters are still the seed's.
+    // A worker seeded with earlier parameters: only a row whose prompt, tools
+    // and parameters are still the seed's.
     let relaying = conn.execute(
         "UPDATE agents SET params_json = ?2, updated_at = datetime('now') \
-         WHERE id = ?1 AND params_json = '{}' AND system_prompt = ?3 AND tools_json = ?4",
+         WHERE id = ?1 AND params_json IN ('{}', ?5) AND system_prompt = ?3 AND tools_json = ?4",
         rusqlite::params![
             PROJECT_RESEARCHER_AGENT_ID,
             PROJECT_RESEARCHER_AGENT_PARAMS,
             PROJECT_RESEARCHER_AGENT_PROMPT,
-            PROJECT_RESEARCHER_AGENT_TOOLS
+            PROJECT_RESEARCHER_AGENT_TOOLS,
+            PROJECT_RESEARCHER_AGENT_RELAY_PARAMS
         ],
     )?;
     if relaying > 0 {
@@ -5494,6 +5509,27 @@ mod tests {
         )
         .unwrap();
         super::seed_system_agents(&conn).expect("reseed upgrades untouched rows");
+        assert_eq!(read("general", "params_json"), super::GENERAL_AGENT_PARAMS);
+        assert_eq!(read("project-researcher", "params_json"), super::PROJECT_RESEARCHER_AGENT_PARAMS);
+
+        // Rows that hold the parameters shipped before the agents had a
+        // temperature of their own gain it.
+        assert_eq!(general["temperature"], serde_json::json!(0.3));
+        assert_eq!(worker["temperature"], serde_json::json!(0));
+        conn.execute(
+            "UPDATE agents SET params_json = ?2 WHERE id = ?1",
+            rusqlite::params![super::GENERAL_AGENT_ID, super::GENERAL_AGENT_CHECKED_PARAMS],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE agents SET params_json = ?2 WHERE id = ?1",
+            rusqlite::params![
+                super::PROJECT_RESEARCHER_AGENT_ID,
+                super::PROJECT_RESEARCHER_AGENT_RELAY_PARAMS
+            ],
+        )
+        .unwrap();
+        super::seed_system_agents(&conn).expect("reseed adds the temperature");
         assert_eq!(read("general", "params_json"), super::GENERAL_AGENT_PARAMS);
         assert_eq!(read("project-researcher", "params_json"), super::PROJECT_RESEARCHER_AGENT_PARAMS);
 
