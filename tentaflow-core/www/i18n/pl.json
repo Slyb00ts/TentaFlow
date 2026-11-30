@@ -2346,6 +2346,8 @@
     "tools_install_footer": "Narzędzia tego pakietu odblokują się po instalacji instancji.",
     "slider_subagents_desc": "Ile zadań agent może jednocześnie delegować (agent_spawn). 0 = delegacja zablokowana.",
     "slider_depth_desc": "Na ile poziomów sub-agent może delegować dalej.",
+    "label_roster_any": "Może zlecać dowolnemu agentowi",
+    "roster_desc": "Wyłącz, aby wskazać agentów, którym ten agent może zlecać zadania. Bez zaznaczenia żadnego nie zleci nikomu.",
     "tools_summary_more": "+{count} więcej",
     "runs_title": "Przebiegi agentów",
     "runs_sub": "Wszystkie uruchomienia agentów w tej organizacji",

@@ -2346,6 +2346,8 @@
     "tools_install_footer": "This package’s tools unlock once an instance is installed.",
     "slider_subagents_desc": "How many tasks the agent may delegate at once (agent_spawn). 0 = delegation blocked.",
     "slider_depth_desc": "How many levels deep a sub-agent may keep delegating.",
+    "label_roster_any": "May delegate to any agent",
+    "roster_desc": "Turn off to pick the agents this one may delegate tasks to. With none ticked it delegates to nobody.",
     "tools_summary_more": "+{count} more",
     "runs_title": "Agent runs",
     "runs_sub": "Every agent run in this organisation",

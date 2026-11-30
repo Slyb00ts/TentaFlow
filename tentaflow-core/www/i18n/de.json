@@ -2346,6 +2346,8 @@
     "tools_install_footer": "Die Werkzeuge dieses Pakets werden nach der Installation einer Instanz freigeschaltet.",
     "slider_subagents_desc": "Wie viele Aufgaben der Agent gleichzeitig delegieren darf (agent_spawn). 0 = Delegation gesperrt.",
     "slider_depth_desc": "Wie viele Ebenen tief ein Sub-Agent weiter delegieren darf.",
+    "label_roster_any": "Darf an jeden Agenten delegieren",
+    "roster_desc": "Ausschalten, um die Agenten zu wählen, an die dieser Agent Aufgaben delegieren darf. Ohne Auswahl delegiert er an niemanden.",
     "tools_summary_more": "+{count} weitere",
     "runs_title": "Agentenläufe",
     "runs_sub": "Alle Agentenläufe in dieser Organisation",

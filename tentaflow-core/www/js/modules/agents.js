@@ -664,6 +664,7 @@ function payloadFromDetail(agent, overrides = {}) {
     max_subagents: agent.max_subagents ?? 0,
     max_spawn_depth: agent.max_spawn_depth ?? 1,
     on_child_complete: agent.on_child_complete || 'notify',
+    allowed_agents: Array.isArray(agent.allowed_agents) ? agent.allowed_agents : null,
     flow_id: agent.flow_id || null,
     routable: !!agent.routable,
     is_enabled: !!agent.is_enabled,
@@ -817,6 +818,8 @@ async function openDetail(agentId, tab = 'config') {
     selectedTools: new Set(Array.isArray(agent.tools) ? agent.tools : []),
     skillNames: new Set(skills.names),
     skillTags: new Set(skills.tags),
+    // null = may delegate to any agent; a set = only to those.
+    roster: Array.isArray(agent.allowed_agents) ? new Set(agent.allowed_agents) : null,
     toolsSearch: '',
     pickersLoaded: false,
     runsLoaded: false,
@@ -1136,6 +1139,7 @@ async function saveDetailDraft() {
     max_subagents: Number.parseInt(c.max_subagents, 10) || 0,
     max_spawn_depth: Number.parseInt(c.max_spawn_depth, 10) || 1,
     on_child_complete: c.on_child_complete || 'notify',
+    allowed_agents: d.roster ? [...d.roster] : null,
     flow_id: c.flow_id.trim() || null,
     routable: !!c.routable,
     is_enabled: !!c.is_enabled,
@@ -1519,6 +1523,7 @@ function renderConfigTab(body) {
       ${sliderRow('max_iterations', 'label_max_iterations', 'slider_iterations_desc', 1, MAX_ITERATIONS_CAP, iterations)}
       ${sliderRow('max_subagents', 'label_max_subagents', 'slider_subagents_desc', 0, MAX_SUBAGENTS_CAP, subagents)}
       ${sliderRow('max_spawn_depth', 'label_max_spawn_depth', 'slider_depth_desc', 1, MAX_SPAWN_DEPTH_CAP, spawnDepth)}
+      ${renderRoster(d)}
       <div class="agents-editor-grid agents-limits">
         <tf-input data-cfg="timeout_secs" type="number" label="${escapeAttr(t('label_timeout_secs'))}"
           value="${escapeAttr(String(c.timeout_secs ?? 600))}" min="0"></tf-input>
@@ -1604,9 +1609,55 @@ function wireRuntimeInputs(body) {
   });
 }
 
+// Which agents this one may delegate to. Unrestricted is a state of its own
+// (the server stores no list at all), so it is a switch and not "all ticked":
+// an agent added later is covered by it and by no list.
+function renderRoster(d) {
+  const others = state.agents.filter((a) => a.id !== d.agent.id && a.is_enabled);
+  const rows = d.roster === null ? '' : others.map((a) => `
+          <label class="agents-skill-row">
+            <tf-checkbox data-roster-agent="${escapeAttr(a.name)}" ${d.roster.has(a.name) ? 'checked' : ''}></tf-checkbox>
+            <span class="agents-skill-name">${escapeHtml(a.display_name || a.name)}</span>
+            <span class="agents-skill-desc" title="${escapeAttr(a.description || '')}">${escapeHtml(a.description || '')}</span>
+          </label>`).join('');
+  return `
+      <div data-roster>
+        <div class="agents-toggle-card">
+          <tf-toggle data-roster-any ${d.roster === null ? 'checked' : ''}></tf-toggle>
+          <div>
+            <div class="agents-toggle-name">${escapeHtml(t('label_roster_any'))}</div>
+            <div class="agents-field-hint">${escapeHtml(t('roster_desc'))}</div>
+          </div>
+        </div>${rows}
+      </div>`;
+}
+
+function wireRoster(body) {
+  const d = state.detail;
+  const host = body.querySelector('[data-roster]');
+  if (!d || !host) return;
+  host.addEventListener('change', (e) => {
+    const any = e.target.closest('tf-toggle[data-roster-any]');
+    const box = e.target.closest('tf-checkbox[data-roster-agent]');
+    if (any) {
+      d.roster = any.hasAttribute('checked') ? null : new Set();
+      host.outerHTML = renderRoster(d);
+      wireRoster(body);
+    } else if (box) {
+      const checked = e.detail?.checked ?? box.hasAttribute('checked');
+      if (checked) d.roster.add(box.dataset.rosterAgent);
+      else d.roster.delete(box.dataset.rosterAgent);
+    } else {
+      return;
+    }
+    markDirty();
+  });
+}
+
 function wireConfigInputs(body) {
   const d = state.detail;
   if (!d) return;
+  wireRoster(body);
   const readField = (el) => {
     const key = el.getAttribute('data-cfg') || el.getAttribute('data-cfg-slider') || el.getAttribute('data-cfg-toggle');
     if (!key) return;

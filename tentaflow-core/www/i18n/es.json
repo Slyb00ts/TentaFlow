@@ -2346,6 +2346,8 @@
     "tools_install_footer": "Las herramientas de este paquete se desbloquean al instalar una instancia.",
     "slider_subagents_desc": "Cuántas tareas puede delegar el agente a la vez (agent_spawn). 0 = delegación bloqueada.",
     "slider_depth_desc": "Cuántos niveles puede seguir delegando un subagente.",
+    "label_roster_any": "Puede delegar en cualquier agente",
+    "roster_desc": "Desactiva para elegir los agentes a los que este puede delegar tareas. Sin ninguno marcado no delega en nadie.",
     "tools_summary_more": "+{count} más",
     "runs_title": "Ejecuciones de agentes",
     "runs_sub": "Todas las ejecuciones de agentes de esta organización",

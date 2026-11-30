@@ -2346,6 +2346,8 @@
     "tools_install_footer": "Les outils de ce paquet se débloquent après l’installation d’une instance.",
     "slider_subagents_desc": "Combien de tâches l’agent peut déléguer simultanément (agent_spawn). 0 = délégation bloquée.",
     "slider_depth_desc": "Sur combien de niveaux un sous-agent peut continuer à déléguer.",
+    "label_roster_any": "Peut déléguer à n'importe quel agent",
+    "roster_desc": "Désactivez pour choisir les agents auxquels celui-ci peut déléguer des tâches. Sans aucune case cochée, il ne délègue à personne.",
     "tools_summary_more": "+{count} de plus",
     "runs_title": "Exécutions des agents",
     "runs_sub": "Toutes les exécutions d’agents de cette organisation",
