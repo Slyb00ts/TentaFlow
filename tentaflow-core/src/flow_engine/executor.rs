@@ -203,16 +203,24 @@ fn envelope_snapshot(
 /// reasoning, tool calls) rather than the text payload alone. A step that
 /// appended no assistant turn falls back to its payload.
 fn llm_turn_snapshot(envelope: &FlowEnvelope) -> String {
-    use crate::flow_engine::envelope::ChatRole;
-    match envelope
-        .context
-        .messages
-        .last()
-        .filter(|message| message.role == ChatRole::Assistant)
-    {
+    match appended_assistant_turn(envelope) {
         Some(turn) => serde_json::to_string_pretty(turn).unwrap_or_default(),
         None => snapshot_text(&envelope_snapshot(envelope, None)),
     }
+}
+
+/// The assistant turn a model step appended. A step whose tool call was
+/// rejected (`LlmNodeAdapter::sanitize_tool_calls`) puts a user note after its
+/// turn, so the turn is the last message or the one right before that note.
+fn appended_assistant_turn(envelope: &FlowEnvelope) -> Option<&ChatMessage> {
+    use crate::flow_engine::envelope::ChatRole;
+    envelope
+        .context
+        .messages
+        .iter()
+        .rev()
+        .take(2)
+        .find(|message| message.role == ChatRole::Assistant)
 }
 
 fn snapshot_text(value: &serde_json::Value) -> String {
@@ -1573,12 +1581,7 @@ async fn stream_llm_member(
     match &result {
         Ok(envelope) => {
             if ctx.progress.wants_io() {
-                let turn = envelope
-                    .context
-                    .messages
-                    .last()
-                    .and_then(|message| serde_json::to_string_pretty(message).ok());
-                emit_node_io(ctx, &node.id, None, turn);
+                emit_node_io(ctx, &node.id, None, Some(llm_turn_snapshot(envelope)));
             }
             emit_node_finished(ctx, &node.id, &TraceStatus::Ok);
         }
@@ -2794,7 +2797,7 @@ async fn finalize_streaming_flow(
     let mut cancelled = false;
     let mut text_buf = String::new();
     let mut reasoning_buf = String::new();
-    let mut io_answer: Option<String> = None;
+    let mut io_answer: Option<serde_json::Value> = None;
     let mut last_finish: Option<FinishReason> = None;
     let mut last_usage: Option<TokenUsage> = None;
     let mut last_perf: Option<GenPerf> = None;
@@ -2942,14 +2945,15 @@ async fn finalize_streaming_flow(
         {
             final_envelope.context.messages.push(user);
         }
-        io_answer = Some(if reasoning_buf.is_empty() {
-            text_buf.clone()
-        } else {
-            format!("[reasoning]\n{reasoning_buf}\n\n[answer]\n{text_buf}")
-        });
         final_envelope.payload = FlowValue::Text(text_buf.clone());
         let mut assistant = ChatMessage::assistant(text_buf);
         assistant.reasoning_content = (!reasoning_buf.is_empty()).then_some(reasoning_buf);
+        // The step records the turn in the shape every other model step uses,
+        // so the reasoning stays a field of its own instead of prose around
+        // the answer that a reader of the log would have to split again.
+        if inputs.progress.wants_io() {
+            io_answer = serde_json::to_value(&assistant).ok();
+        }
         final_envelope.context.messages.push(assistant);
     }
 
@@ -2971,8 +2975,11 @@ async fn finalize_streaming_flow(
     // §3.11 C - producer NodeFinished once the stream settles.
     if inputs.progress.wants_io() {
         let answer = match (io_answer, &error) {
-            (Some(answer), Some(message)) => format!("{answer}\n[error] {message}"),
-            (Some(answer), None) => answer,
+            (Some(mut turn), Some(message)) => {
+                turn["error"] = serde_json::Value::String(message.clone());
+                serde_json::to_string_pretty(&turn).unwrap_or_default()
+            }
+            (Some(turn), None) => serde_json::to_string_pretty(&turn).unwrap_or_default(),
             (None, Some(message)) => format!("[error] {message}"),
             (None, None) => String::new(),
         };
@@ -6760,6 +6767,312 @@ mod first_token_tests {
             })
             .collect();
         assert_eq!(statuses, vec!["failed"]);
+    }
+}
+
+#[cfg(test)]
+mod step_reasoning_record_tests {
+    //! A model step's recorded output keeps the reasoning the model returned as
+    //! a field of the assistant turn, beside the text and the tool calls - for
+    //! a blocking call, a plain stream and every call of a streamed harness
+    //! loop. The event log is where a run's reasoning is harvested from.
+    use super::{execute_blocking, execute_streaming};
+    use crate::db::DbPool;
+    use crate::flow_engine::cache::CompiledFlow;
+    use crate::flow_engine::dispatchers::{LlmDispatcher, LlmRequest, LlmResponse};
+    use crate::flow_engine::envelope::{
+        FinishReason, FlowEnvelope, FlowValue, LlmStreamChunk, LlmToolCall, TokenUsage,
+        ToolCallDelta,
+    };
+    use crate::flow_engine::node_adapter::{
+        test_support::{stub_ctx, CapturingProgress},
+        AdapterRegistry,
+    };
+    use crate::flow_engine::node_adapters::{
+        LlmNodeAdapter, OutputNodeAdapter, TriggerNodeAdapter,
+    };
+    use anyhow::Result;
+    use async_trait::async_trait;
+    use futures::stream::{BoxStream, StreamExt};
+    use serde_json::{json, Value};
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    fn db() -> DbPool {
+        let pool = crate::db::init(Path::new(":memory:")).expect("in-memory db");
+        pool.write()
+            .expect("db lock")
+            .execute(
+                "INSERT INTO flows (id, name, flow_json, status) VALUES ('0', 'test', '{}', 'active')",
+                [],
+            )
+            .expect("seed flow");
+        pool
+    }
+
+    fn registry() -> Arc<AdapterRegistry> {
+        let mut r = AdapterRegistry::new();
+        r.register(Arc::new(TriggerNodeAdapter::new()));
+        r.register(Arc::new(OutputNodeAdapter::new()));
+        r.register_llm(Arc::new(LlmNodeAdapter::new()));
+        Arc::new(r)
+    }
+
+    /// Answers each call with the next scripted response: a blocking one, or
+    /// the chunks of a stream.
+    struct ScriptedLlm {
+        blocking: Mutex<Vec<LlmResponse>>,
+        streams: Mutex<Vec<Vec<LlmStreamChunk>>>,
+    }
+
+    impl ScriptedLlm {
+        fn blocking(responses: Vec<LlmResponse>) -> Arc<Self> {
+            Arc::new(Self {
+                blocking: Mutex::new(responses),
+                streams: Mutex::new(Vec::new()),
+            })
+        }
+        fn streaming(streams: Vec<Vec<LlmStreamChunk>>) -> Arc<Self> {
+            Arc::new(Self {
+                blocking: Mutex::new(Vec::new()),
+                streams: Mutex::new(streams),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl LlmDispatcher for ScriptedLlm {
+        async fn execute_chat(&self, _req: LlmRequest) -> Result<LlmResponse> {
+            Ok(self.blocking.lock().unwrap().remove(0))
+        }
+        async fn stream_chat(
+            &self,
+            _req: LlmRequest,
+        ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>> {
+            let chunks = self.streams.lock().unwrap().remove(0);
+            Ok(futures::stream::iter(chunks.into_iter().map(Ok)).boxed())
+        }
+    }
+
+    fn reasoning(text: &str) -> LlmStreamChunk {
+        LlmStreamChunk {
+            reasoning_delta: Some(text.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn text(text: &str) -> LlmStreamChunk {
+        LlmStreamChunk {
+            text_delta: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn finish() -> LlmStreamChunk {
+        LlmStreamChunk {
+            finish_reason: Some(FinishReason::Stop),
+            ..Default::default()
+        }
+    }
+
+    fn compile(flow: Value, registry: &Arc<AdapterRegistry>) -> Arc<CompiledFlow> {
+        Arc::new(CompiledFlow::from_json("0", &flow.to_string(), registry).expect("compile"))
+    }
+
+    fn prompt() -> FlowEnvelope {
+        let mut initial = FlowEnvelope::empty();
+        initial.payload = FlowValue::Text("ile wynosi opłata?".into());
+        initial
+    }
+
+    fn turn(recorded: &str) -> Value {
+        serde_json::from_str(recorded)
+            .unwrap_or_else(|e| panic!("the recorded output is a JSON turn ({e}): {recorded}"))
+    }
+
+    #[tokio::test]
+    async fn a_blocking_step_records_reasoning_beside_the_answer() {
+        let registry = registry();
+        let compiled = compile(
+            json!({
+                "nodes": [
+                    {"id": "t", "type": "trigger", "config": {}},
+                    {"id": "l", "type": "llm", "config": {"model": "teacher"}},
+                    {"id": "o", "type": "output", "config": {}}
+                ],
+                "edges": [
+                    {"from": "t", "to": "l", "from_port": "text"},
+                    {"from": "l", "to": "o", "from_port": "full", "to_port": "text"}
+                ]
+            }),
+            &registry,
+        );
+        let capture = Arc::new(CapturingProgress::keeping_io());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        ctx.llm = ScriptedLlm::blocking(vec![LlmResponse {
+            model: None,
+            audio: None,
+            content: "9,00 zł [F2].".into(),
+            reasoning_content: Some("Fragment F2 podaje stawkę.".into()),
+            usage: TokenUsage::default(),
+            finish_reason: FinishReason::Stop,
+            tool_calls: Vec::new(),
+        }]);
+
+        let outcome = execute_blocking(db(), compiled, prompt(), ctx, registry)
+            .await
+            .expect("execute_blocking");
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+
+        let outputs = capture.outputs_of("l");
+        let recorded = turn(outputs.last().expect("the llm step recorded its output"));
+        assert_eq!(recorded["content"], "9,00 zł [F2].");
+        assert_eq!(recorded["reasoning_content"], "Fragment F2 podaje stawkę.");
+    }
+
+    /// A call cut by the token budget in the middle of a tool call leaves a
+    /// note after the turn; the turn, with its reasoning, is still the step's.
+    #[tokio::test]
+    async fn a_blocking_step_cut_mid_tool_call_still_records_its_reasoning() {
+        let registry = registry();
+        let compiled = compile(
+            json!({
+                "nodes": [
+                    {"id": "t", "type": "trigger", "config": {}},
+                    {"id": "l", "type": "llm", "config": {"model": "teacher"}},
+                    {"id": "o", "type": "output", "config": {}}
+                ],
+                "edges": [
+                    {"from": "t", "to": "l", "from_port": "text"},
+                    {"from": "l", "to": "o", "from_port": "full", "to_port": "text"}
+                ]
+            }),
+            &registry,
+        );
+        let capture = Arc::new(CapturingProgress::keeping_io());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        ctx.llm = ScriptedLlm::blocking(vec![LlmResponse {
+            model: None,
+            audio: None,
+            content: String::new(),
+            reasoning_content: Some("Zapiszę plik.".into()),
+            usage: TokenUsage::default(),
+            finish_reason: FinishReason::Length,
+            tool_calls: vec![LlmToolCall {
+                id: "call-1".into(),
+                name: "files.write".into(),
+                arguments: "{\"content\": \"po".into(),
+            }],
+        }]);
+
+        execute_blocking(db(), compiled, prompt(), ctx, registry)
+            .await
+            .expect("execute_blocking");
+
+        let outputs = capture.outputs_of("l");
+        let recorded = turn(outputs.last().expect("the llm step recorded its output"));
+        assert_eq!(recorded["role"], "assistant");
+        assert_eq!(recorded["reasoning_content"], "Zapiszę plik.");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_step_records_reasoning_as_a_field_not_in_the_text() {
+        let registry = registry();
+        let compiled = compile(
+            json!({
+                "nodes": [
+                    {"id": "t", "type": "trigger", "config": {}},
+                    {"id": "l", "type": "llm", "config": {"model": "teacher"}},
+                    {"id": "o", "type": "output", "config": {"mode": "stream"}}
+                ],
+                "edges": [
+                    {"from": "t", "to": "l", "from_port": "text"},
+                    {"from": "l", "to": "o", "from_port": "stream", "to_port": "text"}
+                ]
+            }),
+            &registry,
+        );
+        let capture = Arc::new(CapturingProgress::keeping_io());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        ctx.llm = ScriptedLlm::streaming(vec![vec![
+            reasoning("Fragment F2 "),
+            reasoning("podaje stawkę."),
+            text("9,00 zł"),
+            text(" [F2]."),
+            finish(),
+        ]]);
+
+        let exec = execute_streaming(db(), compiled, prompt(), ctx, registry)
+            .await
+            .expect("execute_streaming");
+        let mut stream = exec.stream;
+        while stream.next().await.is_some() {}
+        let _ = exec.outcome.await;
+
+        let outputs = capture.outputs_of("l");
+        let recorded = turn(
+            outputs
+                .last()
+                .expect("the streamed step recorded its output"),
+        );
+        assert_eq!(recorded["content"], "9,00 zł [F2].");
+        assert_eq!(recorded["reasoning_content"], "Fragment F2 podaje stawkę.");
+    }
+
+    /// Every call of a streamed harness loop is a step of its own, and each
+    /// keeps its reasoning - also the call that ends in a tool call.
+    #[tokio::test]
+    async fn each_call_of_a_streamed_loop_records_its_reasoning_and_tool_calls() {
+        let registry = registry();
+        let compiled = compile(
+            json!({
+                "nodes": [
+                    {"id": "t", "type": "trigger", "config": {}},
+                    {"id": "l", "type": "llm", "region": "loop1",
+                     "config": {"model": "teacher", "loop_max_iterations": 5}},
+                    {"id": "o", "type": "output", "config": {"mode": "stream"}}
+                ],
+                "edges": [
+                    {"from": "t", "to": "l", "from_port": "text", "to_port": "in"},
+                    {"from": "l", "to": "l", "from_port": "full", "to_port": "in", "kind": "loop_back"},
+                    {"from": "l", "to": "o", "from_port": "stream", "to_port": "text"}
+                ]
+            }),
+            &registry,
+        );
+        let mut call = finish();
+        call.tool_calls = vec![ToolCallDelta {
+            index: 0,
+            id: Some("call-1".into()),
+            function_name: Some("core.project_search".into()),
+            arguments_delta: Some("{\"query\": \"opłata\"}".into()),
+        }];
+        let capture = Arc::new(CapturingProgress::keeping_io());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        ctx.llm = ScriptedLlm::streaming(vec![
+            vec![reasoning("Muszę poszukać."), call],
+            vec![reasoning("Mam fragment."), text("9,00 zł [F2]."), finish()],
+        ]);
+
+        let exec = execute_streaming(db(), compiled, prompt(), ctx, registry)
+            .await
+            .expect("execute_streaming");
+        let mut stream = exec.stream;
+        while stream.next().await.is_some() {}
+        let _ = exec.outcome.await;
+
+        let outputs = capture.outputs_of("l");
+        assert!(outputs.len() >= 2, "one record per call: {outputs:?}");
+        let first = turn(&outputs[0]);
+        assert_eq!(first["reasoning_content"], "Muszę poszukać.");
+        assert_eq!(first["tool_calls"][0]["name"], "core.project_search");
+        let second = turn(&outputs[1]);
+        assert_eq!(second["reasoning_content"], "Mam fragment.");
+        assert_eq!(second["content"], "9,00 zł [F2].");
     }
 }
 

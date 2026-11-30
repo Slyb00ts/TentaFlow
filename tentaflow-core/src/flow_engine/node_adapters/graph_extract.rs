@@ -162,7 +162,7 @@ impl NodeAdapter for GraphExtractNodeAdapter {
 #[cfg(feature = "graph")]
 pub(crate) mod extraction {
     use super::*;
-    use crate::flow_engine::dispatchers::llm::LlmRequest;
+    use crate::flow_engine::dispatchers::llm::{LlmRequest, LlmResponse};
     use crate::flow_engine::envelope::{ChatMessage, FlowValue};
     use crate::flow_engine::node_adapters::rag_multihop::extract_json_object;
     use crate::flow_engine::node_adapters::{block_agent, block_agent_at, setting_usize, BlockAgent};
@@ -527,15 +527,22 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
         });
         let result = ask_model(node, envelope, ctx, step, user).await;
         if let Some(input) = input {
+            // Recorded as the assistant turn, like an `llm` step: a reasoning
+            // model's thinking is part of what the call produced and stays a
+            // field beside the answer.
+            let output = result.as_ref().ok().map(|response| {
+                let mut turn = ChatMessage::assistant(response.content.clone());
+                turn.reasoning_content = response.reasoning_content.clone();
+                crate::events::step_io::limit_side(
+                    serde_json::to_string_pretty(&turn).unwrap_or_default(),
+                )
+            });
             ctx.progress.emit(
                 &ctx.progress_scope,
                 ProgressEvent::NodeIo {
                     node_id: call_id.clone(),
                     input: Some(crate::events::step_io::limit_side(input)),
-                    output: result
-                        .as_ref()
-                        .ok()
-                        .map(|answer| crate::events::step_io::limit_side(answer.clone())),
+                    output,
                 },
             );
         }
@@ -546,7 +553,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
                 status: if result.is_ok() { "ok" } else { "error" }.to_string(),
             },
         );
-        result
+        result.map(|response| response.content)
     }
 
     async fn ask_model(
@@ -555,7 +562,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
         ctx: &ExecutionContext,
         step: &Step,
         user: String,
-    ) -> Result<String> {
+    ) -> Result<LlmResponse> {
         let mut req = LlmRequest::new(step.model.clone(), ctx.provenance());
         req.messages = vec![
             ChatMessage::system(step.system_prompt.as_str()),
@@ -574,7 +581,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         req.correlation_id = ctx.correlation_id.clone();
-        Ok(ctx.llm.execute_chat(req).await?.content)
+        ctx.llm.execute_chat(req).await
     }
 
     /// Reads one batch of chunk text: the entity step when the block has one,
@@ -1461,6 +1468,75 @@ mod tests {
 {"entities":[{"name":"Albert Einstein","type":"person"},{"name":"ETH Zurich","type":"org"}],
  "relations":[{"source":"Albert Einstein","relation":"worked_at","target":"ETH Zurich"}]}
 ```"#;
+
+        /// A model call the block makes by itself is a step of its own, and
+        /// its record keeps the reasoning the model returned beside the answer
+        /// the block goes on to parse.
+        #[tokio::test]
+        async fn a_model_call_of_the_block_records_its_reasoning() {
+            struct Thinking;
+            #[async_trait]
+            impl LlmDispatcher for Thinking {
+                async fn execute_chat(&self, _req: LlmRequest) -> Result<LlmResponse> {
+                    Ok(LlmResponse {
+                        model: None,
+                        audio: None,
+                        content: ANSWER.to_string(),
+                        reasoning_content: Some("Einstein to osoba.".into()),
+                        usage: TokenUsage::default(),
+                        finish_reason: FinishReason::Stop,
+                        tool_calls: Vec::new(),
+                    })
+                }
+                async fn stream_chat(
+                    &self,
+                    _req: LlmRequest,
+                ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>> {
+                    unreachable!("graph_extract uses execute_chat only");
+                }
+            }
+
+            let capture = Arc::new(
+                crate::flow_engine::node_adapter::test_support::CapturingProgress::keeping_io(),
+            );
+            let mut ctx = stub_ctx();
+            ctx.llm = Arc::new(Thinking);
+            ctx.progress = capture.clone();
+            let step = extraction::Step {
+                model: "teacher".into(),
+                system_prompt: "extract".into(),
+                temperature: 0.0,
+                max_tokens: None,
+            };
+
+            let answer = extraction::ask(
+                &node(json!({})),
+                &FlowEnvelope::empty(),
+                &ctx,
+                &step,
+                "relations",
+                "<<<CHUNK>>>".into(),
+            )
+            .await
+            .expect("the call answers");
+            assert_eq!(answer, ANSWER, "the block still parses the answer alone");
+
+            let recorded = capture
+                .events()
+                .into_iter()
+                .find_map(|(_, event)| match event {
+                    crate::flow_engine::dispatchers::ProgressEvent::NodeIo {
+                        node_id,
+                        output: Some(output),
+                        ..
+                    } if node_id.starts_with("ge1/relations#") => Some(output),
+                    _ => None,
+                })
+                .expect("the call recorded its output");
+            let turn: serde_json::Value = serde_json::from_str(&recorded).unwrap();
+            assert_eq!(turn["content"], ANSWER);
+            assert_eq!(turn["reasoning_content"], "Einstein to osoba.");
+        }
 
         /// The load-bearing one: the collection has to be created AT
         /// `ctx.graph_home`. `upsert_*_with_quota` passes `None` as the creation

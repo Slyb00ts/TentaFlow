@@ -980,11 +980,36 @@ pub mod test_support {
     #[derive(Default)]
     pub struct CapturingProgress {
         events: Mutex<Vec<(String, super::super::dispatchers::ProgressEvent)>>,
+        keeps_io: bool,
     }
 
     impl CapturingProgress {
         pub fn new() -> Self {
             Self::default()
+        }
+
+        /// A sink that also asks for step content, like the event log does,
+        /// so the engine builds the `NodeIo` events a test wants to read.
+        pub fn keeping_io() -> Self {
+            Self {
+                keeps_io: true,
+                ..Self::default()
+            }
+        }
+
+        /// The output of every `NodeIo` reported for `node_id`, in order.
+        pub fn outputs_of(&self, node_id: &str) -> Vec<String> {
+            self.events()
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    super::super::dispatchers::ProgressEvent::NodeIo {
+                        node_id: id,
+                        output: Some(output),
+                        ..
+                    } if id == node_id => Some(output),
+                    _ => None,
+                })
+                .collect()
         }
 
         /// Snapshot of all captured events in emission order.
@@ -998,6 +1023,10 @@ pub mod test_support {
             if let Ok(mut g) = self.events.lock() {
                 g.push((scope.to_string(), event));
             }
+        }
+
+        fn wants_io(&self) -> bool {
+            self.keeps_io
         }
     }
 
