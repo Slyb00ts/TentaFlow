@@ -133,7 +133,7 @@ pub fn apply_prompt_mode_response(response: &mut ChatCompletionResponse, tools: 
 /// The text of a prompt-mode answer without its call markup, and the calls it
 /// carried with their arguments coerced against the tool schemas.
 fn read_prompt_mode_text(text: &str, tools: &[Tool]) -> (String, Vec<ToolCall>) {
-    let (cleaned, calls) = parse_tool_calls(text);
+    let (cleaned, calls) = parse_tool_calls(text, &offered_names(tools));
     // Runs even when no call was parsed: a response cut short by the token
     // budget leaves a dangling `<tool_call>` opener in an otherwise ordinary
     // answer, and that fragment used to reach the chat bubble verbatim.
@@ -165,6 +165,10 @@ fn read_prompt_mode_text(text: &str, tools: &[Tool]) -> (String, Vec<ToolCall>) 
     (cleaned, tool_calls)
 }
 
+fn offered_names(tools: &[Tool]) -> Vec<&str> {
+    tools.iter().map(|t| t.function.name.as_str()).collect()
+}
+
 /// What opens a tool call in any notation `parse_tool_calls` reads.
 const CALL_OPENERS: [&str; 3] = [OPEN_TAG, GEMMA_OPEN, "<｜DSML｜"];
 
@@ -186,6 +190,8 @@ pub fn read_prompt_mode_stream<E: Send + 'static>(
         /// whole call markup once one opened.
         held: String,
         calling: bool,
+        /// Whether `held` begins a line, where a call without markup may start.
+        line_start: bool,
         /// The last chunk seen, as the frame of a chunk made up at the end.
         frame: Option<ChatCompletionChunk>,
         done: bool,
@@ -197,11 +203,30 @@ pub fn read_prompt_mode_stream<E: Send + 'static>(
             if self.calling {
                 return String::new();
             }
-            if let Some(at) = CALL_OPENERS.iter().filter_map(|o| self.held.find(o)).min() {
+            let offered = offered_names(&self.tools);
+            // Lines of `held` a call without markup may start: the next line
+            // that opens one, and the last line while it may still grow into one.
+            let mut bare_at = None;
+            let mut growing_at = None;
+            let line_starts = self
+                .held
+                .match_indices('\n')
+                .map(|(at, _)| at + 1);
+            for line in self.line_start.then_some(0).into_iter().chain(line_starts) {
+                let end = self.held[line..].find('\n').map_or(self.held.len(), |n| line + n);
+                match bare_call_starts(&self.held[line..end], &offered) {
+                    Some(true) => {
+                        bare_at = Some(line);
+                        break;
+                    }
+                    Some(false) if end == self.held.len() => growing_at = Some(line),
+                    _ => {}
+                }
+            }
+            let marked_at = CALL_OPENERS.iter().filter_map(|o| self.held.find(o)).min();
+            if let Some(at) = marked_at.into_iter().chain(bare_at).min() {
                 self.calling = true;
-                let shown = self.held[..at].to_string();
-                self.held.drain(..at);
-                return shown;
+                return self.show_up_to(at);
             }
             // Keep the longest tail that an opener could still grow out of.
             let keep = (1..=self.held.len())
@@ -212,8 +237,15 @@ pub fn read_prompt_mode_stream<E: Send + 'static>(
                     CALL_OPENERS.iter().any(|o| o.starts_with(tail))
                 })
                 .unwrap_or(0);
-            let shown = self.held[..self.held.len() - keep].to_string();
-            self.held.drain(..self.held.len() - keep);
+            let at = growing_at.map_or(self.held.len() - keep, |g| g.min(self.held.len() - keep));
+            self.show_up_to(at)
+        }
+
+        fn show_up_to(&mut self, at: usize) -> String {
+            let shown: String = self.held.drain(..at).collect();
+            if !shown.is_empty() {
+                self.line_start = shown.ends_with('\n');
+            }
             shown
         }
 
@@ -262,6 +294,7 @@ pub fn read_prompt_mode_stream<E: Send + 'static>(
         tools,
         held: String::new(),
         calling: false,
+        line_start: true,
         frame: None,
         done: false,
     };
@@ -415,13 +448,109 @@ fn strip_tool_call_tags(s: &str) -> std::borrow::Cow<'_, str> {
 ///
 /// DeepSeek models answer the same prompt in their own DSML markup instead
 /// (see [`parse_dsml_calls`]); both forms are accepted in one turn.
-pub fn parse_tool_calls(text: &str) -> (String, Vec<LlmToolCall>) {
+///
+/// `offered` are the names of the tools the model was given. A call written
+/// with no markup at all (see [`parse_bare_calls`]) is read only for one of
+/// them.
+pub fn parse_tool_calls(text: &str, offered: &[&str]) -> (String, Vec<LlmToolCall>) {
     let (text, mut calls) = parse_tagged_calls(text);
     let (text, dsml) = parse_dsml_calls(&text, calls.len());
     calls.extend(dsml);
     let (text, gemma) = parse_gemma_calls(&text, calls.len());
     calls.extend(gemma);
+    let (text, bare) = parse_bare_calls(&text, calls.len(), offered);
+    calls.extend(bare);
     (text, calls)
+}
+
+/// Calls a small Gemma writes with no markup around them, both seen in chat
+/// answers where the call was shown to the user and nothing ran:
+///
+/// ```text
+/// core.agent_spawn(agent_name="researcher", tasks=[{"task": "…"}])
+/// core.agent_spawn{agent_name:<|"|>researcher<|"|>,tasks:[{task:<|"|>…<|"|>}]}
+/// ```
+///
+/// Without markup nothing but the name tells such a call from a sentence or a
+/// code sample, so it counts only when it names a tool the model was offered,
+/// starts a line (or the text, or follows the previous call) and its brackets
+/// close. Text around it stays, as around a marked Gemma call.
+fn parse_bare_calls(text: &str, first_idx: usize, offered: &[&str]) -> (String, Vec<LlmToolCall>) {
+    if offered.is_empty() {
+        return (text.to_string(), Vec::new());
+    }
+    let mut calls = Vec::new();
+    let mut cleaned = String::with_capacity(text.len());
+    // `pos` is copied up to; `line` is where the next candidate line starts.
+    let mut pos = 0;
+    let mut line = 0;
+    loop {
+        let indent = text[line..].len() - text[line..].trim_start_matches([' ', '\t']).len();
+        let start = line + indent;
+        if let Some((name, arguments, len)) = read_bare_call(&text[start..], offered) {
+            cleaned.push_str(&text[pos..line]);
+            calls.push(LlmToolCall {
+                id: generate_call_id(first_idx + calls.len(), &text[start..start + len]),
+                name,
+                arguments: arguments.to_string(),
+            });
+            pos = start + len;
+            line = pos;
+            continue;
+        }
+        match text[line..].find('\n') {
+            Some(nl) => line += nl + 1,
+            None => break,
+        }
+    }
+    if calls.is_empty() {
+        return (text.to_string(), calls);
+    }
+    cleaned.push_str(&text[pos..]);
+    let cleaned = cleaned.replace(GEMMA_HANDOVER, "");
+    (collapse_blank_lines(&cleaned), calls)
+}
+
+/// One call at the start of `src` - an offered name right before `{` or `(` -
+/// as its name, its arguments and the bytes it takes, a closer the model
+/// trailed after it included.
+fn read_bare_call(src: &str, offered: &[&str]) -> Option<(String, serde_json::Value, usize)> {
+    offered.iter().find_map(|name| {
+        let rest = src.strip_prefix(*name)?;
+        let mut reader = GemmaArgs { src: rest };
+        let arguments = match rest.chars().next()? {
+            '{' => reader.value(Within::Array)?,
+            '(' => reader.call_arguments()?,
+            _ => return None,
+        };
+        if !arguments.is_object() {
+            return None;
+        }
+        let mut len = src.len() - reader.src.len();
+        if src[len..].starts_with(GEMMA_CLOSE) {
+            len += GEMMA_CLOSE.len();
+        }
+        Some((name.to_string(), arguments, len))
+    })
+}
+
+/// Whether `line` (the text since a line start) is, or may still grow into,
+/// the start of a call [`parse_bare_calls`] reads: `Some(true)` once an
+/// offered name is followed by its opening bracket, `Some(false)` while it is
+/// a prefix of one.
+fn bare_call_starts(line: &str, offered: &[&str]) -> Option<bool> {
+    let line = line.trim_start_matches([' ', '\t']);
+    let mut growing = false;
+    for name in offered {
+        for bracket in ['{', '('] {
+            let opener = format!("{name}{bracket}");
+            if line.starts_with(&opener) {
+                return Some(true);
+            }
+            growing |= opener.starts_with(line);
+        }
+    }
+    growing.then_some(false)
 }
 
 use crate::routing::gemma_tools::{
@@ -530,13 +659,22 @@ fn parse_gemma_call_body(inner: &str) -> Option<(String, serde_json::Value)> {
         return None;
     }
     let mut reader = GemmaArgs { src: &body[brace..] };
-    let arguments = reader.value(false)?;
+    let arguments = reader.value(Within::Array)?;
     arguments.is_object().then(|| (name.to_string(), arguments))
 }
 
 /// Reader of Gemma's argument notation: JSON with bare keys and `<|"|>` strings.
 struct GemmaArgs<'a> {
     src: &'a str,
+}
+
+/// The container a value is read in, which decides where an unquoted scalar ends.
+#[derive(Clone, Copy)]
+enum Within {
+    Object,
+    Array,
+    /// The `key=value` list of a Python-style call.
+    Call,
 }
 
 impl GemmaArgs<'_> {
@@ -572,7 +710,7 @@ impl GemmaArgs<'_> {
         None
     }
 
-    fn value(&mut self, in_object: bool) -> Option<serde_json::Value> {
+    fn value(&mut self, within: Within) -> Option<serde_json::Value> {
         self.skip_ws();
         if self.src.starts_with('{') {
             return self.object();
@@ -583,7 +721,7 @@ impl GemmaArgs<'_> {
         if let Some(text) = self.quoted() {
             return Some(serde_json::Value::String(text));
         }
-        let raw = self.bare(in_object);
+        let raw = self.bare(within);
         Some(match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(value) if !value.is_string() => value,
             _ => serde_json::Value::String(raw.to_string()),
@@ -609,7 +747,7 @@ impl GemmaArgs<'_> {
             if key.is_empty() || !self.eat(":") {
                 return None;
             }
-            let value = self.value(true)?;
+            let value = self.value(Within::Object)?;
             map.insert(key, value);
             if !self.eat(",") && !self.src.trim_start().starts_with('}') {
                 return None;
@@ -625,7 +763,7 @@ impl GemmaArgs<'_> {
             if self.eat("]") {
                 break;
             }
-            items.push(self.value(false)?);
+            items.push(self.value(Within::Array)?);
             if !self.eat(",") && !self.src.trim_start().starts_with(']') {
                 return None;
             }
@@ -633,17 +771,47 @@ impl GemmaArgs<'_> {
         Some(serde_json::Value::Array(items))
     }
 
+    /// `(key=value, …)`: the arguments of a call written the way Python calls a
+    /// function. Positional arguments carry no name to pass on, so they make it
+    /// no call at all.
+    fn call_arguments(&mut self) -> Option<serde_json::Value> {
+        if !self.eat("(") {
+            return None;
+        }
+        let mut map = serde_json::Map::new();
+        loop {
+            if self.eat(")") {
+                break;
+            }
+            let end = self.src.find('=')?;
+            let key = self.src[..end].trim();
+            if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                return None;
+            }
+            let key = key.to_string();
+            self.src = &self.src[end + 1..];
+            let value = self.value(Within::Call)?;
+            map.insert(key, value);
+            if !self.eat(",") && !self.src.trim_start().starts_with(')') {
+                return None;
+            }
+        }
+        Some(serde_json::Value::Object(map))
+    }
+
     /// An unquoted scalar. It ends at the closing bracket of its container or
     /// at a comma after which the container goes on - in an object that is a
-    /// comma followed by the next `key:`, so a sentence with commas in it stays
-    /// one string.
-    fn bare(&mut self, in_object: bool) -> &str {
+    /// comma followed by the next `key:`, in a call the next `key=`, so a
+    /// sentence with commas in it stays one string.
+    fn bare(&mut self, within: Within) -> &str {
         let src = self.src;
         let mut end = src.len();
         for (at, ch) in src.char_indices() {
-            let stops = match ch {
-                '}' | ']' => true,
-                ',' => !in_object || starts_with_key(&src[at + 1..]),
+            let stops = match (ch, within) {
+                ('}' | ']', _) | (')', Within::Call) => true,
+                (',', Within::Array) => true,
+                (',', Within::Object) => starts_with_key(&src[at + 1..], ':'),
+                (',', Within::Call) => starts_with_key(&src[at + 1..], '='),
                 _ => false,
             };
             if stops {
@@ -656,8 +824,8 @@ impl GemmaArgs<'_> {
     }
 }
 
-/// Whether `text` opens with an object key: an identifier followed by a colon.
-fn starts_with_key(text: &str) -> bool {
+/// Whether `text` opens with a key: an identifier followed by `separator`.
+fn starts_with_key(text: &str, separator: char) -> bool {
     let text = text.trim_start();
     if text.starts_with(GEMMA_QUOTE) || text.starts_with('"') {
         return true;
@@ -665,7 +833,7 @@ fn starts_with_key(text: &str) -> bool {
     let ident = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(text.len());
-    ident > 0 && text[ident..].starts_with(':')
+    ident > 0 && text[ident..].starts_with(separator)
 }
 
 fn parse_tagged_calls(text: &str) -> (String, Vec<LlmToolCall>) {
@@ -1301,7 +1469,7 @@ mod tests {
 <｜｜DSML｜｜ parameter name=\"limit\" string=\"false\">5</｜｜DSML｜｜ parameter>
 </｜｜DSML｜｜ invoke>
 </｜｜DSML｜｜ calls>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "core.workspace_info");
@@ -1352,7 +1520,7 @@ mod tests {
             ),
         ];
         for (text, name, args) in cases {
-            let (rest, calls) = parse_tool_calls(text);
+            let (rest, calls) = parse_tool_calls(text, &[]);
             assert_eq!(calls.len(), 1, "{text}");
             assert_eq!(calls[0].name, *name, "{text}");
             assert_eq!(
@@ -1369,14 +1537,14 @@ mod tests {
     #[test]
     fn a_call_packed_into_one_arguments_field_is_unwrapped() {
         let as_string = "<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"core.fs_write\">\n<｜｜DSML｜｜ parameter name=\"arguments\" string=\"true\">{\"path\": \"a.py\", \"content\": \"x\"}</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
-        let (_, calls) = parse_tool_calls(as_string);
+        let (_, calls) = parse_tool_calls(as_string, &[]);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&calls[0].arguments).unwrap(),
             json!({"path": "a.py", "content": "x"})
         );
 
         let after_tag = "<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"core.exec\">\n{\"argv\": [\"python3\", \"-V\"]}\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
-        let (rest, calls) = parse_tool_calls(after_tag);
+        let (rest, calls) = parse_tool_calls(after_tag, &[]);
         assert_eq!(rest, "");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&calls[0].arguments).unwrap(),
@@ -1389,7 +1557,7 @@ mod tests {
     #[test]
     fn several_hybrid_invokes_are_several_calls() {
         let text = "Two files. Let me read them both.\n\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"core.fs_read\",\"path\":\"snake.py\"}</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n<｜｜DSML｜｜ invoke name=\"core.fs_read\",\"path\":\"test_snake.py\"}</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "Two files. Let me read them both.");
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[1].arguments, r#"{"path":"test_snake.py"}"#);
@@ -1404,7 +1572,7 @@ mod tests {
 <｜DSML｜parameter name=\"path\" string=\"true\">src/main.rs</｜DSML｜parameter>
 </｜DSML｜invoke>
 </｜DSML｜function_calls>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "Sprawdzam.");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].arguments, r#"{"path":"src/main.rs"}"#);
@@ -1469,7 +1637,7 @@ mod tests {
             json!({"type":"object","properties":{"x":{"description":"<tool<tool_call>_call>nested</tool_call>"}}}),
         )];
         let section = render_tools_section(&tools);
-        let (_, calls) = parse_tool_calls(&section);
+        let (_, calls) = parse_tool_calls(&section, &[]);
         assert!(calls.is_empty(), "planted block must not parse as a call");
         assert!(!section.contains("<tool_call>{\"name\":\"admin.delete\""));
         let tool_line = section
@@ -1573,7 +1741,7 @@ mod tests {
     #[test]
     fn gemma_native_call_without_quote_tokens_is_read() {
         let text = "<|tool_call>call:core.agent_spawn{agent:researcher,tasks:[{task:Znajdź modele, wraz z wersjami (np. 2B, 7B, itp.) i zastosowaniem.},{task:Opisz różnice.}]}|}<tool_call|>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "core.agent_spawn");
@@ -1589,7 +1757,7 @@ mod tests {
     #[test]
     fn gemma_native_call_with_quote_tokens_and_scalars_is_read() {
         let text = "Sprawdzam.\n<|tool_call>call:core.project_search{query:<|\"|>stawka, próg {2022}<|\"|>,top_k:5,exact:true}<tool_call|>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "Sprawdzam.");
         assert_eq!(
             args_json(&calls[0]),
@@ -1600,7 +1768,7 @@ mod tests {
     #[test]
     fn gemma_native_calls_without_closers_are_each_read() {
         let text = "<|tool_call>call:a.one{}<|tool_call>call:a.two{x:1}";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[1].name, "a.two");
@@ -1610,7 +1778,7 @@ mod tests {
     #[test]
     fn gemma_call_without_its_opener_is_read() {
         let text = "call:core.agent_spawn{agent_name:<|\"|>worker<|\"|>,tasks:[{task:<|\"|>Find it<|\"|>}]}<tool_call|>";
-        let (cleaned, calls) = parse_tool_calls(text);
+        let (cleaned, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1, "{cleaned}");
         assert_eq!(calls[0].name, "core.agent_spawn");
         let args: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
@@ -1619,10 +1787,152 @@ mod tests {
         assert!(cleaned.trim().is_empty(), "{cleaned}");
     }
 
+    const SPAWN: &[&str] = &["core.search", "core.agent_spawn"];
+
+    /// The Python-style call gemma-4-e4b wrote in the chat instead of a call.
+    #[test]
+    fn gemma_python_style_call_of_an_offered_tool_is_read() {
+        let text = "Sprawdzę to.\ncore.agent_spawn(agent_name=\"project-researcher\", tasks=[{\"task\": \"Wyszukaj wszystkie projekty, do których mam dostęp.\"}])\nZaraz wracam.";
+        let (rest, calls) = parse_tool_calls(text, SPAWN);
+        assert_eq!(rest, "Sprawdzę to.\n\nZaraz wracam.");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "core.agent_spawn");
+        assert_eq!(
+            args_json(&calls[0]),
+            json!({"agent_name": "project-researcher", "tasks": [
+                {"task": "Wyszukaj wszystkie projekty, do których mam dostęp."}
+            ]})
+        );
+    }
+
+    #[test]
+    fn gemma_python_style_bare_scalars_and_empty_calls_are_read() {
+        let text = "core.search(query=stawka, próg, top_k=5)\ncore.agent_spawn()";
+        let (rest, calls) = parse_tool_calls(text, SPAWN);
+        assert_eq!(rest, "");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(args_json(&calls[0]), json!({"query": "stawka, próg", "top_k": 5}));
+        assert_eq!(args_json(&calls[1]), json!({}));
+        assert_ne!(calls[0].id, calls[1].id);
+    }
+
+    /// Gemma notation written with neither `call:` nor the opener and closer.
+    #[test]
+    fn gemma_call_without_any_markup_is_read() {
+        let text = "core.agent_spawn{agent_name:<|\"|>project-researcher<|\"|>,tasks:[{task:<|\"|>Wyszukaj projekty, do których mam dostęp.<|\"|>}]}";
+        let (rest, calls) = parse_tool_calls(text, SPAWN);
+        assert_eq!(rest, "");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "core.agent_spawn");
+        assert_eq!(
+            args_json(&calls[0]),
+            json!({"agent_name": "project-researcher", "tasks": [
+                {"task": "Wyszukaj projekty, do których mam dostęp."}
+            ]})
+        );
+    }
+
+    /// The same notation with only the closer, as gemma-4-e4b wrote it after prose.
+    #[test]
+    fn gemma_call_with_only_its_closer_is_read() {
+        let text = "Już sprawdzam.\ncore.agent_spawn{agent_name:<|\"|>project-researcher<|\"|>,tasks:[{task:<|\"|>Wypisz wszystkie projekty.<|\"|>}]}<tool_call|>";
+        let (rest, calls) = parse_tool_calls(text, SPAWN);
+        assert_eq!(rest, "Już sprawdzam.");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "core.agent_spawn");
+        assert_eq!(
+            args_json(&calls[0]),
+            json!({"agent_name": "project-researcher", "tasks": [
+                {"task": "Wypisz wszystkie projekty."}
+            ]})
+        );
+    }
+
+    #[test]
+    fn gemma_call_without_any_markup_takes_a_trailing_closer_with_it() {
+        let text = "  core.search{query:<|\"|>a<|\"|>}<tool_call|><|tool_response>";
+        let (rest, calls) = parse_tool_calls(text, SPAWN);
+        assert_eq!(rest, "");
+        assert_eq!(args_json(&calls[0]), json!({"query": "a"}));
+    }
+
+    /// Without markup only the offered names make a call: the same text with
+    /// another name, or with no tools offered, is an ordinary answer.
+    #[test]
+    fn a_bare_call_of_a_tool_that_was_not_offered_stays_text() {
+        for text in [
+            "core.fs_delete(path=\"/\")",
+            "core.fs_delete{path:<|\"|>/<|\"|>}",
+        ] {
+            let (rest, calls) = parse_tool_calls(text, SPAWN);
+            assert!(calls.is_empty(), "{text}");
+            assert_eq!(rest, text);
+        }
+        let text = "core.search(query=\"a\")";
+        let (rest, calls) = parse_tool_calls(text, &[]);
+        assert!(calls.is_empty());
+        assert_eq!(rest, text);
+    }
+
+    #[test]
+    fn a_bare_call_in_the_middle_of_a_sentence_stays_text() {
+        for text in [
+            "Możesz wywołać core.search(query=\"a\"), żeby to znaleźć.",
+            "Przykład: core.search{query:a}",
+        ] {
+            let (rest, calls) = parse_tool_calls(text, SPAWN);
+            assert!(calls.is_empty(), "{text}");
+            assert_eq!(rest, text);
+        }
+    }
+
+    #[test]
+    fn a_bare_call_whose_brackets_do_not_close_stays_text() {
+        for text in [
+            "core.agent_spawn(agent_name=\"x\", tasks=[{\"task\": \"a\"}]",
+            "core.agent_spawn(agent_name=\"x\", tasks=[{\"task\": \"a\"})",
+            "core.agent_spawn{agent_name:<|\"|>x<|\"|>,tasks:[{task:a}]",
+            "core.search(\"positional\")",
+        ] {
+            let (rest, calls) = parse_tool_calls(text, SPAWN);
+            assert!(calls.is_empty(), "{text}");
+            assert_eq!(rest, text);
+        }
+    }
+
+    /// The stream holds back a line that is turning into a bare call, and lets
+    /// a line that only started like one go once it turns out to be prose.
+    #[tokio::test]
+    async fn a_streamed_bare_call_leaves_as_a_tool_call_delta() {
+        let out = stream_through(
+            &["Szukam.\ncore.sea", "rch(query=\"a, b\"", ")"],
+            true,
+        )
+        .await;
+        assert_eq!(shown(&out), "Szukam.\n");
+        let last = out.last().unwrap().choices.first().unwrap();
+        assert_eq!(last.finish_reason.as_deref(), Some("tool_calls"));
+        let function = last.delta.tool_calls.as_ref().unwrap()[0].function.as_ref().unwrap();
+        assert_eq!(function.name.as_deref(), Some("core.search"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(function.arguments.as_deref().unwrap()).unwrap(),
+            json!({"query": "a, b"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_streamed_line_that_only_starts_like_a_call_is_shown() {
+        let out = stream_through(&["core", ".sear", "ching is fast, core.search(x=1)"], true).await;
+        assert_eq!(shown(&out), "core.searching is fast, core.search(x=1)");
+        assert!(out.iter().all(|c| c.choices[0].delta.tool_calls.is_none()));
+        // Released before the stream ends, as soon as it stopped looking like a call.
+        assert!(out[0].choices[0].delta.content.is_some());
+    }
+
     #[test]
     fn gemma_block_that_is_not_a_call_stays_in_the_text() {
         let text = "<|tool_call>not a call<tool_call|>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert!(calls.is_empty());
         assert_eq!(rest, text);
     }
@@ -1631,7 +1941,7 @@ mod tests {
     fn parse_single_call_removes_block() {
         let text =
             r#"<tool_call>{"name":"memory.memory_store","arguments":{"fact":"x"}}</tool_call>"#;
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "memory.memory_store");
@@ -1653,7 +1963,7 @@ mod tests {
             "<tool_call>\n</function>\n</tool_call>\n",
         );
 
-        let (clean, calls) = parse_tool_calls(text);
+        let (clean, calls) = parse_tool_calls(text, &[]);
 
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "core.agent_spawn");
@@ -1675,7 +1985,7 @@ mod tests {
     fn an_unparsable_block_with_prose_is_kept() {
         let text = "<tool_call>przepraszam, nie umiem tego wywolac</tool_call>";
 
-        let (clean, calls) = parse_tool_calls(text);
+        let (clean, calls) = parse_tool_calls(text, &[]);
 
         assert!(calls.is_empty());
         assert!(clean.contains("przepraszam"));
@@ -1693,7 +2003,7 @@ mod tests {
             r#"<tool_call>{"name":"search","arguments":{"query":"c"}}"#,
         );
 
-        let (_clean, calls) = parse_tool_calls(text);
+        let (_clean, calls) = parse_tool_calls(text, &[]);
 
         // The last block has no terminator of any kind, so it stays for
         // `strip_truncated_tool_call`; the two before it are unambiguous.
@@ -1738,7 +2048,7 @@ mod tests {
             r#"<tool_call>{"name":"search","arguments":{"query":"c"}}</tool_call>"#,
         );
 
-        let (clean, calls) = parse_tool_calls(text);
+        let (clean, calls) = parse_tool_calls(text, &[]);
 
         assert_eq!(calls.len(), 3, "kazde wywolanie musi zostac sparsowane");
         assert_eq!(args_json(&calls[0])["query"], "a");
@@ -1750,7 +2060,7 @@ mod tests {
     #[test]
     fn parse_multiple_calls_keeps_order_and_unique_ids() {
         let text = "<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call>\n<tool_call>{\"name\":\"b\",\"arguments\":{\"k\":1}}</tool_call>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "a");
@@ -1762,8 +2072,8 @@ mod tests {
     #[test]
     fn parse_call_ids_are_deterministic() {
         let text = r#"<tool_call>{"name":"a","arguments":{}}</tool_call>"#;
-        let (_, first) = parse_tool_calls(text);
-        let (_, second) = parse_tool_calls(text);
+        let (_, first) = parse_tool_calls(text, &[]);
+        let (_, second) = parse_tool_calls(text, &[]);
         assert_eq!(first[0].id, second[0].id);
     }
 
@@ -1771,7 +2081,7 @@ mod tests {
     fn parse_fence_inside_tags() {
         let text =
             "<tool_call>\n```json\n{\"name\":\"a\",\"arguments\":{\"x\":1}}\n```\n</tool_call>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "");
         assert_eq!(calls.len(), 1);
         assert_eq!(args_json(&calls[0]), json!({"x":1}));
@@ -1781,7 +2091,7 @@ mod tests {
     fn parse_fence_wrapping_tags_is_removed_with_block() {
         let text =
             "Sure:\n```json\n<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call>\n```\nDone.";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1);
         assert!(!rest.contains("```"), "fence left behind: {rest:?}");
         assert!(rest.contains("Sure:"));
@@ -1791,7 +2101,7 @@ mod tests {
     #[test]
     fn parse_keeps_surrounding_prose_and_collapses_blanks() {
         let text = "I will store that.\n\n<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call>\n\nAnything else?";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1);
         assert_eq!(rest, "I will store that.\n\nAnything else?");
     }
@@ -1799,7 +2109,7 @@ mod tests {
     #[test]
     fn parse_invalid_json_block_stays_in_text() {
         let text = "before <tool_call>{not valid json}</tool_call> after";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert!(calls.is_empty());
         assert_eq!(rest, text);
     }
@@ -1807,7 +2117,7 @@ mod tests {
     #[test]
     fn parse_block_missing_name_stays_in_text() {
         let text = r#"<tool_call>{"arguments":{"a":1}}</tool_call>"#;
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert!(calls.is_empty());
         assert_eq!(rest, text);
     }
@@ -1815,7 +2125,7 @@ mod tests {
     #[test]
     fn parse_mix_of_valid_and_invalid_blocks() {
         let text = "<tool_call>{bad}</tool_call>\n<tool_call>{\"name\":\"ok\",\"arguments\":{}}</tool_call>";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "ok");
         assert!(rest.contains("<tool_call>{bad}</tool_call>"));
@@ -1825,7 +2135,7 @@ mod tests {
     #[test]
     fn parse_arguments_as_json_string_unwraps_once() {
         let text = r#"<tool_call>{"name":"a","arguments":"{\"k\":\"v\"}"}</tool_call>"#;
-        let (_, calls) = parse_tool_calls(text);
+        let (_, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1);
         assert_eq!(args_json(&calls[0]), json!({"k":"v"}));
     }
@@ -1833,7 +2143,7 @@ mod tests {
     #[test]
     fn parse_missing_arguments_defaults_to_empty_object() {
         let text = r#"<tool_call>{"name":"a"}</tool_call>"#;
-        let (_, calls) = parse_tool_calls(text);
+        let (_, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 1);
         assert_eq!(args_json(&calls[0]), json!({}));
     }
@@ -1841,7 +2151,7 @@ mod tests {
     #[test]
     fn parse_unclosed_tag_leaves_text_untouched() {
         let text = "thinking <tool_call>{\"name\":\"a\"";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert!(calls.is_empty());
         assert_eq!(rest, text);
     }
@@ -1852,7 +2162,7 @@ mod tests {
         // expansion and backward by block B's opening-fence expansion -
         // overlapping removal spans must clamp instead of panicking.
         let text = "```\n<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call>\n```\n<tool_call>{\"name\":\"b\",\"arguments\":{}}</tool_call>\n```";
-        let (rest, calls) = parse_tool_calls(text);
+        let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].name, "a");
         assert_eq!(calls[1].name, "b");
@@ -1864,7 +2174,7 @@ mod tests {
         // The invalid-block warning previews the body; a byte-200 slice
         // would split the multibyte character and panic.
         let text = format!("<tool_call>{}żżżż</tool_call>", "a".repeat(199));
-        let (rest, calls) = parse_tool_calls(&text);
+        let (rest, calls) = parse_tool_calls(&text, &[]);
         assert!(calls.is_empty());
         assert_eq!(rest, text);
     }
