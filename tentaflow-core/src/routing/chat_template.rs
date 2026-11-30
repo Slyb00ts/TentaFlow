@@ -103,6 +103,26 @@ impl ChatTemplate {
         }
     }
 
+    /// The prompt of a conversation that carries tools, for a template whose
+    /// model has a tool notation of its own. `None` for every other template:
+    /// the caller then describes the tools in the system prompt instead.
+    pub fn format_with_tools(
+        &self,
+        messages: &[crate::api::openai::types::Message],
+        tools: &[crate::api::openai::types::Tool],
+        thinking: bool,
+    ) -> Option<String> {
+        match self {
+            ChatTemplate::Gemma { closed_thought } => Some(super::gemma_tools::render(
+                messages,
+                tools,
+                *closed_thought,
+                thinking,
+            )),
+            _ => None,
+        }
+    }
+
     /// Zwraca stop tokeny specyficzne dla szablonu
     pub fn stop_tokens(&self) -> Vec<String> {
         match self {
@@ -118,7 +138,12 @@ impl ChatTemplate {
             ChatTemplate::Llama3 => vec!["<|eot_id|>".to_string()],
             ChatTemplate::Mistral => vec!["[/INST]".to_string()],
             ChatTemplate::MistralSystemTags => vec!["</s>".to_string()],
-            ChatTemplate::Gemma { .. } => vec!["<turn|>".to_string()],
+            // The second one ends a turn that called a tool: the model hands
+            // over with it instead of closing the turn.
+            ChatTemplate::Gemma { .. } => vec![
+                "<turn|>".to_string(),
+                super::gemma_tools::RESPONSE_OPEN.to_string(),
+            ],
             ChatTemplate::Alpaca => vec!["### Instruction:".to_string(), "### Input:".to_string()],
             ChatTemplate::Plain => vec![],
         }

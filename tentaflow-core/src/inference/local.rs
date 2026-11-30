@@ -512,9 +512,19 @@ impl LocalInferenceHandler {
         context_length: Option<u32>,
         tools: Option<&[crate::api::openai::types::Tool]>,
     ) -> GenerateParams {
+        let described = tools.filter(|t| !t.is_empty());
+        // A model without a tool notation of its own reads the tools as a
+        // section of the system prompt. An engine that renders the chat template
+        // itself takes its turns from the same messages.
+        let mut worded = request.messages.clone();
+        if let Some(tools) = described {
+            crate::services::runtime::tool_calling::describe_tools_in_system_prompt(
+                &mut worded,
+                tools,
+            );
+        }
         // Konwertuj wiadomosci OpenAI na ChatMessage
-        let chat_messages: Vec<ChatMessage> = request
-            .messages
+        let chat_messages: Vec<ChatMessage> = worded
             .iter()
             .filter_map(|msg| {
                 let text = match &msg.content {
@@ -562,11 +572,10 @@ impl LocalInferenceHandler {
         }
 
         // Sformatuj prompt wedlug szablonu chatu
-        let prompt = template.format_messages(
-            &chat_messages,
-            true,
-            reasoning_requested(request.reasoning_effort.as_deref()),
-        );
+        let thinking = reasoning_requested(request.reasoning_effort.as_deref());
+        let prompt = described
+            .and_then(|tools| template.format_with_tools(&request.messages, tools, thinking))
+            .unwrap_or_else(|| template.format_messages(&chat_messages, true, thinking));
 
         // Dodaj stop sequences z szablonu
         let mut stop_sequences = request.stop.clone().unwrap_or_default();

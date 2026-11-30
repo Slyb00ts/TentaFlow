@@ -24,7 +24,9 @@
 //     navigation, when absent the widget behaves exactly as before),
 //     cards ("off" suppresses the question/permission cards for hosts that own
 //     a single answering surface elsewhere — the waiting state still shows,
-//     the amber dot and the waiting line stay).
+//     the amber dot and the waiting line stay),
+//     background-only (the bar shows only while a delegated run works or a
+//     card is pending — for a host that words the foreground run itself).
 // Example: const w = document.createElement('tf-agent-activity');
 //          w.labels = { ... }; w.applyEvent(runEvent);
 //          w.addEventListener('agent-cancel', e => cancel(e.detail.runId));
@@ -204,7 +206,7 @@ class TfAgentActivity extends HTMLElement {
   // `variant` stays constructor-read (property-driven, as before); only the two
   // new attributes are observed, so no existing host changes behaviour.
   static get observedAttributes() {
-    return ['level', 'cards'];
+    return ['level', 'cards', 'background-only'];
   }
 
   constructor() {
@@ -371,6 +373,9 @@ class TfAgentActivity extends HTMLElement {
       const childId = ev.runId;
       const parentId = ev.scope || '';
       const child = childId ? this._runs.get(childId) : null;
+      // Delegated whether or not its parent is on the surface: a conversation
+      // sees the child of a run it never held a row for.
+      if (child) child.delegated = true;
       // Only link to a run we already hold: the tree renders from roots down, so
       // pointing at an unknown id would drop the child off the surface entirely.
       // ChildSpawned is published on the parent's own scope, so in practice the
@@ -513,7 +518,7 @@ class TfAgentActivity extends HTMLElement {
   _backgroundCount() {
     let n = 0;
     for (const run of this._runs.values()) {
-      if (run.parentRunId && !TERMINAL_STATUSES.has(run.status)) n += 1;
+      if ((run.parentRunId || run.delegated) && !TERMINAL_STATUSES.has(run.status)) n += 1;
     }
     return n;
   }
@@ -574,8 +579,12 @@ class TfAgentActivity extends HTMLElement {
     const active = this.hasActivity();
     const waiting = this.hasWaiting();
     this._syncClock(active, waiting);
+    // A host that already shows the foreground run in its own surface (the
+    // chat does, beside the answer's waiting dots) asks for the bar only while
+    // a delegated run works in the background or an operator card is pending.
+    const foregroundOnly = this.hasAttribute('background-only') && this._backgroundCount() === 0;
     // Auto-hide: zero footprint when nothing runs and no card is pending.
-    if (!active && !waiting && this._level === 0) {
+    if ((!active || foregroundOnly) && !waiting && this._level === 0) {
       this._root.hidden = true;
       this._root.innerHTML = '';
       return;

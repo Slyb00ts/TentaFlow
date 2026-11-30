@@ -257,11 +257,6 @@
   display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
   background: var(--accent-2); border-radius: 1px; animation: chat-caret .9s steps(1) infinite;
 }
-.chat-msg__status {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
-  font-size: 11.5px; color: var(--text-3);
-}
-.chat-msg__status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); animation: chat-pulse-dot 1.4s ease-in-out infinite; }
 .chat-msg__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .chat-msg__acts { display: flex; gap: 2px; margin-left: auto; opacity: .55; }
 .chat-msg:hover .chat-msg__acts, .chat-msg__acts:focus-within { opacity: 1; }

@@ -8,6 +8,7 @@ pub mod audio_stream;
 pub mod chat;
 pub mod direct_run;
 pub mod chat_template;
+pub mod gemma_tools;
 pub mod documents;
 pub mod embeddings;
 pub mod live_metrics;

@@ -5058,6 +5058,7 @@
     "stop": "Detener la generación",
     "stopped": "Detenido",
     "new_messages": "Mensajes nuevos",
+    "background_results_prompt": "Las tareas delegadas en segundo plano han terminado. Responde ahora con tus propias palabras a la pregunta que trataban, a partir de sus resultados.",
     "attach": "Adjuntar archivo",
     "attach_too_big": "El archivo «{name}» supera los {kb} KB.",
     "attach_binary": "El archivo «{name}» no es de texto — se admiten archivos de texto y de código.",

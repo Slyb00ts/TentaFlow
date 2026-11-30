@@ -574,7 +574,9 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     let inputTokens = MLXArray(Array(tokenIds[sharedCount...]))
                     let input = LMInput(tokens: inputTokens)
 
-                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>"]
+                    // The last one is how Gemma hands the turn over after a tool
+                    // call; past it the model would write the tool's answer itself.
+                    let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>", "<|tool_response>"]
 
                     // Flaga OOM w scope `perform` (jak `lastOutput`) — unika
                     // mutacji zmiennej func-scope w @Sendable token-closure.

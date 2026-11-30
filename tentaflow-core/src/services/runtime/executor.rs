@@ -878,29 +878,34 @@ impl ModelRuntimeExecutor {
             }
         }
         request.stream = true;
-        // Prompt-mode tool calling is intentionally NOT applied on the
-        // streaming path: intercepting `<tool_call>` tags mid-stream ships
-        // with the agent-loop phases, and today's tool-sending callers use
-        // the blocking path. Native (HTTP) candidates serialize `tools` in
-        // the request body and their tool-call deltas pass through untouched.
+        // An embedded model reads its tools from the prompt and writes calls
+        // as text; `read_prompt_mode_stream` turns them back into tool-call
+        // deltas. Native (HTTP) candidates serialize `tools` in the request
+        // body and their tool-call deltas pass through untouched.
 
         match target {
             ResolvedExecutionTarget::Local { handle, .. } => match handle {
                 BackendHandle::Embedded { .. } => {
                     let dispatch_at = std::time::Instant::now();
                     let recorder = self.stream_recorder(target, ctx);
+                    let tools = tool_calling::take_prompt_mode_tools(&mut request);
                     let rx = self
                         .local_inference
-                        .stream_chat_chunks(&request, request.tools.as_deref())
+                        .stream_chat_chunks(&request, tools.as_deref())
                         .await
                         .map_err(|e| ExecutorError::Internal(e.to_string()))?;
-                    let stream = futures::stream::unfold(rx, |mut rx| async move {
-                        rx.recv().await.map(|chunk| (Ok(chunk), rx))
-                    });
+                    let stream: ExecutorChunkStream =
+                        Box::pin(futures::stream::unfold(rx, |mut rx| async move {
+                            rx.recv().await.map(|chunk| (Ok(chunk), rx))
+                        }));
+                    let stream = match tools {
+                        Some(tools) => tool_calling::read_prompt_mode_stream(stream, tools),
+                        None => stream,
+                    };
                     // The engine is busy until the last chunk is out.
                     Ok(Box::pin(crate::services::limiter::HoldUntilEnd::new(
                         Box::pin(ExternalPerfStream::new(
-                            Box::pin(stream),
+                            stream,
                             dispatch_at,
                             recorder,
                         )),
@@ -1373,7 +1378,20 @@ impl ModelRuntimeExecutor {
         } else if request.tools.as_ref().is_some_and(|t| !t.is_empty())
             && self.tool_call_mode_for(target).await == ToolCallMode::Prompt
         {
-            tool_calling::apply_prompt_mode_request(&mut request)
+            // The embedded engine knows its model's chat template and words
+            // the tools in that model's own notation; every other transport
+            // gets the section in the system prompt.
+            if matches!(
+                target,
+                ResolvedExecutionTarget::Local {
+                    handle: BackendHandle::Embedded { .. },
+                    ..
+                }
+            ) {
+                tool_calling::take_prompt_mode_tools(&mut request)
+            } else {
+                tool_calling::apply_prompt_mode_request(&mut request)
+            }
         } else {
             None
         };

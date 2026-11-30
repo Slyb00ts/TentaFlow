@@ -5058,6 +5058,7 @@
     "stop": "Generierung stoppen",
     "stopped": "Gestoppt",
     "new_messages": "Neue Nachrichten",
+    "background_results_prompt": "Die im Hintergrund delegierten Aufgaben sind abgeschlossen. Beantworte jetzt in eigenen Worten die Frage, um die es ging, anhand ihrer Ergebnisse.",
     "attach": "Datei anhängen",
     "attach_too_big": "Die Datei „{name}“ ist größer als {kb} KB.",
     "attach_binary": "Die Datei „{name}“ ist kein Text — unterstützt werden Text- und Codedateien.",

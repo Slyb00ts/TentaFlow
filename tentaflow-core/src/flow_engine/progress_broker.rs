@@ -398,6 +398,29 @@ impl ProgressBroker {
         self.deliver(scope, stamped);
     }
 
+    /// Publishes on `scope` and makes sure `session_key` receives the event
+    /// too, once: through the mirror when `scope` is mirrored there, directly
+    /// otherwise. For an event that concerns a conversation after the run that
+    /// was mirrored into it has finished.
+    pub fn publish_reaching(&self, scope: &str, session_key: Option<&str>, event: ProgressEvent) {
+        let direct = session_key.filter(|key| {
+            self.session_mirrors
+                .get(scope)
+                .is_none_or(|mirror| mirror.value() != key)
+        });
+        if let Some(key) = direct {
+            self.deliver(
+                key,
+                StampedProgressEvent {
+                    at_ms: now_ms(),
+                    event: event.clone(),
+                    run_scope: Some(scope.to_string()),
+                },
+            );
+        }
+        self.publish(scope, event);
+    }
+
     fn deliver(&self, scope: &str, stamped: StampedProgressEvent) {
         let Some(tx) = self.scopes.get(scope) else {
             return;
@@ -653,4 +676,26 @@ mod tests {
         // Scope b saw nothing.
         assert!(rx_b.try_recv().is_err());
     }
+    /// A child reports to its conversation after the parent's run, and with it
+    /// the mirror, is gone; while the mirror stands the event arrives once.
+    #[tokio::test]
+    async fn an_event_reaches_the_conversation_once_with_or_without_a_mirror() {
+        let broker = ProgressBroker::new();
+        let key = session_scope_key("user-1", "sess-1");
+        let mut rx = broker.subscribe(&key);
+        let spawned = || ProgressEvent::ChildSpawned {
+            run_id: "child".into(),
+            agent: "researcher".into(),
+        };
+
+        broker.publish_reaching("parent", Some(&key), spawned());
+        assert_eq!(rx.try_recv().unwrap().run_scope.as_deref(), Some("parent"));
+        assert!(rx.try_recv().is_err());
+
+        broker.mirror_run_to_session("parent", &key);
+        broker.publish_reaching("parent", Some(&key), spawned());
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_err(), "mirrored and direct must not both deliver");
+    }
+
 }

@@ -5666,6 +5666,7 @@
     "stop": "Stop generating",
     "stopped": "Stopped",
     "new_messages": "New messages",
+    "background_results_prompt": "The tasks delegated in the background have finished. Now answer the question they were about, in your own words, from their results.",
     "attach": "Attach file",
     "attach_too_big": "The file “{name}” is larger than {kb} KB.",
     "attach_binary": "The file “{name}” is not text — text and code files are supported.",

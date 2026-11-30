@@ -25,7 +25,7 @@ import FaceBackground from '/js/modules/faceBackground.js';
 import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
-import { attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
+import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
 
 const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
 // The seeded "Default Chat" flow (db/seed.rs) — the same id on every node.
@@ -367,13 +367,16 @@ function renderMessage(index, msg) {
     : /<\/(?:p|li)>(?:\s*<\/(?:ul|ol)>)*\s*$/.test(body)
     ? body.replace(/(<\/(?:p|li)>(?:\s*<\/(?:ul|ol)>)*\s*)$/, `${caret}$1`)
     : body + caret;
-  const waiting = streaming && !hasText && !msg.status
+  // What the answer waits for: the dots until its first text, and beside them
+  // the live step ("myśli…", "narzędzie · search_web") for the whole turn.
+  const dots = streaming && !hasText
     ? '<span class="chat-typing" aria-hidden="true"><span></span><span></span><span></span></span>'
     : '';
-  // Live step of an answer still being generated ("narzędzie · search_web").
-  // Only while streaming: once the turn settles the activity widget holds the record.
   const status = streaming && msg.status
-    ? `<div class="chat-msg__status" role="status" aria-live="polite"><span class="chat-msg__status-dot"></span><span>${escapeHtml(msg.status)}</span></div>`
+    ? `<span class="chat-status__text">${escapeHtml(msg.status)}</span>`
+    : '';
+  const waiting = dots || status
+    ? `<div class="chat-status" role="status" aria-live="polite">${dots}${status}</div>`
     : '';
   const settled = !streaming && !msg.failed;
   const chips = settled ? metaChips(msg) : '';
@@ -387,8 +390,8 @@ function renderMessage(index, msg) {
       <div class="chat-msg__av" aria-hidden="true">${sprite('sparkles')}</div>
       <div class="chat-msg__body">
         <div class="chat-msg__who">${whoLine(msg)}</div>
-        ${status}
-        <div class="chat-msg__txt">${bodyWithCaret}${waiting}</div>
+        <div class="chat-msg__txt">${bodyWithCaret}</div>
+        ${waiting}
         ${msg.failed ? failureBox(msg) : ''}
         ${streaming || (!chips && !acts) ? '' : `<div class="chat-msg__meta">${chips}${acts}</div>`}
       </div>
@@ -756,6 +759,7 @@ function settleTurn(tn) {
   clearInterval(tn.sampler);
   if (turn === tn) turn = null;
   setSendMode(false);
+  queueMicrotask(presentBackgroundResults);
   tn.conv.updatedAt = Date.now();
   saveConversations();
   onStreamTick();
@@ -819,6 +823,9 @@ function runTextTurn(conv, userMsg, assistantMsg) {
     return;
   }
   assistantMsg.streaming = true;
+  assistantMsg.status = activityLabels().thinking;
+  // Whatever came back from delegated runs so far is read by this turn.
+  if (background.pending.size === 0) background.undelivered = false;
   const tn = beginTurn(conv, assistantMsg, 'text');
   tn.fresh = true;
   attachUnsub(tn, ApiBinary.subscribe(
@@ -1467,16 +1474,59 @@ function rebindAgentActivity() {
   const widget = byId('chat-agent-activity');
   if (widget?.clearRuns) widget.clearRuns();
   if (!widget || !activeConvId) return;
+  background = { pending: new Set(), spawnTurn: null, undelivered: false };
+  const followed = activeConvId;
   agentActivityTeardown = attachAgentActivity(widget, activeConvId, {
     // Mirror the live step into the answer still streaming, so a slow local
-    // model shows "narzędzie · search_web" instead of an empty bubble.
-    onStatus: (status) => {
+    // model shows "narzędzie · search_web" instead of an empty bubble. A new
+    // iteration is the model thinking again; its number says nothing to a reader.
+    onStatus: (status, event) => {
       const streamingMsg = activeConv()?.messages?.find((m) => m.streaming);
-      if (!streamingMsg || streamingMsg.status === status) return;
-      streamingMsg.status = status;
+      const text = event.kind === 'iteration_started' ? activityLabels().thinking : status;
+      if (!streamingMsg || streamingMsg.status === text) return;
+      streamingMsg.status = text;
       onStreamTick();
     },
+    onEvent: (event) => {
+      if (followed === activeConvId) followBackgroundRun(event);
+    },
   });
+}
+
+// ---- Delegated runs ------------------------------------------------------
+
+// The delegated runs of the active conversation still working, the turn that
+// started them, and whether a result arrived that no turn has read yet.
+let background = { pending: new Set(), spawnTurn: null, undelivered: false };
+
+// A delegated run outlives the turn that started it, so the conversation goes
+// on while it works. The server puts its result in the conversation's mailbox,
+// which the next turn reads; a result that arrives while the turn that asked
+// for it is still running was collected by that turn itself.
+function followBackgroundRun(event) {
+  if (event.kind === 'child_spawned' && event.runId) {
+    background.pending.add(event.runId);
+    background.spawnTurn = turn;
+    return;
+  }
+  if (event.kind !== 'child_finished' || !background.pending.delete(event.runId)) return;
+  const collected = turn !== null && turn === background.spawnTurn;
+  if (event.status === 'completed' && !collected) background.undelivered = true;
+  presentBackgroundResults();
+}
+
+// Once the last delegated run is done and no answer is being written, the
+// agent gets a turn of its own to present what came back.
+function presentBackgroundResults() {
+  if (!background.undelivered || background.pending.size > 0 || turn || conn.lost) return;
+  const conv = activeConv();
+  if (!conv || conv.mode !== 'text' || !defaultChatFlow) return;
+  background.undelivered = false;
+  const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'text' };
+  pushMessage(conv, assistantMsg);
+  runTextTurn(conv, { text: t('background_results_prompt') }, assistantMsg);
+  refreshList();
+  vlist?.scrollToBottom();
 }
 
 // ---- Screen --------------------------------------------------------------
@@ -1530,7 +1580,7 @@ const ChatScreen = {
               <div class="chat-body" id="chat-body"></div>
               <div class="chat-new-pill" id="chat-new-pill">${sprite('chevron-down')}<span>${escapeHtml(t('new_messages'))}</span></div>
               <div class="chat-composer-wrap" id="chat-composer-wrap">
-                <div class="chat-activity"><tf-agent-activity id="chat-agent-activity" variant="chat"></tf-agent-activity></div>
+                <div class="chat-activity"><tf-agent-activity id="chat-agent-activity" variant="chat" background-only></tf-agent-activity></div>
                 <div class="chat-attachments" id="chat-attachments"></div>
                 <div class="chat-composer" id="chat-composer">
                   <tf-file-input id="chat-attach" variant="icon" icon="paperclip" multiple accept="${ATTACH_ACCEPT}"

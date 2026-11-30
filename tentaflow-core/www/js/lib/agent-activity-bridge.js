@@ -123,6 +123,8 @@ export function activityStatusText(event, labels = activityLabels()) {
 /// `opts.onStatus` receives the one-line "what is happening now" for every
 /// event that has one. The chat feeds it into the streaming bubble; the widget
 /// keeps its own timeline either way.
+/// `opts.onEvent` receives every run event as it arrives, for a host that
+/// follows the runs themselves (the chat counts delegated runs with it).
 export function attachAgentActivity(widget, sessionId, opts = {}) {
   if (!widget || !sessionId) return () => {};
 
@@ -182,6 +184,7 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
       onChunk: (body) => {
         if (!body || body._variant !== 'AgentsBody.RunEvent') return;
         widget.applyEvent(body);
+        if (typeof opts.onEvent === 'function') opts.onEvent(body);
         if (typeof opts.onStatus === 'function') {
           const status = activityStatusText(body);
           if (status) opts.onStatus(status, body);

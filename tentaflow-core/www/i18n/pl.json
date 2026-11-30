@@ -5717,6 +5717,7 @@
     "stop": "Zatrzymaj generowanie",
     "stopped": "Zatrzymano",
     "new_messages": "Nowe wiadomości",
+    "background_results_prompt": "Zadania zlecone w tle zostały zakończone. Odpowiedz teraz własnymi słowami na pytanie, którego dotyczyły, na podstawie ich wyników.",
     "attach": "Załącz plik",
     "attach_too_big": "Plik „{name}” jest większy niż {kb} KB.",
     "attach_binary": "Plik „{name}” nie jest tekstowy — obsługiwane są pliki tekstu i kodu.",

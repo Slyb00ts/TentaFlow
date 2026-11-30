@@ -54,6 +54,12 @@ const DEFAULT_MAX_CONCURRENT_RUNS: usize = 16;
 /// `last_heartbeat_at`, so a long, quiet run still proves liveness.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
+/// What `core.agent_spawn` tells a caller that runs inside a conversation.
+const SESSION_DELIVERY_NOTE: &str = "The runs work in the background and their results \
+are delivered to this conversation when they finish. Tell the user in one plain sentence what \
+you started, without naming tools or tags, and end your answer; call core.agent_wait only if \
+you cannot take your next step without a result.";
+
 /// Default agent_wait budget when the model omits `timeout_secs`.
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
 
@@ -556,10 +562,12 @@ impl AgentRunManager {
             },
         );
 
-        // Notify any subscriber on the parent's scope that a child appeared.
+        // Notify any subscriber on the parent's scope, and the conversation the
+        // parent belongs to, that a child appeared.
         if let Some(parent) = parent_run_id {
-            self.progress.publish(
+            self.progress.publish_reaching(
                 parent,
+                conversation_scope(principal, target_session_id).as_deref(),
                 ProgressEvent::ChildSpawned {
                     run_id: run_id.clone(),
                     agent: agent.name.clone(),
@@ -736,7 +744,15 @@ impl AgentRunManager {
             }
         }
 
-        Ok(json!({ "run_ids": run_ids }))
+        let mut out = json!({ "run_ids": run_ids });
+        // Only a caller inside a conversation can be handed results later: the
+        // mailbox of that session is read when its next turn starts. The model
+        // is told here, by the server, because it cannot know which kind of
+        // context it runs in.
+        if caller.session_id.as_deref().is_some_and(|s| !s.is_empty()) {
+            out["delivery"] = json!(SESSION_DELIVERY_NOTE);
+        }
+        Ok(out)
     }
 
     /// Registers one session run per planned child when the caller runs inside
@@ -1446,6 +1462,7 @@ async fn run_task(ctx: TaskContext) {
         status,
         permit,
     } = ctx;
+    let conversation = conversation_scope(&principal, target_session_id.as_deref());
 
     // Read once, here: the envelope moves into the runner below, and a
     // sub-agent registered on a Code Studio session has to close its session
@@ -1490,6 +1507,7 @@ async fn run_task(ctx: TaskContext) {
                 &progress,
                 &run_id,
                 parent_run_id.as_deref(),
+                conversation.as_deref(),
                 RunStatus::Cancelled,
             );
             broadcast_child_finished(&child_finished_tx, &run_id, &agent_id, RunStatus::Cancelled);
@@ -1611,19 +1629,6 @@ async fn run_task(ctx: TaskContext) {
     interactions.drop_run(&run_id);
     interactions.clear_run_grants(&run_id);
 
-    // Notify both the child's own scope and the parent's scope that this child
-    // settled (the parent flow subscribes to its own run id; the dashboard may
-    // subscribe to the child directly). The parent's agent_wait wakes off the
-    // watch channel, not this event, so ordering vs. evict is safe.
-    publish_child_finished(&progress, &run_id, parent_run_id.as_deref(), final_status);
-
-    // Process-global completion signal for the subagent reactor (phase 4b). A
-    // top-level run (no parent) fires too: an `on_subagent_complete` flow keyed
-    // on an `agent_id` reacts to ANY run of that agent settling, not only ones
-    // spawned as someone's child. The event is best-effort (no live reactor =
-    // dropped); the durable record stays the mailbox / `agent_runs` row.
-    broadcast_child_finished(&child_finished_tx, &run_id, &agent_id, final_status);
-
     // Mailbox + auto-continuation (§3.6 levels 2 & 3). A run that spawned a
     // child (parent_run_id set) and completed with a result delivers that result
     // back to the spawning context: always enqueue a mailbox entry addressed to
@@ -1633,6 +1638,8 @@ async fn run_task(ctx: TaskContext) {
     // delivery (nothing useful to hand back). The continuation goes through the
     // same manager (`spawn`), so it counts toward depth + concurrency caps; a
     // mutual-continuation loop dies on those limits like any other run.
+    // It runs BEFORE the finished event goes out: a client that answers the
+    // event with a new turn must find the result already in the mailbox.
     if final_status == RunStatus::Completed {
         if let (Some(parent), Some(result)) = (parent_run_id.as_deref(), result_text.as_deref()) {
             deliver_child_result(
@@ -1645,6 +1652,25 @@ async fn run_task(ctx: TaskContext) {
             );
         }
     }
+
+    // Notify both the child's own scope and the parent's scope that this child
+    // settled (the parent flow subscribes to its own run id; the dashboard may
+    // subscribe to the child directly). The parent's agent_wait wakes off the
+    // watch channel, not this event, so ordering vs. evict is safe.
+    publish_child_finished(
+        &progress,
+        &run_id,
+        parent_run_id.as_deref(),
+        conversation.as_deref(),
+        final_status,
+    );
+
+    // Process-global completion signal for the subagent reactor (phase 4b). A
+    // top-level run (no parent) fires too: an `on_subagent_complete` flow keyed
+    // on an `agent_id` reacts to ANY run of that agent settling, not only ones
+    // spawned as someone's child. The event is best-effort (no live reactor =
+    // dropped); the durable record stays the mailbox / `agent_runs` row.
+    broadcast_child_finished(&child_finished_tx, &run_id, &agent_id, final_status);
 
     // Drop the permit (returns the slot to the pool) before evicting so a queued
     // sibling can acquire it. Then evict the registry entry — any in-flight
@@ -1687,6 +1713,7 @@ fn publish_child_finished(
     progress: &ProgressBroker,
     run_id: &str,
     parent_run_id: Option<&str>,
+    conversation: Option<&str>,
     status: RunStatus,
 ) {
     let event = ProgressEvent::ChildFinished {
@@ -1695,8 +1722,19 @@ fn publish_child_finished(
     };
     progress.publish(run_id, event.clone());
     if let Some(parent) = parent_run_id {
-        progress.publish(parent, event);
+        progress.publish_reaching(parent, conversation, event);
     }
+}
+
+/// The broker scope of the conversation a delegated run reports to. A child
+/// outlives the turn that started it, and with that turn ends the mirroring of
+/// the parent's scope into the conversation — so the two events a watcher of
+/// the conversation counts background runs by are addressed to it directly.
+fn conversation_scope(principal: &AgentPrincipal, session_id: Option<&str>) -> Option<String> {
+    Some(crate::flow_engine::progress_broker::session_scope_key(
+        principal.user_id()?,
+        session_id?,
+    ))
 }
 
 /// Broadcasts a settled run on the process-global child-completion ring. A
@@ -1743,14 +1781,16 @@ fn deliver_child_result(
     };
 
     // A child must address at least one target or the mailbox row is
-    // unreachable. The parent run's agent is always a target; the originating
-    // session is an extra target when known.
+    // unreachable. A result that belongs to a conversation goes to that
+    // conversation only: addressed to the agent as well, it surfaced in the
+    // next conversation anyone had with that agent. The parent run's agent is
+    // the target of a run that has no session.
     let entry_id = uuid::Uuid::new_v4().to_string();
     let entry = crate::db::models::NewAgentMailboxEntry {
         id: &entry_id,
         run_id: child_run_id,
         target_session_id,
-        target_agent_id: Some(&parent_run.agent_id),
+        target_agent_id: target_session_id.is_none().then_some(parent_run.agent_id.as_str()),
         payload: result,
     };
     if let Err(e) = repository::enqueue_mailbox(db, &entry) {
@@ -1843,21 +1883,25 @@ for agent '{}'",
 /// Parses the spawn argument into a list of tasks (single or batch form).
 fn parse_spawn_tasks(args: &Value) -> Result<Vec<SpawnTask>> {
     // Batch form wins when present.
+    // An `agent_name` beside `tasks` names the agent of every entry that names
+    // none: models write a batch for one agent that way.
+    let shared_agent = args.get("agent_name").and_then(|v| v.as_str());
     if let Some(arr) = args.get("tasks").and_then(|v| v.as_array()) {
         let mut out = Vec::with_capacity(arr.len());
         for entry in arr {
-            out.push(parse_one_task(entry)?);
+            out.push(parse_one_task(entry, shared_agent)?);
         }
         return Ok(out);
     }
     // Single form.
-    Ok(vec![parse_one_task(args)?])
+    Ok(vec![parse_one_task(args, None)?])
 }
 
-fn parse_one_task(entry: &Value) -> Result<SpawnTask> {
+fn parse_one_task(entry: &Value, shared_agent: Option<&str>) -> Result<SpawnTask> {
     let agent_name = entry
         .get("agent_name")
         .and_then(|v| v.as_str())
+        .or(shared_agent)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("agent_spawn: 'agent_name' required"))?
         .to_string();
@@ -3011,12 +3055,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         assert_eq!(entry.payload, format!("result-of-{child_id}"));
-        assert_eq!(entry.target_agent_id.as_deref(), Some("parent"));
+        // A result of a conversation is addressed to that conversation alone.
+        assert_eq!(entry.target_agent_id, None);
         assert!(entry.delivered_at.is_none());
 
-        // Addressed to the parent agent too (the same entry is reachable by agent).
+        // Another conversation with the same agent must not receive it.
         let by_agent = repository::list_undelivered_mailbox_for_agent(&pool, "parent").unwrap();
-        assert!(by_agent.iter().any(|e| e.id == entry.id));
+        assert!(by_agent.iter().all(|e| e.id != entry.id));
     }
 
     /// §3.6 level 3: a parent agent with on_child_complete='continue' gets a new

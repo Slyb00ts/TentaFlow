@@ -359,15 +359,16 @@ impl CoreToolName {
                 name: self.public_name().to_string(),
                 description: "Delegate a task to a sub-agent that runs in the background. \
                               Pass a single (agent_name, task) or a batch of tasks. Returns \
-                              the run ids immediately; collect results later with \
-                              core.agent_wait."
+                              the run ids immediately and says how the results reach you: \
+                              delivered to the conversation when the runs finish, or \
+                              collected with core.agent_wait."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "agent_name": {
                             "type": "string",
-                            "description": "Name of the sub-agent to run a single task."
+                            "description": "Name of the sub-agent: of a single task, or of every batch entry that names none."
                         },
                         "task": {
                             "type": "string",
@@ -387,7 +388,7 @@ impl CoreToolName {
                                     "task": {"type": "string"},
                                     "context": {"type": "string"}
                                 },
-                                "required": ["agent_name", "task"]
+                                "required": ["task"]
                             }
                         }
                     }

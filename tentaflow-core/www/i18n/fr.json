@@ -5058,6 +5058,7 @@
     "stop": "Arrêter la génération",
     "stopped": "Arrêté",
     "new_messages": "Nouveaux messages",
+    "background_results_prompt": "Les tâches déléguées en arrière-plan sont terminées. Réponds maintenant avec tes propres mots à la question concernée, à partir de leurs résultats.",
     "attach": "Joindre un fichier",
     "attach_too_big": "Le fichier « {name} » dépasse {kb} Ko.",
     "attach_binary": "Le fichier « {name} » n’est pas du texte — les fichiers texte et code sont pris en charge.",

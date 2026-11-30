@@ -3,8 +3,9 @@
 // coerces argument types against the tool JSON Schema (Hermes/Qwen convention). =====
 
 use crate::api::openai::types::{
-    ChatCompletionRequest, ChatCompletionResponse, ContentPart, FunctionCall, Message,
-    MessageContent, Tool, ToolCall, ToolChoice,
+    ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, ChunkChoice, ContentPart,
+    Delta, FunctionCall, FunctionCallDelta, Message, MessageContent, Tool, ToolCall,
+    ToolCallDelta, ToolChoice,
 };
 use crate::flow_engine::dispatchers::LlmToolSpec;
 use crate::flow_engine::envelope::LlmToolCall;
@@ -43,6 +44,14 @@ impl ToolCallMode {
 /// (and strips the fields without injecting) when the request carries no
 /// tools or `tool_choice == "none"` disables them for this call.
 pub fn apply_prompt_mode_request(request: &mut ChatCompletionRequest) -> Option<Vec<Tool>> {
+    let tools = take_prompt_mode_tools(request)?;
+    describe_tools_in_system_prompt(&mut request.messages, &tools);
+    Some(tools)
+}
+
+/// Takes the tools off a prompt-mode request without describing them: for a
+/// backend that words them itself, in the notation of the model it runs.
+pub fn take_prompt_mode_tools(request: &mut ChatCompletionRequest) -> Option<Vec<Tool>> {
     let tools = match request.tools.take() {
         Some(t) if !t.is_empty() => t,
         _ => {
@@ -54,9 +63,11 @@ pub fn apply_prompt_mode_request(request: &mut ChatCompletionRequest) -> Option<
     // Beyond "none", tool_choice (auto/required/specific function) cannot be
     // mechanically enforced through a prompt — the section is advisory.
     request.tool_choice = None;
-    if disabled {
-        return None;
-    }
+    (!disabled).then_some(tools)
+}
+
+/// Appends the Hermes/Qwen tool section to the system prompt of `messages`.
+pub fn describe_tools_in_system_prompt(messages: &mut Vec<Message>, tools: &[Tool]) {
     let specs: Vec<LlmToolSpec> = tools
         .iter()
         .map(|t| LlmToolSpec {
@@ -69,8 +80,7 @@ pub fn apply_prompt_mode_request(request: &mut ChatCompletionRequest) -> Option<
                 .unwrap_or_else(|| serde_json::json!({"type": "object"})),
         })
         .collect();
-    append_to_system_prompt(&mut request.messages, &render_tools_section(&specs));
-    Some(tools)
+    append_to_system_prompt(messages, &render_tools_section(&specs));
 }
 
 fn append_to_system_prompt(messages: &mut Vec<Message>, section: &str) {
@@ -107,47 +117,200 @@ pub fn apply_prompt_mode_response(response: &mut ChatCompletionResponse, tools: 
         let Some(MessageContent::Text(text)) = &choice.message.content else {
             continue;
         };
-        let (cleaned, calls) = parse_tool_calls(text);
-        // Runs even when no call was parsed: a response cut short by the token
-        // budget leaves a dangling `<tool_call>` opener in an otherwise ordinary
-        // answer, and that fragment used to reach the chat bubble verbatim.
-        let cleaned = strip_truncated_tool_call(&cleaned);
-        if calls.is_empty() {
+        let (cleaned, tool_calls) = read_prompt_mode_text(text, tools);
+        if tool_calls.is_empty() {
             if cleaned.as_str() != text.as_str() {
                 choice.message.content = Some(MessageContent::Text(cleaned));
             }
             continue;
         }
-        let tool_calls = calls
-            .into_iter()
-            .map(|call| {
-                let schema = tools
-                    .iter()
-                    .find(|t| t.function.name == call.name)
-                    .and_then(|t| t.function.parameters.as_ref());
-                let arguments = match schema {
-                    Some(schema) => {
-                        match serde_json::from_str::<serde_json::Value>(&call.arguments) {
-                            Ok(args) => coerce_arguments(schema, args).to_string(),
-                            Err(_) => call.arguments,
-                        }
-                    }
-                    None => call.arguments,
-                };
-                ToolCall {
-                    id: call.id,
-                    tool_type: "function".to_string(),
-                    function: FunctionCall {
-                        name: call.name,
-                        arguments,
-                    },
-                }
-            })
-            .collect();
         choice.message.content = Some(MessageContent::Text(cleaned));
         choice.message.tool_calls = Some(tool_calls);
         choice.finish_reason = Some("tool_calls".to_string());
     }
+}
+
+/// The text of a prompt-mode answer without its call markup, and the calls it
+/// carried with their arguments coerced against the tool schemas.
+fn read_prompt_mode_text(text: &str, tools: &[Tool]) -> (String, Vec<ToolCall>) {
+    let (cleaned, calls) = parse_tool_calls(text);
+    // Runs even when no call was parsed: a response cut short by the token
+    // budget leaves a dangling `<tool_call>` opener in an otherwise ordinary
+    // answer, and that fragment used to reach the chat bubble verbatim.
+    let cleaned = strip_truncated_tool_call(&cleaned);
+    let tool_calls = calls
+        .into_iter()
+        .map(|call| {
+            let schema = tools
+                .iter()
+                .find(|t| t.function.name == call.name)
+                .and_then(|t| t.function.parameters.as_ref());
+            let arguments = match schema {
+                Some(schema) => match serde_json::from_str::<serde_json::Value>(&call.arguments) {
+                    Ok(args) => coerce_arguments(schema, args).to_string(),
+                    Err(_) => call.arguments,
+                },
+                None => call.arguments,
+            };
+            ToolCall {
+                id: call.id,
+                tool_type: "function".to_string(),
+                function: FunctionCall {
+                    name: call.name,
+                    arguments,
+                },
+            }
+        })
+        .collect();
+    (cleaned, tool_calls)
+}
+
+/// What opens a tool call in any notation `parse_tool_calls` reads.
+const CALL_OPENERS: [&str; 3] = [OPEN_TAG, GEMMA_OPEN, "<｜DSML｜"];
+
+/// Reads tool calls out of a prompt-mode STREAM. Text passes through as it
+/// arrives until a call opens; from there the stream is held back, and when it
+/// ends the calls leave as one `tool_calls` delta with `finish_reason`
+/// "tool_calls" — the shape a native backend streams — so the markup never
+/// reaches a reader and the agent loop gets calls it can run.
+pub fn read_prompt_mode_stream<E: Send + 'static>(
+    inner: std::pin::Pin<Box<dyn futures::Stream<Item = Result<ChatCompletionChunk, E>> + Send>>,
+    tools: Vec<Tool>,
+) -> std::pin::Pin<Box<dyn futures::Stream<Item = Result<ChatCompletionChunk, E>> + Send>> {
+    use futures::StreamExt;
+
+    struct State<E> {
+        inner: std::pin::Pin<Box<dyn futures::Stream<Item = Result<ChatCompletionChunk, E>> + Send>>,
+        tools: Vec<Tool>,
+        /// Text not yet passed on: the possible start of an opener, or the
+        /// whole call markup once one opened.
+        held: String,
+        calling: bool,
+        /// The last chunk seen, as the frame of a chunk made up at the end.
+        frame: Option<ChatCompletionChunk>,
+        done: bool,
+    }
+
+    impl<E> State<E> {
+        /// The part of `held` that can be shown now.
+        fn release(&mut self) -> String {
+            if self.calling {
+                return String::new();
+            }
+            if let Some(at) = CALL_OPENERS.iter().filter_map(|o| self.held.find(o)).min() {
+                self.calling = true;
+                let shown = self.held[..at].to_string();
+                self.held.drain(..at);
+                return shown;
+            }
+            // Keep the longest tail that an opener could still grow out of.
+            let keep = (1..=self.held.len())
+                .rev()
+                .filter(|n| self.held.is_char_boundary(self.held.len() - n))
+                .find(|n| {
+                    let tail = &self.held[self.held.len() - n..];
+                    CALL_OPENERS.iter().any(|o| o.starts_with(tail))
+                })
+                .unwrap_or(0);
+            let shown = self.held[..self.held.len() - keep].to_string();
+            self.held.drain(..self.held.len() - keep);
+            shown
+        }
+
+        /// The closing chunk: whatever was held back, read for calls.
+        fn finish(&mut self, mut chunk: ChatCompletionChunk) -> ChatCompletionChunk {
+            let (text, calls) = read_prompt_mode_text(&std::mem::take(&mut self.held), &self.tools);
+            if chunk.choices.is_empty() {
+                chunk.choices.push(ChunkChoice {
+                    index: 0,
+                    delta: Delta {
+                        role: None,
+                        content: None,
+                        reasoning_content: None,
+                        tool_calls: None,
+                    },
+                    finish_reason: Some("stop".to_string()),
+                    logprobs: None,
+                });
+            }
+            let choice = &mut chunk.choices[0];
+            choice.delta.content = (!text.is_empty()).then_some(text);
+            if !calls.is_empty() {
+                choice.delta.tool_calls = Some(
+                    calls
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, call)| ToolCallDelta {
+                            index: index as u32,
+                            id: Some(call.id),
+                            tool_type: Some(call.tool_type),
+                            function: Some(FunctionCallDelta {
+                                name: Some(call.function.name),
+                                arguments: Some(call.function.arguments),
+                            }),
+                        })
+                        .collect(),
+                );
+                choice.finish_reason = Some("tool_calls".to_string());
+            }
+            chunk
+        }
+    }
+
+    let state = State {
+        inner,
+        tools,
+        held: String::new(),
+        calling: false,
+        frame: None,
+        done: false,
+    };
+    Box::pin(futures::stream::unfold(state, |mut state| async move {
+        loop {
+            if state.done {
+                return None;
+            }
+            match state.inner.next().await {
+                Some(Ok(mut chunk)) => {
+                    let last = chunk.choices.first().is_some_and(|c| c.finish_reason.is_some());
+                    if let Some(text) = chunk.choices.first_mut().and_then(|c| c.delta.content.take()) {
+                        state.held.push_str(&text);
+                    }
+                    if last {
+                        state.done = true;
+                        let closing = state.finish(chunk);
+                        return Some((Ok(closing), state));
+                    }
+                    let shown = state.release();
+                    state.frame = Some(chunk.clone());
+                    // A chunk that carries only held-back text has nothing to say yet.
+                    let carries_more = chunk.choices.is_empty()
+                        || chunk.choices[0].delta.role.is_some()
+                        || chunk.choices[0].delta.reasoning_content.is_some();
+                    if shown.is_empty() && !carries_more {
+                        continue;
+                    }
+                    if let Some(choice) = chunk.choices.first_mut() {
+                        choice.delta.content = (!shown.is_empty()).then_some(shown);
+                    }
+                    return Some((Ok(chunk), state));
+                }
+                Some(Err(error)) => return Some((Err(error), state)),
+                None => {
+                    // The stream ended without a closing chunk: what was held
+                    // back still has to leave.
+                    state.done = true;
+                    if state.held.is_empty() {
+                        return None;
+                    }
+                    let mut frame = state.frame.take()?;
+                    frame.choices.clear();
+                    let closing = state.finish(frame);
+                    return Some((Ok(closing), state));
+                }
+            }
+        }
+    }))
 }
 
 /// Drops an UNTERMINATED `<tool_call>` opener — the tail left when generation
@@ -256,7 +419,217 @@ pub fn parse_tool_calls(text: &str) -> (String, Vec<LlmToolCall>) {
     let (text, mut calls) = parse_tagged_calls(text);
     let (text, dsml) = parse_dsml_calls(&text, calls.len());
     calls.extend(dsml);
+    let (text, gemma) = parse_gemma_calls(&text, calls.len());
+    calls.extend(gemma);
     (text, calls)
+}
+
+use crate::routing::gemma_tools::{
+    CALL_CLOSE as GEMMA_CLOSE, CALL_OPEN as GEMMA_OPEN, QUOTE as GEMMA_QUOTE,
+    RESPONSE_OPEN as GEMMA_HANDOVER,
+};
+
+/// Gemma 4's native tool markup. Asked for `<tool_call>` JSON, the model still
+/// answers in the form its chat template trained it on:
+///
+/// ```text
+/// <|tool_call>call:core.agent_spawn{agent_name:<|"|>researcher<|"|>,tasks:[…]}<tool_call|>
+/// ```
+///
+/// An embedded Gemma is given its native declarations (`routing::gemma_tools`)
+/// and writes this form by design. Keys are bare and strings sit between
+/// `<|"|>` tokens — which a model that was only shown the JSON section (behind
+/// an HTTP or mesh backend) often leaves out, so a bare string is read up to
+/// the point where the structure visibly continues.
+fn parse_gemma_calls(text: &str, first_idx: usize) -> (String, Vec<LlmToolCall>) {
+    if !text.contains(GEMMA_OPEN) {
+        return (text.to_string(), Vec::new());
+    }
+    let mut calls = Vec::new();
+    let mut cleaned = String::with_capacity(text.len());
+    let mut pos = 0;
+    while let Some(rel) = text[pos..].find(GEMMA_OPEN) {
+        let open = pos + rel;
+        let inner_start = open + GEMMA_OPEN.len();
+        let rest = &text[inner_start..];
+        // A block ends at its closer, at the next opener, or with the text: the
+        // model stops on its end-of-turn token right after an unclosed call.
+        let inner_len = [rest.find(GEMMA_CLOSE), rest.find(GEMMA_OPEN)]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        let inner = &rest[..inner_len];
+        let mut block_end = inner_start + inner_len;
+        if text[block_end..].starts_with(GEMMA_CLOSE) {
+            block_end += GEMMA_CLOSE.len();
+        }
+        cleaned.push_str(&text[pos..open]);
+        match parse_gemma_call_body(inner) {
+            Some((name, arguments)) => calls.push(LlmToolCall {
+                id: generate_call_id(first_idx + calls.len(), inner),
+                name,
+                arguments: arguments.to_string(),
+            }),
+            None => {
+                let preview: String = inner.chars().take(200).collect();
+                tracing::warn!(block = %preview, "invalid <|tool_call> block left in text");
+                cleaned.push_str(&text[open..block_end]);
+            }
+        }
+        pos = block_end;
+    }
+    cleaned.push_str(&text[pos..]);
+    // The marker the model hands the turn over with after its calls.
+    let cleaned = cleaned.replace(GEMMA_HANDOVER, "");
+    (collapse_blank_lines(&cleaned), calls)
+}
+
+/// `call:<name>{<arguments>}` → the name and its arguments as a JSON object.
+fn parse_gemma_call_body(inner: &str) -> Option<(String, serde_json::Value)> {
+    let body = inner.trim().strip_prefix("call:")?;
+    let brace = body.find('{')?;
+    let name = body[..brace].trim();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let mut reader = GemmaArgs { src: &body[brace..] };
+    let arguments = reader.value(false)?;
+    arguments.is_object().then(|| (name.to_string(), arguments))
+}
+
+/// Reader of Gemma's argument notation: JSON with bare keys and `<|"|>` strings.
+struct GemmaArgs<'a> {
+    src: &'a str,
+}
+
+impl GemmaArgs<'_> {
+    fn skip_ws(&mut self) {
+        self.src = self.src.trim_start();
+    }
+
+    fn eat(&mut self, token: &str) -> bool {
+        self.skip_ws();
+        match self.src.strip_prefix(token) {
+            Some(rest) => {
+                self.src = rest;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A string between Gemma's quote tokens or JSON double quotes.
+    fn quoted(&mut self) -> Option<String> {
+        self.skip_ws();
+        if let Some(rest) = self.src.strip_prefix(GEMMA_QUOTE) {
+            let end = rest.find(GEMMA_QUOTE)?;
+            self.src = &rest[end + GEMMA_QUOTE.len()..];
+            return Some(rest[..end].to_string());
+        }
+        if self.src.starts_with('"') {
+            let mut stream = serde_json::Deserializer::from_str(self.src).into_iter::<String>();
+            let text = stream.next()?.ok()?;
+            self.src = &self.src[stream.byte_offset()..];
+            return Some(text);
+        }
+        None
+    }
+
+    fn value(&mut self, in_object: bool) -> Option<serde_json::Value> {
+        self.skip_ws();
+        if self.src.starts_with('{') {
+            return self.object();
+        }
+        if self.src.starts_with('[') {
+            return self.array();
+        }
+        if let Some(text) = self.quoted() {
+            return Some(serde_json::Value::String(text));
+        }
+        let raw = self.bare(in_object);
+        Some(match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(value) if !value.is_string() => value,
+            _ => serde_json::Value::String(raw.to_string()),
+        })
+    }
+
+    fn object(&mut self) -> Option<serde_json::Value> {
+        self.eat("{");
+        let mut map = serde_json::Map::new();
+        loop {
+            if self.eat("}") {
+                break;
+            }
+            let key = match self.quoted() {
+                Some(key) => key,
+                None => {
+                    let end = self.src.find(':')?;
+                    let key = self.src[..end].trim().to_string();
+                    self.src = &self.src[end..];
+                    key
+                }
+            };
+            if key.is_empty() || !self.eat(":") {
+                return None;
+            }
+            let value = self.value(true)?;
+            map.insert(key, value);
+            if !self.eat(",") && !self.src.trim_start().starts_with('}') {
+                return None;
+            }
+        }
+        Some(serde_json::Value::Object(map))
+    }
+
+    fn array(&mut self) -> Option<serde_json::Value> {
+        self.eat("[");
+        let mut items = Vec::new();
+        loop {
+            if self.eat("]") {
+                break;
+            }
+            items.push(self.value(false)?);
+            if !self.eat(",") && !self.src.trim_start().starts_with(']') {
+                return None;
+            }
+        }
+        Some(serde_json::Value::Array(items))
+    }
+
+    /// An unquoted scalar. It ends at the closing bracket of its container or
+    /// at a comma after which the container goes on — in an object that is a
+    /// comma followed by the next `key:`, so a sentence with commas in it stays
+    /// one string.
+    fn bare(&mut self, in_object: bool) -> &str {
+        let src = self.src;
+        let mut end = src.len();
+        for (at, ch) in src.char_indices() {
+            let stops = match ch {
+                '}' | ']' => true,
+                ',' => !in_object || starts_with_key(&src[at + 1..]),
+                _ => false,
+            };
+            if stops {
+                end = at;
+                break;
+            }
+        }
+        self.src = &src[end..];
+        src[..end].trim()
+    }
+}
+
+/// Whether `text` opens with an object key: an identifier followed by a colon.
+fn starts_with_key(text: &str) -> bool {
+    let text = text.trim_start();
+    if text.starts_with(GEMMA_QUOTE) || text.starts_with('"') {
+        return true;
+    }
+    let ident = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    ident > 0 && text[ident..].starts_with(':')
 }
 
 fn parse_tagged_calls(text: &str) -> (String, Vec<LlmToolCall>) {
@@ -1084,7 +1457,127 @@ mod tests {
         assert!(tool_lines[0].contains("parameters:"));
     }
 
+    // ---- read_prompt_mode_stream ----
+
+    fn text_chunk(text: &str, finish: Option<&str>) -> ChatCompletionChunk {
+        serde_json::from_value(json!({
+            "id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": finish}]
+        }))
+        .unwrap()
+    }
+
+    async fn stream_through(pieces: &[&str], finish: bool) -> Vec<ChatCompletionChunk> {
+        use futures::StreamExt;
+        let mut chunks: Vec<Result<ChatCompletionChunk, String>> =
+            pieces.iter().map(|p| Ok(text_chunk(p, None))).collect();
+        if finish {
+            chunks.push(Ok(text_chunk("", Some("stop"))));
+        }
+        let tools = vec![openai_tool("core.search", json!({"type": "object"}))];
+        read_prompt_mode_stream(Box::pin(futures::stream::iter(chunks)), tools)
+            .map(|c| c.unwrap())
+            .collect()
+            .await
+    }
+
+    fn shown(chunks: &[ChatCompletionChunk]) -> String {
+        chunks
+            .iter()
+            .filter_map(|c| c.choices.first()?.delta.content.clone())
+            .collect()
+    }
+
+    /// The call arrives split across chunks, its opener too; none of it may be
+    /// shown, and the prose before it must be.
+    #[tokio::test]
+    async fn a_streamed_call_leaves_as_a_tool_call_delta_and_never_as_text() {
+        let out = stream_through(
+            &["Szukam. <|tool", "_call>call:core.search{query:", "<|\"|>a, b<|\"|>}<tool_call|>"],
+            true,
+        )
+        .await;
+        assert_eq!(shown(&out), "Szukam. ");
+        let last = out.last().unwrap().choices.first().unwrap();
+        assert_eq!(last.finish_reason.as_deref(), Some("tool_calls"));
+        let call = &last.delta.tool_calls.as_ref().unwrap()[0];
+        let function = call.function.as_ref().unwrap();
+        assert_eq!(function.name.as_deref(), Some("core.search"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(function.arguments.as_deref().unwrap()).unwrap(),
+            json!({"query": "a, b"})
+        );
+    }
+
+    /// An answer without a call streams through as it came, a `<` in it included.
+    #[tokio::test]
+    async fn a_streamed_answer_without_a_call_is_not_held_back() {
+        let out = stream_through(&["a < b, ", "więc <b>tak</b>"], true).await;
+        assert_eq!(shown(&out), "a < b, więc <b>tak</b>");
+        assert_eq!(out.last().unwrap().choices[0].finish_reason.as_deref(), Some("stop"));
+        assert!(out.iter().all(|c| c.choices[0].delta.tool_calls.is_none()));
+        // The first piece is shown before the stream ends.
+        assert_eq!(out[0].choices[0].delta.content.as_deref(), Some("a < b, "));
+    }
+
+    /// A backend that closes the stream without a final chunk still delivers
+    /// the call it was holding.
+    #[tokio::test]
+    async fn a_stream_that_ends_without_a_closing_chunk_still_yields_its_call() {
+        let out = stream_through(&["<tool_call>{\"name\":\"core.search\",\"arguments\":{}}</tool_call>"], false).await;
+        assert_eq!(shown(&out), "");
+        assert_eq!(out.last().unwrap().choices[0].finish_reason.as_deref(), Some("tool_calls"));
+    }
+
     // ---- parse_tool_calls ----
+
+    /// The turn a Gemma 4 model produced in the chat: its own call markup, no
+    /// quote tokens, commas inside the sentences and a stray `|}` before the
+    /// closer. It reached the reader as the answer.
+    #[test]
+    fn gemma_native_call_without_quote_tokens_is_read() {
+        let text = "<|tool_call>call:core.agent_spawn{agent:researcher,tasks:[{task:Znajdź modele, wraz z wersjami (np. 2B, 7B, itp.) i zastosowaniem.},{task:Opisz różnice.}]}|}<tool_call|>";
+        let (rest, calls) = parse_tool_calls(text);
+        assert_eq!(rest, "");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "core.agent_spawn");
+        assert_eq!(
+            args_json(&calls[0]),
+            json!({"agent": "researcher", "tasks": [
+                {"task": "Znajdź modele, wraz z wersjami (np. 2B, 7B, itp.) i zastosowaniem."},
+                {"task": "Opisz różnice."}
+            ]})
+        );
+    }
+
+    #[test]
+    fn gemma_native_call_with_quote_tokens_and_scalars_is_read() {
+        let text = "Sprawdzam.\n<|tool_call>call:core.project_search{query:<|\"|>stawka, próg {2022}<|\"|>,top_k:5,exact:true}<tool_call|>";
+        let (rest, calls) = parse_tool_calls(text);
+        assert_eq!(rest, "Sprawdzam.");
+        assert_eq!(
+            args_json(&calls[0]),
+            json!({"query": "stawka, próg {2022}", "top_k": 5, "exact": true})
+        );
+    }
+
+    #[test]
+    fn gemma_native_calls_without_closers_are_each_read() {
+        let text = "<|tool_call>call:a.one{}<|tool_call>call:a.two{x:1}";
+        let (rest, calls) = parse_tool_calls(text);
+        assert_eq!(rest, "");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].name, "a.two");
+        assert_eq!(args_json(&calls[1]), json!({"x": 1}));
+    }
+
+    #[test]
+    fn gemma_block_that_is_not_a_call_stays_in_the_text() {
+        let text = "<|tool_call>not a call<tool_call|>";
+        let (rest, calls) = parse_tool_calls(text);
+        assert!(calls.is_empty());
+        assert_eq!(rest, text);
+    }
 
     #[test]
     fn parse_single_call_removes_block() {
