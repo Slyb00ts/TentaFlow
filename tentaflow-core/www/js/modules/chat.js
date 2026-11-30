@@ -844,9 +844,10 @@ function runTextTurn(conv, userMsg, assistantMsg) {
           return;
         }
         turnDelta(tn);
-        if (tn.fresh) {
+        if (tn.fresh || tn.delegated) {
           assistantMsg.text = '';
           tn.fresh = false;
+          tn.delegated = false;
         }
         assistantMsg.text += body.delta;
         conv.updatedAt = Date.now();
@@ -1507,6 +1508,10 @@ function followBackgroundRun(event) {
   if (event.kind === 'child_spawned' && event.runId) {
     background.pending.add(event.runId);
     background.spawnTurn = turn;
+    // What the model wrote before it delegated was its plan ("I will hand
+    // this to..."); what it writes next says what was started, and takes the
+    // plan's place. With nothing written next, the plan stays as the answer.
+    if (turn) turn.delegated = true;
     return;
   }
   if (event.kind !== 'child_finished' || !background.pending.delete(event.runId)) return;

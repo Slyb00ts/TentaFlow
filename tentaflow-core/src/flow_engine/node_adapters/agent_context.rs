@@ -73,6 +73,10 @@ agent reported it could not. Answer from your own knowledge only what needs no l
 /// itself (see `withholds_delegate_tools`).
 pub const DELEGATE_FIRST_PARAM: &str = "delegate_first";
 
+/// Meta flag of a run this block opened for the turn itself, as opposed to a
+/// run a spawn handed down. `persist_turn` settles such a run.
+pub const TURN_OWNED_RUN_META: &str = "agent_run_turn_owned";
+
 /// Meta key of the tools this turn withholds from the agent, each with the
 /// refusal `tool_exec` answers a call to it with.
 pub const WITHHELD_TOOLS_META: &str = "harness_withheld_tools";
@@ -753,6 +757,10 @@ impl NodeAdapter for AgentContextNodeAdapter {
                     "at": Utc::now().to_rfc3339(),
                 });
                 let _ = repository::append_agent_run_log(service.db(), &id, &step.to_string());
+                // Nobody supervises a run opened here (a spawned run has its
+                // manager task): the block that stores the turn closes it.
+                out.meta
+                    .insert(TURN_OWNED_RUN_META.into(), serde_json::json!(true));
                 id
             }
         };

@@ -99,6 +99,21 @@ impl NodeAdapter for PersistTurnNodeAdapter {
             ctx.history.append_batch(&session, delta).await?;
         }
 
+        // A run opened for this turn ends with it. Without this its row stayed
+        // `running` until the next restart called it interrupted.
+        let owned = envelope
+            .meta
+            .get(super::agent_context::TURN_OWNED_RUN_META)
+            .and_then(|v| v.as_bool())
+            == Some(true);
+        if let (true, Some(run_id), Some(manager)) = (
+            owned,
+            envelope.meta.get("agent_run_id").and_then(|v| v.as_str()),
+            crate::agents::agent_run_manager_global(),
+        ) {
+            manager.close_turn_run(run_id, envelope.payload.as_text().unwrap_or_default());
+        }
+
         Ok((**envelope).clone())
     }
 }

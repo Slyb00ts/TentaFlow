@@ -578,6 +578,27 @@ impl AgentRunManager {
         Ok(run_id)
     }
 
+    /// Settles the row of a run a chat turn opened for itself: the turn has
+    /// stored its answer and no task of this manager watches it. Runs it
+    /// delegated keep working; their results go to the conversation's mailbox.
+    pub fn close_turn_run(&self, run_id: &str, answer: &str) {
+        let settled = repository::update_agent_run_status(
+            &self.db,
+            run_id,
+            &AgentRunStatusUpdate {
+                status: RunStatus::Completed.as_str(),
+                result: Some(answer),
+                exit_reason: Some("final_response"),
+                set_finished: true,
+                keep_cancelled: true,
+                ..Default::default()
+            },
+        );
+        if let Err(error) = settled {
+            tracing::warn!(run_id, "closing the turn's run failed: {error:#}");
+        }
+    }
+
     /// `core.agent_spawn` handler. Parses the single-or-batch argument shape,
     /// enforces depth + per-parent fan-out caps from the DB, intersects the
     /// child tools with the caller's, and returns `{run_ids}`. Caps that would
