@@ -238,30 +238,84 @@ fn passages_from_meta(envelope: &FlowEnvelope, key: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Meta key: the files section the answer model read, kept so the figure check
+/// of the answer accepts a date the model took from a file's description.
+pub const META_FILE_NOTES: &str = "rag_file_notes";
+
+/// Longest description of one file in the files section.
+const FILE_NOTE_CHARS: usize = 240;
+
+/// Passages that span the whole project rather than one file.
+const PROJECT_WIDE_DOCS: [&str; 2] = ["project-files", "project-overview"];
+
+/// What a passage is called in its header: its path, else its document id.
+fn passage_source(p: &Value) -> String {
+    p.get("path")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| match p.get("doc_id") {
+            Some(Value::String(doc)) => doc.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        })
+}
+
+/// The "files" section: every file with a fragment in the context, once, with
+/// what its summary says it is. A model shown only "D20212105.pdf" and
+/// "D20221265.pdf" cannot tell the original act from the later amendment; the
+/// date and the kind of document in one line can. A file without a summary is
+/// listed bare.
+fn files_section(rendered: &[Value], notes: &std::collections::HashMap<String, String>) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    let mut section = String::new();
+    for p in rendered {
+        let doc = p.get("doc_id").and_then(|v| v.as_str()).unwrap_or_default();
+        if PROJECT_WIDE_DOCS.contains(&doc) {
+            continue;
+        }
+        let source = passage_source(p);
+        if source.is_empty() || seen.contains(&source) {
+            continue;
+        }
+        match notes.get(doc).filter(|note| !note.is_empty()) {
+            Some(note) => section.push_str(&format!("- {source} - {note}\n")),
+            None => section.push_str(&format!("- {source}\n")),
+        }
+        seen.push(source);
+    }
+    if section.is_empty() {
+        return section;
+    }
+    format!(
+        "Pliki, z których pochodzą fragmenty - czym jest każdy plik (data i rodzaj dokumentu mówią, który jest późniejszy i co zmienia):\n{section}\n"
+    )
+}
+
 /// Buduje tekst kontekstu dla LLM (sędziego / finalnej odpowiedzi) z pytania i
 /// zakumulowanych pasaży. Format jawnie numerowany, żeby model mógł cytować.
-fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: usize) -> String {
-    let mut s = String::new();
-    s.push_str("Pytanie: ");
-    s.push_str(question);
-    s.push_str("\n\nKontekst (zakumulowane pasaże):\n");
+/// With `file_notes` (document id → one line about the file) the fragments are
+/// preceded by the files section; the second value is that section.
+fn build_context_text(
+    question: &str,
+    accumulated: &[Value],
+    max_context_chars: usize,
+    file_notes: Option<&std::collections::HashMap<String, String>>,
+) -> (String, String) {
+    const FRAGMENTS_HEADER: &str = "Kontekst (zakumulowane pasaże):\n";
+    let head = format!("Pytanie: {question}\n\n");
+    let mut body = String::new();
+    let mut used = head.chars().count() + FRAGMENTS_HEADER.chars().count();
+    let mut rendered = 0;
     for (i, p) in accumulated.iter().enumerate() {
         // Passages arrive best first, so the budget drops the weakest ones; the
         // first always stays so an oversized chunk cannot empty the context.
-        if i > 0 && s.chars().count() >= max_context_chars {
+        if i > 0 && used >= max_context_chars {
             break;
         }
+        rendered = i + 1;
         let text = p.get("text").and_then(|v| v.as_str()).unwrap_or("");
-        let doc = p
-            .get("doc_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| p.get("doc_id").map(|v| v.to_string()).unwrap_or_default());
-        let source = p
-            .get("path")
-            .and_then(|v| v.as_str())
-            .filter(|v| !v.is_empty())
-            .unwrap_or(&doc);
+        let source = passage_source(p);
         // 1-based and in citation order: the answer cites `[Fn]` and the UI
         // labels each source fragment with the same number. The label is the
         // only bracketed thing in the header - a model copies what it sees
@@ -269,12 +323,17 @@ fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: 
         // a numbered list inside the text looks like: asked for "[n]", a model
         // cited "[6]" for item 6 of a list in a context of five fragments.
         let text = explicit_empty_cells(text);
-        s.push_str(&format!(
-            "=== Fragment [F{}] - plik: {source} ===\n{text}\n\n",
-            i + 1
-        ));
+        let fragment = format!("=== Fragment [F{}] - plik: {source} ===\n{text}\n\n", i + 1);
+        used += fragment.chars().count();
+        body.push_str(&fragment);
     }
-    s
+    let files = file_notes
+        .map(|notes| files_section(&accumulated[..rendered], notes))
+        .unwrap_or_default();
+    (
+        format!("{head}{files}{FRAGMENTS_HEADER}{body}"),
+        files,
+    )
 }
 
 // =============================================================================
@@ -425,7 +484,8 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
             .or_else(|| out.meta.get(META_CURRENT_QUERY).and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
-        let vector_context = build_context_text(&question, &merged, budget.max_context_chars);
+        let (vector_context, _) =
+            build_context_text(&question, &merged, budget.max_context_chars, None);
         let context = fuse_graph_round(&mut out, graph_round.as_ref(), &vector_context);
         out.payload = FlowValue::Text(context);
         Ok(out)
@@ -760,10 +820,11 @@ fn insert_top_passage(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let context = build_context_text(
+    let (context, _) = build_context_text(
         &question,
         &passages_from_meta(out, META_ACCUMULATED),
         budget.max_context_chars,
+        None,
     );
     let graph_facts = out
         .meta
@@ -771,6 +832,58 @@ fn insert_top_passage(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     out.payload = FlowValue::Text(fuse_context(&context, graph_facts));
+}
+
+/// One line about each file the passages come from, read from the project's
+/// stored summaries (`summary::gist_line`), keyed by document id. The scope and
+/// the user come from the context the caller minted, and membership is checked
+/// like for every other read of the project. Anything missing - no project
+/// scope, no summary, an unreadable database - leaves the file without a line:
+/// the description helps the answer, it is never a reason to fail it.
+fn file_notes(
+    ctx: &ExecutionContext,
+    passages: &[Value],
+) -> std::collections::HashMap<String, String> {
+    use crate::project_studio::{knowledge, project_db, summary};
+    let mut notes = std::collections::HashMap::new();
+    let (Some(project_id), Some(user_id)) = (
+        ctx.addon_id.as_deref().and_then(project_id_from_scope),
+        ctx.user_id.as_deref(),
+    ) else {
+        return notes;
+    };
+    let mut docs: Vec<String> = Vec::new();
+    for doc in passages
+        .iter()
+        .filter_map(|p| p.get("doc_id").and_then(|v| v.as_str()))
+        .filter(|doc| !PROJECT_WIDE_DOCS.contains(doc))
+    {
+        if !docs.iter().any(|known| known == doc) {
+            docs.push(doc.to_string());
+        }
+    }
+    if docs.is_empty() {
+        return notes;
+    }
+    let org = ctx
+        .org_id
+        .clone()
+        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
+    let rows = knowledge::require_member(&org, project_id, user_id)
+        .and_then(|_| project_db::open(project_id))
+        .and_then(|pool| summary::summaries_for_files(&pool, &docs));
+    match rows {
+        Ok(rows) => {
+            for row in rows {
+                let line = summary::gist_line(&row.summary, FILE_NOTE_CHARS);
+                if !line.is_empty() {
+                    notes.insert(row.file_id, line);
+                }
+            }
+        }
+        Err(error) => tracing::debug!("rag_finalize: file descriptions unavailable: {error:#}"),
+    }
+    notes
 }
 
 /// One line per file: path plus the opening of its stored summary.
@@ -1014,7 +1127,15 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         // GraphRAG (E3.2): finalny kontekst FUZUJE pasaże wektorowe z faktami
         // grafowymi ostatniego hopu (meta.rag_graph_facts), żeby finalny LLM -
         // tak jak sędzia - widział OBA źródła. Brak faktów → sam kontekst pasaży.
-        let vector_context = build_context_text(&question, &accumulated, budget.max_context_chars);
+        let notes = file_notes(ctx, &accumulated);
+        let (vector_context, files) =
+            build_context_text(&question, &accumulated, budget.max_context_chars, Some(&notes));
+        if files.is_empty() {
+            out.meta.remove(META_FILE_NOTES);
+        } else {
+            out.meta
+                .insert(META_FILE_NOTES.to_string(), Value::String(files));
+        }
         let graph_facts = out
             .meta
             .get(META_GRAPH_FACTS)
@@ -1996,9 +2117,70 @@ mod tests {
             json!({"doc_id": "6d30", "chunk_index": 3, "text": "t", "path": "opis.docx"}),
             json!({"doc_id": "d2", "chunk_index": 1, "text": "u"}),
         ];
-        let text = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS);
+        let (text, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None);
         assert!(text.contains("=== Fragment [F1] - plik: opis.docx ===\nt\n"));
         assert!(text.contains("=== Fragment [F2] - plik: d2 ===\nu\n"));
+    }
+
+    /// Every file with a fragment in the context is named once, with its line
+    /// when its summary gave one; project-wide passages and fragments the
+    /// budget cut are not files of this context. The fragment labels stay the
+    /// only bracketed text.
+    #[test]
+    fn the_files_section_says_what_each_file_of_the_context_is() {
+        let mut passages = vec![
+            json!({"doc_id": "project-files", "chunk_index": 0, "text": "lista", "path": "Pliki projektu"}),
+            json!({"doc_id": "a", "chunk_index": 1, "text": "17% minus 5100", "path": "D20212105.pdf"}),
+            json!({"doc_id": "b", "chunk_index": 4, "text": "12% minus 3600", "path": "D20221265.pdf"}),
+            json!({"doc_id": "a", "chunk_index": 2, "text": "dalej", "path": "D20212105.pdf"}),
+            json!({"doc_id": "c", "chunk_index": 0, "text": "bez streszczenia", "path": "notatka.txt"}),
+        ];
+        let notes: std::collections::HashMap<String, String> = [
+            ("a".to_string(), "Ustawa z dnia 29 października 2021 r. o zmianie ustawy …".to_string()),
+            ("b".to_string(), "Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy …".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let (text, files) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        assert!(files.contains("- D20212105.pdf - Ustawa z dnia 29 października 2021 r."), "{files}");
+        assert!(files.contains("- D20221265.pdf - Ustawa z dnia 9 czerwca 2022 r."), "{files}");
+        assert!(files.contains("- notatka.txt\n"), "{files}");
+        assert_eq!(files.matches("D20212105.pdf").count(), 1);
+        assert!(!files.contains("Pliki projektu"));
+        assert!(!files.contains('['));
+        assert!(text.starts_with(&format!("Pytanie: q\n\n{files}Kontekst")));
+        assert!(text.find(&files).unwrap() < text.find("=== Fragment [F1]").unwrap());
+
+        // A fragment the budget left out names no file.
+        passages.push(json!({"doc_id": "z", "chunk_index": 0, "text": "y".repeat(40_000), "path": "late.pdf"}));
+        passages.push(json!({"doc_id": "q", "chunk_index": 0, "text": "never", "path": "cut.pdf"}));
+        let (_, files) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        assert!(files.contains("late.pdf"));
+        assert!(!files.contains("cut.pdf"));
+
+        // Without notes the context is the fragments alone.
+        let (text, files) = build_context_text("q", &passages[..2], DEFAULT_MAX_CONTEXT_CHARS, None);
+        assert!(files.is_empty());
+        assert!(text.starts_with("Pytanie: q\n\nKontekst"));
+    }
+
+    /// Outside a project scope no summary can be read: the files are still
+    /// listed, bare, and the section is kept for the figure check.
+    #[tokio::test]
+    async fn finalize_lists_the_files_without_a_project_and_keeps_the_section() {
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Q"));
+        env.meta.insert(
+            META_ACCUMULATED.into(),
+            json!([{"doc_id": "d1", "chunk_index": 0, "text": "p1", "path": "a.pdf", "score": 0.9}]),
+        );
+        let out = RagFinalizeNodeAdapter::new()
+            .execute(&node("rag_finalize"), &[input(env)], &stub_ctx())
+            .await
+            .unwrap();
+        let files = out.meta[META_FILE_NOTES].as_str().unwrap();
+        assert!(files.ends_with("- a.pdf\n\n"), "{files}");
+        assert!(out.payload.as_text().unwrap().contains(files));
     }
 
     #[test]
@@ -2006,7 +2188,7 @@ mod tests {
         let passages: Vec<Value> = (0..40)
             .map(|i| serde_json::json!({"doc_id": format!("d{i}"), "chunk_index": 0, "text": "x".repeat(2000)}))
             .collect();
-        let text = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS);
+        let (text, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None);
         assert!(text.chars().count() < DEFAULT_MAX_CONTEXT_CHARS + 2200);
         assert!(text.contains("plik: d0 ==="));
         assert!(!text.contains("plik: d39 ==="));

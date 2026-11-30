@@ -2499,6 +2499,28 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
 
     let final_envelope = match region_result {
         Ok(env) => {
+            // Text the region's exit added to the settled answer (a warning
+            // about its figures) follows the streamed answer, so the reader
+            // sees what the stored turn holds.
+            if let Some(tail) = env
+                .meta
+                .get(crate::flow_engine::node_adapters::tool_exec::ANSWER_TAIL_META)
+                .and_then(|v| v.as_str())
+                .filter(|tail| !tail.is_empty())
+            {
+                let delta = EnvelopeDelta::Llm(crate::flow_engine::envelope::LlmStreamChunk {
+                    choice_index: 0,
+                    text_delta: tail.to_string(),
+                    reasoning_delta: None,
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    perf: None,
+                    finish_reason: None,
+                    model: None,
+                    error: None,
+                });
+                let _ = outbound_tx.send(Ok(delta)).await;
+            }
             if ctx.progress.wants_io() {
                 emit_node_io(
                     &ctx,

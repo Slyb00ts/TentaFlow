@@ -3224,8 +3224,13 @@ const GENERAL_AGENT_DELEGATE_ONLY_PROMPT: &str = concat!(
 );
 
 /// Parameters of a freshly seeded `general`: its delegates' tools are withheld
-/// until their results are back (`agent_context::DELEGATE_FIRST_PARAM`).
-const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true}"#;
+/// until their results are back (`agent_context::DELEGATE_FIRST_PARAM`), and an
+/// answer written from those results is checked figure by figure against them
+/// (`agent_context::FIGURE_NOTICE_PARAM`).
+const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym."}"#;
+
+/// The parameters `general` had before its answers were checked. Upgrade guard.
+const GENERAL_AGENT_DELEGATE_FIRST_PARAMS: &str = r#"{"delegate_first":true}"#;
 
 const GENERAL_AGENT_PROMPT: &str = concat!(
     "Jesteś pomocnym agentem ogólnego przeznaczenia. Realizuj zadanie użytkownika krok po kroku. ",
@@ -3368,6 +3373,11 @@ const RESEARCHER_AGENT_PROMPT: &str = concat!(
 
 const PROJECT_RESEARCHER_AGENT_TOOLS: &str =
     r#"["flow.project_knowledge","core.project_list","core.project_list_sources"]"#;
+
+/// Parameters of `project-researcher`: what the project search flow answered is
+/// what the run returns (`agent_context::ANSWER_TOOL_PARAM`), so the answer
+/// reaches `general` without one more retelling by a small model.
+const PROJECT_RESEARCHER_AGENT_PARAMS: &str = r#"{"answer_with_tool":"flow.project_knowledge"}"#;
 
 /// Prompt of `project-researcher`. The search itself is the project search
 /// flow, called as a tool, so the prompt only says how to ask it: one question
@@ -3528,17 +3538,24 @@ fn seed_system_agents(conn: &Connection) -> Result<()> {
         info!("seed: system agent 'general' can now delegate project lookups");
     }
 
-    // Delegating first is a parameter, not only a sentence of the prompt: a
-    // small model that sees a search tool beside a search agent calls the tool.
-    // Only a row that still carries the seed's prompt and no parameter of its
-    // own - an admin who set a temperature keeps the whole bag.
+    // Delegating first and checking the figures of an answer are parameters,
+    // not only sentences of the prompt: a small model that sees a search tool
+    // beside a search agent calls the tool, and one that retells a result
+    // changes its numbers. Only a row that still carries the seed's prompt and
+    // no parameters or the seed's earlier ones - an admin who set a
+    // temperature keeps the whole bag.
     let delegating = conn.execute(
         "UPDATE agents SET params_json = ?2, updated_at = datetime('now') \
-         WHERE id = ?1 AND params_json = '{}' AND system_prompt = ?3",
-        rusqlite::params![GENERAL_AGENT_ID, GENERAL_AGENT_PARAMS, GENERAL_AGENT_PROMPT],
+         WHERE id = ?1 AND params_json IN ('{}', ?4) AND system_prompt = ?3",
+        rusqlite::params![
+            GENERAL_AGENT_ID,
+            GENERAL_AGENT_PARAMS,
+            GENERAL_AGENT_PROMPT,
+            GENERAL_AGENT_DELEGATE_FIRST_PARAMS
+        ],
     )?;
     if delegating > 0 {
-        info!("seed: system agent 'general' now delegates before using its own tools");
+        info!("seed: system agent 'general' now delegates first and checks the figures it answers with");
     }
 
     // The worker behind that delegation. `routable = 0`: the chat router must
@@ -3574,17 +3591,34 @@ fn seed_system_agents(conn: &Connection) -> Result<()> {
              skills_json, params_json, max_iterations, timeout_secs, max_subagents, \
              max_spawn_depth, flow_id, routable, is_enabled) \
          SELECT ?1, 'project-researcher', 'Badacz projektów', ?2, ?3, NULL, ?4, \
-                '{}', '{}', 8, 1800, 0, 1, NULL, 0, 1 \
+                '{}', ?5, 8, 1800, 0, 1, NULL, 0, 1 \
          WHERE NOT EXISTS (SELECT 1 FROM agents WHERE id = ?1 OR name = 'project-researcher')",
         rusqlite::params![
             PROJECT_RESEARCHER_AGENT_ID,
             "Agent systemowy: odpowiada na pytania z plików projektów użytkownika (baza wiedzy modułu Projekty). Nie trzeba mu wskazywać projektu - bez wskazania przeszukuje wszystkie projekty, do których użytkownik ma dostęp, i podaje, z którego projektu i pliku pochodzi odpowiedź. Uruchamiany przez delegację z agenta 'general' albo bezpośrednio.",
             PROJECT_RESEARCHER_AGENT_PROMPT,
-            PROJECT_RESEARCHER_AGENT_TOOLS
+            PROJECT_RESEARCHER_AGENT_TOOLS,
+            PROJECT_RESEARCHER_AGENT_PARAMS
         ],
     )?;
     if inserted > 0 {
         debug!("Utworzono systemowego agenta 'project-researcher'");
+    }
+
+    // A worker seeded before it relayed the search answer verbatim: only a row
+    // whose prompt, tools and parameters are still the seed's.
+    let relaying = conn.execute(
+        "UPDATE agents SET params_json = ?2, updated_at = datetime('now') \
+         WHERE id = ?1 AND params_json = '{}' AND system_prompt = ?3 AND tools_json = ?4",
+        rusqlite::params![
+            PROJECT_RESEARCHER_AGENT_ID,
+            PROJECT_RESEARCHER_AGENT_PARAMS,
+            PROJECT_RESEARCHER_AGENT_PROMPT,
+            PROJECT_RESEARCHER_AGENT_TOOLS
+        ],
+    )?;
+    if relaying > 0 {
+        info!("seed: system agent 'project-researcher' now returns the project search answer verbatim");
     }
 
     // Generator testow manualnych (Project Studio F2): narzedzia ograniczone
@@ -5416,6 +5450,58 @@ mod tests {
         assert_eq!(read("system_prompt"), "admin wrote this");
         assert_eq!(read("tools_json"), r#"["core.skill_view"]"#);
         assert_eq!(read("allowed_agents_json"), "");
+    }
+
+    /// The parameters that are on installations now are upgraded to the checked
+    /// answer; the worker relays the search answer verbatim. An
+    /// admin's parameters stay.
+    #[test]
+    fn seeded_agents_gain_the_answer_parameters_unless_edited() {
+        use crate::flow_engine::node_adapters::agent_context::{
+            ANSWER_TOOL_PARAM, DELEGATE_FIRST_PARAM, FIGURE_NOTICE_PARAM,
+        };
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let read = |name: &str, col: &str| -> String {
+            conn.query_row(
+                &format!("SELECT {col} FROM agents WHERE name = ?1"),
+                [name],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+            .unwrap_or_default()
+        };
+
+        let general: serde_json::Value = serde_json::from_str(super::GENERAL_AGENT_PARAMS).unwrap();
+        assert_eq!(general[DELEGATE_FIRST_PARAM], serde_json::json!(true));
+        assert!(general[FIGURE_NOTICE_PARAM].as_str().unwrap().contains("{figures}"));
+        let worker: serde_json::Value =
+            serde_json::from_str(super::PROJECT_RESEARCHER_AGENT_PARAMS).unwrap();
+        assert_eq!(worker[ANSWER_TOOL_PARAM], "flow.project_knowledge");
+        assert_eq!(read("project-researcher", "params_json"), super::PROJECT_RESEARCHER_AGENT_PARAMS);
+
+        conn.execute(
+            "UPDATE agents SET params_json = ?2 WHERE id = ?1",
+            rusqlite::params![super::GENERAL_AGENT_ID, super::GENERAL_AGENT_DELEGATE_FIRST_PARAMS],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE agents SET params_json = '{}' WHERE id = ?1",
+            [super::PROJECT_RESEARCHER_AGENT_ID],
+        )
+        .unwrap();
+        super::seed_system_agents(&conn).expect("reseed upgrades untouched rows");
+        assert_eq!(read("general", "params_json"), super::GENERAL_AGENT_PARAMS);
+        assert_eq!(read("project-researcher", "params_json"), super::PROJECT_RESEARCHER_AGENT_PARAMS);
+
+        conn.execute(
+            "UPDATE agents SET params_json = '{\"temperature\":0.2}' WHERE id IN (?1, ?2)",
+            [super::GENERAL_AGENT_ID, super::PROJECT_RESEARCHER_AGENT_ID],
+        )
+        .unwrap();
+        super::seed_system_agents(&conn).expect("reseed keeps admin parameters");
+        assert_eq!(read("general", "params_json"), r#"{"temperature":0.2}"#);
+        assert_eq!(read("project-researcher", "params_json"), r#"{"temperature":0.2}"#);
     }
 
     /// A `general` still on the web-only seed gains the project worker and its

@@ -97,7 +97,7 @@ pub fn settle(answer: &str, citations: Option<&Value>) -> Settled {
 /// answer reads the same whichever of them asked.
 pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, Value>) -> Settled {
     use crate::flow_engine::node_adapters::rag_multihop::{
-        META_ANSWER_REJECTED, META_ANSWER_REPAIRED, META_ORIGINAL_QUESTION,
+        META_ANSWER_REJECTED, META_ANSWER_REPAIRED, META_FILE_NOTES, META_ORIGINAL_QUESTION,
     };
     let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default();
     let given = meta.get("rag_citations");
@@ -110,8 +110,9 @@ pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, V
         repaired
     };
     let settled = settle(answer, given);
-    // A figure may come from any fragment the model was given or from the
-    // question itself; one that stands in neither was made up.
+    // A figure may come from any fragment the model was given, from the line
+    // describing a file (its date) or from the question itself; one that stands
+    // in none of them was made up.
     let mut sources: Vec<&str> = given
         .and_then(|v| v.as_array())
         .map(|fragments| {
@@ -122,6 +123,7 @@ pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, V
         })
         .unwrap_or_default();
     sources.push(text(META_ORIGINAL_QUESTION));
+    sources.push(text(META_FILE_NOTES));
     let settled = confirm_figures(settled, text(UNCONFIRMED_NOTICE_META), &sources);
     // The flow's verifier read the answer against the fragments it cites and
     // rejected it. The flow's notice decides what the reader gets: the answer
@@ -150,15 +152,28 @@ const FIGURES_PLACEHOLDER: &str = "{figures}";
 /// from what it remembered of the topic; a figure is the one part of an answer
 /// that can be checked without a second model.
 pub fn confirm_figures(settled: Settled, notice: &str, sources: &[&str]) -> Settled {
-    let unconfirmed = unconfirmed_figures(&settled.text, sources);
-    if notice.trim().is_empty() || unconfirmed.is_empty() {
-        return settled;
+    match unconfirmed_notice(&settled.text, notice, sources) {
+        Some(text) => Settled {
+            text,
+            citations: None,
+        },
+        None => settled,
+    }
+}
+
+/// `notice` with `{figures}` filled in, when `answer` states a figure none of
+/// `sources` holds; `None` when every figure stands in one of them or the
+/// notice is empty (no check).
+pub fn unconfirmed_notice(answer: &str, notice: &str, sources: &[&str]) -> Option<String> {
+    if notice.trim().is_empty() {
+        return None;
+    }
+    let unconfirmed = unconfirmed_figures(answer, sources);
+    if unconfirmed.is_empty() {
+        return None;
     }
     let listed: Vec<String> = unconfirmed.iter().map(|figure| format!("„{figure}”")).collect();
-    Settled {
-        text: notice.replace(FIGURES_PLACEHOLDER, &listed.join(", ")),
-        citations: None,
-    }
+    Some(notice.replace(FIGURES_PLACEHOLDER, &listed.join(", ")))
 }
 
 /// Figures of `answer`, as written, that stand in none of `sources`.
@@ -386,6 +401,35 @@ mod tests {
         let refused = confirm_figures(answer("Stawka 12%, kwota 30 000 zł [1]."), "Brak: {figures}", &sources);
         assert_eq!(refused.text, "Brak: „12”, „30 000”");
         assert_eq!(refused.citations, None);
+    }
+
+    /// The year a model took from a file's line is confirmed by that line; a
+    /// figure that stands nowhere still replaces the answer.
+    #[test]
+    fn a_date_from_the_files_section_is_a_source_of_the_answer() {
+        use crate::flow_engine::node_adapters::rag_multihop::{META_FILE_NOTES, META_ORIGINAL_QUESTION};
+        let mut meta = std::collections::BTreeMap::new();
+        meta.insert("rag_citations".to_string(), json!([{"path": "D20221265.pdf", "text": "12% minus 3600 zł"}]));
+        meta.insert(META_ORIGINAL_QUESTION.to_string(), json!("Jaka jest skala?"));
+        meta.insert(UNCONFIRMED_NOTICE_META.to_string(), json!("Brak: {figures}"));
+        meta.insert(
+            META_FILE_NOTES.to_string(),
+            json!("- D20221265.pdf - Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy\n"),
+        );
+        let kept = finish_answer("Od 2022 r. stawka 12% minus 3600 zł [F1].", &meta);
+        assert_eq!(kept.text, "Od 2022 r. stawka 12% minus 3600 zł [1].");
+        let refused = finish_answer("Od 2023 r. stawka 12% [F1].", &meta);
+        assert_eq!(refused.text, "Brak: „2023”");
+    }
+
+    #[test]
+    fn unconfirmed_notice_is_none_without_a_notice_or_a_new_figure() {
+        assert_eq!(unconfirmed_notice("Kwota 30 000 zł.", "", &["nic"]), None);
+        assert_eq!(unconfirmed_notice("Kwota 30 000 zł.", "x {figures}", &["30000 zł"]), None);
+        assert_eq!(
+            unconfirmed_notice("Kwota 30 000 zł.", "x {figures}", &["nic"]).as_deref(),
+            Some("x „30 000”")
+        );
     }
 
     #[test]

@@ -723,6 +723,52 @@ pub fn summaries_for_files(pool: &DbPool, file_ids: &[String]) -> Result<Vec<Sto
     Ok(found)
 }
 
+/// One line saying what a file is, taken from the opening of its stored summary:
+/// the summary prompt puts the document's kind, date and subject there ("Ustawa
+/// z dnia 9 czerwca 2022 r. o zmianie ustawy …"). Read without a model, because
+/// a search answers many questions and the summary is already written.
+///
+/// The first sentence ends at `.`, `!` or `?` before an upper-case letter or
+/// the end, or at a line break, so "2022 r. o zmianie" stays one sentence.
+/// Markdown emphasis goes, and square brackets become round ones: the line
+/// stands beside fragments whose label is their only bracketed text.
+pub fn gist_line(summary: &str, max_chars: usize) -> String {
+    let flat: String = summary.trim().replace("**", "").replace("__", "");
+    let first_line = flat.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let chars: Vec<char> = first_line.chars().collect();
+    let mut end = chars.len();
+    for (i, c) in chars.iter().enumerate() {
+        if !matches!(c, '.' | '!' | '?') {
+            continue;
+        }
+        let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+        let spaced = chars.get(i + 1).is_none_or(|c| c.is_whitespace());
+        if spaced && next.is_none_or(|c| c.is_uppercase()) {
+            end = i + 1;
+            break;
+        }
+    }
+    let sentence: String = chars[..end]
+        .iter()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            other => *other,
+        })
+        .collect();
+    let sentence = sentence.split_whitespace().collect::<Vec<_>>().join(" ");
+    if sentence.chars().count() <= max_chars {
+        return sentence;
+    }
+    let head: String = sentence.chars().take(max_chars).collect();
+    let head = head
+        .rsplit_once(' ')
+        .map(|(kept, _)| kept)
+        .filter(|kept| !kept.is_empty())
+        .unwrap_or(&head);
+    format!("{} …", head.trim_end_matches([',', ';', ':']))
+}
+
 /// Rows as JSON, filled in order until the budget is spent. A summary that does
 /// not fit is listed under `omitted` with its size, so the agent can fetch it on
 /// its own or hand it to `core.project_digest` instead of receiving half a text.
@@ -884,6 +930,29 @@ mod tests {
         let calls = model.calls.lock().unwrap();
         assert!(calls.iter().all(|(chars, _)| *chars <= MAP_INPUT_CHARS + 64));
         assert_eq!(calls.last().unwrap().1, 2_000);
+    }
+
+    #[test]
+    fn a_gist_is_the_first_sentence_of_the_summary() {
+        let summary = "Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy o podatku dochodowym od osób fizycznych wprowadza liczne zmiany. Główne zmiany obejmują:\n\n1. **Nowe zasady**";
+        assert_eq!(
+            gist_line(summary, 300),
+            "Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy o podatku dochodowym od osób fizycznych wprowadza liczne zmiany."
+        );
+        assert_eq!(
+            gist_line("**Dokument** opisuje [sekcję] A\ndruga linia", 300),
+            "Dokument opisuje (sekcję) A"
+        );
+        assert_eq!(gist_line("Wersja 1.5 opisuje art. 27 ust. 1 pkt 2", 300), "Wersja 1.5 opisuje art. 27 ust. 1 pkt 2");
+        assert_eq!(gist_line("", 300), "");
+    }
+
+    #[test]
+    fn a_long_gist_is_cut_at_a_word_and_marked() {
+        let line = gist_line(&"słowo ".repeat(100), 40);
+        assert!(line.ends_with(" …"));
+        assert!(line.chars().count() <= 42);
+        assert!(!line.contains("słow …"));
     }
 
     #[test]
