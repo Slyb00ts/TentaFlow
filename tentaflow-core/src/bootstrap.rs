@@ -867,6 +867,15 @@ impl CoreNode {
             Ok(_) => {}
             Err(e) => warn!("Deployments cleanup: {}", e),
         }
+
+        // Summary passes queued by finished ingest jobs live only in memory.
+        // Resumed here rather than beside the ingest workers: the router must
+        // be started, or the first model call fails and that failure is stored
+        // as the file's summary. Not awaited - the sweep can run for hours.
+        tokio::spawn(crate::project_studio::summary::resume_pending(
+            self.db.clone(),
+            self.router.clone(),
+        ));
         metrics
     }
 

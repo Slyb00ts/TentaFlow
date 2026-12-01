@@ -1774,8 +1774,8 @@ mod tests {
                 ["properties"]["base_offset"]
         ));
         // No non-standard format anywhere in the bus part.
-        let text = serde_json::to_string(&bus_paths()).unwrap()
-            + &serde_json::to_string(&bus_schemas()).unwrap();
+        let mut text = serde_json::to_string(&bus_paths()).unwrap();
+        text.push_str(&serde_json::to_string(&bus_schemas()).unwrap());
         assert!(
             !text.contains("uint32") && !text.contains("uint64"),
             "non-standard integer format"
