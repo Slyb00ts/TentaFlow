@@ -18,6 +18,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, error, warn};
 
+/// A reachable host accepts a connection within seconds; waiting the whole
+/// silence budget for one only delays the breaker and the next candidate.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
 // Dla streaming support
 use futures::stream::{Stream, StreamExt};
 use std::pin::Pin;
@@ -315,9 +319,15 @@ impl BackendClient {
             .into());
         };
 
-        // Utworz reqwest::Client z timeout
+        // `timeout_ms` bounds SILENCE, not the whole exchange: a streamed answer
+        // that keeps arriving behind a busy model is still working, and a
+        // total limit cut it mid-body ("error decoding response body") after
+        // 600 s. A backend that goes quiet, or never answers a non-streamed
+        // request, is still caught after the same time.
+        let budget = Duration::from_millis(config.timeout_ms);
         let client = Client::builder()
-            .timeout(Duration::from_millis(config.timeout_ms))
+            .connect_timeout(budget.min(CONNECT_TIMEOUT))
+            .read_timeout(budget)
             .pool_max_idle_per_host(config.max_concurrent) // idle pool size only; the in-flight limit is `limiter`
             .build()
             .map_err(|e| CoreError::InternalError {
@@ -1764,7 +1774,11 @@ mod tests {
             "frequency_penalty": 0.1,
             "user": "caller",
         });
-        let accepted = ["model".to_string(), "messages".to_string(), "temperature".to_string()];
+        let accepted = [
+            "model".to_string(),
+            "messages".to_string(),
+            "temperature".to_string(),
+        ];
         let mut strict = request.clone();
         super::BackendClient::retain_accepted(&mut strict, Some(&accepted));
         assert_eq!(

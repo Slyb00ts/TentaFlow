@@ -491,3 +491,114 @@ async fn a_busy_timeout_does_not_use_up_the_half_open_probe() {
         .expect("the probe was not used up by the busy call");
     assert_eq!(breaker.state(), CircuitState::Closed);
 }
+
+/// Serves one SSE answer per connection: `pieces` chunks `gap` apart, then
+/// `[DONE]` - or, with `stall`, goes quiet after the first chunk.
+async fn sse_backend(pieces: usize, gap: Duration, stall: bool) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16 * 1024];
+                let _ = socket.read(&mut buf).await;
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                            transfer-encoding: chunked\r\n\r\n";
+                socket.write_all(head.as_bytes()).await.unwrap();
+                for i in 0..pieces {
+                    let event = format!(
+                        "data: {{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\
+                         \"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{i}\"}}}}]}}\n\n"
+                    );
+                    let frame = format!("{:x}\r\n{event}\r\n", event.len());
+                    if socket.write_all(frame.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    if stall {
+                        tokio::time::sleep(HANG).await;
+                        return;
+                    }
+                    tokio::time::sleep(gap).await;
+                }
+                let end = "data: [DONE]\n\n";
+                let _ = socket
+                    .write_all(format!("{:x}\r\n{end}\r\n0\r\n\r\n", end.len()).as_bytes())
+                    .await;
+            });
+        }
+    });
+    url
+}
+
+fn client_for(url: String, timeout_ms: u64) -> Arc<BackendClient> {
+    let config = ServiceBackend {
+        connection: ConnectionType::OpenAIApi {
+            url,
+            api_key: Some("test".into()),
+            api_key_env: None,
+            extra_headers: Vec::new(),
+            custom_endpoint: None,
+            request_format: None,
+            tts_config: None,
+        },
+        max_concurrent: 4,
+        timeout_ms,
+        weight: 1,
+        model_name_override: None,
+        health_check_path: None,
+    };
+    Arc::new(
+        BackendClient::new(config, None)
+            .expect("client")
+            .with_limiter(ServiceLimiter::with_limit("t", 4, Duration::from_secs(1))),
+    )
+}
+
+/// An answer that keeps arriving is never cut, however long it takes in all:
+/// the limit is on silence. A total limit cut long answers behind a busy
+/// model mid-body.
+#[tokio::test]
+async fn a_stream_that_keeps_arriving_outlives_the_timeout() {
+    let url = sse_backend(8, Duration::from_millis(150), false).await;
+    let client = client_for(url, 500);
+    let started = Instant::now();
+    let mut stream = client
+        .chat_completion_stream(chat_request())
+        .await
+        .expect("stream");
+    let mut text = String::new();
+    while let Some(chunk) = tokio::time::timeout(HANG, stream.next())
+        .await
+        .expect("hung")
+    {
+        let chunk = chunk.expect("no chunk may fail");
+        text.push_str(chunk.choices[0].delta.content.as_deref().unwrap_or(""));
+    }
+    assert_eq!(text, "01234567");
+    assert!(
+        started.elapsed() > Duration::from_millis(1000),
+        "it ran past the limit"
+    );
+}
+
+/// A backend that goes quiet is still caught after the same limit.
+#[tokio::test]
+async fn a_stream_that_goes_quiet_is_cut_at_the_timeout() {
+    let url = sse_backend(8, Duration::ZERO, true).await;
+    let client = client_for(url, 300);
+    let mut stream = client
+        .chat_completion_stream(chat_request())
+        .await
+        .expect("stream");
+    let mut failed = false;
+    while let Some(chunk) = tokio::time::timeout(HANG, stream.next())
+        .await
+        .expect("hung")
+    {
+        if chunk.is_err() {
+            failed = true;
+            break;
+        }
+    }
+    assert!(failed, "a silent backend must fail the stream");
+}
