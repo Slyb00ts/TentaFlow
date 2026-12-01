@@ -166,11 +166,10 @@ fn namespace_file_path(org_id: &str, addon_id: &str, namespace: &str) -> Result<
         .join(format!("{namespace}.usearch")))
 }
 
-/// Validates a caller-supplied directory for creating a data collection (vector:
-/// `get_or_create_at` / `*_with_quota`; graph:
-/// `GraphManager::ensure_collection_at`). It must be absolute and free of `..` -
+/// Validates a caller-supplied directory for creating a vector namespace
+/// (`get_or_create_at` / `*_with_quota`). It must be absolute and free of `..` -
 /// the path is later joined with a file name and stored in
-/// `addon_vector_namespaces` / `addon_graph_collections` as the durable source of
+/// `addon_vector_namespaces` as the durable source of
 /// truth about where the data lives, so a traversal would persist data outside
 /// the data area for good.
 ///

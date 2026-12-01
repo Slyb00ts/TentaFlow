@@ -382,8 +382,6 @@ async fn run_live_migration(
     if matches!(cat, StorageCategory::AddonData) {
         crate::addon::storage_sql::set_addon_storage_frozen(true);
         crate::services::vector_namespace_manager(&deps.db).invalidate_all();
-        #[cfg(feature = "graph")]
-        crate::services::graph_manager(&deps.db).invalidate_all();
         // Chwila na domknięcie połączeń, których uchwyty właśnie opadły.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
@@ -433,7 +431,7 @@ async fn run_live_migration(
     let _ = paths::ensure_app_dirs();
 
     if matches!(cat, StorageCategory::AddonData) {
-        // Vector index and graph collection file paths are stored in the DB as
+        // Vector index file paths are stored in the DB as
         // absolute paths and are what decides where a file is opened from, so
         // rewrite the prefix to the new location.
         let old_prefix = format!("{}/", old_dir.to_string_lossy());
@@ -441,11 +439,6 @@ async fn run_live_migration(
         if let Ok(conn) = deps.db.write() {
             let _ = conn.execute(
                 "UPDATE addon_vector_namespaces SET file_path = REPLACE(file_path, ?1, ?2) \
-                 WHERE file_path LIKE ?1 || '%'",
-                rusqlite::params![old_prefix, new_prefix],
-            );
-            let _ = conn.execute(
-                "UPDATE addon_graph_collections SET file_path = REPLACE(file_path, ?1, ?2) \
                  WHERE file_path LIKE ?1 || '%'",
                 rusqlite::params![old_prefix, new_prefix],
             );

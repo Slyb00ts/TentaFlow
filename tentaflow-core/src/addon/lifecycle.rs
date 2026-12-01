@@ -71,6 +71,7 @@ pub fn install_package_to_catalog(addon_dir: &Path, db: &DbPool) -> Result<(Stri
         bail!("Brak pliku manifest.toml w {:?}", addon_dir);
     }
     let manifest_content = std::fs::read_to_string(&manifest_path)?;
+    reject_retired_sections(&manifest_content)?;
     let manifest = parse_manifest_toml(&manifest_content)?;
     let package_id = manifest.addon_id.clone();
     let package_version = manifest.version.clone();
@@ -474,23 +475,6 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     // wspoldzielonego store'u pakietow.
     crate::addon::native_apps::teardown_status::phase(addon_id, "data_dir");
     crate::addon::storage_sql::close_addon_db(org_id, addon_id);
-    // B2 (RAG): jawny cleanup grafu PRZED `remove_dir_all(addon_data_dir)` -
-    // zamyka backendy sled, kasuje wiersze `addon_graph_collections` i pliki
-    // `.cozo` tej instancji, kluczowane `(org_id, addon_id)`. Inwariant izolacji:
-    // kasuje WYŁĄCZNIE graf tej instancji, nie rusza grafu innej instancji tego
-    // samego pakietu (osobny `instance_id` → osobny `addon_id` w kluczu).
-    // Korekta B1+B2 (MED #5): błąd cleanupu grafu NIE może być połknięty. Cozo
-    // zamyka uchwyty sled (`seal_key_for_delete` → slot `Removed`) i kasuje wiersze
-    // `addon_graph_collections` + pliki `.cozo` PRZED `remove_dir_all`. Gdy to się
-    // nie uda, PRZERYWAMY uninstall (instancja zostaje w DB → retry możliwy)
-    // zamiast usuwać katalog z na wpół-skasowanym grafem i zostawiać dane-widmo.
-    #[cfg(feature = "graph")]
-    {
-        let mgr = crate::services::graph_manager(db);
-        mgr.delete_all_for_addon(org_id, addon_id).map_err(|e| {
-            anyhow::anyhow!("uninstall_instance: graph cleanup dla '{addon_id}' nieudany: {e}")
-        })?;
-    }
     // The native content database must be closed before its file goes away
     // (an open WAL handle would otherwise keep the directory alive on Windows).
     crate::addon::app_db::close(addon_id);
@@ -780,6 +764,7 @@ fn install_core(
     create_instance: bool,
 ) -> Result<AddonManifest> {
     // 2. Walidacja
+    reject_retired_sections(manifest_content)?;
     validate_manifest(&manifest)?;
 
     // Sprawdzenie kompatybilnosci SDK addona z rdzeniem (F1a §6.2.Y).
@@ -1188,11 +1173,6 @@ pub(crate) fn materialize_addon_derived_state(
     // / upgrade / mesh reconcile odtwarzają flow ze świeżego JSON.
     register_engine_flows(db, manifest, package_dir)?;
     materialize_addon_skill(db, manifest, package_dir);
-    // B2 (RAG): unieważnij cache otwartych backendów grafowych tego addona po
-    // re-materializacji (upgrade) - następny `graph_*` odbuduje backend ze
-    // świeżego wpisu. NIE kasuje danych na dysku, tylko uchwyty (DashMap).
-    #[cfg(feature = "graph")]
-    crate::services::graph_manager(db).invalidate_addon(&manifest.addon_id);
     materialize_addon_aliases(db, manifest)?;
     Ok(())
 }
@@ -1894,23 +1874,6 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
         }
     }
 
-    // B2 (RAG): graf kasujemy PRZED wzięciem write-locka na `db` i otwarciem
-    // transakcji DB. `delete_all_for_addon` używa tej samej `DbPool` (read+write
-    // lock), więc trzymanie tu `db.write()` zakleszczyłoby się na własnym RwLocku.
-    // Cleanup robi close-handle → pliki → wiersz (files-before-row, jak
-    // `seal_key_for_delete`), więc wiersze `addon_graph_collections` znikają tą
-    // ścieżką, NIE generycznym DELETE w transakcji poniżej - inaczej zostałyby
-    // osierocone pliki `.cozo` bez wierszy rejestru. Błąd propagujemy (nie
-    // połykamy), spójnie z `uninstall_instance`.
-    #[cfg(feature = "graph")]
-    {
-        let org_id = crate::services::org::DEFAULT_ORG_ID;
-        let mgr = crate::services::graph_manager(db);
-        mgr.delete_all_for_addon(org_id, addon_id).map_err(|e| {
-            anyhow::anyhow!("uninstall: graph cleanup dla '{addon_id}' nieudany: {e}")
-        })?;
-    }
-
     let conn = db.write().unwrap();
 
     // Sprawdz czy addon istnieje
@@ -2116,6 +2079,7 @@ fn upgrade_core(
     package_id: &str,
     package_version: &str,
 ) -> Result<AddonManifest> {
+    reject_retired_sections(manifest_content)?;
     validate_manifest(&new_manifest)?;
 
     if new_manifest.addon_id != addon_id {
@@ -2571,6 +2535,28 @@ fn validate_platform_contract(manifest: &AddonManifest) -> Result<()> {
         }
         if !engine_ids.insert(&dep.engine_id) {
             bail!("duplicate uses_service.engine_id: '{}'", dep.engine_id);
+        }
+    }
+    Ok(())
+}
+
+/// Sections whose host support is gone. A package declaring one expects host
+/// functions this core no longer links, so it is refused when it is installed,
+/// added to the catalog or upgraded to, instead of running half-working.
+/// `parse_manifest_toml` itself does not refuse them: it also re-reads the
+/// manifests stored for instances installed before the removal, which must
+/// stay readable to be upgraded or uninstalled.
+const RETIRED_MANIFEST_SECTIONS: [(&str, &str); 1] = [(
+    "graph_collection",
+    "the embedded graph engine and its graph_* host functions were removed",
+)];
+
+fn reject_retired_sections(manifest_content: &str) -> Result<()> {
+    let top: toml::Value = toml::from_str(manifest_content)
+        .map_err(|e| anyhow::anyhow!("manifest.toml is not valid TOML: {e}"))?;
+    for (section, reason) in RETIRED_MANIFEST_SECTIONS {
+        if top.get(section).is_some() {
+            bail!("[[{section}]] is no longer supported: {reason}; drop the section from the manifest");
         }
     }
     Ok(())
@@ -3143,7 +3129,6 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let aliases = parse_aliases(top.get("alias"))?;
     let gates = parse_gates(top.get("gate"))?;
     let vector_namespaces = parse_vector_namespaces(top.get("vector_namespace"))?;
-    let graph_collections = parse_graph_collections(top.get("graph_collection"))?;
     let flow_templates = parse_flow_templates(top.get("flow_template"))?;
     let engine_flows = parse_engine_flows(top.get("engine_flow"))?;
     let ui_components = parse_ui_components(top.get("ui_component"))?;
@@ -3170,7 +3155,6 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         &uses_models,
         publisher.as_ref(),
     )?;
-    crate::addon::manifest::validate_graph_collections(&graph_collections)?;
 
     let resources = top.get("resources").map(|res| ResourceRequirements {
         storage_total_mb: res
@@ -3237,7 +3221,6 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         aliases,
         gates,
         vector_namespaces,
-        graph_collections,
         flow_templates,
         engine_flows,
         ui_components,
@@ -3838,35 +3821,6 @@ fn parse_vector_namespaces(
             gate,
             fields,
             sparse,
-        });
-    }
-    Ok(out)
-}
-
-/// Parsuje sekcje `[[graph_collection]]` (RAG 0.2). Brak sekcji = pusta lista.
-fn parse_graph_collections(
-    val: Option<&toml::Value>,
-) -> Result<Vec<crate::addon::manifest::GraphCollectionSpec>> {
-    let Some(arr) = val.and_then(|v| v.as_array()) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for (idx, item) in arr.iter().enumerate() {
-        let name = item
-            .get("name")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("[[graph_collection]][{idx}] missing 'name'"))?
-            .to_string();
-        let data_class = item
-            .get("data_class")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("[[graph_collection]][{idx}] missing 'data_class'"))?
-            .to_string();
-        let gate = item.get("gate").and_then(|v| v.as_str()).map(String::from);
-        out.push(crate::addon::manifest::GraphCollectionSpec {
-            name,
-            data_class,
-            gate,
         });
     }
     Ok(out)
@@ -4506,6 +4460,33 @@ fn sync_network_rules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A package still declaring `[[graph_collection]]` is refused by name on
+    /// every admission path, while the same manifest stored for an instance
+    /// installed before the removal still parses (upgrade and uninstall read it).
+    #[test]
+    fn a_package_declaring_a_graph_collection_is_refused_by_name() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let manifest = "[addon]\nid = \"legacy-rag\"\nname = \"Legacy\"\nversion = \"1.0.0\"\n\
+             wasm_file = \"addon.wasm\"\n\n[[graph_collection]]\nname = \"kg_active\"\n\
+             data_class = \"C\"\n";
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("manifest.toml"), manifest).unwrap();
+        std::fs::write(tmp.path().join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
+
+        let catalog = install_package_to_catalog(tmp.path(), &db).unwrap_err().to_string();
+        assert!(catalog.contains("[[graph_collection]]"), "{catalog}");
+        let installed = install(tmp.path(), &db).unwrap_err().to_string();
+        assert!(installed.contains("[[graph_collection]]"), "{installed}");
+        assert!(crate::db::repository::get_addon_package(&db, "legacy-rag", "1.0.0")
+            .unwrap()
+            .is_none());
+        assert!(crate::db::repository::get_addon(&db, "legacy-rag").unwrap().is_none());
+
+        assert_eq!(parse_manifest_toml(manifest).unwrap().addon_id, "legacy-rag");
+    }
 
     #[test]
     fn path_size_sums_files_without_following_symlinks() {

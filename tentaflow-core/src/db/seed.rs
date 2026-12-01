@@ -6472,7 +6472,7 @@ mod tests {
                 n.node_type.as_str(),
                 "graph_extract" | "graph_conflicts" | "graph_fact_vectors"
             )),
-            "the Cozo graph blocks are gone"
+            "the retired graph blocks are gone"
         );
         let openie = parsed
             .nodes

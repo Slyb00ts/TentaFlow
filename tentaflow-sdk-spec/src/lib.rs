@@ -67,14 +67,6 @@ pub use protocol::{
         POSE_SRC_LIDAR, POSE_SRC_MAP, POSE_SRC_ODOM, POSE_SRC_VISION, POSE_SRC_WIFI,
         POSE_STATE_GLOBAL, POSE_STATE_LOST, POSE_STATE_SCENE_LOCAL,
     },
-    // NOTE: graph's `GraphNode` is intentionally NOT re-exported here - it would
-    // collide with `ui::inline::GraphNode`. Reach it via `protocol::graph::GraphNode`.
-    graph::{
-        GraphDeleteInput, GraphDeleteOutput, GraphDeleteTarget, GraphDirection, GraphNeighbor,
-        GraphNeighborsInput, GraphNeighborsOutput, GraphPagerankInput, GraphPagerankOutput,
-        GraphPprInput, GraphPprOutput, GraphProp, GraphRankedNode, GraphSeed, GraphUpsertEdgeInput,
-        GraphUpsertEdgeOutput, GraphUpsertNodeInput, GraphUpsertNodeOutput, Provenance,
-    },
     ids::{ClientActionId, DeviceId, Hash32, NodeId, SessionId, TraceId},
     inference::{LlmStreamNextInput, LlmStreamNextOutput, SttTranscribeInput, SttTranscribeOutput},
     ingest::{IngestInvokeInput, IngestInvokeOutput},

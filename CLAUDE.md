@@ -492,8 +492,8 @@ idempotent, and an `Err` from a hook reaches the wizard as `failed`. Step ids, f
 key shapes are validated at manifest load; `bundled.rs` tests check the hook and that every key exists in all five locales.
 
 Notable bundled addons: `eureka`, `company-lookup`, `contacts` (CRM source of truth), `memory`,
-`embeddings-chunker`, `notes` (SQLite source of truth + `graph_outbox` → Cozo `notes_kg` + zvec
-namespaces, hybrid RRF search), `deep-research` (thin facade over the web-research service).
+`embeddings-chunker`, `notes` (note graph in its own SQLite + zvec namespaces, vector deletes
+through a durable `vector_outbox`, hybrid RRF search), `deep-research` (thin facade over the web-research service).
 Protocol `SCHEMA_VERSION` 32 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
 

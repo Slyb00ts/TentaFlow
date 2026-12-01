@@ -1,7 +1,7 @@
 [addon]
 id = "rag"
 name = "RAG"
-version = "0.1.12"
+version = "0.1.13"
 description = "Niezależne instancje RAG - kolekcje, ingest dokumentów (parse + chunk + embedding), wyszukiwanie wektorowe i graf wiedzy."
 category = "AI"
 keywords = ["rag", "retrieval", "embeddings", "vector", "graph", "ingest", "dokumenty"]
@@ -14,7 +14,7 @@ platforms = ["linux", "macos", "windows", "ios", "android"]
 wasm_file = "addon.wasm"
 
 # --- Uprawnienia ---
-# Uwaga: czesc uprawnien (vector.read, graph.read/write, document.write, flow.invoke)
+# Uwaga: czesc uprawnien (vector.read, document.write, flow.invoke)
 # jeszcze nie jest uzywana przez ingest - zadeklarowane swiadomie dla query/graph
 # slice (Etap 1/2), nie sa przypadkowe.
 
@@ -40,18 +40,6 @@ risk = "low"
 id = "vector.write"
 display_name = "Zapis wektorów"
 description = "Upsert/delete wektorów chunków w przestrzeni 'passages'."
-risk = "medium"
-
-[[permission]]
-id = "graph.read"
-display_name = "Odczyt grafu wiedzy"
-description = "Odczyt encji i relacji z kolekcji grafowej 'kg_active' (aktywny widok MemGraphRAG)."
-risk = "low"
-
-[[permission]]
-id = "graph.write"
-display_name = "Zapis grafu wiedzy"
-description = "Zapis encji i relacji do kolekcji grafowej 'kg_active' (aktywny widok MemGraphRAG)."
 risk = "medium"
 
 [[permission]]
@@ -235,14 +223,6 @@ indexed = true
 # Izolacja danych sie NIE zmienia: wezly vector/store biora scope z `ctx.addon_id`,
 # ktore Core przepisuje z tozsamosci wolajacego. Wspolny flow, osobne przestrzenie.
 
-# --- Kolekcja grafowa: aktywny widok MemGraphRAG, materializowany z outboxu ---
-# 'kg_active' zawiera TYLKO aktywne fakty (w D1 = wszystkie); pelny ledger faktow
-# zyje w SQLite (zrodlo prawdy, R1/R2), graf jest odtwarzalna materializacja.
-
-[[graph_collection]]
-name = "kg_active"
-data_class = "C"
-
 [visibility]
 admin_only = false
 default_groups = []
@@ -383,7 +363,7 @@ required = true
 [[tool]]
 id = "delete_collection"
 display_name = "Usuń kolekcję"
-description = "Usuwa kolekcję kaskadowo (dokumenty, chunki, wektory, graf przez odwracalny cleanup outboxu)."
+description = "Usuwa kolekcję kaskadowo (dokumenty, chunki, wektory, artefakty grafu)."
 keywords = ["rag", "collection", "delete", "usun"]
 
 [[tool.parameter]]
@@ -455,7 +435,7 @@ required = true
 [[tool]]
 id = "resolve_escalated"
 display_name = "Rozstrzygnij eskalowany konflikt"
-description = "Ręczne rozstrzygnięcie konfliktu 'escalated': keep_winner (tombstone przegranych odwracalnie) albo dismiss."
+description = "Ręczne rozstrzygnięcie konfliktu 'escalated': keep_winner (dezaktywacja przegranych, odwracalna) albo dismiss."
 keywords = ["rag", "conflict", "resolve", "escalated", "admin"]
 
 [[tool.parameter]]
@@ -479,7 +459,7 @@ required = false
 [[tool]]
 id = "graph_explore"
 display_name = "Eksplorator grafu"
-description = "Sąsiedztwo encji w 'kg_active' (po node_id albo nazwie) z faktami i provenance. Cap węzłów/krawędzi."
+description = "Sąsiedztwo encji wśród aktywnych faktów (po node_id albo nazwie) z faktami i dokumentem źródłowym. Cap węzłów/krawędzi."
 keywords = ["rag", "graph", "explore", "graf", "encja"]
 
 [[tool.parameter]]
@@ -506,7 +486,7 @@ required = false
 [[tool]]
 id = "entity_merge_scan"
 display_name = "Skan scalania encji"
-description = "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie, przez outbox), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res."
+description = "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res."
 keywords = ["rag", "entity", "merge", "unification", "alias", "dedup"]
 
 [[tool.parameter]]
@@ -521,11 +501,11 @@ param_type = "integer"
 description = "Rozmiar partii skanu nowych encji."
 required = false
 
-# Odwracalnosc (R5): cofniecie zastosowanego merge'u z entity_merge_log (inverse-outbox).
+# Odwracalnosc (R5): cofniecie zastosowanego merge'u z entity_merge_log.
 [[tool]]
 id = "entity_merge_undo"
 display_name = "Cofnij scalanie encji"
-description = "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza inverse-outbox (przywraca krawędzie aliasu, kasuje dodane kanoniczne gdy nie są współdzielone), oznacza alias 'reverted'. Pełna ścieżka odwrócenia."
+description = "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza stan sprzed scalenia (przywraca krawędzie aliasu, kasuje dodane kanoniczne gdy nie są współdzielone), oznacza alias 'reverted'. Pełna ścieżka odwrócenia."
 keywords = ["rag", "entity", "merge", "undo", "revert", "alias"]
 
 [[tool.parameter]]

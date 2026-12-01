@@ -12,9 +12,9 @@ i panel "Powiazania" po prawej. Cala tresc zostaje na wlasnej infrastrukturze.
   grupie albo calej organizacji (odczyt / edycja). Kazda sciezka odczytu
   i zapisu przechodzi przez ten ACL.
 - `note_tags` - tagi notatki edytowane w metadanych edytora.
-- `entities`, `note_entities`, `note_links`, `graph_outbox`,
-  `entity_merge_log` - auto-graf powiazan; `analysis_queue`,
-  `merge_suggestions`, `note_chunks` - stan pipeline'u analizy.
+- `entities`, `note_entities`, `note_links`, `entity_merge_log` - auto-graf
+  powiazan; `analysis_queue`, `merge_suggestions`, `note_chunks`,
+  `vector_outbox` - stan pipeline'u analizy.
 
 ## Auto-graf powiazan
 
@@ -29,16 +29,16 @@ na request, albo narzedzie `analyze_pending` z Admin Schedulera, batch 5):
   w tekscie zrodlowym),
 - laczy notatki: `similar` (k-NN po chunkach, prog 0.55) i `entity`
   (wspolne encje kanoniczne) w `note_links`,
-- materializuje graf `notes_kg` (nody `note:{id}` / `entity:{id}`, krawedzie
-  `mentions` i `similar_to` z waga) WYLACZNIE przez idempotentny
-  `graph_outbox` (drain `WHERE applied=0`, re-drain po crashu),
+- usuwa nieaktualne wektory przez trwaly `vector_outbox` (zapis intencji
+  w tej samej transakcji co zmiana SQL, drain `WHERE applied=0`, re-drain po
+  crashu),
 - scala duplikaty encji: podobienstwo nazw >= 0.95 przy tym samym typie
   auto-merge (odwracalny przez `entity_merge_log`), pasmo 0.80-0.95 to otwarta
   sugestia w `merge_suggestions` (decyzja uzytkownika: Scal / Odrzuc,
   scalenie mozna cofnac z panelu).
 
-Usuniecie notatki przechodzi przez te sama kolejke jako tombstone: wpisy SQL,
-node grafu i wektory znikaja przez outbox.
+Usuniecie notatki przechodzi przez te sama kolejke jako tombstone: wpisy SQL
+znikaja od razu, wektory przez `vector_outbox`.
 
 ## Interfejs
 

@@ -123,7 +123,6 @@ clap = "4.6.1"
 console_error_panic_hook = "0.1.7"
 console_log = "1"
 core-foundation = "0.10"
-cozo = {version = "0.7.6", default-features = false}
 crc32c = "0.6.8"
 criterion = "0.8.2"
 crossbeam-channel = "0.5"

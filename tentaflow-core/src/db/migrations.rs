@@ -1377,6 +1377,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "drop_project_cozo_graph",
             MigrationStep::RustSelfManaged(drop_project_cozo_graph),
         ),
+        (
+            220,
+            "drop_graph_collections",
+            MigrationStep::RustSelfManaged(drop_graph_collections),
+        ),
     ]
 }
 
@@ -1443,33 +1448,25 @@ const RETIRED_PROJECT_GRAPH_AGENT_IDS: [&str; 5] = [
 const RETIRED_PROJECT_GRAPH_NODE_TYPES: [&str; 3] =
     ["graph_extract", "graph_conflicts", "graph_fact_vectors"];
 
-/// v219 - the project knowledge graph moves out of Cozo into TentaGraf tables
-/// of each `project.db`. The old graph cannot be converted (other unit, no
-/// fact-to-passage link, other ids), so its rows go: the Cozo collections and
-/// the `facts` vector namespaces of every project scope, the agents and block
-/// templates only the removed blocks used. The files those rows named are
-/// deleted only after the commit - the registry rows are the source of truth,
-/// and a file left behind by an I/O error is unreachable garbage, while a row
-/// left behind by a premature delete would point at nothing. A project gets
-/// its TentaGraf by an explicit build.
+/// v219 - the project knowledge graph moves into TentaGraf tables of each
+/// `project.db`. The old graph cannot be converted (other unit, no
+/// fact-to-passage link, other ids), so what only it used goes: the `facts`
+/// vector namespaces of every project scope, the agents and block templates
+/// only the removed blocks used. The graph collections themselves, of projects
+/// and addons alike, go with their registry in v220. The files those rows named
+/// are deleted only after the commit - the registry rows are the source of
+/// truth, and a file left behind by an I/O error is unreachable garbage, while
+/// a row left behind by a premature delete would point at nothing. A project
+/// gets its TentaGraf by an explicit build.
 fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    let mut doomed: Vec<std::path::PathBuf> = Vec::new();
-    for sql in [
-        "SELECT file_path FROM addon_graph_collections WHERE addon_id LIKE 'ps-%'",
-        "SELECT file_path FROM addon_vector_namespaces \
-         WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
-    ] {
-        let paths: Vec<String> = tx
-            .prepare(sql)?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        doomed.extend(paths.into_iter().map(std::path::PathBuf::from));
-    }
-    tx.execute(
-        "DELETE FROM addon_graph_collections WHERE addon_id LIKE 'ps-%'",
-        [],
-    )?;
+    let doomed: Vec<String> = tx
+        .prepare(
+            "SELECT file_path FROM addon_vector_namespaces \
+             WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     tx.execute(
         "DELETE FROM addon_vector_namespaces WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
         [],
@@ -1487,8 +1484,52 @@ fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Resul
         rusqlite::params![version, name],
     )?;
     tx.commit()?;
+    delete_retired_data_paths(version, doomed);
+    Ok(())
+}
 
-    for path in doomed {
+/// v220 - the embedded graph engine is gone from the build, so nothing reads
+/// a graph collection any more: the registry table, the graph limits of
+/// `addon_resource_limits` and the `graph.*` role permissions go, and so do
+/// the collection files the registry named (after the commit, as in v219).
+/// The rungs that created them (v85, v86, v134) stay, because the ladder must
+/// still build a fresh database step by step.
+fn drop_graph_collections(conn: &Connection, version: i64, name: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let doomed: Vec<String> = if table_exists(&tx, "addon_graph_collections")? {
+        tx.prepare("SELECT file_path FROM addon_graph_collections")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    } else {
+        Vec::new()
+    };
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS idx_addon_graph_collections_addon;
+         DROP TABLE IF EXISTS addon_graph_collections;",
+    )?;
+    for column in ["graph_nodes_max", "graph_edges_max"] {
+        if column_exists(&tx, "addon_resource_limits", column)? {
+            tx.execute_batch(&format!(
+                "ALTER TABLE addon_resource_limits DROP COLUMN {column};"
+            ))?;
+        }
+    }
+    roles_remove_permissions(&tx, &["graph.read", "graph.write"])?;
+    tx.execute(
+        "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+        rusqlite::params![version, name],
+    )?;
+    tx.commit()?;
+    delete_retired_data_paths(version, doomed);
+    Ok(())
+}
+
+/// Deletes the files or directories a retiring rung took out of a registry.
+/// Failures are logged, never fatal: the rows are already gone, so a leftover
+/// is unreachable garbage. A `graph/` directory the deletion emptied has no
+/// reader left and goes too.
+fn delete_retired_data_paths(version: i64, paths: Vec<String>) {
+    for path in paths.into_iter().map(std::path::PathBuf::from) {
         let removed = if path.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -1497,12 +1538,35 @@ fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Resul
         match removed {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => warn!("v219: could not delete {}: {error}", path.display()),
+            Err(error) => warn!("v{version}: could not delete {}: {error}", path.display()),
         }
-        // The project graph lived in `<project>/graph/`; an emptied directory
-        // has no reader left.
         if let Some(parent) = path.parent().filter(|p| p.ends_with("graph")) {
             let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
+/// Removes the given permissions from every role that holds them.
+fn roles_remove_permissions(conn: &Connection, permissions: &[&str]) -> Result<()> {
+    let roles: Vec<(String, String)> = conn
+        .prepare("SELECT role_id, permissions_json FROM roles")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (role_id, perms_json) in roles {
+        let Ok(existing) = serde_json::from_str::<Vec<String>>(&perms_json) else {
+            warn!("role '{role_id}' holds unreadable permissions_json, left as it is");
+            continue;
+        };
+        let kept: Vec<String> = existing
+            .iter()
+            .filter(|p| !permissions.contains(&p.as_str()))
+            .cloned()
+            .collect();
+        if kept.len() != existing.len() {
+            conn.execute(
+                "UPDATE roles SET permissions_json = ?1 WHERE role_id = ?2",
+                rusqlite::params![serde_json::to_string(&kept)?, role_id],
+            )?;
         }
     }
     Ok(())
@@ -15404,37 +15468,24 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) FROM flows WHERE id = '00000000-0000-4000-8000-000000000051'"), 1);
     }
 
-    /// v219 on a node that built project graphs in Cozo: the registry rows of
-    /// every project scope and their files go, the RAG addon's own graph and
-    /// its vectors stay, and so do the agents and blocks other flows use.
+    /// v219 on a node that built project graphs: the fact vectors of every
+    /// project scope and their files go, the RAG addon's vectors and the
+    /// project's passages stay, and so do the agents and blocks other flows use.
     #[test]
-    fn migration_v219_drops_the_project_cozo_graph() {
+    fn migration_v219_drops_the_project_graph_leftovers() {
         let conn = Connection::open_in_memory().unwrap();
-        run(&conn).unwrap();
+        run_ladder_up_to(&conn, 218);
         let tmp = tempfile::tempdir().unwrap();
-        let graph_dir = tmp.path().join("p1").join("graph");
-        let cozo = graph_dir.join("kg_active.cozo");
-        std::fs::create_dir_all(&cozo).unwrap();
-        std::fs::write(cozo.join("data"), b"x").unwrap();
         let facts = tmp.path().join("p1").join("vectors").join("facts");
         std::fs::create_dir_all(&facts).unwrap();
         let passages = tmp.path().join("p1").join("vectors").join("passages");
         std::fs::create_dir_all(&passages).unwrap();
-        let addon_graph = tmp.path().join("addon").join("kg_active.cozo");
-        std::fs::create_dir_all(&addon_graph).unwrap();
-        for (addon, path) in [("ps-p1", &cozo), ("rag-instance", &addon_graph)] {
-            conn.execute(
-                "INSERT INTO addon_graph_collections \
-                    (org_id, addon_id, collection, file_path, engine, created_at, updated_at) \
-                 VALUES ('org-1', ?1, 'kg_active', ?2, 'sled', 't', 't')",
-                rusqlite::params![addon, path.to_string_lossy()],
-            )
-            .unwrap();
-        }
+        let addon_facts = tmp.path().join("addon").join("facts");
+        std::fs::create_dir_all(&addon_facts).unwrap();
         for (addon, namespace, path) in [
             ("ps-p1", "facts", &facts),
             ("ps-p1", "passages", &passages),
-            ("rag-instance", "facts", &addon_graph),
+            ("rag-instance", "facts", &addon_facts),
         ] {
             conn.execute(
                 "INSERT INTO addon_vector_namespaces \
@@ -15463,13 +15514,10 @@ mod tests {
             )
             .unwrap();
         }
-        conn.execute("DELETE FROM _migrations WHERE version = 219", []).unwrap();
 
         drop_project_cozo_graph(&conn, 219, "drop_project_cozo_graph").unwrap();
 
         let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
-        assert_eq!(count("SELECT COUNT(*) FROM addon_graph_collections WHERE addon_id = 'ps-p1'"), 0);
-        assert_eq!(count("SELECT COUNT(*) FROM addon_graph_collections WHERE addon_id = 'rag-instance'"), 1);
         assert_eq!(
             count("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = 'ps-p1'"),
             1,
@@ -15491,9 +15539,96 @@ mod tests {
         );
         assert_eq!(count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type = 'store'"), 1);
         assert_eq!(count("SELECT COUNT(*) FROM _migrations WHERE version = 219"), 1);
-        assert!(!cozo.exists() && !graph_dir.exists(), "the project graph files are gone");
         assert!(!facts.exists(), "the project fact vectors are gone");
-        assert!(passages.exists() && addon_graph.exists(), "nothing else is touched");
+        assert!(passages.exists() && addon_facts.exists(), "nothing else is touched");
+    }
+
+    /// v220 on a node whose projects and addons kept graph collections: every
+    /// registry row and the file it named go with the table, an emptied
+    /// `graph/` directory goes too, the graph limits leave
+    /// `addon_resource_limits` with its other columns and rows intact, and no
+    /// role keeps a `graph.*` permission while its other permissions stay.
+    #[test]
+    fn migration_v220_drops_graph_collections_limits_and_permissions() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 219);
+        let tmp = tempfile::tempdir().unwrap();
+        let project_graph_dir = tmp.path().join("p1").join("graph");
+        let project_cozo = project_graph_dir.join("kg_active.cozo");
+        std::fs::create_dir_all(&project_cozo).unwrap();
+        std::fs::write(project_cozo.join("data"), b"x").unwrap();
+        let addon_graph_dir = tmp.path().join("addon").join("graph");
+        std::fs::create_dir_all(&addon_graph_dir).unwrap();
+        let addon_cozo = addon_graph_dir.join("notes_kg.cozo");
+        std::fs::write(&addon_cozo, b"x").unwrap();
+        let neighbour = addon_graph_dir.join("keep.txt");
+        std::fs::write(&neighbour, b"x").unwrap();
+        for (addon, collection, path) in [
+            ("ps-p1", "kg_active", &project_cozo),
+            ("notes", "notes_kg", &addon_cozo),
+        ] {
+            conn.execute(
+                "INSERT INTO addon_graph_collections \
+                    (org_id, addon_id, collection, file_path, engine, created_at, updated_at) \
+                 VALUES ('org-1', ?1, ?2, ?3, 'sled', 't', 't')",
+                rusqlite::params![addon, collection, path.to_string_lossy()],
+            )
+            .unwrap();
+        }
+        let limit_columns = |conn: &Connection| -> Vec<String> {
+            conn.prepare("SELECT name FROM pragma_table_info('addon_resource_limits')")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let before_columns = limit_columns(&conn);
+        assert!(before_columns.iter().any(|c| c == "graph_nodes_max"));
+        let perms = |conn: &Connection, role: &str| -> Vec<String> {
+            let json: String = conn
+                .query_row("SELECT permissions_json FROM roles WHERE name = ?1", [role], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            serde_json::from_str(&json).unwrap()
+        };
+        let admin_before = perms(&conn, "org_admin");
+        assert!(admin_before.iter().any(|p| p == "graph.write"));
+        assert!(perms(&conn, "org_viewer").iter().any(|p| p == "graph.read"));
+
+        drop_graph_collections(&conn, 220, "drop_graph_collections").unwrap();
+
+        assert!(!table_exists(&conn, "addon_graph_collections").unwrap());
+        assert!(!index_exists(&conn, "idx_addon_graph_collections_addon"));
+        let after_columns = limit_columns(&conn);
+        let expected: Vec<String> = before_columns
+            .into_iter()
+            .filter(|c| c != "graph_nodes_max" && c != "graph_edges_max")
+            .collect();
+        assert_eq!(after_columns, expected);
+        for role in ["org_admin", "org_operator", "org_viewer"] {
+            assert!(
+                !perms(&conn, role).iter().any(|p| p.starts_with("graph.")),
+                "{role} keeps no graph permission"
+            );
+        }
+        let admin_after = perms(&conn, "org_admin");
+        assert_eq!(
+            admin_after,
+            admin_before
+                .into_iter()
+                .filter(|p| !p.starts_with("graph."))
+                .collect::<Vec<_>>(),
+            "the other permissions stay in their order"
+        );
+        assert!(!project_cozo.exists() && !project_graph_dir.exists());
+        assert!(!addon_cozo.exists(), "the addon graph file is gone");
+        assert!(neighbour.exists(), "a directory still holding other files stays");
+        let recorded: String = conn
+            .query_row("SELECT name FROM _migrations WHERE version = 220", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(recorded, "drop_graph_collections");
     }
 
     /// v218 renames the knowledge tools wherever a stored row names them: an
@@ -16053,7 +16188,8 @@ mod tests {
     #[test]
     fn migration_v134_repairs_only_stale_derived_graph_paths() {
         let conn = Connection::open_in_memory().unwrap();
-        run(&conn).unwrap();
+        // v220 drops the registry this rung repairs.
+        run_ladder_up_to(&conn, 219);
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('addons_data_dir', ?1)",
             rusqlite::params![CURRENT_ORGS_ROOT],
@@ -18031,7 +18167,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 219);
+        assert_eq!(head, 220);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -18052,7 +18188,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 40);
+        assert_eq!(applied_after_179.len(), 41);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -18080,6 +18216,7 @@ mod tests {
         assert_eq!(applied_after_179[37], "retire_rag_query_flow");
         assert_eq!(applied_after_179[38], "knowledge_tool_names");
         assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
+        assert_eq!(applied_after_179[40], "drop_graph_collections");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

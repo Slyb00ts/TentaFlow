@@ -33,8 +33,6 @@ pub mod embeddings;
 pub mod exec_command;
 pub mod task_gate;
 pub mod flow_result;
-#[cfg(feature = "graph")]
-pub mod graph_search;
 pub mod graphic_elements;
 pub mod interval;
 pub mod knowledge_search;
@@ -110,8 +108,6 @@ pub use embed_chunks::EmbedChunksNodeAdapter;
 pub use embeddings::EmbeddingsNodeAdapter;
 pub use exec_command::ExecCommandNodeAdapter;
 pub use flow_result::FlowResultNodeAdapter;
-#[cfg(feature = "graph")]
-pub use graph_search::GraphSearchNodeAdapter;
 pub use graphic_elements::GraphicElementsNodeAdapter;
 pub use interval::IntervalNodeAdapter;
 pub use knowledge_search::KnowledgeSearchNodeAdapter;
