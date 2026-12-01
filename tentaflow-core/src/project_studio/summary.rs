@@ -647,12 +647,36 @@ pub async fn summarize_targets(
     project_id: String,
     targets: Vec<SummaryTarget>,
 ) {
+    let vectors = crate::services::vector_namespace_manager(&core_db);
+    summarize_with(
+        &vectors,
+        model.as_ref(),
+        &project_pool,
+        &org_id,
+        &project_id,
+        targets,
+        &ingest::BACKEND_RETRY,
+    )
+    .await;
+}
+
+/// [`summarize_targets`] with the vector store and the backend wait spelled
+/// out, so a test can drive an outage without waiting half an hour.
+async fn summarize_with(
+    vectors: &NamespaceManager,
+    model: &dyn SummaryModel,
+    project_pool: &DbPool,
+    org_id: &str,
+    project_id: &str,
+    targets: Vec<SummaryTarget>,
+    retry: &ingest::BackendRetry,
+) {
     let Ok(_gate) = SUMMARY_GATE.acquire().await else {
         return;
     };
-    let vectors = crate::services::vector_namespace_manager(&core_db);
+    let mut outage = ingest::BackendOutage::default();
     for target in targets {
-        match is_current(&project_pool, &target.file_id, &target.sha256) {
+        match is_current(project_pool, &target.file_id, &target.sha256) {
             Ok(true) => continue,
             Ok(false) => {}
             Err(e) => {
@@ -661,32 +685,52 @@ pub async fn summarize_targets(
             }
         }
         // A file removed while the pass was queued must not get a row back.
-        if !file_still_present(&project_pool, &target.file_id) {
+        if !file_still_present(project_pool, &target.file_id) {
             continue;
         }
-        let outcome: std::result::Result<Summary, String> = async {
-            let (text, found) = read_file_text(&vectors, &org_id, &project_id, &target.file_id)
-                .map_err(|e| e.to_string())?;
-            let mut summary = summarize_text(model.as_ref(), &text)
-                .await
-                .map_err(|e| e.to_string())?;
-            // Chunks the vector read missed are text the summary never saw.
-            if target.chunk_count > 0 && found < target.chunk_count as usize {
-                summary.coverage_pct = summary
-                    .coverage_pct
-                    .min((found * 100 / target.chunk_count as usize) as u32);
+        let outcome = loop {
+            let outcome = summarize_target(vectors, model, org_id, project_id, &target).await;
+            let unavailable = matches!(
+                &outcome,
+                Err(e) if crate::error::is_backend_unavailable_text(e)
+            );
+            if !unavailable {
+                if outcome.is_ok() {
+                    outage.end();
+                }
+                break Some(outcome);
             }
-            Ok(summary)
-        }
-        .await;
+            // A model that is down fails every file of the pass the same way;
+            // without this wait the pass recorded an error on each of them
+            // within seconds and never came back.
+            let Some(delay) = outage.next_delay(retry) else {
+                break Some(outcome);
+            };
+            tracing::info!(
+                file_id = %target.file_id,
+                delay_s = delay.as_secs(),
+                "summary model unavailable; retrying the file"
+            );
+            let file_id = target.file_id.as_str();
+            if !outage
+                .pause(delay, || !file_still_present(project_pool, file_id))
+                .await
+            {
+                break None;
+            }
+        };
+        // The file went away while its summary waited for the model.
+        let Some(outcome) = outcome else {
+            continue;
+        };
         if let Err(e) = &outcome {
             tracing::warn!(file_id = %target.file_id, "file summary failed: {e}");
         }
-        if !file_still_present(&project_pool, &target.file_id) {
+        if !file_still_present(project_pool, &target.file_id) {
             continue;
         }
         if let Err(e) = store_summary(
-            &project_pool,
+            project_pool,
             &target.file_id,
             &target.source_id,
             &target.path,
@@ -696,6 +740,28 @@ pub async fn summarize_targets(
             tracing::warn!(file_id = %target.file_id, "storing file summary failed: {e}");
         }
     }
+}
+
+/// Reads one file's text back from its vectors and summarises it.
+async fn summarize_target(
+    vectors: &NamespaceManager,
+    model: &dyn SummaryModel,
+    org_id: &str,
+    project_id: &str,
+    target: &SummaryTarget,
+) -> std::result::Result<Summary, String> {
+    let (text, found) =
+        read_file_text(vectors, org_id, project_id, &target.file_id).map_err(|e| e.to_string())?;
+    let mut summary = summarize_text(model, &text)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Chunks the vector read missed are text the summary never saw.
+    if target.chunk_count > 0 && found < target.chunk_count as usize {
+        summary.coverage_pct = summary
+            .coverage_pct
+            .min((found * 100 / target.chunk_count as usize) as u32);
+    }
+    Ok(summary)
 }
 
 fn file_still_present(pool: &DbPool, file_id: &str) -> bool {

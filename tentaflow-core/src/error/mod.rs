@@ -28,7 +28,7 @@ pub enum CoreError {
         source: anyhow::Error,
     },
 
-    /// Blad komunikacji z backendem LLM (HTTP 5xx, niepoprawna odpowiedz)
+    /// Blad komunikacji z backendem LLM (niepoprawna odpowiedz, odmowa 4xx)
     #[error("Błąd backendu '{backend_url}': {message}")]
     BackendError {
         backend_url: String,
@@ -36,6 +36,17 @@ pub enum CoreError {
         #[source]
         source: Option<anyhow::Error>,
     },
+
+    /// The backend itself is down rather than refusing this request: its
+    /// circuit breaker is open, the connection was refused, or it answered
+    /// 5xx. The same request may well succeed once the backend is back.
+    ///
+    /// The text starts with the stable code [`BACKEND_UNAVAILABLE_CODE`], like
+    /// `backend.busy`: a flow run carries a failed block's error onward as
+    /// text only, so the code is what lets a caller above a flow (a document
+    /// ingest) tell "wait for the backend" from "this input is wrong".
+    #[error("backend.unavailable: {reason} ({backend_url})")]
+    BackendUnavailable { backend_url: String, reason: String },
 
     /// Blad parsowania lub walidacji requestu od klienta (niepoprawny JSON, brak wymaganych pol)
     #[error("Niepoprawny request: {message}")]
@@ -165,7 +176,7 @@ impl CoreError {
             CoreError::RateLimitExceeded { .. } | CoreError::Overloaded { .. } => 429,
 
             // 503 Service Unavailable - backendy niedostepne lub kolejka pelna
-            CoreError::AllBackendsUnavailable { .. } => 503,
+            CoreError::AllBackendsUnavailable { .. } | CoreError::BackendUnavailable { .. } => 503,
             CoreError::SttServiceUnavailable => 503,
             CoreError::QueueFull { .. } | CoreError::BackendBusy { .. } => 503,
 
@@ -182,7 +193,9 @@ impl CoreError {
     /// server log, not in a response body.
     pub fn client_message(&self) -> String {
         match self {
-            CoreError::BackendError { .. } | CoreError::AllBackendsUnavailable { .. } => {
+            CoreError::BackendError { .. }
+            | CoreError::BackendUnavailable { .. }
+            | CoreError::AllBackendsUnavailable { .. } => {
                 "Backend unavailable. Please try again later.".to_string()
             }
             CoreError::Timeout { .. } => "Request timed out. Please try again later.".to_string(),
@@ -222,6 +235,7 @@ impl CoreError {
             self,
             CoreError::NetworkError { .. }
                 | CoreError::BackendError { .. }
+                | CoreError::BackendUnavailable { .. }
                 | CoreError::Timeout { .. }
                 | CoreError::GossipError { .. }
                 | CoreError::PeerError { .. }
@@ -231,6 +245,23 @@ impl CoreError {
 
 /// Typ Result uzywany w calym projekcie.
 pub type Result<T> = anyhow::Result<T>;
+
+/// Stable code that opens the text of [`CoreError::BackendUnavailable`].
+pub const BACKEND_UNAVAILABLE_CODE: &str = "backend.unavailable";
+
+/// Stable code that opens the text of [`CoreError::BackendBusy`].
+pub const BACKEND_BUSY_CODE: &str = "backend.busy";
+
+/// Whether a failure reported as text came from a model backend that was down
+/// or saturated, i.e. a failure that waiting can cure. The typed variants do
+/// not survive a flow run (a block's error reaches the run's caller as its
+/// text), so this reads the stable codes those variants open their text with -
+/// never free wording, which would turn a document's own failure into a wait.
+pub fn is_backend_unavailable_text(text: &str) -> bool {
+    [BACKEND_UNAVAILABLE_CODE, BACKEND_BUSY_CODE]
+        .iter()
+        .any(|code| text.contains(&format!("{code}:")))
+}
 
 #[cfg(test)]
 mod overloaded_tests {
@@ -265,6 +296,30 @@ mod overloaded_tests {
             busy.client_message(),
             "Service is busy. Please try again later."
         );
+    }
+
+    #[test]
+    fn an_unavailable_backend_is_a_503_whose_code_survives_flattening() {
+        let down = CoreError::BackendUnavailable {
+            backend_url: "http://10.0.0.1:8000/v1".into(),
+            reason: "circuit breaker open".into(),
+        };
+        assert_eq!(down.status_code(), 503);
+        let text = down.to_string();
+        assert!(text.starts_with(super::BACKEND_UNAVAILABLE_CODE), "{text}");
+        let flattened = format!("ingest flow failed: dispatch failed for http target: {text}");
+        assert!(super::is_backend_unavailable_text(&flattened));
+        let busy = CoreError::BackendBusy {
+            backend: "service 3".into(),
+            retry_after_ms: 1_500,
+        };
+        assert!(super::is_backend_unavailable_text(&busy.to_string()));
+        let refused = CoreError::BackendError {
+            backend_url: "http://10.0.0.1:8000/v1".into(),
+            message: "Backend zwrócił błąd HTTP 400 Bad Request: backend unavailable".into(),
+            source: None,
+        };
+        assert!(!super::is_backend_unavailable_text(&refused.to_string()));
     }
 
     #[test]

@@ -1651,14 +1651,17 @@ pub fn reconcile_orphans() {
     }
 }
 
-/// How many jobs may be IN PROGRESS at once in this process. It equals
-/// `MAX_CONCURRENT_DOCUMENT_INGESTS` only because both are "two"; they bound
-/// different things and this one is a genuine second limit - the gate in
-/// `execute_ingest` counts DOCUMENTS across Project Studio and the RAG addon,
-/// so a worker CAN sit idle holding a job while the addon holds both document
-/// permits. A job waiting for a worker is reported as queued (`start_job`),
-/// which is the only honest thing to say about it.
-const WORKERS: usize = crate::services::ingest_gate::MAX_CONCURRENT_DOCUMENT_INGESTS;
+/// How many jobs may be IN PROGRESS at once in this process: as many as the
+/// document gate admits (`ingest_gate::CONCURRENCY_SETTING`), since a job runs
+/// its documents one after another and a worker beyond the gate could only
+/// wait. They still bound different things - the gate in `execute_ingest`
+/// counts DOCUMENTS across Project Studio and the RAG addon, so a worker CAN
+/// sit idle holding a job while the addon holds every document permit. A job
+/// waiting for a worker is reported as queued (`start_job`), which is the only
+/// honest thing to say about it.
+fn workers() -> usize {
+    crate::services::ingest_gate::limit()
+}
 
 /// Delay before a worker task that died is replaced, so a worker panicking on
 /// every pass degrades to a slow retry instead of a hot loop.
@@ -1666,11 +1669,20 @@ const WORKER_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs
 
 /// Starts the queue workers for this process.
 pub fn start_workers(core_db: DbPool, router: Arc<Router>) {
+    let stored = crate::db::repository::get_setting(
+        &core_db,
+        crate::services::ingest_gate::CONCURRENCY_SETTING,
+    )
+    .ok()
+    .flatten();
+    crate::services::ingest_gate::configure(crate::services::ingest_gate::parse_limit(
+        stored.as_deref(),
+    ));
     publish_runtime(core_db, router);
     if WORKERS_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    for _ in 0..WORKERS {
+    for _ in 0..workers() {
         tokio::spawn(supervise_worker());
     }
 }
@@ -2109,7 +2121,7 @@ fn announce_queue_wait(tx: &tokio::sync::broadcast::Sender<BusMessage>, job_id: 
             return;
         }
     };
-    if (ahead as usize) < WORKERS {
+    if (ahead as usize) < workers() {
         return;
     }
     emit_line(
@@ -2192,10 +2204,12 @@ async fn run_job(
 
     let total = files.len().max(1) as u32;
     let mut done = 0u32;
-    let mut ready = 0u32;
     let mut failed = 0u32;
     let mut cancelled = false;
     let mut summary_targets: Vec<super::summary::SummaryTarget> = Vec::new();
+    // One outage spans files: a backend that is down for the first file is
+    // still down for the next, and the budget bounds the whole outage.
+    let mut outage = BackendOutage::default();
 
     for work in files {
         // One beat per file: it records that this worker is alive AND reports a
@@ -2226,25 +2240,65 @@ async fn run_job(
             done * 100 / total,
         );
 
-        let outcome = process_file(
-            &core_db,
-            &router,
-            &project_pool,
-            &job_id,
-            &org_id,
-            &project_id,
-            &dir_path,
-            &source_id,
-            &work,
-            graph_extraction,
-            &cancel,
+        let mut last_beat = std::time::Instant::now();
+        let outcome = ingest_with_backend_retry(
+            &BACKEND_RETRY,
+            &mut outage,
+            || {
+                if cancel.load(Ordering::Relaxed) {
+                    return true;
+                }
+                // The wait can last many minutes, and a cancel sent through
+                // another process reaches this job only through its queue row.
+                if last_beat.elapsed() >= BACKEND_WAIT_HEARTBEAT {
+                    last_beat = std::time::Instant::now();
+                    if let Ok(queue) = ingest_jobs::pool() {
+                        if !matches!(
+                            ingest_jobs::heartbeat(&queue, &queue_claim),
+                            Ok(ingest_jobs::JobLiveness::Running)
+                        ) {
+                            cancel.store(true, Ordering::Relaxed);
+                            return true;
+                        }
+                    }
+                }
+                false
+            },
+            |message, delay| {
+                emit_line(
+                    &tx,
+                    &job_id,
+                    "log",
+                    "extract",
+                    format!(
+                        "{}: model backend unavailable, retrying in {} s ({message})",
+                        work.path,
+                        delay.as_secs()
+                    ),
+                    done * 100 / total,
+                );
+            },
+            || {
+                process_file(
+                    &core_db,
+                    &router,
+                    &project_pool,
+                    &job_id,
+                    &org_id,
+                    &project_id,
+                    &dir_path,
+                    &source_id,
+                    &work,
+                    graph_extraction,
+                    &cancel,
+                )
+            },
         )
         .await;
         done += 1;
         let progress = done * 100 / total;
         match outcome {
             FileResult::Ready(chunks) => {
-                ready += 1;
                 summary_targets.push(super::summary::SummaryTarget {
                     file_id: work.file_id.clone(),
                     source_id: source_id.clone(),
@@ -2289,7 +2343,9 @@ async fn run_job(
                     progress,
                 );
             }
-            FileResult::Error(message) => {
+            // The retry hands back an outage only as `Error` once its budget
+            // is spent; both are a failed file.
+            FileResult::Error(message) | FileResult::BackendUnavailable(message) => {
                 failed += 1;
                 let _ = repository::record_file_progress(
                     &project_pool,
@@ -2316,15 +2372,12 @@ async fn run_job(
         }
     }
 
-    // Cancel keeps everything already ingested; the job and source just stop.
-    let (job_status, job_error, source_status, source_error) = if cancelled {
-        ("cancelled", String::new(), "cancelled", String::new())
-    } else if ready == 0 && failed > 0 {
-        let msg = format!("{failed} file(s) failed");
-        ("failed", msg.clone(), "error", msg)
-    } else {
-        ("success", String::new(), "ready", String::new())
-    };
+    let JobOutcome {
+        job_status,
+        job_error,
+        source_status,
+        source_error,
+    } = job_outcome(cancelled, failed, total);
     let _ = repository::finish_ingest_job(&project_pool, &job_id, job_status, &job_error);
     let _ = repository::set_source_status(&project_pool, &source_id, source_status, &source_error);
 
@@ -2357,8 +2410,180 @@ enum FileResult {
     /// Stored; carries the chunk count.
     Ready(u32),
     Skipped(String),
+    /// The file itself failed (unreadable, refused, invalid); another attempt
+    /// would fail the same way.
     Error(String),
+    /// A model backend the file needs was down (`backend.unavailable` /
+    /// `backend.busy`); the same file can succeed once it is back.
+    BackendUnavailable(String),
     Cancelled,
+}
+
+/// Turns the text of a failed model call into a file result: an unavailable
+/// backend is waited for, anything else fails the file at once.
+fn model_call_failure(message: String) -> FileResult {
+    if crate::error::is_backend_unavailable_text(&message) {
+        FileResult::BackendUnavailable(message)
+    } else {
+        FileResult::Error(message)
+    }
+}
+
+/// The terminal state of a job and of its source.
+#[derive(Debug, PartialEq, Eq)]
+struct JobOutcome {
+    job_status: &'static str,
+    job_error: String,
+    source_status: &'static str,
+    source_error: String,
+}
+
+/// Decides how a job ends from what happened to its files. A job is a success
+/// only when no file failed: one ready file among eighteen failures used to
+/// report `success`, and the dashboard said "done" over a source that held a
+/// nineteenth of its documents. Cancel keeps everything already ingested; the
+/// job and source just stop.
+fn job_outcome(cancelled: bool, failed: u32, total: u32) -> JobOutcome {
+    if cancelled {
+        return JobOutcome {
+            job_status: "cancelled",
+            job_error: String::new(),
+            source_status: "cancelled",
+            source_error: String::new(),
+        };
+    }
+    if failed > 0 {
+        let message = format!("{failed} of {total} file(s) failed");
+        return JobOutcome {
+            job_status: "failed",
+            job_error: message.clone(),
+            source_status: "error",
+            source_error: message,
+        };
+    }
+    JobOutcome {
+        job_status: "success",
+        job_error: String::new(),
+        source_status: "ready",
+        source_error: String::new(),
+    }
+}
+
+/// How long and how often an ingest waits for a model backend that is down.
+pub(super) struct BackendRetry {
+    /// Pause before the first retry; every later one doubles it.
+    pub initial_delay: std::time::Duration,
+    /// Longest single pause.
+    pub max_delay: std::time::Duration,
+    /// Longest an outage is waited out in total before the file fails anyway.
+    pub budget: std::time::Duration,
+}
+
+/// The first pause outlasts a few seconds of flapping, and the doubling meets
+/// the circuit breaker's 60 s open window on the third retry. Thirty minutes is
+/// a backend restart or a model reload on another machine; an outage longer
+/// than that needs a person, and the job should say so instead of holding a
+/// worker for hours.
+pub(super) const BACKEND_RETRY: BackendRetry = BackendRetry {
+    initial_delay: std::time::Duration::from_secs(15),
+    max_delay: std::time::Duration::from_secs(300),
+    budget: std::time::Duration::from_secs(30 * 60),
+};
+
+/// How often a waiting job looks at the cancel flag.
+const BACKEND_WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How often a waiting job beats its queue row, which is also how a cancel
+/// sent through another process reaches it.
+const BACKEND_WAIT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// One backend outage as one job (or summary pass) sees it.
+#[derive(Debug, Default)]
+pub(super) struct BackendOutage {
+    waited: std::time::Duration,
+    pauses: u32,
+}
+
+impl BackendOutage {
+    /// The pause before the next attempt, or `None` once the budget is spent.
+    pub(super) fn next_delay(&self, policy: &BackendRetry) -> Option<std::time::Duration> {
+        let left = policy.budget.checked_sub(self.waited)?;
+        if left.is_zero() {
+            return None;
+        }
+        let doubled = policy
+            .initial_delay
+            .saturating_mul(1u32 << self.pauses.min(16));
+        Some(doubled.min(policy.max_delay).min(left))
+    }
+
+    /// Sleeps `delay`, looking at `cancelled` between short slices. `false` =
+    /// cancelled before the pause ran out.
+    pub(super) async fn pause(
+        &mut self,
+        delay: std::time::Duration,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + delay;
+        loop {
+            if cancelled() {
+                return false;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            tokio::time::sleep((deadline - now).min(BACKEND_WAIT_POLL)).await;
+        }
+        self.waited += delay;
+        self.pauses += 1;
+        true
+    }
+
+    /// The backend answered: a later outage gets the whole budget again.
+    pub(super) fn end(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Runs `attempt` until it stops reporting an unavailable backend. Each such
+/// report pauses with backoff (cancellable through `cancelled`) and tries the
+/// whole file again - re-ingesting a file withdraws its previous vectors and
+/// graph first, so a retry cannot double anything. A file failing for its own
+/// reasons fails at once; an outage that outlasts the budget fails the file
+/// with the backend's error.
+async fn ingest_with_backend_retry<F, Fut>(
+    policy: &BackendRetry,
+    outage: &mut BackendOutage,
+    mut cancelled: impl FnMut() -> bool,
+    mut on_wait: impl FnMut(&str, std::time::Duration),
+    mut attempt: F,
+) -> FileResult
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = FileResult>,
+{
+    loop {
+        match attempt().await {
+            FileResult::BackendUnavailable(message) => {
+                let Some(delay) = outage.next_delay(policy) else {
+                    return FileResult::Error(format!(
+                        "{message} (model backend still unavailable after {} min)",
+                        policy.budget.as_secs() / 60
+                    ));
+                };
+                on_wait(&message, delay);
+                if !outage.pause(delay, &mut cancelled).await {
+                    return FileResult::Cancelled;
+                }
+            }
+            ready @ FileResult::Ready(_) => {
+                outage.end();
+                return ready;
+            }
+            other => return other,
+        }
+    }
 }
 
 /// `IngestRequest.options` for one file. They are copied verbatim into
@@ -2548,7 +2773,7 @@ async fn ingest_file_via_flow(
                         if cancel.load(Ordering::Relaxed) {
                             FileResult::Cancelled
                         } else {
-                            FileResult::Error(e.to_string())
+                            model_call_failure(e.to_string())
                         }
                     }
                 };
@@ -2652,7 +2877,7 @@ async fn process_file(
         let texts: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
         match embed_texts(router, texts).await {
             Ok(mut vecs) => vectors.append(&mut vecs),
-            Err(e) => return FileResult::Error(e.to_string()),
+            Err(e) => return model_call_failure(format!("{e:#}")),
         }
     }
 
@@ -3678,7 +3903,7 @@ mod tests {
         let (project_id, dir, sha) = registered_project(tmp.path());
 
         // Enough outstanding work that no worker could be free.
-        for i in 0..WORKERS {
+        for i in 0..workers() {
             let busy = format!("job-{}", uuid::Uuid::new_v4());
             start_job(queued_task(
                 &state,
@@ -3707,7 +3932,7 @@ mod tests {
         }
         assert!(
             lines.iter().any(|l| l.phase == "queue"
-                && l.line == format!("queued behind {WORKERS} ingest job(s)")),
+                && l.line == format!("queued behind {} ingest job(s)", workers())),
             "a job waiting for a worker must say so; got {} line(s)",
             lines.len()
         );
@@ -4510,6 +4735,173 @@ mod tree_collect_tests {
                 "docs/policy.md",
                 "src/main.py"
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod backend_retry_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// Short enough that a test waits milliseconds, not minutes.
+    const QUICK: BackendRetry = BackendRetry {
+        initial_delay: Duration::from_millis(10),
+        max_delay: Duration::from_millis(40),
+        budget: Duration::from_millis(200),
+    };
+
+    const DOWN: &str = "ingest flow failed: dispatch failed for http target (1 attempts): \
+         internal error: backend.unavailable: circuit breaker open (http://10.0.0.9:8011/v1)";
+
+    #[test]
+    fn a_job_with_a_failed_file_does_not_report_success() {
+        let outcome = job_outcome(false, 18, 19);
+        assert_eq!(outcome.job_status, "failed");
+        assert_eq!(outcome.source_status, "error");
+        assert_eq!(outcome.job_error, "18 of 19 file(s) failed");
+        // One failure among many ready files still fails the job.
+        assert_eq!(job_outcome(false, 1, 19).job_status, "failed");
+        assert_eq!(job_outcome(false, 0, 19).job_status, "success");
+        assert_eq!(job_outcome(false, 0, 19).source_status, "ready");
+        assert_eq!(job_outcome(true, 3, 19).job_status, "cancelled");
+    }
+
+    #[test]
+    fn only_an_unavailable_backend_is_waited_for() {
+        assert!(matches!(
+            model_call_failure(DOWN.to_string()),
+            FileResult::BackendUnavailable(_)
+        ));
+        assert!(matches!(
+            model_call_failure("backend.busy: retry after 3000 ms".to_string()),
+            FileResult::BackendUnavailable(_)
+        ));
+        // Free wording that merely mentions unavailability is not the code.
+        assert!(matches!(
+            model_call_failure("ingest flow failed: document unavailable in archive".to_string()),
+            FileResult::Error(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_backend_outage_is_waited_out_and_the_file_succeeds_when_it_returns() {
+        let attempts = Cell::new(0u32);
+        let waits = Cell::new(0u32);
+        let mut outage = BackendOutage::default();
+        let result = ingest_with_backend_retry(
+            &QUICK,
+            &mut outage,
+            || false,
+            |_, _| waits.set(waits.get() + 1),
+            || {
+                attempts.set(attempts.get() + 1);
+                let n = attempts.get();
+                async move {
+                    if n < 3 {
+                        FileResult::BackendUnavailable(DOWN.to_string())
+                    } else {
+                        FileResult::Ready(7)
+                    }
+                }
+            },
+        )
+        .await;
+        assert!(matches!(result, FileResult::Ready(7)));
+        assert_eq!(attempts.get(), 3);
+        assert_eq!(waits.get(), 2);
+        // The backend answered, so the next outage starts with a full budget.
+        assert_eq!(outage.next_delay(&QUICK), Some(QUICK.initial_delay));
+    }
+
+    #[tokio::test]
+    async fn a_document_failure_is_not_retried() {
+        let attempts = Cell::new(0u32);
+        let mut outage = BackendOutage::default();
+        let result = ingest_with_backend_retry(
+            &QUICK,
+            &mut outage,
+            || false,
+            |_, _| panic!("a document failure must not wait"),
+            || {
+                attempts.set(attempts.get() + 1);
+                async { FileResult::Error("blob read: no such file".to_string()) }
+            },
+        )
+        .await;
+        assert!(matches!(result, FileResult::Error(ref m) if m == "blob read: no such file"));
+        assert_eq!(attempts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_outage_longer_than_the_budget_fails_the_file() {
+        let attempts = Cell::new(0u32);
+        let mut outage = BackendOutage::default();
+        let started = std::time::Instant::now();
+        let result = ingest_with_backend_retry(
+            &QUICK,
+            &mut outage,
+            || false,
+            |_, _| {},
+            || {
+                attempts.set(attempts.get() + 1);
+                async { FileResult::BackendUnavailable(DOWN.to_string()) }
+            },
+        )
+        .await;
+        let FileResult::Error(message) = result else {
+            panic!("an exhausted outage fails the file");
+        };
+        assert!(message.contains("backend.unavailable"), "{message}");
+        assert!(started.elapsed() >= QUICK.budget);
+        // 10 + 20 + 40 + 40 + 40 + 40 + 10 ms: doubling, capped, cut to the budget.
+        assert_eq!(attempts.get(), 8);
+        assert_eq!(outage.next_delay(&QUICK), None);
+        // The next file of the same job does not get a fresh half hour.
+        let again = ingest_with_backend_retry(
+            &QUICK,
+            &mut outage,
+            || false,
+            |_, _| panic!("the spent budget allows no further wait"),
+            || async { FileResult::BackendUnavailable(DOWN.to_string()) },
+        )
+        .await;
+        assert!(matches!(again, FileResult::Error(_)));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_the_wait_ends_the_file_as_cancelled() {
+        let slow = BackendRetry {
+            initial_delay: Duration::from_secs(60),
+            max_delay: Duration::from_secs(60),
+            budget: Duration::from_secs(600),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            flag.store(true, Ordering::Relaxed);
+        });
+        let attempts = Cell::new(0u32);
+        let mut outage = BackendOutage::default();
+        let started = std::time::Instant::now();
+        let result = ingest_with_backend_retry(
+            &slow,
+            &mut outage,
+            || cancel.load(Ordering::Relaxed),
+            |_, _| {},
+            || {
+                attempts.set(attempts.get() + 1);
+                async { FileResult::BackendUnavailable(DOWN.to_string()) }
+            },
+        )
+        .await;
+        assert!(matches!(result, FileResult::Cancelled));
+        assert_eq!(attempts.get(), 1, "a cancelled wait does not try again");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the cancel ended a 60 s pause early"
         );
     }
 }

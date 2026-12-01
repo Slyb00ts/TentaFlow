@@ -13,12 +13,54 @@
 
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-/// Documents that may be in the extract/embed pipeline at once.
-pub const MAX_CONCURRENT_DOCUMENT_INGESTS: usize = 2;
+/// Documents that may be in the extract/embed pipeline at once when the node
+/// sets nothing else.
+pub const DEFAULT_CONCURRENT_DOCUMENT_INGESTS: usize = 2;
+
+/// Highest value [`CONCURRENCY_SETTING`] is honoured up to: every document in
+/// flight holds its chunk text and vectors in memory.
+pub const CONCURRENCY_CAP: usize = 16;
+
+/// Core setting (`settings` table of the node database) with the number of
+/// documents ingested at once. Read once at startup; a change takes effect on
+/// the next start. Raising it lets a remote model server that serves many
+/// sequences see more than two requests at a time from document ingest.
+pub const CONCURRENCY_SETTING: &str = "document_ingest_concurrency";
+
+static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Parses a stored [`CONCURRENCY_SETTING`] value. Anything that is not a whole
+/// number keeps the default; a number is clamped to `1..=MAX`.
+pub fn parse_limit(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(1, CONCURRENCY_CAP))
+        .unwrap_or(DEFAULT_CONCURRENT_DOCUMENT_INGESTS)
+}
+
+/// Fixes the bound for the life of the process and returns the bound in force.
+/// Only the first call (or the first use of the gate) decides: the semaphore is
+/// sized once, and resizing it under permits already handed out would let the
+/// count drift from the documents actually in flight.
+pub fn configure(limit: usize) -> usize {
+    let in_force = *LIMIT.get_or_init(|| limit);
+    if in_force != limit {
+        tracing::warn!(
+            requested = limit,
+            in_force,
+            "document ingest concurrency already fixed for this process"
+        );
+    }
+    in_force
+}
+
+/// The bound in force.
+pub fn limit() -> usize {
+    *LIMIT.get_or_init(|| DEFAULT_CONCURRENT_DOCUMENT_INGESTS)
+}
 
 fn semaphore() -> &'static Semaphore {
     static SEM: std::sync::OnceLock<Semaphore> = std::sync::OnceLock::new();
-    SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_DOCUMENT_INGESTS))
+    SEM.get_or_init(|| Semaphore::new(limit()))
 }
 
 /// Waits for a slot. The permit releases on drop, including on panic, so a
@@ -61,7 +103,7 @@ mod tests {
         static TURN: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
         let turn = TURN.get_or_init(Default::default).lock().await;
         let permit = semaphore()
-            .acquire_many(MAX_CONCURRENT_DOCUMENT_INGESTS as u32)
+            .acquire_many(limit() as u32)
             .await
             .expect("the gate semaphore is never closed");
         (turn, permit)
@@ -104,9 +146,18 @@ mod tests {
         drop(all);
         assert_eq!(
             semaphore().available_permits(),
-            MAX_CONCURRENT_DOCUMENT_INGESTS,
+            limit(),
             "every permit is back"
         );
+    }
+
+    #[test]
+    fn the_setting_keeps_the_default_unless_it_names_a_sane_number() {
+        assert_eq!(parse_limit(None), DEFAULT_CONCURRENT_DOCUMENT_INGESTS);
+        assert_eq!(parse_limit(Some("many")), DEFAULT_CONCURRENT_DOCUMENT_INGESTS);
+        assert_eq!(parse_limit(Some(" 8 ")), 8);
+        assert_eq!(parse_limit(Some("0")), 1);
+        assert_eq!(parse_limit(Some("500")), CONCURRENCY_CAP);
     }
 
     /// An ingest that panics must not take its slot with it. The permit is held
@@ -137,7 +188,7 @@ mod tests {
         drop(all);
         assert_eq!(
             semaphore().available_permits(),
-            MAX_CONCURRENT_DOCUMENT_INGESTS,
+            limit(),
             "a panic leaks no capacity"
         );
     }

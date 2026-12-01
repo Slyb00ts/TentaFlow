@@ -126,6 +126,7 @@ fn error_type_of(err: &CoreError) -> &'static str {
         CoreError::ModelNotFound { .. } => "model_not_found",
         CoreError::InvalidRequest { .. } => "invalid_request_error",
         CoreError::AllBackendsUnavailable { .. }
+        | CoreError::BackendUnavailable { .. }
         | CoreError::SttServiceUnavailable
         | CoreError::BackendBusy { .. } => "service_unavailable",
         CoreError::Timeout { .. } => "timeout_error",

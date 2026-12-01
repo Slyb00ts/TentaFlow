@@ -424,10 +424,9 @@ impl BackendClient {
     fn check_circuit_breaker(&self) -> Result<CallGuard> {
         match self.circuit_breaker.admit() {
             Some(guard) => Ok(guard),
-            None => Err(CoreError::BackendError {
+            None => Err(CoreError::BackendUnavailable {
                 backend_url: self.url.clone(),
-                message: "Circuit breaker OPEN - backend unavailable".to_string(),
-                source: None,
+                reason: "circuit breaker open".to_string(),
             }
             .into()),
         }
@@ -663,12 +662,8 @@ impl BackendClient {
             }
             // Dla streaming error response musimy przeczytac cale body
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Backend zwrócił błąd HTTP {}: {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Backend zwrócił błąd HTTP {}: {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         // Konwertuj response na byte stream
@@ -765,7 +760,12 @@ impl BackendClient {
                 backend_url: self.url.clone(),
                 timeout_ms: self.config.timeout_ms,
             }
-        } else if err.is_connect() || err.is_request() {
+        } else if err.is_connect() {
+            CoreError::BackendUnavailable {
+                backend_url: self.url.clone(),
+                reason: format!("connection failed: {err}"),
+            }
+        } else if err.is_request() {
             CoreError::NetworkError {
                 message: format!("Błąd połączenia z backendem: {}", self.url),
                 source: err.into(),
@@ -807,12 +807,26 @@ impl BackendClient {
 
         error!("{}", error_message);
 
-        Err(CoreError::BackendError {
-            backend_url: self.url.clone(),
-            message: error_message,
-            source: None,
+        Err(self.status_error(status, error_message).into())
+    }
+
+    /// The error for a non-success HTTP status. A 5xx is the backend failing,
+    /// not the request being wrong - the same split the circuit breaker makes -
+    /// so it becomes `BackendUnavailable`, which callers above a flow run can
+    /// still recognise after the run has flattened it to text.
+    fn status_error(&self, status: StatusCode, message: String) -> CoreError {
+        if status.is_server_error() {
+            CoreError::BackendUnavailable {
+                backend_url: self.url.clone(),
+                reason: message,
+            }
+        } else {
+            CoreError::BackendError {
+                backend_url: self.url.clone(),
+                message,
+                source: None,
+            }
         }
-        .into())
     }
 
     /// Wysyla embeddings request do backendu (pelna wersja z EmbeddingRequest).
@@ -880,12 +894,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Embeddings API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Embeddings API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         // Parsuj JSON response
@@ -950,12 +960,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Rerank API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Rerank API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         let rerank_response =
@@ -1028,12 +1034,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Document parse API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Document parse API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         let body =
@@ -1142,12 +1144,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Document infer API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Document infer API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         let body =
@@ -1274,12 +1272,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Audio transcription API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Audio transcription API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         // Parsuj JSON response
@@ -1376,12 +1370,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Audio speech API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Audio speech API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         let audio_bytes = response.bytes().await.map_err(|e| {
@@ -1514,12 +1504,8 @@ impl BackendClient {
                 self.circuit_breaker.record_failure();
             }
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
-            return Err(CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Vision API error ({}): {}", status, error_body),
-                source: None,
-            }
-            .into());
+            let message = format!("Vision API error ({}): {}", status, error_body);
+            return Err(self.status_error(status, message).into());
         }
 
         // Parsuj JSON response
