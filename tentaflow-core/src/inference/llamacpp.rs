@@ -87,6 +87,7 @@ impl EngineSink for StreamSink {
         };
         let core = StreamToken {
             text: token.text,
+            reasoning: String::new(),
             is_final: token.is_final,
             finish_reason,
             error,
@@ -454,6 +455,7 @@ impl InferenceEngine for LlamaCppEngine {
 
         Ok(GenerateResult {
             text,
+            reasoning: None,
             tokens_generated: generated_tokens,
             tokens_per_second,
             prompt_tokens,

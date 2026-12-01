@@ -1264,8 +1264,11 @@ impl Supervisor {
                 None => HealthStatus::Ok,
             };
         }
-        let bearer =
-            crate::services::local_bearer::of_service(&svc.engine_id, svc.runtime_port);
+        let bearer = if svc.transport == Transport::ExternalHttp {
+            external_probe_bearer(&self.db, &self.settings_cipher, svc.id)
+        } else {
+            crate::services::local_bearer::of_service(&svc.engine_id, svc.runtime_port)
+        };
         self.check_health(
             svc.transport,
             svc.endpoint_url.as_deref(),
@@ -1292,7 +1295,7 @@ impl Supervisor {
                 None => HealthStatus::Failed("HttpDirect: missing endpoint_url".into()),
             },
             Transport::ExternalHttp => match endpoint_url {
-                Some(url) => http_probe_external(url, self.health_timeout).await,
+                Some(url) => http_probe_external(url, self.health_timeout, bearer).await,
                 None => HealthStatus::Failed("ExternalHttp: missing endpoint_url".into()),
             },
             Transport::SidecarQuic => {
@@ -1794,14 +1797,30 @@ async fn http_probe(url: &str, timeout: Duration, bearer: Option<&str>) -> Healt
     }
 }
 
-/// Health probe for external cloud providers (OpenAI, Anthropic, …). Unlike
-/// local engines, every provider endpoint is auth-gated, so an unauthenticated
-/// probe legitimately gets 401/403 - and some providers expose no `/v1/models`
-/// (404). Any HTTP response below 500 proves the provider is REACHABLE, which is
-/// "running" for us (the real key/token is sent on actual requests). Only a 5xx
-/// or a transport error counts against it, and even then we stay `Degraded`
-/// rather than `Failed` - the provider is user-owned, we never restart it.
-async fn http_probe_external(url: &str, timeout: Duration) -> HealthStatus {
+/// The key an external service's probe authenticates with: the one its chat
+/// requests send (`external_provider_creds`). A server behind a key (vLLM with
+/// `--api-key`) answered every anonymous probe with 401, a steady run of
+/// failed logins in its own log. A subscription login is not a bearer for the
+/// service's endpoint (its requests go to another URL), so it probes
+/// anonymously as before.
+fn external_probe_bearer(
+    db: &DbPool,
+    settings_cipher: &crate::crypto::SettingsCipher,
+    service_id: i64,
+) -> Option<String> {
+    external_provider_creds(db, settings_cipher, service_id)
+        .filter(|creds| creds.request_format.is_none() && creds.endpoint_override.is_none())
+        .map(|creds| creds.api_key)
+}
+
+/// Health probe for external cloud providers (OpenAI, Anthropic, …). Every
+/// provider endpoint is auth-gated and a key may be missing or wrong, so a
+/// 401/403 still counts - and some providers expose no `/v1/models` (404). Any
+/// HTTP response below 500 proves the provider is REACHABLE, which is "running"
+/// for us. Only a 5xx or a transport error counts against it, and even then we
+/// stay `Degraded` rather than `Failed` - the provider is user-owned, we never
+/// restart it. `bearer` is the service's own key (`external_probe_bearer`).
+async fn http_probe_external(url: &str, timeout: Duration, bearer: Option<&str>) -> HealthStatus {
     let trimmed = url
         .trim_end_matches('/')
         .trim_end_matches("/v1/models")
@@ -1812,7 +1831,11 @@ async fn http_probe_external(url: &str, timeout: Duration) -> HealthStatus {
         format!("{}/v1/models", trimmed)
     };
     let client = health_probe_client();
-    match client.get(&probe_url).timeout(timeout).send().await {
+    let mut request = client.get(&probe_url).timeout(timeout);
+    if let Some(bearer) = bearer {
+        request = request.bearer_auth(bearer);
+    }
+    match request.send().await {
         Ok(resp) if resp.status().as_u16() < 500 => HealthStatus::Ok,
         Ok(resp) => HealthStatus::Degraded(format!("provider http {}", resp.status())),
         Err(e) => HealthStatus::Degraded(format!("provider unreachable: {}", e)),
@@ -2054,6 +2077,70 @@ mod tests {
             http_probe(&url, timeout, Some("another-token")).await,
             HealthStatus::Degraded(_)
         ));
+    }
+
+    /// The external probe authenticates with the key the service's chat
+    /// requests send; a subscription login (Codex blob, other URL) does not.
+    #[tokio::test]
+    async fn the_external_probe_sends_the_services_own_key() {
+        let db = open_db();
+        let cipher = cipher_for_test();
+        let insert = |engine: &str, config: serde_json::Value| {
+            let mut row =
+                NewService::minimal(engine, DeployMethod::External, Transport::ExternalHttp);
+            row.config_json = config.to_string();
+            let conn = db.write().unwrap();
+            crate::services_repo::services::insert(&conn, &row).unwrap()
+        };
+        let keyed = insert(
+            "vllm",
+            serde_json::json!({ "api_key": cipher.encrypt("sk-local").unwrap() }),
+        );
+        let subscription = insert(
+            "openai",
+            serde_json::json!({
+                "api_key": cipher.encrypt("{\"tokens\":{}}").unwrap(),
+                "auth_mode": "subscription",
+            }),
+        );
+        let keyless = insert("vllm", serde_json::json!({}));
+        assert_eq!(
+            external_probe_bearer(&db, &cipher, keyed).as_deref(),
+            Some("sk-local")
+        );
+        assert_eq!(external_probe_bearer(&db, &cipher, subscription), None);
+        assert_eq!(external_probe_bearer(&db, &cipher, keyless), None);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 2048];
+                let read = stream.read(&mut buf).await.unwrap_or(0);
+                let _ = seen_tx.send(String::from_utf8_lossy(&buf[..read]).to_ascii_lowercase());
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let url = format!("http://{addr}/v1");
+        let timeout = Duration::from_secs(2);
+        assert_eq!(
+            http_probe_external(&url, timeout, Some("sk-local")).await,
+            HealthStatus::Ok
+        );
+        assert!(seen_rx
+            .recv()
+            .await
+            .unwrap()
+            .contains("authorization: bearer sk-local"));
+        assert_eq!(
+            http_probe_external(&url, timeout, None).await,
+            HealthStatus::Ok
+        );
+        assert!(!seen_rx.recv().await.unwrap().contains("authorization:"));
     }
 
     #[tokio::test]

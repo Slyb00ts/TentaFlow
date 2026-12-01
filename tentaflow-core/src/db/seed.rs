@@ -2113,7 +2113,17 @@ Gdy kończysz, odpowiedz jednym słowem: GOTOWE. Niczego nie streszczaj ani nie 
 /// Fixed UUID of the answering agent the platform search flow pins.
 pub const RAG_ANSWER_AGENT_ID: &str = "00000000-0000-4000-8000-000000000091";
 
-const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam.";
+const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.";
+
+/// Answer prompts this seed wrote before. The first named no answer language,
+/// so a question in English met Polish instructions and Polish fragments and
+/// got a Polish answer; the second still pointed at the knowledge-graph facts
+/// and the file-list fragment, which the search context no longer carries. A
+/// row still equal to one of them is the seed's, not an admin's.
+const RAG_ANSWER_AGENT_SEEDED_PROMPTS: [&str; 2] = [
+    "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam.",
+    "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.",
+];
 
 /// What a RAG agent must not obey. The harness default speaks of tool results
 /// and skills, which these agents never see; their untrusted input is the
@@ -2333,6 +2343,20 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             RAG_TOOL_AGENT_FLOW_ID
         ],
     )?;
+
+    // The answer follows the question's language and no longer points at
+    // context sections that are gone. Only a row whose prompt is still one the
+    // seed wrote: an admin who edited the prompt keeps it.
+    for seeded in RAG_ANSWER_AGENT_SEEDED_PROMPTS {
+        let upgraded = conn.execute(
+            "UPDATE agents SET system_prompt = ?2, updated_at = datetime('now') \
+             WHERE id = ?1 AND system_prompt = ?3",
+            rusqlite::params![RAG_ANSWER_AGENT_ID, RAG_ANSWER_AGENT_PROMPT, seeded],
+        )?;
+        if upgraded > 0 {
+            info!("seed: RAG answer agent now answers in the language of the question");
+        }
+    }
     Ok(())
 }
 
@@ -4266,6 +4290,52 @@ mod tests {
         assert!(
             legacy.is_none(),
             "fresh db must not seed the legacy ps-chat shell"
+        );
+    }
+
+    /// The answer agent learns to follow the question's language on a node
+    /// that still runs a prompt the seed wrote before; a prompt an admin
+    /// rewrote is left alone.
+    #[test]
+    fn rag_answer_prompt_follows_the_question_language_unless_edited() {
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let prompt_of = |id: &str| -> String {
+            conn.query_row(
+                "SELECT system_prompt FROM agents WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_AGENT_ID),
+            super::RAG_ANSWER_AGENT_PROMPT
+        );
+        assert!(super::RAG_ANSWER_AGENT_PROMPT.contains("w języku, w którym zadano pytanie"));
+
+        for seeded in super::RAG_ANSWER_AGENT_SEEDED_PROMPTS {
+            conn.execute(
+                "UPDATE agents SET system_prompt = ?2 WHERE id = ?1",
+                rusqlite::params![super::RAG_ANSWER_AGENT_ID, seeded],
+            )
+            .unwrap();
+            super::seed_rag_agents(&conn).unwrap();
+            assert_eq!(
+                prompt_of(super::RAG_ANSWER_AGENT_ID),
+                super::RAG_ANSWER_AGENT_PROMPT
+            );
+        }
+
+        conn.execute(
+            "UPDATE agents SET system_prompt = 'Moja własna odpowiedź.' WHERE id = ?1",
+            rusqlite::params![super::RAG_ANSWER_AGENT_ID],
+        )
+        .unwrap();
+        super::seed_rag_agents(&conn).unwrap();
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_AGENT_ID),
+            "Moja własna odpowiedź."
         );
     }
 

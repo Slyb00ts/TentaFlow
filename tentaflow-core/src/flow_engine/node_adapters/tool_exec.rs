@@ -1158,6 +1158,9 @@ impl ToolExecNodeAdapter {
                             user_id: Some(user_id.to_string()),
                             user_role: ctx.user_role.clone(),
                             cancel: ctx.cancel_token.clone(),
+                            reasoning_effort: scope.database().ok().and_then(|pool| {
+                                crate::project_studio::rag_settings::summary_reasoning_effort(&pool)
+                            }),
                         };
                         let outcome =
                             summary::digest_rows(&model, rows, total, focus, budget).await;

@@ -2498,11 +2498,13 @@ async fn run_job(
                 crate::auth::acl::UserContext::new(source.created_by, "user")
                     .with_org(org_id.clone())
             });
+        let reasoning_effort = super::rag_settings::summary_reasoning_effort(&project_pool);
         tokio::spawn(super::summary::summarize_targets(
             core_db,
             Arc::new(super::summary::RouterModel {
                 router,
                 attribution,
+                reasoning_effort,
             }),
             project_pool,
             org_id,

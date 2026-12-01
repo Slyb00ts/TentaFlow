@@ -454,6 +454,10 @@ pub struct ProjectSettings {
     /// Flows the two selects above may point at.
     #[serde(default)]
     pub flow_options: Vec<ProjectFlowOption>,
+    /// `reasoning_effort` sent with every file-summary call; empty = nothing
+    /// is sent and the model keeps its own default.
+    #[serde(default)]
+    pub summary_reasoning_effort: String,
 }
 
 /// Attachment reference stored on cases, run items, steps and tasks.
@@ -1486,6 +1490,10 @@ pub enum ProjectStudioPayload {
         search_flow_id: Option<String>,
         #[serde(default)]
         project_model: Option<String>,
+        /// `None` leaves the stored level alone; an empty string sends no
+        /// level again.
+        #[serde(default)]
+        summary_reasoning_effort: Option<String>,
     },
     SettingsSaveResult {
         ok: bool,

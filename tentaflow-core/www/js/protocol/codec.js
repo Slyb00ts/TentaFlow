@@ -7976,7 +7976,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) - partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
+  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) - partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel?, summaryReasoningEffort? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
   projectStudioSettingsSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     let agentsJson;
@@ -8006,6 +8006,7 @@ export const encode = {
       optionalString(payload.ingestFlowId),
       optionalString(payload.searchFlowId),
       optionalString(payload.projectModel),
+      optionalString(payload.summaryReasoningEffort),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },

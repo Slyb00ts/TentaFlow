@@ -85,7 +85,6 @@ fn apply_no_think(messages: &mut Vec<ChatMessage>) {
     );
 }
 
-
 /// Without llama.cpp there is no grammar engine to compile against, and the
 /// other backends enforce tool shape themselves. Constraining is a llama.cpp
 /// capability, not a platform one.
@@ -214,6 +213,103 @@ mod reasoning_tests {
         assert_eq!(messages[1].role, "user");
     }
 
+    fn gemma_prompt(effort: Option<&str>) -> String {
+        let mut body = serde_json::json!({
+            "model": "gemma-4-e4b",
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        if let Some(effort) = effort {
+            body["reasoning_effort"] = effort.into();
+        }
+        let request = serde_json::from_value(body).unwrap();
+        super::LocalInferenceHandler::request_to_generate_params(
+            &request,
+            &crate::routing::chat_template::ChatTemplate::Gemma {
+                closed_thought: false,
+            },
+            &Default::default(),
+            Some(4096),
+            None,
+        )
+        .prompt
+    }
+
+    /// E4B's own template: `<|think|>` opens the system turn when thinking is
+    /// on, and nothing at all is written when it is off.
+    #[test]
+    fn gemma_thinks_only_when_asked_and_carries_no_qwen_marker() {
+        assert_eq!(
+            gemma_prompt(Some("none")),
+            "<bos><|turn>user\nhi<turn|>\n<|turn>model\n"
+        );
+        assert_eq!(gemma_prompt(None), gemma_prompt(Some("none")));
+        assert_eq!(
+            gemma_prompt(Some("high")),
+            "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nhi<turn|>\n<|turn>model\n"
+        );
+    }
+
+    #[test]
+    fn the_reasoning_of_a_generation_is_returned_as_reasoning() {
+        let result = crate::inference::GenerateResult {
+            text: "Hello!".into(),
+            reasoning: Some("The user greets me.".into()),
+            tokens_generated: 9,
+            tokens_per_second: 1.0,
+            prompt_tokens: 3,
+            stop_reason: crate::inference::StopReason::EndOfText,
+            time_to_first_token_ms: None,
+            total_time_ms: None,
+        };
+        let response = super::LocalInferenceHandler::generate_result_to_response(&result, "m");
+        let message = &response.choices[0].message;
+        assert_eq!(
+            message.reasoning_content.as_deref(),
+            Some("The user greets me.")
+        );
+        assert!(matches!(
+            &message.content,
+            Some(crate::api::openai::types::MessageContent::Text(t)) if t == "Hello!"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_streamed_piece_of_reasoning_is_not_content() {
+        let (token_tx, token_rx) = tokio::sync::mpsc::channel(8);
+        let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel(8);
+        let token = |text: &str, reasoning: &str, is_final: bool| crate::inference::StreamToken {
+            text: text.into(),
+            reasoning: reasoning.into(),
+            is_final,
+            finish_reason: None,
+            error: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            prefill_tps: 0.0,
+            completion_tps: 0.0,
+            ttft_ms: 0,
+        };
+        token_tx.send(token("", "Thinking.", false)).await.unwrap();
+        token_tx.send(token("Hi", "", false)).await.unwrap();
+        token_tx.send(token("", "", true)).await.unwrap();
+        super::LocalInferenceHandler::stream_tokens_to_chunks(
+            token_rx,
+            chunk_tx,
+            "id".into(),
+            "m".into(),
+            0,
+        )
+        .await;
+
+        let _role = chunk_rx.recv().await.unwrap();
+        let thought = chunk_rx.recv().await.unwrap().choices[0].delta.clone();
+        assert_eq!(thought.reasoning_content.as_deref(), Some("Thinking."));
+        assert_eq!(thought.content, None);
+        let answer = chunk_rx.recv().await.unwrap().choices[0].delta.clone();
+        assert_eq!(answer.content.as_deref(), Some("Hi"));
+        assert_eq!(answer.reasoning_content, None);
+    }
+
     #[test]
     fn applying_twice_does_not_repeat_the_marker() {
         let mut messages = vec![ChatMessage {
@@ -225,6 +321,35 @@ mod reasoning_tests {
         apply_no_think(&mut messages);
 
         assert_eq!(messages[0].content.matches(NO_THINK_MARKER).count(), 1);
+    }
+}
+
+/// The error for a request naming a model this process does not hold.
+///
+/// The router only sends a request here for a service it believes is running,
+/// so a model missing from the registry is one still loading - a node restart
+/// reloads every embedded model in the background while its service is already
+/// routable. Typed as `BackendUnavailable`, which a caller that can wait (a
+/// document ingest) waits out instead of failing the file.
+fn not_loaded_error(model_name: &str, loaded: &[String]) -> anyhow::Error {
+    crate::error::CoreError::BackendUnavailable {
+        backend_url: "local".to_string(),
+        reason: format!(
+            "model '{model_name}' is not loaded in this process yet (loaded: {})",
+            loaded.join(", ")
+        ),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod not_loaded_tests {
+    #[test]
+    fn a_model_that_is_not_loaded_yet_reads_as_an_unavailable_backend() {
+        let err = super::not_loaded_error("jina-embed", &["bielik".to_string()]);
+        let text = format!("embed_chunks: dispatch failed for embedded target: {err:#}");
+        assert!(crate::error::is_backend_unavailable_text(&text), "{text}");
+        assert!(text.contains("jina-embed"));
     }
 }
 
@@ -441,13 +566,9 @@ impl LocalInferenceHandler {
     async fn loaded_model(&self, model_name: &str) -> anyhow::Result<ResolvedLocalModel> {
         let (engine, deploy_params) = {
             let manager = self.inference_manager.read().await;
-            manager.model(model_name).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Model '{}' nie jest załadowany lokalnie (załadowane: {})",
-                    model_name,
-                    manager.loaded_models().join(", ")
-                )
-            })?
+            manager
+                .model(model_name)
+                .ok_or_else(|| not_loaded_error(model_name, &manager.loaded_models()))?
         };
         let info = engine.model_info();
         let template = Self::chat_template_of(info.as_ref());
@@ -567,7 +688,9 @@ impl LocalInferenceHandler {
             enable_thinking,
         };
         let mut chat_messages = chat_messages;
-        if !enable_thinking {
+        // A template with a switch of its own closes the reasoning by its own
+        // markup; the Qwen marker would only be stray text in its system turn.
+        if !enable_thinking && !template.has_reasoning_switch() {
             apply_no_think(&mut chat_messages);
         }
 
@@ -695,7 +818,7 @@ impl LocalInferenceHandler {
                     audio: None,
                     role: "assistant".to_string(),
                     content: Some(MessageContent::Text(result.text.clone())),
-                    reasoning_content: None,
+                    reasoning_content: result.reasoning.clone(),
                     name: None,
                     tool_calls: None,
                     tool_call_id: None,
@@ -786,14 +909,19 @@ impl LocalInferenceHandler {
             } else {
                 None
             };
-            let content = if token.text.is_empty() && token.is_final {
-                None
-            } else {
-                Some(token.text)
-            };
-            // Pierwszy token z realnym contentem wyznacza TTFT.
+            // A piece of reasoning is not content: it travels in its own field
+            // and leaves `content` unset, as the HTTP backends send it.
+            let reasoning_content = (!token.reasoning.is_empty()).then_some(token.reasoning);
+            let content =
+                if token.text.is_empty() && (token.is_final || reasoning_content.is_some()) {
+                    None
+                } else {
+                    Some(token.text)
+                };
+            // Pierwszy wygenerowany fragment (tresc albo rozumowanie) wyznacza TTFT.
             if first_token_at.is_none()
-                && content.as_deref().map(|c| !c.is_empty()).unwrap_or(false)
+                && (reasoning_content.is_some()
+                    || content.as_deref().is_some_and(|c| !c.is_empty()))
             {
                 first_token_at = Some(Instant::now());
             }
@@ -857,7 +985,7 @@ impl LocalInferenceHandler {
                     delta: Delta {
                         role: None,
                         content,
-                        reasoning_content: None,
+                        reasoning_content,
                         tool_calls: None,
                     },
                     finish_reason,

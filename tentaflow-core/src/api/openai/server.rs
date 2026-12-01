@@ -672,20 +672,54 @@ pub(crate) fn bus_route(method: &str, path: &str) -> Option<BusRoute> {
         .map(|(instance, route)| BusRoute::Schema { instance, route })
 }
 
+/// Streams the reasoning to external clients inside `content`, wrapped in a
+/// `<think>` block: most clients read only `content`, and the tags are how they
+/// tell the thought from the answer. Bare reasoning glued to the answer left
+/// them no way to separate the two.
+#[derive(Default)]
+struct ThinkBlocks {
+    /// Choice indices whose `<think>` block is open.
+    open: std::collections::HashSet<u32>,
+}
+
+impl ThinkBlocks {
+    fn fold_into_content(&mut self, choice: &mut ChunkChoice) {
+        let delta = &mut choice.delta;
+        let mut text = String::new();
+        if let Some(reasoning) = delta.reasoning_content.take().filter(|r| !r.is_empty()) {
+            if self.open.insert(choice.index) {
+                text.push_str("<think>\n");
+            }
+            text.push_str(&reasoning);
+        }
+        let answer_starts = delta.content.as_deref().is_some_and(|c| !c.is_empty())
+            || delta.tool_calls.is_some()
+            || choice.finish_reason.is_some();
+        if answer_starts && self.open.remove(&choice.index) {
+            text.push_str("\n</think>\n\n");
+        }
+        if text.is_empty() {
+            return;
+        }
+        if let Some(content) = delta.content.take() {
+            text.push_str(&content);
+        }
+        delta.content = Some(text);
+    }
+}
+
 /// The SSE body of a chat stream: one `data:` event per chunk, an error event
 /// for a failure after the stream began, and the closing `[DONE]`. The status
 /// is 200 by then, so the error rides in the body.
 fn chat_chunks_to_sse(
     chunk_stream: impl Stream<Item = crate::error::Result<ChatCompletionChunk>> + Send + 'static,
 ) -> impl Stream<Item = std::result::Result<Frame<Bytes>, std::io::Error>> + Send {
+    let mut thinking = ThinkBlocks::default();
     chunk_stream
-        .map(|chunk_result| match chunk_result {
+        .map(move |chunk_result| match chunk_result {
             Ok(mut chunk) => {
-                // Normalizuj reasoning_content -> content dla kompatybilnosci z OpenAI API
                 for choice in &mut chunk.choices {
-                    if choice.delta.reasoning_content.is_some() && choice.delta.content.is_none() {
-                        choice.delta.content = choice.delta.reasoning_content.take();
-                    }
+                    thinking.fold_into_content(choice);
                 }
                 let json = serde_json::to_string(&chunk).unwrap();
                 Ok(Frame::data(Bytes::from(format!("data: {}\n\n", json))))
@@ -1091,7 +1125,10 @@ pub(crate) fn reject_oversized_body(
     path: &str,
     headers: &hyper::header::HeaderMap,
 ) -> Option<Response<OpenAIBody>> {
-    if !matches!(*method, hyper::Method::POST | hyper::Method::PUT | hyper::Method::PATCH) {
+    if !matches!(
+        *method,
+        hyper::Method::POST | hyper::Method::PUT | hyper::Method::PATCH
+    ) {
         return None;
     }
     let limit = if path == "/v1/audio/transcriptions" {
@@ -1137,8 +1174,8 @@ fn parse_image_size(size: Option<&str>) -> (u32, u32) {
         None => return default,
     };
     match (w, h) {
-        (Ok(w), Ok(h)) if (8..=MAX_IMAGE_DIMENSION).contains(&w)
-            && (8..=MAX_IMAGE_DIMENSION).contains(&h) =>
+        (Ok(w), Ok(h))
+            if (8..=MAX_IMAGE_DIMENSION).contains(&w) && (8..=MAX_IMAGE_DIMENSION).contains(&h) =>
         {
             ((w / 8) * 8, (h / 8) * 8)
         }
@@ -3260,9 +3297,8 @@ fn supports_structured_output(
 /// fallbacks and mesh hops it took. API keys have no admin tier to restrict it
 /// to, so the operator turns it on for the whole node while diagnosing
 /// (`TENTAFLOW_DEBUG_ROUTE=1`) and it stays off otherwise.
-static DEBUG_ROUTE_ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-    std::env::var("TENTAFLOW_DEBUG_ROUTE").is_ok_and(|v| v == "1")
-});
+static DEBUG_ROUTE_ENABLED: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("TENTAFLOW_DEBUG_ROUTE").is_ok_and(|v| v == "1"));
 
 /// Sprawdza czy request ma wlaczony debug routing (header lub query param)
 fn is_debug_route_openai(headers: &hyper::header::HeaderMap, uri: &hyper::Uri) -> bool {
@@ -3755,13 +3791,20 @@ mod body_limit_tests {
         map
     }
 
-    fn status(method: hyper::Method, path: &str, content_length: Option<&str>) -> Option<StatusCode> {
+    fn status(
+        method: hyper::Method,
+        path: &str,
+        content_length: Option<&str>,
+    ) -> Option<StatusCode> {
         reject_oversized_body(&method, path, &headers(content_length)).map(|r| r.status())
     }
 
     #[test]
     fn a_declared_body_within_the_limit_passes() {
-        assert_eq!(status(hyper::Method::POST, "/v1/chat/completions", Some("1024")), None);
+        assert_eq!(
+            status(hyper::Method::POST, "/v1/chat/completions", Some("1024")),
+            None
+        );
         assert_eq!(status(hyper::Method::GET, "/v1/models", None), None);
     }
 
@@ -3773,7 +3816,14 @@ mod body_limit_tests {
             Some(StatusCode::PAYLOAD_TOO_LARGE)
         );
         // Speech-to-text takes raw uploads and has its own, larger limit.
-        assert_eq!(status(hyper::Method::POST, "/v1/audio/transcriptions", Some(&too_big)), None);
+        assert_eq!(
+            status(
+                hyper::Method::POST,
+                "/v1/audio/transcriptions",
+                Some(&too_big)
+            ),
+            None
+        );
     }
 
     /// The commit routes are body routes of the bus: dispatch recognises them
@@ -3829,6 +3879,59 @@ mod chat_sse_tests {
             .unwrap()
             .to_bytes();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    fn chunk(delta: serde_json::Value, finish: Option<&str>) -> ChatCompletionChunk {
+        serde_json::from_value(serde_json::json!({
+            "id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]
+        }))
+        .unwrap()
+    }
+
+    /// Reasoning reaches the client in `content` inside one `<think>` block,
+    /// closed before the answer, never as bare text glued to it.
+    #[tokio::test]
+    async fn reasoning_is_streamed_as_a_think_block_before_the_answer() {
+        let body = wire(vec![
+            Ok(chunk(serde_json::json!({"role": "assistant"}), None)),
+            Ok(chunk(
+                serde_json::json!({"reasoning_content": "Count"}),
+                None,
+            )),
+            Ok(chunk(
+                serde_json::json!({"reasoning_content": " the r's."}),
+                None,
+            )),
+            Ok(chunk(serde_json::json!({"content": "Three."}), None)),
+            Ok(chunk(serde_json::json!({}), Some("stop"))),
+        ])
+        .await;
+        let mut text = String::new();
+        for event in body.split("\n\n").filter_map(|e| e.strip_prefix("data: ")) {
+            if event == "[DONE]" {
+                break;
+            }
+            let json: serde_json::Value = serde_json::from_str(event).unwrap();
+            let delta = &json["choices"][0]["delta"];
+            assert!(delta.get("reasoning_content").is_none(), "{event}");
+            if let Some(piece) = delta["content"].as_str() {
+                text.push_str(piece);
+            }
+        }
+        assert_eq!(text, "<think>\nCount the r's.\n</think>\n\nThree.");
+    }
+
+    /// A stream that ends while still thinking closes the block anyway.
+    #[tokio::test]
+    async fn a_think_block_is_closed_when_the_stream_finishes_inside_it() {
+        let body = wire(vec![
+            Ok(chunk(serde_json::json!({"reasoning_content": "Hmm"}), None)),
+            Ok(chunk(serde_json::json!({}), Some("length"))),
+        ])
+        .await;
+        assert!(body.contains("\"content\":\"<think>\\nHmm\""), "{body}");
+        assert!(body.contains("\"content\":\"\\n</think>\\n\\n\""), "{body}");
     }
 
     /// A flow that failed after the stream began: the client reads the error

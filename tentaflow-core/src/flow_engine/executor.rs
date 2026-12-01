@@ -1191,6 +1191,7 @@ async fn run_loop_region(
                 region.id
             ));
         }
+        ensure_final_pass_answered(&current, &region.id, iterations)?;
     }
 
     current.meta.insert(
@@ -1451,6 +1452,7 @@ async fn run_loop_region_streaming(
                 region.id
             ));
         }
+        ensure_final_pass_answered(&current, &region.id, iterations)?;
     }
 
     current.meta.insert(
@@ -1799,6 +1801,37 @@ impl ToolCallAccumulator {
             )
             .collect()
     }
+}
+
+/// Refuses a grace iteration that came back without an answer.
+///
+/// The grace pass is the agent's LAST call: nothing runs after it, so an empty
+/// assistant turn there would end the run as completed with nothing said - the
+/// caller (an `agent` block, the chat) would take the empty text as the answer.
+/// The model has already been told that the tools are gone
+/// (`llm::FINAL_PASS_NOTE`), so a second identical call is not worth its cost;
+/// the run fails and says why.
+fn ensure_final_pass_answered(
+    envelope: &FlowEnvelope,
+    owner_id: &str,
+    iterations: u32,
+) -> Result<()> {
+    let answered = envelope
+        .context
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == crate::flow_engine::envelope::ChatRole::Assistant)
+        .is_some_and(|m| !m.text_or_default().trim().is_empty());
+    if answered {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "loop '{owner_id}': the agent used up its tool rounds and its final answer after \
+         {iterations} iteration(s) was empty; the model most likely tried another tool call \
+         after the tools were withdrawn - raise the agent's iteration budget or use a model \
+         that follows the final-answer instruction"
+    ))
 }
 
 /// True when the conversation's last assistant message requested tool calls.
@@ -5415,6 +5448,7 @@ mod loop_region_tests {
     /// `context.messages`.
     struct AgentBodyAdapter {
         stop_at: i64,
+        mute_final: bool,
     }
 
     #[async_trait]
@@ -5447,7 +5481,14 @@ mod loop_region_tests {
                 .get("loop_final_pass")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let mut msg = ChatMessage::assistant(format!("turn {n}"));
+            // `mute_final` stands for a model that answers the grace pass with
+            // a tool call the server stripped: an empty assistant turn.
+            let text = if final_pass && self.mute_final {
+                String::new()
+            } else {
+                format!("turn {n}")
+            };
+            let mut msg = ChatMessage::assistant(text.clone());
             if n < self.stop_at && !final_pass {
                 msg.tool_calls = Some(vec![LlmToolCall {
                     id: format!("call-{n}"),
@@ -5456,16 +5497,23 @@ mod loop_region_tests {
                 }]);
             }
             env.context.messages.push(msg);
-            env.payload = FlowValue::Text(format!("turn {n}"));
+            env.payload = FlowValue::Text(text);
             Ok(env)
         }
     }
 
     fn registry(stop_at: i64) -> Arc<AdapterRegistry> {
+        registry_with(stop_at, false)
+    }
+
+    fn registry_with(stop_at: i64, mute_final: bool) -> Arc<AdapterRegistry> {
         let mut r = AdapterRegistry::new();
         r.register(Arc::new(TriggerNodeAdapter::new()));
         r.register(Arc::new(OutputNodeAdapter::new()));
-        r.register(Arc::new(AgentBodyAdapter { stop_at }));
+        r.register(Arc::new(AgentBodyAdapter {
+            stop_at,
+            mute_final,
+        }));
         Arc::new(r)
     }
 
@@ -5595,6 +5643,27 @@ mod loop_region_tests {
         assert!(outcome.final_envelope.meta.get("loop_final_pass").is_none());
     }
 
+    /// An empty answer to the grace pass is a failed run, not a completed one
+    /// whose answer is an empty string.
+    #[tokio::test]
+    async fn an_empty_final_pass_answer_fails_the_run() {
+        let reg = registry_with(1000, true);
+        let compiled = Arc::new(
+            CompiledFlow::from_json("0", &region_flow(2, true).to_string(), &reg).expect("compile"),
+        );
+        let outcome = execute_blocking(db(), compiled, FlowEnvelope::empty(), stub_ctx(), reg)
+            .await
+            .expect("execute_blocking returns an outcome carrying the error");
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("final answer") && e.contains("was empty")),
+            "expected an empty-final-answer error, got: {:?}",
+            outcome.error
+        );
+    }
+
     /// (c) a cancelled region surfaces as a node error so the flow aborts.
     #[tokio::test]
     async fn cancelled_region_is_flow_error() {
@@ -5654,7 +5723,10 @@ mod loop_region_tests {
         let mut r = AdapterRegistry::new();
         r.register(Arc::new(TriggerNodeAdapter::new()));
         r.register(Arc::new(OutputNodeAdapter::new()));
-        r.register(Arc::new(AgentBodyAdapter { stop_at: 1000 }));
+        r.register(Arc::new(AgentBodyAdapter {
+            stop_at: 1000,
+            mute_final: false,
+        }));
         r.register(Arc::new(NeverApprovingGate));
         let reg = Arc::new(r);
         let flow = json!({
@@ -5710,7 +5782,10 @@ mod loop_region_tests {
         let mut r = AdapterRegistry::new();
         r.register(Arc::new(TriggerNodeAdapter::new()));
         r.register(Arc::new(OutputNodeAdapter::new()));
-        r.register(Arc::new(AgentBodyAdapter { stop_at: 1000 }));
+        r.register(Arc::new(AgentBodyAdapter {
+            stop_at: 1000,
+            mute_final: false,
+        }));
         r.register(Arc::new(NeverApprovingGate));
         r.register_stream_producer(Arc::new(TestStreamProducer::new("test_producer")));
         let reg = Arc::new(r);

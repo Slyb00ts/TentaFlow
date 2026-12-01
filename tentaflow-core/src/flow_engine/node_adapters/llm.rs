@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use crate::flow_engine::dispatchers::{LlmRequest, LlmToolSpec};
 use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{
-    audio_format_from_mime, ChatMessage, ChatRole, EnvelopeDelta, FinishReason, FlowEnvelope,
-    FlowValue, LlmToolCall, MessagePart, NodeInput,
+    audio_format_from_mime, ChatMessage, ChatMessageContent, ChatRole, EnvelopeDelta, FinishReason,
+    FlowEnvelope, FlowValue, LlmToolCall, MessagePart, NodeInput,
 };
 use crate::flow_engine::node_adapter::{
     ExecutionContext, LlmAdapter, NodeAdapter, PortSpec, StreamProducerAdapter,
@@ -22,6 +22,15 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 use futures::stream::{BoxStream, StreamExt};
 
 const NODE_TYPE: &str = "llm";
+
+/// What the grace iteration (`loop_final_pass`) tells the model. Phrased like
+/// the other harness notes the model reads (`sanitize_tool_calls`); it names
+/// the answer language explicitly so a Polish note does not pull an answer to
+/// an English question into Polish.
+pub(crate) const FINAL_PASS_NOTE: &str = "[System] Limit rund z narzędziami został \
+wyczerpany. W tej odpowiedzi narzędzia nie są już dostępne i żadne wywołanie narzędzia nie \
+zostanie wykonane. Odpowiedz teraz, ostatecznie, na podstawie tego, co już masz, w języku \
+pytania użytkownika. Jeśli czegoś nie udało się ustalić, powiedz to wprost.";
 
 pub struct LlmNodeAdapter;
 
@@ -134,12 +143,7 @@ impl LlmNodeAdapter {
     /// The grace-summary iteration (`loop_final_pass`) drops tools so the model
     /// produces a final answer (§1.1).
     fn pick_tools(envelope: &FlowEnvelope) -> (Vec<LlmToolSpec>, Option<String>) {
-        let final_pass = envelope
-            .meta
-            .get("loop_final_pass")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if final_pass {
+        if Self::is_final_pass(envelope) {
             return (Vec::new(), None);
         }
         let tools = envelope
@@ -176,6 +180,37 @@ impl LlmNodeAdapter {
                 .map(|s| s.to_string())
         };
         (tools, tool_choice)
+    }
+
+    fn is_final_pass(envelope: &FlowEnvelope) -> bool {
+        envelope
+            .meta
+            .get("loop_final_pass")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Puts the final-pass instruction at the end of the request.
+    ///
+    /// Dropping the tools alone does not stop a model that has been calling
+    /// them for the whole turn: it writes one more call, the server's tool
+    /// parser strips it (no tools were offered) and the step comes back empty.
+    /// The model has to be told that the tools are gone, at the END of the
+    /// conversation where it is read last. A trailing plain-text user turn
+    /// takes the note as a paragraph of its own, because strict chat templates
+    /// (Gemma) reject two user turns in a row; after an assistant or tool turn
+    /// it becomes a user turn of its own, like the truncated-call note.
+    fn append_final_pass_note(messages: &mut Vec<ChatMessage>) {
+        if let Some(last) = messages.last_mut() {
+            if last.role == ChatRole::User {
+                if let ChatMessageContent::Text(text) = &mut last.content {
+                    text.push_str("\n\n");
+                    text.push_str(FINAL_PASS_NOTE);
+                    return;
+                }
+            }
+        }
+        messages.push(ChatMessage::user(FINAL_PASS_NOTE));
     }
 
     /// Reads a string audit-correlation key from `envelope.meta` (set by the
@@ -230,6 +265,9 @@ impl LlmNodeAdapter {
 
         if let Some(user) = Self::payload_user_message(envelope, &out) {
             out.push(user);
+        }
+        if Self::is_final_pass(envelope) {
+            Self::append_final_pass_note(&mut out);
         }
         out
     }
@@ -1457,6 +1495,54 @@ mod tests {
             "final pass must drop tools (grace summary)"
         );
         assert!(req.tool_choice.is_none());
+    }
+
+    /// The grace iteration tells the model the tools are gone, at the end of
+    /// the request; without it a model in the middle of a tool loop wrote one
+    /// more call, which the server stripped, and the step came back empty.
+    #[test]
+    fn final_pass_tells_the_model_to_answer_without_tools() {
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("model".into(), json!("m"));
+        env.context.messages.push(ChatMessage::user("question"));
+        let mut call = ChatMessage::assistant("");
+        call.tool_calls = Some(vec![LlmToolCall {
+            id: "c1".into(),
+            name: "search.run".into(),
+            arguments: "{}".into(),
+        }]);
+        env.context.messages.push(call);
+        let mut result = ChatMessage::user("result");
+        result.role = ChatRole::Tool;
+        result.tool_call_id = Some("c1".into());
+        env.context.messages.push(result);
+
+        let plain = LlmNodeAdapter::build_messages(&node(json!({})), &env);
+        assert!(plain.iter().all(|m| m.text_or_default() != FINAL_PASS_NOTE));
+
+        env.meta.insert("loop_final_pass".into(), json!(true));
+        let messages = LlmNodeAdapter::build_messages(&node(json!({})), &env);
+        let last = messages.last().expect("a message");
+        assert_eq!(last.role, ChatRole::User);
+        assert_eq!(last.text(), Some(FINAL_PASS_NOTE));
+        // The note belongs to the request only, never to the stored turn.
+        assert_eq!(env.context.messages.len(), 3);
+    }
+
+    /// After a user turn the note joins it instead of opening a second user
+    /// turn, which strict templates refuse to render.
+    #[test]
+    fn final_pass_note_joins_a_trailing_user_turn() {
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("model".into(), json!("m"));
+        env.meta.insert("loop_final_pass".into(), json!(true));
+        env.payload = FlowValue::Text("question".into());
+        let messages = LlmNodeAdapter::build_messages(&node(json!({})), &env);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].text(),
+            Some(format!("question\n\n{FINAL_PASS_NOTE}").as_str())
+        );
     }
 
     #[test]

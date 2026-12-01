@@ -85,6 +85,8 @@ pub struct RouterModel {
     /// The person the summaries are written for (whoever added the source), so
     /// the runs are theirs to see. `None` when nobody is known.
     pub attribution: Option<crate::auth::acl::UserContext>,
+    /// The project's [`super::rag_settings::SUMMARY_REASONING_SETTING`].
+    pub reasoning_effort: Option<String>,
 }
 
 #[async_trait]
@@ -100,7 +102,7 @@ impl SummaryModel for RouterModel {
             ..Default::default()
         };
         let request = ChatCompletionRequest {
-            reasoning_effort: None,
+            reasoning_effort: self.reasoning_effort.clone(),
             modalities: None,
             audio: None,
             model: SUMMARY_ALIAS.to_string(),
@@ -135,7 +137,7 @@ impl SummaryModel for RouterModel {
             self.attribution.as_ref(),
         )
         .await
-            .map_err(|e| anyhow!("summary model ({SUMMARY_ALIAS}): {e}"))?;
+        .map_err(|e| anyhow!("summary model ({SUMMARY_ALIAS}): {e}"))?;
         let truncated = response
             .choices
             .first()
@@ -157,6 +159,8 @@ pub struct ContextModel {
     pub user_id: Option<String>,
     pub user_role: Option<String>,
     pub cancel: tokio_util::sync::CancellationToken,
+    /// The project's [`super::rag_settings::SUMMARY_REASONING_SETTING`].
+    pub reasoning_effort: Option<String>,
 }
 
 #[async_trait]
@@ -168,6 +172,7 @@ impl SummaryModel for ContextModel {
         request.messages = vec![ChatMessage::system(system), ChatMessage::user(user)];
         request.temperature = Some(0.2);
         request.max_tokens = Some(max_tokens);
+        request.reasoning_effort = self.reasoning_effort.clone();
         request.cancel_token = self.cancel.clone();
         request.user_id = self.user_id.clone();
         request.user_role = self.user_role.clone();
@@ -256,9 +261,7 @@ fn sample_windows(windows: Vec<String>, max: usize) -> (Vec<String>, u32) {
         return (windows, 100);
     }
     let total = windows.len();
-    let picked: Vec<String> = (0..max)
-        .map(|i| windows[i * total / max].clone())
-        .collect();
+    let picked: Vec<String> = (0..max).map(|i| windows[i * total / max].clone()).collect();
     (picked, (max * 100 / total).max(1) as u32)
 }
 
@@ -339,8 +342,7 @@ pub async fn summarize_text(model: &dyn SummaryModel, text: &str) -> Result<Summ
     if text.trim().is_empty() {
         return Err(anyhow!("document has no text to summarise"));
     }
-    let (windows, coverage_pct) =
-        sample_windows(split_windows(text, MAP_INPUT_CHARS), MAX_WINDOWS);
+    let (windows, coverage_pct) = sample_windows(split_windows(text, MAP_INPUT_CHARS), MAX_WINDOWS);
 
     let parts = if windows.len() == 1 {
         windows
@@ -477,7 +479,16 @@ pub fn store_summary(
          summary = ?6, summary_tokens = ?7, source_chars = ?8, coverage_pct = ?9, error = ?10, \
          model = ?11, updated_at = datetime('now')",
         params![
-            file_id, source_id, path, sha256, status, text, tokens, chars, coverage, error,
+            file_id,
+            source_id,
+            path,
+            sha256,
+            status,
+            text,
+            tokens,
+            chars,
+            coverage,
+            error,
             SUMMARY_ALIAS
         ],
     )?;
@@ -531,7 +542,10 @@ pub fn list_summaries(
         limit as i64, offset as i64
     ))?;
     let rows = stmt.query_map(rusqlite::params_from_iter(binds.iter()), read_summary)?;
-    Ok((rows.collect::<std::result::Result<Vec<_>, _>>()?, total as u32))
+    Ok((
+        rows.collect::<std::result::Result<Vec<_>, _>>()?,
+        total as u32,
+    ))
 }
 
 /// `count` random ready summaries - the way an agent samples a project it has
@@ -768,6 +782,103 @@ fn file_still_present(pool: &DbPool, file_id: &str) -> bool {
     matches!(repository::get_source_file(pool, file_id), Ok(Some(_)))
 }
 
+/// Ready files whose summary row is missing or was written for other content.
+/// A row for the same content counts as done whatever its status, so a file
+/// whose summary failed is not retried on every start.
+fn pending_targets(pool: &DbPool) -> Result<Vec<SummaryTarget>> {
+    let conn = pool.read().map_err(db_err)?;
+    let mut stmt = conn.prepare(
+        "SELECT f.file_id, f.source_id, f.path, f.sha256, f.chunk_count FROM source_files f \
+         LEFT JOIN file_summaries s ON s.file_id = f.file_id \
+         WHERE f.status = 'ready' AND (s.file_id IS NULL OR s.sha256 <> f.sha256) \
+         ORDER BY f.source_id, f.path",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SummaryTarget {
+            file_id: row.get(0)?,
+            source_id: row.get(1)?,
+            path: row.get(2)?,
+            sha256: row.get(3)?,
+            chunk_count: row.get::<_, i64>(4)?.max(0) as u32,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// Writes the summaries a restart dropped. The passes an ingest job queues
+/// live only in memory, so a file that became ready shortly before the node
+/// went down would otherwise never get one. Projects are swept one after
+/// another, keeping a single pool of the bounded cache busy at a time.
+pub async fn resume_pending(core_db: DbPool, router: Arc<Router>) {
+    let projects = match repository::all_project_records() {
+        Ok(projects) => projects,
+        Err(e) => {
+            tracing::warn!("summary resume: listing projects failed: {e}");
+            return;
+        }
+    };
+    for project in projects {
+        // An archived project is read-only.
+        if project.status == "archived" {
+            continue;
+        }
+        let pool = match super::project_db::open(&project.project_id) {
+            Ok(pool) => pool,
+            Err(e) => {
+                tracing::warn!(project_id = %project.project_id, "summary resume: open failed: {e}");
+                continue;
+            }
+        };
+        let targets = match pending_targets(&pool) {
+            Ok(targets) => targets,
+            Err(e) => {
+                tracing::warn!(project_id = %project.project_id, "summary resume: scan failed: {e}");
+                continue;
+            }
+        };
+        if targets.is_empty() {
+            continue;
+        }
+        tracing::info!(
+            project_id = %project.project_id,
+            files = targets.len(),
+            "resuming file summaries a restart dropped"
+        );
+        let reasoning_effort = super::rag_settings::summary_reasoning_effort(&pool);
+        // Each source's summaries are written for whoever added it, as the
+        // ingest pass would have done.
+        let mut by_source: Vec<(String, Vec<SummaryTarget>)> = Vec::new();
+        for target in targets {
+            match by_source.last_mut() {
+                Some((source_id, group)) if *source_id == target.source_id => group.push(target),
+                _ => by_source.push((target.source_id.clone(), vec![target])),
+            }
+        }
+        for (source_id, targets) in by_source {
+            let attribution = repository::get_source(&pool, &source_id)
+                .ok()
+                .flatten()
+                .map(|source| {
+                    crate::auth::acl::UserContext::new(source.created_by, "user")
+                        .with_org(project.org_id.clone())
+                });
+            summarize_targets(
+                core_db.clone(),
+                Arc::new(RouterModel {
+                    router: router.clone(),
+                    attribution,
+                    reasoning_effort: reasoning_effort.clone(),
+                }),
+                pool.clone(),
+                project.org_id.clone(),
+                project.project_id.clone(),
+                targets,
+            )
+            .await;
+        }
+    }
+}
+
 /// Serialized budget of one `core.knowledge_file_summaries` result: headroom under
 /// the 16k-character cap `tool_exec` applies, which would otherwise cut the JSON
 /// in the middle.
@@ -800,7 +911,11 @@ pub fn summaries_for_files(pool: &DbPool, file_ids: &[String]) -> Result<Vec<Sto
 /// stands beside fragments whose label is their only bracketed text.
 pub fn gist_line(summary: &str, max_chars: usize) -> String {
     let flat: String = summary.trim().replace("**", "").replace("__", "");
-    let first_line = flat.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let first_line = flat
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let chars: Vec<char> = first_line.chars().collect();
     let mut end = chars.len();
     for (i, c) in chars.iter().enumerate() {
@@ -965,7 +1080,9 @@ mod tests {
         let calls = model.calls.lock().unwrap();
         assert!(calls.len() > 2);
         // The `[fragment i z n]` marker is the only addition to a window.
-        assert!(calls.iter().all(|(chars, _)| *chars <= MAP_INPUT_CHARS + 64));
+        assert!(calls
+            .iter()
+            .all(|(chars, _)| *chars <= MAP_INPUT_CHARS + 64));
         assert!(calls.iter().all(|(_, cap)| *cap <= SUMMARY_MAX_TOKENS));
     }
 
@@ -990,11 +1107,15 @@ mod tests {
         // 200 summaries of 6k characters are 1.2M characters: far more than a
         // 32k-token window, so the digest has to fold in several rounds.
         let model = Recorder::new(6_000);
-        let entries: Vec<String> = (0..200).map(|i| format!("plik{i}\n{}", "x".repeat(6_000))).collect();
+        let entries: Vec<String> = (0..200)
+            .map(|i| format!("plik{i}\n{}", "x".repeat(6_000)))
+            .collect();
         let out = digest(&model, entries, "", 2_000).await.unwrap();
         assert!(!out.is_empty());
         let calls = model.calls.lock().unwrap();
-        assert!(calls.iter().all(|(chars, _)| *chars <= MAP_INPUT_CHARS + 64));
+        assert!(calls
+            .iter()
+            .all(|(chars, _)| *chars <= MAP_INPUT_CHARS + 64));
         assert_eq!(calls.last().unwrap().1, 2_000);
     }
 
@@ -1009,7 +1130,10 @@ mod tests {
             gist_line("**Dokument** opisuje [sekcję] A\ndruga linia", 300),
             "Dokument opisuje (sekcję) A"
         );
-        assert_eq!(gist_line("Wersja 1.5 opisuje art. 27 ust. 1 pkt 2", 300), "Wersja 1.5 opisuje art. 27 ust. 1 pkt 2");
+        assert_eq!(
+            gist_line("Wersja 1.5 opisuje art. 27 ust. 1 pkt 2", 300),
+            "Wersja 1.5 opisuje art. 27 ust. 1 pkt 2"
+        );
         assert_eq!(gist_line("", 300), "");
     }
 
@@ -1019,6 +1143,77 @@ mod tests {
         assert!(line.ends_with(" …"));
         assert!(line.chars().count() <= 42);
         assert!(!line.contains("słow …"));
+    }
+
+    /// Sees what a summary call asked the model for.
+    struct ReasoningProbe(Mutex<Vec<Option<String>>>);
+
+    #[async_trait]
+    impl crate::flow_engine::dispatchers::LlmDispatcher for ReasoningProbe {
+        async fn execute_chat(
+            &self,
+            req: crate::flow_engine::dispatchers::LlmRequest,
+        ) -> Result<crate::flow_engine::dispatchers::LlmResponse> {
+            self.0.lock().unwrap().push(req.reasoning_effort.clone());
+            Ok(crate::flow_engine::dispatchers::LlmResponse {
+                model: None,
+                audio: None,
+                content: "streszczenie".into(),
+                reasoning_content: None,
+                usage: Default::default(),
+                finish_reason: crate::flow_engine::envelope::FinishReason::Stop,
+                tool_calls: Vec::new(),
+            })
+        }
+        async fn stream_chat(
+            &self,
+            _req: crate::flow_engine::dispatchers::LlmRequest,
+        ) -> Result<
+            futures::stream::BoxStream<
+                'static,
+                Result<crate::flow_engine::envelope::LlmStreamChunk>,
+            >,
+        > {
+            unreachable!("summaries use execute_chat only")
+        }
+    }
+
+    /// The project's summary reasoning level reaches every summary call, and a
+    /// project that set none sends none - the model keeps its default.
+    #[tokio::test]
+    async fn the_projects_summary_reasoning_level_reaches_the_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pool, _) = crate::project_studio::project_db::open_pool_at(tmp.path()).unwrap();
+        assert_eq!(
+            crate::project_studio::rag_settings::summary_reasoning_effort(&pool),
+            None
+        );
+        crate::project_studio::repository::set_setting(
+            &pool,
+            crate::project_studio::rag_settings::SUMMARY_REASONING_SETTING,
+            " none ",
+        )
+        .unwrap();
+
+        let probe = Arc::new(ReasoningProbe(Mutex::new(Vec::new())));
+        for reasoning_effort in [
+            crate::project_studio::rag_settings::summary_reasoning_effort(&pool),
+            None,
+        ] {
+            let model = ContextModel {
+                llm: probe.clone(),
+                provenance: crate::flow_engine::node_adapter::test_support::stub_ctx().provenance(),
+                user_id: None,
+                user_role: None,
+                cancel: tokio_util::sync::CancellationToken::new(),
+                reasoning_effort,
+            };
+            summarize_text(&model, "Krótki dokument.").await.unwrap();
+        }
+        assert_eq!(
+            *probe.0.lock().unwrap(),
+            vec![Some("none".to_string()), None]
+        );
     }
 
     #[test]
@@ -1040,6 +1235,64 @@ mod tests {
         let (rows, total) = list_summaries(&pool, &[], 0, 10).unwrap();
         assert_eq!((rows.len(), total), (1, 1));
         assert_eq!(random_summaries(&pool, &["s1".into()], 5).unwrap().len(), 1);
-        assert!(random_summaries(&pool, &["other".into()], 5).unwrap().is_empty());
+        assert!(random_summaries(&pool, &["other".into()], 5)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// The startup sweep picks a ready file without a summary and one whose
+    /// summary was written for older content; a current row, ready or failed,
+    /// and a file that is not ready are left alone.
+    #[test]
+    fn the_resume_sweep_picks_only_ready_files_without_a_current_summary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pool, _) = crate::project_studio::project_db::open_pool_at(tmp.path()).unwrap();
+        {
+            let conn = pool.write().unwrap();
+            for (file_id, path, sha, status, chunks) in [
+                ("missing", "a.txt", "sha-a", "ready", 7),
+                ("stale", "b.txt", "sha-b2", "ready", 3),
+                ("done", "c.txt", "sha-c", "ready", 2),
+                ("failed", "d.txt", "sha-d", "ready", 4),
+                ("indexing", "e.txt", "sha-e", "indexing", 0),
+            ] {
+                conn.execute(
+                    "INSERT INTO source_files (file_id, source_id, path, sha256, status, \
+                     chunk_count) VALUES (?1, 's1', ?2, ?3, ?4, ?5)",
+                    params![file_id, path, sha, status, chunks],
+                )
+                .unwrap();
+            }
+        }
+        let ok = Ok(Summary {
+            text: "tekst".into(),
+            tokens: 2,
+            source_chars: 10,
+            coverage_pct: 100,
+        });
+        store_summary(&pool, "stale", "s1", "b.txt", "sha-b1", &ok).unwrap();
+        store_summary(&pool, "done", "s1", "c.txt", "sha-c", &ok).unwrap();
+        store_summary(
+            &pool,
+            "failed",
+            "s1",
+            "d.txt",
+            "sha-d",
+            &Err("model".into()),
+        )
+        .unwrap();
+
+        let picked: Vec<(String, String, u32)> = pending_targets(&pool)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.file_id, t.sha256, t.chunk_count))
+            .collect();
+        assert_eq!(
+            picked,
+            vec![
+                ("missing".to_string(), "sha-a".to_string(), 7),
+                ("stale".to_string(), "sha-b2".to_string(), 3),
+            ]
+        );
     }
 }

@@ -10,9 +10,10 @@ w `clients/bus/` (każdy z przykładem i testami jednostkowymi).
 
 ### Wydanie klucza (administrator)
 
-1. Otwórz TentaBus, wybierz instancję i organizację, a w niej topik, do którego
-   system ma mieć dostęp.
-2. W topiku otwórz zakładkę **Dostęp**, sekcja „Systemy zewnętrzne (klucze API)”.
+1. Otwórz TentaBus, wybierz instancję (przełącznik „Instancja”), potem aplikację
+   (organizację, np. „Produkcja”) w sekcji „Moje aplikacje”, zakładkę **Topiki**
+   i topik, do którego system ma mieć dostęp.
+2. W topiku otwórz sekcję **Dostęp**, część „Systemy zewnętrzne (klucze API)”.
    Klucze wydaje administrator serwera.
 3. Kliknij **Wydaj klucz**, wpisz nazwę systemu (widoczna na liście kluczy
    i w dzienniku audytu) i zaznacz prawa:
@@ -24,8 +25,10 @@ w `clients/bus/` (każdy z przykładem i testami jednostkowymi).
 4. Okno „Klucz dla systemu” pokazuje klucz **tylko raz** (skopiuj go od razu),
    adres dla systemu oraz, w sekcji „Dla programisty”, nazwę grupy
    `k:<uid>` (przycisk „Kopiuj nazwę odbiorcy”). Uid to `key_id` klucza.
-5. Później uid widać na liście kluczy tego topiku. Prawa klucza można zmienić
-   albo klucz unieważnić (przycisk **Unieważnij**, działa od razu).
+5. Uid klucza widać później na ekranie „Dostęp i klucze API” (lista kluczy).
+   Na liście kluczy topiku i w sekcji „Odbiorcy” klucz występuje pod nazwą
+   systemu. Prawa klucza można zmienić (przycisk **Zmień**) albo klucz
+   unieważnić (przycisk **Unieważnij**, działa od razu).
 
 Rejestr schematów: prawa „Czyta wzory” i „Dodaje wzory” nadaje to samo okno
 (zakres `bus_schema_registry`, osobno odczyt i zapis, dla pary instancja i
@@ -165,10 +168,17 @@ lider zaczyna od wcześniejszego offsetu i te rekordy są czytane ponownie
 
 ### Reset offsetu a zatwierdzenia z REST
 
-Przed ręcznym resetem offsetu grupy wstrzymaj grupę. Zatwierdzenie z jeszcze
-działającego konsumenta REST może nadpisać reset (reset nie unieważnia
-zatwierdzeń wysłanych później). Wstrzymana grupa odrzuca zatwierdzenia
-(409 `bus_group_paused`), więc reset się utrzyma. Wznów grupę po resecie.
+Przed ręczną zmianą pozycji grupy wstrzymaj grupę. Zatwierdzenie z jeszcze
+działającego konsumenta REST może nadpisać zmianę (przesunięcie nie unieważnia
+zatwierdzeń wysłanych później). Wstrzymana grupa odrzuca odczyt i zatwierdzenia
+(409 `bus_group_paused`), więc nowa pozycja się utrzyma.
+
+W GUI: topik → sekcja **Odbiorcy** → grupa (klucz widnieje pod nazwą systemu)
+→ **Wstrzymaj**, potem **Miejsce czytania** → **Przesuń** przy partycji
+(„Od wybranego numeru”, „Od wybranej chwili” albo „Od najnowszej”), na końcu
+**Wznów**. Wstrzymanie i przesunięcie działają tylko w GUI węzła, który prowadzi
+topik; na pozostałych węzłach przyciski są nieaktywne i podpowiedź wskazuje
+właściwy węzeł.
 
 ## TLS i certyfikaty
 

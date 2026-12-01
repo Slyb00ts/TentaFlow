@@ -160,7 +160,7 @@ async function loadSubjectsAndResources() {
   if (keys.length === 0) await loadKeys();
   // model_bundle = fixed camera-CV bundles + published vision-registry models
   // - the same refs the /models endpoints can serve.
-  const bundleStatic = modelBundleScopeResources(t);
+  const bundleStatic = modelBundleScopeResources((key) => I18n.t(key));
   const bundleRegistry = (Array.isArray(visionModels) ? visionModels : [])
     .map((m) => String(m.modelName ?? ''))
     .filter((name) => name && !bundleStatic.some((b) => b.id === name))

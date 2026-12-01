@@ -1078,7 +1078,10 @@ does not add it to an already formatted prompt, and a 12B without it reads a fra
 input - and opens the answer with the empty reasoning channel when the model's own
 `chat_template.jinja` does (`closed_thought`). The MLX bridge takes `repeat_penalty` from core
 (service `default_repeat_penalty`, 1.0 = off; a fixed penalty cut JSON lists short), masks the
-model's `suppress_tokens` and strips the `soc_token`…`eoc_token` channel from the answer. mlx-swift
+model's `suppress_tokens` and streams the RAW text, reasoning markers included: core
+(`mlx_swift_bridge.rs`, markers from the model's `soc_token`/`eoc_token` or `<think>`) splits the
+channel into `reasoning_content` beside the answer, on macOS and iOS alike, so a thinking model's
+reasoning is returned as reasoning, never dropped nor mixed into content. mlx-swift
 (PrismML fork) and mlx-swift-lm are pinned as a pair in FOUR places: `MLXBridge`, `KokoroBridge`,
 `vendor/MisakiSwift` and the iOS Xcode project.
 
