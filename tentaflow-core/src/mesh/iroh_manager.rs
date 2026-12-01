@@ -2614,6 +2614,29 @@ impl IrohMeshManager {
         .await
     }
 
+    /// Offers one trusted peer the bridge secrets it may hold (a node that
+    /// gained a partition, or whose bridge row arrived after the first frame,
+    /// gets them within one anti-entropy round). Nothing is sent when there is
+    /// nothing to offer.
+    pub async fn send_bridge_secrets_sync(&self, node_id: &str) -> Result<()> {
+        if !self.security.is_trusted(node_id) {
+            return Ok(());
+        }
+        let Some(payload) =
+            crate::mesh::shared_secrets::build_bridge_secrets_for_peer(&self.security, node_id)?
+        else {
+            return Ok(());
+        };
+        let data = crate::mesh::cbor::encode(&payload)
+            .map_err(|e| anyhow::anyhow!("SharedSecretsSync encode failed: {e}"))?;
+        self.send_ufp2_to_peer(
+            node_id,
+            tentaflow_protocol::mesh::MESH_MSG_SHARED_SECRETS_SYNC,
+            &data,
+        )
+        .await
+    }
+
     /// Sends the agent-account credentials this node may hand to one trusted
     /// peer, sealed for it. Does nothing for an untrusted peer, for a peer that
     /// is not in the account fleet, or when nothing here is that peer's to hold.

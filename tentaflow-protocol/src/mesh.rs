@@ -1856,6 +1856,30 @@ pub struct SharedSecretsSyncPayload {
     /// (TentaBus F4 B7). Absent from a peer built before they existed.
     #[serde(default)]
     pub bus_hash_keys: Vec<BusHashKeyEntry>,
+    /// The secrets of TentaBus bridges (M5), only for a recipient that holds
+    /// data of the bridge's instance. Absent from a peer built before them.
+    #[serde(default)]
+    pub bus_bridge_secrets: Vec<BusBridgeSecretEntry>,
+}
+
+/// One secret of one bridge inside `SharedSecretsSyncPayload`. The version is
+/// the HLC triple; the receiver keeps the entry only when it is newer than what
+/// it holds. `cleared` is a tombstone (its `sealed` is empty). `sealed` opens
+/// only on the addressed peer and is bound to the bridge, the name and the
+/// version, so an entry cannot be replanted under another bridge or name.
+#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSecretEntry {
+    pub instance_id: String,
+    pub org_id: String,
+    pub bridge_id: String,
+    pub name: String,
+    pub hlc_wall_ms: i64,
+    pub hlc_logical: u32,
+    pub hlc_node: String,
+    #[serde(default)]
+    pub cleared: bool,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
 }
 
 /// One organization's hash key inside `SharedSecretsSyncPayload`. The version

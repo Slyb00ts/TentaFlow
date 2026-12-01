@@ -100,6 +100,10 @@ pub enum CoreSyncResourceKind {
     /// `core_materializer::apply_bus_schema_version`'s content-hash divergence
     /// guard).
     BusSchemaVersion,
+    /// M5 (SUM/tentabus/PLAN-M5-MOSTKI.md section 13): a bridge to an external
+    /// broker - connection, routes and the key that acts for it, never a
+    /// secret. Materialized into `bus_bridges`, LWW by `updated_at_ms`.
+    BusBridge,
     /// M2 (PLAN-M2 §1c, K-M2-4): `PartitionAssignment` (leader/replicas/
     /// ISR/epoch) as a mesh-wide sync resource, materialized into
     /// `bus_partition_assignments` - a MATERIALIZATION of the ledger
@@ -274,6 +278,7 @@ pub fn is_bus_instance_scoped(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::BusFieldPolicy
             | CoreSyncResourceKind::BusSchemaSubject
             | CoreSyncResourceKind::BusSchemaVersion
+            | CoreSyncResourceKind::BusBridge
     )
 }
 
@@ -1083,6 +1088,15 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "bus",
     },
     CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::BusBridge,
+        table_name: "bus_bridges",
+        resource_type: "core.bus_bridge",
+        primary_key_column: "instance_id,org_id,bridge_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "bus",
+    },
+    CoreSyncDescriptor {
         kind: CoreSyncResourceKind::Cluster,
         table_name: "clusters",
         resource_type: "core.cluster",
@@ -1839,6 +1853,7 @@ mod tests {
             CoreSyncResourceKind::BusFieldPolicy,
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
+            CoreSyncResourceKind::BusBridge,
         ] {
             let descriptor = descriptor_for_kind(kind);
             assert!(
@@ -1892,6 +1907,7 @@ mod tests {
             CoreSyncResourceKind::BusFieldPolicy,
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
+            CoreSyncResourceKind::BusBridge,
         ] {
             assert_eq!(
                 bus_instance_id_from_resource_id(kind, &resource_id),

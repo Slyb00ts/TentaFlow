@@ -81,6 +81,7 @@ impl<'a> PolicySubject<'a> {
         match subject_type {
             "user" => Some(PolicySubject::Actor(ActorKind::User, subject_id)),
             "addon" => Some(PolicySubject::Actor(ActorKind::Addon, subject_id)),
+            "api_key" => Some(PolicySubject::Actor(ActorKind::ApiKey, subject_id)),
             "group" => Some(PolicySubject::Group(subject_id)),
             "any" if subject_id == SUBJECT_ANY => Some(PolicySubject::Any),
             _ => None,
@@ -220,11 +221,11 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 /// `BusCallContext.actor` itself carries no type tag.
 ///
 /// Precedence, most to least specific:
-///   1. the subject's own row (`'user'`, `'addon'` or `'group'`). No row
-///      can name an API key (`set_policy` and the table's CHECK admit no
-///      `'api_key'` subject), so a general key reading over the records REST
-///      (package K) meets only step 3 - the topic-wide rule, never a user's
-///      rule that happens to carry the same id;
+///   1. the subject's own row (`'user'`, `'addon'`, `'group'` or
+///      `'api_key'`). A general key (a bridge's, a service account) can have a
+///      rule of its own; a key without one meets only step 3 - the
+///      topic-wide rule, never a user's rule that happens to carry the same
+///      id;
 ///   2. for a `User` only, a `subject_type='group'` row for one of the
 ///      groups the user belongs to (`repository::get_user_groups` - the
 ///      platform's one source of group membership; groups are not a
@@ -238,7 +239,8 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 ///      file that has no ordering signal from the domain itself;
 ///   3. the `subject_type='any'` topic-wide wildcard row (the only step for
 ///      `PolicySubject::Any`). An API key that reaches no row here while the
-///      topic has rules of this direction for other subjects is refused
+///      topic has rules of this direction for people, groups or addons (a
+///      rule of another KEY does not count) is refused
 ///      (`BusServiceError::KeyNeedsTopicWideRule`), never let through.
 ///
 /// `Ok(None)` means "unrestricted" - no matching row at any level - which is
@@ -314,12 +316,14 @@ pub fn resolve(
     // chosen people, groups or addons say this topic's data is restricted;
     // reading or writing past them because no rule names a key would be the
     // one caller they were never meant to leave unrestricted - so the key is
-    // refused until the topic-wide rule exists (fail closed).
+    // refused until the topic-wide rule exists (fail closed). A rule of
+    // another KEY says nothing about this one: it concerns only that key, so
+    // hiding fields from a bridge never changes what any other key sees.
     if let PolicySubject::Actor(ActorKind::ApiKey, _) = subject {
         let restricted =
             repository::bus_field_policy_list_for_topic(pool, instance_id, org_id, topic)?
                 .iter()
-                .any(|row| row.direction == direction.as_str());
+                .any(|row| row.direction == direction.as_str() && row.subject_type != "api_key");
         if restricted {
             return Err(BusServiceError::KeyNeedsTopicWideRule {
                 topic: topic.to_string(),
@@ -853,10 +857,22 @@ pub fn prepare_policy(
             (&kept.0, &kept.1, expect)
         }
     };
-    if !["user", "group", "addon", "any"].contains(&subject_type) {
+    if !["user", "group", "addon", "api_key", "any"].contains(&subject_type) {
         return Err(BusServiceError::InvalidArgument(format!(
-            "subject_type must be one of 'user', 'group', 'addon', 'any', got '{subject_type}'"
+            "subject_type must be one of 'user', 'group', 'addon', 'api_key', 'any', got '{subject_type}'"
         )));
+    }
+    // A user-bound key acts as its user and a group key has no bus path, so
+    // only a general key has a rule of its own.
+    if subject_type == "api_key" {
+        let general = repository::get_api_key_by_uid(pool, subject_id)
+            .map_err(|e| BusServiceError::Db(e.to_string()))?
+            .is_some_and(|key| key.key_type == "general");
+        if !general {
+            return Err(BusServiceError::InvalidArgument(
+                "subject_type='api_key' needs the uid of an existing general key".to_string(),
+            ));
+        }
     }
     if subject_type == "any" && subject_id != SUBJECT_ANY {
         return Err(BusServiceError::InvalidArgument(format!(
@@ -2270,7 +2286,221 @@ mod tests {
             Some(PolicySubject::Any)
         );
         assert_eq!(PolicySubject::parse("any", "u-1"), None);
-        assert_eq!(PolicySubject::parse("api_key", "k"), None);
+        assert_eq!(
+            PolicySubject::parse("api_key", "k"),
+            Some(PolicySubject::Actor(ActorKind::ApiKey, "k"))
+        );
+        assert_eq!(PolicySubject::parse("bridge", "k"), None);
+    }
+
+    // ---- M5-0b: a general key's own rule -------------------------------------
+
+    fn key_topic(db: &DbPool, topic: &str) {
+        topics::create_topic(
+            db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            topic,
+            topics::TopicOptions::default(),
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create topic");
+    }
+
+    fn general_key(db: &DbPool, name: &str) -> String {
+        repository::create_api_key(db, &format!("{:0>64}", name), "sk-...x", name, "general", None, 60)
+            .expect("general key")
+            .1
+    }
+
+    fn put_rule(db: &DbPool, topic: &str, subject_type: &str, subject_id: &str, dir: Direction, fields: &[&str]) {
+        set_policy(
+            db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            topic,
+            subject_type,
+            subject_id,
+            dir,
+            &field_set(fields),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            BusFieldPolicyExpect::Any,
+        )
+        .expect("set rule");
+    }
+
+    fn key_fields(db: &DbPool, topic: &str, key: &str, dir: Direction) -> Result<Option<BTreeSet<String>>, BusServiceError> {
+        resolve(
+            db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            topic,
+            PolicySubject::Actor(ActorKind::ApiKey, key),
+            dir,
+        )
+        .map(|p| p.map(|p| p.fields))
+    }
+
+    #[test]
+    fn a_keys_own_rule_beats_the_topic_wide_one() {
+        let db = test_db();
+        key_topic(&db, "orders.k1");
+        let key = general_key(&db, "bridge-a");
+        put_rule(&db, "orders.k1", "any", SUBJECT_ANY, Direction::Read, &["id", "name", "pesel"]);
+        put_rule(&db, "orders.k1", "api_key", &key, Direction::Read, &["id"]);
+        assert_eq!(
+            key_fields(&db, "orders.k1", &key, Direction::Read).unwrap(),
+            Some(field_set(&["id"]))
+        );
+    }
+
+    #[test]
+    fn a_key_without_its_own_rule_still_gets_the_topic_wide_one() {
+        let db = test_db();
+        key_topic(&db, "orders.k2");
+        let with_rule = general_key(&db, "bridge-b");
+        let without = general_key(&db, "bridge-c");
+        put_rule(&db, "orders.k2", "any", SUBJECT_ANY, Direction::Read, &["id", "name"]);
+        put_rule(&db, "orders.k2", "api_key", &with_rule, Direction::Read, &["id"]);
+        assert_eq!(
+            key_fields(&db, "orders.k2", &without, Direction::Read).unwrap(),
+            Some(field_set(&["id", "name"]))
+        );
+    }
+
+    /// A rule of one key concerns only that key: hiding fields from bridge A
+    /// changes nothing for key B, which stays unrestricted as before. Rules
+    /// for people close the topic to a key without a rule of its own, as they
+    /// did before key rules existed.
+    #[test]
+    fn a_rule_of_one_key_does_not_close_the_topic_to_another_key() {
+        let db = test_db();
+        key_topic(&db, "orders.k3");
+        let key_a = general_key(&db, "bridge-d");
+        let key_b = general_key(&db, "bridge-e");
+        put_rule(&db, "orders.k3", "api_key", &key_a, Direction::Read, &["id"]);
+        assert_eq!(
+            key_fields(&db, "orders.k3", &key_a, Direction::Read).unwrap(),
+            Some(field_set(&["id"]))
+        );
+        assert_eq!(key_fields(&db, "orders.k3", &key_b, Direction::Read).unwrap(), None);
+        assert_eq!(key_fields(&db, "orders.k3", &key_b, Direction::Write).unwrap(), None);
+
+        // A rule for a person: key B (no own rule, no topic-wide rule) is refused
+        // for that direction only; key A keeps its own rule.
+        put_rule(&db, "orders.k3", "user", "someone", Direction::Read, &["id", "name"]);
+        let err = key_fields(&db, "orders.k3", &key_b, Direction::Read).unwrap_err();
+        assert!(matches!(err, BusServiceError::KeyNeedsTopicWideRule { .. }), "{err:?}");
+        assert_eq!(key_fields(&db, "orders.k3", &key_b, Direction::Write).unwrap(), None);
+        assert_eq!(
+            key_fields(&db, "orders.k3", &key_a, Direction::Read).unwrap(),
+            Some(field_set(&["id"]))
+        );
+    }
+
+    #[test]
+    fn a_keys_read_rule_does_not_leak_into_write_and_a_users_rule_is_not_the_keys() {
+        let db = test_db();
+        key_topic(&db, "orders.k4");
+        let key = general_key(&db, "bridge-f");
+        put_rule(&db, "orders.k4", "api_key", &key, Direction::Read, &["id"]);
+        assert_eq!(key_fields(&db, "orders.k4", &key, Direction::Write).unwrap(), None);
+        // A user rule that carries the same id string never applies to the key.
+        put_rule(&db, "orders.k4", "user", "same-id", Direction::Write, &["a"]);
+        let same_id = general_key(&db, "same-id");
+        let err = key_fields(&db, "orders.k4", &same_id, Direction::Write).unwrap_err();
+        assert!(matches!(err, BusServiceError::KeyNeedsTopicWideRule { .. }));
+        let user_view = resolve(
+            &db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            "orders.k4",
+            PolicySubject::Actor(ActorKind::User, &key),
+            Direction::Read,
+        )
+        .unwrap();
+        assert!(user_view.is_none(), "a key's rule is not a user's");
+    }
+
+    #[test]
+    fn only_an_existing_general_key_can_own_a_rule() {
+        let db = test_db();
+        key_topic(&db, "orders.k5");
+        let try_set = |subject: &str| {
+            set_policy(
+                &db,
+                TEST_INSTANCE,
+                TEST_ORG,
+                "orders.k5",
+                "api_key",
+                subject,
+                Direction::Read,
+                &field_set(&["id"]),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                BusFieldPolicyExpect::Any,
+            )
+        };
+        assert!(try_set("no-such-key").is_err());
+        let (_, user_key) = repository::create_api_key(
+            &db,
+            &format!("{:0>64}", "uk"),
+            "sk-...u",
+            "user-key",
+            "user",
+            Some("user-1"),
+            60,
+        )
+        .unwrap();
+        assert!(try_set(&user_key).is_err(), "a user key acts as its user");
+        let general = general_key(&db, "bridge-g");
+        try_set(&general).unwrap();
+        assert_eq!(
+            list_policies(&db, TEST_INSTANCE, TEST_ORG, "orders.k5").unwrap()[0].subject_type,
+            "api_key"
+        );
+        delete_policy(&db, TEST_INSTANCE, TEST_ORG, "orders.k5", "api_key", &general, Direction::Read, None).unwrap();
+        assert!(list_policies(&db, TEST_INSTANCE, TEST_ORG, "orders.k5").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_keys_rule_can_mask_and_hash_like_a_users() {
+        let db = test_db();
+        key_topic(&db, "orders.k6");
+        let key = general_key(&db, "bridge-h");
+        set_policy(
+            &db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            "orders.k6",
+            "api_key",
+            &key,
+            Direction::Read,
+            &field_set(&["id", "pesel", "email"]),
+            &BTreeSet::new(),
+            &field_set(&["pesel"]),
+            &field_set(&["email"]),
+            BusFieldPolicyExpect::Any,
+        )
+        .unwrap();
+        let rule = resolve(
+            &db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            "orders.k6",
+            PolicySubject::Actor(ActorKind::ApiKey, &key),
+            Direction::Read,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(rule.action("pesel"), FieldAction::Mask);
+        assert_eq!(rule.action("email"), FieldAction::Hash);
+        assert_eq!(rule.action("id"), FieldAction::Show);
+        assert_eq!(rule.action("other"), FieldAction::Hide);
     }
 
     // ---- F4 B7: mask and hash ----------------------------------------------

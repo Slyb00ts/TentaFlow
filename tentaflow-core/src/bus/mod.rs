@@ -88,6 +88,7 @@
 // registry kept exactly for that (see its own doc).
 
 mod binary_projection;
+pub mod bridge;
 pub mod codec;
 pub mod correlation;
 pub mod db;

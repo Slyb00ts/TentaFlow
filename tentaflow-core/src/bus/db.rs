@@ -72,6 +72,33 @@ const STEPS: &[(i64, &str)] = &[
         3,
         "ALTER TABLE bus_groups ADD COLUMN repl_epoch INTEGER NOT NULL DEFAULT 0;",
     ),
+    // Step 4 - what THIS node measured about the bridges of this instance
+    // (`bus::bridge`, PLAN-M5-MOSTKI section 13): last success and last error
+    // per route, and a per-minute sample kept 24 h. Local like `bus_groups`:
+    // never replicated, gone with the instance.
+    (
+        4,
+        "CREATE TABLE IF NOT EXISTS bus_bridge_state (
+            bridge_id        TEXT NOT NULL,
+            route_id         TEXT NOT NULL,
+            last_ok_ms       INTEGER,
+            last_error_code  TEXT,
+            last_error_ms    INTEGER,
+            last_error_text  TEXT,
+            PRIMARY KEY (bridge_id, route_id)
+        );
+        CREATE TABLE IF NOT EXISTS bus_bridge_samples (
+            bridge_id      TEXT NOT NULL,
+            route_id       TEXT NOT NULL,
+            sampled_at_ms  INTEGER NOT NULL,
+            lag            INTEGER NOT NULL,
+            out_msgs       INTEGER NOT NULL,
+            in_msgs        INTEGER NOT NULL,
+            errors         INTEGER NOT NULL,
+            PRIMARY KEY (bridge_id, route_id, sampled_at_ms)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_bus_bridge_samples_at ON bus_bridge_samples(sampled_at_ms);",
+    ),
 ];
 
 /// Brings the instance's content database up to date. Idempotent: the
@@ -102,7 +129,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(present, 1, "bus_groups must exist in the content database");
-        for table in ["bus_lag_samples", "bus_dlq_samples"] {
+        for table in [
+            "bus_lag_samples",
+            "bus_dlq_samples",
+            "bus_bridge_state",
+            "bus_bridge_samples",
+        ] {
             let present: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -139,6 +171,26 @@ mod tests {
             )
             .unwrap();
         assert_eq!(has_column, 0);
+    }
+
+    /// A step-3 database picks up the bridge tables (step 4), which carry no
+    /// `instance_id` either.
+    #[test]
+    fn step_four_adds_the_bridge_tables_to_a_step_three_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        app_db::run_versioned_migrations(&conn, BusInstanceId::PACKAGE_ID, &STEPS[..3]).unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        for table in ["bus_bridge_state", "bus_bridge_samples"] {
+            let columns: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = 'instance_id'",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(columns, 0, "{table}");
+        }
     }
 
     /// An instance database created before step 2 existed (only step 1

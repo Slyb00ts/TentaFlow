@@ -1663,6 +1663,26 @@ pub fn api_key_create(
     ))
 }
 
+/// The refusal of a key operation on a bridge's key: it has no token and goes
+/// with its bridge. Audited, so an attempt leaves a trace.
+fn refuse_bridge_key(ctx: &HandlerContext, key_uid: &str, attempted: &str) -> ProtocolError {
+    let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+    let _ = repository::log_audit(
+        &ctx.state.db,
+        user_id.as_deref(),
+        None,
+        "bus.bridge.key_refused",
+        Some(&format!("apikey:{key_uid}")),
+        Some(&format!("attempted={attempted}")),
+        None,
+        Some(&ctx.state.local_node_id),
+    );
+    ProtocolError::bad_request(
+        "bus.bridge_key_protected: this key belongs to a bridge; it has no token and is \
+         removed together with the bridge",
+    )
+}
+
 #[handler(variant = "ApiKeyRevokeRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -1681,25 +1701,26 @@ pub fn api_key_revoke(
 
     // key_id z protocolu to stabilny uid klucza (NIE key_prefix - ten jest
     // wylacznie do wyswietlania i moze kolidowac miedzy kluczami).
-    let (affected, rights) =
-        repository::delete_api_key_by_uid(&ctx.state.db, key_id).map_err(db_err)?;
+    let (affected, rights, policies_removed) =
+        match repository::delete_api_key_with_policies(&ctx.state.db, key_id) {
+            Ok(removed) => removed,
+            Err(e) if crate::bus::bridge::store::is_key_protected(&e) => {
+                return Err(refuse_bridge_key(ctx, key_id, "delete"));
+            }
+            Err(e) => return Err(db_err(e)),
+        };
     if affected == 0 {
         return Err(ProtocolError::not_found("api key not found"));
     }
-    // A consumer holding a handle re-checks its rights on the next fetch.
-    if rights
-        .iter()
-        .any(|(resource_type, _, _)| resource_type == "topic")
-    {
-        crate::services::bus_authorizer::bump_acl_generation();
-    }
-
+    // The delete is committed (the ACL generation moved inside it), so the audit
+    // row below is written whatever became of the tombstones' publication.
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    let removed: Vec<String> = rights
-        .iter()
-        .map(|(resource_type, _, action)| format!("{resource_type}:{action}"))
-        .collect();
-    let details = serde_json::json!({ "rights_removed": removed }).to_string();
+    let removed = crate::db::repository::bus_bridges::describe_rights(&rights);
+    let details = serde_json::json!({
+        "rights_removed": removed,
+        "policies_removed": policies_removed,
+    })
+    .to_string();
     repository::log_audit(
         &ctx.state.db,
         user_id.as_deref(),
@@ -1966,6 +1987,11 @@ pub fn api_key_rotate(
     repository::get_api_key_by_uid(db, key_uid)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("api key not found"))?;
+    // A bridge's key never gets a token: refuse before anything is minted (the
+    // pepper included). The repository refuses again inside its transaction.
+    if repository::bus_bridges::key_is_bridge_key(db, key_uid).map_err(db_err)? {
+        return Err(refuse_bridge_key(ctx, key_uid, "rotate"));
+    }
 
     let mut token_bytes = [0u8; 32];
     getrandom::fill(&mut token_bytes).expect("OS RNG fill_bytes");
@@ -1984,8 +2010,13 @@ pub fn api_key_rotate(
     let key_verifier = auth::api_key_verifier(&raw_key, &pepper);
     let key_prefix = format!("sk-...{}", &raw_key[raw_key.len() - 6..]);
 
-    let rotated =
-        repository::rotate_api_key(db, key_uid, &key_verifier, &key_prefix).map_err(db_err)?;
+    let rotated = match repository::rotate_api_key(db, key_uid, &key_verifier, &key_prefix) {
+        Ok(rotated) => rotated,
+        Err(e) if crate::bus::bridge::store::is_key_protected(&e) => {
+            return Err(refuse_bridge_key(ctx, key_uid, "rotate"));
+        }
+        Err(e) => return Err(db_err(e)),
+    };
     if !rotated {
         return Err(ProtocolError::not_found("api key not found"));
     }
@@ -15743,5 +15774,97 @@ mod system_managed_settings_tests {
                 .unwrap_err();
         assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
         assert!(refuse_system_managed_settings(&[entry("theme")]).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod bridge_key_handler_tests {
+    //! The key screens and a bridge's key: no token, no separate deletion.
+    use super::*;
+    use crate::bus::bridge::model::{BridgeConfig, BridgeKind};
+    use crate::bus::bridge::store::{self, Actor};
+    use crate::dispatch::RequestOrigin;
+    use crate::dispatch::state::AppState;
+    use tentaflow_protocol::SessionAuth;
+
+    fn admin_ctx() -> HandlerContext {
+        HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        }
+    }
+
+    fn bridge(ctx: &HandlerContext) -> store::BridgeCreated {
+        let config = BridgeConfig {
+            name: "plant-mqtt".to_string(),
+            kind: BridgeKind::Mqtt,
+            environment: "dev".to_string(),
+            endpoint: serde_json::json!({"hosts": ["b"]}).as_object().unwrap().clone(),
+            tls: Default::default(),
+            auth: Default::default(),
+            limits: None,
+            routes: Vec::new(),
+        };
+        store::create_bridge(&ctx.state.db, "tentabus-00000001", "org-default", &config, Actor::default())
+            .expect("bridge")
+    }
+
+    fn audits(ctx: &HandlerContext, action: &str) -> i64 {
+        ctx.state
+            .db
+            .read()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM audit_log WHERE action = ?1", [action], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn rotating_or_revoking_a_bridge_key_is_refused_and_audited() {
+        let ctx = admin_ctx();
+        let created = bridge(&ctx);
+        let before = repository::get_api_key_by_uid(&ctx.state.db, &created.key_uid).unwrap().unwrap();
+
+        let err = api_key_rotate(
+            &MessageBody::ApiKeyRotateRequest { key_uid: created.key_uid.clone() },
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("bus.bridge_key_protected"), "{}", err.message);
+        let err = api_key_revoke(
+            &MessageBody::ApiKeyRevokeRequest { key_id: created.key_uid.clone() },
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("bus.bridge_key_protected"), "{}", err.message);
+
+        let after = repository::get_api_key_by_uid(&ctx.state.db, &created.key_uid).unwrap().unwrap();
+        assert_eq!(after.key_verifier, before.key_verifier, "no token was minted");
+        assert_eq!(audits(&ctx, "bus.bridge.key_refused"), 2);
+        assert_eq!(audits(&ctx, "apikey.rotate"), 0);
+    }
+
+    #[test]
+    fn revoking_an_ordinary_key_audits_how_many_rules_went_with_it() {
+        let ctx = admin_ctx();
+        let key = repository::create_api_key(&ctx.state.db, &"ab".repeat(32), "sk-...x", "svc", "general", None, 60)
+            .unwrap()
+            .1;
+        api_key_revoke(&MessageBody::ApiKeyRevokeRequest { key_id: key }, &ctx).unwrap();
+        let details: String = ctx
+            .state
+            .db
+            .read()
+            .unwrap()
+            .query_row("SELECT details FROM audit_log WHERE action = 'apikey.delete'", [], |r| r.get(0))
+            .unwrap();
+        assert!(details.contains("\"policies_removed\":0"), "{details}");
     }
 }

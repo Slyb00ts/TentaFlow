@@ -92,6 +92,9 @@ use crate::services::rbac::OrgContext;
 const PERM_READ: &str = "bus.read";
 const PERM_WRITE: &str = "bus.write";
 const PERM_ADMIN: &str = "bus.admin";
+/// Creating and changing bridges to external systems: data leaves the bus, so
+/// it is its own critical permission, default deny.
+pub(crate) const PERM_BRIDGE: &str = "bus.bridge";
 
 /// Any group whose id starts with this prefix is internal/ephemeral
 /// tooling, never a real consumer - hidden from `GroupList`, group KPI
@@ -194,6 +197,21 @@ fn gate_write(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolE
 /// `SessionAuthKind::Admin` was neither).
 fn gate_admin(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolError> {
     let g = gate(ctx, instance_id, PERM_ADMIN)?;
+    if !ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin")) {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "org Admin role required",
+        ));
+    }
+    Ok(g)
+}
+
+/// `bus.bridge` in the instance matrix AND the caller's org Admin role (P5):
+/// the owner of a bridge decides where bus data goes, which administering the
+/// topics does not include.
+#[allow(dead_code)] // first caller: the bridge handlers of M5-0e
+fn gate_bridge(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolError> {
+    let g = gate(ctx, instance_id, PERM_BRIDGE)?;
     if !ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin")) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
@@ -3924,7 +3942,7 @@ async fn field_policy_preview_v1(
         )),
         Some(&format!(
             "outcome={outcome} subject_type={:?} subject_id={:?} partition={partition} offset={offset}",
-            shown(&subject_type, matches!(subject_type.as_str(), "user" | "group" | "addon" | "any")),
+            shown(&subject_type, matches!(subject_type.as_str(), "user" | "group" | "addon" | "api_key" | "any")),
             shown(&subject_id, valid_subject_id(&subject_id)),
         )),
         None,
@@ -4078,8 +4096,8 @@ async fn field_policy_preview(
     require_valid_subject_id(&subject_id)?;
     if field_policies::PolicySubject::parse(&subject_type, &subject_id).is_none() {
         return Err(ProtocolError::bad_request(format!(
-            "bus.invalid_argument: subject_type must be 'user', 'group', 'addon' or 'any' \
-             (with subject_id '{}')",
+            "bus.invalid_argument: subject_type must be 'user', 'group', 'addon', 'api_key' or \
+             'any' (with subject_id '{}')",
             field_policies::SUBJECT_ANY
         )));
     }
@@ -4102,6 +4120,16 @@ async fn field_policy_preview(
             if !member {
                 return Err(ProtocolError::not_found(
                     "bus.subject_not_found: no such user in this organization",
+                ));
+            }
+        }
+        if let field_policies::PolicySubject::Actor(ActorKind::ApiKey, key_uid) = subject {
+            let general = repository::get_api_key_by_uid(&db, key_uid)
+                .map_err(|e| db_err("get_api_key_by_uid", e))?
+                .is_some_and(|key| key.key_type == "general");
+            if !general {
+                return Err(ProtocolError::not_found(
+                    "bus.subject_not_found: no such general key",
                 ));
             }
         }
@@ -9165,6 +9193,86 @@ mod tests {
             .expect("the first topic is still listed");
     }
 
+    /// `bus.bridge` is its own lock: the matrix grant AND the organisation
+    /// Admin role, and `bus.admin` does not stand in for it.
+    #[tokio::test]
+    async fn gate_bridge_needs_the_bridge_permission_and_the_org_admin_role() {
+        let (_guard, db) = bus_fixture();
+        let instance = fixture_instance_id();
+        let both = format!("u-bridge-both-{}", uuid::Uuid::new_v4());
+        let org = seed_bus_permissions(&db, &both, &["bus.bridge"]);
+        let ctx = handler_ctx(db.clone(), org_context(&org, &both, &["org.admin"]));
+        gate_bridge(&ctx, instance.as_str()).expect("matrix grant and org admin");
+
+        let no_role = format!("u-bridge-norole-{}", uuid::Uuid::new_v4());
+        let org = seed_bus_permissions(&db, &no_role, &["bus.bridge"]);
+        let ctx = handler_ctx(db.clone(), org_context(&org, &no_role, &[]));
+        let err = gate_bridge(&ctx, instance.as_str()).err().expect("no org.admin");
+        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+
+        let admin_only = format!("u-bridge-admin-{}", uuid::Uuid::new_v4());
+        let org = seed_membership(&db, &admin_only, "org_admin");
+        let ctx = handler_ctx(db, org_context(&org, &admin_only, &["org.admin"]));
+        let err = gate_bridge(&ctx, instance.as_str()).err().expect("bus.admin is not bus.bridge");
+        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+        gate_admin(&ctx, instance.as_str()).expect("bus.admin still administers the bus");
+    }
+
+    /// An instance installed before `bus.bridge` existed denies it (default
+    /// deny needs no row); the catalog learns the permission when the
+    /// instance is refreshed from the new manifest, and still denies.
+    #[test]
+    fn an_instance_from_before_bus_bridge_denies_it_and_gains_the_catalog_row() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let new_manifest = crate::addon::native_apps::hooks_for("tentabus")
+            .expect("tentabus is a native app")
+            .manifest;
+        let cut = new_manifest
+            .find("[[permission]]\nid = \"bus.bridge\"")
+            .expect("the manifest declares bus.bridge");
+        let old_manifest = &new_manifest[..cut];
+        let parse = |src: &str| {
+            let rewritten = crate::addon::lifecycle::rewrite_manifest_for_instance(
+                src,
+                "tentabus-00000009",
+                "tentabus",
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("instance manifest");
+            crate::addon::lifecycle::parse_manifest_toml(&rewritten).expect("manifest")
+        };
+        let (old, new) = (parse(old_manifest), parse(new_manifest));
+        let declared = |m: &crate::addon::AddonManifest| {
+            m.declared_permissions.iter().find(|p| p.id == "bus.bridge").cloned()
+        };
+        assert!(declared(&old).is_none());
+        let bridge = declared(&new).expect("declared");
+        assert_eq!((bridge.risk.as_str(), bridge.default_grant.as_str()), ("critical", "deny"));
+
+        crate::addon::lifecycle::sync_manifest_metadata(&db, &old).unwrap();
+        let ids = |db: &DbPool| -> Vec<String> {
+            repository::list_permission_catalog(db, "tentabus-00000009")
+                .unwrap()
+                .into_iter()
+                .map(|e| e.permission_id)
+                .collect()
+        };
+        assert!(!ids(&db).contains(&"bus.bridge".to_string()));
+        let checker = crate::addon::permissions::PermissionChecker::new(db.clone());
+        repository::upsert_permission(&db, "tentabus-00000009", "user", "u-1", "bus.admin", "allow", None).unwrap();
+        checker.refresh_addon("tentabus-00000009");
+        assert!(!checker.check("tentabus-00000009", "u-1", "bus.bridge", None).is_granted());
+
+        crate::addon::lifecycle::sync_manifest_metadata(&db, &new).unwrap();
+        crate::addon::lifecycle::seed_permission_defaults(&db, &new).unwrap();
+        assert!(ids(&db).contains(&"bus.bridge".to_string()));
+        checker.refresh_addon("tentabus-00000009");
+        assert!(!checker.check("tentabus-00000009", "u-1", "bus.bridge", None).is_granted());
+        repository::upsert_permission(&db, "tentabus-00000009", "user", "u-1", "bus.bridge", "allow", None).unwrap();
+        checker.refresh_addon("tentabus-00000009");
+        assert!(checker.check("tentabus-00000009", "u-1", "bus.bridge", None).is_granted());
+    }
+
     /// An instance administrator who is not an organisation administrator
     /// has no `can_admin` on the dashboard either, and gets no list.
     #[tokio::test]
@@ -13354,6 +13462,58 @@ mod tests {
         }));
     }
 
+    /// A general key (a bridge's) previews through its own rule, else the
+    /// topic-wide one; a key that is not a general key is not found.
+    #[tokio::test]
+    async fn field_policy_preview_of_a_general_key_uses_its_own_rule_else_the_topic_wide_one() {
+        let (_guard, db) = bus_fixture();
+        let f = preview_fixture(&db).await;
+        let key = repository::create_api_key(
+            &db,
+            &"cd".repeat(32),
+            "sk-...x",
+            "Mostek: plant",
+            "general",
+            None,
+            60,
+        )
+        .unwrap()
+        .1;
+        let (payload, _, _) = preview(&f, "api_key", &key).await.unwrap();
+        assert_eq!(payload, serde_json::json!({"id": "b-1"}), "the topic-wide rule");
+        field_policies::set_policy(
+            &db,
+            fixture_instance_id().as_str(),
+            &f.org_id,
+            &f.topic,
+            "api_key",
+            &key,
+            field_policies::Direction::Read,
+            &["id", "name"].iter().map(|s| s.to_string()).collect(),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            field_policies::BusFieldPolicyExpect::Any,
+        )
+        .unwrap();
+        let (payload, applied, _) = preview(&f, "api_key", &key).await.unwrap();
+        assert_eq!(payload, serde_json::json!({"id": "b-1", "name": "Anna Kowalska"}));
+        assert_eq!(applied, actions(&[("id", "show"), ("name", "show"), ("pesel", "hide")]));
+        let user_key = repository::create_api_key(
+            &db,
+            &"ef".repeat(32),
+            "sk-...y",
+            "user key",
+            "user",
+            Some("u-1"),
+            60,
+        )
+        .unwrap()
+        .1;
+        let err = preview(&f, "api_key", &user_key).await.unwrap_err();
+        assert_eq!(err.code, ProtocolErrorCode::NotFound);
+    }
+
     /// The preview never shows the caller more than the caller may read: with
     /// a rule of its own that hides `pesel`, the caller's preview of a subject
     /// who sees `pesel` carries neither the value nor the field name, and says
@@ -14686,6 +14846,8 @@ mod tests {
         let err = preview(&f, "user", &stranger).await.unwrap_err();
         assert_eq!(err.code, ProtocolErrorCode::NotFound);
         let err = preview(&f, "api_key", "k").await.unwrap_err();
+        assert_eq!(err.code, ProtocolErrorCode::NotFound);
+        let err = preview(&f, "bridge", "k").await.unwrap_err();
         assert!(
             err.message.starts_with("bus.invalid_argument"),
             "{}",
@@ -14767,7 +14929,10 @@ mod tests {
                 .filter(|d| d.starts_with(&format!("outcome=refused:{code} ")))
                 .count()
         };
-        assert_eq!(refused("bus.subject_not_found"), 1);
+        // An unknown user and an `api_key` that is not a general key are both
+        // subjects that do not exist; `api_key` was `invalid_argument` before
+        // key rules were admitted.
+        assert_eq!(refused("bus.subject_not_found"), 2);
         assert_eq!(refused("bus.invalid_argument"), 2);
         assert_eq!(refused("bus.record_not_found"), 1);
         assert_eq!(refused("bus.permission_denied"), 1);
@@ -14776,8 +14941,9 @@ mod tests {
                 .iter()
                 .filter(|d| d.starts_with("outcome=refused:"))
                 .count(),
-            6
+            7
         );
+        assert!(details.iter().any(|d| d.starts_with("outcome=refused:bus.subject_not_found subject_type=\"api_key\"")));
         assert!(details
             .iter()
             .any(|d| d.contains("subject_id=\"<invalid>\" partition=0 offset=0")));
