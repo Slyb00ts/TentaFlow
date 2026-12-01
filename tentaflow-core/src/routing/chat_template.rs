@@ -74,11 +74,21 @@ impl ChatTemplate {
         }
     }
 
+    /// Whether the rendered prompt itself switches reasoning on and off: Gemma
+    /// by `<|think|>` in the system turn, a reasoning ChatML template by the
+    /// open or closed block after the assistant header.
+    pub fn has_reasoning_switch(&self) -> bool {
+        matches!(
+            self,
+            ChatTemplate::Gemma { .. } | ChatTemplate::ChatMLClosedThought(_)
+        )
+    }
+
     /// Formatuje liste wiadomosci wedlug szablonu modelu.
     /// `add_generation_prompt` - czy dodac poczatek odpowiedzi asystenta na koncu.
     /// `thinking` - the caller asked for reasoning; a template without a
-    /// reasoning switch ignores it. The engine removes the reasoning from the
-    /// answer by the markers of the same template.
+    /// reasoning switch ignores it. The engine returns the reasoning apart
+    /// from the answer, split by the markers of the same template.
     pub fn format_messages(
         &self,
         messages: &[ChatMessage],

@@ -47,12 +47,6 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         /// markers there; sampled freely they land mid-sentence and replace the
         /// word that belonged in that place.
         var suppressedTokens: [Int] = []
-        /// Markers around the model's reasoning: `soc_token` / `eoc_token` of
-        /// `tokenizer_config.json`, or `<think>` / `</think>` when the model's
-        /// chat template writes those. Text between them is not part of the
-        /// answer.
-        var channelOpen: String?
-        var channelClose: String?
 
         static func read(from directory: URL) -> OutputRules {
             func object(_ file: String) -> [String: Any] {
@@ -63,49 +57,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
             }
             var rules = OutputRules()
             rules.suppressedTokens = object("generation_config.json")["suppress_tokens"] as? [Int] ?? []
-            let tokenizer = object("tokenizer_config.json")
-            rules.channelOpen = tokenizer["soc_token"] as? String
-            rules.channelClose = tokenizer["eoc_token"] as? String
-            if rules.channelOpen == nil {
-                let template =
-                    (try? String(contentsOf: directory.appending(component: "chat_template.jinja"), encoding: .utf8))
-                    ?? tokenizer["chat_template"] as? String ?? ""
-                if template.contains(Self.thinkOpen), template.contains(Self.thinkClose) {
-                    rules.channelOpen = Self.thinkOpen
-                    rules.channelClose = Self.thinkClose
-                }
-            }
             return rules
-        }
-
-        private static let thinkOpen = "<think>"
-        private static let thinkClose = "</think>"
-
-        /// A template that switches reasoning on ends the prompt with the
-        /// opening marker, so the generated text starts inside the reasoning.
-        func opensReasoning(prompt: String) -> Bool {
-            guard let open = channelOpen, !open.isEmpty else { return false }
-            return prompt.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(open)
-        }
-
-        /// `text` without its reasoning channel: closed channels are cut out,
-        /// and an open one hides everything after its marker until it closes.
-        func answer(in text: String, startsInReasoning: Bool) -> String {
-            guard let open = channelOpen, let close = channelClose, !open.isEmpty, !close.isEmpty
-            else { return text }
-            var rest = Substring(text)
-            var visible = ""
-            if startsInReasoning {
-                guard let end = rest.range(of: close) else { return visible }
-                rest = rest[end.upperBound...]
-            }
-            while let start = rest.range(of: open) {
-                visible += rest[..<start.lowerBound]
-                guard let end = rest.range(of: close, range: start.upperBound..<rest.endIndex)
-                else { return visible }
-                rest = rest[end.upperBound...]
-            }
-            return visible + rest
         }
     }
 
@@ -478,6 +430,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         maxContextTokens: Int,
         memoryBudgetMB: Int,
         // (text, isFinal, promptTokens, completionTokens, prefillTps, decodeTps).
+        // `text` is the raw output, reasoning channel included.
         // Liczniki i prędkości faz są niezerowe tylko na finalnym wywołaniu
         // (isFinal=true). prefillTps/decodeTps pochodzą z realnych pomiarów MLX
         // (GenerateCompletionInfo), nie z wall-clock TTFT.
@@ -588,7 +541,6 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     // Flaga OOM w scope `perform` (jak `lastOutput`) - unika
                     // mutacji zmiennej func-scope w @Sendable token-closure.
                     var lastOutput = ""
-                    let startsInReasoning = outputRules.opensReasoning(prompt: prompt)
                     var memExceeded = false
                     // Licznik wygenerowanych tokenow (perform-scope, jak lastOutput)
                     // - mutowany w @Sendable token-closure, zwracany na koncu.
@@ -613,10 +565,10 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                                 return .stop
                             }
                         }
-                        // Inkrementalny dekod - emituj tylko nowy fragment.
-                        let fullText = outputRules.answer(
-                            in: context.tokenizer.decode(tokenIds: tokens),
-                            startsInReasoning: startsInReasoning)
+                        // Inkrementalny dekod - emituj tylko nowy fragment. The
+                        // text keeps the model's reasoning markers: the core
+                        // splits it into reasoning and answer.
+                        let fullText = context.tokenizer.decode(tokenIds: tokens)
                         if fullText.count > lastOutput.count {
                             let newPart = String(fullText.dropFirst(lastOutput.count))
                             tokenCallback(newPart, false, 0, 0, 0, 0)

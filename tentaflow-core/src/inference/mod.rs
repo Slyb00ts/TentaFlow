@@ -185,6 +185,10 @@ impl GenerateParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateResult {
     pub text: String,
+    /// What the model wrote in its reasoning channel, kept out of `text`.
+    /// `None` when the model did not reason or the engine cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
     pub tokens_generated: u32,
     /// Tokeny na sekunde - liczone od momentu wygenerowania 1-szego tokena (bez prefill)
     pub tokens_per_second: f64,
@@ -210,6 +214,9 @@ pub enum StopReason {
 #[derive(Debug, Clone)]
 pub struct StreamToken {
     pub text: String,
+    /// Reasoning written since the previous token, never part of `text`.
+    /// Empty for an engine that does not separate the model's reasoning.
+    pub reasoning: String,
     pub is_final: bool,
     /// Powód zakończenia - ustawiany WYŁĄCZNIE na tokenie finalnym (is_final=true).
     /// `None` dla fragmentów. Pozwala konsumentowi zmapować realny finish_reason

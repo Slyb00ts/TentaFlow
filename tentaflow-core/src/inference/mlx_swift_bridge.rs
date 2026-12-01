@@ -54,7 +54,9 @@ type GenerateFn = extern "C" fn(
 /// generycznego "blad generowania". Musi byc zgodny ze strona Swift (@_cdecl).
 const MLX_ERR_OUT_OF_MEMORY: i32 = -10;
 
-/// Callback wolany przez Swift dla kazdego wygenerowanego tokena
+/// Callback wolany przez Swift dla kazdego wygenerowanego tokena. `token_text`
+/// is the model's raw output with its special tokens left in, reasoning
+/// markers included: the split into reasoning and answer happens in Rust.
 type TokenCallbackFn = extern "C" fn(
     token_text: *const c_char,
     is_final: bool,
@@ -331,11 +333,218 @@ fn to_cstring(s: &str) -> CString {
 }
 
 // =============================================================================
+// Reasoning channel - the model's raw output split into reasoning and answer
+// =============================================================================
+
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+/// Gemma names the channel it opens; its reasoning starts after that line.
+const GEMMA_THOUGHT_CHANNEL: &str = "thought\n";
+
+/// The markers around a model's reasoning, read from the model's own files:
+/// `soc_token` / `eoc_token` of `tokenizer_config.json` (Gemma 4), or
+/// `<think>` / `</think>` when the chat template writes those.
+///
+/// Both Apple bridges stream the raw text, so the split happens here, once,
+/// and the reasoning reaches the caller as reasoning instead of being lost or
+/// mixed into the answer.
+#[derive(Debug, Clone, PartialEq)]
+struct ReasoningMarkers {
+    open: String,
+    close: String,
+    /// What a channel starts with before its text (Gemma's channel name).
+    name: &'static str,
+}
+
+impl ReasoningMarkers {
+    fn read(model_dir: &Path) -> Option<Self> {
+        let config: serde_json::Value =
+            std::fs::read_to_string(model_dir.join("tokenizer_config.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+        let field = |key: &str| {
+            config
+                .get(key)
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if let (Some(open), Some(close)) = (field("soc_token"), field("eoc_token")) {
+            return Some(Self {
+                open,
+                close,
+                name: GEMMA_THOUGHT_CHANNEL,
+            });
+        }
+        let template = std::fs::read_to_string(model_dir.join("chat_template.jinja"))
+            .ok()
+            .or_else(|| field("chat_template"))?;
+        (template.contains(THINK_OPEN) && template.contains(THINK_CLOSE)).then(|| Self {
+            open: THINK_OPEN.to_string(),
+            close: THINK_CLOSE.to_string(),
+            name: "",
+        })
+    }
+
+    /// A template that switches reasoning on may end the prompt with the
+    /// opening marker; the generated text then starts inside the reasoning.
+    fn opened_by(&self, prompt: &str) -> bool {
+        prompt.trim_end().ends_with(&self.open)
+    }
+}
+
+/// The model's output divided into what it reasoned and what it answered.
+#[derive(Debug, Default, PartialEq)]
+struct SplitOutput {
+    reasoning: String,
+    answer: String,
+}
+
+/// Splits `raw` by `markers`. Closed channels and an open one at the end are
+/// reasoning; everything outside them is the answer. Several channels are
+/// joined by a blank line.
+///
+/// While the model is still writing (`complete == false`) a tail that may
+/// still grow into a marker is held back. The split of a longer text then
+/// always extends the split of a shorter one, so a stream can send each part
+/// as plain appends.
+fn split_reasoning(
+    raw: &str,
+    markers: Option<&ReasoningMarkers>,
+    starts_in_reasoning: bool,
+    complete: bool,
+) -> SplitOutput {
+    let Some(markers) = markers else {
+        return SplitOutput {
+            reasoning: String::new(),
+            answer: raw.to_string(),
+        };
+    };
+    let mut out = SplitOutput::default();
+    let mut rest = raw;
+    let mut in_reasoning = starts_in_reasoning;
+    // A channel the prompt opened has had its name written there already.
+    let mut name = if starts_in_reasoning {
+        ""
+    } else {
+        markers.name
+    };
+    loop {
+        let marker = if in_reasoning {
+            &markers.close
+        } else {
+            &markers.open
+        };
+        let Some(at) = rest.find(marker.as_str()) else {
+            let tail = if complete {
+                rest
+            } else {
+                hold_back(rest, marker)
+            };
+            if in_reasoning {
+                push_thought(&mut out.reasoning, tail, name);
+            } else {
+                out.answer.push_str(tail);
+            }
+            return out;
+        };
+        if in_reasoning {
+            push_thought(&mut out.reasoning, &rest[..at], name);
+        } else {
+            out.answer.push_str(&rest[..at]);
+            name = markers.name;
+        }
+        rest = &rest[at + marker.len()..];
+        in_reasoning = !in_reasoning;
+    }
+}
+
+/// `text` without its longest ending that could still become `marker`.
+fn hold_back<'a>(text: &'a str, marker: &str) -> &'a str {
+    let from = text.len().saturating_sub(marker.len().saturating_sub(1));
+    text.char_indices()
+        .map(|(at, _)| at)
+        .find(|&at| at >= from && marker.starts_with(&text[at..]))
+        .map_or(text, |at| &text[..at])
+}
+
+/// Appends one channel's text to the reasoning. The channel's name is not
+/// reasoning, nor is a beginning that may still turn into it. Trimming both
+/// ends keeps the result growing monotonically as the channel grows.
+fn push_thought(reasoning: &mut String, channel: &str, name: &str) {
+    let text = match channel.strip_prefix(name) {
+        Some(text) => text,
+        None if name.starts_with(channel) => "",
+        None => channel,
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    if !reasoning.is_empty() {
+        reasoning.push_str("\n\n");
+    }
+    reasoning.push_str(text);
+}
+
+/// Turns the raw text a generation streams into answer and reasoning deltas.
+struct ChannelStream {
+    markers: Option<ReasoningMarkers>,
+    starts_in_reasoning: bool,
+    raw: String,
+    sent_answer: usize,
+    sent_reasoning: usize,
+}
+
+impl ChannelStream {
+    fn new(markers: Option<ReasoningMarkers>, prompt: &str) -> Self {
+        let starts_in_reasoning = markers.as_ref().is_some_and(|m| m.opened_by(prompt));
+        Self {
+            markers,
+            starts_in_reasoning,
+            raw: String::new(),
+            sent_answer: 0,
+            sent_reasoning: 0,
+        }
+    }
+
+    /// The answer and the reasoning added by `raw`. `complete` releases what
+    /// was held back as a possible marker.
+    fn push(&mut self, raw: &str, complete: bool) -> (String, String) {
+        self.raw.push_str(raw);
+        let split = split_reasoning(
+            &self.raw,
+            self.markers.as_ref(),
+            self.starts_in_reasoning,
+            complete,
+        );
+        (
+            appended(&split.answer, &mut self.sent_answer),
+            appended(&split.reasoning, &mut self.sent_reasoning),
+        )
+    }
+}
+
+/// What `now` adds past the first `sent` bytes already sent.
+fn appended(now: &str, sent: &mut usize) -> String {
+    let delta = now.get(*sent..).unwrap_or_default().to_string();
+    *sent = (*sent).max(now.len());
+    delta
+}
+
+/// What a generation hands Swift as `callback_context`.
+struct TokenSink {
+    tx: mpsc::Sender<StreamToken>,
+    channels: std::sync::Mutex<ChannelStream>,
+}
+
+// =============================================================================
 // Token callback - wolany przez Swift dla kazdego wygenerowanego tokena
 // =============================================================================
 
 /// Callback extern "C" przekazywany do Swift. Swift wywoluje go dla kazdego tokena.
-/// `callback_context` to wskaznik na `mpsc::Sender<StreamToken>`.
+/// `callback_context` to wskaznik na `TokenSink` generacji.
 extern "C" fn rust_token_callback(
     token_text: *const c_char,
     is_final: bool,
@@ -345,11 +554,11 @@ extern "C" fn rust_token_callback(
     completion_tps: f32,
     callback_context: *mut c_void,
 ) {
-    // SAFETY: callback_context to &mpsc::Sender<StreamToken> rzutowany na *mut c_void
-    // w generate/generate_stream. Zycie nadawcy jest gwarantowane przez blok wywolujacy.
-    let tx = unsafe { &*(callback_context as *const mpsc::Sender<StreamToken>) };
+    // SAFETY: callback_context to &TokenSink rzutowany na *mut c_void w
+    // generate/generate_stream. Zycie ujscia jest gwarantowane przez blok wywolujacy.
+    let sink = unsafe { &*(callback_context as *const TokenSink) };
 
-    let text = if token_text.is_null() {
+    let raw = if token_text.is_null() {
         String::new()
     } else {
         // SAFETY: Swift przekazuje poprawny C string zakonczony NUL
@@ -357,13 +566,22 @@ extern "C" fn rust_token_callback(
             .to_string_lossy()
             .to_string()
     };
+    let (text, reasoning) = sink
+        .channels
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(&raw, is_final);
+    if !is_final && text.is_empty() && reasoning.is_empty() {
+        return;
+    }
 
     // Ignorujemy blad wyslania - moze sie zdarzyc jesli odbiorca zostal porzucony.
     // Swift nie przekazuje powodu zakonczenia w tym callbacku, wiec finish_reason
     // zostawiamy None (konsument mapuje finalny token bez bledu na EndOfText).
     // Liczniki sa niezerowe tylko na tokenie finalnym (Swift liczy prompt/gen).
-    let _ = tx.blocking_send(StreamToken {
+    let _ = sink.tx.blocking_send(StreamToken {
         text,
+        reasoning,
         is_final,
         prompt_tokens,
         completion_tokens,
@@ -392,6 +610,8 @@ pub struct MlxSwiftEngine {
     loaded_path: std::sync::Mutex<Option<String>>,
     /// Cache model info z load_model - zeby model_info() nie traciło chat_template
     cached_info: std::sync::Mutex<Option<ModelInfo>>,
+    /// Reasoning markers of the loaded model, read at load.
+    reasoning_markers: std::sync::Mutex<Option<ReasoningMarkers>>,
     /// What loading the current model added to the app's footprint: MLX's
     /// share of it, which the C callbacks do not report. `None` while no
     /// model is loaded or when the footprint could not be read.
@@ -404,6 +624,7 @@ impl MlxSwiftEngine {
         Self {
             loaded_path: std::sync::Mutex::new(None),
             cached_info: std::sync::Mutex::new(None),
+            reasoning_markers: std::sync::Mutex::new(None),
             #[cfg(target_os = "ios")]
             model_footprint_bytes: std::sync::Mutex::new(None),
         }
@@ -415,6 +636,19 @@ impl MlxSwiftEngine {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
             .context("Swift MLX: silnik nie ma załadowanego modelu")
+    }
+
+    /// The sink one generation of `prompt` streams into.
+    fn token_sink(&self, tx: mpsc::Sender<StreamToken>, prompt: &str) -> TokenSink {
+        let markers = self
+            .reasoning_markers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        TokenSink {
+            tx,
+            channels: std::sync::Mutex::new(ChannelStream::new(markers, prompt)),
+        }
     }
 
     /// MLX memory budget handed to Swift (MB, 0 = no cap).
@@ -508,6 +742,10 @@ impl InferenceEngine for MlxSwiftEngine {
             anyhow::bail!("Swift MLX: błąd ładowania modelu (kod: {})", result);
         }
         *self.loaded_path.lock().unwrap_or_else(|p| p.into_inner()) = Some(path_str);
+        *self
+            .reasoning_markers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = ReasoningMarkers::read(model_path);
 
         // Wykryj chat template z tokenizer_config.json (tak samo jak mlx.rs na macOS)
         let chat_template = crate::routing::chat_template::detect_chat_template(model_path);
@@ -557,6 +795,10 @@ impl InferenceEngine for MlxSwiftEngine {
             return Ok(());
         };
         *self.cached_info.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .reasoning_markers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
 
         tokio::task::spawn_blocking(move || {
             let c_path = to_cstring(&model_path);
@@ -620,6 +862,7 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Kanal do zbierania tokenow - bufor wystarczajacy na caly wynik
         let (tx, mut rx) = mpsc::channel::<StreamToken>(4096);
+        let sink = self.token_sink(tx, &prompt);
 
         let start = Instant::now();
 
@@ -627,7 +870,7 @@ impl InferenceEngine for MlxSwiftEngine {
         let gen_result = tokio::task::spawn_blocking(move || {
             let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
-            let tx_ptr = &tx as *const mpsc::Sender<StreamToken> as *mut c_void;
+            let sink_ptr = &sink as *const TokenSink as *mut c_void;
 
             let result = generate_fn(
                 c_path.as_ptr(),
@@ -640,12 +883,12 @@ impl InferenceEngine for MlxSwiftEngine {
                 max_context_tokens,
                 memory_budget_mb,
                 rust_token_callback,
-                tx_ptr,
+                sink_ptr,
                 ctx.as_ptr(),
             );
 
-            // tx jest dropowany tutaj - zamyka kanal
-            drop(tx);
+            // sink jest dropowany tutaj - zamyka kanal
+            drop(sink);
             result
         })
         .await
@@ -667,18 +910,21 @@ impl InferenceEngine for MlxSwiftEngine {
         // z GenerateCompletionInfo) - liczenie wywolan callbacku byloby liczeniem
         // fragmentow tekstu, nie tokenow.
         let mut full_text = String::new();
+        let mut reasoning = String::new();
         let mut chunk_count: u32 = 0;
         let mut first_token_time: Option<Instant> = None;
         let mut final_token: Option<StreamToken> = None;
 
         while let Some(token) = rx.recv().await {
-            if first_token_time.is_none() && !token.text.is_empty() {
+            let produced = !token.text.is_empty() || !token.reasoning.is_empty();
+            if first_token_time.is_none() && produced {
                 first_token_time = Some(Instant::now());
             }
-            if !token.text.is_empty() {
+            if produced {
                 chunk_count += 1;
             }
             full_text.push_str(&token.text);
+            reasoning.push_str(&token.reasoning);
             if token.is_final {
                 final_token = Some(token);
             }
@@ -714,6 +960,7 @@ impl InferenceEngine for MlxSwiftEngine {
 
         Ok(GenerateResult {
             text: full_text,
+            reasoning: (!reasoning.is_empty()).then_some(reasoning),
             tokens_generated,
             tokens_per_second,
             prompt_tokens: final_token.as_ref().map(|t| t.prompt_tokens).unwrap_or(0),
@@ -744,12 +991,13 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Kanal do streamowania tokenow do callera
         let (tx, rx) = mpsc::channel::<StreamToken>(256);
+        let sink = self.token_sink(tx, &prompt);
 
         // Uruchom generowanie na dedykowanym watku - tokeny beda streamowane przez kanal
         tokio::task::spawn_blocking(move || {
             let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
-            let tx_ptr = &tx as *const mpsc::Sender<StreamToken> as *mut c_void;
+            let sink_ptr = &sink as *const TokenSink as *mut c_void;
 
             let result = generate_fn(
                 c_path.as_ptr(),
@@ -762,7 +1010,7 @@ impl InferenceEngine for MlxSwiftEngine {
                 max_context_tokens,
                 memory_budget_mb,
                 rust_token_callback,
-                tx_ptr,
+                sink_ptr,
                 ctx.as_ptr(),
             );
 
@@ -774,8 +1022,9 @@ impl InferenceEngine for MlxSwiftEngine {
                 } else {
                     format!("[BŁĄD: Swift MLX zwrócił kod {}]", result)
                 };
-                let _ = tx.blocking_send(StreamToken {
+                let _ = sink.tx.blocking_send(StreamToken {
                     text: String::new(),
+                    reasoning: String::new(),
                     is_final: true,
                     finish_reason: None,
                     error: Some(msg),
@@ -787,8 +1036,8 @@ impl InferenceEngine for MlxSwiftEngine {
                 });
             }
 
-            // tx jest dropowany tutaj - zamyka kanal
-            drop(tx);
+            // sink jest dropowany tutaj - zamyka kanal
+            drop(sink);
         });
 
         Ok(rx)
@@ -856,7 +1105,148 @@ extern "C" {
 
 #[cfg(test)]
 mod tests {
-    use super::{embed_call_error, EMBED_NOT_LOADED};
+    use super::{
+        embed_call_error, split_reasoning, ChannelStream, ReasoningMarkers, SplitOutput,
+        EMBED_NOT_LOADED,
+    };
+
+    fn gemma() -> ReasoningMarkers {
+        ReasoningMarkers {
+            open: "<|channel>".into(),
+            close: "<channel|>".into(),
+            name: "thought\n",
+        }
+    }
+
+    fn think() -> ReasoningMarkers {
+        ReasoningMarkers {
+            open: "<think>".into(),
+            close: "</think>".into(),
+            name: "",
+        }
+    }
+
+    fn split(raw: &str, markers: &ReasoningMarkers) -> SplitOutput {
+        split_reasoning(raw, Some(markers), false, true)
+    }
+
+    /// Feeds `pieces` the way the bridge streams them and joins the deltas.
+    fn stream(markers: ReasoningMarkers, prompt: &str, pieces: &[&str]) -> SplitOutput {
+        let mut channels = ChannelStream::new(Some(markers), prompt);
+        let mut out = SplitOutput::default();
+        for (index, piece) in pieces.iter().enumerate() {
+            let (answer, reasoning) = channels.push(piece, false);
+            out.answer += &answer;
+            out.reasoning += &reasoning;
+            if index + 1 == pieces.len() {
+                let (answer, reasoning) = channels.push("", true);
+                out.answer += &answer;
+                out.reasoning += &reasoning;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn gemma_reasoning_is_returned_beside_the_answer_not_dropped() {
+        let out = split(
+            "<|channel>thought\nThe user greets me.\n<channel|>Hello!",
+            &gemma(),
+        );
+        assert_eq!(out.reasoning, "The user greets me.");
+        assert_eq!(out.answer, "Hello!");
+    }
+
+    #[test]
+    fn an_empty_closed_channel_is_no_reasoning() {
+        let out = split("<|channel>thought\n<channel|>Hi", &gemma());
+        assert_eq!(
+            out,
+            SplitOutput {
+                reasoning: String::new(),
+                answer: "Hi".into()
+            }
+        );
+        let out = split("<|channel>thought<channel|>Hi", &gemma());
+        assert_eq!(out.reasoning, "");
+    }
+
+    #[test]
+    fn a_model_without_markers_answers_with_everything() {
+        let out = split_reasoning("<|channel>x<channel|>y", None, false, true);
+        assert_eq!(out.answer, "<|channel>x<channel|>y");
+        assert!(out.reasoning.is_empty());
+    }
+
+    #[test]
+    fn a_channel_cut_off_by_the_token_limit_stays_reasoning() {
+        let out = split("<|channel>thought\nStill thinking", &gemma());
+        assert_eq!(out.reasoning, "Still thinking");
+        assert!(out.answer.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_that_opens_the_block_starts_the_output_inside_it() {
+        let markers = think();
+        let prompt = "<|im_start|>assistant\n<think>\n";
+        let out = stream(markers, prompt, &["Plan", " it.", "</think>", "\n\nDone"]);
+        assert_eq!(out.reasoning, "Plan it.");
+        assert_eq!(out.answer, "\n\nDone");
+    }
+
+    #[test]
+    fn several_channels_are_joined_and_the_answer_keeps_its_parts() {
+        let out = split(
+            "<|channel>thought\nA<channel|>x<|channel>thought\nB<channel|>y",
+            &gemma(),
+        );
+        assert_eq!(out.reasoning, "A\n\nB");
+        assert_eq!(out.answer, "xy");
+    }
+
+    /// Markers and the channel name may arrive split across pieces; the
+    /// stream must neither leak a marker into the answer nor resend text.
+    #[test]
+    fn a_stream_split_at_any_point_gives_the_same_result_as_the_whole_text() {
+        let raw = "Intro <|channel>thought\nStep one.\nStep two.\n<channel|>Answer < 5 and <|done";
+        let whole = split(raw, &gemma());
+        assert_eq!(whole.reasoning, "Step one.\nStep two.");
+        assert_eq!(whole.answer, "Intro Answer < 5 and <|done");
+        let chars: Vec<char> = raw.chars().collect();
+        for size in 1..=chars.len() {
+            let pieces: Vec<String> = chars.chunks(size).map(|c| c.iter().collect()).collect();
+            let pieces: Vec<&str> = pieces.iter().map(String::as_str).collect();
+            assert_eq!(
+                stream(gemma(), "<|turn>model\n", &pieces),
+                whole,
+                "piece size {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn markers_come_from_the_models_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tokenizer_config.json"),
+            r#"{"soc_token":"<|channel>","eoc_token":"<channel|>","sot_token":"<|turn>"}"#,
+        )
+        .unwrap();
+        assert_eq!(ReasoningMarkers::read(dir.path()), Some(gemma()));
+
+        std::fs::write(
+            dir.path().join("tokenizer_config.json"),
+            r#"{"eos_token":"<|im_end|>"}"#,
+        )
+        .unwrap();
+        assert_eq!(ReasoningMarkers::read(dir.path()), None);
+        std::fs::write(
+            dir.path().join("chat_template.jinja"),
+            "{{ '<think>' }}{{ '</think>' }}",
+        )
+        .unwrap();
+        assert_eq!(ReasoningMarkers::read(dir.path()), Some(think()));
+    }
 
     #[test]
     fn an_empty_embedder_slot_is_a_backend_that_is_not_ready() {
