@@ -12,8 +12,8 @@
 // partitions are led by several nodes is not forwarded and is refused like
 // before.
 //
-// The leader runs open, fetch and commit itself and returns the records,
-// committed before the reply is written. It authorizes the ORIGINAL actor
+// The leader runs open, fetch and (for an automatic read) commit itself and
+// returns the records, committed before the reply is written. It authorizes the ORIGINAL actor
 // again (the broker's own sentinel actor is never accepted on a forwarded
 // read, and a user must still belong to the organisation on the leader's own
 // view of it) and never forwards the request further: a receiver that no
@@ -21,11 +21,18 @@
 // frame BEFORE the commit, and the commit covers only the records the reply
 // carries, so a commit never covers records the frame cannot hold.
 //
-// DELIVERY: a read served locally commits the records it returns, which is
-// at-least-once only in that a failed commit lets them be read again. A
-// forwarded read is at-most-once when its reply is lost: the commit is made
-// before the reply is written, so records of a reply that never arrives are
-// consumed and not delivered.
+// DELIVERY (automatic reads): a read served locally commits the records it
+// returns, which is at-least-once only in that a failed commit lets them be
+// read again. A forwarded automatic read is at-most-once when its reply is
+// lost: the commit is made before the reply is written, so records of a
+// reply that never arrives are consumed and not delivered. A manual read
+// commits nothing and is at-least-once (see below).
+//
+// MANUAL READS (`ReadCommit::Manual`): the read commits nothing, here or on
+// the leader. Its position is the group's committed offset, re-read on every
+// request (no cursor is kept anywhere), so records stay in flight until the
+// caller commits them (`commit_forward.rs`) and a reply that is lost simply
+// leaves them to be read again: at-least-once, with duplicates possible.
 //
 // OUTCOME UNKNOWN: a request that left this node and got no answer may have
 // been fetched AND committed by the leader, so the caller may have skipped
@@ -178,6 +185,17 @@ fn fit_to_reply(
     Ok(records)
 }
 
+/// Whether a stateless read commits what it returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCommit {
+    /// The read commits the records it returns before it answers
+    /// (at-most-once when the answer is lost).
+    Auto,
+    /// The read commits nothing; the caller commits with `commit_offsets`
+    /// once it has processed the records (at-least-once).
+    Manual,
+}
+
 /// The partitions of one topic that one node leads: this node (`leader:
 /// None`) or another.
 struct ReadLeg {
@@ -193,7 +211,9 @@ impl BusService {
     /// does. Served on this node, a commit that fails lets the records be read
     /// again (at-least-once); forwarded, the leader commits before it
     /// answers, so a reply that is lost loses the records for this group
-    /// (at-most-once, reported as `ForwardOutcomeUnknown`).
+    /// (at-most-once, reported as `ForwardOutcomeUnknown`). This is the
+    /// automatic mode; `consume_once_with(.., ReadCommit::Manual)` commits
+    /// nothing.
     ///
     /// On a node that does not lead the topic the whole read runs on its
     /// leader (`ConsumeForward`) when that is one node and can take it. A
@@ -211,6 +231,32 @@ impl BusService {
         max_bytes: usize,
         max_records: usize,
         max_wait_ms: u32,
+    ) -> Result<Vec<FetchedRecordMeta>, BusServiceError> {
+        self.consume_once_with(
+            ctx,
+            group,
+            topic,
+            max_bytes,
+            max_records,
+            max_wait_ms,
+            ReadCommit::Auto,
+        )
+    }
+
+    /// `consume_once`, with the choice of whether the read commits what it
+    /// returns. `ReadCommit::Manual` leaves every offset where it is, on this
+    /// node and on a leader the read is handed to; a leader that predates
+    /// manual reads is never asked (the read is `NotLeader`, retryable).
+    #[allow(clippy::too_many_arguments)]
+    pub fn consume_once_with(
+        &self,
+        ctx: &BusCallContext,
+        group: &str,
+        topic: &str,
+        max_bytes: usize,
+        max_records: usize,
+        max_wait_ms: u32,
+        commit: ReadCommit,
     ) -> Result<Vec<FetchedRecordMeta>, BusServiceError> {
         if let Some(coordinator) = self.replication() {
             if let Some(legs) = self.split_read_legs(&coordinator, ctx, topic) {
@@ -233,6 +279,7 @@ impl BusService {
                     max_bytes,
                     max_records,
                     max_wait_ms,
+                    commit,
                     legs,
                 );
             }
@@ -259,6 +306,7 @@ impl BusService {
                     max_bytes,
                     max_records,
                     max_wait_ms,
+                    commit,
                     &leader,
                     epoch,
                     &[],
@@ -267,7 +315,9 @@ impl BusService {
         }
         let (handle, records) =
             self.read_batch(ctx, group, topic, max_bytes, max_records, max_wait_ms, None)?;
-        self.commit_read(&handle, group, topic, &records);
+        if commit == ReadCommit::Auto {
+            self.commit_read(&handle, group, topic, &records);
+        }
         Ok(records)
     }
 
@@ -334,6 +384,7 @@ impl BusService {
         max_bytes: usize,
         max_records: usize,
         max_wait_ms: u32,
+        commit: ReadCommit,
         legs: Vec<ReadLeg>,
     ) -> Result<Vec<FetchedRecordMeta>, BusServiceError> {
         let deadline = std::time::Instant::now() + Duration::from_millis(u64::from(max_wait_ms));
@@ -372,7 +423,9 @@ impl BusService {
                         }
                         let handle = local.as_ref().expect("opened above");
                         let records = handle.fetch_up_to(leg_bytes, leg_records, 0)?.records;
-                        self.commit_read(handle, group, topic, &records);
+                        if commit == ReadCommit::Auto {
+                            self.commit_read(handle, group, topic, &records);
+                        }
                         Ok(records)
                     }
                     Some(leader) => self.forward_consume(
@@ -383,6 +436,7 @@ impl BusService {
                         leg_bytes,
                         leg_records,
                         0,
+                        commit,
                         leader,
                         leg.epoch,
                         &leg.partitions,
@@ -510,6 +564,7 @@ impl BusService {
         max_bytes: usize,
         max_records: usize,
         max_wait_ms: u32,
+        commit: ReadCommit,
         leader: &str,
         epoch: u32,
         only_partitions: &[u32],
@@ -535,6 +590,7 @@ impl BusService {
             topic_generation: sender_cfg.generation,
             partitions: sender_cfg.partitions,
             only_partitions: only_partitions.to_vec(),
+            manual: commit == ReadCommit::Manual,
         };
         let timeout = Duration::from_millis(u64::from(max_wait_ms)) + REPLY_MARGIN;
         let still_led_by_target = || coordinator.node_reachable(leader);
@@ -606,61 +662,19 @@ impl BusService {
         from: &str,
         request: ConsumeForward,
     ) -> Result<Vec<ForwardFetched>, BusServiceError> {
-        let instance_id = BusInstanceId::parse(&request.instance_id)
-            .map_err(|e| BusServiceError::InvalidArgument(format!("instance id: {e}")))?;
-        let actor_kind = ActorKind::parse(&request.actor_kind).ok_or_else(|| {
-            BusServiceError::InvalidArgument("unknown actor kind in a forwarded read".into())
-        })?;
-        let ctx = BusCallContext {
-            instance_id,
-            org_id: request.org_id,
-            actor: request.actor,
-            actor_kind,
-            correlation_id: request.correlation_id,
-            origin: request.origin,
-        };
+        let ctx = self.authorize_forwarded_read(
+            from,
+            &request.instance_id,
+            request.org_id,
+            request.actor,
+            &request.actor_kind,
+            request.correlation_id,
+            request.origin,
+            &request.topic,
+            &request.group,
+        )?;
         let topic = request.topic;
         let group = request.group;
-        let refuse = |reason: &str| {
-            self.audit_windowed(
-                &ctx,
-                "bus.consume.denied",
-                Some(&topic),
-                Some(&format!(
-                    "group={group} forwarded_from={from} reason={reason}"
-                )),
-            );
-            deny(BusAction::Consume, &topic)
-        };
-        // A forwarded read is a REST read: made by a user or by an API key.
-        // The broker's own sentinel actor reads `__*` topics of any
-        // organisation without a check, and an addon's consumer is never
-        // forwarded, so a peer vouching for either is refused whatever topic
-        // it names.
-        let system = ctx.actor.as_deref() == Some(crate::services::bus_authorizer::SYSTEM_ACTOR);
-        if system || !matches!(ctx.actor_kind, ActorKind::User | ActorKind::ApiKey) {
-            return Err(refuse("actor_not_forwardable"));
-        }
-        // The sender checked that a user belongs to the organisation; the
-        // leader asks again of its own copy of the memberships, so a peer
-        // cannot name an organisation its user is not in.
-        if ctx.actor_kind == ActorKind::User {
-            let member = ctx.actor.as_deref().is_some_and(|user| {
-                matches!(
-                    crate::services::org::repo::get_user_role_in_org(&self.db, user, &ctx.org_id),
-                    Ok(Some(_))
-                )
-            });
-            if !member {
-                return Err(refuse("not_an_org_member"));
-            }
-        }
-        if let Err(e) = self.check_consume_access(&ctx, &topic, &group) {
-            if matches!(e, BusServiceError::PermissionDenied { .. }) {
-                return Err(refuse("acl"));
-            }
-            return Err(e);
-        }
         // After the checks, so that a caller who may not read learns nothing
         // of the topic, and a leader still behind the sender's rows is told
         // so only to one who may.
@@ -689,8 +703,83 @@ impl BusService {
         // Sized and converted before the commit: the commit covers what the
         // reply carries, no more.
         let records = fit_to_reply(records, max_bytes, REPLY_BUDGET)?;
-        self.commit_read(&handle, &group, &topic, &records);
+        if !request.manual {
+            self.commit_read(&handle, &group, &topic, &records);
+        }
         Ok(records.into_iter().map(fetched_to_wire).collect())
+    }
+
+    /// The leader's checks of a request another node forwarded for an actor,
+    /// shared by the forwarded read and the forwarded commit: builds the
+    /// caller's context and authorizes the ORIGINAL actor again. The reasons
+    /// of a refusal go to the audit log, never to the sender.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn authorize_forwarded_read(
+        &self,
+        from: &str,
+        instance_id: &str,
+        org_id: String,
+        actor: Option<String>,
+        actor_kind: &str,
+        correlation_id: Option<String>,
+        origin: String,
+        topic: &str,
+        group: &str,
+    ) -> Result<BusCallContext, BusServiceError> {
+        let instance_id = BusInstanceId::parse(instance_id)
+            .map_err(|e| BusServiceError::InvalidArgument(format!("instance id: {e}")))?;
+        let actor_kind = ActorKind::parse(actor_kind).ok_or_else(|| {
+            BusServiceError::InvalidArgument("unknown actor kind in a forwarded request".into())
+        })?;
+        let ctx = BusCallContext {
+            instance_id,
+            org_id,
+            actor,
+            actor_kind,
+            correlation_id,
+            origin,
+        };
+        let refuse = |reason: &str| {
+            self.audit_windowed(
+                &ctx,
+                "bus.consume.denied",
+                Some(topic),
+                Some(&format!(
+                    "group={group} forwarded_from={from} reason={reason}"
+                )),
+            );
+            deny(BusAction::Consume, topic)
+        };
+        // A forwarded read or commit is a REST call: made by a user or by an
+        // API key. The broker's own sentinel actor reads `__*` topics of any
+        // organisation without a check, and an addon's consumer is never
+        // forwarded, so a peer vouching for either is refused whatever topic
+        // it names.
+        let system = ctx.actor.as_deref() == Some(crate::services::bus_authorizer::SYSTEM_ACTOR);
+        if system || !matches!(ctx.actor_kind, ActorKind::User | ActorKind::ApiKey) {
+            return Err(refuse("actor_not_forwardable"));
+        }
+        // The sender checked that a user belongs to the organisation; the
+        // leader asks again of its own copy of the memberships, so a peer
+        // cannot name an organisation its user is not in.
+        if ctx.actor_kind == ActorKind::User {
+            let member = ctx.actor.as_deref().is_some_and(|user| {
+                matches!(
+                    crate::services::org::repo::get_user_role_in_org(&self.db, user, &ctx.org_id),
+                    Ok(Some(_))
+                )
+            });
+            if !member {
+                return Err(refuse("not_an_org_member"));
+            }
+        }
+        if let Err(e) = self.check_consume_access(&ctx, topic, group) {
+            if matches!(e, BusServiceError::PermissionDenied { .. }) {
+                return Err(refuse("acl"));
+            }
+            return Err(e);
+        }
+        Ok(ctx)
     }
 }
 

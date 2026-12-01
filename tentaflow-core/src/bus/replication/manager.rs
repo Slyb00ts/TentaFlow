@@ -57,15 +57,16 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::bus::replication::assignment::{PartitionAssignment, SqliteLedgerAssignmentStore};
+use crate::bus::replication::commit_forward;
 use crate::bus::replication::consume_forward;
 use crate::bus::replication::election::{
     self, AbandonReason, LocalRole, LogPosition, PromotionAction, PromotionEvent, PromotionState,
 };
 use crate::bus::replication::forward::{self, ForwardUnavailable, ForwardedPublishHandler};
 use crate::bus::replication::frames::{
-    self, ConsumeForward, ConsumeForwardReply, ForwardError, ProduceForward, ProduceForwardReply,
-    ReplFrame, ReplHello, ReplHelloAck, ReplLeoQuery, ReplLeoReply, ReplReject, TransferForward,
-    TransferForwardReply,
+    self, CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ForwardError,
+    ProduceForward, ProduceForwardReply, ReplFrame, ReplHello, ReplHelloAck, ReplLeoQuery,
+    ReplLeoReply, ReplReject, TransferForward, TransferForwardReply,
 };
 use crate::bus::topics::Acks;
 use crate::bus::{
@@ -1518,6 +1519,9 @@ impl ReplicationManager {
                 self.accept_transfer_forward(&remote_hex, request, send)
                     .await;
             }
+            Ok(ReplFrame::CommitForward(request)) => {
+                self.accept_commit_forward(&remote_hex, request, send).await;
+            }
             _ => return,
         }
     }
@@ -1619,9 +1623,10 @@ impl ReplicationManager {
         mut send: BusSend,
     ) {
         let reply = self.answer_consume_forward(remote_node_id, request).await;
-        // The records of a read are committed before this reply is written:
-        // a reply that cannot be delivered leaves them consumed, so the
-        // failure is the one thing the operator can still see.
+        // The records of an automatic read are committed before this reply is
+        // written: a reply that cannot be delivered leaves them consumed, so
+        // the failure is the one thing the operator can still see (a manual
+        // read committed nothing).
         if let Err(e) = frames::write_frame(&mut send, &ReplFrame::ConsumeForwardReply(reply)).await
         {
             tracing::warn!(
@@ -1660,6 +1665,63 @@ impl ReplicationManager {
                     "replication: the forwarded read handler failed"
                 );
                 consume_forward::refusal("handler_failed")
+            }
+        }
+    }
+
+    /// Answers one inbound `CommitForward`: another node handing over the
+    /// offsets of a manual read of partitions this node leads. Refused unless
+    /// the request names this instance and environment; authorization of the
+    /// original actor and the leadership check are the leader's own commit
+    /// path, run on a blocking thread. One request, one reply.
+    ///
+    /// `pub(crate)`: `replication::router` calls it for a `CommitForward`
+    /// it has already matched to this manager's instance.
+    pub(crate) async fn accept_commit_forward(
+        &self,
+        remote_node_id: &str,
+        request: CommitForward,
+        mut send: BusSend,
+    ) {
+        let reply = self.answer_commit_forward(remote_node_id, request).await;
+        if let Err(e) = frames::write_frame(&mut send, &ReplFrame::CommitForwardReply(reply)).await
+        {
+            tracing::warn!(
+                forwarded_from = %remote_node_id, error = %e,
+                "replication: the reply to a forwarded commit could not be written"
+            );
+        }
+        let _ = send.shutdown().await;
+    }
+
+    async fn answer_commit_forward(
+        &self,
+        remote_node_id: &str,
+        request: CommitForward,
+    ) -> CommitForwardReply {
+        if request.instance_id != self.instance_id || self.shutdown.is_cancelled() {
+            return commit_forward::refusal("unknown_instance");
+        }
+        if request.environment != self.local_env {
+            tracing::warn!(
+                forwarded_from = %remote_node_id,
+                theirs = ?request.environment, ours = ?self.local_env,
+                "replication: refused a forwarded commit from another environment"
+            );
+            return commit_forward::refusal("environment_mismatch");
+        }
+        let Some(handler) = self.forward_handler.read().as_ref().and_then(Weak::upgrade) else {
+            return commit_forward::refusal("forwarding_disabled");
+        };
+        let from = remote_node_id.to_string();
+        match tokio::task::spawn_blocking(move || handler.commit_forwarded(&from, request)).await {
+            Ok(reply) => reply,
+            Err(e) => {
+                tracing::error!(
+                    forwarded_from = %remote_node_id, error = %e,
+                    "replication: the forwarded commit handler failed"
+                );
+                commit_forward::refusal("handler_failed")
             }
         }
     }
@@ -3237,7 +3299,7 @@ impl ReplicationManager {
             peer.mesh_up = Some(false);
             peer.down_since = Some(Instant::now());
         }
-        self.forget_refusals(node_id);
+        self.forget_peer_state(node_id);
         for entry in self.registry.iter() {
             if entry.assignment.leader_node_id == node_id {
                 if let Some(follower) = entry.follower.as_ref() {
@@ -3254,13 +3316,25 @@ impl ReplicationManager {
         peer.mesh_up = Some(true);
         peer.last_signal = Some(Instant::now());
         drop(peer);
-        self.forget_refusals(node_id);
+        self.forget_peer_state(node_id);
     }
 
     /// A peer's refusals are only evidence of the connection they were seen
     /// on: a connect or a disconnect starts them over.
     fn forget_refusals(&self, node_id: &str) {
         self.refusals.retain(|_, r| r.peer != node_id);
+    }
+
+    /// Everything remembered about what a peer accepts is evidence of the
+    /// process that answered, and a connect or a disconnect may mean a new
+    /// one (a restart into an older build): the cached features and the
+    /// negative probe answers are dropped, so a peer is asked again before a
+    /// request that needs a newer feature (a manual read, a commit) is sent.
+    /// The next `Hello` of a leader or a probe records them again.
+    fn forget_peer_state(&self, node_id: &str) {
+        self.forget_refusals(node_id);
+        self.peer_features.remove(node_id);
+        self.probe_misses.remove(node_id);
     }
 
     /// Records the peers the mesh is connected to at startup. Only peers the
@@ -3273,7 +3347,7 @@ impl ReplicationManager {
                 peer.mesh_up = Some(true);
                 peer.last_signal = Some(Instant::now());
                 drop(peer);
-                self.forget_refusals(node_id);
+                self.forget_peer_state(node_id);
             }
         }
     }
@@ -3288,7 +3362,7 @@ impl ReplicationManager {
                 peer.mesh_up = Some(true);
                 peer.last_signal = Some(Instant::now());
                 drop(peer);
-                self.forget_refusals(node_id);
+                self.forget_peer_state(node_id);
             }
         }
         let mut gone: Vec<String> = Vec::new();
@@ -3300,7 +3374,7 @@ impl ReplicationManager {
             }
         }
         for node_id in gone {
-            self.forget_refusals(&node_id);
+            self.forget_peer_state(&node_id);
         }
     }
 
@@ -6086,14 +6160,41 @@ impl ReplicationCoordinator for ReplicationManager {
         timeout: Duration,
         still_valid: &dyn Fn() -> bool,
     ) -> Result<ConsumeForwardReply, ForwardUnavailable> {
+        // A manual read needs the leader to honour `manual`; one that lacks the
+        // bit would commit the records anyway.
+        let feature = if request.manual {
+            frames::BUS_FEATURE_COMMIT_FORWARD
+        } else {
+            frames::BUS_FEATURE_CONSUME_FORWARD
+        };
         self.forward_request(
             target,
-            frames::BUS_FEATURE_CONSUME_FORWARD,
+            feature,
             ReplFrame::ConsumeForward(request),
             timeout,
             still_valid,
             |frame| match frame {
                 ReplFrame::ConsumeForwardReply(reply) => Ok(reply),
+                other => Err(crate::bus::replication::leader::frame_kind_name(&other)),
+            },
+        )
+    }
+
+    fn forward_commit(
+        &self,
+        target: &str,
+        request: CommitForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<CommitForwardReply, ForwardUnavailable> {
+        self.forward_request(
+            target,
+            frames::BUS_FEATURE_COMMIT_FORWARD,
+            ReplFrame::CommitForward(request),
+            timeout,
+            still_valid,
+            |frame| match frame {
+                ReplFrame::CommitForwardReply(reply) => Ok(reply),
                 other => Err(crate::bus::replication::leader::frame_kind_name(&other)),
             },
         )
@@ -7834,6 +7935,9 @@ mod tests {
         /// A build from before forwarded requests: it answers the capability
         /// probe without features and drops any request it does not know.
         Predates,
+        /// A build from before the commit frames: it answers the capability
+        /// probe with the forwarding bits only, and drops any request.
+        NoCommitBit,
         /// Reads the request and never answers.
         Silent,
         /// Hosts no instance under the asked id: answers the capability
@@ -7932,7 +8036,7 @@ mod tests {
 
         /// The far end of a capability probe: one `LeoQuery` in, one
         /// `LeoReply` out, with the feature bits of a current build or none.
-        fn answer_probe(knows_forwarding: bool, unhosted: bool) -> (BusRecv, BusSend) {
+        fn answer_probe(features: u32, unhosted: bool) -> (BusRecv, BusSend) {
             let (ours, theirs) = tokio::io::duplex(16 * 1024);
             tokio::spawn(async move {
                 let (mut peer_recv, mut peer_send) = split(theirs);
@@ -7952,11 +8056,7 @@ mod tests {
                         instance_unhosted: unhosted,
                         log_known: !unhosted,
                         isr_shrink_acked: false,
-                        bus_features: if knows_forwarding {
-                            frames::LOCAL_BUS_FEATURES
-                        } else {
-                            0
-                        },
+                        bus_features: features,
                     };
                     let _ = frames::write_frame(&mut peer_send, &ReplFrame::LeoReply(reply)).await;
                 }
@@ -8040,10 +8140,12 @@ mod tests {
             // the way a current build does, or, for `Predates`, without any.
             if !self.scripts.contains_key(node_id) {
                 if let Some(peer) = self.forward_peers.get(node_id).map(|p| p.clone()) {
-                    return Self::answer_probe(
-                        !matches!(peer, ForwardPeer::Predates | ForwardPeer::NotHosted),
-                        matches!(peer, ForwardPeer::NotHosted),
-                    );
+                    let features = match peer {
+                        ForwardPeer::Predates | ForwardPeer::NotHosted => 0,
+                        ForwardPeer::NoCommitBit => frames::BUS_FEATURES_FORWARDING,
+                        _ => frames::LOCAL_BUS_FEATURES,
+                    };
+                    return Self::answer_probe(features, matches!(peer, ForwardPeer::NotHosted));
                 }
             }
             let script = self
@@ -10047,6 +10149,7 @@ mod tests {
     struct RecordingForwardHandler {
         calls: Mutex<Vec<(String, ProduceForward)>>,
         consume_calls: Mutex<Vec<(String, ConsumeForward)>>,
+        commit_calls: Mutex<Vec<(String, CommitForward)>>,
     }
 
     impl ForwardedPublishHandler for RecordingForwardHandler {
@@ -10072,6 +10175,14 @@ mod tests {
                 error: None,
             }
         }
+
+        fn commit_forwarded(&self, from: &str, request: CommitForward) -> CommitForwardReply {
+            self.commit_calls.lock().push((from.to_string(), request));
+            CommitForwardReply {
+                committed: Some(Vec::new()),
+                error: None,
+            }
+        }
     }
 
     fn consume_request() -> ConsumeForward {
@@ -10091,7 +10202,178 @@ mod tests {
             topic_generation: 0,
             partitions: 0,
             only_partitions: Vec::new(),
+            manual: false,
         }
+    }
+
+    fn commit_request() -> CommitForward {
+        CommitForward {
+            instance_id: "tentabus-00000001".to_string(),
+            environment: NodeEnvironment::Prod,
+            org_id: "org".to_string(),
+            topic: "orders".to_string(),
+            group: "g".to_string(),
+            actor: Some("alice".to_string()),
+            actor_kind: "user".to_string(),
+            correlation_id: None,
+            origin: "test".to_string(),
+            topic_generation: 0,
+            partitions: 0,
+            offsets: vec![frames::ForwardOffset {
+                partition: 0,
+                offset: 3,
+            }],
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_forwarded_commit_reaches_the_handler_with_the_senders_identity() {
+        let (fx, handler) = leader_with_forward_handler().await;
+        let reply = fx
+            .manager
+            .answer_commit_forward("f1", commit_request())
+            .await;
+        assert!(reply.error.is_none(), "{:?}", reply.error);
+        let calls = handler.commit_calls.lock();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "f1");
+        assert_eq!(calls[0].1.group, "g");
+        assert_eq!(calls[0].1.offsets[0].offset, 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_forwarded_commit_from_another_environment_or_instance_is_refused() {
+        let (fx, handler) = leader_with_forward_handler().await;
+        let mut other_env = commit_request();
+        other_env.environment = NodeEnvironment::Dev;
+        let reply = fx.manager.answer_commit_forward("f1", other_env).await;
+        assert_eq!(
+            reply
+                .error
+                .as_ref()
+                .and_then(|e| e.texts.first())
+                .map(String::as_str),
+            Some("environment_mismatch")
+        );
+        let mut other_instance = commit_request();
+        other_instance.instance_id = "tentabus-00000002".to_string();
+        let reply = fx.manager.answer_commit_forward("f1", other_instance).await;
+        assert_eq!(
+            reply
+                .error
+                .as_ref()
+                .and_then(|e| e.texts.first())
+                .map(String::as_str),
+            Some("unknown_instance")
+        );
+        assert!(handler.commit_calls.lock().is_empty());
+    }
+
+    /// A peer that forwards reads but predates the commit bit (a build from
+    /// before manual reads) is never sent a commit or a manual read: it would
+    /// drop the frame, or ignore `manual` and commit what the caller meant to
+    /// keep. An ordinary read still goes to it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_without_the_commit_bit_is_never_sent_a_commit_or_a_manual_read() {
+        let fx = build("f1");
+        fx.manager
+            .peer_features
+            .insert("l".to_string(), frames::BUS_FEATURES_FORWARDING);
+        let manager = Arc::clone(&fx.manager);
+        let (commit, manual, automatic) = tokio::task::spawn_blocking(move || {
+            let mut manual = consume_request();
+            manual.manual = true;
+            (
+                manager.forward_commit("l", commit_request(), Duration::from_secs(2), &|| true),
+                manager.forward_consume("l", manual, Duration::from_secs(2), &|| true),
+                manager.forward_consume("l", consume_request(), Duration::from_secs(2), &|| true),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(commit, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "{commit:?}"
+        );
+        assert!(
+            matches!(manual, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "{manual:?}"
+        );
+        assert!(
+            !matches!(automatic, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "an ordinary read is still forwarded: {automatic:?}"
+        );
+        assert_eq!(
+            fx.transport.forward_dials("l"),
+            1,
+            "only the ordinary read was dialed"
+        );
+    }
+
+    /// A probe that answers WITHOUT the commit bit: the peer is learned (with
+    /// the forwarding bits only), and a manual read or a commit is refused
+    /// before anything is sent to it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_probe_answered_without_the_commit_bit_keeps_commits_and_manual_reads_away() {
+        let fx = build("f1");
+        fx.transport.set_forward_peer("l", ForwardPeer::NoCommitBit);
+        let manager = Arc::clone(&fx.manager);
+        let (commit, manual) = tokio::task::spawn_blocking(move || {
+            let mut manual = consume_request();
+            manual.manual = true;
+            (
+                manager.forward_commit("l", commit_request(), Duration::from_secs(2), &|| true),
+                manager.forward_consume("l", manual, Duration::from_secs(2), &|| true),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(commit, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "{commit:?}"
+        );
+        assert!(
+            matches!(manual, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "{manual:?}"
+        );
+        assert_eq!(
+            fx.manager.peer_features.get("l").map(|f| *f),
+            Some(frames::BUS_FEATURES_FORWARDING)
+        );
+        assert_eq!(fx.transport.forward_dials("l"), 0, "nothing was sent to it");
+    }
+
+    /// What was cached about a peer is dropped when its connection ends or
+    /// starts over, so a peer that came back as an older build is probed
+    /// again before a manual read or a commit goes out: nothing is committed
+    /// on the strength of a bit the new process does not have.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_that_came_back_without_the_commit_bit_is_probed_again() {
+        let fx = build("f1");
+        fx.manager
+            .peer_features
+            .insert("l".to_string(), frames::LOCAL_BUS_FEATURES);
+        fx.transport.set_forward_peer("l", ForwardPeer::NoCommitBit);
+        fx.manager.on_peer_disconnected("l");
+        assert!(
+            fx.manager.peer_features.get("l").is_none(),
+            "dropped on disconnect"
+        );
+        fx.manager.on_peer_connected("l");
+        let manager = Arc::clone(&fx.manager);
+        let manual = tokio::task::spawn_blocking(move || {
+            let mut manual = consume_request();
+            manual.manual = true;
+            manager.forward_consume("l", manual, Duration::from_secs(2), &|| true)
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(manual, Err(ForwardUnavailable::PeerCannotForward(_))),
+            "{manual:?}"
+        );
+        assert_eq!(fx.transport.dials("l"), 1, "asked again");
+        assert_eq!(fx.transport.forward_dials("l"), 0, "and nothing was sent");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

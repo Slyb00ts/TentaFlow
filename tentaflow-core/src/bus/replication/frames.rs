@@ -56,6 +56,8 @@ const KIND_CONSUME_FORWARD: u8 = 11;
 const KIND_CONSUME_FORWARD_REPLY: u8 = 12;
 const KIND_TRANSFER_FORWARD: u8 = 13;
 const KIND_TRANSFER_FORWARD_REPLY: u8 = 14;
+const KIND_COMMIT_FORWARD: u8 = 15;
+const KIND_COMMIT_FORWARD_REPLY: u8 = 16;
 
 /// `ReplHello::bus_features` / `ReplHelloAck::bus_features` bit: this node
 /// accepts `ReplFrame::ProduceForward` on a fresh stream and answers with
@@ -73,6 +75,16 @@ pub const BUS_FEATURE_CONSUME_FORWARD: u32 = 1 << 1;
 /// partition runs a leadership transfer asked of another node.
 pub const BUS_FEATURE_TRANSFER_FORWARD: u32 = 1 << 2;
 
+/// `bus_features` bit: this node accepts `ReplFrame::CommitForward` on a
+/// fresh stream and answers with `CommitForwardReply`, and honours
+/// `ConsumeForward::manual` (a read that does not commit). One bit for both on
+/// purpose: a build without it ignores the `manual` field and would commit the
+/// records of a read that asked not to, so a manual read is never handed to
+/// a leader that lacks the bit. Deliberately NOT part of
+/// `BUS_FEATURES_FORWARDING`: the three older kinds are what a node needs to
+/// lead a topic of a spread, and a build before this bit still does that.
+pub const BUS_FEATURE_COMMIT_FORWARD: u32 = 1 << 3;
+
 /// What a node must advertise to lead a topic of a spread (`BusService::
 /// create_topic`) and to take part in moving leaders: the nodes that do not
 /// lead a topic hand it their writes, stateless reads and leadership
@@ -82,7 +94,7 @@ pub const BUS_FEATURES_FORWARDING: u32 =
     BUS_FEATURE_PRODUCE_FORWARD | BUS_FEATURE_CONSUME_FORWARD | BUS_FEATURE_TRANSFER_FORWARD;
 
 /// Every feature bit this build advertises.
-pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING;
+pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -809,6 +821,12 @@ pub struct ConsumeForward {
     /// refuses with `NotLeader`, which the sender reports as it would have.
     #[serde(default)]
     pub only_partitions: Vec<u32>,
+    /// `true`: fetch and answer WITHOUT committing; the caller commits what
+    /// it processed with a `CommitForward`. Sent only to a leader that
+    /// advertises `BUS_FEATURE_COMMIT_FORWARD` (an older one would ignore the
+    /// field and commit). Absent on the wire from an older sender: `false`.
+    #[serde(default)]
+    pub manual: bool,
 }
 
 /// One record a forwarded read returns, already projected through the
@@ -826,14 +844,61 @@ pub struct ForwardFetched {
 }
 
 /// The leader's answer to `ConsumeForward`: exactly one of the two is set.
-/// `records` are committed on the leader before the reply is sent, and the
-/// leader sizes the reply to fit one frame first, so a commit never covers
-/// records the frame cannot carry. A reply that is lost on the way (the
-/// stream breaks after the commit) still leaves them committed: delivery of a
-/// forwarded read is at-most-once when the reply is lost.
+/// For an automatic read (`manual == false`) `records` are committed on the
+/// leader before the reply is sent, and the leader sizes the reply to fit one
+/// frame first, so a commit never covers records the frame cannot carry. A
+/// reply that is lost on the way (the stream breaks after the commit) still
+/// leaves them committed: delivery of a forwarded automatic read is
+/// at-most-once when the reply is lost. A manual read commits nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConsumeForwardReply {
     pub records: Option<Vec<ForwardFetched>>,
+    pub error: Option<ForwardError>,
+}
+
+/// One `(partition, offset)` of a commit: `offset` is the NEXT offset to read
+/// (the last processed one plus one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardOffset {
+    pub partition: u32,
+    pub offset: u64,
+}
+
+/// Offsets of a group a node hands to the node that leads those partitions,
+/// the first frame of a fresh stream: the REST commit of a read made with
+/// `manual`. The leader authorizes the ORIGINAL actor again and never forwards
+/// the request further. A commit is idempotent (an offset at or below the
+/// committed one changes nothing), so a sender may retry it whatever became of
+/// the first attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitForward {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub org_id: String,
+    pub topic: String,
+    pub group: String,
+    pub actor: Option<String>,
+    /// `auth::actor::ActorKind::as_str` of the caller.
+    pub actor_kind: String,
+    pub correlation_id: Option<String>,
+    pub origin: String,
+    /// The incarnation of the topic as the sender knows it (`0`: not stated).
+    #[serde(default)]
+    pub topic_generation: u64,
+    /// The partition count of the topic as the sender knows it (`0`: not stated).
+    #[serde(default)]
+    pub partitions: u32,
+    pub offsets: Vec<ForwardOffset>,
+}
+
+/// The leader's answer to `CommitForward`: exactly one of the two is set.
+/// `committed` is the group's committed offset on each partition of the
+/// request AFTER the call, so a commit that changed nothing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitForwardReply {
+    pub committed: Option<Vec<ForwardOffset>>,
     pub error: Option<ForwardError>,
 }
 
@@ -909,6 +974,8 @@ pub enum ReplFrame {
     ConsumeForwardReply(ConsumeForwardReply),
     TransferForward(TransferForward),
     TransferForwardReply(TransferForwardReply),
+    CommitForward(CommitForward),
+    CommitForwardReply(CommitForwardReply),
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
@@ -961,6 +1028,8 @@ fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecErro
         ReplFrame::TransferForwardReply(v) => {
             (KIND_TRANSFER_FORWARD_REPLY, encode_cbor(v)?, &[][..])
         }
+        ReplFrame::CommitForward(v) => (KIND_COMMIT_FORWARD, encode_cbor(v)?, &[][..]),
+        ReplFrame::CommitForwardReply(v) => (KIND_COMMIT_FORWARD_REPLY, encode_cbor(v)?, &[][..]),
     })
 }
 
@@ -1030,6 +1099,8 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
         KIND_CONSUME_FORWARD_REPLY => ReplFrame::ConsumeForwardReply(decode_cbor(cbor)?),
         KIND_TRANSFER_FORWARD => ReplFrame::TransferForward(decode_cbor(cbor)?),
         KIND_TRANSFER_FORWARD_REPLY => ReplFrame::TransferForwardReply(decode_cbor(cbor)?),
+        KIND_COMMIT_FORWARD => ReplFrame::CommitForward(decode_cbor(cbor)?),
+        KIND_COMMIT_FORWARD_REPLY => ReplFrame::CommitForwardReply(decode_cbor(cbor)?),
         other => return Err(ReplCodecError::UnknownKind(other)),
     })
 }
@@ -1533,9 +1604,11 @@ mod tests {
         assert_eq!(KIND_CONSUME_FORWARD_REPLY, 12);
         assert_eq!(KIND_TRANSFER_FORWARD, 13);
         assert_eq!(KIND_TRANSFER_FORWARD_REPLY, 14);
+        assert_eq!(KIND_COMMIT_FORWARD, 15);
+        assert_eq!(KIND_COMMIT_FORWARD_REPLY, 16);
         assert!(matches!(
-            decode_frame(15, &[], Bytes::new()),
-            Err(ReplCodecError::UnknownKind(15))
+            decode_frame(17, &[], Bytes::new()),
+            Err(ReplCodecError::UnknownKind(17))
         ));
     }
 
@@ -1621,7 +1694,111 @@ mod tests {
             BUS_FEATURES_FORWARDING & BUS_FEATURE_TRANSFER_FORWARD,
             BUS_FEATURE_TRANSFER_FORWARD
         );
-        assert_eq!(LOCAL_BUS_FEATURES, BUS_FEATURES_FORWARDING);
+        assert_eq!(
+            LOCAL_BUS_FEATURES,
+            BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD
+        );
+    }
+
+    /// The commit bit is advertised, but a leader without it can still lead a
+    /// topic of a spread: it is not part of what forwarding requires.
+    #[test]
+    fn the_commit_bit_is_advertised_but_not_required_to_lead() {
+        assert_eq!(BUS_FEATURE_COMMIT_FORWARD, 1 << 3);
+        assert_eq!(
+            LOCAL_BUS_FEATURES & BUS_FEATURE_COMMIT_FORWARD,
+            BUS_FEATURE_COMMIT_FORWARD
+        );
+        assert_eq!(BUS_FEATURES_FORWARDING & BUS_FEATURE_COMMIT_FORWARD, 0);
+    }
+
+    /// A `ConsumeForward` from a build before manual reads has no `manual`
+    /// field and decodes as an automatic one.
+    #[test]
+    fn a_consume_forward_without_manual_decodes_as_automatic() {
+        #[derive(Serialize)]
+        struct Before {
+            instance_id: String,
+            environment: NodeEnvironment,
+            org_id: String,
+            topic: String,
+            group: String,
+            actor: Option<String>,
+            actor_kind: String,
+            correlation_id: Option<String>,
+            origin: String,
+            max_bytes: u64,
+            max_wait_ms: u32,
+        }
+        let cbor = encode_cbor(&Before {
+            instance_id: "tentabus-00000001".into(),
+            environment: NodeEnvironment::Prod,
+            org_id: "org-1".into(),
+            topic: "orders".into(),
+            group: "g".into(),
+            actor: None,
+            actor_kind: "user".into(),
+            correlation_id: None,
+            origin: "rest".into(),
+            max_bytes: 1,
+            max_wait_ms: 0,
+        })
+        .expect("encode");
+        let decoded: ConsumeForward = decode_cbor(&cbor).expect("decode");
+        assert!(!decoded.manual);
+    }
+
+    #[tokio::test]
+    async fn commit_forward_frames_round_trip() {
+        let request = CommitForward {
+            instance_id: "tentabus-00000001".into(),
+            environment: NodeEnvironment::Prod,
+            org_id: "org-1".into(),
+            topic: "orders".into(),
+            group: "rest-reader".into(),
+            actor: Some("alice".into()),
+            actor_kind: "user".into(),
+            correlation_id: Some("c-1".into()),
+            origin: "rest".into(),
+            topic_generation: 41,
+            partitions: 3,
+            offsets: vec![
+                ForwardOffset {
+                    partition: 0,
+                    offset: 42,
+                },
+                ForwardOffset {
+                    partition: 2,
+                    offset: u64::MAX,
+                },
+            ],
+        };
+        assert_eq!(
+            roundtrip(ReplFrame::CommitForward(request.clone())).await,
+            ReplFrame::CommitForward(request)
+        );
+        for reply in [
+            CommitForwardReply {
+                committed: Some(vec![ForwardOffset {
+                    partition: 0,
+                    offset: 42,
+                }]),
+                error: None,
+            },
+            CommitForwardReply {
+                committed: None,
+                error: Some(ForwardError {
+                    code: "bus.invalid_argument".into(),
+                    message: "beyond the end".into(),
+                    ..ForwardError::default()
+                }),
+            },
+        ] {
+            assert_eq!(
+                roundtrip(ReplFrame::CommitForwardReply(reply.clone())).await,
+                ReplFrame::CommitForwardReply(reply)
+            );
+        }
     }
 
     #[tokio::test]
@@ -1642,6 +1819,7 @@ mod tests {
             topic_generation: 41,
             partitions: 3,
             only_partitions: vec![0, 2],
+            manual: true,
         };
         assert_eq!(
             roundtrip(ReplFrame::ConsumeForward(request.clone())).await,

@@ -5420,6 +5420,236 @@ async fn a_read_on_a_follower_is_served_and_committed_by_the_leader() {
     shutdown_all(&nodes);
 }
 
+/// A manual read on a follower commits nothing on the leader and returns the
+/// same records again; a commit sent to the follower lands on the leader, is
+/// idempotent, and moves the group on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_manual_read_and_a_commit_through_a_follower_reach_the_leader() {
+    use tentaflow_core::bus::replication::consume_forward::ReadCommit;
+
+    let (nodes, _ledger, registry) = build_cluster(1, Acks::Quorum).await;
+    let a = find_node(&nodes, "A");
+    let b = find_node(&nodes, "B");
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(10)).await,
+        "the Hello handshake never completed"
+    );
+    publish_records(
+        a,
+        Some(0),
+        vec![
+            binary_record("k-1", b"first".to_vec()),
+            binary_record("k-2", b"second".to_vec()),
+        ],
+    )
+    .await
+    .expect("publish on the leader");
+
+    let manual_read = |node: &TestNode| {
+        let svc = Arc::clone(&node.svc);
+        async move {
+            tokio::task::spawn_blocking(move || {
+                svc.consume_once_with(
+                    &ctx(),
+                    "reader",
+                    TOPIC,
+                    64 * 1024,
+                    usize::MAX,
+                    2_000,
+                    ReadCommit::Manual,
+                )
+            })
+            .await
+            .expect("read task")
+        }
+    };
+    let payloads = |records: &[tentaflow_core::bus::FetchedRecordMeta]| -> Vec<Vec<u8>> {
+        records.iter().map(|r| r.payload.to_vec()).collect()
+    };
+
+    let first = manual_read(b).await.expect("first manual read");
+    let again = manual_read(b).await.expect("second manual read");
+    assert_eq!(
+        payloads(&first),
+        vec![b"first".to_vec(), b"second".to_vec()]
+    );
+    assert_eq!(payloads(&again), payloads(&first), "nothing was committed");
+    assert_eq!(
+        registry.forwards().last(),
+        Some(&("B".to_string(), "A".to_string()))
+    );
+    assert_eq!(committed_group_offset(a, "reader", 0), 0);
+
+    let commit = |node: &TestNode, offset: u64| {
+        let svc = Arc::clone(&node.svc);
+        async move {
+            tokio::task::spawn_blocking(move || {
+                svc.commit_offsets(&ctx(), "reader", TOPIC, &[(0, offset)])
+            })
+            .await
+            .expect("commit task")
+        }
+    };
+    assert_eq!(
+        commit(b, 2).await.expect("commit via follower"),
+        vec![(0, 2)]
+    );
+    assert_eq!(
+        committed_group_offset(a, "reader", 0),
+        2,
+        "landed on the leader"
+    );
+    assert_eq!(
+        commit(b, 1).await.expect("stale commit"),
+        vec![(0, 2)],
+        "a commit below the committed offset is a no-op"
+    );
+    assert!(
+        matches!(
+            commit(b, 99).await,
+            Err(BusServiceError::InvalidArgument(_))
+        ),
+        "an offset past the end of the log is a 400-kind refusal"
+    );
+    assert_eq!(committed_group_offset(a, "reader", 0), 2);
+    assert!(manual_read(b).await.expect("read after commit").is_empty());
+    shutdown_all(&nodes);
+}
+
+/// A commit above the high watermark but within the log (written on the
+/// leader, not yet replicated) is retryable, not a refusal of the offset; one
+/// at or below the committed offset is a no-op whatever the watermark is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_above_the_high_watermark_but_inside_the_log_is_retryable() {
+    let (nodes, _ledger, registry) = build_cluster(1, Acks::Quorum).await;
+    let a = find_node(&nodes, "A");
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(10)).await,
+        "the Hello handshake never completed"
+    );
+    publish_records(a, Some(0), vec![binary_record("k-1", b"one".to_vec())])
+        .await
+        .expect("publish");
+    assert!(
+        wait_until(Duration::from_secs(10), || high_watermark(a, 0) >= 1).await,
+        "the first record never became readable"
+    );
+    registry.break_replication("A", "B");
+    registry.break_replication("A", "C");
+    // Accepted into the leader's log, never acknowledged by a quorum: the
+    // call may fail, the record stays written.
+    let _ = publish_records(a, Some(0), vec![binary_record("k-2", b"two".to_vec())]).await;
+    assert!(
+        log_end_offset(a, 0) >= 2 && high_watermark(a, 0) < 2,
+        "setup: leo={} hw={}",
+        log_end_offset(a, 0),
+        high_watermark(a, 0)
+    );
+    let svc = Arc::clone(&a.svc);
+    let outcome = tokio::task::spawn_blocking(move || {
+        let stale = svc.commit_offsets(&ctx(), "reader", TOPIC, &[(0, 0)]);
+        let ahead = svc.commit_offsets(&ctx(), "reader", TOPIC, &[(0, 2)]);
+        let beyond = svc.commit_offsets(&ctx(), "reader", TOPIC, &[(0, 50)]);
+        (stale, ahead, beyond)
+    })
+    .await
+    .expect("commit task");
+    shutdown_all(&nodes);
+    assert_eq!(outcome.0.expect("at the committed offset"), vec![(0, 0)]);
+    assert!(
+        matches!(outcome.1, Err(BusServiceError::PartitionUnavailable { .. })),
+        "{:?}",
+        outcome.1
+    );
+    assert!(
+        matches!(outcome.2, Err(BusServiceError::InvalidArgument(_))),
+        "{:?}",
+        outcome.2
+    );
+}
+
+/// At-least-once across a failover (acks=all): a manual commit on the leader
+/// is replicated, the leader goes away, and a manual read on the new leader
+/// resumes at the committed offset, never after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_manual_read_after_a_failover_resumes_at_or_before_the_committed_offset() {
+    use tentaflow_core::bus::replication::consume_forward::ReadCommit;
+
+    let (nodes, _ledger, _registry) = build_cluster(1, Acks::All).await;
+    let a = find_node(&nodes, "A");
+    let b = find_node(&nodes, "B");
+    let c = find_node(&nodes, "C");
+    assert!(
+        wait_for_hello_handshake(&nodes, 1, Duration::from_secs(10)).await,
+        "the Hello handshake never completed"
+    );
+    for i in 0..6u32 {
+        publish_text(a, Some(0), &format!("rec-{i}"))
+            .await
+            .expect("publish");
+    }
+    assert!(
+        wait_until(Duration::from_secs(10), || [a, b, c]
+            .iter()
+            .all(|n| high_watermark(n, 0) >= 6))
+        .await,
+        "replication never caught up"
+    );
+    let svc = Arc::clone(&a.svc);
+    let committed =
+        tokio::task::spawn_blocking(move || svc.commit_offsets(&ctx(), "reader", TOPIC, &[(0, 4)]))
+            .await
+            .expect("commit task")
+            .expect("commit on the leader");
+    assert_eq!(committed, vec![(0, 4)]);
+    for node in [b, c] {
+        assert!(
+            wait_until(Duration::from_secs(5), || committed_group_offset(
+                node, "reader", 0
+            ) == 4)
+            .await,
+            "the commit never reached {}",
+            node.id
+        );
+    }
+    a.manager.shutdown();
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            matches!(b.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { epoch } if epoch > 1)
+                || matches!(c.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { epoch } if epoch > 1)
+        })
+        .await,
+        "no follower was promoted"
+    );
+    let new_leader = if matches!(b.manager.role(ORG, TOPIC, 0), PartitionRole::Leader { .. }) {
+        b
+    } else {
+        c
+    };
+    let svc = Arc::clone(&new_leader.svc);
+    let read = tokio::task::spawn_blocking(move || {
+        svc.consume_once_with(
+            &ctx(),
+            "reader",
+            TOPIC,
+            64 * 1024,
+            usize::MAX,
+            2_000,
+            ReadCommit::Manual,
+        )
+    })
+    .await
+    .expect("read task")
+    .expect("manual read on the new leader");
+    shutdown_all(&nodes);
+    let offsets: Vec<u64> = read.iter().map(|r| r.offset).collect();
+    assert!(
+        !offsets.is_empty() && offsets[0] <= 4,
+        "resumed after the committed offset: {offsets:?}"
+    );
+    assert_eq!(offsets.last(), Some(&5), "and reads on to the end");
+}
+
 /// Reads like `consume_once_on`, under the given bounds and a short wait.
 async fn consume_bounded(
     node: &TestNode,
@@ -5746,6 +5976,7 @@ async fn a_forwarded_read_never_accepts_the_system_actor() {
                 topic_generation: 0,
                 partitions: 0,
                 only_partitions: Vec::new(),
+                manual: false,
             },
         );
         let error = reply.error.unwrap_or_else(|| {

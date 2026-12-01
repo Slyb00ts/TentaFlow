@@ -558,39 +558,36 @@ pub async fn handle_request(
             crate::api::openai::openapi::scalar_js().as_bytes().to_vec(),
         )),
 
-        // TentaBus REST endpoint (plan-app-platform §3.2) - the only `/v1/*`
-        // shape with dynamic path segments, so it can't be an exact-match
-        // arm above. `parse_bus_records_path` handles both the primary
-        // `/v1/bus/instances/{instance_id}/topics/{topic}/records` form and
-        // the legacy instance-less form.
-        ("POST", p) if crate::api::bus_rest::parse_bus_records_path(p).is_some() => {
-            let (instance, topic) = crate::api::bus_rest::parse_bus_records_path(p).unwrap();
-            let instance = instance.map(str::to_string);
-            let topic = topic.to_string();
-            crate::api::bus_rest::handle_publish(req, router, instance, topic).await
-        }
-        ("GET", p) if crate::api::bus_rest::parse_bus_records_path(p).is_some() => {
-            let (instance, topic) = crate::api::bus_rest::parse_bus_records_path(p).unwrap();
-            let instance = instance.map(str::to_string);
-            let topic = topic.to_string();
-            crate::api::bus_rest::handle_consume(req, router, instance, topic).await
-        }
-
-        ("GET", p) if crate::api::bus_rest::parse_bus_record_schema_path(p).is_some() => {
-            let (instance, topic, schema_id) =
-                crate::api::bus_rest::parse_bus_record_schema_path(p).unwrap();
-            let (instance, topic) = (instance.to_string(), topic.to_string());
-            crate::api::bus_rest::handle_record_schema(req, router, instance, topic, schema_id)
-                .await
-        }
-
-        // TentaBus schema registry REST (F3-REST) - same dynamic-segment
-        // reason as the records routes above; the method is part of the route
-        // (`GET`/`POST` on `.../versions` are list vs register).
-        (m, p) if crate::api::bus_schema_rest::parse_bus_schema_route(m, p).is_some() => {
-            let (instance, route) =
-                crate::api::bus_schema_rest::parse_bus_schema_route(m, p).unwrap();
-            crate::api::bus_schema_rest::handle_request(req, router, instance, route).await
+        // TentaBus REST (records, record schemas, schema registry): the
+        // routes have dynamic path segments, so they cannot be exact-match
+        // arms. `bus_route` is the one place that decides which handler a
+        // `(method, path)` reaches; the OpenAPI spec tests walk the same
+        // function.
+        (m, p) if bus_route(m, p).is_some() => {
+            match bus_route(m, p).expect("checked by the guard") {
+                BusRoute::Publish { instance, topic } => {
+                    crate::api::bus_rest::handle_publish(req, router, instance, topic).await
+                }
+                BusRoute::Consume { instance, topic } => {
+                    crate::api::bus_rest::handle_consume(req, router, instance, topic).await
+                }
+                BusRoute::Commit { instance, topic } => {
+                    crate::api::bus_rest::handle_commit(req, router, instance, topic).await
+                }
+                BusRoute::RecordSchema {
+                    instance,
+                    topic,
+                    schema_id,
+                } => {
+                    crate::api::bus_rest::handle_record_schema(
+                        req, router, instance, topic, schema_id,
+                    )
+                    .await
+                }
+                BusRoute::Schema { instance, route } => {
+                    crate::api::bus_schema_rest::handle_request(req, router, instance, route).await
+                }
+            }
         }
 
         // 404 Not Found
@@ -605,6 +602,74 @@ pub async fn handle_request(
     };
 
     response
+}
+
+/// Where a `/v1/bus` request goes. Every shape the bus REST accepts is one of
+/// these; anything else falls through to the normal 404.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BusRoute {
+    /// `POST .../topics/{topic}/records` (`instance` None = the instance-less shortcut).
+    Publish {
+        instance: Option<String>,
+        topic: String,
+    },
+    /// `GET .../topics/{topic}/records` (long-poll read).
+    Consume {
+        instance: Option<String>,
+        topic: String,
+    },
+    /// `POST .../topics/{topic}/commit` (offsets of a `commit=manual` read).
+    Commit {
+        instance: Option<String>,
+        topic: String,
+    },
+    /// `GET .../topics/{topic}/schemas/{schema_id}`.
+    RecordSchema {
+        instance: String,
+        topic: String,
+        schema_id: u32,
+    },
+    /// One of the schema registry routes.
+    Schema {
+        instance: String,
+        route: crate::api::bus_schema_rest::SchemaRoute,
+    },
+}
+
+/// Decides the bus route of `(method, path)`, in the order the dispatch has
+/// always used: records publish and consume, record schema, then the registry.
+pub(crate) fn bus_route(method: &str, path: &str) -> Option<BusRoute> {
+    if matches!(method, "POST" | "GET") {
+        if let Some((instance, topic)) = crate::api::bus_rest::parse_bus_records_path(path) {
+            let (instance, topic) = (instance.map(str::to_string), topic.to_string());
+            return Some(if method == "POST" {
+                BusRoute::Publish { instance, topic }
+            } else {
+                BusRoute::Consume { instance, topic }
+            });
+        }
+    }
+    if method == "POST" {
+        if let Some((instance, topic)) = crate::api::bus_rest::parse_bus_commit_path(path) {
+            return Some(BusRoute::Commit {
+                instance: instance.map(str::to_string),
+                topic: topic.to_string(),
+            });
+        }
+    }
+    if method == "GET" {
+        if let Some((instance, topic, schema_id)) =
+            crate::api::bus_rest::parse_bus_record_schema_path(path)
+        {
+            return Some(BusRoute::RecordSchema {
+                instance: instance.to_string(),
+                topic: topic.to_string(),
+                schema_id,
+            });
+        }
+    }
+    crate::api::bus_schema_rest::parse_bus_schema_route(method, path)
+        .map(|(instance, route)| BusRoute::Schema { instance, route })
 }
 
 /// The SSE body of a chat stream: one `data:` event per chunk, an error event
@@ -1013,7 +1078,7 @@ async fn handle_image_generation(
 /// Every handler buffers the whole request body in memory, so the size has to
 /// be decided before the first byte is read. JSON requests carry base64 images
 /// (vision), hence tens of megabytes; only speech-to-text takes a raw upload.
-const MAX_JSON_BODY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_JSON_BODY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_AUDIO_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Refuses a body-carrying request unless it declares a `Content-Length` within
@@ -1021,7 +1086,7 @@ const MAX_AUDIO_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 /// this one check bounds what any handler can be made to buffer. A chunked
 /// body has no length to check and would stream without end, so it is refused
 /// (411) rather than measured after the fact.
-fn reject_oversized_body(
+pub(crate) fn reject_oversized_body(
     method: &hyper::Method,
     path: &str,
     headers: &hyper::header::HeaderMap,
@@ -3709,6 +3774,38 @@ mod body_limit_tests {
         );
         // Speech-to-text takes raw uploads and has its own, larger limit.
         assert_eq!(status(hyper::Method::POST, "/v1/audio/transcriptions", Some(&too_big)), None);
+    }
+
+    /// The commit routes are body routes of the bus: dispatch recognises them
+    /// and the same gate answers 411 for a body without a length and 413 for
+    /// one above the endpoint limit, before any handler runs.
+    #[test]
+    fn the_bus_commit_routes_are_gated_on_the_declared_length() {
+        let too_big = (MAX_JSON_BODY_BYTES + 1).to_string();
+        for path in [
+            "/v1/bus/instances/tentabus-0a1b2c3d/topics/orders/commit",
+            "/v1/bus/topics/orders/commit",
+        ] {
+            assert!(
+                matches!(bus_route("POST", path), Some(BusRoute::Commit { .. })),
+                "{path} is a commit route"
+            );
+            assert_eq!(
+                status(hyper::Method::POST, path, None),
+                Some(StatusCode::LENGTH_REQUIRED),
+                "{path}"
+            );
+            assert_eq!(
+                status(hyper::Method::POST, path, Some("64")),
+                None,
+                "{path}"
+            );
+            assert_eq!(
+                status(hyper::Method::POST, path, Some(&too_big)),
+                Some(StatusCode::PAYLOAD_TOO_LARGE),
+                "{path}"
+            );
+        }
     }
 
     /// A chunked body has no length to check and would be buffered without end.

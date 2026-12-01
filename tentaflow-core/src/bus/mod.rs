@@ -130,7 +130,8 @@ use crate::flow_engine::expr;
 use instance::BusInstanceId;
 use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
 use replication::frames::{
-    ConsumeForward, ConsumeForwardReply, ProduceForward, ProduceForwardReply,
+    CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
+    ProduceForwardReply,
 };
 
 /// plan-app-platform §7 W4 finding 3: `bus::init`/`bus::global` are a
@@ -2779,6 +2780,21 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (target, request, timeout, still_valid);
         Err(ForwardUnavailable::Unsupported)
     }
+    /// Hands the offsets of a manual read to `target`, the leader of their
+    /// partitions, and waits up to `timeout` for the leader's answer (the
+    /// offsets the group stands at afterwards). Same contract as
+    /// `forward_consume`. A commit is idempotent, so unlike a publish a caller
+    /// may repeat it whatever became of the first attempt.
+    fn forward_commit(
+        &self,
+        target: &str,
+        request: CommitForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<CommitForwardReply, ForwardUnavailable> {
+        let _ = (target, request, timeout, still_valid);
+        Err(ForwardUnavailable::Unsupported)
+    }
     /// The leader and epoch the cluster-wide assignment of a partition
     /// names, for a node that holds no replica of it (`role` is then
     /// `Unavailable` and says nothing about who leads).
@@ -3097,6 +3113,16 @@ impl OffsetResets {
     fn remove_org(&self, org_id: &str) {
         self.seqs.retain(|(org, _, _, _), _| org != org_id);
     }
+}
+
+/// How `ConsumerHandle::commit_with` treats an offset that does not move the
+/// group forward or points past what can be read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitStyle {
+    /// The engine's own commit: a lower offset is `OffsetRegression`.
+    Strict,
+    /// The REST commit of a manual read: see `ConsumerHandle::commit_idempotent`.
+    Idempotent,
 }
 
 /// A `ConsumerPartition`'s fetch position plus what `commit` needs to tell
@@ -11177,6 +11203,41 @@ impl ConsumerHandle {
     /// below what the handle has already re-fetched, and - once the replay
     /// has passed the pre-reset position - any offset above it.
     pub fn commit(&self, offsets: &[(TopicPartition, u64)]) -> Result<(), BusServiceError> {
+        self.commit_with(offsets, CommitStyle::Strict).map(|_| ())
+    }
+
+    /// The commit of the REST route of a manual read. Differs from `commit`
+    /// in what it tolerates and what it refuses:
+    ///
+    /// - an offset at or below what the group has committed (a retry after a
+    ///   lost reply, a late duplicate) is a no-op, not `OffsetRegression`,
+    ///   checked before anything else. An offset the handle's cursor does not
+    ///   accept (it acknowledges records fetched before an admin reset) is
+    ///   dropped silently too. A reset does NOT fence a commit made later by
+    ///   a still-running REST consumer, which can overwrite it: pause the
+    ///   group before an offset reset;
+    /// - an offset above what a consumer can read (the partition's high
+    ///   watermark, the very bound `fetch` stops at) is refused, because a
+    ///   commit past the end would skip records written later: with
+    ///   `PartitionUnavailable` (retryable) while it lies within the log but
+    ///   not yet visible, with `InvalidArgument` beyond the log's end;
+    /// - a paused group is refused with `GroupPaused`, as its fetch is.
+    ///
+    /// All offsets are checked before any is written. Returns the offset the
+    /// group stands at afterwards on each partition named, in the order given,
+    /// so a caller sees when a commit changed nothing.
+    pub fn commit_idempotent(
+        &self,
+        offsets: &[(TopicPartition, u64)],
+    ) -> Result<Vec<(TopicPartition, u64)>, BusServiceError> {
+        self.commit_with(offsets, CommitStyle::Idempotent)
+    }
+
+    fn commit_with(
+        &self,
+        offsets: &[(TopicPartition, u64)],
+        style: CommitStyle,
+    ) -> Result<Vec<(TopicPartition, u64)>, BusServiceError> {
         self.revalidate()?;
         // M2 (PLAN-M2 §1e): consumption is leader-only.
         let coordinator = self.replication.read().clone();
@@ -11208,6 +11269,50 @@ impl ConsumerHandle {
                 })?;
             self.check_environment(cp)?;
             check_leader_role(&coordinator, &self.org_id, &tp.topic, tp.partition)?;
+            if style == CommitStyle::Idempotent {
+                if self
+                    .group_state
+                    .paused(&self.local_db, &self.org_id, &self.group, &tp.topic)?
+                {
+                    return Err(BusServiceError::GroupPaused {
+                        group: self.group.clone(),
+                        topic: tp.topic.clone(),
+                    });
+                }
+                // A commit at or below what the group already stands at is a
+                // no-op whatever the partition's visible end is now (a lower
+                // high watermark after a failover must not turn a retry into
+                // an error).
+                let committed_now = self.offsets.committed_offset(
+                    &self.org_id,
+                    &self.group,
+                    &tp.topic,
+                    tp.partition,
+                )?;
+                if *offset <= committed_now {
+                    continue;
+                }
+                let readable_end = cp.reader.high_watermark();
+                if *offset > readable_end {
+                    if *offset <= cp.reader.log_end_offset() {
+                        // Written here but not yet visible to consumers
+                        // (not replicated to enough replicas): passes, so
+                        // the caller may repeat the same commit.
+                        return Err(BusServiceError::PartitionUnavailable {
+                            reason: format!(
+                                "offset {offset} of '{}'/{} is not yet readable (high watermark {readable_end})",
+                                tp.topic, tp.partition
+                            ),
+                        });
+                    }
+                    return Err(BusServiceError::InvalidArgument(format!(
+                        "offset {offset} of '{}'/{} is beyond the end of the partition ({})",
+                        tp.topic,
+                        tp.partition,
+                        cp.reader.log_end_offset()
+                    )));
+                }
+            }
             if !cp.cursor.lock().accepts(*offset) {
                 tracing::debug!(
                     org_id = %self.org_id, group = %self.group, topic = %tp.topic,
@@ -11222,6 +11327,9 @@ impl ConsumerHandle {
                 &tp.topic,
                 tp.partition,
             )?;
+            if style == CommitStyle::Idempotent && *offset <= committed {
+                continue;
+            }
             if *offset < committed {
                 return Err(BusServiceError::OffsetRegression {
                     topic: tp.topic.clone(),
@@ -11264,7 +11372,21 @@ impl ConsumerHandle {
             let mut cursor = cp.cursor.lock();
             cursor.next = cursor.next.max(offset);
         }
-        Ok(())
+        if style == CommitStyle::Strict {
+            return Ok(Vec::new());
+        }
+        offsets
+            .iter()
+            .map(|(tp, _)| {
+                let committed = self.offsets.committed_offset(
+                    &self.org_id,
+                    &self.group,
+                    &tp.topic,
+                    tp.partition,
+                )?;
+                Ok((tp.clone(), committed))
+            })
+            .collect()
     }
 
     /// The group's durable committed offset on one subscribed partition. For a

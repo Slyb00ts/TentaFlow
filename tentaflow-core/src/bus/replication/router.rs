@@ -38,7 +38,7 @@ use crate::bus::replication::frames::{
 };
 use crate::bus::replication::leader::frame_kind_name;
 use crate::bus::replication::manager::{BusRecv, BusSend, ReplicationManager};
-use crate::bus::replication::{consume_forward, forward};
+use crate::bus::replication::{commit_forward, consume_forward, forward};
 use crate::mesh::iroh_manager::{BusAcceptHandler, IrohMeshManager};
 
 /// Every instance currently running replication on this node, keyed by its
@@ -293,6 +293,8 @@ async fn spawn_routed_stream(
 ///   registered one the manager answers it (`accept_produce_forward`);
 /// - `ConsumeForward` likewise, answered with `ConsumeForwardReply`
 ///   (`consume_forward::refusal`, `accept_consume_forward`);
+/// - `CommitForward` likewise, answered with `CommitForwardReply`
+///   (`commit_forward::refusal`, `accept_commit_forward`);
 /// - `TransferForward` likewise, answered with `TransferForwardReply`
 ///   (`accept_transfer_forward`);
 /// - anything else (a frame kind that must never open a stream, or a
@@ -454,6 +456,25 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 }
             }
         }
+        Ok(ReplFrame::CommitForward(request)) => {
+            let target = BusInstanceId::parse(&request.instance_id)
+                .ok()
+                .and_then(|id| managers().get(&id).map(|e| e.value().clone()));
+            match target {
+                Some(mgr) => mgr.accept_commit_forward(&remote_hex, request, send).await,
+                None => {
+                    tracing::warn!(
+                        peer = %remote_hex,
+                        instance_id = %truncate_for_log(&request.instance_id),
+                        "replication::router: CommitForward named an unregistered/unparseable \
+                         instance - refusing it"
+                    );
+                    let reply =
+                        ReplFrame::CommitForwardReply(commit_forward::refusal("unknown_instance"));
+                    let _ = frames::write_frame(&mut send, &reply).await;
+                }
+            }
+        }
         Ok(ReplFrame::TransferForward(request)) => {
             let target = BusInstanceId::parse(&request.instance_id)
                 .ok()
@@ -497,7 +518,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 peer = %remote_hex,
                 frame_kind = frame_kind_name(&other),
                 "replication::router: dropped a stream whose first frame is neither \
-                 Hello, LeoQuery, ProduceForward, ConsumeForward nor TransferForward"
+                 Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward nor TransferForward"
             );
         }
         Err(e) => {

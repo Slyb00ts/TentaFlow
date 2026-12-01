@@ -1,0 +1,218 @@
+package example;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+
+import tentabus.Models.*;
+import tentabus.TentaBusClient;
+import tentabus.TentaBusException;
+
+/**
+ * Runnable TentaBus Java example, also a driver for run-interop.sh. Same
+ * commands, environment and output lines as ../c/example.c. Environment:
+ * TENTABUS_URL, TENTABUS_KEY, TENTABUS_ORG, TENTABUS_INSTANCE, TENTABUS_TOPIC;
+ * optional TENTABUS_GROUP (general keys: "k:&lt;key uid&gt;[.name]"), TENTABUS_CREATE and
+ * TENTABUS_COMMIT (manual, the default, or auto; also --commit on consume).
+ */
+public final class Example {
+    private static final String LANG = "java";
+    // zażółć \"q\" \\ end  (the backslashes are part of the JSON text)
+    private static final String TEXT = "zażółć \\\"q\\\" \\\\ end";
+
+    private static String env(String name, String def) {
+        String v = System.getenv(name);
+        if (v != null && !v.isEmpty()) return v;
+        if (def != null) return def;
+        System.err.println("missing environment variable " + name);
+        System.exit(64);
+        return null;
+    }
+
+    private static String b64(String s) {
+        return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void printError(TentaBusException e) {
+        System.out.println("ERROR status=" + e.httpStatus() + " code=" + e.code() + " message="
+                + e.errorMessage() + " retry_after=" + e.retryAfterSeconds());
+    }
+
+    private static int publish(TentaBusClient c, Target t, String tag, int count) {
+        List<BusRecord> recs = new ArrayList<>();
+        for (int i = 1; i <= count; i++) {
+            String payload = "{\"tag\":\"" + tag + "\",\"lang\":\"" + LANG + "\",\"seq\":" + i
+                    + ",\"text\":\"" + TEXT + "\"}";
+            recs.add(new BusRecord((LANG + "-" + i).getBytes(StandardCharsets.UTF_8),
+                    List.of(new Header("lang", LANG.getBytes(StandardCharsets.UTF_8))),
+                    payload.getBytes(StandardCharsets.UTF_8)));
+        }
+        try {
+            PublishResult r = c.publish(t, recs, System.getenv("TENTABUS_CREATE") != null, null);
+            System.out.println("PUBLISHED " + r.published());
+            return 0;
+        } catch (TentaBusException e) {
+            printError(e);
+            return 1;
+        }
+    }
+
+    private static String offsetsLine(List<PartitionOffset> offsets) {
+        StringBuilder b = new StringBuilder("COMMITTED ");
+        for (int i = 0; i < offsets.size(); i++) {
+            if (i > 0) b.append(',');
+            b.append(offsets.get(i).partition()).append('=').append(offsets.get(i).offset());
+        }
+        return b.toString();
+    }
+
+    /** Three polls of a manual group: two without a commit, commit, then a third. */
+    private static int reread(TentaBusClient c, Target t, String group, int waitMs) {
+        try {
+            List<ConsumedRecord> first = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
+            List<ConsumedRecord> second = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
+            System.out.println("READ1 " + first.size());
+            System.out.println("READ2 " + second.size());
+            if (first.isEmpty()) {
+                System.out.println("ERROR status=0 code=client_empty message=nothing to reread retry_after=-1");
+                return 3;
+            }
+            List<String> a = new ArrayList<>(), b = new ArrayList<>();
+            first.forEach(r -> a.add(r.partition() + ":" + r.offset()));
+            second.forEach(r -> b.add(r.partition() + ":" + r.offset()));
+            System.out.println("SAME " + (a.equals(b) ? 1 : 0));
+            System.out.println(offsetsLine(c.commitRecords(t, group, first)));
+            List<ConsumedRecord> third = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
+            int overlap = 0;
+            for (ConsumedRecord r : third) if (a.contains(r.partition() + ":" + r.offset())) overlap++;
+            System.out.println("READ3 " + third.size());
+            System.out.println("OVERLAP " + overlap);
+            return 0;
+        } catch (TentaBusException e) {
+            printError(e);
+            return 1;
+        }
+    }
+
+    private static int consume(TentaBusClient c, Target t, String group, String tag, int expect, int timeoutS,
+                               CommitMode mode) {
+        String needle = "\"tag\":\"" + tag + "\"";
+        int found = 0;
+        long deadline = System.nanoTime() + Duration.ofSeconds(timeoutS).toNanos();
+        try {
+            while (found < expect && System.nanoTime() < deadline) {
+                List<ConsumedRecord> batch = c.consume(t, group, 100, 2000, mode);
+                for (ConsumedRecord r : batch) {
+                    String payload = new String(r.payload(), StandardCharsets.UTF_8);
+                    if (!payload.contains(needle)) continue;
+                    String hdr = "";
+                    for (Header h : r.headers()) {
+                        if (h.name().equals("lang")) hdr = new String(h.value(), StandardCharsets.UTF_8);
+                    }
+                    String key = r.key() == null ? "" : new String(r.key(), StandardCharsets.UTF_8);
+                    System.out.println("REC key=" + key + " hdr=" + hdr + " payload_b64="
+                            + Base64.getEncoder().encodeToString(r.payload()));
+                    found++;
+                }
+                if (mode == CommitMode.MANUAL && !batch.isEmpty()) {
+                    System.out.println(offsetsLine(c.commitRecords(t, group, batch)));
+                }
+            }
+        } catch (TentaBusException e) {
+            printError(e);
+            return 1;
+        }
+        System.out.println("COUNT " + found);
+        return found >= expect ? 0 : 3;
+    }
+
+    private static int badKey(String url, Target t) {
+        TentaBusClient c = new TentaBusClient(url, "tfk_invalid_key_for_interop_test");
+        try {
+            c.publish(t, List.of(new BusRecord(null, new byte[] {'x'})), false, null);
+        } catch (TentaBusException e) {
+            if (e.httpStatus() == 401 || e.httpStatus() == 403) {
+                printError(e);
+                return 0;
+            }
+        }
+        System.out.println("UNEXPECTED");
+        return 2;
+    }
+
+    private static CommitMode parseMode(String s) {
+        if (s.equals("manual")) return CommitMode.MANUAL;
+        if (s.equals("auto")) return CommitMode.AUTO;
+        System.err.println("commit mode must be manual or auto");
+        System.exit(64);
+        return null;
+    }
+
+    public static void main(String[] args) {
+        String url = env("TENTABUS_URL", null), key = env("TENTABUS_KEY", null);
+        Target t = new Target(env("TENTABUS_ORG", null), env("TENTABUS_INSTANCE", ""), env("TENTABUS_TOPIC", null));
+        String cmd = args.length > 0 ? args[0] : "demo";
+        if (cmd.equals("badkey")) System.exit(badKey(url, t));
+        TentaBusClient c = new TentaBusClient(url, key);
+        int rc;
+        try {
+            switch (cmd) {
+                case "publish", "consume", "demo", "reread" -> {
+                    String tag = "demo", group = env("TENTABUS_GROUP", "example");
+                    CommitMode mode = parseMode(env("TENTABUS_COMMIT", "manual"));
+                    int n = 3, timeout = 30, waitMs = 500;
+                    for (int i = 1; i + 1 < args.length; i += 2) {
+                        switch (args[i]) {
+                            case "--tag" -> tag = args[i + 1];
+                            case "--count", "--expect" -> n = Integer.parseInt(args[i + 1]);
+                            case "--group" -> group = args[i + 1];
+                            case "--timeout" -> timeout = Integer.parseInt(args[i + 1]);
+                            case "--wait-ms" -> waitMs = Integer.parseInt(args[i + 1]);
+                            case "--commit" -> mode = parseMode(args[i + 1]);
+                            default -> { }
+                        }
+                    }
+                    if (cmd.equals("publish")) rc = publish(c, t, tag, n);
+                    else if (cmd.equals("consume")) rc = consume(c, t, group, tag, n, timeout, mode);
+                    else if (cmd.equals("reread")) rc = reread(c, t, group, waitMs);
+                    else {
+                        rc = publish(c, t, tag, 3);
+                        if (rc == 0) rc = consume(c, t, group, tag, 3, timeout, mode);
+                    }
+                }
+                case "record-schema" -> {
+                    RecordSchema s = c.getRecordSchema(t, Long.parseLong(args[1]));
+                    System.out.println("RECSCHEMA subject=" + s.subject() + " type=" + s.schemaType()
+                            + " version=" + s.version() + " id=" + s.schemaId() + " derived=" + (s.derived() ? 1 : 0));
+                    System.out.println("TEXT_B64 " + b64(s.schema()));
+                    rc = 0;
+                }
+                case "schema-register" -> {
+                    RegisterResult r = c.registerSchema(t.orgId(), t.instanceId(), args[1], args[2], args[3],
+                            args.length > 4 ? args[4] : null);
+                    System.out.println("REGISTERED subject=" + r.subject() + " version=" + r.version()
+                            + " ref_id=" + r.schemaRefId() + " dedup=" + (r.deduplicated() ? 1 : 0)
+                            + " status=" + r.httpStatus());
+                    rc = 0;
+                }
+                case "schema-get" -> {
+                    SchemaVersion s = c.getSchema(t.orgId(), t.instanceId(), args[1], args.length > 2 ? args[2] : "latest");
+                    System.out.println("SCHEMA subject=" + s.subject() + " version=" + s.version()
+                            + " ref_id=" + s.schemaRefId());
+                    System.out.println("TEXT_B64 " + b64(s.schemaText()));
+                    rc = 0;
+                }
+                default -> {
+                    System.err.println("unknown command '" + cmd + "'");
+                    rc = 64;
+                }
+            }
+        } catch (TentaBusException e) {
+            printError(e);
+            rc = 1;
+        }
+        System.exit(rc);
+    }
+}

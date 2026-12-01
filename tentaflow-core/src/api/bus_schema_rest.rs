@@ -480,16 +480,25 @@ where
     }
 }
 
-enum BodyError {
+pub(crate) enum BodyError {
     TooLarge,
     Unreadable(String),
+}
+
+/// `read_body_capped` at the schema registry's own cap.
+async fn read_capped_body<B>(req: Request<B>) -> Result<Bytes, BodyError>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    read_body_capped(req, MAX_SCHEMA_REGISTER_BODY_BYTES).await
 }
 
 /// Refuses an over-cap body twice: from `Content-Length` before a byte is
 /// read, and - for a body that declared no length or a false one - while
 /// collecting, via `Limited`, which stops at the cap instead of buffering an
 /// unbounded stream and measuring it afterwards.
-async fn read_capped_body<B>(req: Request<B>) -> Result<Bytes, BodyError>
+pub(crate) async fn read_body_capped<B>(req: Request<B>, cap: usize) -> Result<Bytes, BodyError>
 where
     B: hyper::body::Body<Data = Bytes>,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -499,13 +508,10 @@ where
         .get(hyper::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|len| len > MAX_SCHEMA_REGISTER_BODY_BYTES as u64) {
+    if declared.is_some_and(|len| len > cap as u64) {
         return Err(BodyError::TooLarge);
     }
-    match Limited::new(req.into_body(), MAX_SCHEMA_REGISTER_BODY_BYTES)
-        .collect()
-        .await
-    {
+    match Limited::new(req.into_body(), cap).collect().await {
         Ok(collected) => Ok(collected.to_bytes()),
         Err(e) if e.is::<http_body_util::LengthLimitError>() => Err(BodyError::TooLarge),
         Err(e) => Err(BodyError::Unreadable(e.to_string())),

@@ -8,6 +8,8 @@
 
 use serde_json::{json, Value};
 
+use super::openapi_bus;
+
 /// Wersja API raportowana w `info.version` - bierzemy z Cargo, zeby nie
 /// rozjezdzala sie z wydaniem binarki.
 const API_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,7 +57,8 @@ pub fn build_spec() -> Value {
             "title": "TentaFlow REST API",
             "version": API_VERSION,
             "description": "Zewnętrzne, OpenAI-kompatybilne REST API TentaFlow dla aplikacji \
-                korzystających z modeli hostowanych na węźle. Uwierzytelnianie kluczem API \
+                korzystających z modeli hostowanych na węźle oraz z magistrali wiadomości TentaBus \
+                (publikacja i odbiór rekordów, rejestr schematów; `/v1/bus`). Uwierzytelnianie kluczem API \
                 (`Authorization: Bearer <key>`). Endpointy Service-to-Core oraz pobierania \
                 plików używają HMAC / podpisanych URL-i, nie klucza API. To NIE jest interfejs \
                 dashboardu - dashboard komunikuje się binarnym protokołem (WebTransport/WebSocket)."
@@ -74,7 +77,8 @@ pub fn build_spec() -> Value {
             { "name": "Images", "description": "Generowanie obrazów z promptu tekstowego." },
             { "name": "Audio", "description": "Transkrypcja (STT) oraz synteza mowy (TTS), w tym streaming." },
             { "name": "Health", "description": "Liveness/readiness - publiczne, bez auth." },
-            { "name": "Service-to-Core / signed downloads", "description": "Endpointy HMAC / podpisanych URL-i (nie używają klucza API). Frame pickup w produkcji wymaga mTLS." }
+            { "name": "Service-to-Core / signed downloads", "description": "Endpointy HMAC / podpisanych URL-i (nie używają klucza API). Frame pickup w produkcji wymaga mTLS." },
+            openapi_bus::bus_tag()
         ],
         "paths": build_paths(),
         "components": build_components()
@@ -598,6 +602,9 @@ fn build_paths() -> Value {
         if let Value::Object(anthropic) = build_anthropic_paths() {
             map.extend(anthropic);
         }
+        if let Value::Object(bus) = openapi_bus::bus_paths() {
+            map.extend(bus);
+        }
     }
     paths
 }
@@ -737,6 +744,7 @@ fn build_components() -> Value {
                 } }
             }
         },
+        "parameters": openapi_bus::bus_parameters(),
         "schemas": build_schemas()
     })
 }
@@ -970,6 +978,9 @@ fn build_schemas() -> Value {
         map.insert("InferResponse".to_string(), build_infer_response_schema());
         if let Value::Object(anthropic) = build_anthropic_schemas() {
             map.extend(anthropic);
+        }
+        if let Value::Object(bus) = openapi_bus::bus_schemas() {
+            map.extend(bus);
         }
     }
     schemas

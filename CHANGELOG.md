@@ -6,6 +6,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
+### Ręczne zatwierdzanie offsetów w REST busa (TB-06)
+
+- `GET .../records` przyjmuje `commit=auto|manual`. `auto` (domyślne na drucie,
+  bez zmian) zatwierdza offsety przed wysłaniem odpowiedzi (najwyżej raz).
+  `manual` niczego nie zatwierdza: niezatwierdzony odczyt zwraca te same
+  rekordy (co najmniej raz).
+- Nowa trasa `POST /v1/bus/instances/{id}/topics/{topic}/commit?org_id=&group=`
+  (oraz skrót bez instancji) z treścią `{"offsets":[{"partition","offset"}]}`
+  (1-1024 wpisów, treść do 256 KiB). Zatwierdzenie jest idempotentne (503/504 przy temacie z wieloma liderami mogą oznaczać częściowe zatwierdzenie; powtórzenie jest bezpieczne): offset
+  niższy lub równy zatwierdzonemu to brak zmiany; offset powyżej końca
+  odczytywalnego przez konsumenta to 400; wstrzymana grupa to 409
+  `bus_group_paused`. W klastrze trafia do lidera każdej partycji (nowa ramka
+  `CommitForward`, bit funkcji `BUS_FEATURE_COMMIT_FORWARD`). W trakcie
+  aktualizacji klastra tryb `manual` może odpowiadać 503 `bus_not_leader`, aż
+  wszystkie węzły zostaną zaktualizowane.
+- Specyfikacja OpenAPI obejmuje nowe operacje (`busCommitOffsets`,
+  `busCommitOffsetsLegacy`); klienci C, C++, Java i C# w `clients/bus/`
+  domyślnie czytają w trybie `manual` i zatwierdzają przetworzone rekordy.
+- Nowy dokument `docs/BUS_REST_INTEGRACJA.md`: tryby dostarczania, źródło uid
+  klucza, `Content-Length`, limity, wersje mieszane.
+
 ### Przekazywanie zapisu i odczytu do lidera partycji (TB-04)
 
 - REST rekordów działa na każdym węźle, także na tym, który nie prowadzi

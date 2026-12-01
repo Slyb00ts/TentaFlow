@@ -55,8 +55,9 @@
 // Cluster routing (TB-04): a node that does not lead the topic hands the
 // request to the node that does, so both verbs work on any node.
 //
-// * 503 with `Retry-After: 1` - nothing was written or consumed, repeating in
-//   a moment is safe: `bus_not_leader`, `bus_not_enough_replicas`,
+// * 503 with `Retry-After: 1` - nothing was written or consumed (except a
+//   commit of a topic split between leaders, below), repeating in a moment is
+//   safe: `bus_not_leader`, `bus_not_enough_replicas`,
 //   `bus_partition_unavailable` (no leader at the moment, too few in-sync
 //   replicas, no assignment yet; also a topic whose partitions are led by
 //   several nodes, which is transient). The body is fixed text: no node ids,
@@ -65,9 +66,12 @@
 //   effect: `bus_forward_outcome_unknown` (no answer from the leader) and
 //   `bus_ack_timeout` (replicas did not acknowledge in time). A write may or
 //   may not be in the log: publish with an idempotency key or a producer
-//   identity before repeating it. A read may have consumed and committed
-//   records the caller never saw: a forwarded read is at-most-once when its
-//   reply is lost, a read served on the leader's own node at-least-once.
+//   identity before repeating it. An automatic (`commit=auto`) read may have
+//   consumed and committed records the caller never saw: it is at-most-once
+//   when its reply is lost; a manual read commits nothing and is simply
+//   repeated. A commit (idempotent) is repeated with the same body; for a
+//   topic split between leaders a 503 or 504 may have applied part of it, and
+//   repeating the whole body is safe.
 // * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
 // * 500 `internal_error` with `error.acked` - part of a multi-partition batch
@@ -79,6 +83,7 @@ use crate::auth::acl::Principal;
 use crate::auth::actor::ActorKind;
 use crate::bus::instance::BusInstanceId;
 use crate::bus::key_audit;
+use crate::bus::replication::consume_forward::ReadCommit;
 use crate::bus::{
     self, BusAction, BusCallContext, BusServiceError, FetchedRecordMeta, PublishBatch,
     PublishRecord, PublishResult,
@@ -103,13 +108,20 @@ use tentaflow_sdk_spec::{BusHeader as CborBusHeader, BusPublishInput, BusRecordI
 /// Same cap as the addon SDK's `bus_publish_v1` (`host_functions/bus.rs`'s
 /// `MAX_PUBLISH_RECORDS`) - one REST call is bounded the same way regardless
 /// of which boundary (WASM ABI or HTTP) it crosses.
-const MAX_PUBLISH_RECORDS: usize = 1000;
+pub(crate) const MAX_PUBLISH_RECORDS: usize = 1000;
 /// Mirrors `host_functions/bus.rs`'s `MAX_CONSUME_RECORDS`/`MAX_CONSUME_WAIT_MS`.
-const MAX_CONSUME_RECORDS: u32 = 1000;
-const DEFAULT_CONSUME_RECORDS: u32 = 100;
-const MAX_CONSUME_WAIT_MS: u32 = 5_000;
-const DEFAULT_CONSUME_WAIT_MS: u32 = 5_000;
-const CONSUME_RECORD_BYTE_ESTIMATE: usize = 1024;
+pub(crate) const MAX_CONSUME_RECORDS: u32 = 1000;
+pub(crate) const DEFAULT_CONSUME_RECORDS: u32 = 100;
+pub(crate) const MAX_CONSUME_WAIT_MS: u32 = 5_000;
+pub(crate) const DEFAULT_CONSUME_WAIT_MS: u32 = 5_000;
+pub(crate) const CONSUME_RECORD_BYTE_ESTIMATE: usize = 1024;
+/// Floor of the byte budget of one consume (`max(max_records x estimate, this)`).
+pub(crate) const MIN_CONSUME_BYTES: usize = 64 * 1024;
+/// The largest body of a commit request: 256 bytes per allowed entry
+/// (1024 entries, 256 KiB). A compact entry is at most 56 bytes, so a valid
+/// full body fits even with generous indentation.
+pub(crate) const MAX_COMMIT_BODY_BYTES: usize =
+    crate::bus::replication::commit_forward::MAX_COMMIT_OFFSETS * 256;
 
 /// Matches the primary, path-scoped form `POST|GET
 /// /v1/bus/instances/{instance_id}/topics/{topic}/records`
@@ -147,6 +159,28 @@ pub fn parse_bus_records_path(path: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
+/// Matches `POST /v1/bus/instances/{instance_id}/topics/{topic}/commit` and the
+/// instance-less shortcut `POST /v1/bus/topics/{topic}/commit`: the commit of a
+/// read made with `commit=manual`. Same shape rules as `parse_bus_records_path`.
+pub fn parse_bus_commit_path(path: &str) -> Option<(Option<&str>, &str)> {
+    if let Some(rest) = path.strip_prefix("/v1/bus/instances/") {
+        let (instance, after_instance) = rest.split_once("/topics/")?;
+        let topic = after_instance.strip_suffix("/commit")?;
+        if instance.is_empty() || instance.contains('/') || topic.is_empty() || topic.contains('/')
+        {
+            return None;
+        }
+        return Some((Some(instance), topic));
+    }
+    let rest = path.strip_prefix("/v1/bus/topics/")?;
+    let topic = rest.strip_suffix("/commit")?;
+    if topic.is_empty() || topic.contains('/') {
+        None
+    } else {
+        Some((None, topic))
+    }
+}
+
 /// Matches `GET /v1/bus/instances/{instance_id}/topics/{topic}/schemas/{schema_id}`
 /// (F4 B6): the schema a reader decodes a record of a binary topic with -
 /// `schema_id` is the id the record carried (the `schema_id` of the records
@@ -175,6 +209,7 @@ struct BusRecordsQuery {
     max_records: Option<u32>,
     wait_ms: Option<u32>,
     create_if_missing: Option<bool>,
+    commit: Option<ReadCommit>,
 }
 
 /// Same strict-parse shape as `api::legal::parse_query`/`api::frames::parse_query`
@@ -224,6 +259,16 @@ fn parse_query(raw: &str) -> std::result::Result<BusRecordsQuery, &'static str> 
                     return Err("duplicate_create_if_missing");
                 }
                 q.create_if_missing = Some(decoded == "true" || decoded == "1");
+            }
+            "commit" => {
+                if q.commit.is_some() {
+                    return Err("duplicate_commit");
+                }
+                q.commit = Some(match decoded.as_str() {
+                    "auto" => ReadCommit::Auto,
+                    "manual" => ReadCommit::Manual,
+                    _ => return Err("invalid_commit"),
+                });
             }
             _ => return Err("unknown_query_key"),
         }
@@ -1434,8 +1479,9 @@ fn serve_consume<B>(
         .min(MAX_CONSUME_WAIT_MS);
     let max_bytes = (max_records as usize)
         .saturating_mul(CONSUME_RECORD_BYTE_ESTIMATE)
-        .max(64 * 1024);
+        .max(MIN_CONSUME_BYTES);
 
+    let commit = query.commit.unwrap_or(ReadCommit::Auto);
     let ctx = actor.call_context(instance_id, None);
     // Open, fetch and commit are one blocking call: `open_consumer` opens a
     // full `Partition` (writer thread and directory flock included) per
@@ -1447,22 +1493,24 @@ fn serve_consume<B>(
     // projected through the caller's data-hiding rules - for a general key,
     // the topic-wide rule (`field_policies::resolve`).
     //
-    // The records are committed once fetched, since this thin endpoint has
-    // no separate commit call (PLAN §6.5 does not define one). Served on this
-    // node that is at-least-once: a commit that fails lets them be read
-    // again. Served by a leader on another node it is at-most-once when the
-    // reply is lost: the leader commits before it answers, and a reply that
-    // never arrives leaves the records consumed and not delivered (504, below).
-    // A caller that needs exactly-once or explicit ack should consume through
+    // `commit=auto` (the default): the records are committed once fetched,
+    // before the reply is written. Served on this node a failed commit lets
+    // them be read again, but a reply that never reaches the caller leaves
+    // them consumed and not delivered, on any node (at-most-once; a forwarded
+    // read ends as 504, below). `commit=manual`: nothing is committed; the
+    // position is the group's committed offset, moved only by the commit
+    // route, so a lost reply just means the same records come back
+    // (at-least-once). A caller that needs exactly-once should consume through
     // the mesh/addon path instead.
     let consumed = tokio::task::block_in_place(|| {
-        svc.consume_once(
+        svc.consume_once_with(
             &ctx,
             &group,
             topic,
             max_bytes,
             max_records as usize,
             max_wait_ms,
+            commit,
         )
     });
     let records = match consumed {
@@ -1477,15 +1525,21 @@ fn serve_consume<B>(
                 "bus read: a forwarded read got no answer"
             );
             facts.reason = Some("bus:ForwardOutcomeUnknown".to_string());
-            return error_response(
-                StatusCode::GATEWAY_TIMEOUT,
-                "bus_forward_outcome_unknown",
-                format!(
+            let message = match commit {
+                ReadCommit::Auto => format!(
                     "the read was handed to another node of the cluster and no answer came \
                      back; it may have consumed and committed records for group '{group}' \
                      that were not delivered. Check the group's offsets before relying on \
                      the next read"
                 ),
+                ReadCommit::Manual => "the read was handed to another node of the cluster and \
+                     no answer came back. Nothing was committed; repeat the read"
+                    .to_string(),
+            };
+            return error_response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "bus_forward_outcome_unknown",
+                message,
             );
         }
         Err(e) => {
@@ -1501,6 +1555,222 @@ fn serve_consume<B>(
         StatusCode::OK,
         serde_json::to_vec(&body).unwrap_or_default(),
     )
+}
+
+// ---- POST /v1/bus/instances/{instance_id}/topics/{topic}/commit -----------
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitBody {
+    offsets: Vec<CommitEntry>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommitEntry {
+    partition: u32,
+    offset: u64,
+}
+
+pub async fn handle_commit(
+    req: Request<Incoming>,
+    router: Arc<Router>,
+    instance: Option<String>,
+    topic: String,
+) -> std::result::Result<Response<OpenAIBody>, hyper::Error> {
+    let Some(db) = router.db.clone() else {
+        return Ok(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "internal_error",
+            "database unavailable".to_string(),
+        ));
+    };
+    Ok(commit(req, &db, instance.as_deref(), &topic).await)
+}
+
+/// Serves one commit request (the second half of a `commit=manual` read) and,
+/// for a general key, writes its audit row. Generic over the body so tests
+/// drive the production path with in-memory bodies.
+pub(crate) async fn commit<B>(
+    req: Request<B>,
+    db: &crate::db::DbPool,
+    instance: Option<&str>,
+    topic: &str,
+) -> Response<OpenAIBody>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let (peer_ip, user_agent) = request_origin(&req);
+    let mut facts = KeyAuditFacts::default();
+    let response = serve_commit(req, db, instance, topic, &mut facts).await;
+    audit_key_request(
+        db,
+        "bus.rest.commit",
+        instance,
+        topic,
+        response.status(),
+        facts,
+        peer_ip,
+        user_agent,
+    );
+    response
+}
+
+async fn serve_commit<B>(
+    req: Request<B>,
+    db: &crate::db::DbPool,
+    instance: Option<&str>,
+    topic: &str,
+    facts: &mut KeyAuditFacts,
+) -> Response<OpenAIBody>
+where
+    B: hyper::body::Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let principal = req.extensions().get::<Principal>().cloned();
+    let query = match parse_query(req.uri().query().unwrap_or("")) {
+        Ok(q) => q,
+        Err(e) => {
+            facts.reason = Some(e.to_string());
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                e.to_string(),
+            );
+        }
+    };
+    if query.max_records.is_some()
+        || query.wait_ms.is_some()
+        || query.create_if_missing.is_some()
+        || query.commit.is_some()
+    {
+        facts.reason = Some("query_not_applicable".to_string());
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "a commit takes only 'org_id' and 'group'".to_string(),
+        );
+    }
+    let actor = match resolve_actor(db, principal.as_ref(), &query, facts) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let Some(group) = query.group.clone().filter(|g| !g.is_empty()) else {
+        facts.reason = Some("missing_group".to_string());
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "missing required query parameter 'group'".to_string(),
+        );
+    };
+    if let RestCaller::ApiKey { uid } = &actor.caller {
+        if !api_key_owns_group(uid, &group) {
+            facts.reason = Some("api_key_group_not_owned".to_string());
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                format!(
+                    "a general API key commits only under its own consumer groups: \
+                     'k:{uid}' or 'k:{uid}.<name>'"
+                ),
+            );
+        }
+    }
+    // Committing needs exactly the right a read needs.
+    if let Err(resp) = precheck_api_key(db, &actor, instance, topic, BusAction::Consume, facts) {
+        return resp;
+    }
+    let (instance_id, svc) = match resolve_engine(db, instance) {
+        Ok(v) => v,
+        Err(resp) => {
+            facts.reason = Some("instance_unavailable".to_string());
+            return resp;
+        }
+    };
+    let body = match crate::api::bus_schema_rest::read_body_capped(req, MAX_COMMIT_BODY_BYTES).await
+    {
+        Ok(bytes) => bytes,
+        Err(crate::api::bus_schema_rest::BodyError::TooLarge) => {
+            facts.reason = Some("body_too_large".to_string());
+            return error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                format!("request body exceeds the {MAX_COMMIT_BODY_BYTES}-byte limit"),
+            );
+        }
+        Err(crate::api::bus_schema_rest::BodyError::Unreadable(message)) => {
+            facts.reason = Some("body_unreadable".to_string());
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                format!("failed to read request body: {message}"),
+            );
+        }
+    };
+    let parsed: CommitBody = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            facts.reason = Some("invalid_json".to_string());
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                format!("invalid JSON body: {e}"),
+            );
+        }
+    };
+    let offsets: Vec<(u32, u64)> = parsed
+        .offsets
+        .iter()
+        .map(|e| (e.partition, e.offset))
+        .collect();
+    let ctx = actor.call_context(instance_id, None);
+    let outcome =
+        tokio::task::block_in_place(|| svc.commit_offsets_progress(&ctx, &group, topic, &offsets));
+    // The audit counts the partitions actually committed, not those
+    // submitted: a topic split between leaders is committed leg by leg and
+    // a failing leg leaves the earlier ones applied (a 503/504 may therefore
+    // have applied part of the commit; repeating the same body is safe).
+    facts.records = Some(outcome.committed.len());
+    let committed = match outcome.error {
+        None => Ok(outcome.committed),
+        Some(e) => Err(e),
+    };
+    match committed {
+        Ok(done) => {
+            let body = serde_json::json!({
+                "committed": done
+                    .into_iter()
+                    .map(|(partition, offset)| serde_json::json!({
+                        "partition": partition,
+                        "offset": offset,
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            json_response(
+                StatusCode::OK,
+                serde_json::to_vec(&body).unwrap_or_default(),
+            )
+        }
+        Err(BusServiceError::ForwardOutcomeUnknown { leader_node_id }) => {
+            tracing::warn!(
+                leader = %leader_node_id, topic, group = %group,
+                "bus commit: a forwarded commit got no answer"
+            );
+            facts.reason = Some("bus:ForwardOutcomeUnknown".to_string());
+            error_response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "bus_forward_outcome_unknown",
+                "the commit was handed to another node of the cluster and no answer came back. \
+                 A commit is idempotent: repeat it with the same offsets"
+                    .to_string(),
+            )
+        }
+        Err(e) => {
+            facts.reason = Some(bus_error_reason(&e));
+            map_bus_error(&e)
+        }
+    }
 }
 
 /// Fixtures shared by the records REST tests below and the schema registry
@@ -2210,6 +2480,66 @@ mod tests {
             })
         }
 
+        /// One commit request through `commit` exactly as the router sends it.
+        /// `instance` is `None` for the instance-less shortcut.
+        fn send_commit(
+            &self,
+            instance: Option<&str>,
+            principal: Option<Principal>,
+            query: &str,
+            body: &str,
+        ) -> Reply {
+            let uri = match instance {
+                Some(i) => format!("/v1/bus/instances/{i}/topics/{TOPIC}/commit?{query}"),
+                None => format!("/v1/bus/topics/{TOPIC}/commit?{query}"),
+            };
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-length", body.len().to_string());
+            if let Some(p) = principal {
+                builder = builder.extension(p);
+            }
+            let req = builder
+                .extension(V1PeerIp("203.0.113.9".to_string()))
+                .body(Full::new(Bytes::from(body.to_string())))
+                .unwrap();
+            let (db, instance) = (self.db(), instance.map(str::to_string));
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let resp =
+                    tokio::spawn(async move { commit(req, &db, instance.as_deref(), TOPIC).await })
+                        .await
+                        .expect("request task");
+                let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let bytes = resp
+                    .into_body()
+                    .collect()
+                    .await
+                    .expect("collect body")
+                    .to_bytes();
+                Reply {
+                    status,
+                    json: serde_json::from_slice(&bytes).expect("json body"),
+                    correlation_header: None,
+                    retry_after,
+                }
+            })
+        }
+
+        fn commit_as(&self, principal: Option<Principal>, query: &str, body: &str) -> Reply {
+            self.send_commit(Some(self.instance.as_str()), principal, query, body)
+        }
+
         fn audit_rows(&self, action: &str) -> Vec<crate::db::models::AuditLogEntry> {
             crate::db::repository::list_audit_logs(
                 &self.state.db,
@@ -2260,6 +2590,11 @@ mod tests {
 
     fn org_query() -> String {
         format!("org_id={ORG}")
+    }
+
+    /// The query of a commit: `org_id` and `group` only.
+    fn commit_query(group: &str) -> String {
+        format!("org_id={ORG}&group={group}")
     }
 
     fn group_query(group: &str) -> String {
@@ -3612,7 +3947,7 @@ mod tests {
     // ---- Forwarding to the partition leader (TB-04 K3) ----------------------
 
     /// How the link from the node under test to the leader behaves.
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
     enum Link {
         /// A forwarded request reaches the leader's engine and its answer
         /// comes back.
@@ -3622,6 +3957,9 @@ mod tests {
         /// The leader carries the request out and the answer is lost on the
         /// way back.
         LostReply,
+        /// A leader from before manual reads (no commit bit): an ordinary
+        /// request reaches it, a manual read or a commit is never sent.
+        OldLeader,
     }
 
     /// The replication side of a node that follows every partition of a
@@ -3631,9 +3969,13 @@ mod tests {
         leader: Arc<bus::BusService>,
         leader_instance: String,
         roles: Vec<bus::PartitionRole>,
-        link: Link,
+        link: std::sync::Mutex<Link>,
         publish_calls: std::sync::atomic::AtomicU32,
         consume_calls: std::sync::atomic::AtomicU32,
+        commit_calls: std::sync::atomic::AtomicU32,
+        /// When set, every commit after the first one behaves like this link
+        /// (a split-topic commit whose second leg cannot be completed).
+        link_after_first_commit: std::sync::Mutex<Option<Link>>,
     }
 
     impl LoopbackCoordinator {
@@ -3646,10 +3988,27 @@ mod tests {
                 leader_instance: leader.instance_id().to_string(),
                 leader,
                 roles,
-                link,
+                link: std::sync::Mutex::new(link),
                 publish_calls: std::sync::atomic::AtomicU32::new(0),
                 consume_calls: std::sync::atomic::AtomicU32::new(0),
+                commit_calls: std::sync::atomic::AtomicU32::new(0),
+                link_after_first_commit: std::sync::Mutex::new(None),
             })
+        }
+
+        fn link(&self) -> Link {
+            *self.link.lock().unwrap()
+        }
+
+        /// From the second commit on, forwarded commits meet `link` (or the
+        /// ordinary link again, for `None`).
+        fn set_link_after_first_commit(&self, link: Option<Link>) {
+            *self.link_after_first_commit.lock().unwrap() = link;
+        }
+
+        /// Changes how the link behaves from now on (a network that comes back).
+        fn set_link(&self, link: Link) {
+            *self.link.lock().unwrap() = link;
         }
 
         /// Follows the one partition of a topic led by `node-a`.
@@ -3767,13 +4126,13 @@ mod tests {
             use bus::replication::forward::ForwardedPublishHandler;
             self.publish_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let link = self.link;
+            let link = self.link();
             match link {
-                Link::Up | Link::LostReply => {
+                Link::Up | Link::LostReply | Link::OldLeader => {
                     request.instance_id = self.leader_instance.clone();
                     let reply = self.leader.publish_forwarded("node-b", request);
                     match link {
-                        Link::Up => Ok(reply),
+                        Link::Up | Link::OldLeader => Ok(reply),
                         _ => Err(Self::lost(link, "publish")),
                     }
                 }
@@ -3791,19 +4150,65 @@ mod tests {
             bus::replication::forward::ForwardUnavailable,
         > {
             use bus::replication::forward::ForwardedPublishHandler;
+            let link = self.link();
+            if link == Link::OldLeader && request.manual {
+                // The sender's feature gate: never handed to the leader.
+                return Err(
+                    bus::replication::forward::ForwardUnavailable::PeerCannotForward(
+                        "node-a".to_string(),
+                    ),
+                );
+            }
             self.consume_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let link = self.link;
             match link {
-                Link::Up | Link::LostReply => {
+                Link::Up | Link::LostReply | Link::OldLeader => {
                     request.instance_id = self.leader_instance.clone();
                     let reply = self.leader.consume_forwarded("node-b", request);
                     match link {
-                        Link::Up => Ok(reply),
+                        Link::Up | Link::OldLeader => Ok(reply),
                         _ => Err(Self::lost(link, "consume")),
                     }
                 }
                 Link::Down => Err(Self::lost(link, "consume")),
+            }
+        }
+        fn forward_commit(
+            &self,
+            _target: &str,
+            mut request: bus::replication::frames::CommitForward,
+            _timeout: std::time::Duration,
+            _still_valid: &dyn Fn() -> bool,
+        ) -> std::result::Result<
+            bus::replication::frames::CommitForwardReply,
+            bus::replication::forward::ForwardUnavailable,
+        > {
+            use bus::replication::forward::ForwardedPublishHandler;
+            let later_link = if Self::calls(&self.commit_calls) >= 1 {
+                *self.link_after_first_commit.lock().unwrap()
+            } else {
+                None
+            };
+            let link = later_link.unwrap_or_else(|| self.link());
+            if link == Link::OldLeader {
+                return Err(
+                    bus::replication::forward::ForwardUnavailable::PeerCannotForward(
+                        "node-a".to_string(),
+                    ),
+                );
+            }
+            self.commit_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match link {
+                Link::Up | Link::LostReply => {
+                    request.instance_id = self.leader_instance.clone();
+                    let reply = self.leader.commit_forwarded("node-b", request);
+                    match link {
+                        Link::Up => Ok(reply),
+                        _ => Err(Self::lost(link, "commit")),
+                    }
+                }
+                _ => Err(Self::lost(link, "commit")),
             }
         }
     }
@@ -4430,5 +4835,808 @@ mod tests {
                 assert!(!message.contains(leak), "'{leak}' leaked: {message}");
             }
         }
+    }
+    // ---- Manual commit (O1b) --------------------------------------------------
+
+    fn publish_ids(fx: &KeyFixture, writer: &str, ids: std::ops::RangeInclusive<u32>) {
+        let body = ids
+            .map(|n| ndjson(&format!(r#"{{"id":{n}}}"#)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let published = fx.publish_as(key_principal(writer), &org_query(), &body);
+        assert_eq!(published.status, StatusCode::OK, "{}", published.json);
+    }
+
+    fn ids(reply: &Reply) -> Vec<u64> {
+        payloads(reply)
+            .iter()
+            .map(|p| p["id"].as_u64().expect("id"))
+            .collect()
+    }
+
+    fn manual_query(group: &str, extra: &str) -> String {
+        format!("{}&commit=manual{extra}", group_query(group))
+    }
+
+    fn commit_body(offsets: &[(u32, u64)]) -> String {
+        let entries: Vec<String> = offsets
+            .iter()
+            .map(|(p, o)| format!(r#"{{"partition":{p},"offset":{o}}}"#))
+            .collect();
+        format!(r#"{{"offsets":[{}]}}"#, entries.join(","))
+    }
+
+    fn committed(reply: &Reply) -> Vec<(u64, u64)> {
+        reply.json["committed"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no committed array: {}", reply.json))
+            .iter()
+            .map(|c| {
+                (
+                    c["partition"].as_u64().unwrap(),
+                    c["offset"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// The group's committed offset as `engine` stores it (read straight from
+    /// the offset store, so the check does not depend on any caller's rights).
+    fn stored_offset(
+        engine: &Arc<bus::BusService>,
+        group: &str,
+        topic: &str,
+        partition: u32,
+    ) -> u64 {
+        engine
+            .group_committed_offset(ORG, group, topic, partition)
+            .unwrap()
+    }
+
+    #[test]
+    fn parse_bus_commit_path_matches_only_the_commit_shapes() {
+        assert_eq!(
+            parse_bus_commit_path("/v1/bus/instances/tentabus-0a1b2c3d/topics/orders/commit"),
+            Some((Some("tentabus-0a1b2c3d"), "orders"))
+        );
+        assert_eq!(
+            parse_bus_commit_path("/v1/bus/topics/orders/commit"),
+            Some((None, "orders"))
+        );
+        for no in [
+            "/v1/bus/topics/orders/records",
+            "/v1/bus/topics/orders/commit/",
+            "/v1/bus/topics//commit",
+            "/v1/bus/topics/a/b/commit",
+            "/v1/bus/instances//topics/orders/commit",
+            "/v1/bus/instances/i/topics/a/b/commit",
+            "/v1/bus/commit",
+        ] {
+            assert_eq!(parse_bus_commit_path(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn parse_query_reads_the_commit_mode_strictly() {
+        assert_eq!(
+            parse_query("commit=manual").unwrap().commit,
+            Some(ReadCommit::Manual)
+        );
+        assert_eq!(
+            parse_query("commit=auto").unwrap().commit,
+            Some(ReadCommit::Auto)
+        );
+        assert_eq!(parse_query("").unwrap().commit, None);
+        assert_eq!(parse_query("commit=banana").unwrap_err(), "invalid_commit");
+        assert_eq!(parse_query("commit=").unwrap_err(), "invalid_commit");
+        assert_eq!(
+            parse_query("commit=auto&commit=manual").unwrap_err(),
+            "duplicate_commit"
+        );
+    }
+
+    /// A manual read leaves the group where it is: the same records come back
+    /// until the caller commits what it processed, and the commit moves the
+    /// next read on. The default stays the automatic read.
+    #[test]
+    fn a_manual_read_commits_nothing_and_repeats_until_the_offsets_are_committed() {
+        let fx = key_fixture("cccc5001");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=3);
+
+        let query = manual_query(&group, "&max_records=2");
+        let first = fx.consume_as(key_principal(&reader), &query);
+        assert_eq!(first.status, StatusCode::OK, "{}", first.json);
+        assert_eq!(ids(&first), vec![1, 2]);
+        assert_eq!(first.json["records"][1]["offset"], 1);
+        let again = fx.consume_as(key_principal(&reader), &query);
+        assert_eq!(ids(&again), vec![1, 2], "nothing was committed");
+        assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 0);
+
+        let done = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 2)]),
+        );
+        assert_eq!(done.status, StatusCode::OK, "{}", done.json);
+        assert_eq!(committed(&done), vec![(0, 2)]);
+        let next = fx.consume_as(key_principal(&reader), &query);
+        assert_eq!(ids(&next), vec![3], "the read continues after the commit");
+        let end = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 3)]),
+        );
+        assert_eq!(committed(&end), vec![(0, 3)]);
+        let empty = fx.consume_as(key_principal(&reader), &query);
+        assert!(ids(&empty).is_empty());
+
+        // The default is untouched: the read commits what it returns.
+        let auto = format!("k:{reader}.auto");
+        let q = group_query(&auto);
+        assert_eq!(
+            ids(&fx.consume_as(key_principal(&reader), &q)),
+            vec![1, 2, 3]
+        );
+        assert!(ids(&fx.consume_as(key_principal(&reader), &q)).is_empty());
+        let explicit = fx.consume_as(key_principal(&reader), &format!("{q}&commit=auto"));
+        assert_eq!(explicit.status, StatusCode::OK);
+
+        let bad = fx.consume_as(key_principal(&reader), &format!("{q}&commit=banana"));
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.json);
+        assert_eq!(bad.json["error"]["code"], "invalid_request_error");
+    }
+
+    /// The point of the manual mode: a reply the caller never receives costs
+    /// nothing, because nothing was committed on its way out. The automatic
+    /// read, which commits before it answers, loses those records.
+    #[test]
+    fn a_manual_read_whose_reply_is_thrown_away_is_read_again() {
+        let fx = key_fixture("cccc5002");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        publish_ids(&fx, &writer, 1..=2);
+
+        let manual = manual_query(&format!("k:{reader}"), "");
+        drop(fx.consume_as(key_principal(&reader), &manual));
+        let again = fx.consume_as(key_principal(&reader), &manual);
+        assert_eq!(
+            ids(&again),
+            vec![1, 2],
+            "the reply that was lost is read again"
+        );
+
+        let auto = group_query(&format!("k:{reader}.auto"));
+        drop(fx.consume_as(key_principal(&reader), &auto));
+        let gone = fx.consume_as(key_principal(&reader), &auto);
+        assert!(
+            ids(&gone).is_empty(),
+            "an automatic read commits before it answers"
+        );
+    }
+
+    /// A commit is idempotent: an offset at or below the committed one is a
+    /// no-op answered with the real offset, one past what can be read is
+    /// refused and writes nothing.
+    #[test]
+    fn a_commit_is_idempotent_and_never_moves_a_group_back_or_past_the_end() {
+        let fx = key_fixture("cccc5003");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        let q = commit_query(&group);
+        publish_ids(&fx, &writer, 1..=3);
+
+        let commit =
+            |offset: u64| fx.commit_as(key_principal(&reader), &q, &commit_body(&[(0, offset)]));
+        assert_eq!(committed(&commit(2)), vec![(0, 2)]);
+        assert_eq!(committed(&commit(2)), vec![(0, 2)], "the same commit again");
+        let stale = commit(1);
+        assert_eq!(stale.status, StatusCode::OK, "{}", stale.json);
+        assert_eq!(
+            committed(&stale),
+            vec![(0, 2)],
+            "a stale commit changes nothing"
+        );
+        assert_eq!(committed(&commit(0)), vec![(0, 2)]);
+
+        let past = commit(4);
+        assert_eq!(past.status, StatusCode::BAD_REQUEST, "{}", past.json);
+        assert_eq!(past.json["error"]["code"], "invalid_request_error");
+        let after = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(ids(&after), vec![3], "the refused commit wrote nothing");
+
+        assert_eq!(
+            committed(&commit(3)),
+            vec![(0, 3)],
+            "the end itself is a valid commit"
+        );
+        assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 3);
+    }
+
+    #[test]
+    fn a_commit_names_real_partitions_once_in_a_well_formed_body() {
+        let fx = key_fixture("cccc5004");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let q = commit_query(&format!("k:{reader}"));
+        publish_ids(&fx, &writer, 1..=2);
+        for (what, body) in [
+            ("unknown partition", commit_body(&[(5, 1)])),
+            ("duplicate partition", commit_body(&[(0, 1), (0, 2)])),
+            ("no offsets", r#"{"offsets":[]}"#.to_string()),
+            ("missing offsets", "{}".to_string()),
+            (
+                "unknown field",
+                r#"{"offsets":[{"partition":0,"offset":1}],"x":1}"#.to_string(),
+            ),
+            (
+                "unknown entry field",
+                r#"{"offsets":[{"partition":0,"offset":1,"x":1}]}"#.to_string(),
+            ),
+            ("not JSON", "offsets".to_string()),
+            (
+                "negative offset",
+                r#"{"offsets":[{"partition":0,"offset":-1}]}"#.to_string(),
+            ),
+        ] {
+            let reply = fx.commit_as(key_principal(&reader), &q, &body);
+            assert_eq!(
+                reply.status,
+                StatusCode::BAD_REQUEST,
+                "{what}: {}",
+                reply.json
+            );
+            assert_eq!(
+                reply.json["error"]["code"], "invalid_request_error",
+                "{what}"
+            );
+        }
+        let missing_group = fx.commit_as(
+            key_principal(&reader),
+            &org_query(),
+            &commit_body(&[(0, 1)]),
+        );
+        assert_eq!(missing_group.status, StatusCode::BAD_REQUEST);
+        let none = fx.consume_as(
+            key_principal(&reader),
+            &manual_query(&format!("k:{reader}"), ""),
+        );
+        assert_eq!(ids(&none), vec![1, 2], "no refused commit wrote anything");
+    }
+
+    #[test]
+    fn a_commit_takes_only_org_and_group_in_its_query() {
+        let fx = key_fixture("cccc5009");
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        let body = commit_body(&[(0, 0)]);
+        for extra in [
+            "&wait_ms=5",
+            "&max_records=2",
+            "&commit=manual",
+            "&create_if_missing=true",
+        ] {
+            let q = format!("org_id={ORG}&group={group}{extra}");
+            let reply = fx.commit_as(key_principal(&reader), &q, &body);
+            assert_eq!(
+                reply.status,
+                StatusCode::BAD_REQUEST,
+                "{extra}: {}",
+                reply.json
+            );
+            assert_eq!(reply.json["error"]["code"], "invalid_request_error");
+        }
+    }
+
+    #[test]
+    fn a_commit_body_over_the_cap_is_a_413() {
+        let fx = key_fixture("cccc5005");
+        let reader = fx.key(&["read"]);
+        let q = commit_query(&format!("k:{reader}"));
+        let big = format!(
+            r#"{{"offsets":[],"pad":"{}"}}"#,
+            "x".repeat(MAX_COMMIT_BODY_BYTES)
+        );
+        let reply = fx.commit_as(key_principal(&reader), &q, &big);
+        assert_eq!(
+            reply.status,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{}",
+            reply.json
+        );
+        assert_eq!(reply.json["error"]["code"], "payload_too_large");
+    }
+
+    /// Committing is reading: the same right, the same group rule, refused
+    /// before the instance is looked up, and a user must belong to the
+    /// organisation.
+    #[test]
+    fn a_commit_needs_the_read_right_the_keys_own_group_and_a_member() {
+        let fx = key_fixture("cccc5006");
+        let reader = fx.key(&["read"]);
+        let writer = fx.key(&["write"]);
+        let nobody = fx.key(&[]);
+        let body = commit_body(&[(0, 0)]);
+
+        for (key, who) in [(&nobody, "no grant"), (&writer, "write only")] {
+            let q = commit_query(&format!("k:{key}"));
+            let real = fx.commit_as(key_principal(key), &q, &body);
+            assert_eq!(real.status, StatusCode::FORBIDDEN, "{who}: {}", real.json);
+            let unknown = fx.send_commit(Some("tentabus-deadbeef"), key_principal(key), &q, &body);
+            assert_eq!(
+                unknown.status,
+                StatusCode::FORBIDDEN,
+                "{who} learns nothing of the instance"
+            );
+        }
+        let foreign = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&format!("k:{writer}")),
+            &body,
+        );
+        assert_eq!(foreign.status, StatusCode::FORBIDDEN, "{}", foreign.json);
+        let plain = fx.commit_as(key_principal(&reader), &commit_query("lis"), &body);
+        assert_eq!(
+            plain.status,
+            StatusCode::FORBIDDEN,
+            "a key commits under its own groups only"
+        );
+        let own = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&format!("k:{reader}.lis")),
+            &body,
+        );
+        assert_eq!(own.status, StatusCode::OK, "{}", own.json);
+        let unauthenticated = fx.commit_as(None, &commit_query("lis"), &body);
+        assert_eq!(unauthenticated.status, StatusCode::UNAUTHORIZED);
+
+        let outsider = Some(Principal::User {
+            user_id: "u-outsider".to_string(),
+            role: "user".to_string(),
+        });
+        let refused = fx.commit_as(outsider, &commit_query("lis"), &body);
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.json);
+
+        {
+            let conn = fx.state.db.write().unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO user_accounts (id, username, password_hash, display_name) \
+                 VALUES ('u-member', 'member', 'x', 'Member')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+                 VALUES (?1, 'u-member', 'role-supervisor', '2026-09-29T00:00:00Z', 'test')",
+                rusqlite::params![ORG],
+            )
+            .unwrap();
+        }
+        fx.grant("u-member", "bus.read");
+        let member = || {
+            Some(Principal::User {
+                user_id: "u-member".to_string(),
+                role: "user".to_string(),
+            })
+        };
+        let ok = fx.commit_as(member(), &commit_query("lis"), &body);
+        assert_eq!(ok.status, StatusCode::OK, "{}", ok.json);
+        let key_group = fx.commit_as(member(), &commit_query(&format!("k:{reader}")), &body);
+        assert_eq!(
+            key_group.status,
+            StatusCode::FORBIDDEN,
+            "{}",
+            key_group.json
+        );
+        assert_eq!(
+            fx.audit_rows("bus.consume.commit").len(),
+            1,
+            "the user's commit is audited"
+        );
+    }
+
+    #[test]
+    fn a_commit_to_a_paused_group_is_a_409() {
+        let fx = key_fixture("cccc5007");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=2);
+        let read = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(ids(&read), vec![1, 2]);
+        fx.svc
+            .pause_group(&fx.user_ctx("u-admin"), &group, TOPIC)
+            .expect("pause");
+        let reply = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 2)]),
+        );
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.json);
+        assert_eq!(reply.json["error"]["code"], "bus_group_paused");
+        fx.svc
+            .resume_group(&fx.user_ctx("u-admin"), &group, TOPIC)
+            .expect("resume");
+        assert_eq!(
+            stored_offset(&fx.svc, &group, TOPIC, 0),
+            0,
+            "nothing was committed while paused"
+        );
+    }
+
+    /// The instance-less shortcut commits like the primary form, and a key's
+    /// commit is audited as its own action.
+    #[test]
+    fn the_shortcut_commit_works_and_a_key_commit_is_audited() {
+        let fx = key_fixture("cccc5008");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=2);
+        let shortcut = fx.send_commit(
+            None,
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 2)]),
+        );
+        assert_eq!(shortcut.status, StatusCode::OK, "{}", shortcut.json);
+        assert_eq!(committed(&shortcut), vec![(0, 2)]);
+        let rows = fx.audit_rows("bus.rest.commit");
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]
+                .details
+                .as_deref()
+                .unwrap_or_default()
+                .contains(&reader),
+            "{:?}",
+            rows[0].details
+        );
+    }
+
+    /// A node that does not lead the topic reads without committing and
+    /// commits on the leader: the leader's stored offset moves only with the
+    /// commit, and the next read (from either node) continues after it.
+    #[test]
+    fn manual_read_and_commit_through_a_follower_reach_the_leader() {
+        let (fx, leader, coordinator, _dir) = follower_fixture("cccc5101", "dddd5101", Link::Up);
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=3);
+
+        let q = manual_query(&group, "&max_records=2");
+        let first = fx.consume_as(key_principal(&reader), &q);
+        assert_eq!(first.status, StatusCode::OK, "{}", first.json);
+        assert_eq!(ids(&first), vec![1, 2]);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            0,
+            "the leader committed nothing"
+        );
+        assert_eq!(ids(&fx.consume_as(key_principal(&reader), &q)), vec![1, 2]);
+
+        let done = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 2)]),
+        );
+        assert_eq!(done.status, StatusCode::OK, "{}", done.json);
+        assert_eq!(committed(&done), vec![(0, 2)]);
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.commit_calls), 1);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            2,
+            "committed on the leader"
+        );
+        assert_eq!(ids(&fx.consume_as(key_principal(&reader), &q)), vec![3]);
+        let leader_ctx = BusCallContext {
+            instance_id: BusInstanceId::parse(leader.instance_id()).unwrap(),
+            org_id: ORG.to_string(),
+            actor: Some("u-admin".to_string()),
+            actor_kind: ActorKind::User,
+            correlation_id: None,
+            origin: "test".to_string(),
+        };
+        let on_leader = leader
+            .consume_once_with(&leader_ctx, &group, TOPIC, 4096, 10, 0, ReadCommit::Manual)
+            .expect("the leader's own manual read");
+        assert_eq!(
+            on_leader.len(),
+            1,
+            "the leader reads on from the same offset"
+        );
+    }
+
+    /// The reply of a forwarded manual read is lost on its way back: the
+    /// leader carried the read out and committed nothing, so the records are
+    /// read again. (The automatic read is the one that loses them:
+    /// `rest_answers_504_when_the_outcome_of_a_forwarded_call_is_unknown`.)
+    #[test]
+    fn a_forwarded_manual_read_whose_reply_is_lost_is_read_again() {
+        let (fx, leader, coordinator, _dir) =
+            follower_fixture("cccc5102", "dddd5102", Link::LostReply);
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        // The write is forwarded too and its reply lost, but it did land.
+        let lost = fx.publish_as(key_principal(&writer), &org_query(), &ndjson(r#"{"id":1}"#));
+        assert_eq!(lost.status, StatusCode::GATEWAY_TIMEOUT);
+
+        let read = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(read.status, StatusCode::GATEWAY_TIMEOUT, "{}", read.json);
+        assert_eq!(read.json["error"]["code"], "bus_forward_outcome_unknown");
+        let message = read.json["error"]["message"].as_str().unwrap();
+        assert!(message.contains("Nothing was committed"), "{message}");
+        assert!(!message.contains("committed records"), "{message}");
+        assert_no_topology(&read);
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.consume_calls), 1);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            0,
+            "nothing was committed"
+        );
+
+        coordinator.set_link(Link::Up);
+        let again = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(again.status, StatusCode::OK, "{}", again.json);
+        assert_eq!(ids(&again), vec![1], "the same record comes back");
+    }
+
+    /// A commit whose reply is lost did happen; repeating it with the same
+    /// offsets is safe and leaves the state of one commit.
+    #[test]
+    fn a_commit_that_got_no_answer_can_be_repeated() {
+        let (fx, leader, coordinator, _dir) = follower_fixture("cccc5103", "dddd5103", Link::Up);
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=2);
+        let q = commit_query(&group);
+        let body = commit_body(&[(0, 2)]);
+
+        coordinator.set_link(Link::LostReply);
+        let lost = fx.commit_as(key_principal(&reader), &q, &body);
+        assert_eq!(lost.status, StatusCode::GATEWAY_TIMEOUT, "{}", lost.json);
+        assert_eq!(lost.retry_after, None);
+        assert_eq!(lost.json["error"]["code"], "bus_forward_outcome_unknown");
+        assert!(lost.json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("idempotent"));
+        assert_no_topology(&lost);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            2,
+            "the leader did commit"
+        );
+
+        coordinator.set_link(Link::Up);
+        let again = fx.commit_as(key_principal(&reader), &q, &body);
+        assert_eq!(again.status, StatusCode::OK, "{}", again.json);
+        assert_eq!(committed(&again), vec![(0, 2)]);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            2,
+            "the state of a single commit"
+        );
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.commit_calls), 2);
+    }
+
+    #[test]
+    fn a_commit_that_could_not_be_sent_is_a_retryable_503() {
+        const N: u64 = 3;
+        let (fx, leader, coordinator, _dir) = follower_fixture("cccc5104", "dddd5104", Link::Up);
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=N as u32);
+        let q = commit_query(&group);
+        let body = commit_body(&[(0, N)]);
+
+        coordinator.set_link(Link::Down);
+        let refused = fx.commit_as(key_principal(&reader), &q, &body);
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            refused.json
+        );
+        assert_eq!(refused.retry_after.as_deref(), Some("1"));
+        assert_eq!(refused.json["error"]["code"], "bus_not_leader");
+        assert_no_topology(&refused);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            0,
+            "the refused commit wrote nothing"
+        );
+        coordinator.set_link(Link::Up);
+        let retried = fx.commit_as(key_principal(&reader), &q, &body);
+        assert_eq!(retried.status, StatusCode::OK, "{}", retried.json);
+        assert_eq!(committed(&retried), vec![(0, N)]);
+        assert_eq!(stored_offset(&leader, &group, TOPIC, 0), N);
+    }
+
+    /// During a rolling upgrade the leader may predate manual reads: it would
+    /// ignore `manual` and commit. Neither a manual read nor a commit is sent
+    /// to it; they answer 503 `bus_not_leader` until it is upgraded, and an
+    /// ordinary read still works.
+    #[test]
+    fn a_leader_without_the_commit_bit_is_sent_neither_a_manual_read_nor_a_commit() {
+        let (fx, leader, coordinator, _dir) =
+            follower_fixture("cccc5105", "dddd5105", Link::OldLeader);
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=1);
+
+        let manual = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(
+            manual.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            manual.json
+        );
+        assert_eq!(manual.retry_after.as_deref(), Some("1"));
+        assert_eq!(manual.json["error"]["code"], "bus_not_leader");
+        let commit = fx.commit_as(
+            key_principal(&reader),
+            &commit_query(&group),
+            &commit_body(&[(0, 1)]),
+        );
+        assert_eq!(
+            commit.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{}",
+            commit.json
+        );
+        assert_eq!(commit.json["error"]["code"], "bus_not_leader");
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.consume_calls), 0);
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.commit_calls), 0);
+        assert_eq!(
+            stored_offset(&leader, &group, TOPIC, 0),
+            0,
+            "nothing was consumed"
+        );
+
+        let auto = fx.consume_as(key_principal(&reader), &group_query(&group));
+        assert_eq!(auto.status, StatusCode::OK, "{}", auto.json);
+        assert_eq!(ids(&auto), vec![1]);
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.consume_calls), 1);
+    }
+
+    /// A topic led by several nodes: the manual read of every leg commits
+    /// nothing, and one commit is split by leader, each leader getting only
+    /// the partitions it leads.
+    #[test]
+    fn a_commit_of_a_split_topic_goes_to_each_leader_for_its_partitions() {
+        let (fx, admin, coordinator, _dir) = split_topic("cccc5106", "dddd5106", 2);
+        let read = || {
+            fx.svc
+                .consume_once_with(
+                    &admin,
+                    "reader-group",
+                    "wide",
+                    1024,
+                    usize::MAX,
+                    0,
+                    ReadCommit::Manual,
+                )
+                .expect("a manual read of a split topic")
+        };
+        assert_eq!(read().len(), 3, "both legs answer");
+        assert_eq!(read().len(), 3, "and neither committed");
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.commit_calls), 0);
+
+        let done = fx
+            .svc
+            .commit_offsets(&admin, "reader-group", "wide", &[(1, 1), (0, 2)])
+            .expect("one commit across two leaders");
+        assert_eq!(done, vec![(0, 2), (1, 1)]);
+        assert_eq!(
+            LoopbackCoordinator::calls(&coordinator.commit_calls),
+            2,
+            "one frame per leader"
+        );
+        assert!(read().is_empty(), "everything read was committed");
+        let leader_group = |p| stored_offset(&coordinator.leader, "reader-group", "wide", p);
+        assert_eq!((leader_group(0), leader_group(1)), (2, 1));
+    }
+
+    /// A topic split between leaders is committed leg by leg: when the second
+    /// leg cannot be completed (503 when nothing reached it, 504 when its
+    /// answer was lost) the first stays applied, the audit row says the commit
+    /// was incomplete, and repeating the identical commit completes it.
+    #[test]
+    fn a_split_commit_whose_second_leg_fails_leaves_the_first_applied_and_can_be_repeated() {
+        for (link, expect_unknown) in [(Link::Down, false), (Link::LostReply, true)] {
+            let (fx, admin, coordinator, _dir) = split_topic(
+                if expect_unknown {
+                    "cccc5108"
+                } else {
+                    "cccc5109"
+                },
+                if expect_unknown {
+                    "dddd5108"
+                } else {
+                    "dddd5109"
+                },
+                2,
+            );
+            let offsets = [(0u32, 2u64), (1, 1)];
+            coordinator.set_link_after_first_commit(Some(link));
+            let first = fx
+                .svc
+                .commit_offsets_progress(&admin, "reader-group", "wide", &offsets);
+            let error = first.error.as_ref().expect("the second leg fails");
+            if expect_unknown {
+                assert!(
+                    matches!(error, BusServiceError::ForwardOutcomeUnknown { .. }),
+                    "{error:?}"
+                );
+            } else {
+                assert!(
+                    matches!(error, BusServiceError::NotLeader { .. }),
+                    "{error:?}"
+                );
+                assert_eq!(
+                    map_bus_error(error).status(),
+                    StatusCode::SERVICE_UNAVAILABLE
+                );
+            }
+            assert_eq!(first.committed, vec![(0, 2)], "the first leg applied");
+            let leader_group = |p| stored_offset(&coordinator.leader, "reader-group", "wide", p);
+            assert_eq!(leader_group(0), 2, "partition 0 is stored on its leader");
+            // A lost reply means the second leg ran on its leader; a link that
+            // was down means it never did.
+            assert_eq!(leader_group(1), if expect_unknown { 1 } else { 0 });
+            let rows = fx.audit_rows("bus.consume.commit");
+            let details = rows
+                .iter()
+                .filter_map(|r| r.details.clone())
+                .collect::<Vec<_>>()
+                .join(" | ");
+            assert!(details.contains("partitions=1 complete=false"), "{details}");
+
+            coordinator.set_link_after_first_commit(None);
+            let again = fx
+                .svc
+                .commit_offsets(&admin, "reader-group", "wide", &offsets)
+                .expect("the identical commit completes");
+            assert_eq!(again, vec![(0, 2), (1, 1)]);
+            assert_eq!((leader_group(0), leader_group(1)), (2, 1));
+        }
+    }
+
+    /// A commit of a partition nobody is known to lead is refused whole,
+    /// before anything is written.
+    #[test]
+    fn a_commit_with_a_leaderless_partition_is_refused_whole() {
+        let (fx, admin, coordinator, _dir) = split_topic("cccc5107", "dddd5107", 1);
+        let leader = Arc::clone(&coordinator.leader);
+        let coordinator = LoopbackCoordinator::new(
+            leader,
+            vec![
+                bus::PartitionRole::Follower {
+                    leader_node_id: "node-a".to_string(),
+                    epoch: 1,
+                },
+                bus::PartitionRole::Follower {
+                    leader_node_id: String::new(),
+                    epoch: 1,
+                },
+            ],
+            Link::Up,
+        );
+        fx.svc.set_replication(coordinator.clone());
+        let err = fx
+            .svc
+            .commit_offsets(&admin, "reader-group", "wide", &[(0, 1), (1, 1)])
+            .unwrap_err();
+        assert!(matches!(err, BusServiceError::NotLeader { .. }), "{err:?}");
+        assert_eq!(LoopbackCoordinator::calls(&coordinator.commit_calls), 0);
     }
 }

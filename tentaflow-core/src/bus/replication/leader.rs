@@ -1426,6 +1426,8 @@ pub(crate) fn frame_kind_name(frame: &ReplFrame) -> &'static str {
         ReplFrame::ConsumeForwardReply(_) => "ConsumeForwardReply",
         ReplFrame::TransferForward(_) => "TransferForward",
         ReplFrame::TransferForwardReply(_) => "TransferForwardReply",
+        ReplFrame::CommitForward(_) => "CommitForward",
+        ReplFrame::CommitForwardReply(_) => "CommitForwardReply",
     }
 }
 

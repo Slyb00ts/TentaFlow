@@ -13,6 +13,8 @@ pub mod comfyui;
 
 pub mod openapi;
 
+mod openapi_bus;
+
 pub mod server;
 
 pub use types::*;
