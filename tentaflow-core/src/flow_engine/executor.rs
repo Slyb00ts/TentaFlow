@@ -1820,7 +1820,7 @@ fn last_assistant_has_tool_calls(envelope: &FlowEnvelope) -> bool {
 /// trwać do 600 s. W pętli każda iteracja to świeży node LLM, więc każda dostaje
 /// własne 600 s - nie ma globalnej ściany czasu, w którą musi zmieścić się suma
 /// wszystkich wywołań.
-const NODE_TIMEOUT_SECS: u64 = 600;
+pub(crate) const NODE_TIMEOUT_SECS: u64 = 600;
 
 /// Hard ceiling on a budget a block declares for itself. `timeout_secs` is
 /// operator input, and without an upper bound a typo parks an executor slot
@@ -1841,7 +1841,10 @@ const MAX_NODE_TIMEOUT_SECS: u64 = 86_400;
 /// block still has to settle its run, reap a child and write its rows
 /// afterwards. Taking the inner budget as the outer wall would abort exactly
 /// during that cleanup; a floor can only ever lengthen the wall.
-fn node_timeout(node: &FlowNode) -> std::time::Duration {
+pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
+    if bounds_each_model_call(node.node_type.as_str()) {
+        return std::time::Duration::from_secs(MAX_NODE_TIMEOUT_SECS);
+    }
     let declared = node
         .config
         .get("timeout_secs")
@@ -1849,6 +1852,15 @@ fn node_timeout(node: &FlowNode) -> std::time::Duration {
         .unwrap_or(0)
         .min(MAX_NODE_TIMEOUT_SECS);
     std::time::Duration::from_secs(declared.max(NODE_TIMEOUT_SECS))
+}
+
+/// Blocks that call a model once per batch of a document and put a deadline
+/// on every call themselves. A stuck model is caught at that call; how long
+/// the whole block runs follows the size of the document and the speed of the
+/// model, so its wall clock is only the hard ceiling. A total budget failed
+/// long documents against a remote model while every call was still moving.
+fn bounds_each_model_call(node_type: &str) -> bool {
+    matches!(node_type, "graph_extract" | "graph_conflicts")
 }
 
 /// Node'y-kontenery, które ORKIESTRUJĄ wiele iteracji/podflow. Ich wewnętrzne

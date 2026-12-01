@@ -605,6 +605,7 @@ mod tests {
             system_prompt: prompt.into(),
             temperature: 0.0,
             max_tokens: None,
+            reasoning_effort: None,
         }
     }
 

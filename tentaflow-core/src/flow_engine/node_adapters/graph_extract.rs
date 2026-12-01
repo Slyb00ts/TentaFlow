@@ -303,6 +303,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
         pub system_prompt: String,
         pub temperature: f32,
         pub max_tokens: Option<u32>,
+        pub reasoning_effort: Option<String>,
     }
 
     /// How a fragment is read. With an entity step the fragment is read twice:
@@ -363,6 +364,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
             // into a different graph on every re-ingest, so the default is 0.
             temperature: agent.and_then(|a| a.temperature).unwrap_or(0.0),
             max_tokens: agent.and_then(|a| a.max_tokens),
+            reasoning_effort: agent.and_then(|a| a.reasoning_effort.clone()),
         }
     }
 
@@ -570,7 +572,13 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
         ];
         req.temperature = Some(step.temperature);
         req.max_tokens = step.max_tokens;
-        req.deadline = ctx.deadline;
+        req.reasoning_effort = step.reasoning_effort.clone();
+        // Every call carries its own deadline: the block has no total budget
+        // that would catch a model that stopped answering (see
+        // `executor::bounds_each_model_call`).
+        let call_deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(crate::flow_engine::executor::NODE_TIMEOUT_SECS);
+        req.deadline = Some(ctx.deadline.map_or(call_deadline, |d| d.min(call_deadline)));
         req.cancel_token = ctx.cancel_token.clone();
         req.user_id = ctx.user_id.clone();
         req.user_role = ctx.user_role.clone();
@@ -1507,6 +1515,7 @@ mod tests {
                 system_prompt: "extract".into(),
                 temperature: 0.0,
                 max_tokens: None,
+                reasoning_effort: None,
             };
 
             let answer = extraction::ask(
@@ -1842,6 +1851,7 @@ mod tests {
                 model: None,
                 temperature: Some(0.1),
                 max_tokens: Some(2048),
+                reasoning_effort: Some("none".into()),
             };
 
             // An agent without a model runs on the caller's (the project model).
@@ -1852,6 +1862,7 @@ mod tests {
             assert_eq!(e.relations.system_prompt, "Wyciągnij graf.");
             assert_eq!(e.relations.max_tokens, Some(2048));
             assert!((e.relations.temperature - 0.1).abs() < 1e-6);
+            assert_eq!(e.relations.reasoning_effort.as_deref(), Some("none"));
 
             agent.model = Some("agent-llm".into());
             let model = |block: &FlowNode, envelope: &FlowEnvelope, agent: Option<&BlockAgent>| {
@@ -1867,6 +1878,7 @@ mod tests {
                 model: None,
                 temperature: None,
                 max_tokens: Some(512),
+                reasoning_effort: None,
             };
             let two_step = resolve_extractor(&block, &input.envelope, Some(&agent), Some(&namer));
             let entities = two_step.entities.expect("entity step");

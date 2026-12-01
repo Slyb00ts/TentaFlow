@@ -174,6 +174,10 @@ pub(crate) struct BlockAgent {
     pub model: Option<String>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
+    /// Sent to the model as is. A reasoning model left without it thinks by
+    /// default on some servers (vLLM with Gemma 4), which made one extraction
+    /// call several times longer for reasoning no block reads.
+    pub reasoning_effort: Option<String>,
 }
 
 impl BlockAgent {
@@ -196,6 +200,12 @@ impl BlockAgent {
                 .and_then(|v| v.as_u64())
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n > 0),
+            reasoning_effort: params
+                .get("reasoning_effort")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
         }
     }
 }

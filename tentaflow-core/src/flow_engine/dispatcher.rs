@@ -79,6 +79,21 @@ use crate::sla::{AdmitOrigin, RefusalReason, SlaRefusal, SlaRegistry};
 /// jedynie łapie faktycznie zawieszony / nieskończony flow.
 const FLOW_BACKSTOP_SECS: u64 = 3600;
 
+/// The backstop of one flow: never shorter than the wall clocks of its blocks
+/// that run longer than the default, added up. A flat 1 h cap failed long
+/// documents mid-extraction against a remote model while every block was
+/// still inside its own limit.
+fn flow_backstop(definition: &FlowDefinition) -> Duration {
+    let floor = Duration::from_secs(crate::flow_engine::executor::NODE_TIMEOUT_SECS);
+    let declared: Duration = definition
+        .nodes
+        .iter()
+        .map(crate::flow_engine::executor::node_timeout)
+        .filter(|budget| *budget > floor)
+        .sum();
+    declared.max(Duration::from_secs(FLOW_BACKSTOP_SECS))
+}
+
 /// Stage 3d-0b-final: typed dispatch error żeby routing layer mógł
 /// mapować na precyzyjne HTTP status codes:
 /// - `Denied` → 404 model_not_found (plan v1.5: nie ujawniamy istnienia
@@ -2274,14 +2289,15 @@ impl FlowDispatcher {
             .ctx_factory
             .make_context(&meta, descriptor.with_flow(&compiled.flow_id));
         let flow_id = compiled.flow_id.clone();
+        let backstop = flow_backstop(&compiled.definition);
         // Per-node 600 s (w executorze) + `max_iterations` w pętlach domykają
         // czas wykonania. Ten globalny `timeout` to wyłącznie backstop na
-        // faktycznie zawieszony flow - celowo hojny (1 h), żeby nie ucinał
+        // faktycznie zawieszony flow - celowo hojny, żeby nie ucinał
         // normalnego multi-hop RAG ani per-chunk extraction. `cancel_token`
         // (klient disconnect) działa niezależnie, między nodami w executorze.
         // The policy's timeout is the stricter bound when there is one.
         let run = timeout(
-            Duration::from_secs(FLOW_BACKSTOP_SECS),
+            backstop,
             execute_blocking(
                 self.db.clone(),
                 compiled,
@@ -2317,13 +2333,11 @@ impl FlowDispatcher {
                 Err(DispatchError::from(e))
             }
             Bounded::Done(Err(_)) => {
-                warn!(
-                    flow_id,
-                    "Backstop flow po {FLOW_BACKSTOP_SECS}s (zawieszony flow)"
-                );
+                let secs = backstop.as_secs();
+                warn!(flow_id, "Backstop flow po {secs}s (zawieszony flow)");
                 admission.finish_failed();
                 Err(DispatchError::Internal(format!(
-                    "flow {flow_id} backstop timeout after {FLOW_BACKSTOP_SECS}s"
+                    "flow {flow_id} backstop timeout after {secs}s"
                 )))
             }
             // The run finished inside the grace period and did not fail: the
@@ -3504,6 +3518,43 @@ mod tests {
     /// is `Any`, while every `output` input port is typed for a specific
     /// modality - an edge into `output` would fail R8 port-type validation
     /// before any bus-specific check ran.
+    /// A document whose graph branch runs for hours against a remote model
+    /// was failed by the flat 1 h backstop while each of its blocks was still
+    /// inside the budget it declares.
+    #[test]
+    fn the_backstop_covers_the_budgets_the_blocks_declare() {
+        let flow = |nodes: serde_json::Value| -> FlowDefinition {
+            serde_json::from_value(serde_json::json!({"nodes": nodes, "edges": []}))
+                .expect("fixture parses as a FlowDefinition")
+        };
+        let plain = flow(serde_json::json!([
+            {"id": "a", "type": "llm", "config": {}},
+            {"id": "b", "type": "llm", "config": {}}
+        ]));
+        assert_eq!(flow_backstop(&plain).as_secs(), FLOW_BACKSTOP_SECS);
+
+        let ingest = flow(serde_json::json!([
+            {"id": "g", "type": "graph_extract", "config": {"timeout_secs": 21600}},
+            {"id": "c", "type": "graph_conflicts", "config": {"timeout_secs": 7200}},
+            {"id": "v", "type": "graph_fact_vectors", "config": {"timeout_secs": 3600}},
+            {"id": "e", "type": "embeddings", "config": {}}
+        ]));
+        assert_eq!(
+            flow_backstop(&ingest).as_secs(),
+            2 * 86_400 + 3600,
+            "the graph blocks bound each model call, so only the ceiling counts for them"
+        );
+
+        let small = flow(serde_json::json!([
+            {"id": "x", "type": "exec_command", "config": {"timeout_secs": 30}}
+        ]));
+        assert_eq!(
+            flow_backstop(&small).as_secs(),
+            FLOW_BACKSTOP_SECS,
+            "a short declared budget never shortens the backstop"
+        );
+    }
+
     fn bus_consume_flow(consume_config: serde_json::Value) -> FlowDefinition {
         let json = serde_json::json!({
             "nodes": [
