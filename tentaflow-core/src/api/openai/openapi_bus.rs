@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: api/openai/openapi_bus.rs
-// Opis: Czesc specyfikacji OpenAPI opisujaca REST TentaBus (`/v1/bus/...`):
-//       trasy rekordow (`api/bus_rest.rs`) i rejestru schematow
-//       (`api/bus_schema_rest.rs`). Zrodlem prawdy sa handlery - kazdy kod
-//       bledu, naglowek i limit tutaj wynika z ich kodu, a testy na dole pilnuja
-//       zgodnosci (trasy, $ref, kody bledow per operacja, naglowki).
+// Opis: Część specyfikacji OpenAPI opisujaca REST TentaBus (`/v1/bus/...`):
+//       trasy rekordów (`api/bus_rest.rs`) i rejestru schematów
+//       (`api/bus_schema_rest.rs`). Źródłem prawdy są handlery - każdy kod
+//       błędu, nagłówek i limit tutaj wynika z ich kodu, a testy na dole pilnują
+//       zgodności (trasy, $ref, kody błędów per operacja, nagłówki).
 // =============================================================================
 
 use serde_json::{json, Map, Value};
@@ -53,16 +53,16 @@ const GROUP_PATTERN: &str = "^(k:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 pub(super) fn bus_tag() -> Value {
     json!({
         "name": BUS_TAG,
-        "description": "REST magistrali TentaBus: publikacja i odbior rekordow (long-poll) oraz \
-            rejestr schematow. Klucz uzytkownika dziala jako ten uzytkownik (wymaga czlonkostwa w \
-            organizacji `org_id`, uprawnien i ACL tematu). Klucz ogolny (general) dziala jako \
-            on sam: ma tylko prawa `read`/`write` nadane mu w ACL tematu (domyslnie brak dostepu, \
+        "description": "REST magistrali TentaBus: publikacja i odbiór rekordów (long-poll) oraz \
+            rejestr schematów. Klucz użytkownika działa jako ten użytkownik (wymaga członkostwa w \
+            organizacji `org_id`, uprawnień i ACL tematu). Klucz ogólny (general) działa jako \
+            on sam: ma tylko prawa `read`/`write` nadane mu w ACL tematu (domyślnie brak dostępu, \
             nigdy `admin`, nigdy tematy zarezerwowane, nigdy auto-tworzenie) oraz - dla rejestru \
-            schematow - zakres `bus_schema_registry` `read`/`write` nadany na pare \
-            (instancja, organizacja). Uid klucza ogolnego (potrzebny w nazwie grupy konsumentow \
-            `k:<uid>`) to `key_id` zwracane przy tworzeniu klucza; widac go tez na liscie kluczy \
+            schematów - zakres `bus_schema_registry` `read`/`write` nadany na parę \
+            (instancja, organizacja). Uid klucza ogólnego (potrzebny w nazwie grupy konsumentów \
+            `k:<uid>`) to `key_id` zwracane przy tworzeniu klucza; widać go też na liście kluczy \
             i w oknie wydania klucza TentaBus. Klucz grupowy (group) jest odrzucany: 400 przy \
-            rekordach, 403 przy rejestrze. Polityki pol sa dostepne tylko z panelu - nie maja REST."
+            rekordach, 403 przy rejestrze. Polityki pól są dostępne tylko z panelu - nie mają REST."
     })
 }
 
@@ -88,43 +88,43 @@ pub(super) fn bus_parameters() -> Value {
     json!({
         "BusInstanceId": {
             "name": "instance_id", "in": "path", "required": true,
-            "description": "Identyfikator instancji TentaBus, ksztalt `tentabus-<8 znakow hex>`. \
-                Niepoprawny ksztalt -> 400; instancja wylaczona i nigdy niezainstalowana \
-                odpowiadaja tak samo (404 `bus_instance_not_found`).",
+            "description": "Identyfikator instancji TentaBus, kształt `tentabus-<8 znaków hex>`. \
+                Niepoprawny kształt -> 400; instancja wyłączona i nigdy niezainstalowana \
+                odpowiadają tak samo (404 `bus_instance_not_found`).",
             "schema": { "type": "string", "pattern": "^tentabus-[0-9a-f]{8}$", "example": "tentabus-0a1b2c3d" }
         },
         "BusTopic": {
             "name": "topic", "in": "path", "required": true,
             "description": format!(
-                "Nazwa tematu: `{TOPIC_PATTERN}` (2-{MAX_TOPIC_NAME_LEN} znakow), bez prefiksu `__`."),
+                "Nazwa tematu: `{TOPIC_PATTERN}` (2-{MAX_TOPIC_NAME_LEN} znaków), bez prefiksu `__`."),
             "schema": { "type": "string", "minLength": 2, "maxLength": MAX_TOPIC_NAME_LEN,
                 "pattern": TOPIC_PATTERN, "example": "orders.created" }
         },
         "BusOrgId": {
             "name": "org_id", "in": "query", "required": true,
             "description": format!(
-                "Organizacja, w ktorej wykonywane jest wywolanie. Dla klucza ogolnego: 1-{MAX_ORG_ID_LEN} \
-                 znakow `[a-z0-9.-]`, bez poczatkowego `_` i bez `..`; organizacja, w ktorej klucz nie \
-                 ma uprawnien, daje 403. Brak lub pusty -> 400."),
+                "Organizacja, w której wykonywane jest wywołanie. Dla klucza ogólnego: 1-{MAX_ORG_ID_LEN} \
+                 znaków `[a-z0-9.-]`, bez początkowego `_` i bez `..`; organizacja, w której klucz nie \
+                 ma uprawnień, daje 403. Brak lub pusty -> 400."),
             "schema": { "type": "string", "minLength": 1, "example": "acme" }
         },
         "BusSchemaId": {
             "name": "schema_id", "in": "path", "required": true,
-            "description": "Identyfikator schematu z pola `schema_id` odczytanego rekordu. Wartosc nie \
-                bedaca liczba bez znaku nie pasuje do trasy: 404 `endpoint_not_found`.",
+            "description": "Identyfikator schematu z pola `schema_id` odczytanego rekordu. Wartość nie \
+                będąca liczbą bez znaku nie pasuje do trasy: 404 `endpoint_not_found`.",
             "schema": uint32_as_int64()
         },
         "BusSubject": {
             "name": "subject", "in": "path", "required": true,
-            "description": format!("Nazwa subjectu rejestru: 1-{MAX_SUBJECT_NAME_LEN} znakow `[A-Za-z0-9._-]`."),
+            "description": format!("Nazwa subjectu rejestru: 1-{MAX_SUBJECT_NAME_LEN} znaków `[A-Za-z0-9._-]`."),
             "schema": { "type": "string", "minLength": 1, "maxLength": MAX_SUBJECT_NAME_LEN,
                 "pattern": "^[A-Za-z0-9._-]+$", "example": "orders-value" }
         },
         "BusSchemaVersion": {
             "name": "version", "in": "path", "required": true,
-            "description": "Numer wersji (dodatnia liczba calkowita, wersje zaczynaja sie od 1) albo `latest` \
-                (najwyzsza wersja niewycofana; gdy wycofany jest caly subject albo kazda wersja - najnowsza). \
-                Inna wartosc -> 400.",
+            "description": "Numer wersji (dodatnia liczba całkowita, wersje zaczynają się od 1) albo `latest` \
+                (najwyższa wersja niewycofana; gdy wycofany jest cały subject albo każda wersja - najnowsza). \
+                Inna wartość -> 400.",
             "schema": { "type": "string", "pattern": "^(latest|[1-9][0-9]*)$", "example": "latest" }
         }
     })
@@ -140,17 +140,17 @@ pub(super) fn bus_schemas() -> Value {
     let compat = json!({ "type": "string", "enum": ["none", "backward", "forward", "full"] });
     json!({
         "BusError": {
-            "description": "Standardowy blad (schemat `Error`) z opcjonalnym `error.acked`. `type` i `code` sa \
-                rowne dla bledow handlera; brama /v1 (401/429) ma wlasne `code` (`missing_api_key`, \
+            "description": "Standardowy błąd (schemat `Error`) z opcjonalnym `error.acked`. `type` i `code` są \
+                równe dla błędów handlera; brama /v1 (401/429) ma własne `code` (`missing_api_key`, \
                 `invalid_api_key`, `api_key_verification_unavailable`, `rate_limit_exceeded`). Klient \
-                powinien rozgalezic sie po `error.code`.",
+                powinien rozgałęzić się po `error.code`.",
             "allOf": [
                 { "$ref": "#/components/schemas/Error" },
                 { "type": "object", "properties": { "error": { "type": "object", "properties": {
                     "acked": {
                         "type": "array",
-                        "description": "Tylko przy 500 `internal_error` po czesciowym zapisie paczki \
-                            wielopartycyjnej: partycje, ktore juz sa w logu - nie wysylac ich ponownie.",
+                        "description": "Tylko przy 500 `internal_error` po częściowym zapisie paczki \
+                            wielopartycyjnej: partycje, które już są w logu - nie wysyłać ich ponownie.",
                         "items": { "type": "object",
                             "properties": {
                                 "partition": int32(),
@@ -169,9 +169,9 @@ pub(super) fn bus_schemas() -> Value {
         },
         "BusInstanceError": {
             "type": "object",
-            "description": "Plaski blad rozstrzygania instancji (`error` jest napisem, nie obiektem): \
-                `bus_instance_not_found` (404) i `bus_instance_ambiguous` (409, tylko sciezka \
-                bez instancji - z lista `instances` i `message`).",
+            "description": "Płaski błąd rozstrzygania instancji (`error` jest napisem, nie obiektem): \
+                `bus_instance_not_found` (404) i `bus_instance_ambiguous` (409, tylko ścieżka \
+                bez instancji - z listą `instances` i `message`).",
             "properties": {
                 "error": { "type": "string", "enum": FLAT_CODES },
                 "instances": { "type": "array", "items": { "type": "string" } },
@@ -189,10 +189,10 @@ pub(super) fn bus_schemas() -> Value {
             "type": "object",
             "properties": {
                 "published": nonneg_count("Rekordy dopisane do logu (suma po partycjach)."),
-                "schema_rejected": nonneg_count("Rekordy odlozone do DLQ (`validation = dlq`)."),
-                "schema_dropped": nonneg_count("Rekordy odrzucone przez walidacje, ktorych kopii w DLQ nie udalo sie zapisac - utracone."),
-                "correlation_id": { "type": ["string", "null"], "description": "Identyfikator z naglowka `X-Correlation-Id` albo null." },
-                "correlation_ids": { "type": "array", "items": { "type": "string" }, "description": "Identyfikator korelacji kazdego rekordu, w kolejnosci wyslania." }
+                "schema_rejected": nonneg_count("Rekordy odłożone do DLQ (`validation = dlq`)."),
+                "schema_dropped": nonneg_count("Rekordy odrzucone przez walidacje, których kopii w DLQ nie udało się zapisać - utracone."),
+                "correlation_id": { "type": ["string", "null"], "description": "Identyfikator z nagłówka `X-Correlation-Id` albo null." },
+                "correlation_ids": { "type": "array", "items": { "type": "string" }, "description": "Identyfikator korelacji każdego rekordu, w kolejności wysłania." }
             },
             "required": ["published", "schema_rejected", "schema_dropped", "correlation_id", "correlation_ids"],
             "example": {
@@ -202,19 +202,19 @@ pub(super) fn bus_schemas() -> Value {
         },
         "BusRecord": {
             "type": "object",
-            "description": "Rekord odczytany z tematu. Bajty (`key`, wartosci naglowkow, `payload`) sa w base64 \
-                (standard, z paddingiem). `headers` jest mapa: naglowki o tej samej nazwie zlewaja sie w jeden.",
+            "description": "Rekord odczytany z tematu. Bajty (`key`, wartości nagłówków, `payload`) są w base64 \
+                (standard, z paddingiem). `headers` jest mapą: nagłówki o tej samej nazwie zlewają się w jeden.",
             "properties": {
                 "topic": { "type": "string" },
                 "partition": int32(),
                 "offset": int64(),
                 "timestamp_ms": { "type": "integer", "format": "int64", "description": "Czas rekordu, ms od epoki Unix." },
                 "key": { "type": ["string", "null"], "description": "Klucz w base64 albo null." },
-                "headers": { "type": "object", "additionalProperties": { "type": "string", "description": "Wartosc w base64." } },
-                "payload": { "type": "string", "description": "Tresc w base64." },
+                "headers": { "type": "object", "additionalProperties": { "type": "string", "description": "Wartość w base64." } },
+                "payload": { "type": "string", "description": "Treść w base64." },
                 "schema_id": {
                     "type": "integer", "format": "int64", "minimum": 0, "maximum": 4294967295u64,
-                    "description": "Id schematu, pod ktorym zapisano tresc (0 = brak). Przy temacie binarnym z regula ukrywajaca pola - id podschematu czytelnika (`.../schemas/{schema_id}`); 0 przy pustej tresci = rekord wstrzymany."
+                    "description": "Id schematu, pod którym zapisano treść (0 = brak). Przy temacie binarnym z regułą ukrywającą pola - id podschematu czytelnika (`.../schemas/{schema_id}`); 0 przy pustej treści = rekord wstrzymany."
                 }
             },
             "required": ["topic", "partition", "offset", "timestamp_ms", "key", "headers", "payload", "schema_id"]
@@ -235,20 +235,20 @@ pub(super) fn bus_schemas() -> Value {
                 "schema_type": { "type": "string", "enum": schema_types },
                 "version": int32(),
                 "schema_id": { "allOf": [uint32_as_int64()], "description": "`schema_ref_id` - to samo co w rekordzie." },
-                "derived": { "type": "boolean", "description": "true, gdy to podschemat wyprowadzony z reguly ukrywajacej pola czytelnika." },
+                "derived": { "type": "boolean", "description": "true, gdy to podschemat wyprowadzony z reguły ukrywającej pola czytelnika." },
                 "schema": { "type": "string", "description": "Tekst schematu." }
             },
             "required": ["subject", "schema_type", "version", "schema_id", "derived", "schema"]
         },
         "BusSchemaRegisterRequest": {
             "type": "object",
-            "description": "Nieznane pola sa odrzucane (400).",
+            "description": "Nieznane pola są odrzucane (400).",
             "properties": {
                 "schema_type": { "type": "string", "enum": schema_types },
-                "schema_text": { "type": "string", "description": format!("Tekst schematu, najwyzej {MAX_SCHEMA_TEXT_BYTES} bajtow.") },
+                "schema_text": { "type": "string", "description": format!("Tekst schematu, najwyżej {MAX_SCHEMA_TEXT_BYTES} bajtów.") },
                 "compatibility": {
                     "allOf": [compat.clone()],
-                    "description": "Tylko przy pierwszej rejestracji subjectu (domyslnie `backward`); dla istniejacego subjectu musi byc rowne zapisanemu trybowi, inaczej 400 - zmiana przez PUT .../compatibility."
+                    "description": "Tylko przy pierwszej rejestracji subjectu (domyślnie `backward`); dla istniejącego subjectu musi być równe zapisanemu trybowi, inaczej 400 - zmiana przez PUT .../compatibility."
                 }
             },
             "required": ["schema_type", "schema_text"],
@@ -260,8 +260,8 @@ pub(super) fn bus_schemas() -> Value {
                 "subject": { "type": "string" },
                 "version": int32(),
                 "schema_ref_id": uint32_as_int64(),
-                "deduplicated": { "type": "boolean", "description": "true - identyczna tresc jest juz zarejestrowana, zwrocono istniejaca wersje (200 zamiast 201)." },
-                "old_spelling_kept": { "type": "array", "items": { "type": "string" }, "description": "Obecne tylko, gdy niepuste: pisownie z zabronionymi znakami, ktore poprzednia wersja i zapisane rekordy nadal maja." },
+                "deduplicated": { "type": "boolean", "description": "true - identyczna treść jest już zarejestrowana, zwrócono istniejąca wersje (200 zamiast 201)." },
+                "old_spelling_kept": { "type": "array", "items": { "type": "string" }, "description": "Obecne tylko, gdy niepuste: pisownie z zabronionymi znakami, które poprzednia wersja i zapisane rekordy nadal mają." },
                 "old_spelling_kept_total": int32()
             },
             "required": ["subject", "version", "schema_ref_id", "deduplicated"]
@@ -273,7 +273,7 @@ pub(super) fn bus_schemas() -> Value {
                 "schema_type": { "type": "string", "enum": schema_types },
                 "compatibility": compat,
                 "deprecated_at_ms": { "type": ["integer", "null"], "format": "int64" },
-                "latest_version": { "type": ["integer", "null"], "format": "int32", "description": "Najwyzsza wersja w ogole (takze wycofana); `latest` w sciezkach to najwyzsza niewycofana." },
+                "latest_version": { "type": ["integer", "null"], "format": "int32", "description": "Najwyższa wersja w ogóle (także wycofana); `latest` w ścieżkach to najwyższa niewycofana." },
                 "created_at_ms": int64(),
                 "updated_at_ms": int64()
             },
@@ -304,11 +304,11 @@ pub(super) fn bus_schemas() -> Value {
         },
         "BusCommitRequest": {
             "type": "object",
-            "description": "Offsety do zatwierdzenia po odczycie z `commit=manual`. Nieznane pola sa odrzucane (400).",
+            "description": "Offsety do zatwierdzenia po odczycie z `commit=manual`. Nieznane pola są odrzucane (400).",
             "properties": {
                 "offsets": {
                     "type": "array", "minItems": 1, "maxItems": MAX_COMMIT_OFFSETS,
-                    "description": "Co najwyzej raz kazda partycja.",
+                    "description": "Co najwyżej raz każda partycja.",
                     "items": { "$ref": "#/components/schemas/BusCommitOffset" }
                 }
             },
@@ -322,8 +322,8 @@ pub(super) fn bus_schemas() -> Value {
                 "partition": { "type": "integer", "format": "int32", "minimum": 0 },
                 "offset": {
                     "type": "integer", "format": "int64", "minimum": 0,
-                    "description": "Nastepny offset do odczytu, czyli offset ostatnio przetworzonego rekordu + 1. \
-                        Nie moze byc wiekszy niz koniec, ktory konsument moze odczytac (high watermark partycji)."
+                    "description": "Następny offset do odczytu, czyli offset ostatnio przetworzonego rekordu + 1. \
+                        Nie może być większy niż koniec, który konsument może odczytać (high watermark partycji)."
                 }
             },
             "required": ["partition", "offset"],
@@ -334,8 +334,8 @@ pub(super) fn bus_schemas() -> Value {
             "properties": {
                 "committed": {
                     "type": "array",
-                    "description": "Offset grupy PO wywolaniu, dla kazdej wskazanej partycji, w kolejnosci partycji. \
-                        Przy offsecie nizszym lub rownym zatwierdzonemu nic sie nie zmienia i widac to tutaj.",
+                    "description": "Offset grupy PO wywołaniu, dla każdej wskazanej partycji, w kolejności partycji. \
+                        Przy offsecie niższym lub równym zatwierdzonemu nic się nie zmienia i widać to tutaj.",
                     "items": { "$ref": "#/components/schemas/BusCommitOffset" }
                 }
             },
@@ -344,15 +344,15 @@ pub(super) fn bus_schemas() -> Value {
         },
         "BusCborPublishInput": {
             "type": "object",
-            "description": "Tresc `application/cbor`: mapa CBOR o kluczach calkowitych. Poziom glowny: \
-                0 = `topic` (tekst, wymagany, ale ignorowany - liczy sie temat ze sciezki), \
+            "description": "Treść `application/cbor`: mapa CBOR o kluczach całkowitych. Poziom główny: \
+                0 = `topic` (tekst, wymagany, ale ignorowany - liczy się temat ze ścieżki), \
                 1 = `records` (tablica, wymagana), \
-                2 = `create_if_missing` (bool lub null, opcjonalny; w CBOR liczy sie to pole, nie parametr zapytania), \
-                3 = identyfikator instancji (opcjonalny, ignorowany - liczy sie instancja ze sciezki). \
+                2 = `create_if_missing` (bool lub null, opcjonalny; w CBOR liczy się to pole, nie parametr zapytania), \
+                3 = identyfikator instancji (opcjonalny, ignorowany - liczy się instancja ze ścieżki). \
                 Rekord: 0 = klucz (bajty lub null, opcjonalny), \
-                1 = naglowki (tablica, wymagana, moze byc pusta; element to mapa 0 = nazwa tekst, 1 = wartosc bajty), \
-                2 = tresc (bajty, wymagana). \
-                Ten schemat jest opisem dla czlowieka; bajty CBOR nie sa JSON-em.",
+                1 = nagłówki (tablica, wymagana, może być pusta; element to mapa 0 = nazwa tekst, 1 = wartość bajty), \
+                2 = treść (bajty, wymagana). \
+                Ten schemat jest opisem dla człowieka; bajty CBOR nie są JSON-em.",
             "additionalProperties": true
         }
     })
@@ -386,7 +386,7 @@ fn errors_object(rows: &[ErrorRow], echo_correlation_id: bool) -> Map<String, Va
                 "Retry-After".to_string(),
                 json!({
                     "description": format!(
-                        "Sekundy do ponowienia; wysylany tylko z kodami: {}. Inne kody tego statusu go nie maja.",
+                        "Sekundy do ponowienia; wysyłany tylko z kodami: {}. Inne kody tego statusu go nie mają.",
                         RETRY_AFTER_CODES.join(", ")),
                     "schema": { "type": "integer", "format": "int32", "minimum": 1 }
                 }),
@@ -405,8 +405,8 @@ fn errors_object(rows: &[ErrorRow], echo_correlation_id: bool) -> Map<String, Va
 
 fn correlation_id_header() -> Value {
     json!({
-        "description": "Odbicie poprawnego naglowka `X-Correlation-Id` zadania, takze w odpowiedzi z bledem \
-            (brak, gdy go nie wyslano lub byl niepoprawny).",
+        "description": "Odbicie poprawnego nagłówka `X-Correlation-Id` żądania, także w odpowiedzi z błędem \
+            (brak, gdy go nie wysłano lub był niepoprawny).",
         "schema": { "type": "string" }
     })
 }
@@ -425,30 +425,30 @@ const R_401: ErrorRow = (
 
 const R_403: ErrorRow = (
     403,
-    "Brak uprawnien: klucz ogolny bez prawa `read`/`write` do tematu w tej organizacji (albo grupa \
-     konsumenta nie nalezy do klucza), uzytkownik spoza organizacji, odmowa autoryzatora, \
-     wylaczone auto-tworzenie tematow w organizacji, regula ukrywania pol bez reguly ogolnotematowej \
+    "Brak uprawnień: klucz ogólny bez prawa `read`/`write` do tematu w tej organizacji (albo grupa \
+     konsumenta nie należy do klucza), użytkownik spoza organizacji, odmowa autoryzatora, \
+     wyłączone auto-tworzenie tematów w organizacji, reguła ukrywania pól bez reguły ogólnotematowej \
      dla klucza.",
     &["permission_error"],
 );
 
 const R_REGISTRY_403: ErrorRow = (
     403,
-    "Brak uprawnien: klucz inny niz ogolny (uzytkownika lub grupowy) albo klucz ogolny bez zakresu \
+    "Brak uprawnień: klucz inny niż ogólny (użytkownika lub grupowy) albo klucz ogólny bez zakresu \
      `bus_schema_registry` odpowiedniego rodzaju (`read`/`write`) dla pary instancja+organizacja; \
-     odczyt tekstu schematu Avro/Protobuf/Thrift, ktory regula odczytu ukrywa w jakims temacie.",
+     odczyt tekstu schematu Avro/Protobuf/Thrift, który reguła odczytu ukrywa w jakimś temacie.",
     &["permission_error"],
 );
 
 const R_411: ErrorRow = (
     411,
-    "Brak `Content-Length`: tresc zadania musi go deklarowac (tresc chunked jest odrzucana).",
+    "Brak `Content-Length`: treść żądania musi go deklarować (treść chunked jest odrzucana).",
     &["length_required"],
 );
 
 const R_429_REGISTRY: ErrorRow = (
     429,
-    "Limit zadan klucza (brama /v1).",
+    "Limit żądań klucza (brama /v1).",
     &["rate_limit_exceeded"],
 );
 
@@ -460,7 +460,7 @@ fn with_errors(mut op: Value, rows: &[ErrorRow], echo_correlation_id: bool) -> V
 
 fn too_large_row_text() -> String {
     format!(
-        "`request_too_large`: deklarowany `Content-Length` przekracza {MAX_JSON_BODY_BYTES} bajtow."
+        "`request_too_large`: deklarowany `Content-Length` przekracza {MAX_JSON_BODY_BYTES} bajtów."
     )
 }
 
@@ -470,8 +470,8 @@ fn legacy_409(base: &str, codes: &'static [&'static str]) -> Vec<ErrorRow> {
         409,
         Box::leak(
             format!(
-                "{base} `bus_instance_ambiguous`: wlaczonych instancji TentaBus jest wiecej niz jedna \
-                 (plaski blad z lista `instances`)."
+                "{base} `bus_instance_ambiguous`: włączonych instancji TentaBus jest więcej niż jedna \
+                 (płaski błąd z listą `instances`)."
             )
             .into_boxed_str(),
         ),
@@ -483,55 +483,55 @@ fn records_publish_rows() -> Vec<ErrorRow> {
     vec![
         (
             400,
-            "Zle zadanie: nieznany lub zdublowany parametr zapytania, brak `org_id`, niepoprawny \
-             `X-Correlation-Id`, tresc nie jest poprawnym NDJSON/CBOR/base64, pusta paczka, paczka \
-             ponad limit rekordow, klucz grupowy, niepoprawna nazwa tematu lub instancji, naruszenie \
-             schematu lub polityki pol, brak klucza deduplikacji tam, gdzie jest wymagany.",
+            "Złe żądanie: nieznany lub zdublowany parametr zapytania, brak `org_id`, niepoprawny \
+             `X-Correlation-Id`, treść nie jest poprawnym NDJSON/CBOR/base64, pusta paczka, paczka \
+             ponad limit rekordów, klucz grupowy, niepoprawna nazwa tematu lub instancji, naruszenie \
+             schematu lub polityki pól, brak klucza deduplikacji tam, gdzie jest wymagany.",
             &["invalid_request_error"],
         ),
         R_401,
         R_403,
         (
             404,
-            "Temat nie istnieje (bez `create_if_missing`) albo instancja nie istnieje/jest wylaczona \
-             (plaski blad `bus_instance_not_found`).",
+            "Temat nie istnieje (bez `create_if_missing`) albo instancja nie istnieje/jest wyłączona \
+             (płaski błąd `bus_instance_not_found`).",
             &["not_found_error", "bus_instance_not_found"],
         ),
         (
             409,
-            "`conflict_error`: temat powstal rownolegle przy `create_if_missing` (temat juz istnieje).",
+            "`conflict_error`: temat powstał równolegle przy `create_if_missing` (temat już istnieje).",
             &["conflict_error"],
         ),
         R_411,
         (
             413,
             "`payload_too_large`: rekord przekracza dozwolony rozmiar. `request_too_large`: deklarowany \
-             `Content-Length` przekracza limit zadania.",
+             `Content-Length` przekracza limit żądania.",
             &["payload_too_large", "request_too_large"],
         ),
         (
             429,
-            "`rate_limit_exceeded`: limit zadan klucza (brama /v1). `rate_limit_error`: throttling lub \
-             limit busa. `quota_exceeded`: kwota organizacji (rozmiar zadania, liczba tematow/partycji, \
-             lacznie bajtow) - bez `Retry-After`.",
+            "`rate_limit_exceeded`: limit żądań klucza (brama /v1). `rate_limit_error`: throttling lub \
+             limit busa. `quota_exceeded`: kwota organizacji (rozmiar żądania, liczba tematów/partycji, \
+             łącznie bajtów) - bez `Retry-After`.",
             &["rate_limit_exceeded", "rate_limit_error", "quota_exceeded"],
         ),
         (
             500,
-            "Blad wewnetrzny. Gdy czesc paczki wielopartycyjnej juz trafila do logu, `error.acked` \
-             wymienia partycje, ktorych nie wolno wyslac ponownie.",
+            "Błąd wewnętrzny. Gdy część paczki wielopartycyjnej już trafiła do logu, `error.acked` \
+             wymienia partycje, których nie wolno wysłać ponownie.",
             &["internal_error"],
         ),
         (
             502,
-            "Lider partycji zawiodl po swojej stronie (bez `Retry-After`).",
+            "Lider partycji zawiódł po swojej stronie (bez `Retry-After`).",
             &["bus_leader_failure"],
         ),
         (
             503,
-            "Nic nie zapisano, ponowienie za chwile jest bezpieczne (`Retry-After: 1`): brak lidera, za malo \
-             replik w sync, partycja niedostepna. `internal_error` (bez `Retry-After`): baza niedostepna \
-             albo instancja nie dziala na tym wezle.",
+            "Nic nie zapisano, ponowienie za chwilę jest bezpieczne (`Retry-After: 1`): brak lidera, za mało \
+             replik w sync, partycja niedostępna. `internal_error` (bez `Retry-After`): baza niedostępna \
+             albo instancja nie działa na tym węźle.",
             &[
                 "bus_not_leader",
                 "bus_not_enough_replicas",
@@ -541,8 +541,8 @@ fn records_publish_rows() -> Vec<ErrorRow> {
         ),
         (
             504,
-            "Zapis mogl dojsc do skutku (brak `Retry-After`): przed ponowieniem uzyj klucza idempotencji \
-             lub tozsamosci producenta.",
+            "Zapis mógł dojść do skutku (brak `Retry-After`): przed ponowieniem użyj klucza idempotencji \
+             lub tożsamości producenta.",
             &["bus_forward_outcome_unknown", "bus_ack_timeout"],
         ),
     ]
@@ -552,9 +552,9 @@ fn records_commit_rows() -> Vec<ErrorRow> {
     vec![
         (
             400,
-            "Zle zadanie: nieznany lub zdublowany parametr, brak `org_id` lub `group`, niepoprawny JSON lub \
-             nieznane pole tresci, pusta lista offsetow lub ponad limit, partycja wymieniona dwa razy lub \
-             nieistniejaca w temacie, offset za koncem logu partycji (nic nie zapisano), klucz grupowy, \
+            "Złe żądanie: nieznany lub zdublowany parametr, brak `org_id` lub `group`, niepoprawny JSON lub \
+             nieznane pole treści, pusta lista offsetów lub ponad limit, partycja wymieniona dwa razy lub \
+             nieistniejąca w temacie, offset za końcem logu partycji (nic nie zapisano), klucz grupowy, \
              niepoprawna nazwa tematu, instancji lub grupy.",
             &["invalid_request_error"],
         ),
@@ -562,7 +562,7 @@ fn records_commit_rows() -> Vec<ErrorRow> {
         R_403,
         (
             404,
-            "Temat nie istnieje albo instancja nie istnieje/jest wylaczona (plaski `bus_instance_not_found`).",
+            "Temat nie istnieje albo instancja nie istnieje/jest wyłączona (płaski `bus_instance_not_found`).",
             &["not_found_error", "bus_instance_not_found"],
         ),
         (
@@ -574,28 +574,28 @@ fn records_commit_rows() -> Vec<ErrorRow> {
         R_411,
         (
             413,
-            "`payload_too_large`: tresc przekracza limit zatwierdzenia. `request_too_large`: deklarowany \
-             `Content-Length` przekracza limit zadania.",
+            "`payload_too_large`: treść przekracza limit zatwierdzenia. `request_too_large`: deklarowany \
+             `Content-Length` przekracza limit żądania.",
             &["payload_too_large", "request_too_large"],
         ),
         (
             429,
-            "`rate_limit_exceeded`: limit zadan klucza (brama /v1). `rate_limit_error`: throttling busa.",
+            "`rate_limit_exceeded`: limit żądań klucza (brama /v1). `rate_limit_error`: throttling busa.",
             &["rate_limit_exceeded", "rate_limit_error"],
         ),
-        (500, "Blad wewnetrzny.", &["internal_error"]),
+        (500, "Błąd wewnętrzny.", &["internal_error"]),
         (
             502,
-            "Lider partycji zawiodl po swojej stronie.",
+            "Lider partycji zawiódł po swojej stronie.",
             &["bus_leader_failure"],
         ),
         (
             503,
-            "Ponowienie tego samego wywolania jest bezpieczne (`Retry-After: 1`; przy temacie z wieloma liderami \
-             czesc partycji mogla juz zostac zatwierdzona): brak lidera, za malo replik, partycja niedostepna \
-             (takze offset zapisany, ale jeszcze niewidoczny dla konsumentow) albo - w trakcie aktualizacji klastra - lider w starszej wersji bez obslugi \
-             trybu `manual` (`bus_not_leader`, do czasu aktualizacji wszystkich wezlow). `internal_error` \
-             (bez `Retry-After`): baza niedostepna albo instancja nie dziala na tym wezle.",
+            "Ponowienie tego samego wywołania jest bezpieczne (`Retry-After: 1`; przy temacie z wieloma liderami \
+             część partycji mogła już zostać zatwierdzona): brak lidera, za mało replik, partycja niedostępna \
+             (także offset zapisany, ale jeszcze niewidoczny dla konsumentów) albo - w trakcie aktualizacji klastra - lider w starszej wersji bez obsługi \
+             trybu `manual` (`bus_not_leader`, do czasu aktualizacji wszystkich węzłów). `internal_error` \
+             (bez `Retry-After`): baza niedostępna albo instancja nie działa na tym węźle.",
             &[
                 "bus_not_leader",
                 "bus_not_enough_replicas",
@@ -605,8 +605,8 @@ fn records_commit_rows() -> Vec<ErrorRow> {
         ),
         (
             504,
-            "Zatwierdzenie przekazane liderowi na innym wezle, odpowiedz nie wrocila: moglo zostac wykonane. \
-             Zatwierdzenie jest idempotentne - powtorz je z tymi samymi offsetami (czesc partycji mogla zostac \
+            "Zatwierdzenie przekazane liderowi na innym węźle, odpowiedź nie wróciła: mogło zostać wykonane. \
+             Zatwierdzenie jest idempotentne - powtórz je z tymi samymi offsetami (część partycji mogła zostać \
              zatwierdzona).",
             &["bus_forward_outcome_unknown"],
         ),
@@ -617,15 +617,15 @@ fn records_consume_rows() -> Vec<ErrorRow> {
     vec![
         (
             400,
-            "Zle zadanie: nieznany lub zdublowany parametr, brak `org_id` lub `group`, `max_records`/`wait_ms` \
-             nie sa liczbami, klucz grupowy, niepoprawna nazwa tematu, instancji lub grupy.",
+            "Złe żądanie: nieznany lub zdublowany parametr, brak `org_id` lub `group`, `max_records`/`wait_ms` \
+             nie są liczbami, klucz grupowy, niepoprawna nazwa tematu, instancji lub grupy.",
             &["invalid_request_error"],
         ),
         R_401,
         R_403,
         (
             404,
-            "Temat nie istnieje albo instancja nie istnieje/jest wylaczona (plaski `bus_instance_not_found`).",
+            "Temat nie istnieje albo instancja nie istnieje/jest wyłączona (płaski `bus_instance_not_found`).",
             &["not_found_error", "bus_instance_not_found"],
         ),
         (
@@ -636,27 +636,27 @@ fn records_consume_rows() -> Vec<ErrorRow> {
         ),
         (
             413,
-            "`payload_too_large`: odczyt przekazany do lidera na innym wezle, a pierwszy rekord nie miesci sie \
-             w jednej odpowiedzi miedzy wezlami.",
+            "`payload_too_large`: odczyt przekazany do lidera na innym węźle, a pierwszy rekord nie mieści się \
+             w jednej odpowiedzi między węzłami.",
             &["payload_too_large"],
         ),
         (
             429,
-            "`rate_limit_exceeded`: limit zadan klucza (brama /v1). `rate_limit_error`: throttling busa.",
+            "`rate_limit_exceeded`: limit żądań klucza (brama /v1). `rate_limit_error`: throttling busa.",
             &["rate_limit_exceeded", "rate_limit_error"],
         ),
-        (500, "Blad wewnetrzny.", &["internal_error"]),
+        (500, "Błąd wewnętrzny.", &["internal_error"]),
         (
             502,
-            "Lider partycji zawiodl po swojej stronie.",
+            "Lider partycji zawiódł po swojej stronie.",
             &["bus_leader_failure"],
         ),
         (
             503,
-            "Brak lidera / za malo replik / partycja niedostepna (`Retry-After: 1`, nic nie odczytano) albo \
-             `internal_error` (baza niedostepna, instancja nie dziala na tym wezle; bez `Retry-After`). \
-             Przy `commit=manual` w trakcie aktualizacji klastra: lider w starszej wersji nie obsluguje trybu \
-             `manual` i odpowiada `bus_not_leader`, dopoki wszystkie wezly nie zostana zaktualizowane.",
+            "Brak lidera / za mało replik / partycja niedostępna (`Retry-After: 1`, nic nie odczytano) albo \
+             `internal_error` (baza niedostępna, instancja nie działa na tym węźle; bez `Retry-After`). \
+             Przy `commit=manual` w trakcie aktualizacji klastra: lider w starszej wersji nie obsługuje trybu \
+             `manual` i odpowiada `bus_not_leader`, dopóki wszystkie węzły nie zostana zaktualizowane.",
             &[
                 "bus_not_leader",
                 "bus_not_enough_replicas",
@@ -666,9 +666,9 @@ fn records_consume_rows() -> Vec<ErrorRow> {
         ),
         (
             504,
-            "Odczyt przekazany do lidera na innym wezle, odpowiedz nie wrocila. Przy `commit=auto` odczyt mogl \
-             pobrac i zatwierdzic rekordy, ktorych wywolujacy nie zobaczyl (sprawdz offsety grupy przed dalszym \
-             czytaniem). Przy `commit=manual` nic nie zatwierdzono - powtorz odczyt.",
+            "Odczyt przekazany do lidera na innym węźle, odpowiedź nie wróciła. Przy `commit=auto` odczyt mógł \
+             pobrać i zatwierdzić rekordy, których wywołujący nie zobaczył (sprawdź offsety grupy przed dalszym \
+             czytaniem). Przy `commit=manual` nic nie zatwierdzono - powtórz odczyt.",
             &["bus_forward_outcome_unknown"],
         ),
     ]
@@ -678,7 +678,7 @@ fn record_schema_rows() -> Vec<ErrorRow> {
     vec![
         (
             400,
-            "Zle zadanie: nieznany lub zdublowany parametr, brak `org_id`, klucz grupowy, niepoprawna nazwa \
+            "Złe żądanie: nieznany lub zdublowany parametr, brak `org_id`, klucz grupowy, niepoprawna nazwa \
              tematu lub instancji.",
             &["invalid_request_error"],
         ),
@@ -687,15 +687,15 @@ fn record_schema_rows() -> Vec<ErrorRow> {
         (
             404,
             "`not_found_error`: temat lub schemat nie istnieje. `bus_instance_not_found`: instancja nie \
-             istnieje/jest wylaczona (plaski blad). `endpoint_not_found`: `schema_id` nie jest liczba bez znaku, \
-             wiec sciezka nie pasuje do zadnej trasy.",
+             istnieje/jest wyłączona (płaski błąd). `endpoint_not_found`: `schema_id` nie jest liczbą bez znaku, \
+             więc ścieżka nie pasuje do żadnej trasy.",
             &["not_found_error", "bus_instance_not_found", "endpoint_not_found"],
         ),
         R_429_REGISTRY,
-        (500, "Blad wewnetrzny.", &["internal_error"]),
+        (500, "Błąd wewnętrzny.", &["internal_error"]),
         (
             503,
-            "Baza niedostepna albo instancja nie dziala na tym wezle.",
+            "Baza niedostępna albo instancja nie działa na tym węźle.",
             &["internal_error"],
         ),
     ]
@@ -708,7 +708,7 @@ fn registry_rows(row_400: &'static str, body_route: bool) -> Vec<ErrorRow> {
         R_REGISTRY_403,
         (
             404,
-            "Subject lub wersja nie istnieje albo instancja nie istnieje/jest wylaczona (plaski `bus_instance_not_found`).",
+            "Subject lub wersja nie istnieje albo instancja nie istnieje/jest wyłączona (płaski `bus_instance_not_found`).",
             &["not_found_error", "bus_instance_not_found"],
         ),
     ];
@@ -716,17 +716,17 @@ fn registry_rows(row_400: &'static str, body_route: bool) -> Vec<ErrorRow> {
         rows.push(R_411);
         rows.push((
             413,
-            "`payload_too_large`: tresc przekracza limit rejestru (liczony po `Content-Length` i po faktycznie \
-             odczytanych bajtach). `request_too_large`: deklarowany `Content-Length` przekracza limit zadania.",
+            "`payload_too_large`: treść przekracza limit rejestru (liczony po `Content-Length` i po faktycznie \
+             odczytanych bajtach). `request_too_large`: deklarowany `Content-Length` przekracza limit żądania.",
             &["payload_too_large", "request_too_large"],
         ));
     }
     rows.extend([
         R_429_REGISTRY,
-        (500, "Blad wewnetrzny.", &["internal_error"] as &[&str]),
+        (500, "Błąd wewnętrzny.", &["internal_error"] as &[&str]),
         (
             503,
-            "Baza niedostepna albo instancja nie dziala na tym wezle.",
+            "Baza niedostępna albo instancja nie działa na tym węźle.",
             &["internal_error"],
         ),
     ]);
@@ -734,40 +734,40 @@ fn registry_rows(row_400: &'static str, body_route: bool) -> Vec<ErrorRow> {
 }
 
 fn registry_scope_note() -> String {
-    "Wymaga klucza ogolnego z zakresem `bus_schema_registry` \
-     (zasob = para instancja+organizacja), prawo `read` lub `write` - osobne, zadne nie wynika z drugiego. \
-     Klucz uzytkownika lub grupowy -> 403. Zakres jest sprawdzany przed wyszukaniem instancji."
+    "Wymaga klucza ogólnego z zakresem `bus_schema_registry` \
+     (zasób = para instancja+organizacja), prawo `read` lub `write` - osobne, żadne nie wynika z drugiego. \
+     Klucz użytkownika lub grupowy -> 403. Zakres jest sprawdzany przed wyszukaniem instancji."
         .to_string()
 }
 
 fn records_ops() -> Value {
     let create_param = json!({
         "name": "create_if_missing", "in": "query", "required": false,
-        "description": "`true` lub `1` = utworz temat, jesli nie istnieje; kazda inna wartosc = nie. \
-            Dla tresci CBOR liczy sie pole 2 tresci, nie ten parametr.",
+        "description": "`true` lub `1` = utwórz temat, jeśli nie istnieje; każda inna wartość = nie. \
+            Dla treści CBOR liczy się pole 2 treści, nie ten parametr.",
         "schema": { "type": "string", "enum": ["true", "1", "false", "0"] }
     });
     let correlation_param = json!({
         "name": "X-Correlation-Id", "in": "header", "required": false,
         "description": format!(
-            "1-{} znakow ASCII `[A-Za-z0-9._:-]`, zaczyna sie od litery lub cyfry; nadawany rekordom bez \
-             wlasnego naglowka `correlation-id`. Niepoprawny -> 400.",
+            "1-{} znaków ASCII `[A-Za-z0-9._:-]`, zaczyna się od litery lub cyfry; nadawany rekordom bez \
+             własnego nagłówka `correlation-id`. Niepoprawny -> 400.",
             tentaflow_protocol::bus::CORRELATION_ID_MAX_LEN),
         "schema": { "type": "string", "maxLength": tentaflow_protocol::bus::CORRELATION_ID_MAX_LEN }
     });
     let commit_mode_param = json!({
         "name": "commit", "in": "query", "required": false,
-        "description": "`auto` (domyslnie): odczyt zatwierdza zwrocone rekordy zanim odpowie (najwyzej raz). \
-            `manual`: odczyt niczego nie zatwierdza; pozycja grupy to jej zatwierdzony offset, ktory zmienia \
-            wylacznie `busCommitOffsets`, wiec kolejny odczyt bez zatwierdzenia zwraca te same rekordy \
-            (co najmniej raz). Inna wartosc -> 400.",
+        "description": "`auto` (domyślnie): odczyt zatwierdza zwrócone rekordy zanim odpowie (najwyżej raz). \
+            `manual`: odczyt niczego nie zatwierdza; pozycja grupy to jej zatwierdzony offset, który zmienia \
+            wyłącznie `busCommitOffsets`, więc kolejny odczyt bez zatwierdzenia zwraca te same rekordy \
+            (co najmniej raz). Inna wartość -> 400.",
         "schema": { "type": "string", "enum": ["auto", "manual"], "default": "auto" }
     });
     let group_param = json!({
         "name": "group", "in": "query", "required": true,
-        "description": "Grupa konsumentow (wymagana, niepusta). Grupa uzytkownika: nazwa jak nazwa tematu. \
-            Klucz ogolny czyta i zatwierdza wylacznie w grupach `k:<uid klucza>` lub `k:<uid klucza>.<nazwa>`; \
-            uid to `key_id` zwracane przy tworzeniu klucza (widoczne tez na liscie kluczy i w oknie wydania \
+        "description": "Grupa konsumentów (wymagana, niepusta). Grupa użytkownika: nazwa jak nazwa tematu. \
+            Klucz ogólny czyta i zatwierdza wyłącznie w grupach `k:<uid klucza>` lub `k:<uid klucza>.<nazwa>`; \
+            uid to `key_id` zwracane przy tworzeniu klucza (widoczne też na liście kluczy i w oknie wydania \
             klucza TentaBus). Cudza grupa -> 403, niepoprawna nazwa -> 400.",
         "schema": { "type": "string", "pattern": GROUP_PATTERN,
             "example": "k:7c9e6679-7425-40de-944b-e07fc1f90ae7.workers" }
@@ -775,7 +775,7 @@ fn records_ops() -> Value {
     let max_records_param = json!({
         "name": "max_records", "in": "query", "required": false,
         "description": format!(
-            "Najwyzej tyle rekordow. Domyslnie {DEFAULT_CONSUME_RECORDS}; wartosc spoza 1..{MAX_CONSUME_RECORDS} \
+            "Najwyżej tyle rekordów. Domyślnie {DEFAULT_CONSUME_RECORDS}; wartość spoza 1..{MAX_CONSUME_RECORDS} \
              jest przycinana do tego zakresu (0 daje 1). Nie liczba -> 400."),
         "schema": { "type": "integer", "format": "int32", "default": DEFAULT_CONSUME_RECORDS,
             "minimum": 1, "maximum": MAX_CONSUME_RECORDS }
@@ -783,30 +783,30 @@ fn records_ops() -> Value {
     let wait_param = json!({
         "name": "wait_ms", "in": "query", "required": false,
         "description": format!(
-            "Jak dlugo czekac na rekordy (ms). Domyslnie {DEFAULT_CONSUME_WAIT_MS}; wartosc powyzej \
+            "Jak długo czekać na rekordy (ms). Domyślnie {DEFAULT_CONSUME_WAIT_MS}; wartość powyżej \
              {MAX_CONSUME_WAIT_MS} jest przycinana do {MAX_CONSUME_WAIT_MS}; 0 = bez czekania. Nie liczba -> 400."),
         "schema": { "type": "integer", "format": "int32", "default": DEFAULT_CONSUME_WAIT_MS,
             "minimum": 0, "maximum": MAX_CONSUME_WAIT_MS }
     });
 
     let publish_description = format!(
-        "Dopisuje paczke rekordow do tematu. Tresc: `application/x-ndjson` (domyslnie - kazdy \
-         Content-Type inny niz `application/cbor*` jest czytany jako NDJSON) albo `application/cbor`. \
+        "Dopisuje paczkę rekordów do tematu. Treść: `application/x-ndjson` (domyślnie - każdy \
+         Content-Type inny niż `application/cbor*` jest czytany jako NDJSON) albo `application/cbor`. \
          Jedna linia NDJSON = jeden rekord: `{{\"key\": <base64, opcjonalny>, \"headers\": {{\"nazwa\": \
-         \"<base64>\"}}, \"payload_b64\": \"<base64>\"}}` (wymagane tylko `payload_b64`; puste linie sa \
-         pomijane; `headers` to obiekt JSON, wiec dwoch naglowkow o tej samej nazwie nie da sie wyslac). \
-         Paczka: 1-{MAX_PUBLISH_RECORDS} rekordow. Zadanie musi deklarowac `Content-Length` (najwyzej \
-         {MAX_JSON_BODY_BYTES} bajtow). Temat musi istniec, chyba ze `create_if_missing` \
-         (auto-tworzenie to akcja administracyjna - klucz ogolny jej nie ma i dostanie 403). \
-         Uprawnienie klucza ogolnego (`write` w ACL tematu) jest sprawdzane przed wyszukaniem instancji, \
-         wiec klucz bez prawa dostaje to samo 403 niezaleznie od sciezki. W klastrze dowolny wezel \
-         przekazuje zadanie liderowi partycji. Naglowek `X-Correlation-Id` jest odbijany w odpowiedzi, \
-         takze w bledach."
+         \"<base64>\"}}, \"payload_b64\": \"<base64>\"}}` (wymagane tylko `payload_b64`; puste linie są \
+         pomijane; `headers` to obiekt JSON, więc dwóch nagłówków o tej samej nazwie nie da się wysłać). \
+         Paczka: 1-{MAX_PUBLISH_RECORDS} rekordów. Żądanie musi deklarować `Content-Length` (najwyżej \
+         {MAX_JSON_BODY_BYTES} bajtów). Temat musi istnieć, chyba że `create_if_missing` \
+         (auto-tworzenie to akcja administracyjna - klucz ogólny jej nie ma i dostanie 403). \
+         Uprawnienie klucza ogólnego (`write` w ACL tematu) jest sprawdzane przed wyszukaniem instancji, \
+         więc klucz bez prawa dostaje to samo 403 niezależnie od ścieżki. W klastrze dowolny węzeł \
+         przekazuje żądanie liderowi partycji. Nagłówek `X-Correlation-Id` jest odbijany w odpowiedzi, \
+         także w błędach."
     );
     let publish = with_errors(
         json!({
             "tags": [BUS_TAG],
-            "summary": "Publikacja paczki rekordow",
+            "summary": "Publikacja paczki rekordów",
             "description": publish_description,
             "operationId": "busPublishRecords",
             "parameters": [
@@ -822,7 +822,7 @@ fn records_ops() -> Value {
             } },
             "responses": {
                 "200": {
-                    "description": "Paczka przyjeta. `published` moze byc mniejsze od liczby rekordow przy deduplikacji lub odrzuceniu przez schemat.",
+                    "description": "Paczka przyjęta. `published` może być mniejsze od liczby rekordów przy deduplikacji lub odrzuceniu przez schemat.",
                     "headers": { "X-Correlation-Id": correlation_id_header() },
                     "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BusPublishResult" } } }
                 }
@@ -833,34 +833,34 @@ fn records_ops() -> Value {
     );
 
     let consume_description = format!(
-        "Jednorazowy odczyt tematu dla grupy konsumentow: serwer czeka do `wait_ms` na rekordy i zwraca do \
+        "Jednorazowy odczyt tematu dla grupy konsumentów: serwer czeka do `wait_ms` na rekordy i zwraca do \
          `max_records`. Odczyt jest bezstanowy - zaczyna od zatwierdzonego offsetu grupy; nowa grupa zaczyna \
-         od najwczesniejszego rekordu. **`commit=auto` (domyslnie): offsety zwroconych rekordow sa \
-         zatwierdzane, zanim odpowiedz zostanie wyslana.** Odpowiedz, ktora nie dotrze do klienta (zerwane \
-         polaczenie, przekroczony czas), oznacza utrate tych rekordow dla grupy na kazdym wezle - semantyka \
-         najwyzej raz. **`commit=manual`: nic nie jest zatwierdzane** - klient przetwarza rekordy i \
-         zatwierdza je przez `busCommitOffsets` (offset ostatniego przetworzonego rekordu + 1 dla kazdej \
-         partycji); niezatwierdzony odczyt zwraca te same rekordy, wiec zgubiona odpowiedz nic nie kosztuje \
-         (semantyka co najmniej raz: duplikaty sa mozliwe po zgubionej odpowiedzi, po zgubionym \
-         zatwierdzeniu i po zmianie lidera, ktora cofa ostatnie, jeszcze nie zreplikowane zatwierdzenia). \
-         Bez potokowania w jednej grupie: zatwierdz to, co przetworzono, przed kolejnym odczytem, inaczej \
-         odczytasz te same rekordy; dwa procesy czytajace rownolegle jedna grupe moga dostac te same rekordy. \
-         Limit czasu odczytu po stronie klienta musi byc wiekszy niz `wait_ms` plus ok. 5 s zapasu na \
-         przekazanie zadania do lidera w klastrze. Pusta tablica `records` po uplywie `wait_ms` to normalny \
-         wynik. Kolejnosc miedzy partycjami nie jest gwarantowana. Budzet bajtow jednego odczytu to \
-         max(`max_records` x {CONSUME_RECORD_BYTE_ESTIMATE} B, {MIN_CONSUME_BYTES} B); gdy rekordy sie nie \
-         mieszcza, zwracane sa tylko te, ktore sie zmiescily (zawsze co najmniej jeden), a reszte dostarcza \
-         kolejny odczyt. Rekordy sa przefiltrowane regulami ukrywania pol wywolujacego (dla klucza ogolnego - \
-         regula ogolnotematowa). Wymaga prawa `read` w ACL tematu. Semantyka co najmniej raz po awarii \
-         lidera wymaga tematu z `acks=quorum` lub `acks=all`; przy `acks=leader` rekordy moga zostac \
-         pominiete po przejeciu przez inny wezel (dotyczy tez `commit=auto`). Tryb `manual` w klastrze w trakcie \
-         aktualizacji wersji: lider bez obslugi tego trybu nie dostaje takiego odczytu (503 `bus_not_leader`, \
-         powtorz pozniej)."
+         od najwcześniejszego rekordu. **`commit=auto` (domyślnie): offsety zwróconych rekordów są \
+         zatwierdzane, zanim odpowiedź zostanie wysłana.** Odpowiedź, która nie dotrze do klienta (zerwane \
+         połączenie, przekroczony czas), oznacza utratę tych rekordów dla grupy na każdym węźle - semantyka \
+         najwyżej raz. **`commit=manual`: nic nie jest zatwierdzane** - klient przetwarza rekordy i \
+         zatwierdza je przez `busCommitOffsets` (offset ostatniego przetworzonego rekordu + 1 dla każdej \
+         partycji); niezatwierdzony odczyt zwraca te same rekordy, więc zgubiona odpowiedź nic nie kosztuje \
+         (semantyka co najmniej raz: duplikaty są możliwe po zgubionej odpowiedzi, po zgubionym \
+         zatwierdzeniu i po zmianie lidera, która cofa ostatnie, jeszcze nie zreplikowane zatwierdzenia). \
+         Bez potokowania w jednej grupie: zatwierdź to, co przetworzono, przed kolejnym odczytem, inaczej \
+         odczytasz te same rekordy; dwa procesy czytające równolegle jedna grupę mogą dostać te same rekordy. \
+         Limit czasu odczytu po stronie klienta musi być większy niż `wait_ms` plus ok. 5 s zapasu na \
+         przekazanie żądania do lidera w klastrze. Pusta tablica `records` po upływie `wait_ms` to normalny \
+         wynik. Kolejność między partycjami nie jest gwarantowana. Budżet bajtów jednego odczytu to \
+         max(`max_records` x {CONSUME_RECORD_BYTE_ESTIMATE} B, {MIN_CONSUME_BYTES} B); gdy rekordy się nie \
+         mieszczą, zwracane są tylko te, które się zmieściły (zawsze co najmniej jeden), a resztę dostarcza \
+         kolejny odczyt. Rekordy są przefiltrowane regułami ukrywania pól wywołującego (dla klucza ogólnego - \
+         reguła ogólnotematowa). Wymaga prawa `read` w ACL tematu. Semantyka co najmniej raz po awarii \
+         lidera wymaga tematu z `acks=quorum` lub `acks=all`; przy `acks=leader` rekordy mogą zostać \
+         pominięte po przejęciu przez inny węzeł (dotyczy też `commit=auto`). Tryb `manual` w klastrze w trakcie \
+         aktualizacji wersji: lider bez obsługi tego trybu nie dostaje takiego odczytu (503 `bus_not_leader`, \
+         powtórz później)."
     );
     let consume = with_errors(
         json!({
             "tags": [BUS_TAG],
-            "summary": "Odbior rekordow (long-poll)",
+            "summary": "Odbiór rekordów (long-poll)",
             "description": consume_description,
             "operationId": "busConsumeRecords",
             "parameters": [
@@ -870,7 +870,7 @@ fn records_ops() -> Value {
             ],
             "responses": {
                 "200": {
-                    "description": "Rekordy (moze byc pusta tablica).",
+                    "description": "Rekordy (może być pusta tablica).",
                     "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BusConsumeResult" } } }
                 }
             }
@@ -879,21 +879,21 @@ fn records_ops() -> Value {
         false,
     );
 
-    let legacy_note = "Skrot bez segmentu instancji: instancja jest rozstrzygana jako jedyna wlaczona instancja \
-        TentaBus (zero -> 404 `bus_instance_not_found`, wiele -> 409 `bus_instance_ambiguous` z lista \
-        kandydatow). Dla klucza ogolnego instancja jest szukana dopiero, gdy klucz ma prawo do tematu \
-        w ktorejkolwiek instancji.";
+    let legacy_note = "Skrót bez segmentu instancji: instancja jest rozstrzygana jako jedyna włączona instancja \
+        TentaBus (zero -> 404 `bus_instance_not_found`, wiele -> 409 `bus_instance_ambiguous` z listą \
+        kandydatów). Dla klucza ogólnego instancja jest szukana dopiero, gdy klucz ma prawo do tematu \
+        w którejkolwiek instancji.";
     let mut legacy_publish = publish.clone();
     legacy_publish = with_errors(
         legacy_publish,
         &legacy_409(
-            "`conflict_error`: temat powstal rownolegle przy `create_if_missing`.",
+            "`conflict_error`: temat powstał równolegle przy `create_if_missing`.",
             &["conflict_error", "bus_instance_ambiguous"],
         ),
         true,
     );
     legacy_publish["operationId"] = json!("busPublishRecordsLegacy");
-    legacy_publish["summary"] = json!("Publikacja paczki (skrot bez instancji)");
+    legacy_publish["summary"] = json!("Publikacja paczki (skrót bez instancji)");
     legacy_publish["description"] = json!(format!("To samo co `busPublishRecords`. {legacy_note}"));
     legacy_publish["parameters"] = json!([
         param("BusTopic"),
@@ -911,7 +911,7 @@ fn records_ops() -> Value {
         false,
     );
     legacy_consume["operationId"] = json!("busConsumeRecordsLegacy");
-    legacy_consume["summary"] = json!("Odbior rekordow (skrot bez instancji)");
+    legacy_consume["summary"] = json!("Odbiór rekordów (skrót bez instancji)");
     legacy_consume["description"] = json!(format!(
         "To samo co `busConsumeRecords`, z tymi samymi gwarancjami dostarczenia. {legacy_note}"
     ));
@@ -925,30 +925,30 @@ fn records_ops() -> Value {
     ]);
 
     let commit_description = format!(
-        "Zatwierdza offsety grupy po odczycie z `commit=manual`. `offset` to NASTEPNY offset do odczytu \
-         (offset ostatnio przetworzonego rekordu + 1); 1-{MAX_COMMIT_OFFSETS} partycji, kazda co najwyzej raz. \
-         Zatwierdzenie jest idempotentne: offset nizszy lub rowny zatwierdzonemu niczego nie zmienia i nie \
-         jest bledem (odpowiedz podaje faktyczny zatwierdzony offset), wiec zatwierdzenie mozna powtorzyc po \
-         503 i po 504 z tymi samymi offsetami. Offset wiekszy niz koniec, ktory konsument moze odczytac \
-         (high watermark partycji): gdy lezy jeszcze w logu, ale nie jest widoczny dla konsumentow \
-         (nie zreplikowany), odpowiedz to 503 z `Retry-After` (powtorz), a gdy jest za koncem logu - 400, \
-         i nic nie jest zapisywane. Offset nizszy lub rowny zatwierdzonemu jest zawsze bez zmian, \
-         niezaleznie od konca. Dla tematu, ktorego partycje maja roznych liderow, kazdy lider sprawdza i \
-         zatwierdza swoje partycje osobno, po kolei: **503 i 504 moga oznaczac, ze czesc partycji zostala \
-         juz zatwierdzona** - powtorzenie calego tego samego wywolania jest bezpieczne. Zadanie przyjmuje \
+        "Zatwierdza offsety grupy po odczycie z `commit=manual`. `offset` to NASTĘPNY offset do odczytu \
+         (offset ostatnio przetworzonego rekordu + 1); 1-{MAX_COMMIT_OFFSETS} partycji, każda co najwyżej raz. \
+         Zatwierdzenie jest idempotentne: offset niższy lub równy zatwierdzonemu niczego nie zmienia i nie \
+         jest błędem (odpowiedź podaje faktyczny zatwierdzony offset), więc zatwierdzenie można powtórzyć po \
+         503 i po 504 z tymi samymi offsetami. Offset większy niż koniec, który konsument może odczytać \
+         (high watermark partycji): gdy leży jeszcze w logu, ale nie jest widoczny dla konsumentów \
+         (nie zreplikowany), odpowiedź to 503 z `Retry-After` (powtórz), a gdy jest za końcem logu - 400, \
+         i nic nie jest zapisywane. Offset niższy lub równy zatwierdzonemu jest zawsze bez zmian, \
+         niezależnie od końca. Dla tematu, którego partycje mają różnych liderów, każdy lider sprawdza i \
+         zatwierdza swoje partycje osobno, po kolei: **503 i 504 mogą oznaczać, ze część partycji została \
+         już zatwierdzona** - powtórzenie całego tego samego wywołania jest bezpieczne. Żądanie przyjmuje \
          tylko parametry `org_id` i `group` (inne -> 400) i musi \
-         deklarowac `Content-Length` (tresc do {MAX_COMMIT_BODY_BYTES} bajtow). Wymaga prawa `read` w ACL \
-         tematu i grupy jak odczyt (klucz ogolny: `k:<uid>[.nazwa]`); wstrzymana grupa daje 409. W klastrze \
-         zatwierdzenie trafia do lidera kazdej partycji; w trakcie aktualizacji wersji lider bez obslugi \
-         trybu `manual` odpowiada 503 `bus_not_leader` (do czasu aktualizacji wszystkich wezlow). Po zmianie \
-         lidera ostatnie zatwierdzenia, ktore nie zdazyly sie zreplikowac, moga zniknac - grupa odczyta te \
-         rekordy ponownie. Przed administracyjnym resetem offsetu grupy wstrzymaj grupe: zatwierdzenie z \
-         dzialajacego konsumenta REST moze nadpisac reset, a wstrzymana grupa odrzuca zatwierdzenia (409)."
+         deklarować `Content-Length` (treść do {MAX_COMMIT_BODY_BYTES} bajtów). Wymaga prawa `read` w ACL \
+         tematu i grupy jak odczyt (klucz ogólny: `k:<uid>[.nazwa]`); wstrzymana grupa daje 409. W klastrze \
+         zatwierdzenie trafia do lidera każdej partycji; w trakcie aktualizacji wersji lider bez obsługi \
+         trybu `manual` odpowiada 503 `bus_not_leader` (do czasu aktualizacji wszystkich węzłów). Po zmianie \
+         lidera ostatnie zatwierdzenia, które nie zdążyły się zreplikować, mogą zniknąć - grupa odczyta te \
+         rekordy ponownie. Przed administracyjnym resetem offsetu grupy wstrzymaj grupę: zatwierdzenie z \
+         działającego konsumenta REST może nadpisać reset, a wstrzymana grupa odrzuca zatwierdzenia (409)."
     );
     let commit = with_errors(
         json!({
             "tags": [BUS_TAG],
-            "summary": "Zatwierdzenie offsetow po odczycie z commit=manual",
+            "summary": "Zatwierdzenie offsetów po odczycie z commit=manual",
             "description": commit_description,
             "operationId": "busCommitOffsets",
             "parameters": [
@@ -959,7 +959,7 @@ fn records_ops() -> Value {
             } } },
             "responses": {
                 "200": {
-                    "description": "Offsety grupy po wywolaniu.",
+                    "description": "Offsety grupy po wywołaniu.",
                     "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BusCommitResult" } } }
                 }
             }
@@ -976,7 +976,7 @@ fn records_ops() -> Value {
         false,
     );
     legacy_commit["operationId"] = json!("busCommitOffsetsLegacy");
-    legacy_commit["summary"] = json!("Zatwierdzenie offsetow (skrot bez instancji)");
+    legacy_commit["summary"] = json!("Zatwierdzenie offsetów (skrót bez instancji)");
     legacy_commit["description"] = json!(format!("To samo co `busCommitOffsets`. {legacy_note}"));
     legacy_commit["parameters"] = json!([param("BusTopic"), param("BusOrgId"), group_param]);
 
@@ -984,10 +984,10 @@ fn records_ops() -> Value {
         json!({
             "tags": [BUS_TAG],
             "summary": "Schemat rekordu tematu",
-            "description": "Schemat, wedlug ktorego czytelnik dekoduje rekord tematu binarnego: `schema_id` to pole \
-                `schema_id` odczytanego rekordu. Gdy regula wywolujacego ukrywa pola, jest to podschemat tego, \
-                co regula pokazuje (`derived: true`), inaczej zarejestrowana wersja. Prawo: prawo do odczytu \
-                tematu (`read` w ACL dla klucza ogolnego, sprawdzane przed wyszukaniem instancji). \
+            "description": "Schemat, według którego czytelnik dekoduje rekord tematu binarnego: `schema_id` to pole \
+                `schema_id` odczytanego rekordu. Gdy reguła wywołującego ukrywa pola, jest to podschemat tego, \
+                co reguła pokazuje (`derived: true`), inaczej zarejestrowana wersja. Prawo: prawo do odczytu \
+                tematu (`read` w ACL dla klucza ogólnego, sprawdzane przed wyszukaniem instancji). \
                 Nie ma wariantu bez instancji.",
             "operationId": "busGetRecordSchema",
             "parameters": [param("BusInstanceId"), param("BusTopic"), param("BusSchemaId"), param("BusOrgId")],
@@ -1033,12 +1033,12 @@ fn registry_get(
 
 fn registry_ops() -> Value {
     let read_rows = registry_rows(
-        "Zle zadanie: nieznany lub zdublowany parametr zapytania, brak `org_id`, niepoprawny ksztalt instancji, \
-         `version` nie jest `latest` ani dodatnia liczba.",
+        "Złe żądanie: nieznany lub zdublowany parametr zapytania, brak `org_id`, niepoprawny kształt instancji, \
+         `version` nie jest `latest` ani dodatnią liczbą.",
         false,
     );
     let list_subjects = registry_get(
-        "Lista subjectow rejestru",
+        "Lista subjectów rejestru",
         "Subjecty organizacji w instancji.",
         "busListSchemaSubjects",
         vec![param("BusInstanceId"), param("BusOrgId")],
@@ -1064,9 +1064,9 @@ fn registry_ops() -> Value {
     );
     let get_version = registry_get(
         "Tekst schematu wersji",
-        "Zwraca tekst schematu (`latest` = najwyzsza wersja niewycofana; gdy wycofany jest caly subject albo \
-         kazda wersja - najnowsza). Schemat Avro/Protobuf/Thrift, ktory regula odczytu klucza ukrywa w jakims \
-         temacie, nie jest wydawany w calosci - 403 (czytaj go przez rekordy).",
+        "Zwraca tekst schematu (`latest` = najwyższa wersja niewycofana; gdy wycofany jest cały subject albo \
+         każda wersja - najnowsza). Schemat Avro/Protobuf/Thrift, który reguła odczytu klucza ukrywa w jakimś \
+         temacie, nie jest wydawany w całości - 403 (czytaj go przez rekordy).",
         "busGetSchemaVersion",
         vec![param("BusInstanceId"), param("BusSubject"), param("BusSchemaVersion"), param("BusOrgId")],
         json!({ "$ref": "#/components/schemas/BusSchemaVersionBody" }),
@@ -1074,7 +1074,7 @@ fn registry_ops() -> Value {
     );
     let get_id = registry_get(
         "Identyfikator schematu wersji",
-        "Zwraca `schema_ref_id` (to samo co `schema_id` w rekordach) bez tekstu schematu; `latest` jak wyzej.",
+        "Zwraca `schema_ref_id` (to samo co `schema_id` w rekordach) bez tekstu schematu; `latest` jak wyżej.",
         "busGetSchemaRefId",
         vec![param("BusInstanceId"), param("BusSubject"), param("BusSchemaVersion"), param("BusOrgId")],
         json!({ "type": "object", "properties": {
@@ -1088,11 +1088,11 @@ fn registry_ops() -> Value {
             "tags": [BUS_TAG],
             "summary": "Rejestracja schematu (nowa wersja)",
             "description": format!(
-                "Rejestruje schemat pod subjectem (tworzy subject przy pierwszej rejestracji). 201 - powstala \
-                 nowa wersja; 200 z `deduplicated: true` - identyczna tresc jest juz zarejestrowana. Odrzucane \
-                 (400): zly `schema_type`/`compatibility`, nieznane pola, niezgodnosc z poprzednia wersja \
-                 wedlug trybu zgodnosci, inny typ niz subjectu, subject wycofany, tekst powyzej {MAX_SCHEMA_TEXT_BYTES} bajtow. \
-                 Zadanie musi deklarowac `Content-Length`; limit tresci: {MAX_SCHEMA_REGISTER_BODY_BYTES} bajtow (413). {}",
+                "Rejestruje schemat pod subjectem (tworzy subject przy pierwszej rejestracji). 201 - powstała \
+                 nowa wersja; 200 z `deduplicated: true` - identyczna treść jest już zarejestrowana. Odrzucane \
+                 (400): zły `schema_type`/`compatibility`, nieznane pola, niezgodność z poprzednia wersja \
+                 według trybu zgodności, inny typ niż subjectu, subject wycofany, tekst powyżej {MAX_SCHEMA_TEXT_BYTES} bajtów. \
+                 Żądanie musi deklarować `Content-Length`; limit treści: {MAX_SCHEMA_REGISTER_BODY_BYTES} bajtów (413). {}",
                 registry_scope_note()),
             "operationId": "busRegisterSchema",
             "parameters": [param("BusInstanceId"), param("BusSubject"), param("BusOrgId")],
@@ -1101,15 +1101,15 @@ fn registry_ops() -> Value {
                 "example": { "schema_type": "json_schema", "schema_text": "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}", "compatibility": "backward" }
             } } },
             "responses": {
-                "200": { "description": "Identyczny schemat juz istnieje (`deduplicated: true`).", "content": { "application/json": {
+                "200": { "description": "Identyczny schemat już istnieje (`deduplicated: true`).", "content": { "application/json": {
                     "schema": { "$ref": "#/components/schemas/BusSchemaRegisterResult" } } } },
                 "201": { "description": "Utworzono nowa wersje.", "content": { "application/json": {
                     "schema": { "$ref": "#/components/schemas/BusSchemaRegisterResult" } } } }
             }
         }),
         &registry_rows(
-            "Zle zadanie: niepoprawny JSON lub nieznane pole tresci, zly `schema_type` lub `compatibility`, \
-             schemat niezgodny z poprzednia wersja, zlozonosc porownania ponad limit, tekst schematu odrzucony.",
+            "Złe żądanie: niepoprawny JSON lub nieznane pole treści, zły `schema_type` lub `compatibility`, \
+             schemat niezgodny z poprzednia wersja, złożoność porównania ponad limit, tekst schematu odrzucony.",
             true,
         ),
         false,
@@ -1118,10 +1118,10 @@ fn registry_ops() -> Value {
     let set_compat = with_errors(
         json!({
             "tags": [BUS_TAG],
-            "summary": "Ustawienie trybu zgodnosci subjectu",
+            "summary": "Ustawienie trybu zgodności subjectu",
             "description": format!(
-                "Zmienia tryb zgodnosci subjectu. Zadanie musi deklarowac `Content-Length`; limit tresci: \
-                 {MAX_SCHEMA_REGISTER_BODY_BYTES} bajtow. {}", registry_scope_note()),
+                "Zmienia tryb zgodności subjectu. Żądanie musi deklarować `Content-Length`; limit treści: \
+                 {MAX_SCHEMA_REGISTER_BODY_BYTES} bajtów. {}", registry_scope_note()),
             "operationId": "busSetSchemaCompatibility",
             "parameters": [param("BusInstanceId"), param("BusSubject"), param("BusOrgId")],
             "requestBody": { "required": true, "content": { "application/json": {
@@ -1134,7 +1134,7 @@ fn registry_ops() -> Value {
                 "required": ["subject", "compatibility"] } } } } }
         }),
         &registry_rows(
-            "Zle zadanie: niepoprawny JSON, nieznane pole lub `compatibility` spoza none|backward|forward|full, \
+            "Złe żądanie: niepoprawny JSON, nieznane pole lub `compatibility` spoza none|backward|forward|full, \
              subject wycofany.",
             true,
         ),
@@ -1144,21 +1144,21 @@ fn registry_ops() -> Value {
     let delete = with_errors(
         json!({
             "tags": [BUS_TAG],
-            "summary": "Usuniecie lub wycofanie subjectu / wersji",
+            "summary": "Usunięcie lub wycofanie subjectu / wersji",
             "description": format!(
-                "Bez `version` usuwa (lub wycofuje) caly subject, z `version` - jedna wersje. `deprecate_only=true` \
-                 tylko oznacza jako wycofane (subject nadal waliduje powiazane tematy, ale nie da sie go \
-                 powiazac z nowym tematem ani zarejestrowac nowej wersji). `version=latest` nie jest dozwolone \
-                 przy usuwaniu. Parametry `version` i `deprecate_only` istnieja tylko tutaj. {}",
+                "Bez `version` usuwa (lub wycofuje) cały subject, z `version` - jedna wersje. `deprecate_only=true` \
+                 tylko oznacza jako wycofane (subject nadal waliduje powiązane tematy, ale nie da się go \
+                 powiązać z nowym tematem ani zarejestrować nowej wersji). `version=latest` nie jest dozwolone \
+                 przy usuwaniu. Parametry `version` i `deprecate_only` istnieją tylko tutaj. {}",
                 registry_scope_note()),
             "operationId": "busDeleteSchemaSubject",
             "parameters": [
                 param("BusInstanceId"), param("BusSubject"), param("BusOrgId"),
                 { "name": "version", "in": "query", "required": false,
-                  "description": "Dodatni numer wersji. Brak = caly subject. `latest` -> 400.",
+                  "description": "Dodatni numer wersji. Brak = cały subject. `latest` -> 400.",
                   "schema": { "type": "integer", "format": "int32", "minimum": 1 } },
                 { "name": "deprecate_only", "in": "query", "required": false,
-                  "description": "`true`/`1` = tylko wycofaj; `false`/`0` = usun. Inna wartosc -> 400.",
+                  "description": "`true`/`1` = tylko wycofaj; `false`/`0` = usuń. Inna wartość -> 400.",
                   "schema": { "type": "string", "enum": ["true", "1", "false", "0"], "default": "false" } }
             ],
             "responses": { "200": { "description": "Wykonano.", "content": { "application/json": { "schema": {
@@ -1169,8 +1169,8 @@ fn registry_ops() -> Value {
                 "required": ["subject", "removed_versions", "deprecated"] } } } } }
         }),
         &registry_rows(
-            "Zle zadanie: nieznany lub zdublowany parametr, brak `org_id`, `version` rowne `latest` lub niepoprawne, \
-             `deprecate_only` spoza true|false|1|0, twarde usuniecie subjectu nadal powiazanego z tematem (uzyj `deprecate_only`).",
+            "Złe żądanie: nieznany lub zdublowany parametr, brak `org_id`, `version` równe `latest` lub niepoprawne, \
+             `deprecate_only` spoza true|false|1|0, twarde usunięcie subjectu nadal powiązanego z tematem (użyj `deprecate_only`).",
             false,
         ),
         false,
