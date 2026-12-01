@@ -1875,7 +1875,7 @@ const MAX_NODE_TIMEOUT_SECS: u64 = 86_400;
 /// afterwards. Taking the inner budget as the outer wall would abort exactly
 /// during that cleanup; a floor can only ever lengthen the wall.
 pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
-    if bounds_each_model_call(node.node_type.as_str()) {
+    if bounds_its_own_work(node.node_type.as_str()) {
         return std::time::Duration::from_secs(MAX_NODE_TIMEOUT_SECS);
     }
     let declared = node
@@ -1887,13 +1887,19 @@ pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
     std::time::Duration::from_secs(declared.max(NODE_TIMEOUT_SECS))
 }
 
-/// Blocks that call a model once per batch of a document and put a deadline
-/// on every call themselves. A stuck model is caught at that call; how long
-/// the whole block runs follows the size of the document and the speed of the
-/// model, so its wall clock is only the hard ceiling. A total budget failed
-/// long documents against a remote model while every call was still moving.
-fn bounds_each_model_call(node_type: &str) -> bool {
-    matches!(node_type, "graph_extract" | "graph_conflicts")
+/// Blocks that put a deadline on every piece of their work themselves, so
+/// their wall clock is only the hard ceiling. A total budget failed work that
+/// was still moving.
+///
+/// - `graph_extract` / `graph_conflicts` call a model once per batch of a
+///   document; how long they run follows the document's size and the model's
+///   speed, and a long document against a remote model hit the total budget.
+/// - `tool_exec` bounds each tool call (`tool_timeout_secs`), except a flow
+///   tool, whose own blocks are bounded one by one, and the tools that wait
+///   with a limit of their own. A search flow under a busy model outran 600 s
+///   for the whole node and the agent lost an answer that was on its way.
+fn bounds_its_own_work(node_type: &str) -> bool {
+    matches!(node_type, "graph_extract" | "graph_conflicts" | "tool_exec")
 }
 
 /// Node'y-kontenery, które ORKIESTRUJĄ wiele iteracji/podflow. Ich wewnętrzne
@@ -6207,6 +6213,17 @@ mod node_budget_tests {
                 NODE_TIMEOUT_SECS
             );
         }
+    }
+
+    /// The tool block bounds each call itself; the node wall must not cut a
+    /// search flow that is still answering behind a busy model.
+    #[test]
+    fn the_tool_block_is_held_only_by_the_hard_ceiling() {
+        let tools = FlowNode {
+            node_type: "tool_exec".into(),
+            ..node(json!({}))
+        };
+        assert_eq!(node_timeout(&tools).as_secs(), MAX_NODE_TIMEOUT_SECS);
     }
 }
 

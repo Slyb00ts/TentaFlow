@@ -575,7 +575,7 @@ Every relation endpoint must appear in \"entities\". An empty list is a valid an
         req.reasoning_effort = step.reasoning_effort.clone();
         // Every call carries its own deadline: the block has no total budget
         // that would catch a model that stopped answering (see
-        // `executor::bounds_each_model_call`).
+        // `executor::bounds_its_own_work`).
         let call_deadline = std::time::Instant::now()
             + std::time::Duration::from_secs(crate::flow_engine::executor::NODE_TIMEOUT_SECS);
         req.deadline = Some(ctx.deadline.map_or(call_deadline, |d| d.min(call_deadline)));
