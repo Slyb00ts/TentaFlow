@@ -993,6 +993,11 @@ pub enum BusServiceError {
     /// enforced.
     #[error("'{topic}' is already a DLQ topic; a DLQ-of-a-DLQ is not allowed")]
     DlqOfDlqNotAllowed { topic: String },
+    /// `delete_topic` refused: a route of a bridge to an external system
+    /// names the topic, so deleting it would leave the route pointing at
+    /// nothing. The route is removed first.
+    #[error("topic '{topic}' is used by a route of bridge '{bridge}'; remove the route first")]
+    TopicUsedByBridge { topic: String, bridge: String },
     /// `dlq_retry`/`dlq_discard` of a DLQ record that was already retried
     /// or discarded, or that a retry is republishing right now. Refused
     /// instead of acted on again: every republish is a new message that
@@ -2188,6 +2193,55 @@ impl PublishResult {
             _ => None,
         }
     }
+}
+
+/// What `BusService::publish_each_quarantining` did with one record.
+#[derive(Debug, Clone)]
+pub enum RecordFate {
+    /// Appended (or already there as a duplicate): safe to acknowledge.
+    Accepted,
+    /// Refused by the topic and written to `__dlq.<topic>`: safe to acknowledge.
+    Quarantined,
+    /// Refused by the topic and dropped by the route's choice: safe to acknowledge.
+    Dropped,
+    /// Not written; the source must not be told it was.
+    Failed(Arc<BusServiceError>),
+    /// Not tried because an earlier record failed.
+    NotAttempted,
+}
+
+impl RecordFate {
+    fn failed(error: BusServiceError) -> Self {
+        RecordFate::Failed(Arc::new(error))
+    }
+
+    /// Whether the source may be told this record is handled.
+    pub fn is_resolved(&self) -> bool {
+        matches!(
+            self,
+            RecordFate::Accepted | RecordFate::Quarantined | RecordFate::Dropped
+        )
+    }
+}
+
+/// What a bridge does with a message of an external system the topic refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectMode {
+    Quarantine,
+    Drop,
+}
+
+/// The refusals that belong to one record rather than to the batch or the
+/// node: a field-policy rule, size, a missing dedup key.
+fn is_record_refusal(error: &BusServiceError) -> bool {
+    matches!(
+        error,
+        BusServiceError::FieldNotAllowed { .. }
+            | BusServiceError::RequiredFieldMissing { .. }
+            | BusServiceError::FieldPolicyPayloadMalformed { .. }
+            | BusServiceError::PayloadTooLarge { .. }
+            | BusServiceError::DedupKeyRequired { .. }
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -3455,6 +3509,9 @@ pub struct BusService {
     /// by `purge_org` detaching every partition it touches (see
     /// `map_engine_error`), so it does not need this check too.
     purged_orgs: Arc<DashMap<String, u64>>,
+    /// `leadership_stable`: `(org, topic, partition)` -> the epoch this node
+    /// was last seen leading it under, and since when.
+    leader_since: DashMap<(String, String, u32), (u32, Instant)>,
     /// Copied from `BusInitConfig::dedup_expected_rate_per_sec` at `new()`;
     /// fed into every `dedup::DedupConfig` this service builds in
     /// `dedup_store`.
@@ -3900,6 +3957,7 @@ impl BusService {
             commit_locks: Arc::new(DashMap::new()),
             offset_resets: Arc::new(OffsetResets::default()),
             purged_orgs: Arc::new(DashMap::new()),
+            leader_since: DashMap::new(),
             dedup_expected_rate_per_sec: cfg.dedup_expected_rate_per_sec,
             consumer_partitions: Arc::new(DashMap::new()),
             publish_rates: DashMap::new(),
@@ -6422,6 +6480,22 @@ impl BusService {
         if name.starts_with(dlq::DLQ_TOPIC_PREFIX) {
             return self.remove_topic(ctx, name);
         }
+        // A route of a bridge to an external system names the topic: deleting
+        // it would leave the route reading or writing nothing. Checked before
+        // anything is removed, so the refusal changes nothing.
+        if let Some(bridge) = bridge::store::bridge_using_topic(
+            &self.db,
+            &self.instance_id,
+            &ctx.org_id,
+            name,
+        )
+        .map_err(|e| BusServiceError::Db(e.to_string()))?
+        {
+            return Err(BusServiceError::TopicUsedByBridge {
+                topic: name.to_string(),
+                bridge,
+            });
+        }
         let dlq_name = dlq::dlq_topic_name(name);
         let dlq_exists = |svc: &Self| -> Result<bool, BusServiceError> {
             let row = crate::db::repository::bus_topic_get(
@@ -7585,6 +7659,143 @@ impl BusService {
         batch: PublishBatch,
     ) -> Result<PublishResult, BusServiceError> {
         tokio::task::block_in_place(|| self.publish(ctx, topic, batch))
+    }
+
+    /// Writes `records` of an external system in order, one fate per record
+    /// (`RecordFate`): the whole batch goes in one `publish`; when it is
+    /// refused for a reason that belongs to a record (a field-policy rule,
+    /// size, a missing dedup key) the walk continues record by record, and a
+    /// refused record is quarantined to `__dlq.<topic>` as `bridge_rejected`
+    /// (or counted and dropped, `RejectMode::Drop`) while the others land.
+    /// Anything else (not the leader, quota, ack timeout, ...) ends the walk
+    /// at that record with `Failed`: the records after it are `NotAttempted`
+    /// and nothing is acknowledged to the source for them. A quarantine copy
+    /// that cannot be written is `Failed` too, never a silent loss.
+    pub async fn publish_each_quarantining(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        records: Vec<PublishRecord>,
+        on_reject: RejectMode,
+    ) -> Vec<RecordFate> {
+        tokio::task::block_in_place(|| self.publish_each_quarantining_blocking(ctx, topic, records, on_reject))
+    }
+
+    fn publish_each_quarantining_blocking(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        records: Vec<PublishRecord>,
+        on_reject: RejectMode,
+    ) -> Vec<RecordFate> {
+        let total = records.len();
+        let fail_at = |done: Vec<RecordFate>, error: BusServiceError| {
+            let mut fates = done;
+            fates.push(RecordFate::failed(error));
+            fates.resize_with(total, || RecordFate::NotAttempted);
+            fates
+        };
+        if records.is_empty() {
+            return Vec::new();
+        }
+        match self.publish(
+            ctx,
+            topic,
+            PublishBatch {
+                partition: None,
+                producer: None,
+                records: records.clone(),
+            },
+        ) {
+            Ok(result) if result.schema_dropped > 0 => {
+                return fail_at(
+                    Vec::new(),
+                    BusServiceError::PartitionUnavailable {
+                        reason: "a schema violation could not be quarantined".to_string(),
+                    },
+                );
+            }
+            Ok(_) => return vec![RecordFate::Accepted; total],
+            Err(e) if !is_record_refusal(&e) => return fail_at(Vec::new(), e),
+            Err(_) => {}
+        }
+        let mut fates = Vec::with_capacity(total);
+        for record in records {
+            match self.publish(
+                ctx,
+                topic,
+                PublishBatch {
+                    partition: None,
+                    producer: None,
+                    records: vec![record.clone()],
+                },
+            ) {
+                Ok(result) if result.schema_dropped > 0 => {
+                    return fail_at(
+                        fates,
+                        BusServiceError::PartitionUnavailable {
+                            reason: "a schema violation could not be quarantined".to_string(),
+                        },
+                    );
+                }
+                Ok(_) => fates.push(RecordFate::Accepted),
+                Err(e) if is_record_refusal(&e) => match on_reject {
+                    RejectMode::Drop => fates.push(RecordFate::Dropped),
+                    RejectMode::Quarantine => match self.quarantine_rejected(ctx, topic, &e.to_string(), &record) {
+                        Ok(()) => fates.push(RecordFate::Quarantined),
+                        Err(write_error) => return fail_at(fates, write_error),
+                    },
+                },
+                Err(e) => return fail_at(fates, e),
+            }
+        }
+        fates
+    }
+
+    /// The `bridge_rejected` copy of a record of an external system that
+    /// cannot be written to `topic`, written like every other broker-made
+    /// dead letter (`quarantine_violations`). `reason` is kept in
+    /// `dlq.error_message`: a short sentence, never a secret.
+    pub fn quarantine_rejected(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        reason: &str,
+        record: &PublishRecord,
+    ) -> Result<(), BusServiceError> {
+        self.check_instance(ctx)?;
+        let cfg = self.topic_config(&ctx.org_id, topic)?;
+        let dlq_cfg = self.ensure_dlq_topic(ctx, topic, &cfg)?;
+        self.await_dlq_placement(&ctx.org_id, &dlq_cfg, None)?;
+        let quarantine_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: ActorKind::System,
+            ..ctx.clone()
+        };
+        let copy = dlq::build_publish_violation_record(
+            topic,
+            dlq::DlqReason::BridgeRejected.as_str(),
+            reason,
+            ctx,
+            record,
+        );
+        self.publish_dead_letter(
+            &quarantine_ctx,
+            &dlq::dlq_topic_name(topic),
+            PublishBatch {
+                partition: None,
+                producer: None,
+                records: vec![copy],
+            },
+            PublishSource::Local,
+        )?;
+        self.audit_windowed(
+            ctx,
+            "bus.bridge.rejected",
+            Some(topic),
+            Some(&format!("reason={reason}")),
+        );
+        Ok(())
     }
 
     /// Records `msgs`/`bytes` ACCEPTED (post-dedup, durably appended) by one
@@ -9286,6 +9497,60 @@ impl BusService {
         }
     }
 
+    /// Publishes `records` (key, payload) to `__bus.bridge-status` of `org_id`,
+    /// creating the topic on first use. Broker-owned traffic like the metrics
+    /// rollup, so it runs under `SYSTEM_ACTOR`; a node that does not lead the
+    /// topic's one partition hands the records to the leader.
+    pub fn publish_bridge_status(
+        &self,
+        org_id: &str,
+        records: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), BusServiceError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        topics::validate_org_id(org_id)?;
+        let ctx = BusCallContext {
+            instance_id: self.typed_instance_id(),
+            org_id: org_id.to_string(),
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: ActorKind::System,
+            correlation_id: None,
+            origin: "bus.bridge.status".to_string(),
+        };
+        self.ensure_internal_topic(
+            &ctx,
+            topics::BRIDGE_STATUS_TOPIC_NAME,
+            topics::TopicOptions {
+                partitions: Some(1),
+                retention_ms: Some(topics::BRIDGE_STATUS_RETENTION_MS),
+                durability_class: Some(topics::DurabilityClass::Standard),
+                ..Default::default()
+            },
+        )?;
+        let now = now_ms();
+        let records = records
+            .into_iter()
+            .map(|(key, payload)| PublishRecord {
+                key: Some(Bytes::from(key)),
+                headers: Vec::new(),
+                payload: Bytes::from(payload),
+                timestamp_ms: now,
+                schema_id: 0,
+            })
+            .collect();
+        self.publish(
+            &ctx,
+            topics::BRIDGE_STATUS_TOPIC_NAME,
+            PublishBatch {
+                partition: None,
+                producer: None,
+                records,
+            },
+        )?;
+        Ok(())
+    }
+
     /// Whether `handle` still matches this engine and its topics: the engine
     /// is running, and every topic the handle subscribed to still has the same
     /// incarnation and partition count it was opened with. `open_consumer`
@@ -9855,6 +10120,67 @@ impl BusService {
         check_leader_role(&self.replication(), &ctx.org_id, topic, partition)
     }
 
+    /// This node's role for one partition. Without a coordinator (RF=1, no
+    /// mesh) every partition is led here, as `check_leader_role` reads it.
+    pub fn partition_role(&self, org_id: &str, topic: &str, partition: u32) -> PartitionRole {
+        match self.replication() {
+            Some(coordinator) => coordinator.role(org_id, topic, partition),
+            None => PartitionRole::Leader { epoch: 0 },
+        }
+    }
+
+    /// Whether this node leads `(topic, partition)` right now.
+    pub fn is_partition_leader(&self, org_id: &str, topic: &str, partition: u32) -> bool {
+        matches!(
+            self.partition_role(org_id, topic, partition),
+            PartitionRole::Leader { .. }
+        )
+    }
+
+    /// The partitions of `topic` this node leads, ascending.
+    pub fn led_partitions(&self, org_id: &str, topic: &str) -> Result<Vec<u32>, BusServiceError> {
+        let cfg = self.topic_config(org_id, topic)?;
+        Ok((0..cfg.partitions)
+            .filter(|p| self.is_partition_leader(org_id, topic, *p))
+            .collect())
+    }
+
+    /// Whether this node has led `(topic, partition)` under one epoch for at
+    /// least `min`. Every call is an observation: the clock starts at the
+    /// first call that sees the lead, restarts when the epoch differs (an
+    /// election in between) and is dropped as soon as the lead is not seen. A
+    /// caller that polls (the bridge supervisor) therefore sees "stable" only
+    /// after the lead has survived `min` between two of its own looks.
+    pub fn leadership_stable(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        min: Duration,
+    ) -> bool {
+        let key = (org_id.to_string(), topic.to_string(), partition);
+        match self.partition_role(org_id, topic, partition) {
+            PartitionRole::Leader { epoch } => {
+                let now = Instant::now();
+                let mut seen = self.leader_since.entry(key).or_insert((epoch, now));
+                if seen.0 != epoch {
+                    *seen = (epoch, now);
+                }
+                now.saturating_duration_since(seen.1) >= min
+            }
+            _ => {
+                self.leader_since.remove(&key);
+                false
+            }
+        }
+    }
+
+    /// The environment this node declares (the cached value `check_environment`
+    /// compares topics against).
+    pub fn node_environment(&self) -> NodeEnvironment {
+        self.cached_environment()
+    }
+
     /// This node holds a replica, not the lead, of at least one partition of
     /// `topic`: the group figures it reads are its own and can trail the
     /// leader.
@@ -10338,7 +10664,41 @@ impl BusService {
         // `_meta` directory this service's own fjall keyspaces live under.
         topics::validate_org_id(org_id)?;
 
-        // Bumped BEFORE anything else so a `ConsumerHandle` opened for this
+        // The bridges of the org go first: their pumps stop (they would read
+        // and write the topics removed below), then each bridge is deleted
+        // with its key, rights, per-key data-hiding rules and secrets, and
+        // this node's local history of it goes with them. The `br-` groups,
+        // their offsets and the cursor topics follow with the generic removal
+        // of groups, offsets and topics further down. This comes BEFORE the
+        // `purged_orgs` bump on purpose: a failure here returns an error with
+        // nothing else touched, and the purge can simply be run again.
+        bridge::supervisor::stop_org(&self.instance_id, org_id);
+        let removed = match crate::db::repository::bus_bridges::bus_bridge_delete_by_org(
+            &self.db,
+            &self.instance_id,
+            org_id,
+            None,
+            None,
+        ) {
+            Ok(removed) => removed,
+            Err(e) => {
+                // Nothing was purged: the bridges that are still there run on.
+                bridge::supervisor::resume_org(&self.instance_id, org_id);
+                return Err(e.into());
+            }
+        };
+        let bridges_deleted = removed.len() as u32;
+        for gone in &removed {
+            if let Err(e) = bridge::status::delete_local(&self.local_db, &gone.bridge.bridge_id) {
+                tracing::warn!(
+                    org_id = %org_id, error = %e,
+                    "purge_org: a bridge's local history could not be removed"
+                );
+            }
+        }
+        self.leader_since.retain(|k, _| k.0 != org_id);
+
+        // Bumped before any topic data is touched, so a `ConsumerHandle` opened for this
         // org concurrently with (or racing right after) this call is on the
         // conservative side of the race: it either captured the OLD count
         // (and will be refused by its own epoch check on its next
@@ -10500,6 +10860,7 @@ impl BusService {
             assignments_deleted,
             field_policies_deleted,
             schema_subjects_deleted,
+            bridges_deleted,
         };
         let _ = crate::db::repository::log_audit(
             &self.db,
@@ -10510,7 +10871,7 @@ impl BusService {
             Some(&audit_details(
                 org_id,
                 Some(&format!(
-                    "topics_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={}",
+                    "topics_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={} bridges_deleted={}",
                     report.topics_deleted,
                     report.groups_deleted,
                     report.offset_keys_deleted,
@@ -10519,7 +10880,8 @@ impl BusService {
                     report.dir_removed,
                     report.assignments_deleted,
                     report.field_policies_deleted,
-                    report.schema_subjects_deleted
+                    report.schema_subjects_deleted,
+                    report.bridges_deleted
                 )),
             )),
             None,
@@ -10678,6 +11040,9 @@ pub struct PurgeReport {
     /// (their `bus_schema_versions` rows cascade with them via FK, so are
     /// not counted separately here).
     pub schema_subjects_deleted: u32,
+    /// Bridges to external systems deleted for this org, with their keys,
+    /// rights, per-key rules and secrets.
+    pub bridges_deleted: u32,
 }
 
 /// Aggregate result of one `run_retention_sweep` call, across every org and

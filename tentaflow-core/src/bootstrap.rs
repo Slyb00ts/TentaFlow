@@ -44,6 +44,10 @@ use crate::services::ports::PortAllocator;
 /// to a caught-up replica (`ReplicationManager::hand_over_leaders`).
 const SHUTDOWN_HANDOVER_BUDGET: Duration = Duration::from_secs(5);
 
+/// How long a graceful stop gives the pumps of the bridges to external systems
+/// to finish the batch they hold, before partitions are handed over.
+const SHUTDOWN_BRIDGE_BUDGET: Duration = Duration::from_secs(2);
+
 /// How long a graceful stop spends telling the leaders it follows that it is
 /// leaving (`ReplicationManager::announce_leaving`).
 const SHUTDOWN_LEAVING_BUDGET: Duration = Duration::from_secs(2);
@@ -505,6 +509,12 @@ impl CoreNode {
         // this pass a restart would hide every addon tool from agents until a
         // reinstall or a sync reconcile.
         addon_manager.register_installed_runtimes();
+        // Said BEFORE the engines start: the mesh (and with it replication)
+        // comes up after them, and a bridge must not pump in between as if
+        // this were a single node.
+        crate::bus::replication::router::set_mesh_expected(
+            self.config.mesh.as_ref().is_some_and(|m| m.enabled),
+        );
         // Native apps have no WASM runtime to re-register; their boot pass
         // runs `hooks.init`/`on_enable` for every enabled instance, so an engine
         // such as TentaBus comes back after a restart.
@@ -615,12 +625,18 @@ impl CoreNode {
         role: &str,
         startup_timeout: Option<Duration>,
     ) -> Option<MeshPipelineHandles> {
+        // `set_mesh_expected(true)` (said before the engines start) holds the
+        // bridges until replication is installed. Every path below that ends
+        // without a QUIC mesh manager is a path on which replication will
+        // never be installed: the node is alone, and the hold is lifted.
         let Some(mesh_config) = self.config.mesh.as_ref() else {
             info!("Brak konfiguracji mesh");
+            crate::bus::replication::router::set_mesh_expected(false);
             return None;
         };
         if !mesh_config.enabled {
             info!("Mesh networking wylaczony w konfiguracji");
+            crate::bus::replication::router::set_mesh_expected(false);
             return None;
         }
 
@@ -643,6 +659,7 @@ impl CoreNode {
                 Ok(started) => started,
                 Err(_) => {
                     warn!("Timeout uruchamiania mesh pipeline; dashboard startuje bez mesh handle");
+                    crate::bus::replication::router::set_mesh_expected(false);
                     return None;
                 }
             },
@@ -652,12 +669,16 @@ impl CoreNode {
             Ok(handles) => handles,
             Err(e) => {
                 error!("Blad uruchomienia mesh pipeline: {}", e);
+                crate::bus::replication::router::set_mesh_expected(false);
                 return None;
             }
         };
 
         if let Some(ref mesh_mgr) = handles.quic_mesh {
             self.attach_mesh_manager(mesh_mgr, addon_manager).await;
+        } else {
+            // A pipeline without a QUIC mesh installs no replication.
+            crate::bus::replication::router::set_mesh_expected(false);
         }
         Some(handles)
     }
@@ -965,6 +986,9 @@ impl CoreNode {
         // observes a half-torn-down leader; every running instance has its
         // own manager. Stopping an instance flushes its pending windowed audit
         // occurrences now, not at the sweeper's next tick.
+        // The bridges stop reading and acknowledging first: a pump that works
+        // while its partitions move only makes duplicates on the other side.
+        crate::bus::bridge::supervisor::close_all(SHUTDOWN_BRIDGE_BUDGET).await;
         for manager in crate::bus::replication::router::running_managers() {
             let moved = manager.hand_over_leaders(SHUTDOWN_HANDOVER_BUDGET).await;
             if moved > 0 {

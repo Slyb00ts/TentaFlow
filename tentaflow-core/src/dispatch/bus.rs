@@ -424,6 +424,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::DlqOfDlqNotAllowed { topic } => {
             ProtocolError::bad_request(format!("bus.dlq_of_dlq_not_allowed: '{topic}'"))
         }
+        BusServiceError::TopicUsedByBridge { topic, bridge } => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            format!("bus.topic_used_by_bridge: '{topic}' by '{bridge}'"),
+        ),
         BusServiceError::DlqRecordHandled {
             topic,
             partition,

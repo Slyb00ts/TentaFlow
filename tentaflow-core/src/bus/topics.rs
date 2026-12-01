@@ -53,6 +53,16 @@ pub const RESERVED_PREFIX: &str = "__";
 /// `dlq::dlq_topic_name` topics are, via `create_internal_topic`.
 pub const METRICS_TOPIC_NAME: &str = "__bus.metrics";
 
+/// Broker-owned internal topic carrying the status snapshots of the bridges
+/// to external systems (one record per bridge and node every few seconds;
+/// `bus::bridge::status`). Only `[a-z0-9.-]` may follow the reserved prefix,
+/// hence the hyphen.
+pub const BRIDGE_STATUS_TOPIC_NAME: &str = "__bus.bridge-status";
+
+/// How long a bridge status snapshot is kept: a reader wants the latest one,
+/// so this is the shortest retention the engine allows.
+pub const BRIDGE_STATUS_RETENTION_MS: i64 = MIN_RETENTION_MS;
+
 /// Longest a topic name (user or internal, `__` prefix included) may be.
 /// PLAN §7.1's regex caps a user name at 127 bytes total (1 mandatory
 /// leading char + up to 126 more); internal names share that same ceiling

@@ -73,6 +73,12 @@ pub enum DlqReason {
     PermissionDenied,
     PayloadTooLarge,
     BlobMissing,
+    /// A bridge could not deliver the record to the external system (a
+    /// permanent per-record failure, attempts exhausted).
+    BridgeDeliveryFailed,
+    /// A message from an external system was refused at write time (a
+    /// field-policy rule, size, or a missing dedup key).
+    BridgeRejected,
 }
 
 impl DlqReason {
@@ -85,6 +91,8 @@ impl DlqReason {
             DlqReason::PermissionDenied => "permission_denied",
             DlqReason::PayloadTooLarge => "payload_too_large",
             DlqReason::BlobMissing => "blob_missing",
+            DlqReason::BridgeDeliveryFailed => "bridge_delivery_failed",
+            DlqReason::BridgeRejected => "bridge_rejected",
         }
     }
 }
