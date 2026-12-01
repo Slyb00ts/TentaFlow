@@ -118,6 +118,9 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // semantics in `apply_bus_schema_version` instead of HLC-LWW -
             // the same reasoning that keeps `FlowVersion` off this list.
             | CoreSyncResourceKind::BusSchemaSubject
+            // M5: a bridge's configuration is edited from any node hosting the
+            // instance - same HLC-LWW gate as `BusFieldPolicy`.
+            | CoreSyncResourceKind::BusBridge
             // A cluster is edited from any node in it, and removing a member is
             // a revocation - LWW makes the Delete tombstone win over an older
             // add that arrived the long way round.
@@ -351,6 +354,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::BusFieldPolicy => apply_bus_field_policy(&tx, operation)?,
         CoreSyncResourceKind::BusSchemaSubject => apply_bus_schema_subject(&tx, operation)?,
         CoreSyncResourceKind::BusSchemaVersion => apply_bus_schema_version(&tx, operation)?,
+        CoreSyncResourceKind::BusBridge => apply_bus_bridge(&tx, operation)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
         CoreSyncResourceKind::ProviderAccount => apply_provider_account(&tx, operation)?,
@@ -755,6 +759,26 @@ fn apply_addon_config(
 /// skills use_count/last_used_at preservation).
 fn apply_api_key(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
     let uid = &operation.body.resource_id;
+    // A bridge's key has no token and never gets one: an update that would
+    // replace its placeholder with a real verifier (a rogue or older node
+    // rotating it) is dropped, wherever the bridge is hosted.
+    if operation.body.action != ActionType::Delete {
+        let stored: Option<String> = tx
+            .query_row(
+                "SELECT key_verifier FROM api_keys WHERE uid = ?1",
+                rusqlite::params![uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(sql_error)?;
+        let placeholder = crate::db::repository::bus_bridges::NO_TOKEN_VERIFIER_PREFIX;
+        if stored.is_some_and(|v| v.starts_with(placeholder))
+            && !field_string(operation, "key_verifier")?.starts_with(placeholder)
+        {
+            tracing::warn!(key = %uid, "api key sync: refused to give a bridge key a token verifier");
+            return Ok(0);
+        }
+    }
     match operation.body.action {
         ActionType::Insert | ActionType::Update => tx
             .execute(
@@ -778,12 +802,24 @@ fn apply_api_key(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> L
                 ],
             )
             .map_err(sql_error),
-        ActionType::Delete => tx
-            .execute(
-                "DELETE FROM api_keys WHERE uid = ?1",
+        ActionType::Delete => {
+            let removed = tx
+                .execute(
+                    "DELETE FROM api_keys WHERE uid = ?1",
+                    rusqlite::params![uid],
+                )
+                .map_err(sql_error)?;
+            // A key's own field-policy rules go with it on every node, however
+            // the rules' own tombstones fared on the way (an older node deletes
+            // the key without publishing them, a publish may have failed): a
+            // rule must never outlive the key it names.
+            tx.execute(
+                "DELETE FROM bus_field_policies WHERE subject_type = 'api_key' AND subject_id = ?1",
                 rusqlite::params![uid],
             )
-            .map_err(sql_error),
+            .map_err(sql_error)?;
+            Ok(removed)
+        }
     }
 }
 
@@ -4593,6 +4629,104 @@ fn apply_bus_field_policy(
     }
 }
 
+/// Materializes a replicated `core.bus_bridge` op into `bus_bridges`
+/// (migration v216, SUM/tentabus/PLAN-M5-MOSTKI.md section 13). Whole row as
+/// one JSON field, like `core.bus_field_policy`. A node that does not host the
+/// instance drops it, so the configuration of a bridge never lands there.
+/// The row has no secret field, a payload carrying a secret-like key is
+/// refused, `key_uid`, `name`, `kind` and the creation stamp are never
+/// overwritten, and a delete takes the bridge's local secrets with it.
+fn apply_bus_bridge(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    use crate::db::repository::bus_bridges::DbBusBridge;
+    let row_json = field_string(operation, "row_json")?;
+    let row: DbBusBridge = serde_json::from_str(&row_json)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid bus_bridge payload: {e}")))?;
+    if !bus_instance_is_local(tx, operation, &row.instance_id)? {
+        return Ok(0);
+    }
+    let expected_id = crate::sync::resource_id::composite_resource_id(&[
+        &row.instance_id,
+        &row.org_id,
+        &row.bridge_id,
+    ]);
+    if expected_id != operation.body.resource_id {
+        return Err(SyncLedgerError::Runtime(format!(
+            "bus_bridge composite id mismatch: body={}, payload={}",
+            operation.body.resource_id, expected_id
+        )));
+    }
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => {
+            crate::bus::bridge::model::validate_row(&row)
+                .map_err(|e| SyncLedgerError::Runtime(format!("invalid bus_bridge payload: {e}")))?;
+            let stored_key: Option<String> = tx
+                .query_row(
+                    "SELECT key_uid FROM bus_bridges \
+                     WHERE instance_id = ?1 AND org_id = ?2 AND bridge_id = ?3",
+                    rusqlite::params![row.instance_id, row.org_id, row.bridge_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(sql_error)?;
+            if stored_key.is_some_and(|key| key != row.key_uid) {
+                return Err(SyncLedgerError::Runtime(
+                    "bus_bridge payload names another key than the stored bridge".to_string(),
+                ));
+            }
+            tx.execute(
+                "INSERT INTO bus_bridges \
+                 (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+                  endpoint_json, tls_json, auth_json, limits_json, routes_json, key_uid, \
+                  created_by, created_at_ms, updated_at_ms, generation) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17) \
+                 ON CONFLICT(instance_id, org_id, bridge_id) DO UPDATE SET \
+                 enabled = excluded.enabled, environment = excluded.environment, \
+                 endpoint_json = excluded.endpoint_json, tls_json = excluded.tls_json, \
+                 auth_json = excluded.auth_json, limits_json = excluded.limits_json, \
+                 routes_json = excluded.routes_json, updated_at_ms = excluded.updated_at_ms, \
+                 generation = excluded.generation",
+                rusqlite::params![
+                    row.instance_id,
+                    row.org_id,
+                    row.bridge_id,
+                    row.name,
+                    row.kind,
+                    row.enabled as i64,
+                    row.environment,
+                    row.endpoint_json,
+                    row.tls_json,
+                    row.auth_json,
+                    row.limits_json,
+                    row.routes_json,
+                    row.key_uid,
+                    row.created_by,
+                    row.created_at_ms,
+                    row.updated_at_ms,
+                    row.generation,
+                ],
+            )
+            .map_err(sql_error)
+        }
+        ActionType::Delete => {
+            tx.execute(
+                "DELETE FROM bus_bridge_secrets \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND bridge_id = ?3",
+                rusqlite::params![row.instance_id, row.org_id, row.bridge_id],
+            )
+            .map_err(sql_error)?;
+            tx.execute(
+                "DELETE FROM bus_bridges \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND bridge_id = ?3",
+                rusqlite::params![row.instance_id, row.org_id, row.bridge_id],
+            )
+            .map_err(sql_error)
+        }
+    }
+}
+
 /// Materializes a replicated `core.bus_schema_subject` op into
 /// `bus_schema_subjects` (migration v146, PLAN-F3 §2/§7). Same whole-row-JSON
 /// shape and defensive `expected_id` check as `apply_bus_field_policy` - a
@@ -8362,6 +8496,285 @@ mod tests {
             action,
             capture.changed_fields.clone(),
         )
+    }
+
+    // ---- M5: core.bus_bridge and the key of a bridge ------------------------
+
+    fn bridge_row() -> repository::bus_bridges::DbBusBridge {
+        repository::bus_bridges::DbBusBridge {
+            instance_id: "tentabus-00000001".to_string(),
+            org_id: "org-1".to_string(),
+            bridge_id: "11111111-1111-4111-8111-111111111111".to_string(),
+            name: "plant-mqtt".to_string(),
+            kind: "mqtt".to_string(),
+            enabled: false,
+            environment: "dev".to_string(),
+            endpoint_json: r#"{"hosts":["broker.example"]}"#.to_string(),
+            tls_json: "{}".to_string(),
+            auth_json: r#"{"mechanism":"plain","username":"svc"}"#.to_string(),
+            limits_json: None,
+            routes_json: "[]".to_string(),
+            key_uid: "key-1".to_string(),
+            created_by: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            generation: 1,
+        }
+    }
+
+    fn bridge_op(row: &repository::bus_bridges::DbBusBridge, action: ActionType) -> SyncOperation {
+        let capture = repository::bus_bridges::bus_bridge_write_capture(
+            row,
+            match action {
+                ActionType::Delete => crate::sync::runtime::SqlWriteAction::Delete,
+                _ => crate::sync::runtime::SqlWriteAction::Update,
+            },
+        )
+        .expect("capture");
+        bus_operation(
+            &capture.org_id,
+            &capture.resource_type.clone(),
+            &capture.resource_id.clone(),
+            &capture.table_name.clone(),
+            &capture.primary_key.clone(),
+            action,
+            capture.changed_fields.clone(),
+        )
+    }
+
+    fn stored_bridge(db: &crate::db::DbPool) -> Option<repository::bus_bridges::DbBusBridge> {
+        repository::bus_bridges::bus_bridge_get(
+            db,
+            "tentabus-00000001",
+            "org-1",
+            "11111111-1111-4111-8111-111111111111",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_bridge_lands_on_a_hosting_node_and_not_on_another() {
+        let db = bus_db();
+        let op = at(bridge_op(&bridge_row(), ActionType::Update), 1_000);
+        assert_eq!(apply_core_operation(&db, &op).unwrap(), 1);
+        assert_eq!(stored_bridge(&db).unwrap().name, "plant-mqtt");
+
+        let other = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        assert_eq!(apply_core_operation(&other, &op).unwrap(), 0);
+        assert!(stored_bridge(&other).is_none(), "the configuration never lands there");
+    }
+
+    #[test]
+    fn a_bridge_is_last_writer_wins_and_keeps_its_key_name_and_creation_stamp() {
+        let db = bus_db();
+        apply_core_operation(&db, &at(bridge_op(&bridge_row(), ActionType::Update), 1_000)).unwrap();
+        let mut newer = bridge_row();
+        newer.enabled = true;
+        newer.updated_at_ms = 5;
+        newer.generation = 2;
+        newer.created_at_ms = 999;
+        newer.name = "renamed".to_string();
+        assert_eq!(
+            apply_core_operation(&db, &at(bridge_op(&newer, ActionType::Update), 3_000)).unwrap(),
+            1
+        );
+        let stored = stored_bridge(&db).unwrap();
+        assert!(stored.enabled);
+        assert_eq!(stored.generation, 2);
+        assert_eq!(stored.name, "plant-mqtt", "name is immutable");
+        assert_eq!(stored.created_at_ms, 1);
+
+        let mut stale = bridge_row();
+        stale.enabled = false;
+        assert_eq!(
+            apply_core_operation(&db, &at(bridge_op(&stale, ActionType::Update), 2_000)).unwrap(),
+            0
+        );
+        assert!(stored_bridge(&db).unwrap().enabled);
+
+        let mut other_key = newer.clone();
+        other_key.key_uid = "key-2".to_string();
+        assert!(apply_core_operation(&db, &at(bridge_op(&other_key, ActionType::Update), 4_000)).is_err());
+        assert_eq!(stored_bridge(&db).unwrap().key_uid, "key-1");
+    }
+
+    #[test]
+    fn a_bridge_payload_with_a_secret_like_key_or_a_bad_shape_is_refused() {
+        let db = bus_db();
+        let mut leaking = bridge_row();
+        leaking.auth_json = r#"{"mechanism":"plain","password":"hunter2"}"#.to_string();
+        assert!(apply_core_operation(&db, &at(bridge_op(&leaking, ActionType::Update), 1_000)).is_err());
+        let mut bad = bridge_row();
+        bad.routes_json = r#"{"not":"a list"}"#.to_string();
+        assert!(apply_core_operation(&db, &at(bridge_op(&bad, ActionType::Update), 1_100)).is_err());
+        assert!(stored_bridge(&db).is_none());
+    }
+
+    #[test]
+    fn deleting_a_bridge_takes_its_secrets_with_it() {
+        let db = bus_db();
+        let row = bridge_row();
+        apply_core_operation(&db, &at(bridge_op(&row, ActionType::Update), 1_000)).unwrap();
+        assert_eq!(
+            repository::bus_bridges::bus_bridge_secret_put(
+                &db,
+                &repository::bus_bridges::DbBusBridgeSecret {
+                    instance_id: row.instance_id.clone(),
+                    org_id: row.org_id.clone(),
+                    bridge_id: row.bridge_id.clone(),
+                    name: "password".to_string(),
+                    encrypted_value: Some("ciphertext".to_string()),
+                    hlc: HybridLogicalTimestamp { wall_time_ms: 5, logical: 0, node_id: "n".to_string() },
+                    updated_by: None,
+                },
+            )
+            .unwrap(),
+            repository::bus_bridges::SecretPut::Written
+        );
+        apply_core_operation(&db, &at(bridge_op(&row, ActionType::Delete), 2_000)).unwrap();
+        assert!(stored_bridge(&db).is_none());
+        assert!(repository::bus_bridges::bus_bridge_secret_list_all(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_old_bridge_row_with_null_optionals_is_tolerated() {
+        let db = bus_db();
+        let mut json: serde_json::Value = serde_json::to_value(bridge_row()).unwrap();
+        json.as_object_mut().unwrap().remove("limits_json");
+        json.as_object_mut().unwrap().remove("created_by");
+        let row: repository::bus_bridges::DbBusBridge = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            apply_core_operation(&db, &at(bridge_op(&row, ActionType::Update), 1_000)).unwrap(),
+            1
+        );
+    }
+
+    fn api_key_update_op(uid: &str, verifier: &str) -> SyncOperation {
+        let mut fields = BTreeMap::new();
+        for (k, v) in [
+            ("key_verifier", verifier),
+            ("key_prefix", "sk-...x"),
+            ("name", "Mostek: plant-mqtt"),
+            ("key_type", "general"),
+        ] {
+            fields.insert(k.to_string(), FieldValue::String(v.to_string()));
+        }
+        fields.insert("subject_id".to_string(), FieldValue::Null);
+        fields.insert("rate_limit_rps".to_string(), FieldValue::I64(60));
+        fields.insert("is_active".to_string(), FieldValue::Bool(true));
+        bus_operation("org-1", "core.api_key", uid, "api_keys", "uid", ActionType::Update, fields)
+    }
+
+    #[test]
+    fn a_replicated_update_cannot_give_a_bridge_key_a_token_verifier() {
+        let db = bus_db();
+        let placeholder = format!("{}abc", repository::bus_bridges::NO_TOKEN_VERIFIER_PREFIX);
+        assert_eq!(
+            apply_core_operation(&db, &at(api_key_update_op("key-1", &placeholder), 1_000)).unwrap(),
+            1
+        );
+        let real = "a".repeat(64);
+        assert_eq!(
+            apply_core_operation(&db, &at(api_key_update_op("key-1", &real), 2_000)).unwrap(),
+            0
+        );
+        let stored = repository::get_api_key_by_uid(&db, "key-1").unwrap().unwrap();
+        assert_eq!(stored.key_verifier, placeholder);
+        // An ordinary key still rotates.
+        apply_core_operation(&db, &at(api_key_update_op("key-2", &"b".repeat(64)), 3_000)).unwrap();
+        assert_eq!(
+            apply_core_operation(&db, &at(api_key_update_op("key-2", &real), 4_000)).unwrap(),
+            1
+        );
+    }
+
+    /// What an OLDER node does with what a newer one replicates: an op for a
+    /// table it does not know, and a rule row its CHECK refuses, are both plain
+    /// (terminal) errors - not ordering deferrals - so the runtime's inbox drain
+    /// (`classify_inbox_failure`) records a conflict for that one op and moves
+    /// on; the node's chain frontier advances at admission, never at apply, so
+    /// replication of everything else does not stall.
+    #[test]
+    fn an_older_node_meets_a_bridge_op_and_an_api_key_rule_as_terminal_errors_not_deferrals() {
+        let db = bus_db();
+        let mut op = bridge_op(&bridge_row(), ActionType::Update);
+        op.body.table_name = "bus_bridges_from_the_future".to_string();
+        let err = apply_core_operation(&db, &op).unwrap_err();
+        assert!(
+            matches!(&err, SyncLedgerError::Runtime(m) if m.contains("unknown core sync table")),
+            "{err:?}"
+        );
+        // A CHECK refusal (the rule table of a node below v216 has no 'api_key')
+        // is not an ordering gap either.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t (subject_type TEXT CHECK(subject_type IN ('user','group','addon','any')))",
+        )
+        .unwrap();
+        let refused = conn.execute("INSERT INTO t VALUES ('api_key')", []).unwrap_err();
+        assert!(matches!(sql_error(refused), SyncLedgerError::Runtime(_)));
+    }
+
+    /// A key deleted on one node takes its own field-policy rules with it on
+    /// every node, even where the rules' tombstones never arrive (an older node
+    /// deletes the key without publishing them, or a publish failed). The rules
+    /// of other keys and of people stay.
+    #[test]
+    fn a_replicated_key_delete_removes_the_keys_own_rules_on_every_node() {
+        let (node_a, node_b) = (bus_db(), bus_db());
+        let key_rule = |subject_type: &str, subject_id: &str| {
+            let mut row = topic_policy(subject_id);
+            row.subject_type = subject_type.to_string();
+            row
+        };
+        let rules = [
+            key_rule("api_key", "key-1"),
+            key_rule("api_key", "key-2"),
+            key_rule("user", "key-1"),
+        ];
+        for node in [&node_a, &node_b] {
+            for (key, filler) in [("key-1", "c"), ("key-2", "d")] {
+                apply_core_operation(node, &at(api_key_update_op(key, &filler.repeat(64)), 1_000)).unwrap();
+            }
+            for (i, rule) in rules.iter().enumerate() {
+                apply_core_operation(node, &at(topic_policy_op(rule, ActionType::Update), 1_100 + i as i64))
+                    .unwrap();
+            }
+        }
+        // Node A deletes key-1 locally (rules removed in the same transaction);
+        // only the key's tombstone is replicated to B.
+        let (affected, _, removed) = repository::delete_api_key_with_policies(&node_a, "key-1").unwrap();
+        assert_eq!((affected, removed), (1, 1));
+        let tombstone = bus_operation(
+            "org-1",
+            "core.api_key",
+            "key-1",
+            "api_keys",
+            "uid",
+            ActionType::Delete,
+            BTreeMap::new(),
+        );
+        apply_core_operation(&node_b, &at(tombstone, 2_000)).unwrap();
+        for node in [&node_a, &node_b] {
+            assert!(repository::get_api_key_by_uid(node, "key-1").unwrap().is_none());
+            let left: Vec<(String, String)> = {
+                let conn = node.read().unwrap();
+                let mut stmt = conn
+                    .prepare("SELECT subject_type, subject_id FROM bus_field_policies ORDER BY 1, 2")
+                    .unwrap();
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap()
+            };
+            assert_eq!(
+                left,
+                vec![
+                    ("api_key".to_string(), "key-2".to_string()),
+                    ("user".to_string(), "key-1".to_string()),
+                ]
+            );
+        }
     }
 
     /// One `resource_permissions` row of the topic "orders"' ACL, as

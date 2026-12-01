@@ -1362,8 +1362,83 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "agent_run_unpinned_temperature",
             MigrationStep::Rust(unpin_agent_run_temperature),
         ),
+        (216, "bus_bridges", MigrationStep::Sql(BUS_BRIDGES)),
     ]
 }
+
+/// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
+/// section 13). `bus_bridges` is the replicated configuration (never a secret);
+/// `bus_bridge_secrets` is local only and travels sealed over
+/// `SharedSecretsSync`, a NULL `encrypted_value` being a cleared tombstone.
+/// `bus_field_policies` is rebuilt so a rule can name a general API key
+/// (`subject_type = 'api_key'`); all twelve columns, including the two v206
+/// columns with their JSON-array checks, are copied.
+const BUS_BRIDGES: &str = r#"
+CREATE TABLE IF NOT EXISTS bus_bridges (
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    bridge_id     TEXT NOT NULL,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+    kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp')),
+    enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
+    endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
+    tls_json      TEXT NOT NULL CHECK(json_valid(tls_json) AND json_type(tls_json) = 'object'),
+    auth_json     TEXT NOT NULL CHECK(json_valid(auth_json) AND json_type(auth_json) = 'object'),
+    limits_json   TEXT CHECK(limits_json IS NULL OR (json_valid(limits_json) AND json_type(limits_json) = 'object')),
+    routes_json   TEXT NOT NULL CHECK(json_valid(routes_json) AND json_type(routes_json) = 'array'),
+    key_uid       TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    generation    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (instance_id, org_id, bridge_id),
+    UNIQUE (instance_id, org_id, name)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bus_bridges_key ON bus_bridges(key_uid);
+
+CREATE TABLE IF NOT EXISTS bus_bridge_secrets (
+    instance_id     TEXT NOT NULL,
+    org_id          TEXT NOT NULL,
+    bridge_id       TEXT NOT NULL,
+    name            TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 40),
+    encrypted_value TEXT,
+    hlc_wall_ms     INTEGER NOT NULL,
+    hlc_logical     INTEGER NOT NULL,
+    hlc_node        TEXT NOT NULL,
+    updated_by      TEXT,
+    PRIMARY KEY (instance_id, org_id, bridge_id, name)
+);
+
+DROP INDEX IF EXISTS idx_bus_field_policies_lookup;
+DROP TABLE IF EXISTS bus_field_policies_new;
+CREATE TABLE bus_field_policies_new (
+    instance_id           TEXT NOT NULL,
+    org_id                TEXT NOT NULL,
+    topic                 TEXT NOT NULL,
+    subject_type          TEXT NOT NULL CHECK(subject_type IN ('user','group','addon','api_key','any')),
+    subject_id            TEXT NOT NULL,
+    direction             TEXT NOT NULL CHECK(direction IN ('write','read')),
+    fields_json           TEXT NOT NULL,
+    required_fields_json  TEXT,
+    created_at_ms         INTEGER NOT NULL,
+    updated_at_ms         INTEGER NOT NULL,
+    masked_fields_json    TEXT
+        CHECK(masked_fields_json IS NULL OR (json_valid(masked_fields_json) AND json_type(masked_fields_json) = 'array')),
+    hashed_fields_json    TEXT
+        CHECK(hashed_fields_json IS NULL OR (json_valid(hashed_fields_json) AND json_type(hashed_fields_json) = 'array')),
+    PRIMARY KEY (instance_id, org_id, topic, subject_type, subject_id, direction)
+);
+INSERT INTO bus_field_policies_new
+    SELECT instance_id, org_id, topic, subject_type, subject_id, direction,
+           fields_json, required_fields_json, created_at_ms, updated_at_ms,
+           masked_fields_json, hashed_fields_json
+    FROM bus_field_policies;
+DROP TABLE bus_field_policies;
+ALTER TABLE bus_field_policies_new RENAME TO bus_field_policies;
+CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
+    ON bus_field_policies(instance_id, org_id, topic, direction);
+"#;
 
 /// The temperature the "Agent Run" harness used to seed on its `llm` node.
 const AGENT_RUN_SEEDED_TEMPERATURE: f64 = 0.7;
@@ -8388,10 +8463,23 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "bus_field_policies",
             "subject_id",
             "polymorphic user id | the '*' wildcard sentinel, discriminated by \
-             subject_type ('user'|'any'); no declared user_accounts FK - like \
+             subject_type ('user'|'group'|'addon'|'api_key'|'any'); no declared user_accounts FK - like \
              token_quota.subject_id, born TEXT in v143 (post-flip, never held an \
              INTEGER id), and the '*' sentinel could never satisfy a real FK anyway \
              (see SUM/tentabus/POLITYKI-POL.md)",
+        ),
+        t(
+            "bus_bridges",
+            "created_by",
+            "attribution of who created the bridge, born TEXT in v216; no declared \
+             user_accounts FK - mesh-materialized rows must tolerate arriving before \
+             their org bookkeeping (SUM/tentabus/PLAN-M5-MOSTKI.md section 13)",
+        ),
+        t(
+            "bus_bridge_secrets",
+            "updated_by",
+            "attribution of who set the secret, born TEXT in v216; local-only row kept \
+             for audit after the account is gone, so it is not an FK",
         ),
         t(
             "bus_schema_subjects",
@@ -17445,7 +17533,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 215);
+        assert_eq!(head, 216);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17464,7 +17552,7 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(applied_after_179.len(), 36);
+        assert_eq!(applied_after_179.len(), 37);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17489,6 +17577,7 @@ mod tests {
         assert_eq!(applied_after_179[33], "sla_manage_permission");
         assert_eq!(applied_after_179[34], "sla_breaches_call_counts");
         assert_eq!(applied_after_179[35], "agent_run_unpinned_temperature");
+        assert_eq!(applied_after_179[36], "bus_bridges");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -19197,6 +19286,136 @@ mod tests {
             [],
         )
         .expect("a connector host carries its connector, not a node id");
+    }
+
+    /// v216: every `bus_field_policies` row of the previous head survives the
+    /// rebuild (all four old subject types, the v206 mask and hash columns, a
+    /// NULL `required_fields_json`), `api_key` is now accepted, `bridge` and
+    /// garbage are not, and the v206 JSON-array checks still bite.
+    #[test]
+    fn migration_v216_keeps_every_field_policy_row_and_admits_api_key_rules() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 215);
+        for (i, subject_type) in ["user", "group", "addon", "any"].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO bus_field_policies \
+                    (instance_id, org_id, topic, subject_type, subject_id, direction, \
+                     fields_json, required_fields_json, created_at_ms, updated_at_ms, \
+                     masked_fields_json, hashed_fields_json) \
+                 VALUES ('tentabus-00000001', 'org-1', 'orders', ?1, ?2, 'read', \
+                         '[\"a\"]', ?3, 10, 20, ?4, ?5)",
+                rusqlite::params![
+                    subject_type,
+                    format!("s{i}"),
+                    if i % 2 == 0 { Some("[\"a\"]") } else { None },
+                    if i == 0 { Some("[\"m\"]") } else { None },
+                    if i == 1 { Some("[\"h\"]") } else { None },
+                ],
+            )
+            .unwrap();
+        }
+        let dump = |conn: &Connection| -> Vec<String> {
+            conn.prepare(
+                "SELECT subject_type || '|' || subject_id || '|' || fields_json || '|' || \
+                        COALESCE(required_fields_json,'-') || '|' || created_at_ms || '|' || \
+                        updated_at_ms || '|' || COALESCE(masked_fields_json,'-') || '|' || \
+                        COALESCE(hashed_fields_json,'-') \
+                 FROM bus_field_policies ORDER BY subject_id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let before = dump(&conn);
+        assert_eq!(before.len(), 4);
+        run(&conn).unwrap();
+        run(&conn).unwrap();
+        assert_eq!(dump(&conn), before);
+
+        let insert = |subject_type: &str, masked: Option<&str>| {
+            conn.execute(
+                "INSERT INTO bus_field_policies \
+                    (instance_id, org_id, topic, subject_type, subject_id, direction, \
+                     fields_json, created_at_ms, updated_at_ms, masked_fields_json) \
+                 VALUES ('tentabus-00000001', 'org-1', 'orders', ?1, 'k', 'write', '[]', 1, 1, ?2)",
+                rusqlite::params![subject_type, masked],
+            )
+        };
+        assert!(insert("bridge", None).is_err());
+        assert!(insert("garbage", None).is_err());
+        assert!(insert("api_key", Some("{}")).is_err(), "v206 array check survives");
+        assert!(insert("api_key", Some("[\"m\"]")).is_ok());
+        // Every check the rebuilt table carries survives the rebuild.
+        let insert_with = |direction: &str, hashed: Option<&str>| {
+            conn.execute(
+                "INSERT INTO bus_field_policies \
+                    (instance_id, org_id, topic, subject_type, subject_id, direction, \
+                     fields_json, created_at_ms, updated_at_ms, hashed_fields_json) \
+                 VALUES ('tentabus-00000001', 'org-1', 'orders', 'api_key', 'k2', ?1, '[]', 1, 1, ?2)",
+                rusqlite::params![direction, hashed],
+            )
+        };
+        assert!(insert_with("sideways", None).is_err(), "direction check survives");
+        assert!(insert_with("read", Some("{}")).is_err(), "hashed_fields_json array check survives");
+        assert!(insert_with("read", Some("[\"h\"]")).is_ok());
+        assert!(
+            conn.execute(
+                "INSERT INTO bus_field_policies \
+                    (instance_id, org_id, topic, subject_type, subject_id, direction, \
+                     fields_json, created_at_ms, updated_at_ms) \
+                 VALUES ('tentabus-00000001', 'org-1', 'orders', 'api_key', 'k2', 'read', '[]', 1, 1)",
+                [],
+            )
+            .is_err(),
+            "the primary key survives"
+        );
+        assert!(index_exists(&conn, "idx_bus_field_policies_lookup"));
+        for table in ["bus_bridges", "bus_bridge_secrets"] {
+            assert!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [table],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap()
+                    == 1
+            );
+        }
+    }
+
+    /// The v216 SQL can be applied again to a database that already holds its
+    /// result, or that holds the half-made table of an interrupted attempt, and
+    /// loses no rule either time.
+    #[test]
+    fn migration_v216_sql_is_rerunnable_on_a_database_at_215() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 215);
+        conn.execute(
+            "INSERT INTO bus_field_policies \
+                (instance_id, org_id, topic, subject_type, subject_id, direction, \
+                 fields_json, created_at_ms, updated_at_ms, hashed_fields_json) \
+             VALUES ('tentabus-00000001', 'org-1', 'orders', 'user', 'u1', 'read', \
+                     '[\"a\"]', 1, 2, '[\"h\"]')",
+            [],
+        )
+        .unwrap();
+        // An attempt that died after making the new table.
+        conn.execute_batch("CREATE TABLE bus_field_policies_new (x INTEGER);").unwrap();
+        let rules = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM bus_field_policies", [], |r| r.get(0)).unwrap()
+        };
+        conn.execute_batch(BUS_BRIDGES).expect("first application");
+        assert_eq!(rules(&conn), 1);
+        conn.execute_batch(BUS_BRIDGES).expect("second application");
+        assert_eq!(rules(&conn), 1);
+        let hashed: String = conn
+            .query_row("SELECT hashed_fields_json FROM bus_field_policies", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hashed, "[\"h\"]");
+        assert!(index_exists(&conn, "idx_bus_field_policies_lookup"));
+        assert!(index_exists(&conn, "idx_bus_bridges_key"));
     }
 
     /// v167 (`FP-subject-type` / `C9-cleanup-policy-compact`,

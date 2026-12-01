@@ -129,6 +129,12 @@ pub fn bump_acl_generation() {
     ACL_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
+/// The counter's current value, for tests that assert a change moved it.
+#[cfg(test)]
+pub(crate) fn acl_generation() -> u64 {
+    ACL_GENERATION.load(Ordering::Acquire)
+}
+
 fn required_permission(action: BusAction) -> &'static str {
     match action {
         BusAction::Produce => "bus.write",

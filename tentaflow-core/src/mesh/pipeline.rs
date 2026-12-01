@@ -4264,6 +4264,12 @@ fn spawn_sync_repair_scheduler(qm: Arc<IrohMeshManager>, mesh_security: Arc<Mesh
                     for peer_id in qm.connected_peers().await {
                         if mesh_security.is_trusted(&peer_id) {
                             crate::sync::runtime::queue_anti_entropy_repairs(&peer_id, &authors);
+                            // Bridge secrets never travel on the ledger: a node that
+                            // gained a partition, or whose bridge row arrived after
+                            // the first frame, is offered them again here.
+                            if let Err(e) = qm.send_bridge_secrets_sync(&peer_id).await {
+                                warn!(peer = %peer_id, "bridge secrets anti-entropy failed: {e}");
+                            }
                         }
                     }
                 }

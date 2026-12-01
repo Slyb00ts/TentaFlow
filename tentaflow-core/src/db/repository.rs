@@ -845,17 +845,84 @@ pub fn delete_api_key_by_uid(
     pool: &DbPool,
     uid: &str,
 ) -> Result<(usize, Vec<(String, String, String)>)> {
+    let (affected, rights, _) = delete_api_key_with_policies(pool, uid)?;
+    Ok((affected, rights))
+}
+
+/// `delete_api_key_by_uid` that also reports how many field-policy rules the
+/// key owned (`bus_field_policies` rows with `subject_type = 'api_key'`): they
+/// are removed in the same transaction and each replicates as a tombstone, so a
+/// deleted key leaves no rule behind. A bridge's key is refused
+/// (`bus_bridges::BridgeRepoError::KeyProtected`): it goes with its bridge.
+pub fn delete_api_key_with_policies(
+    pool: &DbPool,
+    uid: &str,
+) -> Result<(usize, Vec<(String, String, String)>, usize)> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    if bus_bridges::key_is_bridge_key_tx(&tx, uid)? {
+        return Err(bus_bridges::BridgeRepoError::KeyProtected.into());
+    }
+    let (affected, rights, policies) = delete_api_key_in_tx(&tx, uid)?;
+    tx.commit()?;
+    // The delete is committed: that is the outcome. A consumer holding a handle
+    // under the key re-checks its rights first, then the rules' tombstones are
+    // published; a failure there is logged, never reported as a failed delete.
+    if affected > 0 && !rights.is_empty() {
+        crate::services::bus_authorizer::bump_acl_generation();
+    }
+    publish_field_policy_tombstones(pool, &policies);
+    Ok((affected, rights, policies.len()))
+}
+
+/// Publishes the delete tombstone of each removed rule once its delete has
+/// committed. A rule whose tombstone cannot be published is logged; the local
+/// delete stands, and the deleted key's own tombstone makes every node drop the
+/// key's rules itself. Returns how many failed.
+pub(crate) fn publish_field_policy_tombstones(pool: &DbPool, policies: &[DbBusFieldPolicy]) -> usize {
+    publish_field_policy_tombstones_with(policies, |row| {
+        publish_bus_field_policy_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)
+            .map(|_| ())
+    })
+}
+
+fn publish_field_policy_tombstones_with(
+    policies: &[DbBusFieldPolicy],
+    mut publish: impl FnMut(&DbBusFieldPolicy) -> Result<()>,
+) -> usize {
+    let mut failed = 0;
+    for row in policies {
+        if let Err(e) = publish(row) {
+            failed += 1;
+            tracing::warn!(
+                instance = %row.instance_id,
+                topic = %row.topic,
+                subject_type = %row.subject_type,
+                "bus field policy delete committed but its tombstone was not published: {e}"
+            );
+        }
+    }
+    failed
+}
+
+/// The key, its rights and its field-policy rules out, inside the caller's
+/// transaction. No protection check: the bridge delete is the one caller that
+/// may remove a bridge key.
+fn delete_api_key_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    uid: &str,
+) -> Result<(usize, Vec<(String, String, String)>, Vec<DbBusFieldPolicy>)> {
     let affected = tx.execute(
         "DELETE FROM api_keys WHERE uid = ?1",
         rusqlite::params![uid],
     )?;
     let mut rights = Vec::new();
+    let mut policies = Vec::new();
     if affected > 0 {
-        rights = resource_permissions::delete_subject_tx(&tx, "api_key", uid)?;
+        rights = resource_permissions::delete_subject_tx(tx, "api_key", uid)?;
+        policies = bus_field_policies_delete_for_subject_tx(tx, "api_key", uid)?;
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::ApiKey,
             uid.to_string(),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -863,8 +930,7 @@ pub fn delete_api_key_by_uid(
             None,
         )?;
     }
-    tx.commit()?;
-    Ok((affected, rights))
+    Ok((affected, rights, policies))
 }
 
 pub fn get_api_key_by_uid(pool: &DbPool, uid: &str) -> Result<Option<DbApiKey>> {
@@ -888,6 +954,9 @@ pub fn rotate_api_key(
 ) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    if bus_bridges::key_is_bridge_key_tx(&tx, uid)? {
+        return Err(bus_bridges::BridgeRepoError::KeyProtected.into());
+    }
     let affected = tx.execute(
         "UPDATE api_keys SET key_verifier = ?2, key_prefix = ?3 WHERE uid = ?1",
         rusqlite::params![uid, new_verifier, new_prefix],
@@ -965,9 +1034,16 @@ fn record_api_key_full_row_capture_tx(tx: &rusqlite::Transaction<'_>, uid: &str)
 /// a hit. Inactive keys are never returned. Hash comparison is constant-time to
 /// prevent timing attacks.
 pub fn verify_api_key(pool: &DbPool, key_verifier: &str) -> Result<Option<DbApiKey>> {
+    // A verifier is the lowercase-hex HMAC of a token. Anything else - above
+    // all the placeholder a bridge's key stores instead of a verifier - is not
+    // one and is never compared, whatever the caller hands in.
+    if !bus_bridges::is_token_verifier(key_verifier) {
+        return Ok(None);
+    }
     let conn = acquire(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM api_keys WHERE key_verifier = ?1 AND is_active = 1",
+        "SELECT {} FROM api_keys WHERE key_verifier = ?1 AND is_active = 1 \
+         AND key_verifier NOT LIKE 'no-token:%'",
         API_KEY_COLS
     ))?;
     let result = stmt
@@ -5438,6 +5514,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
     let mut bus_field_policies_to_publish: Vec<DbBusFieldPolicy> = Vec::new();
     let mut bus_schema_subjects_to_publish: Vec<DbBusSchemaSubject> = Vec::new();
     let mut bus_schema_versions_to_publish: Vec<DbBusSchemaVersion> = Vec::new();
+    let mut bus_bridges_to_publish: Vec<bus_bridges::DbBusBridge> = Vec::new();
 
     for descriptor in CORE_SYNC_DESCRIPTORS {
         match descriptor.kind {
@@ -7324,6 +7401,9 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                 drop(stmt);
                 bus_schema_subjects_to_publish = rows;
             }
+            K::BusBridge => {
+                bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
+            }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
                     "SELECT {BUS_SCHEMA_VERSION_COLUMNS} FROM bus_schema_versions \
@@ -7516,6 +7596,15 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
         )?
         .is_some()
         {
+            emitted += 1;
+        }
+    }
+    for row in &bus_bridges_to_publish {
+        if bus_bridges::publish_bus_bridge_capture(
+            pool,
+            row,
+            crate::sync::runtime::SqlWriteAction::Insert,
+        )? {
             emitted += 1;
         }
     }
@@ -33380,6 +33469,8 @@ pub struct DbBusFieldPolicy {
     pub hashed_fields_json: Option<String>,
 }
 
+pub mod bus_bridges;
+
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \
      masked_fields_json, hashed_fields_json";
@@ -33785,6 +33876,50 @@ fn bus_field_policies_delete_for_topic_tx(
     let rows = stmt
         .query_map(
             rusqlite::params![instance_id, org_id, topic],
+            map_bus_field_policy_row,
+        )?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Deletes every rule that names `(subject_type, subject_id)`, in any
+/// instance, inside the caller's transaction and returns them so the caller
+/// can publish one tombstone per row after the commit.
+fn bus_field_policies_delete_for_subject_tx(
+    tx: &rusqlite::Transaction<'_>,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<Vec<DbBusFieldPolicy>> {
+    let mut stmt = tx.prepare(&format!(
+        "DELETE FROM bus_field_policies WHERE subject_type = ?1 AND subject_id = ?2 \
+         RETURNING {BUS_FIELD_POLICY_COLUMNS}"
+    ))?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![subject_type, subject_id],
+            map_bus_field_policy_row,
+        )?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// The rules that name one subject in one instance (a bridge's own rules).
+pub fn bus_field_policy_list_for_subject(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<Vec<DbBusFieldPolicy>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {BUS_FIELD_POLICY_COLUMNS} FROM bus_field_policies \
+         WHERE instance_id = ?1 AND org_id = ?2 AND subject_type = ?3 AND subject_id = ?4 \
+         ORDER BY topic, direction"
+    ))?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![instance_id, org_id, subject_type, subject_id],
             map_bus_field_policy_row,
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
