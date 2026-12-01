@@ -28,6 +28,15 @@ public sealed class TentaBusClient : IDisposable
         _http.Timeout = TimeSpan.FromSeconds(30);
     }
 
+    /// <summary>
+    /// A client for an HTTPS node: <paramref name="tls"/> names the CA file to trust (nodes
+    /// usually serve a self-signed certificate) or, for development only, turns verification off.
+    /// </summary>
+    public TentaBusClient(string baseUrl, string apiKey, TlsOptions tls)
+        : this(baseUrl, apiKey, (tls ?? throw new ArgumentNullException(nameof(tls))).CreateHandler())
+    {
+    }
+
     public TimeSpan Timeout
     {
         get => _http.Timeout;

@@ -62,6 +62,18 @@ typedef struct tb_client tb_client;
 /* base_url like "https://node:8443" (no trailing path). Copies both strings. */
 tb_client *tb_client_new(const char *base_url, const char *api_key);
 void tb_client_set_timeout(tb_client *c, long seconds); /* default 30 */
+/* TLS: nodes commonly serve HTTPS with a certificate of their own CA. Trust the
+ * PEM file `path` (CURLOPT_CAINFO) instead of the system store. TB_ERR_ARG for
+ * a NULL client or a NULL/empty path; the file is read at connect time, so a
+ * wrong path shows up as a TB_ERR_TRANSPORT of the first request. */
+tb_status tb_client_set_ca_file(tb_client *c, const char *path);
+/* DEVELOPMENT ONLY: on != 0 turns certificate and host name verification off
+ * (CURLOPT_SSL_VERIFYPEER/VERIFYHOST), which removes all protection against a
+ * man in the middle. Never use it against a production node. */
+tb_status tb_client_set_insecure(tb_client *c, int on);
+/* The TLS settings in force (for tests and diagnostics); either out pointer
+ * may be NULL. *ca_file is NULL when none is set; it stays owned by `c`. */
+void tb_client_tls_settings(const tb_client *c, const char **ca_file, int *insecure);
 void tb_client_free(tb_client *c);
 
 /* Where a call goes. instance_id NULL/"" selects the legacy path without an
@@ -206,6 +218,14 @@ tb_status tb_schema_get(tb_client *c, const char *org_id, const char *instance_i
                         tb_schema_version *out, tb_error *err);
 
 /* ---- Pure helpers (no network); exposed so they can be unit-tested. -------- */
+
+/* Backoff of a client loop. Returns how long to wait (ms) before retry number
+ * `attempt` (0 = the first retry) of a request that answered HTTP `status`, or
+ * -1 when it must not be retried: 429 and 503 are retried (nothing was applied);
+ * 504 only when `idempotent` (a commit); everything else never; at most 5
+ * retries. `retry_after_s` (-1 when absent) is honoured, default 1 s, one wait
+ * capped at 30 s. */
+long tb_retry_delay_ms(long status, long retry_after_s, int attempt, int idempotent);
 
 char *tb_base64_encode(const void *data, size_t len);
 tb_status tb_base64_decode(const char *text, unsigned char **out, size_t *out_len);

@@ -3,18 +3,22 @@
 `tentabus.h` / `tentabus.c`: a thin client for the TentaBus REST API (`/v1/bus`).
 Depends only on the C standard library and libcurl (`curl-config` must be on the PATH).
 
-Build the library object, the example and run the unit tests (no node needed):
+Build and run the unit tests (no node needed):
 
     make -C clients/bus/c test
 
-`make -C clients/bus/c` builds `build/example` only. Link your program with
-`build/libtentabus.o` and `$(curl-config --libs)`.
+`make -C clients/bus/c` (target `all`) builds `build/libtentabus.o`, `build/example`
+and `build/test_tentabus`; `make test` builds the same and then runs the tests, so
+it leaves `build/example` in place (`run-interop.sh` with `SKIP_BUILD=1` relies on
+that). Link your program with `build/libtentabus.o` and `$(curl-config --libs)`.
 
 Example (`build/example`) reads `TENTABUS_URL`, `TENTABUS_KEY`, `TENTABUS_ORG`,
 `TENTABUS_INSTANCE`, `TENTABUS_TOPIC`, plus optional `TENTABUS_GROUP` (consumer
 group; a general API key must use `k:<key uid>` or `k:<key uid>.<name>`),
-`TENTABUS_CREATE` (publish with `create_if_missing`) and `TENTABUS_COMMIT`
-(`manual` default, or `auto`; `consume --commit manual|auto` overrides it). With
+`TENTABUS_CREATE` (publish with `create_if_missing`), `TENTABUS_COMMIT`
+(`manual` default, or `auto`; `consume --commit manual|auto` overrides it),
+`TENTABUS_CA_FILE` (PEM CA to trust, see TLS) and `TENTABUS_INSECURE=1`
+(development only, see TLS). With
 no arguments it publishes three records and reads them back; other commands:
 `publish`, `consume`, `reread --tag T --group G [--timeout S] [--wait-ms N]`,
 `badkey`, `record-schema <id>`, `schema-register <subject> <type> <text>
@@ -53,6 +57,33 @@ Every call that takes a `tb_error *err` initialises it first (also on an argumen
 error), so an uninitialised struct is fine; call `tb_error_clear` afterwards.
 `curl_global_init` runs once via `pthread_once` on POSIX; on Windows call it
 yourself before the first `tb_client_new`.
+
+## TLS
+
+Nodes commonly serve HTTPS with a certificate issued by their own CA, which the
+system store does not know. Trust that CA explicitly:
+
+    tb_client_set_ca_file(c, "/path/to/node-ca.pem");   /* CURLOPT_CAINFO */
+
+`TB_ERR_ARG` for a NULL client or an empty path; a wrong path shows up as a
+`TB_ERR_TRANSPORT` on the first request. `tb_client_set_insecure(c, 1)` turns
+certificate and host name verification off. **It is for development only**: it
+removes all protection against a man in the middle, so never use it against a
+production node (the example prints a warning when `TENTABUS_INSECURE=1`).
+`tb_client_tls_settings` reads the settings back.
+
+## Rate limits and retries
+
+HTTP 429 `rate_limit_exceeded` (per-key limit) and 503 (`bus_not_leader`,
+`bus_not_enough_replicas`, `bus_partition_unavailable`; nothing was applied)
+carry `Retry-After`; a commit that answers 504 may be repeated because it is
+idempotent. `tb_retry_delay_ms(status, retry_after_s, attempt, idempotent)`
+returns how long to wait before retry number `attempt` (0 = first) or -1 for
+"do not retry": 1 s when no `Retry-After` is given, one wait capped at 30 s, at
+most 5 retries; 504 only when `idempotent`; never for 400/403/404/409. The
+example loops (publish, consume, commit) use it and log `RETRY status=N
+wait_ms=M` to stderr. A publish that ended in 504 is not retried: its outcome is
+unknown.
 
 Committing:
 

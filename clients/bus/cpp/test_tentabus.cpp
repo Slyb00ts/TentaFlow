@@ -24,6 +24,30 @@ static int failures = 0;
 
 int main() {
     using namespace tentabus;
+    {
+        // TLS options are stored and validated; verification is on by default.
+        Client tls("https://node:8443", "k");
+        CHECK(tls.tls_settings().ca_file.empty() && !tls.tls_settings().insecure);
+        bool threw = false;
+        try { tls.set_ca_file(""); } catch (const std::invalid_argument&) { threw = true; }
+        CHECK(threw && tls.tls_settings().ca_file.empty());
+        tls.set_ca_file("/etc/tentabus/ca.pem");
+        tls.set_insecure(true);
+        CHECK(tls.tls_settings().ca_file == "/etc/tentabus/ca.pem" && tls.tls_settings().insecure);
+        tls.set_insecure(false);
+        CHECK(!tls.tls_settings().insecure);
+    }
+    {
+        // Backoff: 429/503 retry honouring Retry-After (1 s default, 30 s cap, 5 tries),
+        // 504 only for an idempotent request, never for the rest.
+        CHECK(RetryDelayMs(429, 3, 0, false) == 3000);
+        CHECK(RetryDelayMs(503, -1, 0, false) == 1000);
+        CHECK(RetryDelayMs(503, 120, 1, false) == 30000);
+        CHECK(RetryDelayMs(503, 1, 4, false) == 1000 && RetryDelayMs(503, 1, 5, false) == -1);
+        CHECK(RetryDelayMs(504, -1, 0, false) == -1 && RetryDelayMs(504, -1, 0, true) == 1000);
+        for (long st : {0L, 200L, 400L, 403L, 404L, 409L, 500L, 502L})
+            CHECK(RetryDelayMs(st, 1, 0, true) == -1);
+    }
     Record a;
     a.key = "ord-1";
     a.headers.push_back({"source", "erp"});

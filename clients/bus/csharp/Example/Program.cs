@@ -4,6 +4,9 @@
 // TENTABUS_GROUP (general keys: "k:<key uid>[.name]", the uid is the key_id
 // returned at key creation), TENTABUS_CREATE and TENTABUS_COMMIT=manual|auto
 // (default manual; --commit on the consume command overrides it).
+// TLS: TENTABUS_CA_FILE (PEM of the node's CA or self-signed certificate) and, for
+// development only, TENTABUS_INSECURE=1 (no certificate verification at all).
+// 429/503 (and 504 for a commit) are retried up to 5 times, waiting Retry-After.
 using System.Diagnostics;
 using System.Text;
 using TentaBus;
@@ -27,13 +30,40 @@ static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s))
 static void PrintError(TentaBusException e) =>
     Console.WriteLine($"ERROR status={e.HttpStatus} code={e.Code} message={e.ErrorMessage} retry_after={e.RetryAfterSeconds}");
 
+static TlsOptions Tls()
+{
+    var tls = TlsOptions.FromEnvironment();
+    if (tls.Insecure)
+        Console.Error.WriteLine("WARNING: TENTABUS_INSECURE=1 disables certificate verification (development only)");
+    return tls;
+}
+
+// Runs one request, repeating it on 429/503 (504 too for a commit) after Retry-After.
+static async Task<T> WithRetry<T>(Func<Task<T>> call, bool isCommit = false)
+{
+    for (var attempt = 0; ; attempt++)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (TentaBusException e)
+        {
+            var wait = RetryPolicy.RetryDelayMs(e.HttpStatus, e.RetryAfterSeconds, attempt, isCommit);
+            if (wait < 0) throw;
+            Console.Error.WriteLine($"RETRY status={e.HttpStatus} wait_ms={wait}");
+            await Task.Delay(wait);
+        }
+    }
+}
+
 var url = Env("TENTABUS_URL");
 var target = new Target(Env("TENTABUS_ORG"), Env("TENTABUS_INSTANCE", ""), Env("TENTABUS_TOPIC"));
 var cmd = args.Length > 0 ? args[0] : "demo";
 
 if (cmd == "badkey")
 {
-    using var bad = new TentaBusClient(url, "tfk_invalid_key_for_interop_test");
+    using var bad = new TentaBusClient(url, "tfk_invalid_key_for_interop_test", Tls());
     try
     {
         await bad.PublishAsync(target, new[] { new BusRecord(null, new byte[] { (byte)'x' }) });
@@ -51,7 +81,7 @@ if (cmd == "badkey")
     return 2;
 }
 
-using var client = new TentaBusClient(url, Env("TENTABUS_KEY"));
+using var client = new TentaBusClient(url, Env("TENTABUS_KEY"), Tls());
 
 async Task<int> Publish(string tag, int count)
 {
@@ -63,7 +93,8 @@ async Task<int> Publish(string tag, int count)
             new[] { new BusHeader("lang", Encoding.UTF8.GetBytes(Lang)) }));
     }
 
-    var result = await client.PublishAsync(target, records, Environment.GetEnvironmentVariable("TENTABUS_CREATE") is not null);
+    var create = Environment.GetEnvironmentVariable("TENTABUS_CREATE") is not null;
+    var result = await WithRetry(() => client.PublishAsync(target, records, create));
     Console.WriteLine($"PUBLISHED {result.Published}");
     return 0;
 }
@@ -85,7 +116,7 @@ async Task<int> Consume(string group, string tag, int expect, int timeoutSeconds
     var clock = Stopwatch.StartNew();
     while (found < expect && clock.Elapsed < TimeSpan.FromSeconds(timeoutSeconds))
     {
-        var batch = await client.ConsumeAsync(target, group, 100, 2000, mode);
+        var batch = await WithRetry(() => client.ConsumeAsync(target, group, 100, 2000, mode));
         foreach (var r in batch)
         {
             var payload = Encoding.UTF8.GetString(r.Payload);
@@ -98,7 +129,7 @@ async Task<int> Consume(string group, string tag, int expect, int timeoutSeconds
 
         // Commit what this poll returned (tagged or not) before the next poll.
         if (mode == CommitMode.Manual && batch.Count > 0)
-            Console.WriteLine(CommittedLine(await client.CommitRecordsAsync(target, group, batch)));
+            Console.WriteLine(CommittedLine(await WithRetry(() => client.CommitRecordsAsync(target, group, batch), true)));
     }
 
     Console.WriteLine($"COUNT {found}");
@@ -109,8 +140,8 @@ static string Id(ConsumedRecord r) => $"{r.Partition}:{r.Offset}";
 
 async Task<int> Reread(string group, int waitMs)
 {
-    var first = await client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual);
-    var second = await client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual);
+    var first = await WithRetry(() => client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual));
+    var second = await WithRetry(() => client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual));
     Console.WriteLine($"READ1 {first.Count}");
     Console.WriteLine($"READ2 {second.Count}");
     Console.WriteLine($"SAME {(first.Select(Id).SequenceEqual(second.Select(Id)) ? 1 : 0)}");
@@ -120,8 +151,8 @@ async Task<int> Reread(string group, int waitMs)
         return 3;
     }
 
-    Console.WriteLine(CommittedLine(await client.CommitRecordsAsync(target, group, first)));
-    var third = await client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual);
+    Console.WriteLine(CommittedLine(await WithRetry(() => client.CommitRecordsAsync(target, group, first), true)));
+    var third = await WithRetry(() => client.ConsumeAsync(target, group, 100, waitMs, CommitMode.Manual));
     var seenFirst = first.Select(Id).ToHashSet();
     Console.WriteLine($"READ3 {third.Count}");
     Console.WriteLine($"OVERLAP {third.Count(r => seenFirst.Contains(Id(r)))}");

@@ -344,6 +344,54 @@ static void test_argument_errors_leave_a_clean_err(void) {
     tb_client_free(c);
 }
 
+static void test_tls_options_are_stored_and_validated(void) {
+    tb_client *c = tb_client_new("https://node:8443", "k");
+    const char *ca = "unset";
+    int insecure = -1;
+    tb_client_tls_settings(c, &ca, &insecure);
+    CHECK(ca == NULL && insecure == 0); /* verification on by default */
+    CHECK(tb_client_set_ca_file(c, NULL) == TB_ERR_ARG);
+    CHECK(tb_client_set_ca_file(c, "") == TB_ERR_ARG);
+    CHECK(tb_client_set_ca_file(NULL, "/x.pem") == TB_ERR_ARG);
+    CHECK(tb_client_set_insecure(NULL, 1) == TB_ERR_ARG);
+    tb_client_tls_settings(c, &ca, &insecure);
+    CHECK(ca == NULL && insecure == 0); /* refused calls changed nothing */
+    CHECK(tb_client_set_ca_file(c, "/etc/tentabus/ca.pem") == TB_OK);
+    CHECK(tb_client_set_ca_file(c, "/etc/tentabus/other.pem") == TB_OK); /* replaces */
+    CHECK(tb_client_set_insecure(c, 7) == TB_OK);
+    tb_client_tls_settings(c, &ca, &insecure);
+    CHECK(ca && strcmp(ca, "/etc/tentabus/other.pem") == 0 && insecure == 1);
+    CHECK(tb_client_set_insecure(c, 0) == TB_OK);
+    tb_client_tls_settings(c, NULL, &insecure);
+    CHECK(insecure == 0);
+    tb_client_tls_settings(NULL, &ca, &insecure);
+    CHECK(ca == NULL && insecure == 0);
+    tb_client_free(c);
+}
+
+static void test_retry_delay(void) {
+    /* 429 and 503 retry; Retry-After is honoured, 1 s when absent. */
+    CHECK(tb_retry_delay_ms(429, 3, 0, 0) == 3000);
+    CHECK(tb_retry_delay_ms(503, -1, 0, 0) == 1000);
+    CHECK(tb_retry_delay_ms(503, 0, 2, 0) == 0);
+    /* one wait is capped at 30 s */
+    CHECK(tb_retry_delay_ms(429, 120, 0, 0) == 30000);
+    CHECK(tb_retry_delay_ms(429, 9223372036854775L, 0, 0) == 30000);
+    /* at most 5 retries */
+    CHECK(tb_retry_delay_ms(503, 1, 4, 0) == 1000);
+    CHECK(tb_retry_delay_ms(503, 1, 5, 0) == -1);
+    CHECK(tb_retry_delay_ms(503, 1, -1, 0) == -1);
+    /* 504 only for an idempotent request (a commit) */
+    CHECK(tb_retry_delay_ms(504, -1, 0, 0) == -1);
+    CHECK(tb_retry_delay_ms(504, -1, 0, 1) == 1000);
+    /* never for the rest */
+    long never[] = {0, 200, 400, 401, 403, 404, 409, 411, 413, 500, 502};
+    for (size_t i = 0; i < sizeof never / sizeof never[0]; i++) {
+        CHECK(tb_retry_delay_ms(never[i], 1, 0, 0) == -1);
+        CHECK(tb_retry_delay_ms(never[i], 1, 0, 1) == -1);
+    }
+}
+
 int main(void) {
     test_argument_errors_leave_a_clean_err();
     test_base64();
@@ -357,6 +405,8 @@ int main(void) {
     test_commit_body_and_offsets();
     test_parse_commit_and_errors();
     test_commit_declares_content_length();
+    test_tls_options_are_stored_and_validated();
+    test_retry_delay();
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

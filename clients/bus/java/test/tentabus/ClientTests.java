@@ -35,6 +35,8 @@ public final class ClientTests {
         strictNumbers();
         errors();
         withFakeServer();
+        retryDecisions();
+        tlsOptions();
         if (failures > 0) {
             System.err.println(failures + " check(s) failed");
             System.exit(1);
@@ -185,6 +187,134 @@ public final class ClientTests {
         eq(502, html.httpStatus(), "html status");
         eq("", html.code(), "html code");
         eq(-1L, html.retryAfterSeconds(), "no retry-after");
+    }
+
+    static void retryDecisions() {
+        eq(3000L, Retry.delayMs(429, 3, 0, false), "429 honours Retry-After");
+        eq(2000L, Retry.delayMs(503, 2, 4, false), "503 honours Retry-After on the last retry");
+        eq(1000L, Retry.delayMs(503, -1, 0, false), "no Retry-After means 1 s");
+        eq(0L, Retry.delayMs(429, 0, 0, false), "Retry-After 0 means no wait");
+        eq(30000L, Retry.delayMs(429, 120, 0, false), "one wait is capped at 30 s");
+        eq(30000L, Retry.delayMs(429, Long.MAX_VALUE / 2, 0, false), "a huge Retry-After does not overflow");
+        eq(-1L, Retry.delayMs(503, 1, Retry.MAX_RETRIES, false), "the sixth refusal is final");
+        for (int status : new int[] {0, 200, 400, 401, 403, 404, 409, 411, 413, 500, 502}) {
+            eq(-1L, Retry.delayMs(status, 1, 0, false), "no retry for " + status);
+            eq(-1L, Retry.delayMs(status, 1, 0, true), "no retry for " + status + " of a commit");
+        }
+        eq(-1L, Retry.delayMs(504, 1, 0, false), "a 504 of a read or publish is not retried");
+        eq(1000L, Retry.delayMs(504, -1, 0, true), "a 504 of a commit is retried (idempotent)");
+        eq(4000L, Retry.delayMs(429, 4, 0, true), "429 of a commit too");
+    }
+
+    // ---- TLS ------------------------------------------------------------------
+
+    private static void run(java.nio.file.Path dir, String... command) throws Exception {
+        Process p = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (p.waitFor() != 0) throw new IllegalStateException(String.join(" ", command) + ": " + out);
+    }
+
+    /** A self-signed certificate for localhost/127.0.0.1: the PKCS12 keystore and the PEM certificate. */
+    private static void selfSigned(java.nio.file.Path dir, String name) throws Exception {
+        run(dir, "keytool", "-genkeypair", "-alias", name, "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
+                "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1", "-keystore", name + ".p12",
+                "-storetype", "PKCS12", "-storepass", "changeit");
+        run(dir, "keytool", "-exportcert", "-rfc", "-alias", name, "-keystore", name + ".p12", "-storepass",
+                "changeit", "-file", name + ".pem");
+    }
+
+    static void tlsOptions() throws Exception {
+        // The configuration path first: it needs no keytool.
+        eq(true, TlsOptions.defaults().sslContext() == null, "default options use the JDK trust store");
+        eq(true, TlsOptions.insecure().isInsecure(), "insecure flag");
+        eq("/x/ca.pem", TlsOptions.caFile("/x/ca.pem").caFilePath(), "ca path");
+        eq(true, TlsOptions.fromEnvironment("/x/ca.pem", "1").isInsecure(), "insecure wins in the environment");
+        eq("/x/ca.pem", TlsOptions.fromEnvironment("/x/ca.pem", null).caFilePath(), "env CA file");
+        eq(true, TlsOptions.fromEnvironment("", "0").sslContext() == null, "empty env means defaults");
+        try {
+            TlsOptions.caFile("");
+            check(false, "empty CA path rejected");
+        } catch (IllegalArgumentException expected) {
+            // ok
+        }
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("tentabus-tls");
+        try {
+            for (String bad : new String[] {dir.resolve("absent.pem").toString()}) {
+                try {
+                    new TentaBusClient("https://127.0.0.1:1", "k", TlsOptions.caFile(bad));
+                    check(false, "a missing CA file is a configuration error");
+                } catch (TentaBusException e) {
+                    eq("client_tls_config", e.code(), "missing CA file code");
+                    eq(0, e.httpStatus(), "missing CA file is local");
+                }
+            }
+            java.nio.file.Path garbage = dir.resolve("garbage.pem");
+            java.nio.file.Files.writeString(garbage, "this is not a certificate\n");
+            try {
+                new TentaBusClient("https://127.0.0.1:1", "k", TlsOptions.caFile(garbage.toString()));
+                check(false, "a garbage CA file is a configuration error");
+            } catch (TentaBusException e) {
+                eq("client_tls_config", e.code(), "garbage CA file code");
+            }
+
+            try {
+                selfSigned(dir, "node");
+                selfSigned(dir, "other");
+            } catch (java.io.IOException noKeytool) {
+                System.err.println("SKIPPED: handshake tests (keytool unavailable: " + noKeytool.getMessage() + ")");
+                return;
+            }
+            httpsHandshakes(dir);
+        } finally {
+            try (var files = java.nio.file.Files.list(dir)) {
+                files.forEach(f -> f.toFile().delete());
+            }
+            dir.toFile().delete();
+        }
+    }
+
+    private static void httpsHandshakes(java.nio.file.Path dir) throws Exception {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+        try (var in = java.nio.file.Files.newInputStream(dir.resolve("node.p12"))) {
+            ks.load(in, "changeit".toCharArray());
+        }
+        javax.net.ssl.KeyManagerFactory kmf =
+                javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, "changeit".toCharArray());
+        javax.net.ssl.SSLContext serverCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+        serverCtx.init(kmf.getKeyManagers(), null, null);
+        com.sun.net.httpserver.HttpsServer server =
+                com.sun.net.httpserver.HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(serverCtx));
+        server.createContext("/", ex -> {
+            byte[] resp = "{\"records\":[]}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, resp.length);
+            ex.getResponseBody().write(resp);
+            ex.close();
+        });
+        server.start();
+        try {
+            String url = "https://127.0.0.1:" + server.getAddress().getPort();
+            Target t = new Target("acme", "tentabus-0a1b2c3d", "orders");
+            java.util.function.Function<TlsOptions, Object> read = tls -> {
+                try {
+                    return new TentaBusClient(url, "k", tls).consume(t, "g", 1, 0);
+                } catch (TentaBusException e) {
+                    return e;
+                }
+            };
+            Object plain = read.apply(TlsOptions.defaults());
+            check(plain instanceof TentaBusException e && e.code().equals("client_transport"),
+                    "the default trust store rejects a self-signed node: " + plain);
+            eq(List.of(), read.apply(TlsOptions.caFile(dir.resolve("node.pem").toString())), "CA file of the node");
+            eq(List.of(), read.apply(TlsOptions.insecure()), "insecure option");
+            Object wrong = read.apply(TlsOptions.caFile(dir.resolve("other.pem").toString()));
+            check(wrong instanceof TentaBusException e && e.code().equals("client_transport"),
+                    "a CA file of another node is rejected: " + wrong);
+        } finally {
+            server.stop(0);
+        }
     }
 
     static void withFakeServer() throws Exception {

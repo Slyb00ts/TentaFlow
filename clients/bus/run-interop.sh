@@ -18,6 +18,9 @@
 #           TENTABUS_INTEROP_REGISTRY=1  also register and cross-read a schema
 #                              subject per client (key needs a bus_schema_registry
 #                              read+write scope)
+#           TENTABUS_CA_FILE   PEM file with the CA (or the self-signed certificate) of
+#                              an HTTPS node; read by every example
+#           TENTABUS_INSECURE=1  skip certificate verification (DEVELOPMENT ONLY)
 #           INTEROP_LANGS      subset of "c cpp java csharp"
 #           SKIP_BUILD=1       reuse earlier builds
 #

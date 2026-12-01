@@ -3,11 +3,14 @@
 `tentabus.hpp`: a header-only C++17 RAII wrapper over the C client in `../c`.
 Needs a C and a C++ compiler and libcurl; nothing else.
 
-Build the example and run the unit tests (no node needed):
+Build and run the unit tests (no node needed):
 
     make -C clients/bus/cpp test
 
-`make -C clients/bus/cpp` builds `build/example` only. In your own project compile
+`make -C clients/bus/cpp` (target `all`) builds `build/example` and
+`build/test_tentabus`; `make test` builds the same and then runs the tests, so it
+leaves `build/example` in place (`run-interop.sh` with `SKIP_BUILD=1` relies on
+that). In your own project compile
 `../c/tentabus.c` as C, include `tentabus.hpp` and link libcurl.
 
 `tentabus::Client` offers `publish`, `consume` (one long-poll read), `commit`,
@@ -20,7 +23,8 @@ The example reads `TENTABUS_URL`, `TENTABUS_KEY`, `TENTABUS_ORG`,
 API key must use `k:<key uid>` or `k:<key uid>.<name>`) and `TENTABUS_CREATE`;
 commands, `TENTABUS_COMMIT=manual|auto` (default manual), `consume --commit
 manual|auto` and `reread` are the same as in `../c` (same `COMMITTED`, `READ1..3`,
-`SAME`, `OVERLAP` lines). The key uid is the `key_id` returned when the general key is created (also shown in the key list and in the TentaBus "key issued" window).
+`SAME`, `OVERLAP` lines), as are `TENTABUS_CA_FILE` and `TENTABUS_INSECURE=1`
+(development only, see TLS). The key uid is the `key_id` returned when the general key is created (also shown in the key list and in the TentaBus "key issued" window).
 ## Delivery modes
 
 `consume(target, group, max_records, wait_ms, CommitMode mode = CommitMode::Manual)`
@@ -36,6 +40,33 @@ always sends `commit=manual` or `commit=auto`:
 At-least-once across a leader failover also needs the topic to use `acks=quorum`
 or `acks=all`. With `acks=leader` the records the old leader had not replicated
 can be skipped after a failover (this affects the auto mode too).
+
+## TLS
+
+Nodes commonly serve HTTPS with a certificate issued by their own CA, which the
+system store does not know. Trust that CA explicitly:
+
+    client.set_ca_file("/path/to/node-ca.pem");
+
+An empty path throws `std::invalid_argument`; a wrong path shows up as a
+transport `Error` on the first request. `client.set_insecure(true)` turns
+certificate and host name verification off. **It is for development only**: it
+removes all protection against a man in the middle, so never use it against a
+production node (the example prints a warning when `TENTABUS_INSECURE=1`).
+`client.tls_settings()` reads the settings back.
+
+## Rate limits and retries
+
+HTTP 429 `rate_limit_exceeded` (per-key limit) and 503 (`bus_not_leader`,
+`bus_not_enough_replicas`, `bus_partition_unavailable`; nothing was applied)
+carry `Retry-After` (`Error::retry_after_s`); a commit that answers 504 may be
+repeated because it is idempotent. `RetryDelayMs(status, retry_after_s, attempt,
+idempotent)` returns how long to wait before retry number `attempt` (0 = first)
+or -1 for "do not retry": 1 s when no `Retry-After` is given, one wait capped at
+30 s, at most 5 retries; 504 only when `idempotent`; never for 400/403/404/409.
+The example loops (publish, consume, commit) use it and log `RETRY status=N
+wait_ms=M` to stderr. A publish that ended in 504 is not retried: its outcome is
+unknown.
 
 Committing:
 

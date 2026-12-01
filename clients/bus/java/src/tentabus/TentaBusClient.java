@@ -29,11 +29,24 @@ public final class TentaBusClient {
     private Duration timeout = Duration.ofSeconds(30);
 
     public TentaBusClient(String baseUrl, String apiKey) {
+        this(baseUrl, apiKey, TlsOptions.defaults());
+    }
+
+    /**
+     * @param tls how the node's certificate is verified for https URLs; see
+     *            {@link TlsOptions} (a CA file for a self-signed node; the
+     *            insecure option is for development only)
+     * @throws TentaBusException with code client_tls_config when the CA file cannot be read
+     */
+    public TentaBusClient(String baseUrl, String apiKey, TlsOptions tls) {
         String b = baseUrl;
         while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
         this.baseUrl = b;
         this.apiKey = apiKey;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
+        javax.net.ssl.SSLContext ctx = tls.sslContext();
+        if (ctx != null) builder.sslContext(ctx);
+        this.http = builder.build();
     }
 
     public void setTimeout(Duration timeout) {

@@ -5,17 +5,24 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.function.Supplier;
 
 import tentabus.Models.*;
+import tentabus.Retry;
 import tentabus.TentaBusClient;
 import tentabus.TentaBusException;
+import tentabus.TlsOptions;
 
 /**
  * Runnable TentaBus Java example, also a driver for run-interop.sh. Same
  * commands, environment and output lines as ../c/example.c. Environment:
  * TENTABUS_URL, TENTABUS_KEY, TENTABUS_ORG, TENTABUS_INSTANCE, TENTABUS_TOPIC;
  * optional TENTABUS_GROUP (general keys: "k:&lt;key uid&gt;[.name]"), TENTABUS_CREATE and
- * TENTABUS_COMMIT (manual, the default, or auto; also --commit on consume).
+ * TENTABUS_COMMIT (manual, the default, or auto; also --commit on consume);
+ * for https nodes with a self-signed certificate TENTABUS_CA_FILE (PEM) or,
+ * for development only, TENTABUS_INSECURE=1.
+ * 429 and 503 (and 504 of a commit) are repeated after Retry-After, up to
+ * {@link Retry#MAX_RETRIES} times.
  */
 public final class Example {
     private static final String LANG = "java";
@@ -35,6 +42,25 @@ public final class Example {
         return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Runs one request, repeating it while {@link Retry#delayMs} says so; the last error is rethrown. */
+    private static <T> T withRetry(boolean isCommit, Supplier<T> call) {
+        for (int done = 0; ; done++) {
+            try {
+                return call.get();
+            } catch (TentaBusException e) {
+                long wait = Retry.delayMs(e.httpStatus(), e.retryAfterSeconds(), done, isCommit);
+                if (wait < 0) throw e;
+                System.err.println("RETRY status=" + e.httpStatus() + " wait_ms=" + wait);
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
     private static void printError(TentaBusException e) {
         System.out.println("ERROR status=" + e.httpStatus() + " code=" + e.code() + " message="
                 + e.errorMessage() + " retry_after=" + e.retryAfterSeconds());
@@ -50,7 +76,7 @@ public final class Example {
                     payload.getBytes(StandardCharsets.UTF_8)));
         }
         try {
-            PublishResult r = c.publish(t, recs, System.getenv("TENTABUS_CREATE") != null, null);
+            PublishResult r = withRetry(false, () -> c.publish(t, recs, System.getenv("TENTABUS_CREATE") != null, null));
             System.out.println("PUBLISHED " + r.published());
             return 0;
         } catch (TentaBusException e) {
@@ -71,8 +97,8 @@ public final class Example {
     /** Three polls of a manual group: two without a commit, commit, then a third. */
     private static int reread(TentaBusClient c, Target t, String group, int waitMs) {
         try {
-            List<ConsumedRecord> first = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
-            List<ConsumedRecord> second = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
+            List<ConsumedRecord> first = withRetry(false, () -> c.consume(t, group, 100, waitMs, CommitMode.MANUAL));
+            List<ConsumedRecord> second = withRetry(false, () -> c.consume(t, group, 100, waitMs, CommitMode.MANUAL));
             System.out.println("READ1 " + first.size());
             System.out.println("READ2 " + second.size());
             if (first.isEmpty()) {
@@ -83,8 +109,8 @@ public final class Example {
             first.forEach(r -> a.add(r.partition() + ":" + r.offset()));
             second.forEach(r -> b.add(r.partition() + ":" + r.offset()));
             System.out.println("SAME " + (a.equals(b) ? 1 : 0));
-            System.out.println(offsetsLine(c.commitRecords(t, group, first)));
-            List<ConsumedRecord> third = c.consume(t, group, 100, waitMs, CommitMode.MANUAL);
+            System.out.println(offsetsLine(withRetry(true, () -> c.commitRecords(t, group, first))));
+            List<ConsumedRecord> third = withRetry(false, () -> c.consume(t, group, 100, waitMs, CommitMode.MANUAL));
             int overlap = 0;
             for (ConsumedRecord r : third) if (a.contains(r.partition() + ":" + r.offset())) overlap++;
             System.out.println("READ3 " + third.size());
@@ -103,7 +129,7 @@ public final class Example {
         long deadline = System.nanoTime() + Duration.ofSeconds(timeoutS).toNanos();
         try {
             while (found < expect && System.nanoTime() < deadline) {
-                List<ConsumedRecord> batch = c.consume(t, group, 100, 2000, mode);
+                List<ConsumedRecord> batch = withRetry(false, () -> c.consume(t, group, 100, 2000, mode));
                 for (ConsumedRecord r : batch) {
                     String payload = new String(r.payload(), StandardCharsets.UTF_8);
                     if (!payload.contains(needle)) continue;
@@ -117,7 +143,7 @@ public final class Example {
                     found++;
                 }
                 if (mode == CommitMode.MANUAL && !batch.isEmpty()) {
-                    System.out.println(offsetsLine(c.commitRecords(t, group, batch)));
+                    System.out.println(offsetsLine(withRetry(true, () -> c.commitRecords(t, group, batch))));
                 }
             }
         } catch (TentaBusException e) {
@@ -128,8 +154,16 @@ public final class Example {
         return found >= expect ? 0 : 3;
     }
 
-    private static int badKey(String url, Target t) {
-        TentaBusClient c = new TentaBusClient(url, "tfk_invalid_key_for_interop_test");
+    private static TlsOptions tlsFromEnvironment() {
+        TlsOptions tls = TlsOptions.fromEnvironment(System.getenv("TENTABUS_CA_FILE"), System.getenv("TENTABUS_INSECURE"));
+        if (tls.isInsecure()) {
+            System.err.println("WARNING: TENTABUS_INSECURE=1 disables TLS certificate checks (development only)");
+        }
+        return tls;
+    }
+
+    private static int badKey(String url, Target t, TlsOptions tls) {
+        TentaBusClient c = new TentaBusClient(url, "tfk_invalid_key_for_interop_test", tls);
         try {
             c.publish(t, List.of(new BusRecord(null, new byte[] {'x'})), false, null);
         } catch (TentaBusException e) {
@@ -154,8 +188,16 @@ public final class Example {
         String url = env("TENTABUS_URL", null), key = env("TENTABUS_KEY", null);
         Target t = new Target(env("TENTABUS_ORG", null), env("TENTABUS_INSTANCE", ""), env("TENTABUS_TOPIC", null));
         String cmd = args.length > 0 ? args[0] : "demo";
-        if (cmd.equals("badkey")) System.exit(badKey(url, t));
-        TentaBusClient c = new TentaBusClient(url, key);
+        TlsOptions tls = tlsFromEnvironment();
+        TentaBusClient c;
+        try {
+            if (cmd.equals("badkey")) System.exit(badKey(url, t, tls));
+            c = new TentaBusClient(url, key, tls);
+        } catch (TentaBusException e) {
+            printError(e);
+            System.exit(1);
+            return;
+        }
         int rc;
         try {
             switch (cmd) {

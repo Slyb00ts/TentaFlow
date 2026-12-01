@@ -38,3 +38,24 @@ behaviour; it only smoke-tests the script and the clients, it is not the node.
   nodes are upgraded.
 - 64-bit fields (`offset`, `timestamp_ms`, `schema_id` up to 4294967295) are
   parsed as 64-bit integers in all four clients.
+
+## TLS
+
+Nodes serve HTTPS, by default with a self-signed certificate. Every client has
+a CA file option (a PEM file with the CA, or with the node's self-signed
+certificate) and an explicit insecure option. The examples read them from
+`TENTABUS_CA_FILE=<pem path>` and `TENTABUS_INSECURE=1`; `run-interop.sh`
+passes them through. `TENTABUS_INSECURE=1` switches certificate verification
+off and is for development only: the client then no longer checks who it talks
+to, and the API key can be read by anything posing as the node.
+
+## Rate limits and retries
+
+The `/v1` gate answers 429 `rate_limit_exceeded` (with `Retry-After`) when a
+key sends too many requests, and the cluster answers 503 (with `Retry-After`)
+while a partition has no leader. The libraries expose `Retry-After` in the
+error (`retry_after`); the examples wait that long (1 s when absent, at most
+30 s per wait) and retry up to 5 times on 429 and 503, and on 504 for a commit
+(a commit is idempotent). Publishing is not retried after a 504 without an
+idempotency key. See `docs/BUS_REST_INTEGRACJA.md` (Polish) for the full
+contract.

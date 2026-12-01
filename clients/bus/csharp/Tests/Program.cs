@@ -1,5 +1,9 @@
 // Unit tests without a node: pure builders/parsers plus a stub HTTP transport.
 using System.Net;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using TentaBus;
 
@@ -227,6 +231,161 @@ Eq("bus_not_leader", leaderless.Code, "commit 503 code");
 using var down = new TentaBusClient("http://127.0.0.1:9", "k") { Timeout = TimeSpan.FromSeconds(3) };
 var transport = await Fail(() => down.ConsumeAsync(target, "g", 1, 0));
 Eq(0, transport.HttpStatus, "transport status"); Eq("client_transport", transport.Code, "transport code");
+
+// ---- retry policy -----------------------------------------------------------
+Eq(3000, RetryPolicy.RetryDelayMs(429, 3, 0, false), "429 honours Retry-After");
+Eq(7000, RetryPolicy.RetryDelayMs(503, 7, 2, false), "503 honours Retry-After");
+Eq(1000, RetryPolicy.RetryDelayMs(503, -1, 0, false), "absent Retry-After waits 1 s");
+Eq(30000, RetryPolicy.RetryDelayMs(429, 3600, 0, false), "one wait is capped at 30 s");
+Eq(1000, RetryPolicy.RetryDelayMs(503, 1, 4, false), "fifth retry still allowed");
+Eq(-1, RetryPolicy.RetryDelayMs(503, 1, 5, false), "gives up after 5 retries");
+foreach (var status in new[] { 400, 401, 403, 404, 409, 413, 500, 502 })
+    Eq(-1, RetryPolicy.RetryDelayMs(status, 1, 0, true), $"no retry for {status}");
+Eq(-1, RetryPolicy.RetryDelayMs(504, 1, 0, false), "504 is not retried for a publish or read");
+Eq(1000, RetryPolicy.RetryDelayMs(504, 1, 0, true), "504 is retried for a commit");
+
+// ---- TLS ----------------------------------------------------------------------
+(X509Certificate2 Cert, string Pem) NewSelfSigned(string name)
+{
+    using var key = RSA.Create(2048);
+    var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+    var names = new SubjectAlternativeNameBuilder();
+    names.AddIpAddress(IPAddress.Loopback);
+    names.AddDnsName("localhost");
+    request.CertificateExtensions.Add(names.Build());
+    using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(2));
+    // Re-import from PFX: SslStream needs a key that the platform can use.
+    var withKey = new X509Certificate2(created.Export(X509ContentType.Pfx));
+    return (withKey, created.ExportCertificatePem());
+}
+
+// A minimal HTTPS node: answers every request with an empty record list.
+(int Port, CancellationTokenSource Stop) StartTlsNode(X509Certificate2 serverCert)
+{
+    var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    var stop = new CancellationTokenSource();
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var tcp = await listener.AcceptTcpClientAsync(stop.Token);
+                _ = Task.Run(async () =>
+                {
+                    using (tcp)
+                    {
+                        try
+                        {
+                            using var ssl = new SslStream(tcp.GetStream());
+                            await ssl.AuthenticateAsServerAsync(serverCert);
+                            var seen = new StringBuilder();
+                            var one = new byte[1];
+                            while (!seen.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) &&
+                                   await ssl.ReadAsync(one) == 1)
+                                seen.Append((char)one[0]);
+                            var body = "{\"records\":[]}";
+                            await ssl.WriteAsync(Encoding.ASCII.GetBytes(
+                                $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
+                            await ssl.FlushAsync();
+                        }
+                        catch (Exception)
+                        {
+                            // a client that refused the certificate ends the handshake
+                        }
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    });
+    return (((IPEndPoint)listener.LocalEndpoint).Port, stop);
+}
+
+var (nodeCert, nodePem) = NewSelfSigned("tentabus-test-node");
+var (_, otherPem) = NewSelfSigned("some-other-ca");
+var tmp = Path.Combine(Path.GetTempPath(), "tentabus-tls-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(tmp);
+var caFile = Path.Combine(tmp, "ca.pem");
+var otherCaFile = Path.Combine(tmp, "other.pem");
+var garbageFile = Path.Combine(tmp, "garbage.pem");
+File.WriteAllText(caFile, nodePem);
+File.WriteAllText(otherCaFile, otherPem);
+File.WriteAllText(garbageFile, "this is not a certificate\n");
+var (tlsPort, tlsStop) = StartTlsNode(nodeCert);
+var tlsUrl = $"https://127.0.0.1:{tlsPort}";
+var tlsTarget = new Target("acme", "tentabus-0a1b2c3d", "orders");
+
+async Task<TentaBusException?> TlsRead(TlsOptions? options)
+{
+    using var c = options is null
+        ? new TentaBusClient(tlsUrl, "k") { Timeout = TimeSpan.FromSeconds(10) }
+        : new TentaBusClient(tlsUrl, "k", options) { Timeout = TimeSpan.FromSeconds(10) };
+    try
+    {
+        var records = await c.ConsumeAsync(tlsTarget, "g", 1, 0);
+        Eq(0, records.Count, "tls read answer");
+        return null;
+    }
+    catch (TentaBusException e)
+    {
+        return e;
+    }
+}
+
+try
+{
+    var untrusted = await TlsRead(null);
+    Check(untrusted is { Code: "client_transport" }, "default client refuses a self-signed certificate");
+    var trusted = await TlsRead(new TlsOptions(CaFile: caFile));
+    Check(trusted is null, $"CA-file client trusts the node's certificate: {trusted?.Message}");
+    var wrong = await TlsRead(new TlsOptions(CaFile: otherCaFile));
+    Check(wrong is { Code: "client_transport" }, "a client with another CA refuses the certificate");
+    var insecure = await TlsRead(new TlsOptions(Insecure: true));
+    Check(insecure is null, $"insecure client accepts any certificate: {insecure?.Message}");
+}
+finally
+{
+    tlsStop.Cancel();
+}
+
+// The validation callback itself: chain to the given roots only.
+var rootsOk = TlsOptions.LoadRoots(caFile);
+var rootsOther = TlsOptions.LoadRoots(otherCaFile);
+using var probe = new HttpRequestMessage();
+Check(TlsOptions.CreateValidator(rootsOk)(probe, nodeCert, null, SslPolicyErrors.RemoteCertificateChainErrors),
+    "validator accepts a certificate that is its own root");
+Check(!TlsOptions.CreateValidator(rootsOther)(probe, nodeCert, null, SslPolicyErrors.RemoteCertificateChainErrors),
+    "validator rejects a certificate that does not chain to the roots");
+Check(!TlsOptions.CreateValidator(rootsOk)(probe, nodeCert, null, SslPolicyErrors.RemoteCertificateNameMismatch),
+    "validator keeps the host-name check");
+Check(!TlsOptions.CreateValidator(rootsOk)(probe, null, null, SslPolicyErrors.RemoteCertificateNotAvailable),
+    "validator rejects a missing certificate");
+
+// Configuration errors are local, typed errors.
+foreach (var (file, what) in new[] { (Path.Combine(tmp, "absent.pem"), "missing"), (garbageFile, "garbage") })
+{
+    try
+    {
+        using var broken = new TentaBusClient(tlsUrl, "k", new TlsOptions(CaFile: file));
+        Check(false, $"{what} CA file is rejected");
+    }
+    catch (TentaBusException e)
+    {
+        Eq("client_tls_config", e.Code, $"{what} CA file error code");
+        Eq(0, e.HttpStatus, $"{what} CA file is a local error");
+    }
+}
+
+Directory.Delete(tmp, true);
 
 if (failures > 0)
 {

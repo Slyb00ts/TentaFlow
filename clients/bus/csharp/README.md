@@ -65,3 +65,34 @@ be skipped after a failover (this affects `commit=auto` too).
 
 Body requests always carry `Content-Length` (never chunked). Keep the read timeout
 (`Timeout`, default 30 s) above `wait_ms` plus about 5 s.
+
+## TLS
+
+Nodes usually serve HTTPS with a self-signed certificate, which the default
+client refuses. Give it the certificate to trust:
+
+```csharp
+using var client = new TentaBusClient(url, key, new TlsOptions(CaFile: "ca.pem"));
+```
+
+`CaFile` is a PEM file with the node's CA certificate(s) or its own self-signed
+certificate. The server chain must end in one of those roots; the host name is
+still checked and revocation is not. An unreadable or empty file throws
+`TentaBusException` with code `client_tls_config`.
+
+`new TlsOptions(Insecure: true)` accepts any certificate. **Development only**:
+it removes protection against a man in the middle. The example reads
+`TENTABUS_CA_FILE` and `TENTABUS_INSECURE=1` (it warns on stderr when insecure);
+`run-interop.sh` passes both through.
+
+## Rate limits and retries (429, 503, 504)
+
+`429 rate_limit_exceeded` and `503` (`bus_not_leader`, `bus_not_enough_replicas`,
+`bus_partition_unavailable`) mean nothing was done, so any request can simply be
+repeated after the `Retry-After` the exception carries (`RetryAfterSeconds`, -1
+when absent). `504 bus_forward_outcome_unknown` may have been carried out: only a
+commit (idempotent) is repeated. `RetryPolicy.RetryDelayMs(status,
+retryAfterSeconds, attempt, isCommit)` makes that decision (wait the header value,
+1 s when absent, at most 30 s, at most 5 retries; -1 = do not retry). The example
+wraps publish, consume and commit in that loop and logs `RETRY status=.. wait_ms=..`
+to stderr.

@@ -6,10 +6,15 @@
  * key: "k:<key_id returned at key creation>" or "k:<key_id>.<name>") and
  * TENTABUS_CREATE=1. TENTABUS_COMMIT=manual|auto (default manual) selects the
  * delivery mode of consume; `--commit manual|auto` overrides it.
+ * TLS: TENTABUS_CA_FILE=<PEM path> trusts that CA (a node with a certificate of
+ * its own CA); TENTABUS_INSECURE=1 turns verification off (DEVELOPMENT ONLY).
+ * 429 and 503 (and 504 of a commit) are retried after the Retry-After the node
+ * names, 1 s when it names none, at most 5 times; a retry is logged to stderr.
  *
  * Usage: example [publish|consume|reread|badkey|record-schema|schema-register|schema-get] ...
  * Without arguments it publishes a small batch and reads it back.
  */
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +36,58 @@ static const char *need_env(const char *name) {
         exit(64);
     }
     return v;
+}
+
+/* Applies TENTABUS_CA_FILE / TENTABUS_INSECURE to a client. */
+static void apply_tls_env(tb_client *c) {
+    const char *ca = getenv("TENTABUS_CA_FILE");
+    if (ca && *ca) tb_client_set_ca_file(c, ca);
+    const char *insecure = getenv("TENTABUS_INSECURE");
+    if (insecure && strcmp(insecure, "1") == 0) {
+        fprintf(stderr, "WARNING: TENTABUS_INSECURE=1, TLS verification is off (development only)\n");
+        tb_client_set_insecure(c, 1);
+    }
+}
+
+/* After a failed call: true (and the wait done) when it is to be repeated. */
+static int backoff(tb_status st, tb_error *err, int *attempt, int idempotent) {
+    if (st != TB_ERR_HTTP) return 0;
+    long ms = tb_retry_delay_ms(err->http_status, err->retry_after_s, *attempt, idempotent);
+    if (ms < 0) return 0;
+    fprintf(stderr, "RETRY status=%ld wait_ms=%ld\n", err->http_status, ms);
+    tb_error_clear(err);
+    struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
+    (*attempt)++;
+    return 1;
+}
+
+static tb_status publish_retrying(tb_client *c, const tb_target *t, const tb_record_in *recs, size_t n,
+                                  int create, tb_publish_result *res, tb_error *err) {
+    int attempt = 0;
+    tb_status st;
+    do st = tb_publish(c, t, recs, n, create, NULL, res, err);
+    while (backoff(st, err, &attempt, 0));
+    return st;
+}
+
+static tb_status consume_retrying(tb_client *c, const tb_target *t, const char *group, int wait_ms,
+                                  tb_commit_mode mode, tb_consume_result *res, tb_error *err) {
+    int attempt = 0;
+    tb_status st;
+    do st = tb_consume(c, t, group, 100, wait_ms, mode, res, err);
+    while (backoff(st, err, &attempt, 0));
+    return st;
+}
+
+/* A commit is idempotent: a 504 (outcome unknown) is repeated with the same offsets. */
+static tb_status commit_retrying(tb_client *c, const tb_target *t, const char *group,
+                                 const tb_consume_result *batch, tb_commit_result *out, tb_error *err) {
+    int attempt = 0;
+    tb_status st;
+    do st = tb_commit_records(c, t, group, batch, out, err);
+    while (backoff(st, err, &attempt, 1));
+    return st;
 }
 
 static void print_error(tb_status st, const tb_error *err) {
@@ -74,7 +131,7 @@ static int cmd_publish(tb_client *c, const tb_target *t, const char *tag, int co
     }
     tb_publish_result res;
     tb_error err;
-    tb_status st = tb_publish(c, t, recs, (size_t)count, getenv("TENTABUS_CREATE") != NULL, NULL, &res, &err);
+    tb_status st = publish_retrying(c, t, recs, (size_t)count, getenv("TENTABUS_CREATE") != NULL, &res, &err);
     int rc = 0;
     if (st == TB_OK) {
         printf("PUBLISHED %u\n", res.published);
@@ -119,7 +176,7 @@ static int cmd_consume(tb_client *c, const tb_target *t, const char *group, cons
     while (found < expect && time(NULL) < deadline) {
         tb_consume_result res;
         tb_error err;
-        tb_status st = tb_consume(c, t, group, 100, 2000, mode, &res, &err);
+        tb_status st = consume_retrying(c, t, group, 2000, mode, &res, &err);
         if (st != TB_OK) {
             print_error(st, &err);
             tb_error_clear(&err);
@@ -144,7 +201,7 @@ static int cmd_consume(tb_client *c, const tb_target *t, const char *group, cons
         }
         if (mode == TB_COMMIT_MANUAL && res.count > 0) {
             tb_commit_result cr;
-            st = tb_commit_records(c, t, group, &res, &cr, &err);
+            st = commit_retrying(c, t, group, &res, &cr, &err);
             if (st != TB_OK) {
                 tb_consume_result_clear(&res);
                 print_error(st, &err);
@@ -176,7 +233,7 @@ static int cmd_reread(tb_client *c, const tb_target *t, const char *group, int w
     tb_consume_result r1, r2, r3;
     tb_commit_result cr;
     tb_error err;
-    tb_status st = tb_consume(c, t, group, 100, wait_ms, TB_COMMIT_MANUAL, &r1, &err);
+    tb_status st = consume_retrying(c, t, group, wait_ms, TB_COMMIT_MANUAL, &r1, &err);
     if (st != TB_OK) goto fail;
     if (r1.count == 0) {
         tb_consume_result_clear(&r1);
@@ -184,7 +241,7 @@ static int cmd_reread(tb_client *c, const tb_target *t, const char *group, int w
         return 1;
     }
     printf("READ1 %zu\n", r1.count);
-    st = tb_consume(c, t, group, 100, wait_ms, TB_COMMIT_MANUAL, &r2, &err);
+    st = consume_retrying(c, t, group, wait_ms, TB_COMMIT_MANUAL, &r2, &err);
     if (st != TB_OK) {
         tb_consume_result_clear(&r1);
         goto fail;
@@ -192,14 +249,14 @@ static int cmd_reread(tb_client *c, const tb_target *t, const char *group, int w
     printf("READ2 %zu\n", r2.count);
     printf("SAME %d\n", same_batch(&r1, &r2));
     tb_consume_result_clear(&r2);
-    st = tb_commit_records(c, t, group, &r1, &cr, &err);
+    st = commit_retrying(c, t, group, &r1, &cr, &err);
     if (st != TB_OK) {
         tb_consume_result_clear(&r1);
         goto fail;
     }
     print_committed(&cr);
     tb_commit_result_clear(&cr);
-    st = tb_consume(c, t, group, 100, wait_ms, TB_COMMIT_MANUAL, &r3, &err);
+    st = consume_retrying(c, t, group, wait_ms, TB_COMMIT_MANUAL, &r3, &err);
     if (st != TB_OK) {
         tb_consume_result_clear(&r1);
         goto fail;
@@ -223,6 +280,7 @@ fail:
 
 static int cmd_badkey(const char *url, const tb_target *t) {
     tb_client *c = tb_client_new(url, "tfk_invalid_key_for_interop_test");
+    apply_tls_env(c);
     tb_record_in rec = {0};
     rec.payload = "x";
     rec.payload_len = 1;
@@ -254,6 +312,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "badkey") == 0) return cmd_badkey(url, &t);
     tb_client *c = tb_client_new(url, key);
     if (!c) return 70;
+    apply_tls_env(c);
     int rc = 0;
     tb_error err;
     if (strcmp(cmd, "publish") == 0 || strcmp(cmd, "consume") == 0 || strcmp(cmd, "demo") == 0 ||

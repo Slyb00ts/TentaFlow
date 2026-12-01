@@ -14,7 +14,7 @@ Build with `javac` and run the unit tests (no node needed; they use a local
     java -cp clients/bus/java/out/classes example.Example
 
 It reads `TENTABUS_URL`, `TENTABUS_KEY`, `TENTABUS_ORG`, `TENTABUS_INSTANCE`,
-`TENTABUS_TOPIC`, optionally `TENTABUS_COMMIT` (`manual`, the default, or `auto`;
+`TENTABUS_TOPIC`, optionally `TENTABUS_CA_FILE` / `TENTABUS_INSECURE` (see TLS), `TENTABUS_COMMIT` (`manual`, the default, or `auto`;
 also `--commit` on `consume`), `TENTABUS_GROUP` (a general API key must use
 `k:<key uid>` or `k:<key uid>.<name>`) and `TENTABUS_CREATE`. Commands are the same
 as in `../c`. The key uid is the `key_id` returned when the general key is created (also shown in the key list and in the TentaBus "key issued" window).
@@ -58,3 +58,30 @@ The example `consume` command in manual mode commits after every poll that
 returned records and prints `COMMITTED <partition>=<offset>[,...]`. The
 `reread --group G [--wait-ms N]` command polls twice without committing, commits
 the first poll, polls again, and prints `READ1/READ2/SAME/COMMITTED/READ3/OVERLAP`.
+
+## TLS
+
+Nodes serve HTTPS, usually with a self-signed certificate; the JDK trust store
+rejects it (`PKIX path building failed`, reported as `client_transport`). Pass
+`TlsOptions` to the constructor:
+
+    new TentaBusClient(url, key, TlsOptions.caFile("/path/node-ca.pem"));
+
+`caFile` trusts exactly the certificates in that PEM file (the CA, or the node's
+own certificate) and still checks the host name, so the certificate must name the
+host used in the URL. An unreadable or non-PEM file throws `TentaBusException`
+with code `client_tls_config`. `TlsOptions.insecure()` accepts any certificate
+for any host: **development only**, it protects against nothing. The example
+reads `TENTABUS_CA_FILE` (PEM path) and, for development only, `TENTABUS_INSECURE=1`
+(prints a warning on stderr).
+
+## Rate limits and transient errors
+
+A node answers 429 `rate_limit_exceeded` (per-key limit) and 503 (no leader, too
+few replicas, cluster upgrade) with `Retry-After`; nothing was done, so repeat the
+request after that many seconds. `Retry.delayMs(status, retryAfterSeconds,
+retriesDone, isCommit)` returns the wait in milliseconds (1 s when the header is
+absent, one wait capped at 30 s) or -1 when the status is final; at most
+`Retry.MAX_RETRIES` (5) retries. A 504 is retried only for a commit (idempotent).
+The example's publish, consume and commit calls do this and print
+`RETRY status=N wait_ms=M` on stderr.

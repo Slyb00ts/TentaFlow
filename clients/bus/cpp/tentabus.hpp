@@ -145,6 +145,14 @@ inline tb_target ToC(const Target& t) {
 
 }  // namespace detail
 
+// How long a client loop waits before retry number `attempt` (0 = the first) of
+// a request that answered HTTP `status`; -1 when it must not be retried. 429
+// and 503 are retried, 504 only when `idempotent` (a commit); at most 5
+// retries; Retry-After is honoured (1 s when absent, one wait capped at 30 s).
+inline long RetryDelayMs(long status, long retry_after_s, int attempt, bool idempotent) {
+    return tb_retry_delay_ms(status, retry_after_s, attempt, idempotent ? 1 : 0);
+}
+
 class Client {
 public:
     Client(const std::string& base_url, const std::string& api_key)
@@ -153,6 +161,28 @@ public:
     }
 
     void set_timeout(long seconds) { tb_client_set_timeout(c_.get(), seconds); }
+
+    // TLS. Trust the PEM CA file `path` instead of the system store (a node
+    // serving a certificate of its own CA). Throws std::invalid_argument for
+    // an empty path; a wrong path surfaces as a transport Error on the first request.
+    void set_ca_file(const std::string& path) {
+        if (tb_client_set_ca_file(c_.get(), path.c_str()) != TB_OK)
+            throw std::invalid_argument("tentabus: CA file path must not be empty");
+    }
+
+    // DEVELOPMENT ONLY: switches certificate and host name verification off.
+    void set_insecure(bool on) { tb_client_set_insecure(c_.get(), on ? 1 : 0); }
+
+    struct TlsSettings {
+        std::string ca_file;  // empty when none is set
+        bool insecure = false;
+    };
+    TlsSettings tls_settings() const {
+        const char* ca = nullptr;
+        int insecure = 0;
+        tb_client_tls_settings(c_.get(), &ca, &insecure);
+        return {ca ? ca : "", insecure != 0};
+    }
 
     PublishResult publish(const Target& target, const std::vector<Record>& records,
                           bool create_if_missing = false, const std::string& correlation_id = "") {

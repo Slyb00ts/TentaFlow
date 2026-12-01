@@ -899,6 +899,8 @@ struct tb_client {
     char *base;
     char *key;
     long timeout;
+    char *ca_file;
+    int insecure;
 };
 
 /* curl_global_init is not thread-safe and must run once per process. On POSIX
@@ -936,8 +938,45 @@ void tb_client_set_timeout(tb_client *c, long seconds) {
     if (c && seconds > 0) c->timeout = seconds;
 }
 
+tb_status tb_client_set_ca_file(tb_client *c, const char *path) {
+    if (!c || !path || !*path) return TB_ERR_ARG;
+    char *copy = dup_str(path);
+    if (!copy) return TB_ERR_MEMORY;
+    free(c->ca_file);
+    c->ca_file = copy;
+    return TB_OK;
+}
+
+tb_status tb_client_set_insecure(tb_client *c, int on) {
+    if (!c) return TB_ERR_ARG;
+    c->insecure = on ? 1 : 0;
+    return TB_OK;
+}
+
+void tb_client_tls_settings(const tb_client *c, const char **ca_file, int *insecure) {
+    if (ca_file) *ca_file = c ? c->ca_file : NULL;
+    if (insecure) *insecure = c ? c->insecure : 0;
+}
+
+long tb_retry_delay_ms(long status, long retry_after_s, int attempt, int idempotent) {
+    if (attempt < 0 || attempt >= 5) return -1;
+    if (status != 429 && status != 503 && !(status == 504 && idempotent)) return -1;
+    long ms = retry_after_s >= 0 ? retry_after_s * 1000 : 1000;
+    return ms > 30000 ? 30000 : ms;
+}
+
+/* Applies the client's TLS settings to one request handle. */
+static void apply_tls(CURL *h, const tb_client *c) {
+    if (c->ca_file) curl_easy_setopt(h, CURLOPT_CAINFO, c->ca_file);
+    if (c->insecure) {
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+}
+
 void tb_client_free(tb_client *c) {
     if (!c) return;
+    free(c->ca_file);
     free(c->base);
     free(c->key);
     free(c);
@@ -1017,6 +1056,7 @@ static tb_status http_request(tb_client *c, const char *method, const char *url,
     curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, c->timeout);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    apply_tls(h, c);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, on_body);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &ctx);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, on_header);

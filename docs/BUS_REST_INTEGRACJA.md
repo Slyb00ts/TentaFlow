@@ -6,18 +6,53 @@ w `/openapi.json` i na stronie `/docs`. Tu jest to, co trzeba wiedzieć, żeby
 napisać poprawnego klienta. Gotowe klienty w C, C++, Javie i C# leżą
 w `clients/bus/` (każdy z przykładem i testami jednostkowymi).
 
-## Uwierzytelnianie i uid klucza
+## Klucz API: wydanie, uid, grupy
 
-Klucz API przekazuje się w nagłówku `Authorization: Bearer <klucz>`. Klucz
-ogólny może czytać i zatwierdzać wyłącznie w grupach konsumentów `k:<uid>`
-lub `k:<uid>.<nazwa>`. Uid to pole `key_id` zwracane przy tworzeniu klucza.
-Widać go też na liście kluczy i w oknie wydania klucza w TentaBus. Cudza grupa
-to 403.
+### Wydanie klucza (administrator)
+
+1. Otwórz TentaBus, wybierz instancję i organizację, a w niej topik, do którego
+   system ma mieć dostęp.
+2. W topiku otwórz zakładkę **Dostęp**, sekcja „Systemy zewnętrzne (klucze API)”.
+   Klucze wydaje administrator serwera.
+3. Kliknij **Wydaj klucz**, wpisz nazwę systemu (widoczna na liście kluczy
+   i w dzienniku audytu) i zaznacz prawa:
+   - „Wysyła wiadomości” (zapis do topiku),
+   - „Czyta wiadomości” (odczyt i zatwierdzanie offsetów),
+   - „Czyta wzory” i „Dodaje wzory” (rejestr schematów; dotyczą całej
+     instancji, nie tylko tego topiku, i są osobnymi prawami odczytu
+     i zapisu).
+4. Okno „Klucz dla systemu” pokazuje klucz **tylko raz** (skopiuj go od razu),
+   adres dla systemu oraz, w sekcji „Dla programisty”, nazwę grupy
+   `k:<uid>` (przycisk „Kopiuj nazwę odbiorcy”). Uid to `key_id` klucza.
+5. Później uid widać na liście kluczy tego topiku. Prawa klucza można zmienić
+   albo klucz unieważnić (przycisk **Unieważnij**, działa od razu).
+
+Rejestr schematów: prawa „Czyta wzory” i „Dodaje wzory” nadaje to samo okno
+(zakres `bus_schema_registry`, osobno odczyt i zapis, dla pary instancja i
+organizacja). Odczyt schematu przez REST wymaga prawa odczytu, rejestracja
+i zmiana zgodności prawa zapisu.
+
+### Nazwy grup konsumentów
+
+Klucz ogólny czyta i zatwierdza wyłącznie w grupach `k:<uid>` albo
+`k:<uid>.<nazwa>`. Człon `<nazwa>` to małe litery, cyfry, kropka i myślnik
+(`[a-z0-9][a-z0-9.-]{1,126}`: 2-127 znaków, zaczyna się od litery lub cyfry).
+Kilka niezależnych programów czytających ten sam topik powinno używać
+osobnych nazw (`k:<uid>.billing`, `k:<uid>.audit`), bo każda grupa ma własny
+offset. Cudza grupa to 403, niepoprawna nazwa to 400. Grupa użytkownika ma
+nazwę w tym samym wzorcu bez prefiksu `k:`. Klucza grupowego (group) REST
+nie przyjmuje.
 
 ## Publikacja
 
 `POST /v1/bus/instances/{instance_id}/topics/{topic}/records?org_id=...`.
 Treść to NDJSON (jeden rekord na linię), do 1000 rekordów na wywołanie.
+Jedyne wymagane pole linii to `payload_b64` (Base64 standardowe); `key`
+i wartości `headers` też są w Base64:
+
+```json
+{"key":"b3JkZXItNw==","headers":{"source":"d2Vi"},"payload_b64":"eyJpZCI6N30="}
+```
 Żądanie z treścią musi deklarować `Content-Length`. Kodowanie chunked jest
 odrzucane (411 `length_required`), a treść ponad limit to 413
 (`request_too_large` albo `payload_too_large`). Klienci z `clients/bus` zawsze
@@ -28,7 +63,18 @@ wysyłają `Content-Length`.
 `GET .../topics/{topic}/records?org_id=...&group=...&commit=auto|manual`.
 Odczyt jest bezstanowy: zawsze zaczyna od zatwierdzonego offsetu grupy,
 a nowa grupa zaczyna od najwcześniejszego rekordu. Parametry: `max_records`
-(domyślnie 100, do 1000) i `wait_ms` (domyślnie i maksymalnie 5000).
+(domyślnie 100) i `wait_ms` (domyślnie 5000). Wartości spoza zakresu nie są
+błędem, tylko są przycinane: `max_records` poniżej 1 (np. 0) daje 1, powyżej
+1000 daje 1000; `wait_ms` powyżej 5000 daje 5000 (0 oznacza brak czekania).
+
+Odczytany rekord ma inny kształt niż wysłany: pole ładunku nazywa się
+`payload` (nie `payload_b64`), a `key` i `headers` są w Base64:
+
+```json
+{"records":[{"topic":"orders.created","partition":0,"offset":42,
+  "timestamp_ms":1796049371000,"key":"b3JkZXItNw==","headers":{"source":"d2Vi"},
+  "payload":"eyJpZCI6N30=","schema_id":0}]}
+```
 
 ### `commit=auto` (domyślne na drucie)
 
@@ -97,8 +143,10 @@ parametry `org_id` i `group` (inne to 400).
 
 ### Temat z wieloma liderami: częściowe zatwierdzenie
 
-Gdy partycje tematu prowadzą różne węzły, zatwierdzenie jest wykonywane po
-kolei, lider po liderze. **503 lub 504 może oznaczać, że część partycji została
+Temat z partycjami prowadzonymi przez różne węzły to stan przejściowy (po
+awarii, do czasu, aż prowadzenie wróci na jeden węzeł), a nie normalna
+konfiguracja. W takim stanie zatwierdzenie jest wykonywane po kolei, lider po
+liderze. **503 lub 504 może oznaczać, że część partycji została
 już zatwierdzona** (wcześniejsze wywołania zostają). Powtórzenie całego tego
 samego wywołania jest bezpieczne, bo zatwierdzenie jest idempotentne.
 
@@ -108,12 +156,47 @@ przez zakończone kroki (także te, których offset już stał na miejscu),
 a nie wszystkie przesłane. Wpis użytkownika zawiera `complete=false`, gdy
 późniejszy krok zakończył się błędem.
 
+### Replikacja zatwierdzeń a awaria lidera
+
+Zatwierdzone offsety są replikowane do pozostałych węzłów w oknie ok. 500 ms.
+Zatwierdzenia z ostatniego ok. 0,5 s przed awarią lidera mogą zaginąć: nowy
+lider zaczyna od wcześniejszego offsetu i te rekordy są czytane ponownie
+(dlatego przetwarzanie ma być idempotentne).
+
 ### Reset offsetu a zatwierdzenia z REST
 
 Przed ręcznym resetem offsetu grupy wstrzymaj grupę. Zatwierdzenie z jeszcze
 działającego konsumenta REST może nadpisać reset (reset nie unieważnia
 zatwierdzeń wysłanych później). Wstrzymana grupa odrzuca zatwierdzenia
 (409 `bus_group_paused`), więc reset się utrzyma. Wznów grupę po resecie.
+
+## TLS i certyfikaty
+
+Węzły serwują HTTPS, domyślnie z certyfikatem samopodpisanym. Klient musi
+ufać temu certyfikatowi, inaczej połączenie kończy się błędem (Java: PKIX,
+C#: błąd SSL, curl: błąd weryfikacji):
+
+- **Plik CA (zalecane):** wskaż plik PEM z certyfikatem CA węzła (przy
+  certyfikacie samopodpisanym: sam certyfikat). Przykłady z `clients/bus`
+  czytają go ze zmiennej `TENTABUS_CA_FILE`, a każda biblioteka ma opcję
+  w konstruktorze (C i C++: `CURLOPT_CAINFO`, Java: `SSLContext` z PEM,
+  C#: walidacja łańcucha względem podanego CA).
+- **Wyłączenie weryfikacji (tylko do rozwoju):** `TENTABUS_INSECURE=1`
+  (w bibliotekach opcja `insecure`). Nie używaj tego na produkcji: klient
+  przestaje sprawdzać, z kim rozmawia, a klucz API trafia do dowolnego
+  serwera podszywającego się pod węzeł.
+
+## Ograniczenie liczby żądań i ponawianie (429, 503)
+
+Brama `/v1` ogranicza liczbę żądań na klucz: 429 `rate_limit_exceeded` z
+nagłówkiem `Retry-After` (sekundy). Throttling samego busa to 429
+`rate_limit_error`. Klient powinien na 429 i 503 odczekać tyle, ile podaje
+`Retry-After` (brak nagłówka: 1 s), i ponowić to samo żądanie, z górnym
+limitem prób (przykłady: do 5 prób i najwyżej 30 s jednego oczekiwania).
+Ponawianie publikacji wymaga klucza idempotencji albo tożsamości producenta
+(po 504 zapis mógł się udać); ponawianie odczytu w trybie `manual` i
+zatwierdzenia jest zawsze bezpieczne. Biblioteki zwracają `Retry-After` w
+błędzie (`retry_after`), a przykłady go stosują.
 
 ## Aktualizacja klastra (wersje mieszane)
 
@@ -130,8 +213,8 @@ jest odświeżana po każdym ponownym połączeniu z nim.
 | Element | Limit |
 | --- | --- |
 | Rekordów w publikacji | 1000 |
-| `max_records` odczytu | 1–1000 (domyślnie 100) |
-| `wait_ms` | do 5000 ms |
+| `max_records` odczytu | 1–1000 (domyślnie 100; spoza zakresu przycinane) |
+| `wait_ms` | do 5000 ms (więcej jest przycinane do 5000) |
 | Wpisów w zatwierdzeniu | 1–1024, partycja co najwyżej raz |
 | Treść zatwierdzenia | 256 KiB |
 | Treść rejestracji schematu | 320 KiB |
@@ -140,8 +223,9 @@ jest odświeżana po każdym ponownym połączeniu z nim.
 ## Typowa pętla klienta (manual)
 
 1. `GET .../records?commit=manual` (limit czasu > `wait_ms` + 5 s).
+   Na 429 i 503 odczekaj `Retry-After` i ponów.
 2. Przetwórz rekordy idempotentnie.
 3. `POST .../commit` z `max(offset)+1` na partycję (klienty: pomocnik
    `offsetsToCommit` albo jego odpowiednik).
-4. Na 503/504 powtórz zatwierdzenie z tymi samymi offsetami. Na 409 czekaj na
-   wznowienie grupy.
+4. Na 429, 503 i 504 odczekaj (`Retry-After`, domyślnie 1 s) i powtórz
+   zatwierdzenie z tymi samymi offsetami. Na 409 czekaj na wznowienie grupy.

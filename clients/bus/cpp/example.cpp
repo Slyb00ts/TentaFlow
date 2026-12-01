@@ -1,6 +1,9 @@
 // example.cpp - runnable TentaBus C++ example, also a driver for run-interop.sh.
-// Same commands, environment and output lines as ../c/example.c.
+// Same commands, environment and output lines as ../c/example.c, including
+// TENTABUS_CA_FILE / TENTABUS_INSECURE=1 (development only) and the retry of
+// 429/503 (and 504 of a commit) after Retry-After.
 #include <chrono>
+#include <thread>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -29,6 +32,32 @@ std::string Base64(const std::string& s) {
     return out;
 }
 
+void ApplyTlsEnv(tentabus::Client& c) {
+    const char* ca = std::getenv("TENTABUS_CA_FILE");
+    if (ca && *ca) c.set_ca_file(ca);
+    const char* insecure = std::getenv("TENTABUS_INSECURE");
+    if (insecure && std::string(insecure) == "1") {
+        std::cerr << "WARNING: TENTABUS_INSECURE=1, TLS verification is off (development only)\n";
+        c.set_insecure(true);
+    }
+}
+
+// Runs `call`, repeating it after the wait the node asks for on 429/503 (and 504
+// when `idempotent`); gives the last error up after 5 retries or for any other.
+template <typename F>
+auto Retrying(bool idempotent, F call) -> decltype(call()) {
+    for (int attempt = 0;; attempt++) {
+        try {
+            return call();
+        } catch (const tentabus::Error& e) {
+            long ms = tentabus::RetryDelayMs(e.http_status, e.retry_after_s, attempt, idempotent);
+            if (ms < 0) throw;
+            std::cerr << "RETRY status=" << e.http_status << " wait_ms=" << ms << "\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
+    }
+}
+
 void PrintError(const tentabus::Error& e) {
     std::cout << "ERROR status=" << e.http_status << " code=" << e.code
               << " message=" << e.message << " retry_after=" << e.retry_after_s << "\n";
@@ -45,7 +74,7 @@ int Publish(tentabus::Client& c, const tentabus::Target& t, const std::string& t
         recs.push_back(std::move(r));
     }
     try {
-        auto res = c.publish(t, recs, std::getenv("TENTABUS_CREATE") != nullptr);
+        auto res = Retrying(false, [&] { return c.publish(t, recs, std::getenv("TENTABUS_CREATE") != nullptr); });
         std::cout << "PUBLISHED " << res.published << "\n";
         return 0;
     } catch (const tentabus::Error& e) {
@@ -75,7 +104,7 @@ int Consume(tentabus::Client& c, const tentabus::Target& t, const std::string& g
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_s);
     try {
         while (found < expect && std::chrono::steady_clock::now() < deadline) {
-            auto batch = c.consume(t, group, 100, 2000, mode);
+            auto batch = Retrying(false, [&] { return c.consume(t, group, 100, 2000, mode); });
             for (const auto& r : batch) {
                 if (r.payload.find(needle) == std::string::npos) continue;
                 std::string hdr;
@@ -86,7 +115,7 @@ int Consume(tentabus::Client& c, const tentabus::Target& t, const std::string& g
                 found++;
             }
             if (mode == tentabus::CommitMode::Manual && !batch.empty())
-                PrintCommitted(c.commit_records(t, group, batch));
+                PrintCommitted(Retrying(true, [&] { return c.commit_records(t, group, batch); }));
         }
     } catch (const tentabus::Error& e) {
         PrintError(e);
@@ -104,17 +133,18 @@ int Reread(tentabus::Client& c, const tentabus::Target& t, const std::string& gr
         return p;
     };
     try {
-        auto r1 = c.consume(t, group, 100, wait_ms, tentabus::CommitMode::Manual);
+        auto poll = [&] { return Retrying(false, [&] { return c.consume(t, group, 100, wait_ms, tentabus::CommitMode::Manual); }); };
+        auto r1 = poll();
         if (r1.empty()) {
             std::cout << "ERROR status=0 code=client_empty message=nothing to reread retry_after=-1\n";
             return 1;
         }
         std::cout << "READ1 " << r1.size() << "\n";
-        auto r2 = c.consume(t, group, 100, wait_ms, tentabus::CommitMode::Manual);
+        auto r2 = poll();
         std::cout << "READ2 " << r2.size() << "\n";
         std::cout << "SAME " << (positions(r1) == positions(r2) ? 1 : 0) << "\n";
-        PrintCommitted(c.commit_records(t, group, r1));
-        auto r3 = c.consume(t, group, 100, wait_ms, tentabus::CommitMode::Manual);
+        PrintCommitted(Retrying(true, [&] { return c.commit_records(t, group, r1); }));
+        auto r3 = poll();
         auto first = positions(r1);
         size_t overlap = 0;
         for (const auto& p : positions(r3))
@@ -133,6 +163,7 @@ int Reread(tentabus::Client& c, const tentabus::Target& t, const std::string& gr
 
 int BadKey(const std::string& url, const tentabus::Target& t) {
     tentabus::Client c(url, "tfk_invalid_key_for_interop_test");
+    ApplyTlsEnv(c);
     try {
         tentabus::Record r;
         r.payload = "x";
@@ -155,6 +186,7 @@ int main(int argc, char** argv) {
     std::string cmd = argc > 1 ? argv[1] : "demo";
     if (cmd == "badkey") return BadKey(url, t);
     tentabus::Client c(url, key);
+    ApplyTlsEnv(c);
     try {
         if (cmd == "publish" || cmd == "consume" || cmd == "demo" || cmd == "reread") {
             std::string tag = "demo", group = Env("TENTABUS_GROUP", "example");
