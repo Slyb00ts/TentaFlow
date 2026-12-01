@@ -47,6 +47,7 @@ pub mod graph;
 pub mod gstreamer_runtime;
 pub mod handles_cache;
 pub mod key_storage;
+pub mod knowledge;
 pub mod legal;
 pub mod limiter;
 pub mod local_bearer;
@@ -84,6 +85,7 @@ pub mod stream_hub;
 pub mod streaming;
 pub mod edit;
 pub mod supervisor;
+pub mod tentagraf;
 pub mod transport;
 pub mod vector;
 #[cfg(all(unix, feature = "camera", feature = "inference-vision-gpu"))]

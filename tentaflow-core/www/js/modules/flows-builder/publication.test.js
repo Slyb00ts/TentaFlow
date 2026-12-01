@@ -180,7 +180,7 @@ test('declaring a flow as a tool saves the declaration into the stored flow', as
     onSaved: (result) => saved.push(result),
   });
   turnOn(toggle);
-  setName(name, 'project_knowledge');
+  setName(name, 'knowledge_ask');
   setName(description, 'Answers from project files.');
   submit();
   await tick();
@@ -188,9 +188,9 @@ test('declaring a flow as a tool saves the declaration into the stored flow', as
   assert.equal(calls[0].flowId, 'f1');
   assert.ok(!('publishedModelName' in calls[0]), 'the API name is not touched');
   assert.deepEqual(JSON.parse(calls[0].flowJson).agent_tool, {
-    name: 'project_knowledge', description: 'Answers from project files.', target: 'none',
+    name: 'knowledge_ask', description: 'Answers from project files.', target: 'none',
   });
-  assert.equal(saved[0].agentTool.name, 'project_knowledge');
+  assert.equal(saved[0].agentTool.name, 'knowledge_ask');
   assert.equal(saved[0].flowJson, calls[0].flowJson);
 });
 

@@ -295,7 +295,16 @@ mod serde_array64 {
 // `ApiKeyScopeSetRequest`, `ApiKeyScopeClearRequest` and `PermissionEntry`
 // gained an `action` field with `#[serde(default)]`, so nothing already on the
 // wire re-encodes. No separate v33: 32 has not shipped either.
-pub const SCHEMA_VERSION: u16 = 32;
+//
+// v33 renames the knowledge tools of agents (`core.project_*` ->
+// `core.knowledge_*`, `flow.project_knowledge` -> `flow.knowledge_ask`), the
+// flow tool target (`project` -> `knowledge`) and the knowledge block
+// (`project_knowledge` -> `knowledge_search`). None of these is a protocol
+// type: they live inside the agent and flow rows the Sync Ledger replicates,
+// which core migration 217 rewrites on every node. A v32 peer would keep
+// sending rows with the old names into a fleet whose engine no longer knows
+// them, so the bump refuses it at connect.
+pub const SCHEMA_VERSION: u16 = 33;
 
 // =============================================================================
 // Message kind discriminants

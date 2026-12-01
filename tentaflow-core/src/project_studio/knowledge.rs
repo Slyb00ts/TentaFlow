@@ -1,8 +1,8 @@
 // ===== File: project_studio/knowledge.rs - shared knowledge-base access for flow nodes + agent tools =====
 //
 // One implementation of "search a project's knowledge base" reused by the
-// `project_knowledge` flow node and the `core.project_search` /
-// `core.project_list_sources` agent builtins (the dashboard's KbSearch handler
+// `knowledge_search` flow node and the `core.knowledge_search` /
+// `core.knowledge_sources` agent builtins (the dashboard's KbSearch handler
 // keeps its own wire mapping in `dispatch/project_studio.rs`). Membership is
 // always enforced here: a non-member gets the same error as a missing project,
 // so a project's existence never leaks through a flow or an agent tool.
@@ -43,16 +43,16 @@ pub struct KnowledgeHit {
     pub project_name: String,
 }
 
-/// Uniform denial: the same message for "no such project" and "not a member",
-/// so a caller probing project ids learns nothing about which ones exist.
+/// Uniform denial: the same message for "no such source" and "not a member",
+/// so a caller probing handles learns nothing about which ones exist.
 ///
 /// The hint is there because the usual cause is not a probe but a model that
 /// passed the project's NAME: without it the model apologises to the user
-/// instead of looking the id up.
-fn access_denied() -> anyhow::Error {
+/// instead of looking the handle up.
+pub(crate) fn access_denied() -> anyhow::Error {
     anyhow!(
-        "project not found or access denied (project_id must be an id returned by \
-         core.project_list, not a project name)"
+        "knowledge source not found or access denied (source must be a handle returned by \
+         core.knowledge_list, not a name)"
     )
 }
 
@@ -70,40 +70,42 @@ pub fn require_member(org_id: &str, project_id: &str, user_id: &str) -> Result<P
     Ok(record)
 }
 
-/// How many projects one search may cover when the caller names none.
-pub const MAX_SEARCHED_PROJECTS: usize = 8;
+/// How many sources one search may cover when the caller names none.
+pub const MAX_SEARCHED_SOURCES: usize = 8;
 
-/// `(project_id, name)` of the projects `user_id` may read, for a search that
-/// names no project.
-pub fn readable_projects(org_id: &str, user_id: &str) -> Result<Vec<(String, String)>> {
-    let listed = readable_projects_json(org_id, user_id)?;
-    Ok(listed["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| Some((p["project_id"].as_str()?.to_string(), p["name"].as_str()?.to_string())))
-        .collect())
-}
-
-/// The active projects whose knowledge `user_id` may read, for an agent that
-/// starts from a question rather than a project. The same permission as
-/// `require_member`, so the list never names a project a search would refuse.
-pub fn readable_projects_json(org_id: &str, user_id: &str) -> Result<serde_json::Value> {
-    let mut projects = Vec::new();
+/// The active projects whose knowledge `user_id` may read. The same
+/// permission as `require_member`, so the list never names a project a
+/// search would refuse.
+pub fn readable_projects(org_id: &str, user_id: &str) -> Result<Vec<ProjectRecord>> {
+    let mut readable = Vec::new();
     for record in repository::list_projects(org_id, false)? {
         let access = repository::project_access(&record, user_id, false)?;
         if access.allows(
             tentaflow_protocol::project_studio::access::ProjectArea::Knowledge,
             tentaflow_protocol::project_studio::access::ProjectPermissionLevel::Read,
         ) {
-            projects.push(serde_json::json!({
-                "project_id": record.project_id,
-                "name": record.name,
-                "description": record.description,
-            }));
+            readable.push(record);
         }
     }
-    Ok(serde_json::json!({ "projects": projects }))
+    Ok(readable)
+}
+
+/// The knowledge sources `user_id` may read, for an agent that starts from a
+/// question rather than a source: each one as the handle the other knowledge
+/// tools take.
+pub fn readable_sources_json(org_id: &str, user_id: &str) -> Result<serde_json::Value> {
+    let sources: Vec<serde_json::Value> = readable_projects(org_id, user_id)?
+        .into_iter()
+        .map(|record| {
+            serde_json::json!({
+                "source": crate::services::knowledge::KnowledgeHandle::Project(record.project_id)
+                    .to_string(),
+                "name": record.name,
+                "description": record.description,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "sources": sources }))
 }
 
 /// Clamps a caller-supplied `top_k` into the supported range, defaulting when
@@ -127,7 +129,7 @@ pub fn search(
     source_ids: &[String],
     top_k: usize,
 ) -> Result<Vec<KnowledgeHit>> {
-    let scope = ingest::vector_scope(project_id);
+    let scope = crate::services::knowledge::project_vector_scope(project_id);
     let filter = if source_ids.is_empty() {
         None
     } else {
@@ -228,8 +230,8 @@ fn snippet(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
-/// Serializes hits to the shared JSON contract of the `project_knowledge` node
-/// and the `core.project_search` tool.
+/// Serializes hits to the shared JSON contract of the `knowledge_search` node
+/// and the `core.knowledge_search` tool.
 pub fn hits_to_json(hits: &[KnowledgeHit], snippet_chars: usize) -> serde_json::Value {
     serde_json::json!({
         "hits": hits
@@ -308,17 +310,17 @@ pub fn interleave_hits(ranked: Vec<Vec<KnowledgeHit>>, limit: usize) -> Vec<Know
     }
 }
 
-/// What a run learned about the project as a whole - a digest, file
-/// summaries, the source list - joins the run's source list as well, so the
-/// agent that writes the answer sees what the gathering agent read. Each kind
-/// has one entry per file (or one for the project), replaced on a repeat.
+/// What a run learned about the knowledge source as a whole - a digest, file
+/// summaries, the collection list - joins the run's source list as well, so
+/// the agent that writes the answer sees what the gathering agent read. Each
+/// kind has one entry per file (or one for the source), replaced on a repeat.
 /// Returns whether anything entered.
 pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json::Value>) -> bool {
     let mut entries: Vec<(String, String, String)> = Vec::new();
     if let Some(digest) = result.get("digest").and_then(|d| d.as_str()) {
         entries.push((
-            "project-overview".to_string(),
-            "project overview".to_string(),
+            "source-overview".to_string(),
+            "source overview".to_string(),
             digest.to_string(),
         ));
     }
@@ -345,8 +347,8 @@ pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json
             .collect();
         if !names.is_empty() {
             entries.push((
-                "project-sources".to_string(),
-                "project sources".to_string(),
+                "source-catalog".to_string(),
+                "source catalog".to_string(),
                 names.join("\n"),
             ));
         }
@@ -369,7 +371,7 @@ pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json
     entered
 }
 
-/// Gives every hit of a `core.project_search` result its footnote label and
+/// Gives every hit of a `core.knowledge_search` result its footnote label and
 /// records the fragment in `citations` - the list `envelope.meta["rag_citations"]`
 /// carries, whose order IS the numbering. A fragment an earlier search of the
 /// same run returned keeps its label, so an agent that searches five times
@@ -478,7 +480,7 @@ pub fn context_block(hits: &[KnowledgeHit], snippet_chars: usize) -> String {
 
 /// Lists the project's knowledge sources (id, name, kind, status, counters) as
 /// the shared JSON contract of the node's `list_sources` operation and the
-/// `core.project_list_sources` tool.
+/// `core.knowledge_sources` tool.
 pub fn list_sources_json(project_id: &str) -> Result<serde_json::Value> {
     let pool = project_db::open(project_id)?;
     let items = repository::list_sources(&pool)?;

@@ -30,6 +30,7 @@ use crate::services::document::extract::{
     classify_source, split_into_chunks, SourceKind, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
 };
 use crate::services::ingest_jobs;
+use crate::services::knowledge::project_vector_scope;
 use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
 use crate::services::vector::error::VectorError;
 use tentaflow_sdk_spec::{FieldType, FieldValue};
@@ -41,20 +42,22 @@ pub const EMBEDDINGS_ALIAS: &str = "rag-embeddings";
 /// Vector namespace holding the project's knowledge chunks.
 pub const VECTOR_NAMESPACE: &str = "passages";
 
-/// Project setting deciding whether an ingest of THIS project also builds a
-/// knowledge graph. Stored in the project's own `settings` table, written by
-/// `SettingsSaveRequest` and read by [`graph_extraction_enabled`].
+/// Project setting deciding whether an ingest of THIS project also builds its
+/// TentaGraf. Stored in the project's own `settings` table, written by
+/// `SettingsSaveRequest` and read by [`graph_extraction_enabled`]. The key keeps
+/// its name: it is part of the settings wire.
 pub const GRAPH_EXTRACTION_SETTING: &str = "graph_extraction";
 
-/// Value of [`GRAPH_EXTRACTION_SETTING`] for a project that never set it. On by
-/// owner decision: the knowledge graph is part of every project's knowledge
-/// base, and a project opts OUT when the extra model pass per chunk batch is
-/// not worth it.
+/// Value of [`GRAPH_EXTRACTION_SETTING`] for a project that never set it. On a
+/// computer or server TentaGraf is part of every project's knowledge base and
+/// a project opts OUT; on a phone two model calls per fragment cost battery
+/// and minutes per document, so a project there opts IN.
 ///
 /// This is the DEFAULT OF THE SETTING, not a second switch: nothing outside
 /// [`graph_extraction_enabled`] reads it, so a stored value always wins and the
 /// two cannot disagree.
-const PROJECT_GRAPH_EXTRACTION_DEFAULT: bool = true;
+const PROJECT_GRAPH_EXTRACTION_DEFAULT: bool =
+    !cfg!(any(target_os = "ios", target_os = "android"));
 
 /// Reads the project's graph-extraction toggle. The only reader of
 /// [`PROJECT_GRAPH_EXTRACTION_DEFAULT`].
@@ -88,20 +91,9 @@ pub fn graph_extraction_value(enabled: bool) -> &'static str {
     }
 }
 
-/// Graph collection holding the project's knowledge graph - the same collection
-/// name the RAG retrieval nodes read, so a project graph is queryable by the
-/// existing graph nodes without a second naming scheme.
-pub const GRAPH_COLLECTION: &str = "kg_active";
-
 /// Chunks per embeddings request - bounds request size and lets cancel react
 /// between batches on large files.
 const EMBED_BATCH: usize = 16;
-
-/// Vector scope for a project - a pseudo addon id, so the per-tenant quota and
-/// registry rows in `addon_vector_namespaces` apply unchanged.
-pub fn vector_scope(project_id: &str) -> String {
-    format!("ps-{project_id}")
-}
 
 // =============================================================================
 // Global ingest concurrency gate
@@ -860,7 +852,7 @@ pub fn delete_file_vectors(
     file_id: &str,
 ) -> Result<()> {
     let mgr = crate::services::vector_namespace_manager(core_db);
-    let scope = vector_scope(project_id);
+    let scope = project_vector_scope(project_id);
     let backend = match mgr.get(org_id, &scope, VECTOR_NAMESPACE) {
         Ok(b) => b,
         Err(VectorError::NamespaceNotFound { .. }) => return Ok(()),
@@ -873,7 +865,7 @@ pub fn delete_file_vectors(
 /// Drops every namespace of the project scope `ps-<project_id>` (registry row
 /// + on-disk data). Returns how many namespaces were removed.
 pub fn drop_project_namespaces(core_db: &DbPool, org_id: &str, project_id: &str) -> Result<u32> {
-    let scope = vector_scope(project_id);
+    let scope = project_vector_scope(project_id);
     let namespaces: Vec<String> = {
         let conn = core_db.read().map_err(|e| anyhow!("core db read: {e}"))?;
         let mut stmt = conn.prepare(
@@ -892,118 +884,6 @@ pub fn drop_project_namespaces(core_db: &DbPool, org_id: &str, project_id: &str)
         dropped += 1;
     }
     Ok(dropped)
-}
-
-/// Graph sibling of [`delete_file_vectors`]: withdraws `file_id` from every
-/// entity and relation `graph_extract` attributed to it. A row several files
-/// named survives with the remaining ones, so the returned `(nodes, edges)`
-/// counts what was actually tombstoned. A build with no graph backend, and a
-/// project that never had a graph collection, both removed nothing.
-pub fn delete_file_graph(
-    core_db: &DbPool,
-    org_id: &str,
-    project_id: &str,
-    file_id: &str,
-) -> Result<(u64, u64)> {
-    #[cfg(feature = "graph")]
-    {
-        // Same instance scope as the vector side - one project, one pseudo addon
-        // id, so quota and registry rows line up across both stores.
-        crate::services::graph_manager(core_db)
-            .delete_document_in(org_id, &vector_scope(project_id), GRAPH_COLLECTION, file_id)
-            .map_err(|e| anyhow!("graph cleanup: {e}"))
-    }
-    #[cfg(not(feature = "graph"))]
-    {
-        let _ = (core_db, org_id, project_id, file_id);
-        Ok((0, 0))
-    }
-}
-
-/// One entity of [`ProjectGraph`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProjectGraphEntity {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub file_count: u32,
-}
-
-/// A bounded view of the project's knowledge graph for the knowledge tab.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProjectGraph {
-    pub entities: Vec<ProjectGraphEntity>,
-    /// `(source id, relation, target id)`.
-    pub relations: Vec<(String, String, String)>,
-    pub entity_total: u64,
-    pub relation_total: u64,
-    pub pending_total: u64,
-}
-
-/// Reads the project's knowledge graph. A project that never extracted one
-/// (or a build without the graph engine) has an empty graph, not an error.
-pub fn project_graph(
-    core_db: &DbPool,
-    org_id: &str,
-    project_id: &str,
-    limit: usize,
-) -> Result<ProjectGraph> {
-    #[cfg(feature = "graph")]
-    {
-        let Some(snapshot) = crate::services::graph_manager(core_db)
-            .snapshot(org_id, &vector_scope(project_id), GRAPH_COLLECTION, limit)
-            .map_err(|e| anyhow!("graph read: {e}"))?
-        else {
-            return Ok(ProjectGraph::default());
-        };
-        let entities = snapshot
-            .nodes
-            .into_iter()
-            .map(|node| {
-                let props: serde_json::Value =
-                    serde_json::from_str(&node.props).unwrap_or_default();
-                ProjectGraphEntity {
-                    name: props
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(&node.id)
-                        .to_string(),
-                    file_count: u32::try_from(node.doc_count).unwrap_or(u32::MAX),
-                    kind: node.label,
-                    id: node.id,
-                }
-            })
-            .collect();
-        Ok(ProjectGraph {
-            entities,
-            relations: snapshot.edges,
-            entity_total: snapshot.node_total,
-            relation_total: snapshot.edge_total,
-            pending_total: snapshot.pending_total,
-        })
-    }
-    #[cfg(not(feature = "graph"))]
-    {
-        let _ = (core_db, org_id, project_id, limit);
-        Ok(ProjectGraph::default())
-    }
-}
-
-/// Graph sibling of [`drop_project_namespaces`]: drops every graph collection of
-/// the project scope (registry rows + on-disk Cozo files) at project teardown.
-pub fn drop_project_graph(core_db: &DbPool, org_id: &str, project_id: &str) -> Result<()> {
-    #[cfg(feature = "graph")]
-    {
-        crate::services::graph_manager(core_db)
-            .delete_all_for_addon(org_id, &vector_scope(project_id))
-            .map_err(|e| anyhow!("drop project graph: {e}"))
-    }
-    #[cfg(not(feature = "graph"))]
-    {
-        let _ = (core_db, org_id, project_id);
-        Ok(())
-    }
 }
 
 /// One extracted chunk ready for embedding + storage.
@@ -1036,7 +916,7 @@ fn store_chunks_blocking(
         .ok_or_else(|| anyhow!("no vectors to store"))?;
 
     let mgr = crate::services::vector_namespace_manager(core_db);
-    let scope = vector_scope(project_id);
+    let scope = project_vector_scope(project_id);
     // Cleanup-then-reingest with a REAL embedding as the search probe - the
     // zero vector degenerates under cosine, a fresh vector of the same doc
     // lands near the old ones and maximises cleanup recall (store.rs pattern).
@@ -1545,6 +1425,23 @@ pub struct IngestTask {
     pub source_id: String,
     pub job_id: String,
     pub files: Vec<FileWork>,
+    pub mode: JobMode,
+}
+
+/// What a queued job does. All three share the queue and the document gate:
+/// each spends model or embedding calls on the same backends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobMode {
+    /// Index the files: dense, word index and (when switched on) TentaGraf.
+    #[default]
+    Ingest,
+    /// Build the TentaGraf of files indexed before, without writing their
+    /// dense index again unless it no longer matches the file.
+    TentaGrafBuild,
+    /// Recompute the TentaGraf vectors with the current embedding model. Has
+    /// no files and no source.
+    TentaGrafReembed,
 }
 
 fn emit_line(
@@ -1577,6 +1474,9 @@ struct JobPayload {
     source_id: String,
     job_id: String,
     files: Vec<FileWork>,
+    /// Absent in a job queued before the field existed: those were ingests.
+    #[serde(default)]
+    mode: JobMode,
 }
 
 /// Handles a queue worker cannot obtain from a request context - a job
@@ -1952,6 +1852,7 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
             source_id: payload.source_id,
             job_id: job_id.clone(),
             files: payload.files,
+            mode: payload.mode,
         };
         let tx_run = tx.clone();
         let cancel_run = cancel.clone();
@@ -1959,7 +1860,13 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
         run_guarded(&project_pool, &job_id, async move {
             let content = task.project_pool.clone();
             let run_id = task.job_id.clone();
-            let pipeline = run_job(task, tx_run, cancel_run.clone(), queue_claim);
+            let pipeline: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+                match task.mode {
+                    JobMode::TentaGrafReembed => Box::pin(run_reembed_job(task, tx_run)),
+                    JobMode::Ingest | JobMode::TentaGrafBuild => {
+                        Box::pin(run_job(task, tx_run, cancel_run.clone(), queue_claim))
+                    }
+                };
             tokio::pin!(pipeline);
             loop {
                 tokio::select! {
@@ -2067,6 +1974,7 @@ pub fn start_job(task: IngestTask) {
         source_id,
         job_id,
         files,
+        mode,
     } = task;
     publish_runtime(core_db, router);
     let payload = JobPayload {
@@ -2076,6 +1984,7 @@ pub fn start_job(task: IngestTask) {
         source_id: source_id.clone(),
         job_id: job_id.clone(),
         files,
+        mode,
     };
     let tx = log_bus::sender_for(&job_id);
 
@@ -2144,16 +2053,137 @@ fn require_ingest_access(
         repository::get_project(org_id, project_id)?.ok_or_else(|| anyhow!("project not found"))?;
     let job =
         repository::get_ingest_job(pool, job_id)?.ok_or_else(|| anyhow!("ingest job not found"))?;
-    let source =
-        repository::get_source(pool, &job.source_id)?.ok_or_else(|| anyhow!("source not found"))?;
+    // A job without a source (recomputing the graph's vectors) writes the
+    // project's knowledge base as a whole.
+    let area = if job.source_id.is_empty() {
+        tentaflow_protocol::project_studio::access::ProjectArea::Knowledge
+    } else {
+        let source = repository::get_source(pool, &job.source_id)?
+            .ok_or_else(|| anyhow!("source not found"))?;
+        super::models::source_write_area(&source.kind)
+    };
     let access = repository::project_access(&project, &job.started_by, false)?;
     if !access.allows(
-        super::models::source_write_area(&source.kind),
+        area,
         tentaflow_protocol::project_studio::access::ProjectPermissionLevel::Write,
     ) {
         return Err(anyhow!("project source write access revoked"));
     }
     Ok(())
+}
+
+/// Recomputes the project's TentaGraf vectors with the current embedding
+/// model. The job has no source, so no source status changes.
+async fn run_reembed_job(task: IngestTask, tx: tokio::sync::broadcast::Sender<BusMessage>) {
+    let IngestTask {
+        router,
+        project_pool,
+        project_id,
+        job_id,
+        ..
+    } = task;
+    emit_line(
+        &tx,
+        &job_id,
+        "phase",
+        "store",
+        "recomputing TentaGraf vectors".to_string(),
+        0,
+    );
+    let (status, error) =
+        match super::tentagraf::reembed(&router, &project_pool, &project_id, false).await {
+            Ok(report) => {
+                if let Some(report) = report {
+                    emit_line(
+                        &tx,
+                        &job_id,
+                        "progress",
+                        "store",
+                        format!(
+                            "{} fragment(s), {} entities, {} facts, {} synonym pair(s)",
+                            report.passages, report.entities, report.facts, report.synonym_pairs
+                        ),
+                        100,
+                    );
+                }
+                ("success", String::new())
+            }
+            Err(e) => ("failed", format!("TentaGraf: {e:#}")),
+        };
+    let _ = repository::finish_ingest_job(&project_pool, &job_id, status, &error);
+}
+
+/// Queues the TentaGraf build `scope` asks for and returns the job ids: one
+/// job per source holding files to build (the job of a source shares its
+/// access rule), or one source-less job that recomputes the vectors. Nothing
+/// to build queues nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn start_tentagraf_jobs(
+    core_db: &DbPool,
+    router: &Arc<Router>,
+    project_pool: &DbPool,
+    org_id: &str,
+    project_id: &str,
+    dir_path: &Path,
+    user_id: &str,
+    scope: Option<super::tentagraf::BuildScope>,
+) -> Result<Vec<String>> {
+    let task = |source_id: String, job_id: String, files: Vec<FileWork>, mode: JobMode| IngestTask {
+        core_db: core_db.clone(),
+        router: router.clone(),
+        project_pool: project_pool.clone(),
+        org_id: org_id.to_string(),
+        project_id: project_id.to_string(),
+        dir_path: dir_path.to_path_buf(),
+        source_id,
+        job_id,
+        files,
+        mode,
+    };
+    let Some(scope) = scope else {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        repository::create_ingest_job(project_pool, &job_id, "", 0, user_id)?;
+        start_job(task(
+            String::new(),
+            job_id.clone(),
+            Vec::new(),
+            JobMode::TentaGrafReembed,
+        ));
+        return Ok(vec![job_id]);
+    };
+    let mut by_source: Vec<(String, Vec<FileWork>)> = Vec::new();
+    for file in super::tentagraf::build_files(project_pool, scope)? {
+        let payload = if file.source_kind == "url" {
+            let url = serde_json::from_str::<serde_json::Value>(&file.source_config)
+                .ok()
+                .and_then(|v| v.get("url").and_then(|u| u.as_str()).map(str::to_string));
+            match url {
+                Some(url) => WorkPayload::Url(url),
+                None => continue,
+            }
+        } else {
+            WorkPayload::Blob
+        };
+        let work = FileWork {
+            file_id: file.file_id,
+            path: file.path,
+            sha256: file.sha256,
+            mime: file.mime,
+            payload,
+        };
+        match by_source.last_mut() {
+            Some((source, files)) if *source == file.source_id => files.push(work),
+            _ => by_source.push((file.source_id, vec![work])),
+        }
+    }
+    let mut jobs = Vec::with_capacity(by_source.len());
+    for (source_id, files) in by_source {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        repository::create_ingest_job(project_pool, &job_id, &source_id, files.len() as u32, user_id)?;
+        start_job(task(source_id, job_id.clone(), files, JobMode::TentaGrafBuild));
+        jobs.push(job_id);
+    }
+    Ok(jobs)
 }
 
 async fn run_job(
@@ -2172,6 +2202,7 @@ async fn run_job(
         source_id,
         job_id,
         files,
+        mode,
     } = task;
 
     if require_ingest_access(&project_pool, &org_id, &project_id, &job_id).is_err() {
@@ -2188,23 +2219,60 @@ async fn run_job(
         0,
     );
 
-    // Read once per job, not per file: a toggle flipped mid-job would otherwise
-    // give one source a half-extracted graph.
-    let graph_extraction = graph_extraction_enabled(&project_pool);
-    if graph_extraction {
+    // Read once per job, not per file: a switch flipped mid-job would otherwise
+    // give one source a graph for half of its files. A build of the graph of
+    // indexed files was asked for explicitly, so it ignores the switch.
+    let run = match mode {
+        JobMode::TentaGrafBuild => FileRun {
+            tentagraf: true,
+            graph_only: true,
+        },
+        _ => FileRun {
+            tentagraf: graph_extraction_enabled(&project_pool),
+            graph_only: false,
+        },
+    };
+    if run.tentagraf {
         emit_line(
             &tx,
             &job_id,
             "log",
             "extract",
-            "knowledge graph extraction is on - one extra model pass per chunk batch".to_string(),
+            "TentaGraf is on - up to two model calls per new fragment".to_string(),
             0,
         );
+        // A graph whose vectors came from another embedding model (an imported
+        // archive) refuses every write until they are recomputed; doing it
+        // first costs embeddings only.
+        match super::tentagraf::reembed(&router, &project_pool, &project_id, true).await {
+            Ok(Some(report)) => emit_line(
+                &tx,
+                &job_id,
+                "log",
+                "extract",
+                format!(
+                    "TentaGraf vectors recomputed: {} fragment(s), {} entities, {} facts",
+                    report.passages, report.entities, report.facts
+                ),
+                0,
+            ),
+            Ok(None) => {}
+            Err(e) => emit_line(
+                &tx,
+                &job_id,
+                "log",
+                "extract",
+                format!("TentaGraf vectors could not be recomputed: {e:#}"),
+                0,
+            ),
+        }
     }
 
     let total = files.len().max(1) as u32;
     let mut done = 0u32;
     let mut failed = 0u32;
+    let mut graph_failed = 0u32;
+    let mut dense_rewritten = 0u32;
     let mut cancelled = false;
     let mut summary_targets: Vec<super::summary::SummaryTarget> = Vec::new();
     // One outage spans files: a backend that is down for the first file is
@@ -2289,7 +2357,7 @@ async fn run_job(
                     &dir_path,
                     &source_id,
                     &work,
-                    graph_extraction,
+                    run,
                     &cancel,
                 )
             },
@@ -2298,7 +2366,32 @@ async fn run_job(
         done += 1;
         let progress = done * 100 / total;
         match outcome {
-            FileResult::Ready(chunks) => {
+            FileResult::Ready(stored) => {
+                let chunks = stored.chunks;
+                dense_rewritten += u32::from(stored.dense_rewritten);
+                if let Some(error) = &stored.graph_error {
+                    graph_failed += 1;
+                    // The file stays ready and searchable; only its graph is
+                    // recorded as failed, with no partial graph left behind.
+                    if let Err(e) = super::tentagraf::mark_file_failed(
+                        &project_pool,
+                        &project_id,
+                        &work.file_id,
+                        error,
+                    )
+                    .await
+                    {
+                        tracing::warn!(job_id = %job_id, error = %e, "TentaGraf failure not recorded");
+                    }
+                    emit_line(
+                        &tx,
+                        &job_id,
+                        "log",
+                        "store",
+                        format!("{}: TentaGraf failed: {error}", work.path),
+                        progress,
+                    );
+                }
                 summary_targets.push(super::summary::SummaryTarget {
                     file_id: work.file_id.clone(),
                     source_id: source_id.clone(),
@@ -2372,12 +2465,25 @@ async fn run_job(
         }
     }
 
+    if dense_rewritten > 0 {
+        emit_line(
+            &tx,
+            &job_id,
+            "log",
+            "store",
+            format!(
+                "{dense_rewritten} file(s) were indexed with fragments that no longer match the \
+                 file; their dense and word index was written again"
+            ),
+            100,
+        );
+    }
     let JobOutcome {
         job_status,
         job_error,
         source_status,
         source_error,
-    } = job_outcome(cancelled, failed, total);
+    } = job_outcome(cancelled, failed, graph_failed, total);
     let _ = repository::finish_ingest_job(&project_pool, &job_id, job_status, &job_error);
     let _ = repository::set_source_status(&project_pool, &source_id, source_status, &source_error);
 
@@ -2406,9 +2512,74 @@ async fn run_job(
     }
 }
 
+/// A file whose dense and word index holds its fragments.
+#[derive(Debug, PartialEq)]
+struct Stored {
+    chunks: u32,
+    /// The stored fragments of an indexed file did not match and the file was
+    /// written again (a TentaGraf build only).
+    dense_rewritten: bool,
+    /// The file's TentaGraf could not be built.
+    graph_error: Option<String>,
+}
+
+/// What one file of a job builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileRun {
+    /// Build the file's TentaGraf.
+    tentagraf: bool,
+    /// Build only the TentaGraf of a file indexed before; its dense index is
+    /// verified and written again only when out of date.
+    graph_only: bool,
+}
+
+/// The result of a file whose index was written. A TentaGraf failure the
+/// backend's outage caused is waited for like any other: the retry takes the
+/// extraction from the cache and costs embeddings only.
+fn stored_file(chunks: u32, dense_rewritten: bool, graph_error: Option<String>) -> FileResult {
+    match graph_error {
+        Some(error) if crate::error::is_backend_unavailable_text(&error) => {
+            FileResult::BackendUnavailable(error)
+        }
+        graph_error => FileResult::Ready(Stored {
+            chunks,
+            dense_rewritten,
+            graph_error,
+        }),
+    }
+}
+
+/// Whether the project's index already holds exactly these fragments of
+/// `file_id` (index, text, vector).
+fn stored_chunks_match(
+    core_db: &DbPool,
+    org_id: &str,
+    project_id: &str,
+    file_id: &str,
+    expected: &[(u64, String, Vec<f32>)],
+) -> Result<bool> {
+    let mgr = crate::services::vector_namespace_manager(core_db);
+    let backend = match mgr.get(org_id, &project_vector_scope(project_id), VECTOR_NAMESPACE) {
+        Ok(backend) => backend,
+        Err(VectorError::NamespaceNotFound { .. }) => return Ok(false),
+        Err(e) => return Err(anyhow!("vector namespace open: {e}")),
+    };
+    let fragments: Vec<_> = expected
+        .iter()
+        .map(|(index, text, vector)| crate::services::vector::doc_vectors::ExpectedFragment {
+            index: *index,
+            text,
+            vector,
+        })
+        .collect();
+    Ok(crate::services::vector::doc_vectors::document_matches(
+        &*backend, file_id, &fragments,
+    )?)
+}
+
 enum FileResult {
-    /// Stored; carries the chunk count.
-    Ready(u32),
+    /// Stored (and searchable).
+    Ready(Stored),
     Skipped(String),
     /// The file itself failed (unreadable, refused, invalid); another attempt
     /// would fail the same way.
@@ -2441,9 +2612,11 @@ struct JobOutcome {
 /// Decides how a job ends from what happened to its files. A job is a success
 /// only when no file failed: one ready file among eighteen failures used to
 /// report `success`, and the dashboard said "done" over a source that held a
-/// nineteenth of its documents. Cancel keeps everything already ingested; the
+/// nineteenth of its documents. A file whose TentaGraf failed is searchable but
+/// incomplete, so it fails the job too - with its own message, because nothing
+/// is missing from the search. Cancel keeps everything already ingested; the
 /// job and source just stop.
-fn job_outcome(cancelled: bool, failed: u32, total: u32) -> JobOutcome {
+fn job_outcome(cancelled: bool, failed: u32, graph_failed: u32, total: u32) -> JobOutcome {
     if cancelled {
         return JobOutcome {
             job_status: "cancelled",
@@ -2452,8 +2625,15 @@ fn job_outcome(cancelled: bool, failed: u32, total: u32) -> JobOutcome {
             source_error: String::new(),
         };
     }
+    let mut problems = Vec::new();
     if failed > 0 {
-        let message = format!("{failed} of {total} file(s) failed");
+        problems.push(format!("{failed} of {total} file(s) failed"));
+    }
+    if graph_failed > 0 {
+        problems.push(format!("TentaGraf failed for {graph_failed} of {total} file(s)"));
+    }
+    if !problems.is_empty() {
+        let message = problems.join("; ");
         return JobOutcome {
             job_status: "failed",
             job_error: message.clone(),
@@ -2587,15 +2767,15 @@ where
 }
 
 /// `IngestRequest.options` for one file. They are copied verbatim into
-/// `envelope.meta`, so this carries only vector METADATA and the graph toggle -
-/// never a decision about WHERE anything is written (that rides on the request's
-/// `vector_home` / `graph_home` fields, which no node can rewrite).
+/// `envelope.meta`, so this carries only vector METADATA, the TentaGraf switch
+/// and which indexes to build - never a decision about WHERE anything is
+/// written or which model writes it (both ride on the request's knowledge
+/// scope, which no node can rewrite).
 fn ingest_flow_options(
     file_id: &str,
     source_id: &str,
     path: &str,
-    graph_extraction: bool,
-    project_model: Option<&str>,
+    run: FileRun,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut options = serde_json::Map::new();
     options.insert(
@@ -2610,79 +2790,33 @@ fn ingest_flow_options(
         "path".to_string(),
         serde_json::Value::String(path.to_string()),
     );
-    // Projects DO establish a graph home (`<project>/graph` on the request), so
-    // the structural gate in `graph_extract` is open here - this is the caller
-    // the node is aimed at. Whether extraction actually runs is the project's
-    // own `graph_extraction` setting (default off: it costs an extra LLM pass
-    // per chunk batch on every ingest). Stamped explicitly in BOTH directions
-    // because the shared key defaults to ON when absent.
+    // A project ingest carries a knowledge source bound for writing, so the
+    // TentaGraf blocks are armed here; whether they run is the project's own
+    // setting. Stamped explicitly in BOTH directions because the blocks read
+    // an absent key as ON.
     options.insert(
-        "graph_enabled".to_string(),
-        serde_json::Value::Bool(graph_extraction),
+        crate::flow_engine::node_adapters::tentagraf_openie::META_TENTAGRAF_ENABLED.to_string(),
+        serde_json::Value::Bool(run.tentagraf),
     );
-    // The model the flow's blocks and agents use when they name none; left out
-    // when the project names none either, so the flow's own fallback decides.
-    if let Some(model) = project_model {
+    if run.graph_only {
+        // A TentaGraf build of an indexed file: `store` verifies the stored
+        // fragments instead of writing them again.
         options.insert(
-            crate::db::seed::PROJECT_MODEL_META.to_string(),
-            serde_json::Value::String(model.to_string()),
+            crate::flow_engine::node_adapters::store::META_INDEX_TARGETS.to_string(),
+            serde_json::json!(["tentagraf"]),
         );
     }
     options
 }
 
-/// Withdraws the file's PREVIOUS graph contribution before a re-ingest writes
-/// the new one.
-///
-/// The vector side has done this since the beginning (`store_chunks_blocking`
-/// deletes the doc's vectors before upserting), and the graph needs it for the
-/// same reason plus a sharper one: graph rows are keyed by NORMALIZED entity id,
-/// not by chunk index, so a re-ingest cannot overwrite the rows it no longer
-/// produces. An entity that only the old version of the file named would keep
-/// naming that file forever, and `graph_search` would answer with it.
-///
-/// Only the entities THIS document still names are withdrawn - the provenance
-/// document set keeps a row alive for every other document naming it, so a
-/// shared entity is never collateral damage.
-///
-/// A failure is fatal for the file: continuing would write the new contribution
-/// on top of the stale one, which is precisely the state this prevents.
-async fn clear_stale_file_graph(
-    core_db: &DbPool,
-    org_id: &str,
-    project_id: &str,
-    file_id: &str,
-) -> std::result::Result<(), String> {
-    let db = core_db.clone();
-    let org = org_id.to_string();
-    let project = project_id.to_string();
-    let file = file_id.to_string();
-    // Cozo writes are blocking and take the collection write lock - off the
-    // async worker, like every other store call on this path.
-    match tokio::task::spawn_blocking(move || delete_file_graph(&db, &org, &project, &file)).await {
-        Ok(Ok((nodes, edges))) => {
-            if nodes > 0 || edges > 0 {
-                tracing::debug!(
-                    file_id,
-                    nodes,
-                    edges,
-                    "re-ingest withdrew the file's previous graph contribution"
-                );
-            }
-            Ok(())
-        }
-        Ok(Err(e)) => Err(format!("graph cleanup before re-ingest: {e}")),
-        Err(_) => Err("graph cleanup task panicked".to_string()),
-    }
-}
-
 /// Ingestuje JEDEN plik przez wspolny flow zamiast wlasnej sciezki
 /// extract -> chunk -> embed -> store.
 ///
-/// Tozsamosc pisania jedzie w `ExecutionContext` (scope `ps-<project_id>`), a nie w
-/// opcjach: `options` sa przepisywane wprost do `envelope.meta`, ktore moze nadpisac
-/// kazdy wezel. `doc_id`/`source_id`/`path` ida przez meta swiadomie - to metadane
-/// wektora, ktore wezel `store` ma zapisac, a nie decyzje o tym, GDZIE pisze.
+/// What the flow writes into rides on the request's `KnowledgeScope` (the
+/// project bound for writing), not in the options: `options` are copied
+/// verbatim into `envelope.meta`, which any node may rewrite.
+/// `doc_id`/`source_id`/`path` go through meta on purpose - they are vector
+/// metadata the `store` block records, not a decision about WHERE it writes.
 ///
 /// Anulowanie: `execute_ingest` nie widzi naszej flagi, wiec pilnujemy jej obok i
 /// przewracamy token. Bez tego zatrzymany job dalej mielilby model do konca pliku.
@@ -2694,37 +2828,30 @@ async fn ingest_file_via_flow(
     job_id: &str,
     org_id: &str,
     project_id: &str,
-    dir_path: &Path,
     source_id: &str,
     work: &FileWork,
     bytes: Vec<u8>,
-    graph_extraction: bool,
+    run: FileRun,
     cancel: &Arc<AtomicBool>,
 ) -> FileResult {
     let Some(executor) = router.executor() else {
         return FileResult::Error("model runtime executor not available".to_string());
     };
-    // Cleanup-then-reingest for the graph, the sibling of what
-    // `store_chunks_blocking` does for vectors. Unconditional on the toggle: a
-    // project that extracted a graph and then switched extraction OFF must not
-    // keep entities describing a version of the file that no longer exists.
-    if let Err(e) = clear_stale_file_graph(core_db, org_id, project_id, &work.file_id).await {
-        return FileResult::Error(e);
-    }
     if cancel.load(Ordering::Relaxed)
         || require_ingest_access(project_pool, org_id, project_id, job_id).is_err()
     {
         cancel.store(true, Ordering::Relaxed);
         return FileResult::Cancelled;
     }
-    let project_model = super::rag_settings::project_model(project_pool);
-    let options = ingest_flow_options(
-        &work.file_id,
-        source_id,
-        &work.path,
-        graph_extraction,
-        project_model.as_deref(),
-    );
+    let options = ingest_flow_options(&work.file_id, source_id, &work.path, run);
+    // Write access was checked when the job was queued and again just above;
+    // the scope is minted only here, on the job's own path.
+    let knowledge = match crate::services::knowledge::KnowledgeScope::for_project_ingest(
+        org_id, project_id,
+    ) {
+        Ok(scope) => Arc::new(scope),
+        Err(e) => return FileResult::Error(e.to_string()),
+    };
     let flow_model = match super::rag_settings::ingest_flow_model(core_db, project_pool) {
         Ok(model) => model,
         Err(e) => return FileResult::Error(e),
@@ -2736,8 +2863,7 @@ async fn ingest_file_via_flow(
         document_bytes: bytes,
         mime: work.mime.clone(),
         options,
-        vector_home: Some(dir_path.join("vectors")),
-        graph_home: Some(dir_path.join("graph")),
+        knowledge: Some(knowledge),
         cancel_token: Some(token.clone()),
         flow_depth: 0,
     };
@@ -2751,7 +2877,6 @@ async fn ingest_file_via_flow(
             "project:{project_id}"
         )),
     );
-    rctx.addon_id = Some(vector_scope(project_id));
     rctx.org_id = Some(org_id.to_string());
 
     let fut = executor.execute_ingest(request, &mut rctx);
@@ -2766,7 +2891,7 @@ async fn ingest_file_via_flow(
                         } else if response.chunks == 0 {
                             FileResult::Skipped("no text content".to_string())
                         } else {
-                            FileResult::Ready(response.chunks)
+                            stored_file(response.chunks, response.dense_rewritten, response.tentagraf_error)
                         }
                     }
                     Err(e) => {
@@ -2798,7 +2923,7 @@ async fn process_file(
     dir_path: &Path,
     source_id: &str,
     work: &FileWork,
-    graph_extraction: bool,
+    run: FileRun,
     cancel: &Arc<AtomicBool>,
 ) -> FileResult {
     // Pliki binarne, ktore umie wspolny flow (proza / office / PDF / skan /
@@ -2827,11 +2952,10 @@ async fn process_file(
             job_id,
             org_id,
             project_id,
-            dir_path,
             source_id,
             work,
             bytes,
-            graph_extraction,
+            run,
             cancel,
         )
         .await;
@@ -2881,49 +3005,117 @@ async fn process_file(
         }
     }
 
-    let store_result = {
+    // Shared with the blocking store task; TentaGraf reads them afterwards.
+    let chunks = Arc::new(chunks);
+    let vectors = Arc::new(vectors);
+    // A TentaGraf build of an indexed file writes the dense index again only
+    // when the stored fragments are not the ones this file produces today.
+    let dense_current = run.graph_only && {
         let core_db = core_db.clone();
-        let project_pool = project_pool.clone();
-        let job_id = job_id.to_string();
-        let persist_cancel = cancel.clone();
         let org_id = org_id.to_string();
         let project_id = project_id.to_string();
-        let dir = dir_path.to_path_buf();
-        let src = source_id.to_string();
         let file_id = work.file_id.clone();
-        let path = work.path.clone();
-        let chunk_count = chunks.len() as u32;
-        match tokio::task::spawn_blocking(move || {
-            if persist_cancel.load(Ordering::Relaxed)
-                || require_ingest_access(&project_pool, &org_id, &project_id, &job_id).is_err()
-            {
-                persist_cancel.store(true, Ordering::Relaxed);
-                return Err(anyhow!("ingest cancelled before vector persistence"));
-            }
-            store_chunks_blocking(
-                &core_db,
-                &org_id,
-                &project_id,
-                &dir,
-                &src,
-                &file_id,
-                &path,
-                &chunks,
-                &vectors,
-            )
-            .map(|_| chunk_count)
+        let expected: Vec<(u64, String, Vec<f32>)> = chunks
+            .iter()
+            .zip(vectors.iter())
+            .map(|(c, v)| (c.index, c.text.clone(), v.clone()))
+            .collect();
+        tokio::task::spawn_blocking(move || {
+            stored_chunks_match(&core_db, &org_id, &project_id, &file_id, &expected)
         })
         .await
-        {
-            Ok(r) => r,
-            Err(_) => Err(anyhow!("vector store task panicked")),
-        }
+        .unwrap_or(Ok(false))
+        .unwrap_or(false)
     };
-    match store_result {
-        Ok(count) => FileResult::Ready(count),
-        Err(_) if cancel.load(Ordering::Relaxed) => FileResult::Cancelled,
-        Err(e) => FileResult::Error(e.to_string()),
+    if !dense_current {
+        let store_result = {
+            let core_db = core_db.clone();
+            let project_pool = project_pool.clone();
+            let job_id = job_id.to_string();
+            let persist_cancel = cancel.clone();
+            let org_id = org_id.to_string();
+            let project_id = project_id.to_string();
+            let dir = dir_path.to_path_buf();
+            let src = source_id.to_string();
+            let file_id = work.file_id.clone();
+            let path = work.path.clone();
+            let chunk_count = chunks.len() as u32;
+            let chunks = chunks.clone();
+            let vectors = vectors.clone();
+            match tokio::task::spawn_blocking(move || {
+                if persist_cancel.load(Ordering::Relaxed)
+                    || require_ingest_access(&project_pool, &org_id, &project_id, &job_id).is_err()
+                {
+                    persist_cancel.store(true, Ordering::Relaxed);
+                    return Err(anyhow!("ingest cancelled before vector persistence"));
+                }
+                store_chunks_blocking(
+                    &core_db,
+                    &org_id,
+                    &project_id,
+                    &dir,
+                    &src,
+                    &file_id,
+                    &path,
+                    &chunks,
+                    &vectors,
+                )
+                .map(|_| chunk_count)
+            })
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => Err(anyhow!("vector store task panicked")),
+            }
+        };
+        match store_result {
+            Ok(_) => {}
+            Err(_) if cancel.load(Ordering::Relaxed) => return FileResult::Cancelled,
+            Err(e) => return FileResult::Error(e.to_string()),
+        }
     }
+    let count = chunks.len() as u32;
+    if !run.tentagraf {
+        return stored_file(count, false, None);
+    }
+    if cancel.load(Ordering::Relaxed)
+        || require_ingest_access(project_pool, org_id, project_id, job_id).is_err()
+    {
+        cancel.store(true, Ordering::Relaxed);
+        return FileResult::Cancelled;
+    }
+    let kind = match work.payload {
+        WorkPayload::Url(_) => super::tentagraf::NativeKind::Page,
+        WorkPayload::Blob => super::tentagraf::NativeKind::Code,
+    };
+    let fragments: Vec<super::tentagraf::NativeFragment<'_>> = chunks
+        .iter()
+        .zip(vectors.iter())
+        .map(|(c, v)| super::tentagraf::NativeFragment {
+            index: c.index,
+            text: &c.text,
+            vector: v,
+        })
+        .collect();
+    let model_hint = super::rag_settings::project_model(project_pool);
+    let graph = super::tentagraf::build_native(
+        core_db,
+        router,
+        project_pool,
+        org_id,
+        project_id,
+        model_hint.as_deref(),
+        &work.file_id,
+        kind,
+        &fragments,
+    )
+    .await
+    .err()
+    .map(|e| format!("TentaGraf: {e:#}"));
+    if cancel.load(Ordering::Relaxed) {
+        return FileResult::Cancelled;
+    }
+    stored_file(count, run.graph_only && !dense_current, graph)
 }
 
 #[cfg(test)]
@@ -3185,7 +3377,7 @@ pub(crate) mod access_test_support {
         vectors
             .upsert_batch_with_quota(
                 org_id,
-                &super::vector_scope(project_id),
+                &crate::services::knowledge::project_vector_scope(project_id),
                 super::VECTOR_NAMESPACE,
                 3,
                 Metric::Cosine,
@@ -3269,6 +3461,7 @@ mod tests {
                 mime: "text/plain".to_string(),
                 payload: WorkPayload::Blob,
             }],
+            mode: JobMode::Ingest,
         }
     }
 
@@ -3503,6 +3696,7 @@ mod tests {
                 mime: "text/x-rust".to_string(),
                 payload: WorkPayload::Blob,
             }],
+            mode: JobMode::Ingest,
         }
     }
 
@@ -3726,6 +3920,7 @@ mod tests {
                 mime: "text/x-rust".to_string(),
                 payload: WorkPayload::Blob,
             }],
+            mode: JobMode::Ingest,
         })
         .expect("payload");
         let conn = queue.write().expect("write");
@@ -3853,6 +4048,7 @@ mod tests {
                 mime: "text/x-rust".to_string(),
                 payload: WorkPayload::Blob,
             }],
+            mode: JobMode::Ingest,
         })
         .expect("payload");
         {
@@ -4202,47 +4398,52 @@ mod tests {
             .expect("status")
             .is_none());
     }
-    /// The graph decision is the project's and travels explicitly in both
-    /// directions: the shared `graph_enabled` key means ON when absent, so a
-    /// project that opted out must say so. The project model rides along only
-    /// when the project names one.
+    /// The TentaGraf decision is the project's and travels explicitly in both
+    /// directions: the blocks read an absent key as ON, so a project that opted
+    /// out must say so. The project's model never rides in
+    /// the options: it reaches the blocks through the run's knowledge scope.
     #[test]
     fn project_ingest_options_state_the_graph_decision_in_both_directions() {
-        let off = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", false, None);
+        let key = crate::flow_engine::node_adapters::tentagraf_openie::META_TENTAGRAF_ENABLED;
+        let targets = crate::flow_engine::node_adapters::store::META_INDEX_TARGETS;
+        let run = |tentagraf, graph_only| FileRun {
+            tentagraf,
+            graph_only,
+        };
+        let off = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", run(false, false));
         assert_eq!(
-            off.get("graph_enabled"),
+            off.get(key),
             Some(&serde_json::Value::Bool(false)),
-            "Projects ingest must state the graph decision, not stay silent - an \
-             absent key means ON in the shared node"
+            "Projects ingest must state the TentaGraf decision, not stay silent - an \
+             absent key means ON in the blocks"
         );
-        let on = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", true, Some("projekt-llm"));
-        assert_eq!(
-            on.get("graph_enabled"),
-            Some(&serde_json::Value::Bool(true)),
-            "a project that opted in must reach the node with the toggle ON - \
-             otherwise the setting is unreachable and the feature is dead"
+        let on = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", run(true, false));
+        assert_eq!(on.get(key), Some(&serde_json::Value::Bool(true)));
+        assert!(
+            !on.contains_key(targets),
+            "a plain ingest builds every index, so it names none"
         );
-        assert_eq!(
-            on.get("project_model").and_then(|v| v.as_str()),
-            Some("projekt-llm")
-        );
-        assert!(!off.contains_key("project_model"));
+        let build = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", run(true, true));
+        assert_eq!(build.get(targets), Some(&serde_json::json!(["tentagraf"])));
+        assert!(!on.contains_key("project_model"));
+        assert!(!on.contains_key("project_id"));
         assert_eq!(off.get("doc_id").and_then(|v| v.as_str()), Some("file-1"));
         assert_eq!(off.get("source_id").and_then(|v| v.as_str()), Some("src-1"));
         assert_eq!(off.get("path").and_then(|v| v.as_str()), Some("docs/a.pdf"));
     }
 
     /// The default lives in exactly one place: it is the fallback of the READER,
-    /// so a project that never touched the setting builds a graph, and a stored
-    /// value always wins.
+    /// so a project that never touched the setting builds a graph on a computer
+    /// and none on a phone, and a stored value always wins.
     #[test]
-    fn graph_extraction_defaults_on_and_a_stored_value_wins() {
+    fn graph_extraction_defaults_by_platform_and_a_stored_value_wins() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let (pool, _) = super::super::project_db::open_pool_at(tmp.path()).expect("project db");
 
-        assert!(
+        assert_eq!(
             super::graph_extraction_enabled(&pool),
-            "a project that never set the toggle builds a graph"
+            !cfg!(any(target_os = "ios", target_os = "android")),
+            "a project that never set the switch follows the platform default"
         );
 
         repository::set_setting(
@@ -4275,110 +4476,6 @@ mod tests {
         );
     }
 
-    /// Part B: re-ingesting a CHANGED file must withdraw the entities only the
-    /// previous version named, and must NOT touch an entity another document
-    /// still names - that second half is what the provenance document set exists
-    /// for, and a naive "delete the collection" cleanup would fail it.
-    #[cfg(feature = "graph")]
-    #[tokio::test]
-    async fn reingest_drops_stale_entities_but_keeps_one_another_document_names() {
-        const ORG: &str = "org-reingest";
-        const PROJECT: &str = "p-reingest";
-
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let core_db = {
-            let conn = rusqlite::Connection::open_in_memory().expect("core db");
-            crate::db::migrations::run(&conn).expect("migrations");
-            Arc::new(crate::db::Db::from_connection(conn))
-        };
-        // Seeding goes through the SAME process-wide manager the cleanup uses, so
-        // the test does not depend on which pool bound the global first.
-        let mgr = crate::services::graph_manager(&core_db);
-        let scope = super::vector_scope(PROJECT);
-        let graph_home = tmp.path().join("graph");
-        mgr.ensure_collection_at(ORG, &scope, super::GRAPH_COLLECTION, &graph_home)
-            .expect("collection at project home");
-
-        let write = |doc: &str, person: &str, org: &str| {
-            let provenance = format!(r#"{{"doc_ids":["{doc}"]}}"#);
-            mgr.upsert_node_with_quota(
-                ORG,
-                &scope,
-                super::GRAPH_COLLECTION,
-                person,
-                "person",
-                "{}",
-                &provenance,
-            )
-            .expect("person");
-            mgr.upsert_node_with_quota(
-                ORG,
-                &scope,
-                super::GRAPH_COLLECTION,
-                org,
-                "org",
-                "{}",
-                &provenance,
-            )
-            .expect("org");
-            mgr.upsert_edge_with_quota(
-                ORG,
-                &scope,
-                super::GRAPH_COLLECTION,
-                person,
-                "worked_at",
-                org,
-                1.0,
-                "{}",
-                &provenance,
-            )
-            .expect("relation");
-        };
-
-        // First ingest of file-1, and a second document naming the same employer,
-        // so `eth_zurich` ends up named by BOTH.
-        write("file-1", "einstein", "eth_zurich");
-        write("file-2", "curie", "eth_zurich");
-
-        // file-1 changed on disk and is ingested again: the pre-ingest cleanup
-        // runs first, then the new contribution is written. The new version no
-        // longer mentions the shared employer - that is deliberate, so nothing
-        // after the cleanup can re-create `eth_zurich` and mask a cleanup that
-        // wrongly took it.
-        super::clear_stale_file_graph(&core_db, ORG, PROJECT, "file-1")
-            .await
-            .expect("pre-ingest graph cleanup");
-        write("file-1", "bohr", "mit");
-
-        let csr = mgr
-            .export_csr(ORG, &scope, super::GRAPH_COLLECTION)
-            .expect("csr");
-        assert!(
-            !csr.ids.iter().any(|id| id == "einstein"),
-            "the entity only the OLD version of file-1 named must be gone: {:?}",
-            csr.ids
-        );
-        assert!(
-            csr.ids.iter().any(|id| id == "bohr") && csr.ids.iter().any(|id| id == "mit"),
-            "the entities the NEW version names must be present: {:?}",
-            csr.ids
-        );
-        assert!(
-            csr.ids.iter().any(|id| id == "eth_zurich"),
-            "file-2 still names the employer - the cleanup must not take it: {:?}",
-            csr.ids
-        );
-        assert!(
-            csr.ids.iter().any(|id| id == "curie"),
-            "another document's own entity is not collateral damage: {:?}",
-            csr.ids
-        );
-        assert_eq!(
-            csr.edge_count(),
-            2,
-            "curie's and bohr's relations survive, einstein's does not"
-        );
-    }
     #[tokio::test]
     async fn worker_cancels_revoked_source_access_and_keeps_devops_git_ingest() {
         let (_guard, queue) = exclusive_queue();
@@ -4632,7 +4729,10 @@ mod tests {
                 &task.dir_path,
                 &task.source_id,
                 &work,
-                false,
+                FileRun {
+                    tentagraf: false,
+                    graph_only: false,
+                },
                 &processing_cancel,
             )
             .await
@@ -4655,7 +4755,7 @@ mod tests {
         std::mem::forget(tmp);
     }
     #[tokio::test]
-    async fn cancelled_or_revoked_ingest_never_dispatches_after_graph_cleanup() {
+    async fn cancelled_or_revoked_ingest_never_dispatches_a_flow() {
         for boundary in ["cancelled", "module"] {
             let state = crate::dispatch::state::AppState::for_test();
             let root = tempfile::tempdir().expect("tempdir");
@@ -4681,11 +4781,13 @@ mod tests {
                 &task.job_id,
                 &task.org_id,
                 &task.project_id,
-                &task.dir_path,
                 &task.source_id,
                 &work,
                 b"The cancelled project specification must never be dispatched.".to_vec(),
-                false,
+                FileRun {
+                    tentagraf: false,
+                    graph_only: false,
+                },
                 &cancel,
             )
             .await;
@@ -4699,7 +4801,7 @@ mod tests {
                 .expect("execution count");
             assert_eq!(
                 after, before,
-                "the completed graph cleanup must not launch a fresh uncancelled flow"
+                "a cancelled or revoked file must not launch a fresh uncancelled flow"
             );
             std::mem::forget(root);
         }
@@ -4757,15 +4859,23 @@ mod backend_retry_tests {
 
     #[test]
     fn a_job_with_a_failed_file_does_not_report_success() {
-        let outcome = job_outcome(false, 18, 19);
+        let outcome = job_outcome(false, 18, 0, 19);
         assert_eq!(outcome.job_status, "failed");
         assert_eq!(outcome.source_status, "error");
         assert_eq!(outcome.job_error, "18 of 19 file(s) failed");
         // One failure among many ready files still fails the job.
-        assert_eq!(job_outcome(false, 1, 19).job_status, "failed");
-        assert_eq!(job_outcome(false, 0, 19).job_status, "success");
-        assert_eq!(job_outcome(false, 0, 19).source_status, "ready");
-        assert_eq!(job_outcome(true, 3, 19).job_status, "cancelled");
+        assert_eq!(job_outcome(false, 1, 0, 19).job_status, "failed");
+        assert_eq!(job_outcome(false, 0, 0, 19).job_status, "success");
+        assert_eq!(job_outcome(false, 0, 0, 19).source_status, "ready");
+        assert_eq!(job_outcome(true, 3, 0, 19).job_status, "cancelled");
+        // Searchable files whose TentaGraf failed still fail the job, and say so.
+        let graph = job_outcome(false, 0, 2, 19);
+        assert_eq!(graph.job_status, "failed");
+        assert_eq!(graph.job_error, "TentaGraf failed for 2 of 19 file(s)");
+        assert_eq!(
+            job_outcome(false, 1, 2, 19).job_error,
+            "1 of 19 file(s) failed; TentaGraf failed for 2 of 19 file(s)"
+        );
     }
 
     #[test]
@@ -4802,13 +4912,13 @@ mod backend_retry_tests {
                     if n < 3 {
                         FileResult::BackendUnavailable(DOWN.to_string())
                     } else {
-                        FileResult::Ready(7)
+                        stored_file(7, false, None)
                     }
                 }
             },
         )
         .await;
-        assert!(matches!(result, FileResult::Ready(7)));
+        assert!(matches!(result, FileResult::Ready(Stored { chunks: 7, .. })));
         assert_eq!(attempts.get(), 3);
         assert_eq!(waits.get(), 2);
         // The backend answered, so the next outage starts with a full budget.

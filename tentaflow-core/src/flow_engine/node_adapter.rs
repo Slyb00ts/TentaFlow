@@ -206,30 +206,17 @@ pub struct ExecutionContext {
     /// `with_root(tempdir)`.
     pub vectors: Arc<crate::services::vector::NamespaceManager>,
 
-    /// Katalog, w ktorym ma powstac przestrzen wektorowa tego wykonania, gdy
-    /// jeszcze nie istnieje. `None` => domyslne drzewo addonow. Ustawia go
-    /// wlasciciel spoza tego drzewa (Projekty: `<data>/projects/<id>/vectors`),
-    /// zeby generyczny `store`/`vector` zapisal dane u siebie zamiast w
-    /// katalogu addona.
+    /// The knowledge source this run reads or writes (a project chat turn, a
+    /// project ingest), minted by Core at the entry point after the access
+    /// check. `None` for every other run; `addon_id` then names the only scope
+    /// an addon run has.
     ///
-    /// Trzymane TU, nie w `envelope.meta` - z tego samego powodu co
-    /// `subflow_depth` powyzej: meta jest zapisywalne przez kazdy node, w tym
-    /// blok addonu WASM, a to jest sciezka tworzenia pliku na dysku. Dla
-    /// istniejacej przestrzeni pole nie ma znaczenia (wygrywa zapisany
-    /// `file_path`), wiec nie da sie nim przekierowac juz zapisanych danych.
-    pub vector_home: Option<std::path::PathBuf>,
-
-    /// Directory in which this run's graph collection is to be created when it
-    /// does not exist yet. `None` => the default addon graph tree. Set by an
-    /// owner outside that tree (Projects: `<data>/projects/<id>/graph`), so the
-    /// generic `graph_extract` node writes into the owner's own directory.
-    ///
-    /// Held HERE, not in `envelope.meta`, for exactly the reason spelled out
-    /// for `vector_home` above: meta is writable by every node, a WASM addon
-    /// block included, and this value decides where a file is created on disk.
-    /// For an EXISTING collection the field is irrelevant (the stored
-    /// `file_path` wins), so it cannot redirect already-written data either.
-    pub graph_home: Option<std::path::PathBuf>,
+    /// Held HERE, not in `envelope.meta`, for the same reason as
+    /// `subflow_depth`: meta is writable by every node, a WASM addon block
+    /// included, so a source named there could be redirected by model output.
+    /// It decides which knowledge base is searched and where a new index file
+    /// is created on disk.
+    pub knowledge: Option<Arc<crate::services::knowledge::KnowledgeScope>>,
 
     /// §2.5 - server-minted provenance of this run: where the request entered
     /// and who is behind it. Copied verbatim from `FlowRequestMeta` by
@@ -237,7 +224,7 @@ pub struct ExecutionContext {
     /// map / agent body (the child context is a clone of the parent).
     ///
     /// Held HERE, not in `envelope.meta`, for the same reason as
-    /// `subflow_depth` and `vector_home` above: meta is writable by every node,
+    /// `subflow_depth` and `knowledge` above: meta is writable by every node,
     /// including a WASM addon block that deserializes a whole envelope from the
     /// guest's answer, so an `origin`/`actor` stamp living there could be
     /// rewritten by model output. This is the value the event log records, so
@@ -291,7 +278,63 @@ pub struct ExecutionContext {
     pub usage_sink: Arc<UsageSink>,
 }
 
+/// Where a vector or graph block of this run keeps its data: the knowledge
+/// source Core bound to the run, or the instance of the addon that called the
+/// flow. These are the two legitimate owners of stored data, not a fallback
+/// chain: a project run has no addon identity, an addon run has no source.
+pub struct StorageScope<'a> {
+    pub org_id: String,
+    /// Key of the namespaces / collections in the registry.
+    pub scope: String,
+    /// Set for a knowledge source: its access decides whether a write may
+    /// happen, and its data home is where a new index is created.
+    pub knowledge: Option<&'a crate::services::knowledge::KnowledgeScope>,
+}
+
+impl StorageScope<'_> {
+    /// Refuses a write through a knowledge source minted for reading. An addon
+    /// instance writes its own tree, as it always did.
+    pub fn require_write(&self, block: &str) -> Result<()> {
+        match self.knowledge {
+            Some(scope) => scope.require_write(block),
+            None => Ok(()),
+        }
+    }
+
+    /// Directory for a vector namespace that does not exist yet; `None` = the
+    /// default addon tree.
+    pub fn vectors_home(&self) -> Option<std::path::PathBuf> {
+        self.knowledge.map(|scope| scope.vectors_dir())
+    }
+}
+
 impl ExecutionContext {
+    /// The storage owner of this run, see [`StorageScope`]. Without either a
+    /// block cannot know whose data it touches, so it refuses.
+    pub fn storage_scope(&self, block: &str) -> Result<StorageScope<'_>> {
+        if let Some(scope) = self.knowledge.as_deref() {
+            return Ok(StorageScope {
+                org_id: scope.org_id().to_string(),
+                scope: scope.vector_scope().to_string(),
+                knowledge: Some(scope),
+            });
+        }
+        let addon = self.addon_id.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "{block}: the run has neither a knowledge source nor a calling addon, \
+                 so there is no store to use"
+            )
+        })?;
+        Ok(StorageScope {
+            org_id: self
+                .org_id
+                .clone()
+                .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string()),
+            scope: addon.to_string(),
+            knowledge: None,
+        })
+    }
+
     /// Effective deadline = the base deadline pushed back by the human-wait time
     /// accumulated in `deadline_extension_ms` (§3.13). The executor checks this
     /// between nodes instead of the bare `deadline`, so a run parked in
@@ -919,8 +962,7 @@ pub mod test_support {
             user_id: None,
             user_role: None,
             addon_id: None,
-            vector_home: None,
-            graph_home: None,
+            knowledge: None,
             org_id: None,
             // Test contexts run as the system with no entry point behind them.
             origin: FlowOrigin::System,

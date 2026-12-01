@@ -7831,6 +7831,25 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  /** MessageBody::ProjectStudioBody(TentaGrafStatusRequest). payload: { projectId }. */
+  projectStudioTentaGrafStatusRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioTentaGrafStatusRequest(
+      String(payload.projectId ?? payload.project_id ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MessageBody::ProjectStudioBody(TentaGrafBuildRequest). payload: { projectId, scope: missing|failed|all|reembed }. */
+  projectStudioTentaGrafBuildRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioTentaGrafBuildRequest(
+      String(payload.projectId ?? payload.project_id ?? ''),
+      String(payload.scope ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourceFilesListRequest). payload: { projectId, sourceId, offset, limit, filter? }. */
   projectStudioSourceFilesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();

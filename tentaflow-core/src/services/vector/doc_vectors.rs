@@ -150,6 +150,50 @@ pub fn delete_doc_vectors(
     Ok(())
 }
 
+/// One fragment a document is expected to hold in the index.
+pub struct ExpectedFragment<'a> {
+    pub index: u64,
+    pub text: &'a str,
+    pub vector: &'a [f32],
+}
+
+/// Whether the index holds exactly `fragments` for `doc_id`: a vector under
+/// the ref id of every chunk index, none under the next one, and for each
+/// fragment the nearest vector of the document carrying the same text. The
+/// index returns neither vectors nor rows by id, so the text is the only
+/// witness that a stored chunk is the one the chunker produces today; a
+/// mismatch means the document has to be written again.
+pub fn document_matches(
+    backend: &dyn VectorBackend,
+    doc_id: &str,
+    fragments: &[ExpectedFragment<'_>],
+) -> Result<bool> {
+    let Some(last) = fragments.iter().map(|f| f.index).max() else {
+        return Ok(false);
+    };
+    if backend.has_ref(ref_id_for(doc_id, last + 1)) {
+        return Ok(false);
+    }
+    let filter = Filter::Eq("doc_id".to_string(), FieldValue::Str(doc_id.to_string()));
+    let output = ["text".to_string()];
+    for fragment in fragments {
+        if !backend.has_ref(ref_id_for(doc_id, fragment.index)) {
+            return Ok(false);
+        }
+        let hits = backend.search(fragment.vector, 1, Some(&filter), &output)?;
+        let same_text = hits.first().is_some_and(|hit| {
+            hit.fields.iter().any(|field| {
+                field.name == "text"
+                    && matches!(&field.value, FieldValue::Str(text) if text == fragment.text)
+            })
+        });
+        if !same_text {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Best-effort removal of `refs` after a failed write, so a partially applied
 /// batch does not survive as unreachable half-document. Every ref is attempted;
 /// the FIRST failure is returned for the caller to append to its own error.

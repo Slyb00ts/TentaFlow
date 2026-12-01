@@ -1854,13 +1854,13 @@ pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
     std::time::Duration::from_secs(declared.max(NODE_TIMEOUT_SECS))
 }
 
-/// Blocks that call a model once per batch of a document and put a deadline
+/// Blocks that call a model once per fragment of a document and put a deadline
 /// on every call themselves. A stuck model is caught at that call; how long
 /// the whole block runs follows the size of the document and the speed of the
 /// model, so its wall clock is only the hard ceiling. A total budget failed
 /// long documents against a remote model while every call was still moving.
 fn bounds_each_model_call(node_type: &str) -> bool {
-    matches!(node_type, "graph_extract" | "graph_conflicts")
+    matches!(node_type, "tentagraf_openie" | "tentagraf_build")
 }
 
 /// Node'y-kontenery, które ORKIESTRUJĄ wiele iteracji/podflow. Ich wewnętrzne
@@ -7059,7 +7059,7 @@ mod step_reasoning_record_tests {
         call.tool_calls = vec![ToolCallDelta {
             index: 0,
             id: Some("call-1".into()),
-            function_name: Some("core.project_search".into()),
+            function_name: Some("core.knowledge_search".into()),
             arguments_delta: Some("{\"query\": \"opłata\"}".into()),
         }];
         let capture = Arc::new(CapturingProgress::keeping_io());
@@ -7081,7 +7081,7 @@ mod step_reasoning_record_tests {
         assert!(outputs.len() >= 2, "one record per call: {outputs:?}");
         let first = turn(&outputs[0]);
         assert_eq!(first["reasoning_content"], "Muszę poszukać.");
-        assert_eq!(first["tool_calls"][0]["name"], "core.project_search");
+        assert_eq!(first["tool_calls"][0]["name"], "core.knowledge_search");
         let second = turn(&outputs[1]);
         assert_eq!(second["reasoning_content"], "Mam fragment.");
         assert_eq!(second["content"], "9,00 zł [F2].");

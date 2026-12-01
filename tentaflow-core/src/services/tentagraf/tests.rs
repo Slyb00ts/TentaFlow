@@ -1,0 +1,1750 @@
+// ===== File: services/tentagraf/tests.rs - TentaGraf tests on a real project.db =====
+//
+// Every graph test runs against a migrated project.db in a temporary
+// directory. The embedder returns hand-picked vectors for the texts a test
+// cares about and a fresh basis vector (cosine 0 to everything else) for any
+// other text; the chat model answers from a per-fragment script and counts
+// its calls.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use rusqlite::params;
+
+use super::normalize::*;
+use super::openie::*;
+use super::prompts::*;
+use super::synonyms::{knn, EntityVectors, Query, SynonymSettings};
+use super::*;
+use crate::db::DbPool;
+
+const DIM: usize = 512;
+const FIRST_FREE_AXIS: usize = 300;
+
+fn axis(i: usize) -> Vec<f32> {
+    let mut v = vec![0.0; DIM];
+    v[i] = 1.0;
+    v
+}
+
+fn mix(parts: &[(usize, f32)]) -> Vec<f32> {
+    let mut v = vec![0.0; DIM];
+    for &(i, w) in parts {
+        v[i] = w;
+    }
+    v
+}
+
+/// Vector at cosine `c` to `axis(0)`, using `other` for the remainder.
+fn at_cosine(c: f32, other: usize) -> Vec<f32> {
+    mix(&[(0, c), (other, (1.0 - c * c).sqrt())])
+}
+
+#[derive(Default)]
+struct TestEmbedder {
+    fixed: HashMap<String, Vec<f32>>,
+    assigned: parking_lot::Mutex<HashMap<String, usize>>,
+    calls: AtomicUsize,
+    fail: AtomicBool,
+    on_call: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl TestEmbedder {
+    fn with(fixed: &[(&str, Vec<f32>)]) -> Self {
+        TestEmbedder {
+            fixed: fixed
+                .iter()
+                .map(|(t, v)| (t.to_string(), v.clone()))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn vector(&self, text: &str) -> Vec<f32> {
+        if let Some(v) = self.fixed.get(text) {
+            return v.clone();
+        }
+        let mut assigned = self.assigned.lock();
+        let next = FIRST_FREE_AXIS + assigned.len();
+        axis(*assigned.entry(text.to_string()).or_insert(next))
+    }
+}
+
+#[async_trait]
+impl TextEmbedder for TestEmbedder {
+    async fn embed(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        if let Some(hook) = &self.on_call {
+            hook();
+        }
+        if self.fail.load(Ordering::SeqCst) {
+            anyhow::bail!("embedding backend unavailable");
+        }
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(texts.iter().map(|t| self.vector(t)).collect())
+    }
+}
+
+/// Answers for one fragment, found by a marker word of its text. The n-th
+/// call of a step returns the n-th answer (the last one repeats).
+struct Script {
+    marker: &'static str,
+    ner: Vec<&'static str>,
+    triples: Vec<&'static str>,
+}
+
+struct ScriptedModel {
+    scripts: Vec<Script>,
+    calls: AtomicUsize,
+}
+
+impl ScriptedModel {
+    fn new(scripts: Vec<Script>) -> Self {
+        ScriptedModel {
+            scripts,
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatModel for ScriptedModel {
+    async fn chat(&self, request: ChatRequest<'_>) -> anyhow::Result<ChatReply> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let first_runtime = 1 + 2 * request.prompt.examples.len();
+        let runtime: String = request.turns[first_runtime..]
+            .iter()
+            .map(|t| t.content.as_str())
+            .collect();
+        let script = self
+            .scripts
+            .iter()
+            .find(|s| runtime.contains(s.marker))
+            .ok_or_else(|| anyhow::anyhow!("no script for fragment"))?;
+        let answers = match request.step {
+            OpenIeStep::Ner => &script.ner,
+            OpenIeStep::Triples => &script.triples,
+        };
+        let answer = answers[(request.attempt as usize).min(answers.len() - 1)];
+        Ok(ChatReply {
+            text: answer.to_string(),
+            truncated: false,
+        })
+    }
+}
+
+fn extractor() -> Extractor {
+    Extractor {
+        ner: StepPrompt {
+            system: NER_SYSTEM_PROMPT.into(),
+            examples: vec![Example {
+                user: ner_user_turn(EXAMPLE_FRAGMENT),
+                assistant: NER_EXAMPLE_ANSWER.into(),
+            }],
+            model: "bielik-11b".into(),
+            temperature: Some(0.0),
+            max_tokens: Some(2048),
+        },
+        triples: StepPrompt {
+            system: TRIPLES_SYSTEM_PROMPT.into(),
+            examples: vec![Example {
+                user: triples_user_turn(EXAMPLE_FRAGMENT, EXAMPLE_ENTITIES),
+                assistant: TRIPLES_EXAMPLE_ANSWER.into(),
+            }],
+            model: "bielik-11b".into(),
+            temperature: Some(0.0),
+            max_tokens: Some(4096),
+        },
+    }
+}
+
+struct Store {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+    pool: DbPool,
+    key: String,
+}
+
+fn store() -> Store {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("proj");
+    std::fs::create_dir_all(&path).expect("project dir");
+    let (pool, version) =
+        crate::project_studio::project_db::open_pool_at(&path).expect("project.db");
+    assert_eq!(version, 8);
+    pool.write()
+        .expect("write")
+        .execute(
+            "INSERT INTO sources (source_id, kind, name, created_by) VALUES ('s', 'document', 'docs', 'u')",
+            [],
+        )
+        .expect("source");
+    Store {
+        _dir: dir,
+        path: path.join("project.db"),
+        pool,
+        key: uuid::Uuid::new_v4().to_string(),
+    }
+}
+
+impl Store {
+    fn add_file(&self, file_id: &str) {
+        self.pool
+            .write()
+            .expect("write")
+            .execute(
+                "INSERT INTO source_files (file_id, source_id, path, status) VALUES (?1, 's', ?1, 'ready')",
+                [file_id],
+            )
+            .expect("file");
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        self.pool
+            .read()
+            .expect("read")
+            .query_row(sql, [], |r| r.get(0))
+            .expect("count")
+    }
+
+    fn norms(&self) -> BTreeSet<String> {
+        let conn = self.pool.read().expect("read");
+        let mut stmt = conn.prepare("SELECT norm FROM tg_entities").expect("stmt");
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).expect("rows");
+        rows.map(|r| r.expect("row")).collect()
+    }
+
+    fn synonym_norms(&self) -> BTreeSet<(String, String)> {
+        let conn = self.pool.read().expect("read");
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.norm, b.norm FROM tg_synonyms s JOIN tg_entities a ON a.entity_id = s.entity_a \
+                 JOIN tg_entities b ON b.entity_id = s.entity_b",
+            )
+            .expect("stmt");
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .expect("rows");
+        rows.map(|r| {
+            let (a, b) = r.expect("row");
+            if a < b {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        })
+        .collect()
+    }
+
+    fn synonym_score(&self, a: &str, b: &str) -> Option<f64> {
+        let (a, b) = (entity_id(a), entity_id(b));
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        self.pool
+            .read()
+            .expect("read")
+            .query_row(
+                "SELECT score FROM tg_synonyms WHERE entity_a = ?1 AND entity_b = ?2",
+                params![a, b],
+                |r| r.get(0),
+            )
+            .ok()
+    }
+
+    async fn build(&self, doc: DocumentInput, embedder: &TestEmbedder) -> Result<BuildReport> {
+        let gate = write_gate(&self.key).await;
+        build_document(&self.pool, &gate, doc, embedder, &BuildSettings::default()).await
+    }
+}
+
+fn identity() -> EmbeddingIdentity {
+    EmbeddingIdentity {
+        alias: "rag-embeddings".into(),
+        target_model: "bge-m3".into(),
+    }
+}
+
+fn triples(list: &[[&str; 3]]) -> Vec<[String; 3]> {
+    list.iter()
+        .map(|t| [t[0].to_string(), t[1].to_string(), t[2].to_string()])
+        .collect()
+}
+
+fn fragment(
+    ref_id: u64,
+    index: i64,
+    text: &str,
+    entities: &[&str],
+    t: &[[&str; 3]],
+) -> FragmentInput {
+    FragmentInput {
+        chunk_index: index,
+        ref_id,
+        text: text.into(),
+        embedding: axis(DIM - 1),
+        openie: FragmentOpenIe::Extracted {
+            extractor_id: "x".into(),
+            extraction: Extraction {
+                state: if entities.is_empty() {
+                    OpenIeState::NoEntities
+                } else {
+                    OpenIeState::Ok
+                },
+                entities: entities.iter().map(|e| e.to_string()).collect(),
+                triples: triples(t),
+            },
+        },
+    }
+}
+
+fn document(doc_id: &str, fragments: Vec<FragmentInput>) -> DocumentInput {
+    DocumentInput {
+        doc_id: doc_id.into(),
+        embedding: identity(),
+        fragments,
+    }
+}
+
+// ---------------------------------------------------------------- normalize
+
+#[test]
+fn normalization_folds_case_and_punctuation_but_keeps_polish_letters() {
+    assert_eq!(normalize("Art. 27 ust. 1").as_deref(), Some("art 27 ust 1"));
+    assert_eq!(
+        entity_id(&normalize("Art. 27 ust. 1").unwrap()),
+        entity_id(&normalize("art 27 ust 1").unwrap())
+    );
+    let composed = normalize("Kraków").unwrap();
+    let decomposed = normalize("Krako\u{301}w").unwrap();
+    assert_eq!(composed, "kraków");
+    assert_eq!(entity_id(&composed), entity_id(&decomposed));
+    assert_ne!(
+        entity_id(&composed),
+        entity_id(&normalize("Krakow").unwrap())
+    );
+    assert_eq!(
+        normalize("ŁÓDŹ Śródmieście").as_deref(),
+        Some("łódź śródmieście")
+    );
+    assert_eq!(normalize("PIT-37").as_deref(), Some("pit 37"));
+    assert_eq!(normalize("120 000,00 zł").as_deref(), Some("120 000 00 zł"));
+    assert_eq!(normalize("§ 5").as_deref(), Some("5"));
+    assert_eq!(normalize("  - § ... "), None);
+    assert_eq!(alnum_count("ab"), 2);
+    assert_eq!(alnum_count("żółw"), 4);
+}
+
+#[test]
+fn ids_separate_elements_and_keys_round_trip() {
+    assert_ne!(fact_id("a b", "c", "d"), fact_id("a", "b c", "d"));
+    assert_eq!(fact_id("a", "b", "c"), fact_id("a", "b", "c"));
+    assert!(entity_id("x").starts_with('e') && entity_id("x").len() == 33);
+    assert_eq!(
+        fact_text("norda", "ma siedzibę w", "gdynia"),
+        "norda ma siedzibę w gdynia"
+    );
+    for ref_id in [0u64, 42, u64::MAX, 1 << 63] {
+        assert_eq!(ref_id_of(passage_key(ref_id)), ref_id);
+    }
+}
+
+#[test]
+fn listed_form_maps_inflected_ends_only_when_unambiguous() {
+    let listed: std::collections::HashSet<String> = ["renta socjalna", "art 30c", "umowa najmu"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        listed_form("rentę socjalną", &listed).as_deref(),
+        Some("renta socjalna")
+    );
+    assert_eq!(
+        listed_form("renta socjalna", &listed),
+        None,
+        "already listed"
+    );
+    assert_eq!(
+        listed_form("art 30ca", &listed),
+        None,
+        "digits must be identical"
+    );
+    assert_eq!(
+        listed_form("umowy najmu", &listed).as_deref(),
+        Some("umowa najmu")
+    );
+    let ambiguous: std::collections::HashSet<String> = ["umowa najmu", "umowie najmu"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(
+        listed_form("umowę najmu", &ambiguous),
+        None,
+        "two candidates"
+    );
+}
+
+// ------------------------------------------------------------------- parser
+
+#[test]
+fn ner_parser_reads_objects_lists_and_fences() {
+    assert_eq!(
+        parse_ner(
+            "Oto encje: {\"named_entities\": [\"Norda\", \"Gdynia\"]} gotowe",
+            false
+        ),
+        Some(vec!["Norda".to_string(), "Gdynia".to_string()])
+    );
+    assert_eq!(
+        parse_ner("[\"Łódź\", \"Łódź\", \"PIT-37\"]", false),
+        Some(vec!["Łódź".to_string(), "PIT-37".to_string()])
+    );
+    assert_eq!(
+        parse_ner("```json\n[\"Kraków\"]\n```", false),
+        Some(vec!["Kraków".to_string()])
+    );
+    assert_eq!(
+        parse_ner("{\"wynik\": {\"named_entities\": [2024, \"ZUS\"]}}", false),
+        Some(vec!["2024".to_string(), "ZUS".to_string()])
+    );
+    assert_eq!(parse_ner("{\"named_entities\": \"ZUS\"}", false), None);
+    assert_eq!(parse_ner("Nie znalazłem żadnych encji.", false), None);
+    assert_eq!(parse_ner("{\"named_entities\": []}", false), Some(vec![]));
+}
+
+#[test]
+fn triple_parser_drops_malformed_triples_and_casts_scalars() {
+    let parsed = parse_triples(
+        "Odpowiedź:\n```json\n{\"triples\": [[\"Norda\", \"ma siedzibę w\", \"Gdynia\"], \
+         [\"tylko\", \"dwa\"], [\"a\", \"b\", \"c\", \"d\"], [\"Ryczałt\", \"wynosi\", 150], \
+         [\"Norda\", \"ma siedzibę w\", \"Gdynia\"], [\"x\", null, \"y\"], \"zdanie\"]}\n```",
+        false,
+    )
+    .expect("readable");
+    assert_eq!(
+        parsed,
+        triples(&[
+            ["Norda", "ma siedzibę w", "Gdynia"],
+            ["Ryczałt", "wynosi", "150"]
+        ])
+    );
+    assert_eq!(
+        parse_triples("[[\"a\",\"b\",\"c\"]]", false),
+        None,
+        "no object"
+    );
+    assert_eq!(parse_triples("{\"triples\": [[\"a\", \"b\"", false), None);
+}
+
+#[test]
+fn truncated_answers_are_repaired_before_parsing() {
+    let cut = "{\"triples\": [[\"Norda\", \"zatrudnia\", \"Anna Kowalska\"], [\"Anna Kowalska\", \"kieruje\", \"Kontr";
+    assert_eq!(parse_triples(cut, false), None);
+    assert_eq!(
+        parse_triples(cut, true),
+        Some(triples(&[["Norda", "zatrudnia", "Anna Kowalska"]]))
+    );
+    let cut_ner = "{\"named_entities\": [\"Norda\", \"Gdynia\", \"Ann";
+    assert_eq!(
+        parse_ner(cut_ner, true),
+        Some(vec!["Norda".to_string(), "Gdynia".to_string()])
+    );
+    assert_eq!(repair_truncated_json("{\"a\": [1, 2]}"), "{\"a\": [1, 2]}");
+    assert_eq!(
+        repair_truncated_json("{\"a\": [\"x, [y\", \"z"),
+        "{\"a\": [\"x, [y\"]}",
+        "brackets inside strings are not counted"
+    );
+}
+
+#[test]
+fn prompt_frames_match_the_example_layout() {
+    let example = extractor();
+    assert_eq!(
+        example.triples.examples[0].user,
+        triples_user_turn(EXAMPLE_FRAGMENT, EXAMPLE_ENTITIES)
+    );
+    assert!(example.triples.examples[0].user.ends_with(
+        "{\"named_entities\": [\"Regulamin pracy spółki Norda\", \"§ 5 Regulaminu pracy spółki Norda\", \"Norda\", \"Gdynia\", \"Anna Kowalska\", \"1 marca 2024 r.\", \"Kontroling\", \"Atlas\", \"150 zł\"]}"
+    ));
+    assert_eq!(
+        parse_ner(NER_EXAMPLE_ANSWER, false).expect("example parses"),
+        EXAMPLE_ENTITIES
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        parse_triples(TRIPLES_EXAMPLE_ANSWER, false)
+            .expect("parses")
+            .len(),
+        8
+    );
+    let turns = example.ner.turns(ner_user_turn("tekst"));
+    let roles: Vec<ChatRole> = turns.iter().map(|t| t.role).collect();
+    assert_eq!(
+        roles,
+        [
+            ChatRole::System,
+            ChatRole::User,
+            ChatRole::Assistant,
+            ChatRole::User
+        ]
+    );
+    assert_eq!(turns[3].content, "<<<FRAGMENT>>>\ntekst\n<<<FRAGMENT>>>");
+    for text in [
+        NER_SYSTEM_PROMPT,
+        TRIPLES_SYSTEM_PROMPT,
+        REPAIR_PROMPT,
+        EXAMPLE_FRAGMENT,
+    ] {
+        assert!(!text.contains('\u{2014}'));
+    }
+}
+
+#[test]
+fn extractor_identity_follows_prompt_model_and_parameters() {
+    let base = extractor();
+    let id = base.id();
+    assert_eq!(id, extractor().id(), "deterministic");
+    let mut prompt = extractor();
+    prompt.triples.system.push_str("\n- Nowa reguła.");
+    let mut model = extractor();
+    model.ner.model = "gemma-3-12b".into();
+    let mut temperature = extractor();
+    temperature.triples.temperature = Some(0.2);
+    let mut example = extractor();
+    example.ner.examples.clear();
+    for changed in [prompt, model, temperature, example] {
+        assert_ne!(changed.id(), id);
+    }
+}
+
+// ------------------------------------------------------------------- OpenIE
+
+#[tokio::test]
+async fn recited_example_entities_are_dropped_unless_the_fragment_names_them() {
+    let s = store();
+    let model = ScriptedModel::new(vec![
+        Script {
+            marker: "Kowalscy",
+            ner: vec!["{\"named_entities\": [\"Norda\", \"Gdynia\", \"Kowalscy\"]}"],
+            triples: vec![
+                "{\"triples\": [[\"Norda\", \"ma siedzibę w\", \"Gdynia\"], [\"Kowalscy\", \"mieszkają w\", \"Sopot\"]]}",
+            ],
+        },
+        Script {
+            marker: "Nordy",
+            ner: vec!["{\"named_entities\": [\"Norda\", \"Gdynia\"]}"],
+            triples: vec!["{\"triples\": [[\"Norda\", \"ma siedzibę w\", \"Gdynia\"]]}"],
+        },
+    ]);
+    let fragments = vec![
+        "Kowalscy mieszkają w Sopocie od lat.".to_string(),
+        "Zarząd spółki Nordy działa w Gdyni.".to_string(),
+    ];
+    let outcome = extract(
+        &s.pool,
+        &model,
+        &extractor(),
+        &fragments,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect("extract");
+    assert_eq!(outcome.fragments[0].entities, vec!["Kowalscy".to_string()]);
+    assert_eq!(
+        outcome.fragments[0].triples,
+        triples(&[["Kowalscy", "mieszkają w", "Sopot"]])
+    );
+    assert_eq!(
+        outcome.fragments[1].triples,
+        triples(&[["Norda", "ma siedzibę w", "Gdynia"]]),
+        "inflected 'Nordy' / 'Gdyni' in the fragment keep the entities"
+    );
+    assert_eq!(outcome.llm_calls, 4);
+}
+
+#[tokio::test]
+async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() {
+    let s = store();
+    let model = ScriptedModel::new(vec![
+        Script {
+            marker: "alfa",
+            ner: vec!["{\"named_entities\": [\"Alfa\"]}"],
+            triples: vec!["{\"triples\": [[\"Alfa\", \"współpracuje z\", \"Beta\"]]}"],
+        },
+        Script {
+            marker: "gamma",
+            ner: vec!["{\"named_entities\": [\"Gamma\"]}"],
+            triples: vec!["{\"triples\": [[\"Gamma\", \"dostarcza\", \"Delta\"]]}"],
+        },
+        Script {
+            marker: "epsilon",
+            ner: vec!["{\"named_entities\": [\"Epsilon\"]}"],
+            triples: vec!["{\"triples\": [[\"Epsilon\", \"zastępuje\", \"Gamma\"]]}"],
+        },
+    ]);
+    let settings = OpenIeSettings::default();
+    let mut texts = vec![
+        "Spółka alfa współpracuje z Betą.".to_string(),
+        "Firma gamma dostarcza Deltę.".to_string(),
+        "Spółka alfa współpracuje z Betą.".to_string(),
+    ];
+    let first = extract(&s.pool, &model, &extractor(), &texts, &settings)
+        .await
+        .expect("first");
+    // The third fragment repeats the first; with concurrency 2 both may run
+    // before either is cached, so only the totals are asserted.
+    assert!(first.llm_calls == 4 || first.llm_calls == 6);
+    let calls_after_first = model.calls();
+
+    let again = extract(&s.pool, &model, &extractor(), &texts, &settings)
+        .await
+        .expect("again");
+    assert_eq!(
+        model.calls(),
+        calls_after_first,
+        "unchanged text: no model call"
+    );
+    assert_eq!(again.cache_hits, 3);
+    assert_eq!(again.fragments, first.fragments);
+
+    texts[1] = "Firma epsilon zastępuje Gammę.".to_string();
+    let changed = extract(&s.pool, &model, &extractor(), &texts, &settings)
+        .await
+        .expect("changed");
+    assert_eq!(
+        model.calls() - calls_after_first,
+        2,
+        "one fragment: NER + triples"
+    );
+    assert_eq!(changed.llm_calls, 2);
+    assert_eq!(changed.cache_hits, 2);
+
+    let mut other = extractor();
+    other.ner.system.push_str("\n- Dodatkowa reguła.");
+    let before = model.calls();
+    let fresh = extract(
+        &s.pool,
+        &model,
+        &other,
+        &texts,
+        &OpenIeSettings {
+            concurrency: 1,
+            ..settings
+        },
+    )
+    .await
+    .expect("other extractor");
+    assert_eq!(
+        fresh.cache_hits, 1,
+        "only the repeated fragment hits (cached a moment earlier)"
+    );
+    assert_eq!(model.calls() - before, 4);
+}
+
+#[tokio::test]
+async fn unreadable_answers_get_one_repair_and_count_against_the_limit() {
+    let s = store();
+    let scripts = |broken: &'static str| {
+        vec![
+            Script {
+                marker: "naprawa",
+                ner: vec!["Encje to Alfa i Beta.", "{\"named_entities\": [\"Alfa\"]}"],
+                triples: vec!["{\"triples\": [[\"Alfa\", \"zna\", \"Beta\"]]}"],
+            },
+            Script {
+                marker: broken,
+                ner: vec!["{\"named_entities\": [\"Omega\"]}"],
+                triples: vec!["Nie potrafię.", "Nadal nie potrafię."],
+            },
+            Script {
+                marker: "pusty",
+                ner: vec!["{\"named_entities\": []}"],
+                triples: vec!["{\"triples\": []}"],
+            },
+            Script {
+                marker: "zwykly",
+                ner: vec!["{\"named_entities\": [\"Sigma\"]}"],
+                triples: vec!["{\"triples\": [[\"Sigma\", \"zna\", \"Tau\"]]}"],
+            },
+        ]
+    };
+    let texts: Vec<String> = [
+        "naprawa Alfa zna Betę",
+        "zepsuty Omega",
+        "pusty tekst",
+        "zwykly Sigma zna Tau",
+        "zwykly Sigma zna Tau raz jeszcze",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let model = ScriptedModel::new(scripts("zepsuty"));
+    let outcome = extract(
+        &s.pool,
+        &model,
+        &extractor(),
+        &texts,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect("one of five is within the 0.2 limit");
+    assert_eq!(outcome.unreadable, 1);
+    assert_eq!(outcome.fragments[0].state, OpenIeState::Ok, "repaired");
+    assert_eq!(outcome.fragments[1].state, OpenIeState::Unreadable);
+    assert_eq!(outcome.fragments[1].entities, vec!["Omega".to_string()]);
+    assert_eq!(outcome.fragments[2].state, OpenIeState::NoEntities);
+    // naprawa 3, zepsuty 3, pusty 1 (no triple call), zwykly 2 + 2.
+    assert_eq!(outcome.llm_calls, 11);
+
+    s.add_file("doc");
+    let fragments = texts
+        .iter()
+        .zip(&outcome.fragments)
+        .enumerate()
+        .map(|(i, (text, extraction))| FragmentInput {
+            chunk_index: i as i64,
+            ref_id: 100 + i as u64,
+            text: text.clone(),
+            embedding: axis(DIM - 1),
+            openie: FragmentOpenIe::Extracted {
+                extractor_id: outcome.extractor_id.clone(),
+                extraction: extraction.clone(),
+            },
+        })
+        .collect();
+    let report = s
+        .build(document("doc", fragments), &TestEmbedder::default())
+        .await
+        .expect("build");
+    assert_eq!(report.unreadable, 1);
+    assert_eq!(
+        s.count("SELECT unreadable FROM tg_documents WHERE doc_id = 'doc'"),
+        1
+    );
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_passages WHERE openie_state = 'unreadable'"),
+        1
+    );
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_passages WHERE openie_state = 'no_entities'"),
+        1
+    );
+
+    let two_broken = vec![
+        "drugi zepsuty Omega".to_string(),
+        "trzeci zepsuty Omega".to_string(),
+        "zwykly Sigma zna Tau".to_string(),
+        "pusty tekst".to_string(),
+        "naprawa Alfa zna Betę".to_string(),
+    ];
+    let err = extract(
+        &s.pool,
+        &ScriptedModel::new(scripts("zepsuty")),
+        &extractor(),
+        &two_broken,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect_err("two of five exceed the limit");
+    assert!(matches!(
+        err,
+        TentaGrafError::Unreadable {
+            unreadable: 2,
+            total: 5
+        }
+    ));
+}
+
+// -------------------------------------------------------------- graph build
+
+#[tokio::test]
+async fn build_writes_exact_entities_facts_links_and_weights() {
+    let s = store();
+    s.add_file("doc");
+    let doc = document(
+        "doc",
+        vec![
+            fragment(
+                1,
+                0,
+                "Alfa zna Betę i ją wspiera.",
+                &["Alfa", "Beta", "Kappa"],
+                &[["Alfa", "zna", "Beta"], ["Alfa", "wspiera", "Beta"]],
+            ),
+            fragment(
+                2,
+                1,
+                "ALFA zna Betę. Gamma jest Gammą.",
+                &["Alfa", "Beta", "Gamma"],
+                &[
+                    ["ALFA", "zna", "Beta"],
+                    ["alfa", "Zna", "beta"],
+                    ["Gamma", "jest", "Gamma"],
+                ],
+            ),
+            fragment(3, 2, "Tabela liczb: 1 2 3.", &["Delta"], &[]),
+        ],
+    );
+    let report = s.build(doc, &TestEmbedder::default()).await.expect("build");
+    assert_eq!(report.passages, 3);
+    assert_eq!(report.entities_added, 3);
+    assert_eq!(report.facts_added, 3);
+
+    assert_eq!(
+        s.norms(),
+        ["alfa", "beta", "gamma"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        "only triple ends are entities, not the bare NER list"
+    );
+    let display: String = s
+        .pool
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT display_name FROM tg_entities WHERE norm = 'alfa'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(display, "Alfa", "NER spelling wins for display");
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_fact_passages"), 4);
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_passage_entities"), 5);
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_passages WHERE openie_state = 'no_entities' AND passage_id = 3"),
+        1
+    );
+
+    let conn = s.pool.read().unwrap();
+    let weights = entity_pair_weights(&conn).expect("weights");
+    assert_eq!(weights.len(), 1, "the self-fact gives no edge");
+    let edge = &weights[0];
+    let (a, b) = (entity_id("alfa"), entity_id("beta"));
+    assert_eq!(
+        (edge.a.as_str(), edge.b.as_str()),
+        if a < b {
+            (a.as_str(), b.as_str())
+        } else {
+            (b.as_str(), a.as_str())
+        }
+    );
+    assert_eq!(
+        edge.fact_count, 3,
+        "two predicates in one fragment + one in another"
+    );
+    assert_eq!(edge.weight, 3.0);
+    assert_eq!(edge.synonym, None);
+
+    let counts = entity_passage_counts(
+        &conn,
+        &[entity_id("alfa"), entity_id("gamma"), entity_id("kappa")],
+    )
+    .expect("counts");
+    assert_eq!(counts.get(&entity_id("alfa")), Some(&2));
+    assert_eq!(counts.get(&entity_id("gamma")), Some(&1));
+    assert_eq!(counts.get(&entity_id("kappa")), None);
+    assert_eq!(
+        fact_passages(&conn, &fact_id("alfa", "zna", "beta")).expect("passages"),
+        vec![1, 2]
+    );
+    let facts = fact_rows(&conn).expect("facts");
+    let self_fact = facts
+        .iter()
+        .find(|f| f.subject_id == f.object_id)
+        .expect("the s == o fact exists");
+    assert_eq!(self_fact.text, "gamma jest gamma");
+    assert!(facts.iter().all(|f| f.embedding.len() == DIM));
+    let passages = passage_rows(&conn).expect("passages");
+    assert_eq!(
+        passages.iter().map(|p| p.ref_id).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert!((passages[0].embedding.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-5);
+    assert_eq!(passage_entity_links(&conn).expect("links").len(), 5);
+    let meta = index_meta(&conn).expect("meta");
+    assert_eq!(meta.embedding_target_model, "bge-m3");
+    assert_eq!(meta.embedding_dim, Some(DIM));
+    assert_eq!(meta.graph_version, report.graph_version);
+    assert_eq!(
+        meta.normalization, NORMALIZATION,
+        "schema seed and Rust agree"
+    );
+    assert_eq!(meta.fact_text_format, FACT_TEXT_FORMAT);
+    assert_eq!(meta.schema_version, 1);
+}
+
+#[tokio::test]
+async fn inflected_triple_ends_join_the_listed_entity() {
+    let s = store();
+    s.add_file("doc");
+    s.build(
+        document(
+            "doc",
+            vec![fragment(
+                1,
+                0,
+                "Zakład określa rentę socjalną.",
+                &["Zakład Ubezpieczeń Społecznych", "renta socjalna"],
+                &[[
+                    "Zakład Ubezpieczeń Społecznych",
+                    "określa",
+                    "rentę socjalną",
+                ]],
+            )],
+        ),
+        &TestEmbedder::default(),
+    )
+    .await
+    .expect("build");
+    assert_eq!(
+        s.norms(),
+        ["renta socjalna", "zakład ubezpieczeń społecznych"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    );
+}
+
+// ----------------------------------------------------------------- synonyms
+
+#[tokio::test]
+async fn synonyms_follow_the_threshold() {
+    let s = store();
+    s.add_file("d1");
+    s.add_file("d2");
+    let embedder = TestEmbedder::with(&[
+        ("wzorzec", axis(0)),
+        ("bliski", at_cosine(0.85, 1)),
+        ("daleki", at_cosine(0.79, 2)),
+    ]);
+    s.build(
+        document(
+            "d1",
+            vec![fragment(
+                1,
+                0,
+                "t",
+                &["Wzorzec"],
+                &[["Wzorzec", "ma", "Coś"]],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .expect("d1");
+    let report = s
+        .build(
+            document(
+                "d2",
+                vec![fragment(
+                    2,
+                    0,
+                    "t2",
+                    &["Bliski"],
+                    &[["Bliski", "zna", "Daleki"]],
+                )],
+            ),
+            &embedder,
+        )
+        .await
+        .expect("d2");
+    let score = s.synonym_score("bliski", "wzorzec").expect("0.85 >= 0.8");
+    assert!((score - 0.85).abs() < 1e-4, "{score}");
+    assert_eq!(s.synonym_score("daleki", "wzorzec"), None, "0.79 < 0.8");
+    assert_eq!(s.synonym_norms().len(), 1);
+    assert_eq!(report.synonym_pairs, 1);
+    let conn = s.pool.read().unwrap();
+    let weights = entity_pair_weights(&conn).unwrap();
+    let synonym_edge = weights.iter().find(|w| w.synonym.is_some()).expect("edge");
+    assert_eq!(synonym_edge.fact_count, 0);
+    assert!((synonym_edge.weight - 0.85).abs() < 1e-4);
+}
+
+#[tokio::test]
+async fn a_query_entity_gets_at_most_100_neighbours_and_new_entities_only_ask() {
+    let s = store();
+    s.add_file("d1");
+    s.add_file("d2");
+    let names: Vec<String> = (0..120).map(|i| format!("element {i:03}")).collect();
+    let mut fixed: Vec<(&str, Vec<f32>)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), mix(&[(0, 1.0), (i + 1, 0.3)])))
+        .collect();
+    fixed.push(("centrum", axis(0)));
+    let embedder = TestEmbedder::with(&fixed);
+    let triples_d1: Vec<[String; 3]> = names
+        .iter()
+        .map(|n| ["Hub".to_string(), "obejmuje".to_string(), n.clone()])
+        .collect();
+    let d1 = DocumentInput {
+        doc_id: "d1".into(),
+        embedding: identity(),
+        fragments: vec![FragmentInput {
+            chunk_index: 0,
+            ref_id: 1,
+            text: "hub".into(),
+            embedding: axis(DIM - 1),
+            openie: FragmentOpenIe::Extracted {
+                extractor_id: "x".into(),
+                extraction: Extraction {
+                    state: OpenIeState::Ok,
+                    entities: vec!["Hub".into()],
+                    triples: triples_d1,
+                },
+            },
+        }],
+    };
+    let first = s.build(d1, &embedder).await.expect("d1");
+    assert_eq!(first.entities_added, 121);
+    assert_eq!(first.knn_comparisons, 121 * 121);
+
+    let second = s
+        .build(
+            document(
+                "d2",
+                vec![fragment(
+                    2,
+                    0,
+                    "c",
+                    &["Centrum"],
+                    &[["Centrum", "łączy", "Hub"]],
+                )],
+            ),
+            &embedder,
+        )
+        .await
+        .expect("d2");
+    assert_eq!(second.entities_added, 1);
+    assert_eq!(
+        second.knn_comparisons, 122,
+        "one new entity against all 122, not 122 x 122"
+    );
+    let centrum = entity_id("centrum");
+    let incident = s
+        .pool
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM tg_synonyms WHERE entity_a = ?1 OR entity_b = ?1",
+            [&centrum],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    assert_eq!(incident, 100);
+}
+
+#[tokio::test]
+async fn short_entities_are_neighbours_but_never_queries() {
+    let s = store();
+    for f in ["d1", "d2", "d3"] {
+        s.add_file(f);
+    }
+    let embedder = TestEmbedder::with(&[("abc", axis(0)), ("ab", axis(0)), ("abd", axis(0))]);
+    s.build(
+        document(
+            "d1",
+            vec![fragment(1, 0, "t", &[], &[["ABC", "ma", "Coś"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    s.build(
+        document("d2", vec![fragment(2, 0, "t", &[], &[["AB", "ma", "Coś"]])]),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    assert!(
+        s.synonym_norms().is_empty(),
+        "'ab' has two alphanumerics: it asks nothing"
+    );
+    s.build(
+        document(
+            "d3",
+            vec![fragment(3, 0, "t", &[], &[["ABD", "ma", "Coś"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    let pairs = s.synonym_norms();
+    assert!(pairs.contains(&("ab".to_string(), "abd".to_string())));
+    assert!(pairs.contains(&("abc".to_string(), "abd".to_string())));
+    assert_eq!(pairs.len(), 2);
+}
+
+#[tokio::test]
+async fn incremental_synonyms_equal_a_single_combined_write() {
+    let embedder = TestEmbedder::with(&[
+        ("piotr", axis(0)),
+        ("pietrek", at_cosine(0.9, 1)),
+        ("piotruś", at_cosine(0.95, 2)),
+        ("zenon", axis(3)),
+    ]);
+    let f1 = fragment(1, 0, "a", &[], &[["Piotr", "zna", "Zenon"]]);
+    let f2 = fragment(2, 0, "b", &[], &[["Pietrek", "lubi", "Piotruś"]]);
+
+    let split = store();
+    split.add_file("d1");
+    split.add_file("d2");
+    split
+        .build(document("d1", vec![f1.clone()]), &embedder)
+        .await
+        .unwrap();
+    split
+        .build(document("d2", vec![f2.clone()]), &embedder)
+        .await
+        .unwrap();
+
+    let joint = store();
+    joint.add_file("d1");
+    let mut f2_joint = f2;
+    f2_joint.chunk_index = 1;
+    joint
+        .build(document("d1", vec![f1, f2_joint]), &embedder)
+        .await
+        .unwrap();
+
+    let pairs = split.synonym_norms();
+    assert_eq!(pairs, joint.synonym_norms());
+    assert_eq!(
+        pairs.len(),
+        3,
+        "piotr-pietrek, piotr-piotruś, pietrek-piotruś"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_builds_see_each_others_new_entities() {
+    let s = Arc::new(store());
+    s.add_file("d1");
+    s.add_file("d2");
+    let embedder = Arc::new(TestEmbedder::with(&[
+        ("warszawa", axis(0)),
+        ("warszawie", at_cosine(0.93, 1)),
+    ]));
+    let run = |doc: DocumentInput| {
+        let (s, embedder) = (s.clone(), embedder.clone());
+        tokio::spawn(async move { s.build(doc, &embedder).await })
+    };
+    let a = run(document(
+        "d1",
+        vec![fragment(1, 0, "a", &[], &[["Warszawa", "jest", "stolicą"]])],
+    ));
+    let b = run(document(
+        "d2",
+        vec![fragment(2, 0, "b", &[], &[["Warszawie", "leży", "Wisła"]])],
+    ));
+    a.await.unwrap().expect("d1");
+    b.await.unwrap().expect("d2");
+    assert!(s.synonym_score("warszawa", "warszawie").is_some());
+    assert_eq!(
+        s.count("SELECT CAST(value AS INTEGER) FROM tg_meta WHERE key = 'graph_version'"),
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sqlite_write_lock_is_free_while_a_document_is_prepared() {
+    let s = store();
+    s.add_file("d1");
+    s.add_file("other");
+    let path = s.path.clone();
+    let events = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let hook_events = events.clone();
+    let embedder = TestEmbedder {
+        on_call: Some(Box::new(move || {
+            // A second connection with no busy timeout: if the build held the
+            // SQLite write lock, this status write would fail with SQLITE_BUSY.
+            let conn = rusqlite::Connection::open(&path).expect("second connection");
+            conn.busy_timeout(std::time::Duration::ZERO)
+                .expect("timeout");
+            let outcome = conn.execute(
+                "UPDATE source_files SET status = 'indexing' WHERE file_id = 'other'",
+                [],
+            );
+            hook_events.lock().push(format!(
+                "status write during preparation: {}",
+                outcome.is_ok()
+            ));
+        })),
+        ..Default::default()
+    };
+    let report = s
+        .build(
+            document(
+                "d1",
+                vec![fragment(1, 0, "a", &[], &[["Kraków", "leży nad", "Wisłą"]])],
+            ),
+            &embedder,
+        )
+        .await
+        .expect("build");
+    events
+        .lock()
+        .push(format!("committed version {}", report.graph_version));
+    let events = events.lock().clone();
+    // Two embedding requests (new entities, new facts), both before the commit.
+    assert_eq!(
+        events,
+        vec![
+            "status write during preparation: true".to_string(),
+            "status write during preparation: true".to_string(),
+            "committed version 1".to_string()
+        ]
+    );
+    assert_eq!(
+        s.count(
+            "SELECT COUNT(*) FROM source_files WHERE file_id = 'other' AND status = 'indexing'"
+        ),
+        1
+    );
+}
+
+// --------------------------------------------------------------- lifecycle
+
+#[tokio::test]
+async fn deleting_a_document_sweeps_only_what_became_orphaned() {
+    let s = store();
+    s.add_file("A");
+    s.add_file("B");
+    let embedder = TestEmbedder::with(&[("xawery", axis(0)), ("ksawery", at_cosine(0.9, 1))]);
+    let a_texts = ["Xawery współpracuje z Zenonem.", "Ksawery kieruje Wandą."];
+    let b_text = "Także tu Xawery współpracuje z Zenonem.";
+    s.build(
+        document(
+            "A",
+            vec![
+                fragment(
+                    1,
+                    0,
+                    a_texts[0],
+                    &[],
+                    &[["Xawery", "współpracuje z", "Zenon"]],
+                ),
+                fragment(2, 1, a_texts[1], &[], &[["Ksawery", "kieruje", "Wanda"]]),
+            ],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    s.build(
+        document(
+            "B",
+            vec![fragment(
+                3,
+                0,
+                b_text,
+                &[],
+                &[["Xawery", "współpracuje z", "Zenon"]],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = s.pool.write().unwrap();
+        let cached = Extraction {
+            state: OpenIeState::Ok,
+            entities: vec![],
+            triples: vec![],
+        };
+        for text in a_texts.iter().chain([&b_text]) {
+            write_cache(&conn, &text_sha256(text), "x", &cached).unwrap();
+        }
+    }
+    assert!(s.synonym_score("xawery", "ksawery").is_some());
+
+    let gate = write_gate(&s.key).await;
+    let report = {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let report = delete_document(&tx, &gate, "A").expect("delete");
+        tx.execute("DELETE FROM source_files WHERE file_id = 'A'", [])
+            .unwrap();
+        tx.commit().unwrap();
+        report
+    };
+    drop(gate);
+    assert!(report.document_removed);
+    assert_eq!(report.facts_removed, 1);
+    assert_eq!(report.entities_removed, 2, "ksawery and wanda");
+    assert_eq!(report.cache_rows_removed, 2);
+
+    assert_eq!(
+        s.norms(),
+        ["xawery", "zenon"].iter().map(|s| s.to_string()).collect()
+    );
+    let conn = s.pool.read().unwrap();
+    assert_eq!(
+        entity_passage_counts(&conn, &[entity_id("xawery")]).unwrap()[&entity_id("xawery")],
+        1
+    );
+    assert_eq!(
+        fact_passages(&conn, &fact_id("xawery", "współpracuje z", "zenon")).unwrap(),
+        vec![3]
+    );
+    drop(conn);
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_synonyms"),
+        0,
+        "ksawery went, its synonym with it"
+    );
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_facts"), 1);
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_openie_cache"),
+        1,
+        "only B's text stays"
+    );
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_documents"), 1);
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_passages"), 1);
+}
+
+#[tokio::test]
+async fn deleting_the_file_row_first_still_leaves_no_orphans() {
+    let s = store();
+    s.add_file("A");
+    s.add_file("B");
+    let embedder = TestEmbedder::default();
+    s.build(
+        document(
+            "A",
+            vec![fragment(
+                1,
+                0,
+                "a",
+                &[],
+                &[["Jan", "zna", "Ewa"], ["Ola", "zna", "Jan"]],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    s.build(
+        document(
+            "B",
+            vec![fragment(2, 0, "b", &[], &[["Jan", "zna", "Ewa"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    let gate = write_gate(&s.key).await;
+    {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute("DELETE FROM source_files WHERE file_id = 'A'", [])
+            .unwrap();
+        let report = delete_document(&tx, &gate, "A").expect("sweep");
+        assert!(!report.document_removed, "the cascade removed it already");
+        assert_eq!((report.facts_removed, report.entities_removed), (1, 1));
+        tx.commit().unwrap();
+    }
+    assert_eq!(
+        s.norms(),
+        ["ewa", "jan"].iter().map(|s| s.to_string()).collect()
+    );
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_facts"), 1);
+}
+
+#[tokio::test]
+async fn reingest_extracts_only_changed_fragments_and_embeds_only_new_items() {
+    let s = store();
+    s.add_file("doc");
+    let model = ScriptedModel::new(vec![
+        Script {
+            marker: "pierwszy",
+            ner: vec!["{\"named_entities\": [\"Alfa\"]}"],
+            triples: vec!["{\"triples\": [[\"Alfa\", \"zna\", \"Beta\"]]}"],
+        },
+        Script {
+            marker: "drugi",
+            ner: vec!["{\"named_entities\": [\"Gamma\"]}"],
+            triples: vec!["{\"triples\": [[\"Gamma\", \"zna\", \"Delta\"]]}"],
+        },
+        Script {
+            marker: "zmieniony",
+            ner: vec!["{\"named_entities\": [\"Epsilon\"]}"],
+            triples: vec!["{\"triples\": [[\"Epsilon\", \"zna\", \"Alfa\"]]}"],
+        },
+        Script {
+            marker: "trzeci",
+            ner: vec!["{\"named_entities\": [\"Alfa\"]}"],
+            triples: vec!["{\"triples\": [[\"Alfa\", \"lubi\", \"Beta\"]]}"],
+        },
+    ]);
+    let embedder = TestEmbedder::default();
+    let settings = OpenIeSettings::default();
+    let ingest = |texts: Vec<String>| {
+        let (s, model, embedder) = (&s, &model, &embedder);
+        async move {
+            let outcome = extract(&s.pool, model, &extractor(), &texts, &settings)
+                .await
+                .expect("extract");
+            let fragments = texts
+                .iter()
+                .zip(outcome.fragments)
+                .enumerate()
+                .map(|(i, (text, extraction))| FragmentInput {
+                    chunk_index: i as i64,
+                    ref_id: 10 + i as u64,
+                    text: text.clone(),
+                    embedding: axis(DIM - 1),
+                    openie: FragmentOpenIe::Extracted {
+                        extractor_id: outcome.extractor_id.clone(),
+                        extraction,
+                    },
+                })
+                .collect();
+            s.build(document("doc", fragments), embedder)
+                .await
+                .expect("build")
+        }
+    };
+    let v1: Vec<String> = ["pierwszy fragment", "drugi fragment", "trzeci fragment"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    ingest(v1.clone()).await;
+    assert_eq!(model.calls(), 6);
+    let embed_calls = embedder.calls.load(Ordering::SeqCst);
+
+    let same = ingest(v1.clone()).await;
+    assert_eq!(model.calls(), 6, "unchanged document: zero model calls");
+    assert_eq!(
+        embedder.calls.load(Ordering::SeqCst),
+        embed_calls,
+        "and zero embeddings"
+    );
+    assert_eq!(
+        (same.entities_added, same.facts_added, same.knn_comparisons),
+        (0, 0, 0)
+    );
+
+    let mut v2 = v1;
+    v2[1] = "zmieniony fragment".to_string();
+    let changed = ingest(v2).await;
+    assert_eq!(model.calls(), 8, "one changed fragment: NER + triples");
+    assert_eq!(changed.entities_added, 1, "epsilon");
+    assert_eq!(changed.facts_added, 1);
+    assert_eq!(
+        changed.entities_removed, 2,
+        "gamma and delta lost their only passage"
+    );
+    assert_eq!(changed.facts_removed, 1);
+    assert_eq!(
+        s.norms(),
+        ["alfa", "beta", "epsilon"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    );
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_openie_cache"),
+        3,
+        "the old text of fragment 2 left the cache"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_embedding_leaves_the_previous_contribution_intact() {
+    let s = store();
+    s.add_file("doc");
+    let embedder = TestEmbedder::default();
+    s.build(
+        document(
+            "doc",
+            vec![fragment(1, 0, "a", &[], &[["Jan", "zna", "Ewa"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    let before = (
+        s.count("SELECT COUNT(*) FROM tg_entities"),
+        s.count("SELECT COUNT(*) FROM tg_facts"),
+        s.count("SELECT COUNT(*) FROM tg_passages"),
+        s.count("SELECT CAST(value AS INTEGER) FROM tg_meta WHERE key = 'graph_version'"),
+    );
+    embedder.fail.store(true, Ordering::SeqCst);
+    let err = s
+        .build(
+            document(
+                "doc",
+                vec![fragment(2, 0, "b", &[], &[["Ola", "zna", "Adam"]])],
+            ),
+            &embedder,
+        )
+        .await
+        .expect_err("embedder down");
+    assert!(matches!(err, TentaGrafError::Embedder(_)));
+    let after = (
+        s.count("SELECT COUNT(*) FROM tg_entities"),
+        s.count("SELECT COUNT(*) FROM tg_facts"),
+        s.count("SELECT COUNT(*) FROM tg_passages"),
+        s.count("SELECT CAST(value AS INTEGER) FROM tg_meta WHERE key = 'graph_version'"),
+    );
+    assert_eq!(before, after);
+    assert_eq!(
+        s.norms(),
+        ["ewa", "jan"].iter().map(|s| s.to_string()).collect()
+    );
+}
+
+#[tokio::test]
+async fn invalid_vectors_and_a_different_model_are_refused_without_writes() {
+    let s = store();
+    s.add_file("doc");
+    s.add_file("doc2");
+    let embedder = TestEmbedder::default();
+    s.build(
+        document(
+            "doc",
+            vec![fragment(1, 0, "a", &[], &[["Jan", "zna", "Ewa"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    let version = s.count("SELECT CAST(value AS INTEGER) FROM tg_meta WHERE key = 'graph_version'");
+
+    let mut other_model = document(
+        "doc2",
+        vec![fragment(2, 0, "b", &[], &[["Ola", "zna", "Adam"]])],
+    );
+    other_model.embedding.target_model = "e5-large".into();
+    let err = s.build(other_model, &embedder).await.expect_err("mismatch");
+    assert!(matches!(err, TentaGrafError::EmbeddingMismatch { .. }));
+    assert!(err.to_string().contains("bge-m3") && err.to_string().contains("e5-large"));
+
+    let mut nan = fragment(2, 0, "b", &[], &[["Ola", "zna", "Adam"]]);
+    nan.embedding[3] = f32::NAN;
+    assert!(matches!(
+        s.build(document("doc2", vec![nan]), &embedder).await,
+        Err(TentaGrafError::InvalidEmbedding(_))
+    ));
+    let mut short = fragment(2, 0, "b", &[], &[["Ola", "zna", "Adam"]]);
+    short.embedding = axis(0);
+    short.embedding.truncate(DIM / 2);
+    assert!(matches!(
+        s.build(document("doc2", vec![short]), &embedder).await,
+        Err(TentaGrafError::EmbeddingMismatch { .. })
+    ));
+    assert!(matches!(
+        s.build(
+            document("missing", vec![fragment(5, 0, "c", &[], &[])]),
+            &embedder
+        )
+        .await,
+        Err(TentaGrafError::InvalidDocument(_))
+    ));
+    assert_eq!(
+        s.count("SELECT CAST(value AS INTEGER) FROM tg_meta WHERE key = 'graph_version'"),
+        version
+    );
+    assert_eq!(
+        s.norms(),
+        ["ewa", "jan"].iter().map(|s| s.to_string()).collect()
+    );
+}
+
+#[tokio::test]
+async fn status_reports_coverage_failures_and_stale_vectors() {
+    let s = store();
+    for f in ["ready", "missing", "failed"] {
+        s.add_file(f);
+    }
+    s.add_file("pending");
+    s.pool
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE source_files SET status = 'pending' WHERE file_id = 'pending'",
+            [],
+        )
+        .unwrap();
+    let embedder = TestEmbedder::default();
+    s.build(
+        document(
+            "ready",
+            vec![fragment(1, 0, "a", &[], &[["Jan", "zna", "Ewa"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    s.build(
+        document(
+            "failed",
+            vec![fragment(2, 0, "b", &[], &[["Ola", "zna", "Jan"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    let gate = write_gate(&s.key).await;
+    {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let removed = mark_failed(&tx, &gate, "failed", "model backend unavailable").unwrap();
+        assert_eq!(
+            (removed.facts_removed, removed.entities_removed),
+            (1, 1),
+            "ola"
+        );
+        tx.commit().unwrap();
+    }
+    let status = status(&s.pool.read().unwrap()).unwrap();
+    assert_eq!(status.state, GraphState::Incomplete);
+    assert_eq!(status.files_ready, 3);
+    assert_eq!(status.files_without_graph, 2, "missing + failed");
+    assert_eq!((status.documents_ready, status.documents_failed), (1, 1));
+    assert_eq!((status.passages, status.entities, status.facts), (1, 2, 1));
+    let error: String = s
+        .pool
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT error FROM tg_documents WHERE doc_id = 'failed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(error, "model backend unavailable");
+
+    {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        mark_stale_embeddings(&tx, &gate).unwrap();
+        tx.commit().unwrap();
+    }
+    drop(gate);
+    assert_eq!(status_of(&s).state, GraphState::StaleEmbeddings);
+    assert!(matches!(
+        s.build(
+            document("missing", vec![fragment(3, 0, "c", &[], &[])]),
+            &embedder
+        )
+        .await,
+        Err(TentaGrafError::StaleEmbeddings)
+    ));
+
+    let gate = write_gate(&s.key).await;
+    let report = reembed(
+        &s.pool,
+        &gate,
+        &embedder,
+        &EmbeddingIdentity {
+            alias: "rag-embeddings".into(),
+            target_model: "bge-m3-v2".into(),
+        },
+        &BuildSettings::default(),
+    )
+    .await
+    .expect("reembed");
+    drop(gate);
+    assert_eq!((report.passages, report.entities, report.facts), (1, 2, 1));
+    let after = status_of(&s);
+    assert_eq!(
+        after.state,
+        GraphState::Incomplete,
+        "vectors back, coverage still partial"
+    );
+    assert_eq!(after.embedding_target_model, "bge-m3-v2");
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_entities WHERE length(embedding) = 0"),
+        0
+    );
+}
+
+fn status_of(s: &Store) -> GraphStatus {
+    status(&s.pool.read().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn rebuilding_synonyms_gives_neighbours_back_after_a_delete() {
+    let s = store();
+    for f in ["d1", "d2"] {
+        s.add_file(f);
+    }
+    let embedder = TestEmbedder::with(&[
+        ("anna", axis(0)),
+        ("ania", at_cosine(0.92, 1)),
+        ("anka", at_cosine(0.9, 2)),
+    ]);
+    s.build(
+        document(
+            "d1",
+            vec![fragment(1, 0, "a", &[], &[["Anna", "zna", "Ania"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    s.build(
+        document(
+            "d2",
+            vec![fragment(2, 0, "b", &[], &[["Anka", "zna", "Anna"]])],
+        ),
+        &embedder,
+    )
+    .await
+    .unwrap();
+    assert_eq!(s.synonym_norms().len(), 3);
+    s.pool
+        .write()
+        .unwrap()
+        .execute("DELETE FROM tg_synonyms", [])
+        .unwrap();
+    let gate = write_gate(&s.key).await;
+    let pairs = rebuild_synonyms(&s.pool, &gate, &SynonymSettings::default())
+        .await
+        .expect("rebuild");
+    assert_eq!(pairs, 3);
+    assert_eq!(s.synonym_norms().len(), 3);
+}
+
+#[test]
+fn knn_picks_highest_scores_deterministically() {
+    let mut keys = EntityVectors::new(3);
+    keys.push("b".into(), &[0.9, (1.0f32 - 0.81).sqrt(), 0.0]);
+    keys.push("c".into(), &[0.9, 0.0, (1.0f32 - 0.81).sqrt()]);
+    keys.push("d".into(), &[0.95, (1.0f32 - 0.9025).sqrt(), 0.0]);
+    let q = [1.0, 0.0, 0.0];
+    let settings = SynonymSettings {
+        max_neighbors: 2,
+        ..Default::default()
+    };
+    let result = knn(
+        &[Query {
+            id: "a",
+            norm: "anna",
+            vector: &q,
+        }],
+        &[&keys],
+        &settings,
+    );
+    let pairs: Vec<(&str, &str)> = result
+        .pairs
+        .iter()
+        .map(|p| (p.a.as_str(), p.b.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![("a", "b"), ("a", "d")],
+        "d (0.95) then b over c by id"
+    );
+    assert_eq!(result.comparisons, 3);
+}

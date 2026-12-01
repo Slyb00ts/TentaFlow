@@ -97,7 +97,7 @@ const TYPE_VAR = {
   word_extract: '--node-transform', text_extract: '--node-transform',
   chunk: '--node-transform', compact_context: '--node-transform',
   sentence_buffer: '--node-transform',
-  project_knowledge: '--node-rag', store: '--node-rag', embed_chunks: '--node-embeddings',
+  knowledge_search: '--node-rag', store: '--node-rag', embed_chunks: '--node-embeddings',
   tool_exec: '--node-tools', ask_user: '--node-tools',
 };
 

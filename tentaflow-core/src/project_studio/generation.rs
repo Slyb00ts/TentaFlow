@@ -962,7 +962,7 @@ pub fn build_generation_prompt(input: &GenerationPromptInput<'_>) -> String {
     prompt.push_str("\n\n");
     prompt.push_str(
         "Work contract:\n\
-         1. Use core.project_list_sources and core.project_search to read the relevant \
+         1. Use core.knowledge_sources and core.knowledge_search to read the relevant \
             passages of the listed sources (search per feature/topic; several queries).\n\
          2. For EVERY test case, call core.project_case_save IMMEDIATELY after designing it \
             - do not batch cases in your reply text; only saved cases count.\n",

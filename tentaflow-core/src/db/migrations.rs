@@ -1362,7 +1362,319 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "agent_run_unpinned_temperature",
             MigrationStep::Rust(unpin_agent_run_temperature),
         ),
+        (
+            217,
+            "retire_rag_query_flow",
+            MigrationStep::Rust(retire_rag_query_flow),
+        ),
+        (
+            218,
+            "knowledge_tool_names",
+            MigrationStep::Rust(rename_knowledge_tools),
+        ),
+        (
+            219,
+            "drop_project_cozo_graph",
+            MigrationStep::RustSelfManaged(drop_project_cozo_graph),
+        ),
     ]
+}
+
+/// The search flow without an agent (`core:rag-query`).
+const RETIRED_RAG_QUERY_FLOW_ID: &str = "00000000-0000-4000-8000-000000000051";
+
+/// The agents only that flow ran: its judge, answer verifier and planner.
+const RETIRED_RAG_QUERY_AGENT_IDS: [&str; 3] = [
+    "00000000-0000-4000-8000-000000000090",
+    "00000000-0000-4000-8000-000000000098",
+    "00000000-0000-4000-8000-000000000099",
+];
+
+/// The blocks only that flow used.
+const RETIRED_RAG_QUERY_NODE_TYPES: [&str; 7] = [
+    "rag_plan",
+    "rag_judge",
+    "rag_overview",
+    "rag_answer_check",
+    "rag_answer_verdict",
+    "rag_graph_seed",
+    "rag_graph_facts",
+];
+
+/// v217 - retires the search flow without an agent. Its row stays:
+/// `flow_executions.flow_id REFERENCES flows(id)` has no cascade, so a node
+/// that ran it would break the key. It loses its published name and becomes a
+/// draft, so nothing can dispatch it. Its agents and the palette entries of its
+/// blocks go; nothing references an agent by key. A user flow still holding
+/// one of the blocks fails validation by the block's name when it is run.
+fn retire_rag_query_flow(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE flows SET status = 'draft', is_system = 0, published_model_name = NULL, \
+                updated_at = datetime('now') \
+         WHERE id = ?1",
+        rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+    )?;
+    conn.execute(
+        "DELETE FROM flow_model_bindings WHERE flow_id = ?1 OR model_pattern = 'core:rag-query'",
+        rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+    )?;
+    conn.execute(
+        "DELETE FROM agents WHERE id IN (?1, ?2, ?3)",
+        rusqlite::params_from_iter(RETIRED_RAG_QUERY_AGENT_IDS),
+    )?;
+    conn.execute(
+        "DELETE FROM flow_node_templates WHERE node_type IN (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params_from_iter(RETIRED_RAG_QUERY_NODE_TYPES),
+    )?;
+    Ok(())
+}
+
+/// Agents only the removed project graph blocks used: the two-step extractor,
+/// the fact checker and the two conflict agents.
+const RETIRED_PROJECT_GRAPH_AGENT_IDS: [&str; 5] = [
+    "00000000-0000-4000-8000-000000000092",
+    "00000000-0000-4000-8000-000000000094",
+    "00000000-0000-4000-8000-000000000095",
+    "00000000-0000-4000-8000-000000000096",
+    "00000000-0000-4000-8000-000000000097",
+];
+
+/// Blocks TentaGraf replaced.
+const RETIRED_PROJECT_GRAPH_NODE_TYPES: [&str; 3] =
+    ["graph_extract", "graph_conflicts", "graph_fact_vectors"];
+
+/// v219 - the project knowledge graph moves out of Cozo into TentaGraf tables
+/// of each `project.db`. The old graph cannot be converted (other unit, no
+/// fact-to-passage link, other ids), so its rows go: the Cozo collections and
+/// the `facts` vector namespaces of every project scope, the agents and block
+/// templates only the removed blocks used. The files those rows named are
+/// deleted only after the commit - the registry rows are the source of truth,
+/// and a file left behind by an I/O error is unreachable garbage, while a row
+/// left behind by a premature delete would point at nothing. A project gets
+/// its TentaGraf by an explicit build.
+fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let mut doomed: Vec<std::path::PathBuf> = Vec::new();
+    for sql in [
+        "SELECT file_path FROM addon_graph_collections WHERE addon_id LIKE 'ps-%'",
+        "SELECT file_path FROM addon_vector_namespaces \
+         WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
+    ] {
+        let paths: Vec<String> = tx
+            .prepare(sql)?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        doomed.extend(paths.into_iter().map(std::path::PathBuf::from));
+    }
+    tx.execute(
+        "DELETE FROM addon_graph_collections WHERE addon_id LIKE 'ps-%'",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM addon_vector_namespaces WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM agents WHERE id IN (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params_from_iter(RETIRED_PROJECT_GRAPH_AGENT_IDS),
+    )?;
+    tx.execute(
+        "DELETE FROM flow_node_templates WHERE node_type IN (?1, ?2, ?3)",
+        rusqlite::params_from_iter(RETIRED_PROJECT_GRAPH_NODE_TYPES),
+    )?;
+    tx.execute(
+        "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+        rusqlite::params![version, name],
+    )?;
+    tx.commit()?;
+
+    for path in doomed {
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match removed {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => warn!("v219: could not delete {}: {error}", path.display()),
+        }
+        // The project graph lived in `<project>/graph/`; an emptied directory
+        // has no reader left.
+        if let Some(parent) = path.parent().filter(|p| p.ends_with("graph")) {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(())
+}
+
+/// v218 - the knowledge tools, the flow tool target and the knowledge block
+/// take the names of a source-neutral knowledge layer. One deterministic
+/// rewrite on every node, with no Sync Ledger operation: each node arrives at
+/// the same rows by itself, and `SCHEMA_VERSION` keeps a node with the old
+/// names out of the mesh.
+fn rename_knowledge_tools(conn: &Connection) -> Result<()> {
+    let agents: Vec<(String, String, String, Option<String>)> = conn
+        .prepare("SELECT id, tools_json, params_json, system_prompt FROM agents")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, tools, params, prompt) in agents {
+        let tools_new = knowledge_tool_list(&tools);
+        let params_new = knowledge_answer_tool(&params);
+        let prompt_new = prompt.as_deref().map(knowledge_tool_text);
+        if tools_new.is_none() && params_new.is_none() && prompt_new.as_deref() == prompt.as_deref() {
+            continue;
+        }
+        conn.execute(
+            "UPDATE agents SET tools_json = ?2, params_json = ?3, system_prompt = ?4, \
+                    updated_at = datetime('now') \
+             WHERE id = ?1",
+            rusqlite::params![
+                id,
+                tools_new.unwrap_or(tools),
+                params_new.unwrap_or(params),
+                prompt_new
+            ],
+        )?;
+    }
+    for (table, key) in [("flows", "id"), ("flow_versions", "id")] {
+        let rows: Vec<(String, String)> = conn
+            .prepare(&format!("SELECT {key}, flow_json FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, flow_json) in rows {
+            let mut flow: serde_json::Value = match serde_json::from_str(&flow_json) {
+                Ok(flow) => flow,
+                Err(error) => {
+                    warn!("v218: {table} row {id} holds unreadable flow JSON, left as it is: {error}");
+                    continue;
+                }
+            };
+            if knowledge_flow(&mut flow) {
+                conn.execute(
+                    &format!("UPDATE {table} SET flow_json = ?2 WHERE {key} = ?1"),
+                    rusqlite::params![id, serde_json::to_string(&flow)?],
+                )?;
+            }
+        }
+    }
+    conn.execute(
+        "UPDATE flow_node_templates SET node_type = 'knowledge_search' \
+         WHERE node_type = 'project_knowledge' \
+           AND NOT EXISTS (SELECT 1 FROM flow_node_templates WHERE node_type = 'knowledge_search')",
+        [],
+    )?;
+    conn.execute(
+        "DELETE FROM flow_node_templates WHERE node_type = 'project_knowledge'",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Old and new name of every renamed knowledge tool. A longer name comes
+/// before the name it starts with, so text replacement never cuts one in half.
+const KNOWLEDGE_TOOL_RENAMES: [(&str, &str); 6] = [
+    ("core.project_list_sources", "core.knowledge_sources"),
+    ("core.project_file_summaries", "core.knowledge_file_summaries"),
+    ("core.project_search", "core.knowledge_search"),
+    ("core.project_digest", "core.knowledge_digest"),
+    ("core.project_list", "core.knowledge_list"),
+    ("flow.project_knowledge", "flow.knowledge_ask"),
+];
+
+fn renamed_knowledge_tool(name: &str) -> Option<&'static str> {
+    KNOWLEDGE_TOOL_RENAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
+}
+
+/// An agent's tool list with the new names, repeats dropped in order; `None`
+/// when nothing changes or the list is not a JSON array of names.
+fn knowledge_tool_list(tools_json: &str) -> Option<String> {
+    let tools: Vec<String> = serde_json::from_str(tools_json).ok()?;
+    if !tools.iter().any(|name| renamed_knowledge_tool(name).is_some()) {
+        return None;
+    }
+    let mut renamed: Vec<String> = Vec::with_capacity(tools.len());
+    for name in tools {
+        let name = renamed_knowledge_tool(&name).map(str::to_string).unwrap_or(name);
+        if !renamed.contains(&name) {
+            renamed.push(name);
+        }
+    }
+    serde_json::to_string(&renamed).ok()
+}
+
+/// An agent's parameters with its answer tool renamed; `None` when unchanged.
+fn knowledge_answer_tool(params_json: &str) -> Option<String> {
+    let mut params: serde_json::Value = serde_json::from_str(params_json).ok()?;
+    let tool = params.get("answer_with_tool")?.as_str()?;
+    let renamed = renamed_knowledge_tool(tool)?;
+    params["answer_with_tool"] = serde_json::Value::String(renamed.to_string());
+    serde_json::to_string(&params).ok()
+}
+
+/// A prompt with the renamed tools and the two parameter phrases the seeded
+/// prompts used. Only these exact strings change, so an operator's prose is
+/// left as it was written.
+fn knowledge_tool_text(text: &str) -> String {
+    let mut out = text.to_string();
+    for (old, new) in KNOWLEDGE_TOOL_RENAMES {
+        out = out.replace(old, new);
+    }
+    out.replace("Parametru project_id nie podawaj.", "Parametru source nie podawaj.")
+        .replace("`project_ids`", "`sources`")
+}
+
+/// Rewrites one stored flow graph; true when anything changed.
+fn knowledge_flow(flow: &mut serde_json::Value) -> bool {
+    let mut changed = false;
+    if let Some(tool) = flow.get_mut("agent_tool").and_then(|t| t.as_object_mut()) {
+        if tool.get("target").and_then(|v| v.as_str()) == Some("project") {
+            tool.insert("target".into(), serde_json::json!("knowledge"));
+            changed = true;
+        }
+        if tool.get("name").and_then(|v| v.as_str()) == Some("project_knowledge") {
+            tool.insert("name".into(), serde_json::json!("knowledge_ask"));
+            changed = true;
+        }
+    }
+    let Some(nodes) = flow.get_mut("nodes").and_then(|n| n.as_array_mut()) else {
+        return changed;
+    };
+    for node in nodes {
+        let Some(node) = node.as_object_mut() else {
+            continue;
+        };
+        let is_knowledge_block = node.get("type").and_then(|v| v.as_str()) == Some("project_knowledge");
+        if is_knowledge_block {
+            node.insert("type".into(), serde_json::json!("knowledge_search"));
+            changed = true;
+        }
+        let Some(config) = node.get_mut("config").and_then(|c| c.as_object_mut()) else {
+            continue;
+        };
+        if is_knowledge_block {
+            if let Some(project) = config.remove("project_id") {
+                let source = match project.as_str().map(str::trim) {
+                    Some(id) if !id.is_empty() => format!("project:{id}"),
+                    _ => String::new(),
+                };
+                config.insert("source".into(), serde_json::Value::String(source));
+            }
+        }
+        // A block named the meta entry it read its model from; the one entry
+        // any seeded flow named was the project's model, which now comes from
+        // the run's knowledge source. Nothing reads the key any more.
+        if let Some(key) = config.remove("model_meta_key") {
+            if key.as_str() == Some("project_model") {
+                config.insert("knowledge_model".into(), serde_json::Value::Bool(true));
+            }
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The temperature the "Agent Run" harness used to seed on its `llm` node.
@@ -15014,6 +15326,280 @@ mod tests {
         );
     }
 
+    /// v217 on a node that ran the retired search flow: the flow row stays
+    /// with its history, as a draft nobody can reach by name; its agents and
+    /// block templates go, and everything else is untouched.
+    #[test]
+    fn migration_v217_retires_the_rag_query_flow_and_keeps_its_history() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO flows (id, name, flow_json, status, is_default, is_system, published_model_name) \
+             VALUES (?1, 'RAG - wyszukiwanie i odpowiedź', '{\"nodes\":[],\"edges\":[]}', 'active', 0, 0, 'core:rag-query')",
+            rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_model_bindings (id, flow_id, model_pattern, priority) \
+             VALUES ('b-query', ?1, 'core:rag-query', 100)",
+            rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_executions (flow_id, request_id, status) VALUES (?1, 'req-1', 'success')",
+            rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+        )
+        .unwrap();
+        for (id, name) in RETIRED_RAG_QUERY_AGENT_IDS
+            .iter()
+            .zip(["rag-sedzia", "rag-weryfikator-odpowiedzi", "rag-planista"])
+            .chain([(&"00000000-0000-4000-8000-000000000091", "rag-odpowiedz")])
+        {
+            conn.execute(
+                "INSERT INTO agents (id, name, description) VALUES (?1, ?2, 'x')",
+                rusqlite::params![id, name],
+            )
+            .unwrap();
+        }
+        for node_type in RETIRED_RAG_QUERY_NODE_TYPES.iter().chain(&["rag_finalize"]) {
+            conn.execute(
+                "INSERT OR REPLACE INTO flow_node_templates (node_type, category, label) \
+                 VALUES (?1, 'transform', ?1)",
+                rusqlite::params![node_type],
+            )
+            .unwrap();
+        }
+
+        retire_rag_query_flow(&conn).unwrap();
+
+        let (status, published): (String, Option<String>) = conn
+            .query_row(
+                "SELECT status, published_model_name FROM flows WHERE id = ?1",
+                rusqlite::params![RETIRED_RAG_QUERY_FLOW_ID],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((status.as_str(), published), ("draft", None));
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM flow_model_bindings WHERE model_pattern = 'core:rag-query'"), 0);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM flow_executions WHERE flow_id = '00000000-0000-4000-8000-000000000051'"),
+            1,
+            "the runs it recorded keep their flow"
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM agents WHERE name IN ('rag-sedzia','rag-weryfikator-odpowiedzi','rag-planista')"),
+            0
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM agents WHERE name = 'rag-odpowiedz'"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type IN \
+                   ('rag_plan','rag_judge','rag_overview','rag_answer_check','rag_answer_verdict','rag_graph_seed','rag_graph_facts')"),
+            0
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type = 'rag_finalize'"), 1);
+
+        // A second pass changes nothing.
+        retire_rag_query_flow(&conn).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM flows WHERE id = '00000000-0000-4000-8000-000000000051'"), 1);
+    }
+
+    /// v219 on a node that built project graphs in Cozo: the registry rows of
+    /// every project scope and their files go, the RAG addon's own graph and
+    /// its vectors stay, and so do the agents and blocks other flows use.
+    #[test]
+    fn migration_v219_drops_the_project_cozo_graph() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let graph_dir = tmp.path().join("p1").join("graph");
+        let cozo = graph_dir.join("kg_active.cozo");
+        std::fs::create_dir_all(&cozo).unwrap();
+        std::fs::write(cozo.join("data"), b"x").unwrap();
+        let facts = tmp.path().join("p1").join("vectors").join("facts");
+        std::fs::create_dir_all(&facts).unwrap();
+        let passages = tmp.path().join("p1").join("vectors").join("passages");
+        std::fs::create_dir_all(&passages).unwrap();
+        let addon_graph = tmp.path().join("addon").join("kg_active.cozo");
+        std::fs::create_dir_all(&addon_graph).unwrap();
+        for (addon, path) in [("ps-p1", &cozo), ("rag-instance", &addon_graph)] {
+            conn.execute(
+                "INSERT INTO addon_graph_collections \
+                    (org_id, addon_id, collection, file_path, engine, created_at, updated_at) \
+                 VALUES ('org-1', ?1, 'kg_active', ?2, 'sled', 't', 't')",
+                rusqlite::params![addon, path.to_string_lossy()],
+            )
+            .unwrap();
+        }
+        for (addon, namespace, path) in [
+            ("ps-p1", "facts", &facts),
+            ("ps-p1", "passages", &passages),
+            ("rag-instance", "facts", &addon_graph),
+        ] {
+            conn.execute(
+                "INSERT INTO addon_vector_namespaces \
+                    (addon_id, namespace, dim, metric, count, file_path, created_at, updated_at, org_id) \
+                 VALUES (?1, ?2, 4, 'cosine', 0, ?3, 't', 't', 'org-1')",
+                rusqlite::params![addon, namespace, path.to_string_lossy()],
+            )
+            .unwrap();
+        }
+        for (id, name) in RETIRED_PROJECT_GRAPH_AGENT_IDS
+            .iter()
+            .zip(["e1", "e2", "e3", "e4", "e5"])
+            .chain([(&"00000000-0000-4000-8000-000000000093", "rag-czytnik-stron")])
+        {
+            conn.execute(
+                "INSERT OR IGNORE INTO agents (id, name, description) VALUES (?1, ?2, 'x')",
+                rusqlite::params![id, name],
+            )
+            .unwrap();
+        }
+        for node_type in RETIRED_PROJECT_GRAPH_NODE_TYPES.iter().chain(&["store"]) {
+            conn.execute(
+                "INSERT OR REPLACE INTO flow_node_templates (node_type, category, label) \
+                 VALUES (?1, 'service', ?1)",
+                rusqlite::params![node_type],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM _migrations WHERE version = 219", []).unwrap();
+
+        drop_project_cozo_graph(&conn, 219, "drop_project_cozo_graph").unwrap();
+
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM addon_graph_collections WHERE addon_id = 'ps-p1'"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM addon_graph_collections WHERE addon_id = 'rag-instance'"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = 'ps-p1'"),
+            1,
+            "the project's passages stay"
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = 'rag-instance'"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM agents WHERE id IN (\
+                   '00000000-0000-4000-8000-000000000092','00000000-0000-4000-8000-000000000094',\
+                   '00000000-0000-4000-8000-000000000095','00000000-0000-4000-8000-000000000096',\
+                   '00000000-0000-4000-8000-000000000097')"),
+            0
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM agents WHERE name = 'rag-czytnik-stron'"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type IN \
+                   ('graph_extract','graph_conflicts','graph_fact_vectors')"),
+            0
+        );
+        assert_eq!(count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type = 'store'"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM _migrations WHERE version = 219"), 1);
+        assert!(!cozo.exists() && !graph_dir.exists(), "the project graph files are gone");
+        assert!(!facts.exists(), "the project fact vectors are gone");
+        assert!(passages.exists() && addon_graph.exists(), "nothing else is touched");
+    }
+
+    /// v218 renames the knowledge tools wherever a stored row names them: an
+    /// agent's tool list (repeats dropped), its answer tool and its prompt, and
+    /// in every stored flow graph and flow version the tool target, the flow
+    /// tool name, the knowledge block with its project and the block model
+    /// key. A second pass changes nothing.
+    #[test]
+    fn migration_v218_renames_the_knowledge_tools_in_agents_and_flows() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, name, description, tools_json, params_json, system_prompt) \
+             VALUES ('a-1', 'badacz', 'x', \
+                     '[\"core.project_search\",\"flow.project_knowledge\",\"core.project_case_save\",\"core.knowledge_search\",\"core.project_list_sources\",\"core.project_list\"]', \
+                     '{\"answer_with_tool\":\"flow.project_knowledge\",\"temperature\":0}', \
+                     'Szukaj przez core.project_search i core.project_list_sources, listę daje core.project_list. Parametru project_id nie podawaj. Nie podawaj `project_ids`; zapis przez core.project_case_save.')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agents (id, name, description, tools_json, system_prompt) \
+             VALUES ('a-2', 'inny', 'x', '[\"core.skill_view\"]', 'project_id w kodzie zostaje')",
+            [],
+        )
+        .unwrap();
+        let graph = r#"{"agent_tool":{"name":"project_knowledge","description":"d","target":"project"},"nodes":[{"id":"k","type":"project_knowledge","config":{"project_id":"0f8fad5b-d9cb-469f-a165-70867728950e","operation":"search"}},{"id":"g","type":"graph_extract","config":{"model_meta_key":"project_model","model_fallback":"rag-llm"}},{"id":"l","type":"llm","config":{"model_meta_key":"rag_answer_model"}},{"id":"e","type":"project_knowledge","config":{"project_id":""}}],"edges":[]}"#;
+        conn.execute(
+            "INSERT INTO flows (id, name, flow_json, status, is_default) VALUES ('f-1', 'mine', ?1, 'active', 0)",
+            rusqlite::params![graph],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flow_versions (id, flow_id, version_num, flow_json, name) VALUES ('f-1-v1', 'f-1', 1, ?1, 'mine')",
+            rusqlite::params![graph],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flows (id, name, flow_json, status, is_default) VALUES ('f-bad', 'broken', 'not json', 'draft', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO flow_node_templates (node_type, category, label) VALUES ('project_knowledge', 'service', 'x')",
+            [],
+        )
+        .unwrap();
+
+        let snapshot = |conn: &Connection| -> Vec<String> {
+            let mut rows: Vec<String> = conn
+                .prepare("SELECT id || '|' || tools_json || '|' || params_json || '|' || COALESCE(system_prompt, '') FROM agents WHERE id IN ('a-1','a-2') ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            for sql in [
+                "SELECT flow_json FROM flows WHERE id IN ('f-1','f-bad') ORDER BY id",
+                "SELECT flow_json FROM flow_versions WHERE id = 'f-1-v1'",
+                "SELECT node_type FROM flow_node_templates WHERE node_type IN ('project_knowledge','knowledge_search')",
+            ] {
+                rows.extend(
+                    conn.prepare(sql)
+                        .unwrap()
+                        .query_map([], |r| r.get::<_, String>(0))
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap(),
+                );
+            }
+            rows
+        };
+
+        rename_knowledge_tools(&conn).unwrap();
+        let after = snapshot(&conn);
+        assert_eq!(
+            after[0],
+            "a-1|[\"core.knowledge_search\",\"flow.knowledge_ask\",\"core.project_case_save\",\"core.knowledge_sources\",\"core.knowledge_list\"]|{\"answer_with_tool\":\"flow.knowledge_ask\",\"temperature\":0}|Szukaj przez core.knowledge_search i core.knowledge_sources, listę daje core.knowledge_list. Parametru source nie podawaj. Nie podawaj `sources`; zapis przez core.project_case_save."
+        );
+        assert_eq!(after[1], "a-2|[\"core.skill_view\"]|{}|project_id w kodzie zostaje");
+        let expected: serde_json::Value = serde_json::json!({
+            "agent_tool": {"name": "knowledge_ask", "description": "d", "target": "knowledge"},
+            "nodes": [
+                {"id": "k", "type": "knowledge_search", "config": {"source": "project:0f8fad5b-d9cb-469f-a165-70867728950e", "operation": "search"}},
+                {"id": "g", "type": "graph_extract", "config": {"knowledge_model": true, "model_fallback": "rag-llm"}},
+                {"id": "l", "type": "llm", "config": {}},
+                {"id": "e", "type": "knowledge_search", "config": {"source": ""}}
+            ],
+            "edges": []
+        });
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&after[2]).unwrap(), expected);
+        assert_eq!(after[3], "not json", "an unreadable graph is left as it is");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&after[4]).unwrap(), expected);
+        assert_eq!(after[5], "knowledge_search");
+        // The rewritten graph is what the engine now reads.
+        let parsed: crate::flow_engine::types::FlowDefinition =
+            serde_json::from_str(&after[2]).expect("the migrated graph parses");
+        assert_eq!(
+            parsed.agent_tool.map(|t| t.target),
+            Some(crate::flow_engine::types::FlowToolTarget::Knowledge)
+        );
+
+        rename_knowledge_tools(&conn).unwrap();
+        assert_eq!(snapshot(&conn), after, "a second pass changes nothing");
+    }
+
     /// v72 upgrades a v71-shaped "Agent Run" row (inline region, blocking
     /// persist→output) to the region-streaming shape (region exit streams to
     /// output, persist on the blocking finalizer path). The target is
@@ -17445,7 +18031,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 215);
+        assert_eq!(head, 219);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17464,7 +18050,9 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(applied_after_179.len(), 36);
+        // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
+        // knowledge rewrite follow it.
+        assert_eq!(applied_after_179.len(), 40);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17489,6 +18077,9 @@ mod tests {
         assert_eq!(applied_after_179[33], "sla_manage_permission");
         assert_eq!(applied_after_179[34], "sla_breaches_call_counts");
         assert_eq!(applied_after_179[35], "agent_run_unpinned_temperature");
+        assert_eq!(applied_after_179[37], "retire_rag_query_flow");
+        assert_eq!(applied_after_179[38], "knowledge_tool_names");
+        assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

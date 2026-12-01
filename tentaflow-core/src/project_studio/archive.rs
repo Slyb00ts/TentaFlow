@@ -109,7 +109,6 @@ pub fn finish_project_delete(
         }
     }
     super::ingest::drop_project_namespaces(core_db, &project.org_id, &project.project_id)?;
-    super::ingest::drop_project_graph(core_db, &project.org_id, &project.project_id)?;
     super::repository::delete_project_rows(&project.project_id, operation_id)?;
     super::schedules::delete_hint(&project.project_id);
     cleanup_deleted_project(&journal, &path)
@@ -264,6 +263,39 @@ pub struct EmbeddingMeta {
     pub vector_count: u64,
 }
 
+/// The project's TentaGraf as the archive carries it: inside the `project.db`
+/// snapshot, always. Recorded so an import can tell whether the graph's
+/// vectors live in this node's embedding space without opening the snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TentaGrafMeta {
+    pub schema_version: i64,
+    pub embedding_target_model: String,
+    pub embedding_dim: Option<usize>,
+    pub passages: usize,
+    pub entities: usize,
+    pub facts: usize,
+    pub synonyms: usize,
+    pub graph_version: i64,
+}
+
+fn read_tentagraf_meta(pool: &DbPool) -> Result<TentaGrafMeta> {
+    let conn = pool
+        .read()
+        .map_err(|e| anyhow!("project db read: {e}"))?;
+    let meta = crate::services::tentagraf::index_meta(&conn)?;
+    let status = crate::services::tentagraf::status(&conn)?;
+    Ok(TentaGrafMeta {
+        schema_version: meta.schema_version,
+        embedding_target_model: meta.embedding_target_model,
+        embedding_dim: meta.embedding_dim,
+        passages: status.passages,
+        entities: status.entities,
+        facts: status.facts,
+        synonyms: status.synonyms,
+        graph_version: meta.graph_version,
+    })
+}
+
 /// Content census, shown before an import so the decision is made with real
 /// numbers in hand.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -308,6 +340,10 @@ pub struct ArchiveManifest {
     pub files: Vec<FileEntry>,
     #[serde(default)]
     pub functions: Vec<tentaflow_protocol::project_studio::access::ProjectFunctionWire>,
+    /// Absent in an archive from a node without TentaGraf and in a tree
+    /// archive, whose projects carry their own.
+    #[serde(default)]
+    pub tentagraf: Option<TentaGrafMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -743,7 +779,7 @@ fn read_inventory(pool: &DbPool, options: &ExportOptions) -> Result<Inventory> {
 /// Reads the embedding fingerprint of the project's passage namespace from the
 /// CORE vector registry, plus the model its alias currently resolves to.
 fn read_embedding_meta(core_db: &DbPool, org_id: &str, project_id: &str) -> Option<EmbeddingMeta> {
-    let scope = super::ingest::vector_scope(project_id);
+    let scope = crate::services::knowledge::project_vector_scope(project_id);
     let conn = core_db.read().ok()?;
     let (dim, metric, count, fields): (i64, String, i64, String) = conn
         .query_row(
@@ -791,6 +827,7 @@ fn build_export(
     emit(tx, job_id, "collecting", "zbieranie zawartości projektu", 5);
 
     let mut inventory = read_inventory(&pool, &task.options)?;
+    let tentagraf = read_tentagraf_meta(&pool)?;
     let embedding = if task.options.include_vectors {
         read_embedding_meta(&task.core_db, &task.org_id, &task.project_id)
     } else {
@@ -964,6 +1001,7 @@ fn build_export(
             inventory: inventory.clone(),
             files: files.clone(),
             functions: functions.clone(),
+            tentagraf: Some(tentagraf.clone()),
         };
         write_bytes(&mut zip, MANIFEST_ENTRY, &serde_json::to_vec(&manifest)?)?;
         let mut out = zip.finish()?;
@@ -1084,6 +1122,7 @@ fn build_tree_export(
             files: nodes.iter().map(|node| node.entry.clone()).collect(),
             functions: super::repository::list_functions(&task.project_id)?,
             nodes,
+            tentagraf: None,
         };
         write_bytes(&mut zip, MANIFEST_ENTRY, &serde_json::to_vec(&manifest)?)?;
         let mut file = zip.finish()?;
@@ -1849,11 +1888,37 @@ fn finish_import(
     let pool = super::project_db::open(&node.project_id)?;
     super::schedules::refresh_hint(&node.project_id, &task.org_id)?;
     let (reused, reason) = restore_vectors(task, &node.project_id, dir, staging)?;
-    let reindex = if !reused && node.lifecycle == "active" {
+    // The graph travels inside project.db. Built with another embedding model
+    // than the alias resolves to here, its vectors are invalidated and
+    // recomputed - triples and the extraction cache came along, so that costs
+    // embeddings, never a language model. An ingest job finding the graph
+    // stale recomputes it first as well, so the re-index below cannot write
+    // into a graph of mixed spaces whatever order the queue runs them in.
+    // The project id is new to this node, so no writer can hold its gate and
+    // waiting for it cannot block.
+    let mut reembed = Vec::new();
+    if futures::executor::block_on(super::tentagraf::invalidate_foreign_vectors(
+        &pool,
+        &node.project_id,
+    ))? && node.lifecycle == "active"
+    {
+        reembed = super::ingest::start_tentagraf_jobs(
+            &task.core_db,
+            &task.router,
+            &pool,
+            &task.org_id,
+            &node.project_id,
+            dir,
+            &task.user_id,
+            None,
+        )?;
+    }
+    let mut reindex = if !reused && node.lifecycle == "active" {
         reindex_sources(task, &node.project_id, &pool, dir)
     } else {
         Vec::new()
     };
+    reindex.extend(reembed);
     update_job(job_id, |job| {
         job.vectors_imported |= reused;
         job.reindex_job_ids.extend(reindex.clone());
@@ -2081,7 +2146,7 @@ fn restore_vectors(
     let backend = manager
         .get_or_create_at(
             &task.org_id,
-            &super::ingest::vector_scope(project_id),
+            &crate::services::knowledge::project_vector_scope(project_id),
             super::ingest::VECTOR_NAMESPACE,
             embedding.dim,
             crate::services::vector::backend::Metric::Cosine,
@@ -2099,7 +2164,7 @@ fn restore_vectors(
             params![
                 backend.count() as i64,
                 task.org_id,
-                super::ingest::vector_scope(project_id),
+                crate::services::knowledge::project_vector_scope(project_id),
                 super::ingest::VECTOR_NAMESPACE
             ],
         );
@@ -2155,6 +2220,7 @@ fn reindex_sources(task: &ImportTask, project_id: &str, pool: &DbPool, dir: &Pat
             source_id,
             job_id: job_id.clone(),
             files: work,
+            mode: super::ingest::JobMode::Ingest,
         });
         jobs.push(job_id);
     }
@@ -2369,6 +2435,7 @@ mod unit_tests {
             inventory: Inventory::default(),
             files,
             functions: super::super::models::default_project_functions(),
+            tentagraf: None,
         };
         zip.start_file(MANIFEST_ENTRY.to_string(), stored_options())
             .expect("start manifest");
@@ -2400,7 +2467,7 @@ mod unit_tests {
                 "INSERT INTO addon_vector_namespaces (org_id, addon_id, namespace, dim, metric, \
                     count, fields_json) VALUES ('org-t', ?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
-                    super::super::ingest::vector_scope("p-vec"),
+                    crate::services::knowledge::project_vector_scope("p-vec"),
                     super::super::ingest::VECTOR_NAMESPACE,
                     dim,
                     metric,
@@ -2443,6 +2510,7 @@ mod unit_tests {
             inventory: Inventory::default(),
             files: Vec::new(),
             functions: super::super::models::default_project_functions(),
+            tentagraf: None,
         };
 
         // Path A - identical fingerprint: the file is moved verbatim. The local

@@ -31,18 +31,6 @@ use crate::api::openai::types::{
     ChatCompletionRequest, EmbeddingInput, EmbeddingRequest, Message, MessageContent,
 };
 
-/// MemGraphRAG D5 - twardy cap liczby par aliasow encji przepuszczanych z opcji wywolania do
-/// flow.meta (`entity_aliases`). Alias-rewrite seedow PPR to retrieval-side ulatwienie; addon
-/// nie moze wstrzyknac nieograniczonej listy do meta flow. Reszta degraduje do braku rewrite.
-const ENTITY_ALIASES_META_CAP: usize = 256;
-
-/// MemGraphRAG eq. 19 (Information Density) - twardy cap liczby wpisow rzadkosci encji
-/// (`entity_density = [{id, density}]`) przepuszczanych z opcji wywolania do flow.meta.
-/// Mapa to retrieval-side ulatwienie (skalowanie P_init relevance); addon nie moze
-/// wstrzyknac nieograniczonej listy do meta flow. Lustro capu addon-side, ale GRANICA
-/// bezpieczenstwa jest TU (options pochodza z addona). Reszta degraduje do density=0.
-const ENTITY_DENSITY_META_CAP: usize = 512;
-
 // =============================================================================
 // Wspolna autoryzacja wywolan LLM (generate + stream_start)
 // =============================================================================
@@ -128,10 +116,11 @@ fn authorize_llm_call(
     Ok(())
 }
 
-/// RAG E2.0 - wąska allowlista opcji wywołania przepuszczana do flow.meta:
-/// `collection_id` (str), `top_k` (dodatnia liczba całkowita), `graph_enabled`
-/// (bool), `entity_aliases` i `entity_density` (listy z capem). Reszta opcji NIE
-/// jest przepuszczana, żeby addon nie wstrzyknął dowolnych pól w meta flow.
+/// RAG E2.0 - the narrow allowlist of call options copied into flow.meta:
+/// `collection_id` (str) and `top_k` (a positive integer). Nothing else passes,
+/// so an addon cannot inject arbitrary fields into a flow's meta. The search
+/// flow reads no knowledge graph, so the graph toggle and entity maps the RAG
+/// addon still sends stop here.
 fn build_flow_meta(
     options: Option<&serde_json::Value>,
 ) -> std::collections::BTreeMap<String, serde_json::Value> {
@@ -154,74 +143,6 @@ fn build_flow_meta(
         .filter(|n| *n > 0)
     {
         flow_meta.insert("top_k".to_string(), serde_json::Value::from(k));
-    }
-    // Toggle opcjonalnego grafu: addon RAG wysyla `graph_enabled` (bool) przy ask,
-    // by wezly grafowe flow (rag_graph_seed/rag_graph_facts) wiedzialy, czy fuzja
-    // grafowa jest wlaczona. Bez przepuszczenia tej flagi do flow.meta query przy
-    // OFF nadal fuzowalby istniejacy graf (wyciek). Tylko jawny bool przechodzi.
-    if let Some(enabled) = opts.get("graph_enabled").and_then(|v| v.as_bool()) {
-        flow_meta.insert(
-            "graph_enabled".to_string(),
-            serde_json::Value::Bool(enabled),
-        );
-    }
-    // MemGraphRAG D5 - alias-rewrite seedow grafu (R5, TYLKO retrieval-side). Addon RAG
-    // przekazuje aktywne aliasy encji `[{alias, canonical}]`; `rag_graph_seed` przepisuje
-    // alias->canonical na seedach PPR. Twardy cap (ENTITY_ALIASES_META_CAP) chroni meta
-    // przed wstrzyknieciem ogromnej listy. Tylko poprawne pary str->str przechodza.
-    if let Some(arr) = opts.get("entity_aliases").and_then(|v| v.as_array()) {
-        let pairs: Vec<serde_json::Value> = arr
-            .iter()
-            .filter(|e| {
-                e.get("alias")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|s| !s.is_empty())
-                    && e.get("canonical")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|s| !s.is_empty())
-            })
-            .take(ENTITY_ALIASES_META_CAP)
-            .map(|e| {
-                serde_json::json!({
-                    "alias": e.get("alias").and_then(|v| v.as_str()).unwrap_or_default(),
-                    "canonical": e.get("canonical").and_then(|v| v.as_str()).unwrap_or_default(),
-                })
-            })
-            .collect();
-        if !pairs.is_empty() {
-            flow_meta.insert(
-                "entity_aliases".to_string(),
-                serde_json::Value::Array(pairs),
-            );
-        }
-    }
-    // MemGraphRAG eq. 19 - Information Density seedow grafu (retrieval-side). Addon RAG
-    // przekazuje znormalizowane IDF encji `[{id, density∈[0,1]}]`; `rag_graph_facts` skaluje
-    // nim P_init relevance. Twardy cap (ENTITY_DENSITY_META_CAP) + walidacja ksztaltu chronia
-    // meta przed wstrzyknieciem ogromnej/zlej listy. Tylko poprawne `id` (str) + skonczone
-    // `density` (liczba) przechodza; density jest clampowane do [0,1] (powtorne, defense-in-depth).
-    if let Some(arr) = opts.get("entity_density").and_then(|v| v.as_array()) {
-        let entries: Vec<serde_json::Value> = arr
-            .iter()
-            .filter_map(|e| {
-                let id = e
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())?;
-                let d = e
-                    .get("density")
-                    .and_then(|v| v.as_f64())
-                    .filter(|x| x.is_finite())?;
-                Some(serde_json::json!({ "id": id, "density": d.clamp(0.0, 1.0) }))
-            })
-            .take(ENTITY_DENSITY_META_CAP)
-            .collect();
-        if !entries.is_empty() {
-            flow_meta.insert(
-                "entity_density".to_string(),
-                serde_json::Value::Array(entries),
-            );
-        }
     }
     flow_meta
 }

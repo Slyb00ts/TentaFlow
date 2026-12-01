@@ -14,13 +14,9 @@ pub mod error;
 pub mod ppr;
 pub mod provenance;
 
-pub use backend::{
-    CozoBackend, GraphBackend, GraphEngine, NeighborDir, JUDGED_PROPS, MENTION_REL, PASSAGE_LABEL,
-    PENDING_PROPS,
-    TOMBSTONE_LABEL,
-};
+pub use backend::{CozoBackend, GraphBackend, GraphEngine, NeighborDir, TOMBSTONE_LABEL};
 pub use collection::{
-    GraphManager, GraphSnapshot, GraphSnapshotNode, StatedFact, MAX_COLLECTIONS_PER_ADDON, MAX_EDGES_PER_ADDON, MAX_NODES_PER_ADDON,
+    GraphManager, MAX_COLLECTIONS_PER_ADDON, MAX_EDGES_PER_ADDON, MAX_NODES_PER_ADDON,
 };
 pub use compute_guard::{GraphComputeGuard, MAX_GLOBAL_GRAPH_COMPUTE, MAX_PER_ADDON_GRAPH_COMPUTE};
 pub use csr::Csr;

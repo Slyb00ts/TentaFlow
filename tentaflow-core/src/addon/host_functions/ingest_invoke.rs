@@ -157,10 +157,9 @@ pub fn ingest_invoke_v1(
         document_bytes,
         mime: input.mime,
         options,
-        // Addon zawsze pisze do wlasnego drzewa - hosta nie da sie stad
-        // przekierowac na cudzy katalog.
-        vector_home: None,
-        graph_home: None,
+        // An addon writes only into its own instance tree: it has no
+        // knowledge source of Core's, and none can be named from here.
+        knowledge: None,
         cancel_token: None,
         flow_depth: 0,
     };

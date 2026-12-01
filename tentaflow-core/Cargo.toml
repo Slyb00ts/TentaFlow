@@ -36,10 +36,10 @@ inference-mlx-kokoro = ["dep:libloading"]
 # `ort` (load-dynamic) dlopens onnxruntime at run time. On Linux sherpa-onnx
 # links the same shared runtime and `ort` opens the object already mapped into
 # the process (inference/onnxruntime.rs): one ONNX Runtime per process.
-inference-supertonic = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:unicode-normalization", "dep:crossbeam-channel"]
+inference-supertonic = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:crossbeam-channel"]
 # ONNX Runtime dla głównej ścieżki wizji. Jest niezależny od Supertonic, żeby
 # AMD/Intel mogły używać Burn przez WGPU/Vulkan przy zachowaniu TTS przez ORT.
-vision-ort = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:unicode-normalization", "dep:crossbeam-channel", "dep:libloading"]
+vision-ort = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:crossbeam-channel", "dep:libloading"]
 # RF-DETR ADR detector (Burn). Gates the whole detector/state/OCR modules + the
 # per-camera always-on analysis loop. Pulls the wgpu backend as the universal
 # floor; add `vision-cuda`/`vision-metal` for a native backend.
@@ -220,6 +220,8 @@ smartcore = { workspace = true }
 # Crypto
 argon2 = { workspace = true }
 sha2 = { workspace = true }
+# NFKC for TentaGraf entity normalization (also used by the Supertonic text frontend).
+unicode-normalization = { workspace = true }
 sha1 = { workspace = true }
 hmac = { workspace = true }
 aes-gcm = { workspace = true }
@@ -358,7 +360,6 @@ burn = { workspace = true, optional = true }
 # which conflict with the rest of the tree (iroh's data-encoding lock).
 burn-store = { workspace = true, features = ["std", "burnpack"], optional = true }
 rand_distr = { workspace = true, optional = true }
-unicode-normalization = { workspace = true, optional = true }
 symphonia = { workspace = true, features = ["mp3", "ogg", "vorbis", "pcm", "wav"] }
 
 # Speaker diarization - pure Rust forward pass przez tentaflow-voice

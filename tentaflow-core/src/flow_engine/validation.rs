@@ -39,6 +39,13 @@ use std::fmt;
 use crate::flow_engine::node_adapter::AdapterRegistry;
 use crate::flow_engine::types::{FlowDataType, FlowDefinition};
 
+/// Blocks removed from the platform and what took their place.
+const RETIRED_NODE_TYPES: &[(&str, &str)] = &[
+    ("graph_extract", "replaced by TentaGraf: tentagraf_openie and tentagraf_build"),
+    ("graph_conflicts", "TentaGraf keeps conflicting facts side by side"),
+    ("graph_fact_vectors", "TentaGraf stores fact vectors itself"),
+];
+
 #[derive(Debug, Clone)]
 pub enum FlowValidationError {
     InvalidActivityResult {
@@ -51,6 +58,14 @@ pub enum FlowValidationError {
     UnknownAdapter {
         node_id: String,
         node_type: String,
+    },
+    /// A block the platform no longer has, in a flow edited before it was
+    /// removed. Told apart from a typo so the owner learns what replaced it and
+    /// that the factory version of a platform flow already uses it.
+    RetiredAdapter {
+        node_id: String,
+        node_type: String,
+        replacement: &'static str,
     },
     InvalidOutputPort {
         node_id: String,
@@ -202,6 +217,15 @@ impl fmt::Display for FlowValidationError {
             Self::UnknownAdapter { node_id, node_type } => write!(
                 f,
                 "node '{node_id}' uses unregistered adapter type '{node_type}'"
+            ),
+            Self::RetiredAdapter {
+                node_id,
+                node_type,
+                replacement,
+            } => write!(
+                f,
+                "node '{node_id}' uses the block '{node_type}', which was removed ({replacement}); \
+                 restore the factory version of this flow or replace the block"
             ),
             Self::InvalidOutputPort {
                 node_id,
@@ -420,6 +444,16 @@ pub fn validate(
 
     // R2 + port shape sanity
     for node in &def.nodes {
+        if let Some((_, replacement)) = RETIRED_NODE_TYPES
+            .iter()
+            .find(|(retired, _)| *retired == node.node_type)
+        {
+            return Err(FlowValidationError::RetiredAdapter {
+                node_id: node.id.clone(),
+                node_type: node.node_type.clone(),
+                replacement,
+            });
+        }
         if !registry.has(&node.node_type) {
             return Err(FlowValidationError::UnknownAdapter {
                 node_id: node.id.clone(),
@@ -1607,6 +1641,20 @@ mod tests {
         );
         let err = validate(&def, &registry()).unwrap_err();
         assert!(matches!(err, FlowValidationError::UnknownAdapter { .. }));
+    }
+
+    /// A flow edited before a block was removed says which block and what to
+    /// do, instead of reporting a typo.
+    #[test]
+    fn a_removed_block_names_its_replacement() {
+        let def = parse(
+            r#"{"nodes":[{"id":"t","type":"trigger","config":{}},{"id":"g","type":"graph_extract","config":{}}],"edges":[{"from":"t","to":"g","from_port":"text"}]}"#,
+        );
+        let err = validate(&def, &registry()).unwrap_err();
+        assert!(matches!(err, FlowValidationError::RetiredAdapter { .. }));
+        let message = err.to_string();
+        assert!(message.contains("graph_extract") && message.contains("TentaGraf"), "{message}");
+        assert!(message.contains("factory version"), "{message}");
     }
 
     /// Streaming shape sanity - LLM bezpośrednio do `output(stream)`.

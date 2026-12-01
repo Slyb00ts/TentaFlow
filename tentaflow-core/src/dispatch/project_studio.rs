@@ -5,7 +5,7 @@
 //       joby ingestu), pliki źródeł, przeszukiwanie bazy wiedzy, przegląd i
 //       aktywność, prywatne czaty per użytkownik oraz ustawienia/tagi.
 //       Streaming ingestu i stream czatu żyją w stream_handlers.rs; czat
-//       projektu jedzie zaseedowaną powłoką `core:rag-query`.
+//       projektu jedzie flow wyszukiwania projektu (fabrycznie `core:rag-agentic`).
 // Przykład: ProjectStudioPayload::ProjectsListRequest → ProjectsListResponse.
 // =============================================================================
 
@@ -28,7 +28,8 @@ use tentaflow_protocol::project_studio::{
     RunItemWire, RunStepWire, RunnerInfo, RunnerToolchain, ScheduleInfo, ScheduleRunWire,
     SourceFileInfo, SourceInfo, SuiteCaseRef, SuiteInfo, TagInfo, TaskAttachmentUsageWire,
     TaskCommentWire, TaskDetail, TaskEventWire, TaskInfo, TaskLinkWire, TaskStatusDurationWire,
-    TaskTypeWire, TestCaseDetail, TestCaseInfo, TestRunInfo, TestRunItemAutoWire, UserRefWire,
+    TaskTypeWire, TentaGrafStatus, TestCaseDetail, TestCaseInfo, TestRunInfo, TestRunItemAutoWire,
+    UserRefWire,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -41,7 +42,7 @@ use crate::project_studio::models::{
 use crate::project_studio::{
     activity, api_spec, archive, auto_runs, build_profiles, environments, generation, git_source,
     ingest, media, ml_link, notifications, project_db, rag_settings, reports, repository, runs,
-    schedules, tasks, tests as ps_tests, zip_source,
+    schedules, tasks, tentagraf as project_tentagraf, tests as ps_tests, zip_source,
 };
 use crate::project_studio::rag_settings::RagFlowKind;
 use crate::services::rbac::OrgContext;
@@ -1199,7 +1200,7 @@ pub async fn project_studio_dispatch(
             source_id,
             name,
             config_json,
-        } => source_update_v1(ctx, project_id, source_id, name, config_json),
+        } => source_update_v1(ctx, project_id, source_id, name, config_json).await,
         P::SourceDeleteRequest {
             project_id,
             source_id,
@@ -1263,6 +1264,10 @@ pub async fn project_studio_dispatch(
             *limit,
         ),
         P::KnowledgeGraphRequest { project_id, limit } => knowledge_graph_v1(ctx, project_id, *limit),
+        P::TentaGrafStatusRequest { project_id } => tentagraf_status_v1(ctx, project_id),
+        P::TentaGrafBuildRequest { project_id, scope } => {
+            tentagraf_build_v1(ctx, project_id, scope).await
+        }
         P::SettingsGetRequest { project_id } => settings_get_v1(ctx, project_id),
         P::SettingsSaveRequest {
             project_id,
@@ -2059,6 +2064,8 @@ pub async fn project_studio_dispatch(
         | P::ProjectLifecycleResult { .. }
         | P::ProjectScopePreviewResponse { .. }
         | P::KnowledgeGraphResponse { .. }
+        | P::TentaGrafStatusResponse { .. }
+        | P::TentaGrafBuildResponse { .. }
         | P::TaskNotPursuedResult { .. }
         | P::TaskTransferPreviewResponse { .. }
         | P::TaskTransferResult { .. }
@@ -2363,6 +2370,14 @@ register_project_studio_variant!(
 register_project_studio_variant!(
     "ProjectStudioKnowledgeGraphRequest",
     "tentaflow_ws_handler_ps_knowledge_graph"
+);
+register_project_studio_variant!(
+    "ProjectStudioTentaGrafStatusRequest",
+    "tentaflow_ws_handler_ps_tentagraf_status"
+);
+register_project_studio_variant!(
+    "ProjectStudioTentaGrafBuildRequest",
+    "tentaflow_ws_handler_ps_tentagraf_build"
 );
 register_project_studio_variant!(
     "ProjectStudioSourceFilesListRequest",
@@ -3649,6 +3664,7 @@ fn spawn_ingest_job(
         source_id: source_id.to_string(),
         job_id: job_id.clone(),
         files: work,
+        mode: ingest::JobMode::Ingest,
     });
     Ok(job_id)
 }
@@ -3778,7 +3794,7 @@ async fn source_create_v1(
     }))
 }
 
-fn source_update_v1(
+async fn source_update_v1(
     ctx: &HandlerContext,
     project_id: &str,
     source_id: &str,
@@ -3862,13 +3878,14 @@ fn source_update_v1(
             // URL changed: old page rows + their vectors are stale.
             let files = repository::files_for_ingest(&pool, source_id, None)
                 .map_err(|e| db_error("files_for_ingest", e))?;
+            let gate = crate::services::tentagraf::write_gate(project_id).await;
             for f in &files {
                 ingest::delete_file_vectors(&ctx.state.db, &org.org_id, project_id, &f.file_id)
                     .map_err(|e| db_error("delete_vectors", e))?;
-                ingest::delete_file_graph(&ctx.state.db, &org.org_id, project_id, &f.file_id)
-                    .map_err(|e| db_error("delete_graph", e))?;
-                let _ = repository::delete_source_file_row(&pool, &f.file_id);
+                repository::delete_source_file_row(&pool, &gate, &f.file_id)
+                    .map_err(|e| db_error("file_delete", e))?;
             }
+            drop(gate);
             repository::upsert_source_file(&pool, source_id, new_url, "", 0, "text/html")
                 .map_err(|e| db_error("source_file", e))?;
             repository::update_source_meta(&pool, source_id, name, config_json)
@@ -3960,7 +3977,6 @@ async fn source_delete_v1(
         tokio::task::spawn_blocking(move || {
             for file_id in &file_ids {
                 ingest::delete_file_vectors(&core_db, &org_id, &project_id_owned, file_id)?;
-                ingest::delete_file_graph(&core_db, &org_id, &project_id_owned, file_id)?;
             }
             Ok::<(), anyhow::Error>(())
         })
@@ -3968,8 +3984,12 @@ async fn source_delete_v1(
         .map_err(|_| ProtocolError::internal("knowledge cleanup task panicked"))?
         .map_err(|e| db_error("delete_knowledge", e))?;
     }
-    let ok = repository::delete_source_rows(&pool, source_id)
+    // Taken before the transaction: a TentaGraf writer of this project holds
+    // it across its own commit, never the other way round.
+    let gate = crate::services::tentagraf::write_gate(project_id).await;
+    let ok = repository::delete_source_rows(&pool, &gate, source_id)
         .map_err(|e| db_error("source_delete", e))?;
+    drop(gate);
     for f in &files {
         if f.sha256.is_empty() {
             continue;
@@ -4121,13 +4141,9 @@ fn knowledge_graph_v1(
         ProjectArea::Knowledge,
         ProjectPermissionLevel::Read,
     )?;
-    let graph = ingest::project_graph(
-        &ctx.state.db,
-        &org.org_id,
-        project_id,
-        limit.clamp(1, 2000) as usize,
-    )
-    .map_err(|e| db_error("knowledge_graph", e))?;
+    let pool = open_project_pool(project_id)?;
+    let graph = project_tentagraf::graph_view(&pool, limit.clamp(1, 2000) as usize)
+        .map_err(|e| db_error("knowledge_graph", e))?;
     Ok(ps(ProjectStudioPayload::KnowledgeGraphResponse {
         entities: graph
             .entities
@@ -4135,8 +4151,9 @@ fn knowledge_graph_v1(
             .map(|e| KnowledgeGraphEntity {
                 id: e.id,
                 name: e.name,
-                kind: e.kind,
+                kind: String::new(),
                 file_count: e.file_count,
+                passage_count: e.passage_count,
             })
             .collect(),
         relations: graph
@@ -4150,8 +4167,105 @@ fn knowledge_graph_v1(
             .collect(),
         entity_total: graph.entity_total,
         relation_total: graph.relation_total,
-        pending_total: graph.pending_total,
+        pending_total: 0,
     }))
+}
+
+fn tentagraf_status_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody, ProtocolError> {
+    let org = require_read(ctx)?;
+    require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Knowledge,
+        ProjectPermissionLevel::Read,
+    )?;
+    let pool = open_project_pool(project_id)?;
+    let coverage = project_tentagraf::coverage(&pool).map_err(|e| db_error("tentagraf_status", e))?;
+    // A job of this project is running: whatever the counters say now is about
+    // to change, and a second build would queue behind it.
+    let building = !repository::running_jobs(&pool)
+        .map_err(|e| db_error("running_jobs", e))?
+        .is_empty();
+    let status = &coverage.status;
+    let state = if building {
+        "building"
+    } else if status.state == crate::services::tentagraf::GraphState::StaleEmbeddings {
+        "stale"
+    } else if status.documents_failed > 0 {
+        "failed"
+    } else if status.files_without_graph > 0 {
+        "incomplete"
+    } else {
+        "ready"
+    };
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    Ok(ps(ProjectStudioPayload::TentaGrafStatusResponse {
+        status: TentaGrafStatus {
+            state: state.to_string(),
+            enabled: ingest::graph_extraction_enabled(&pool),
+            files_ready: count(status.files_ready),
+            files_without_graph: count(status.files_without_graph),
+            documents_ready: count(status.documents_ready),
+            documents_failed: count(status.documents_failed),
+            passages: status.passages as u64,
+            entities: status.entities as u64,
+            facts: status.facts as u64,
+            synonyms: status.synonyms as u64,
+            graph_version: status.graph_version.max(0) as u64,
+            embedding_model: status.embedding_target_model.clone(),
+            missing_fragments: coverage.missing_fragments,
+            failed_fragments: coverage.failed_fragments,
+            all_fragments: coverage.all_fragments,
+            reembed_texts: (status.passages + status.entities + status.facts) as u64,
+        },
+    }))
+}
+
+/// Queues a TentaGraf build. Writing the graph writes the knowledge base, so
+/// it needs write access to knowledge, like an ingest.
+async fn tentagraf_build_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+    scope: &str,
+) -> Result<MessageBody, ProtocolError> {
+    let org = require_read(ctx)?;
+    let (record, _access) = require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Knowledge,
+        ProjectPermissionLevel::Write,
+    )?;
+    require_active(&record)?;
+    let scope = match scope {
+        "reembed" => None,
+        other => Some(project_tentagraf::BuildScope::parse(other).ok_or_else(|| {
+            ProtocolError::bad_request("scope must be missing, failed, all or reembed")
+        })?),
+    };
+    let pool = open_project_pool(project_id)?;
+    let job_ids = ingest::start_tentagraf_jobs(
+        &ctx.state.db,
+        &ctx.state.router,
+        &pool,
+        &org.org_id,
+        project_id,
+        std::path::Path::new(&record.dir_path),
+        &org.user_id,
+        scope,
+    )
+    .map_err(|e| db_error("tentagraf_build", e))?;
+    activity::record(
+        &pool,
+        &org.user_id,
+        "user",
+        "tentagraf.build_started",
+        "project",
+        project_id,
+        &serde_json::json!({ "jobs": job_ids.len() }).to_string(),
+    );
+    Ok(ps(ProjectStudioPayload::TentaGrafBuildResponse { job_ids }))
 }
 
 fn source_files_list_v1(
@@ -4227,16 +4341,16 @@ async fn source_file_delete_v1(
         let project_id_owned = project_id.to_string();
         let file_id_owned = file_id.to_string();
         tokio::task::spawn_blocking(move || {
-            ingest::delete_file_vectors(&core_db, &org_id, &project_id_owned, &file_id_owned)?;
-            ingest::delete_file_graph(&core_db, &org_id, &project_id_owned, &file_id_owned)?;
-            Ok::<(), anyhow::Error>(())
+            ingest::delete_file_vectors(&core_db, &org_id, &project_id_owned, &file_id_owned)
         })
         .await
         .map_err(|_| ProtocolError::internal("knowledge cleanup task panicked"))?
         .map_err(|e| db_error("delete_knowledge", e))?;
     }
-    let ok = repository::delete_source_file_row(&pool, file_id)
+    let gate = crate::services::tentagraf::write_gate(project_id).await;
+    let ok = repository::delete_source_file_row(&pool, &gate, file_id)
         .map_err(|e| db_error("file_delete", e))?;
+    drop(gate);
     if ok && !file.sha256.is_empty() {
         let refs = repository::blob_ref_count(&pool, &file.sha256)
             .map_err(|e| db_error("blob_ref_count", e))?;
@@ -4366,7 +4480,7 @@ async fn kb_search_v1(
         .ok_or_else(|| ProtocolError::internal("query embedding empty"))?;
 
     let mgr = crate::services::vector_namespace_manager(&ctx.state.db);
-    let scope = ingest::vector_scope(project_id);
+    let scope = crate::services::knowledge::project_vector_scope(project_id);
     let backend = match mgr.get(&org.org_id, &scope, ingest::VECTOR_NAMESPACE) {
         Ok(b) => b,
         Err(VectorError::NamespaceNotFound { .. }) => {
@@ -9190,6 +9304,7 @@ fn spawn_tree_ingest_job(
         source_id: source_id.to_string(),
         job_id: job_id.clone(),
         files: work,
+        mode: ingest::JobMode::Ingest,
     });
     Ok(job_id)
 }
@@ -9442,7 +9557,10 @@ async fn code_source_create(
         added: prepared.iter().map(|f| f.rel_path.clone()).collect(),
         ..Default::default()
     };
-    let (file_ids, _removed) = repository::sync_tree_files(&pool, &source_id, &prepared, &delta)
+    let gate = crate::services::tentagraf::write_gate(&current_record.project_id).await;
+    let synced = repository::sync_tree_files(&pool, &gate, &source_id, &prepared, &delta);
+    drop(gate);
+    let (file_ids, _removed) = synced
         .map_err(|e| db_error("sync_tree_files", e))?;
     let job_id = spawn_tree_ingest_job(ctx, org, &current_record, &pool, &source_id, &file_ids)?;
 
@@ -9579,7 +9697,10 @@ async fn source_refresh_v1(
         ProjectPermissionLevel::Write,
     )?;
     let delta = ingest::diff_tree(&stored, &collected);
-    let (file_ids, removed_ids) = repository::sync_tree_files(&pool, source_id, &collected, &delta)
+    let gate = crate::services::tentagraf::write_gate(project_id).await;
+    let synced = repository::sync_tree_files(&pool, &gate, source_id, &collected, &delta);
+    drop(gate);
+    let (file_ids, removed_ids) = synced
         .map_err(|e| db_error("sync_tree_files", e))?;
     if !removed_ids.is_empty() {
         let core_db = ctx.state.db.clone();
@@ -9588,7 +9709,6 @@ async fn source_refresh_v1(
         tokio::task::spawn_blocking(move || {
             for file_id in &removed_ids {
                 ingest::delete_file_vectors(&core_db, &org_id, &project_owned, file_id)?;
-                ingest::delete_file_graph(&core_db, &org_id, &project_owned, file_id)?;
             }
             Ok::<(), anyhow::Error>(())
         })
@@ -13512,8 +13632,8 @@ mod tests {
     /// access token pasted into the edit form ended up in `sources.config_json`
     /// - a column every project viewer reads back. The token must move into the
     /// encrypted column, and a non-git source must not accept one at all.
-    #[test]
-    fn source_update_never_persists_a_token_in_the_config() {
+    #[tokio::test]
+    async fn source_update_never_persists_a_token_in_the_config() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let _ = crate::project_studio::db::init(&tmp.path().join("projects.db"));
         let dir = tmp.path().join("proj");
@@ -13591,6 +13711,7 @@ mod tests {
             "Repo",
             r#"{"repo_url":"https://example.com/org/repo.git","branch":"main","token":"ghp_topsecret"}"#,
         )
+        .await
         .expect("git update");
 
         let stored = repository::get_source(&pool, "src-git")
@@ -13622,6 +13743,7 @@ mod tests {
             "Strona",
             r#"{"url":"https://example.com/docs","token":"ghp_topsecret"}"#,
         )
+        .await
         .expect_err("url source refuses a token");
         assert_eq!(err.code, ProtocolErrorCode::BadRequest);
         let stored = repository::get_source(&pool, "src-url")
@@ -14738,8 +14860,10 @@ mod tests {
                 added: collected.iter().map(|file| file.rel_path.clone()).collect(),
                 ..Default::default()
             };
-            repository::sync_tree_files(&pool, &source_id, &collected, &delta)
+            let gate = crate::services::tentagraf::write_gate(&project.project_id).await;
+            repository::sync_tree_files(&pool, &gate, &source_id, &collected, &delta)
                 .expect("initial stored files");
+            drop(gate);
             let initial =
                 repository::files_for_ingest(&pool, &source_id, None).expect("initial rows");
             assert_eq!(initial.len(), 1);

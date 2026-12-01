@@ -234,18 +234,21 @@ async function loadDynamicEnumOptions(source, category) {
       await ModelModalities.load();
       return [...ModelModalities.allReasoningLevels(), 'none'].map((level) => ({ value: level, label: level }));
     }
-    if (source === 'projects') {
-      // Project picker (project_knowledge node): active projects only. The
-      // response is already filtered server-side to projects the caller is a
-      // member of (plus admin visibility), so no client-side ACL is applied.
+    if (source === 'knowledge_sources') {
+      // Knowledge source picker (knowledge_search node): the value is the
+      // opaque handle the block takes (`project:<id>`). Projects are the only
+      // kind today; the response is already filtered server-side to projects
+      // the caller is a member of, so no client-side ACL is applied.
       const resp = await ApiBinary.one('projectStudioProjectsListRequest', {
         includeArchived: false,
       }).catch(() => null);
       const rows = Array.isArray(resp?.projects) ? resp.projects : [];
-      return rows.map((p) => ({
-        value: p.projectId || '',
-        label: p.name || p.projectId || '',
-      }));
+      return rows
+        .filter((p) => p.projectId)
+        .map((p) => ({
+          value: `project:${p.projectId}`,
+          label: p.name || p.projectId,
+        }));
     }
     if (source === 'bus_instances') {
       // TentaBus instance picker (`bus_publish`/`bus_consume`/`bus_transform`,

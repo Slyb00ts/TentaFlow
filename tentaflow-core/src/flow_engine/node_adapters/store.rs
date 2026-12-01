@@ -13,11 +13,16 @@ use async_trait::async_trait;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::org::DEFAULT_ORG_ID;
 use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
 use tentaflow_sdk_spec::{FieldType, FieldValue};
 
 const NODE_TYPE: &str = "store";
+
+/// Envelope key listing the indexes a run is asked to (re)build. Without
+/// `"dense"` in it (a TentaGraf build of files indexed earlier) the block does
+/// not write: it checks that the index already holds exactly these fragments
+/// and passes them on, and only a mismatch makes it write the document again.
+pub const META_INDEX_TARGETS: &str = "rag_index_targets";
 
 /// Pojedynczy chunk przygotowany do zapisu: deterministyczny ref_id (z doc_id +
 /// chunk_index) + wektor + tekst.
@@ -36,24 +41,6 @@ pub struct StoreNodeAdapter;
 impl StoreNodeAdapter {
     pub fn new() -> Self {
         Self
-    }
-
-    /// Org-scope: `ctx.org_id` gdy `Some`, w p.p. `DEFAULT_ORG_ID` (lustro vector.rs).
-    fn org_scope(ctx: &ExecutionContext) -> String {
-        ctx.org_id
-            .clone()
-            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string())
-    }
-
-    /// Tożsamość instancji addona - bez niej węzeł nie wie w którą przestrzeń
-    /// pisać, więc odmawia (lustro vector.rs::addon_scope).
-    fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
-        ctx.addon_id.as_deref().ok_or_else(|| {
-            anyhow!(
-                "store: brak tożsamości addona (ctx.addon_id=None) - węzeł store \
-                 wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
-            )
-        })
     }
 
     fn pick_namespace(node: &FlowNode) -> Result<String> {
@@ -224,8 +211,12 @@ impl NodeAdapter for StoreNodeAdapter {
             .ok_or_else(|| anyhow!("store: brak krawędzi wejściowej"))?;
         let envelope = &input.envelope;
 
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("store")?;
+        // A read-only source (a chat) must not be written, and nothing may be
+        // withdrawn from it either, so the check comes before any change.
+        target.require_write("store")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let metric = Self::pick_metric(node)?;
         let doc_id = Self::pick_doc_id(node, envelope)?;
@@ -239,6 +230,35 @@ impl NodeAdapter for StoreNodeAdapter {
         // Faza 1: pełna walidacja chunków PRZED jakimkolwiek zapisem.
         let prepared = Self::parse_chunks(envelope, &doc_id)?;
         let dim = prepared[0].vector.len() as u32;
+
+        let verify_only = envelope
+            .meta
+            .get(META_INDEX_TARGETS)
+            .and_then(|v| v.as_array())
+            .is_some_and(|targets| !targets.iter().any(|t| t.as_str() == Some("dense")));
+        if verify_only {
+            let stored = match ctx.vectors.get(&org, addon, &namespace) {
+                Ok(backend) => {
+                    let expected: Vec<_> = prepared
+                        .iter()
+                        .map(|c| crate::services::vector::doc_vectors::ExpectedFragment {
+                            index: c.chunk_index,
+                            text: &c.text,
+                            vector: &c.vector,
+                        })
+                        .collect();
+                    crate::services::vector::doc_vectors::document_matches(
+                        &*backend, &doc_id, &expected,
+                    )
+                    .map_err(|e| anyhow!("store: verifying the stored document: {e}"))?
+                }
+                Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. }) => false,
+                Err(e) => return Err(anyhow!("store: verifying the stored document: {e}")),
+            };
+            if stored {
+                return Ok(Self::answer(envelope, &namespace, &doc_id, &prepared, 0, false));
+            }
+        }
 
         // Schema pól metadanych: doc_id, chunk_index, text zawsze; collection_id,
         // source_id, path i location gdy caller je poda. Te same nazwy czyta
@@ -423,7 +443,7 @@ impl NodeAdapter for StoreNodeAdapter {
             &field_specs,
             sparse,
             &items,
-            ctx.vector_home.as_deref(),
+            target.vectors_home().as_deref(),
         ) {
             // Cleanup-on-failure: batch jest transakcyjny po stronie quoty i
             // robi jeden insert, ale gdyby częściowo zapisał (błąd backendu po
@@ -439,10 +459,34 @@ impl NodeAdapter for StoreNodeAdapter {
             };
         }
 
+        Ok(Self::answer(
+            envelope,
+            &namespace,
+            &doc_id,
+            &prepared,
+            prepared.len(),
+            verify_only,
+        ))
+    }
+}
+
+impl StoreNodeAdapter {
+    /// The block's output: the report `flow_outcome_to_ingest_response` reads,
+    /// plus every stored fragment with its `ref_id` and vector for the
+    /// TentaGraf branch, which must key its passages exactly as this index.
+    /// `dense_rewritten` = a verification found the stored document out of
+    /// date and it was written again.
+    fn answer(
+        envelope: &FlowEnvelope,
+        namespace: &str,
+        doc_id: &str,
+        prepared: &[PreparedChunk],
+        written: usize,
+        dense_rewritten: bool,
+    ) -> FlowEnvelope {
         // Markdown rekonstrukcji do raportu. Tekstów chunków NIE przepychamy przez
         // ABI (cap 8 MiB → PayloadTooLarge na dużym dokumencie): addon czyta je z
-        // przestrzeni wektorowej `passages` po `doc_id` (te same pola doc_id/
-        // chunk_index/text, które tu zapisaliśmy) do ekstrakcji grafu.
+        // przestrzeni wektorowej `passages` po `doc_id`.
         let markdown = prepared
             .iter()
             .map(|c| c.text.as_str())
@@ -461,29 +505,40 @@ impl NodeAdapter for StoreNodeAdapter {
             .and_then(|v| v.as_u64())
             .filter(|n| *n > 0);
 
+        let fragments: Vec<serde_json::Value> = prepared
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "index": c.chunk_index,
+                    "ref_id": c.ref_id,
+                    "text": c.text,
+                    "embedding": c.vector,
+                })
+            })
+            .collect();
         let mut payload = serde_json::json!({
             "op": "store",
             "namespace": namespace,
             "doc_id": doc_id,
-            "written": prepared.len(),
+            "written": written,
             "markdown": markdown,
             "chunks": prepared.len(),
+            "dense_rewritten": dense_rewritten,
+            "fragments": fragments,
         });
         if let Some(pc) = page_count {
             payload["page_count"] = serde_json::json!(pc);
         }
 
-        let mut out = (**envelope).clone();
+        let mut out = envelope.clone();
         out.payload = FlowValue::Json(payload);
         out.meta.insert(
             "stored_chunks".to_string(),
             serde_json::json!(prepared.len()),
         );
-        Ok(out)
+        out
     }
-}
 
-impl StoreNodeAdapter {
     /// Kasuje listę ref_id z przestrzeni (cleanup-on-failure). Zwraca `Some(msg)`
     /// gdy KTÓRYKOLWIEK delete padł - caller doklei to do błędu ingestu.
     fn rollback(
@@ -559,6 +614,96 @@ mod tests {
         }
     }
 
+    fn payload_field<'a>(out: &'a FlowEnvelope, key: &str) -> &'a serde_json::Value {
+        match &out.payload {
+            FlowValue::Json(v) => &v[key],
+            other => panic!("expected Json, got {other:?}"),
+        }
+    }
+
+    /// The TentaGraf branch keys its passages by the `ref_id` of this index and
+    /// reuses the vectors, so `store` hands both on for every fragment.
+    #[tokio::test]
+    async fn stored_fragments_are_passed_on_with_their_keys_and_vectors() {
+        let ctx = addon_ctx("inst-f", "org-1", stub_vectors());
+        let out = StoreNodeAdapter::new()
+            .execute(
+                &node(json!({"namespace": "passages", "doc_id": "docF"})),
+                &[input(
+                    chunks_payload(&[
+                        (0, "pasaz 0", vec![1.0, 0.0, 0.0]),
+                        (1, "pasaz 1", vec![0.0, 1.0, 0.0]),
+                    ]),
+                    json!({}),
+                )],
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let fragments = payload_field(&out, "fragments").as_array().unwrap().clone();
+        assert_eq!(fragments.len(), 2);
+        for (i, fragment) in fragments.iter().enumerate() {
+            assert_eq!(fragment["index"], i as u64);
+            assert_eq!(
+                fragment["ref_id"].as_u64(),
+                Some(crate::services::vector::doc_vectors::ref_id_for("docF", i as u64))
+            );
+            assert_eq!(fragment["text"], format!("pasaz {i}"));
+            assert_eq!(fragment["embedding"].as_array().unwrap().len(), 3);
+        }
+        assert_eq!(payload_field(&out, "dense_rewritten"), &json!(false));
+    }
+
+    /// A TentaGraf build of an indexed file asks for no dense index: `store`
+    /// verifies what is stored and writes nothing when it matches, and writes
+    /// the document again (and says so) when the chunker's fragments changed.
+    #[tokio::test]
+    async fn a_graph_only_run_verifies_the_stored_fragments() {
+        let vectors = stub_vectors();
+        let ctx = addon_ctx("inst-v", "org-1", vectors.clone());
+        let store = StoreNodeAdapter::new();
+        let config = json!({"namespace": "passages", "doc_id": "docV", "lexical": false});
+        let original = || {
+            chunks_payload(&[
+                (0, "pierwszy fragment", vec![1.0, 0.0, 0.0]),
+                (1, "drugi fragment", vec![0.0, 1.0, 0.0]),
+            ])
+        };
+        store
+            .execute(&node(config.clone()), &[input(original(), json!({}))], &ctx)
+            .await
+            .unwrap();
+        let graph_only = json!({ (META_INDEX_TARGETS): ["tentagraf"] });
+
+        let same = store
+            .execute(&node(config.clone()), &[input(original(), graph_only.clone())], &ctx)
+            .await
+            .unwrap();
+        assert_eq!(payload_field(&same, "written"), &json!(0), "nothing is written");
+        assert_eq!(payload_field(&same, "dense_rewritten"), &json!(false));
+        assert_eq!(payload_field(&same, "fragments").as_array().unwrap().len(), 2);
+
+        let changed = store
+            .execute(
+                &node(config.clone()),
+                &[input(
+                    chunks_payload(&[
+                        (0, "pierwszy fragment", vec![1.0, 0.0, 0.0]),
+                        (1, "drugi fragment po zmianie", vec![0.0, 1.0, 0.0]),
+                        (2, "trzeci fragment", vec![0.0, 0.0, 1.0]),
+                    ]),
+                    graph_only,
+                )],
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(payload_field(&changed, "written"), &json!(3));
+        assert_eq!(payload_field(&changed, "dense_rewritten"), &json!(true));
+        let backend = vectors.get("org-1", "inst-v", "passages").expect("namespace");
+        assert_eq!(backend.count(), 3, "the document was written again");
+    }
+
     #[tokio::test]
     async fn stores_chunks_and_reports_count() {
         let v = stub_vectors();
@@ -595,7 +740,12 @@ mod tests {
     #[tokio::test]
     async fn source_metadata_is_written_to_the_vector() {
         let v = stub_vectors();
-        let ctx = addon_ctx("ps-proj1", "org-1", v.clone());
+        let home = tempfile::tempdir().expect("tempdir");
+        let ctx = knowledge_ctx(
+            crate::services::knowledge::KnowledgeAccess::Write,
+            home.path(),
+            v.clone(),
+        );
         let store = StoreNodeAdapter::new();
 
         let payload = FlowValue::Json(json!({"chunks": [
@@ -613,7 +763,7 @@ mod tests {
             .await
             .unwrap();
 
-        let backend = ctx.vectors.get("org-1", "ps-proj1", "p").unwrap();
+        let backend = ctx.vectors.get("org-1", "ps-p-1", "p").unwrap();
         let out: Vec<String> = ["source_id", "path", "location"]
             .iter()
             .map(|s| s.to_string())
@@ -810,6 +960,62 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("tożsamości addona"), "{err}");
+        assert!(err.to_string().contains("neither a knowledge source"), "{err}");
+    }
+
+    fn knowledge_ctx(
+        access: crate::services::knowledge::KnowledgeAccess,
+        home: &std::path::Path,
+        vectors: Arc<crate::services::vector::NamespaceManager>,
+    ) -> ExecutionContext {
+        let mut ctx = stub_ctx();
+        ctx.vectors = vectors;
+        ctx.knowledge = Some(Arc::new(crate::services::knowledge::KnowledgeScope::for_test(
+            "p-1", "org-1", home, access, None,
+        )));
+        ctx
+    }
+
+    /// A chat holds its source for reading: `store` refuses before touching
+    /// anything, so the source's namespace is not even created.
+    #[tokio::test]
+    async fn a_read_only_source_is_never_written() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let v = stub_vectors();
+        let ctx = knowledge_ctx(crate::services::knowledge::KnowledgeAccess::Read, home.path(), v.clone());
+        let err = StoreNodeAdapter::new()
+            .execute(
+                &node(json!({"namespace": "passages", "doc_id": "docA"})),
+                &[input(chunks_payload(&[(0, "pasaz", vec![1.0, 0.0])]), json!({}))],
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("read-only"), "{err}");
+        assert!(matches!(
+            v.get("org-1", "ps-p-1", "passages"),
+            Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. })
+        ));
+        assert!(!home.path().join("vectors").exists());
+    }
+
+    /// An ingest holds its source for writing: the chunks land in the source's
+    /// namespace, created under the source's own data home.
+    #[tokio::test]
+    async fn a_writable_source_is_written_under_its_data_home() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let v = stub_vectors();
+        let ctx = knowledge_ctx(crate::services::knowledge::KnowledgeAccess::Write, home.path(), v.clone());
+        StoreNodeAdapter::new()
+            .execute(
+                &node(json!({"namespace": "passages", "doc_id": "docA"})),
+                &[input(chunks_payload(&[(0, "pasaz", vec![1.0, 0.0])]), json!({}))],
+                &ctx,
+            )
+            .await
+            .expect("store into the bound source");
+        let backend = v.get("org-1", "ps-p-1", "passages").expect("namespace of the source");
+        assert!(backend.has_ref(crate::services::vector::doc_vectors::ref_id_for("docA", 0)));
+        assert!(home.path().join("vectors").exists());
     }
 }

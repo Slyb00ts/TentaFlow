@@ -2,9 +2,9 @@
 // Plik: flow_engine/node_adapters/vector.rs
 // Opis: VectorNodeAdapter (NODE_TYPE="vector") - węzeł flow upsert/search/hybrid
 //       nad `NamespaceManager` z `ctx.vectors`, scoped do (org, addon_instance,
-//       namespace). Tożsamość instancji bierze z `ctx.addon_id` (RAG E1.0); org z
-//       `ctx.org_id` (fallback DEFAULT_ORG_ID tylko gdy None). Bez `addon_id` →
-//       czytelny błąd zamiast zapisu w cudzą/domyślną przestrzeń.
+//       namespace). The owner is the knowledge source Core bound to the run or
+//       the calling addon instance (`ExecutionContext::storage_scope`); with
+//       neither the block refuses instead of touching someone else's space.
 // Przykład: node config {"op":"search","namespace":"passages","dim":4,"top_k":10}
 // =============================================================================
 
@@ -14,7 +14,6 @@ use async_trait::async_trait;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::org::DEFAULT_ORG_ID;
 use crate::services::vector::backend::{Field, FieldSpec, Fusion, Metric, SparseVector};
 use tentaflow_sdk_spec::{FieldType, FieldValue, Filter};
 
@@ -64,26 +63,6 @@ pub struct VectorNodeAdapter;
 impl VectorNodeAdapter {
     pub fn new() -> Self {
         Self
-    }
-
-    /// Org-scope: `ctx.org_id` gdy `Some`, w p.p. `DEFAULT_ORG_ID`. NIE
-    /// hardkodujemy DEFAULT_ORG_ID - to fallback tylko dla wywołań bez org.
-    fn org_scope(ctx: &ExecutionContext) -> String {
-        ctx.org_id
-            .clone()
-            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string())
-    }
-
-    /// Tożsamość instancji addona z kontekstu. `None` (wywołanie nie-addonowe)
-    /// → błąd: węzeł retrievalu nie wie w którą przestrzeń uderzać, więc odmawia
-    /// zamiast zapisać/czytać z błędnej.
-    fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
-        ctx.addon_id.as_deref().ok_or_else(|| {
-            anyhow!(
-                "vector adapter: brak tożsamości addona (ctx.addon_id=None) - węzeł \
-                 vector wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
-            )
-        })
     }
 
     /// Wybiera `op` z node.config (wymagane). `upsert`|`search`|`hybrid`.
@@ -309,8 +288,10 @@ impl VectorNodeAdapter {
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("vector adapter")?;
+        target.require_write("vector adapter: upsert")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let metric = Self::pick_metric(node)?;
 
@@ -397,7 +378,7 @@ impl VectorNodeAdapter {
                     &p.values,
                     sparse_ns,
                     p.sparse.as_ref(),
-                    ctx.vector_home.as_deref(),
+                    target.vectors_home().as_deref(),
                 )
                 .map_err(|e| anyhow!("vector adapter: upsert: {e}"))?;
             written += 1;
@@ -421,8 +402,9 @@ impl VectorNodeAdapter {
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("vector adapter")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let top_k = Self::parse_top_k(node, envelope)?;
         let query = Self::query_vector(envelope)?;
@@ -583,8 +565,9 @@ impl VectorNodeAdapter {
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("vector adapter")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let top_k = Self::parse_top_k(node, envelope)?;
         let query = Self::query_vector(envelope)?;
@@ -840,7 +823,7 @@ fn hits_to_json(
 
 /// RAG E2.0 - buduje listę cytatów z REALNYCH hitów retrievalu. Każdy cytat to
 /// `{doc_id, chunk_index, text, score}` (+ `path`/`location`, gdy namespace je ma) wyciągnięte z pól wektora (output_fields
-/// muszą zawierać `doc_id`/`chunk_index`/`text`, jak w query.flow.json). `score`
+/// muszą zawierać `doc_id`/`chunk_index`/`text`, jak w agentic.flow.json). `score`
 /// to faktyczny dystans z backendu. To jedyne źródło prawdy o cytatach - addon
 /// NIE buduje ich osobnym SELECT-em.
 fn citations_from_hits<'a>(
@@ -1259,8 +1242,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            err.to_string().contains("brak tożsamości addona"),
-            "błąd ma wskazywać brak addon_id, był: {err}"
+            err.to_string().contains("neither a knowledge source nor a calling addon"),
+            "the error must name the missing owner, was: {err}"
         );
     }
 

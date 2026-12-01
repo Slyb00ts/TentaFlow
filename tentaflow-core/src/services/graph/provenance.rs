@@ -9,22 +9,20 @@
 // document tombstoned a row the other document still relied on.
 //
 // The document reference is a SET instead: `doc_ids`. An upsert UNIONS the
-// incoming set into the stored one (`merge`); a per-document delete drops ONE
-// member (`without_doc`) and tombstones only once the set is `Emptied`. The
-// read-modify-write that a `:put` cannot express is performed by `collection.rs`
+// incoming set into the stored one (`merge`). The read-modify-write that a
+// `:put` cannot express is performed by `collection.rs`
 // inside the per-collection write lock - the same critical section that already
 // makes the quota check+mutate atomic - so two concurrent ingests of different
 // documents cannot lose each other's membership.
 //
 // The rest of the provenance object (source_id, path, flow_node_id, or whatever
 // an addon writes) stays last-writer-wins: it describes the WRITE, nothing reads
-// it back, and only the document set decides what survives a delete.
+// it back.
 //
 // Rows written before this representation carry a scalar `doc_id`, and a Cozo
 // collection has no migration path, so the readers accept that shape as the
 // one-element set it always meant. A provenance that is absent, `null` or
-// unparsable names NO document and is never swept - deleting on a parse failure
-// would make a malformed row match EVERY document.
+// unparsable names NO document.
 
 use serde_json::{Map, Value};
 
@@ -33,17 +31,6 @@ pub const DOC_IDS_KEY: &str = "doc_ids";
 
 /// Pre-set spelling of the same reference: a single document id.
 const LEGACY_DOC_ID_KEY: &str = "doc_id";
-
-/// Outcome of removing one document from a stored provenance.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocRemoval {
-    /// The row does not belong to that document - leave it alone.
-    NotNamed,
-    /// Other documents still name the row; store this provenance instead.
-    Shrunk(String),
-    /// That was the last document naming the row - tombstone it.
-    Emptied,
-}
 
 /// Documents named by a stored provenance JSON, in stored order, deduplicated.
 pub fn doc_ids_of(provenance_json: &str) -> Vec<String> {
@@ -102,27 +89,6 @@ pub fn merge(stored: Option<&str>, incoming: &str) -> String {
     Value::Object(obj).to_string()
 }
 
-/// Removes one document from a stored provenance.
-pub fn without_doc(provenance_json: &str, doc_id: &str) -> DocRemoval {
-    let ids = doc_ids_of(provenance_json);
-    if !ids.iter().any(|id| id == doc_id) {
-        return DocRemoval::NotNamed;
-    }
-    let remaining: Vec<String> = ids.into_iter().filter(|id| id != doc_id).collect();
-    if remaining.is_empty() {
-        return DocRemoval::Emptied;
-    }
-    // The row survives, so the shrunken set has to be written back: a later
-    // delete of one of the remaining documents reads this value, and leaving the
-    // removed id in place would keep the row alive after its last document went.
-    let mut obj = match serde_json::from_str::<Value>(provenance_json) {
-        Ok(Value::Object(map)) => map,
-        _ => Map::new(),
-    };
-    write_doc_ids(&mut obj, remaining);
-    DocRemoval::Shrunk(Value::Object(obj).to_string())
-}
-
 /// Stores `ids` as the canonical set and retires the pre-set spelling, so a row
 /// never carries two sources of truth for the same membership.
 fn write_doc_ids(obj: &mut Map<String, Value>, ids: Vec<String>) {
@@ -169,10 +135,6 @@ mod tests {
     #[test]
     fn a_pre_set_scalar_reads_as_a_one_element_set() {
         assert_eq!(doc_ids_of(r#"{"doc_id":"file-1"}"#), vec!["file-1"]);
-        assert_eq!(
-            without_doc(r#"{"doc_id":"file-1"}"#, "file-1"),
-            DocRemoval::Emptied
-        );
         let merged = merge(Some(r#"{"doc_id":"file-1"}"#), r#"{"doc_ids":["file-2"]}"#);
         assert_eq!(doc_ids_of(&merged), vec!["file-1", "file-2"]);
         assert!(
@@ -188,20 +150,5 @@ mod tests {
     fn unparsable_or_empty_provenance_names_no_document() {
         assert!(doc_ids_of("not json").is_empty());
         assert!(doc_ids_of("null").is_empty());
-        assert_eq!(without_doc("not json", "file-1"), DocRemoval::NotNamed);
-        assert_eq!(without_doc("null", "file-1"), DocRemoval::NotNamed);
-    }
-
-    #[test]
-    fn without_doc_shrinks_when_another_document_remains() {
-        let stored = merge(
-            Some(r#"{"doc_ids":["file-1"]}"#),
-            r#"{"doc_ids":["file-2"]}"#,
-        );
-        let DocRemoval::Shrunk(next) = without_doc(&stored, "file-2") else {
-            panic!("file-1 still names the row");
-        };
-        assert_eq!(doc_ids_of(&next), vec!["file-1"]);
-        assert_eq!(without_doc(&next, "file-1"), DocRemoval::Emptied);
     }
 }

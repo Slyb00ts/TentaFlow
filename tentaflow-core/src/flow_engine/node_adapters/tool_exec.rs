@@ -33,8 +33,9 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::processes::agent_sink as process_sink;
 use crate::project_studio::{
     generation as project_generation, ingest as project_ingest, knowledge as project_knowledge,
-    project_db, summary,
+    summary,
 };
+use crate::services::knowledge::{KnowledgeHandle, KnowledgeScope};
 use crate::services::org::DEFAULT_ORG_ID;
 
 const NODE_TYPE: &str = "tool_exec";
@@ -54,8 +55,8 @@ pub const ANSWER_TOOL_OUTPUTS_META: &str = "harness_answer_tool_outputs";
 /// what the stored turn holds.
 pub const ANSWER_TAIL_META: &str = "harness_answer_tail";
 
-/// Joins the outputs of several calls of the answer tool, as the project flow
-/// tool joins the answers of several projects.
+/// Joins the outputs of several calls of the answer tool, as the knowledge flow
+/// tool joins the answers of several sources.
 const ANSWER_OUTPUTS_SEPARATOR: &str = "\n\n---\n\n";
 
 /// Settles the answer of a turn the model ended without a tool call.
@@ -135,28 +136,29 @@ fn settle_final_answer(out: &mut FlowEnvelope) {
     out.meta.insert(ANSWER_TAIL_META.into(), Value::String(tail));
 }
 
-/// Budget for a `core.project_search` result JSON - headroom under the default
+/// Budget for a `core.knowledge_search` result JSON - headroom under the default
 /// 16k middle-out truncation, so the model always receives intact JSON (a
 /// middle-out cut through JSON would be unparseable).
-const PROJECT_SEARCH_RESULT_BUDGET: usize = 15_000;
+const SEARCH_RESULT_BUDGET: usize = 15_000;
 
-/// Set once a run read the project as a whole (digest, summaries, sources):
+/// Set once a run read a knowledge source as a whole (digest, summaries,
+/// collections):
 /// an answer written from an overview is not checked claim by claim.
 pub const RAG_OVERVIEW_META: &str = "rag_overview_done";
 
-/// Meta key of the project searches a run has already made.
-const PROJECT_QUERIES_META: &str = "project_search_queries";
+/// Meta key of the knowledge searches a run has already made.
+const SEARCH_QUERIES_META: &str = "knowledge_search_queries";
 
 fn normalized_query(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-/// How many wordings one `core.project_search` call may carry.
-const PROJECT_SEARCH_MAX_QUERIES: usize = 6;
+/// How many wordings one `core.knowledge_search` call may carry.
+const SEARCH_MAX_QUERIES: usize = 6;
 
-/// The wordings a `core.project_search` call asks for: `queries`, or the
+/// The wordings a `core.knowledge_search` call asks for: `queries`, or the
 /// single `query` a model writes when it has one thing to look for.
-fn requested_project_queries(args: &Value) -> Vec<String> {
+fn requested_search_queries(args: &Value) -> Vec<String> {
     let mut queries: Vec<String> = Vec::new();
     let listed = args.get("queries").and_then(|v| v.as_array());
     for query in listed
@@ -171,25 +173,25 @@ fn requested_project_queries(args: &Value) -> Vec<String> {
             queries.push(query.to_string());
         }
     }
-    queries.truncate(PROJECT_SEARCH_MAX_QUERIES);
+    queries.truncate(SEARCH_MAX_QUERIES);
     queries
 }
 
-/// What a searched query is remembered under: the wording and the project it
-/// was asked in. The same words in another project are another search.
-fn project_query_key(args: &Value, query: &str) -> String {
-    let project = args
-        .get("project_id")
+/// What a searched query is remembered under: the wording and the source it
+/// was asked in. The same words in another source are another search.
+fn search_query_key(args: &Value, query: &str) -> String {
+    let source = args
+        .get("source")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .unwrap_or_default();
-    format!("{project}\u{1f}{}", normalized_query(query))
+    format!("{source}\u{1f}{}", normalized_query(query))
 }
 
-fn asked_project_queries(envelope: &FlowEnvelope) -> Vec<String> {
+fn asked_search_queries(envelope: &FlowEnvelope) -> Vec<String> {
     envelope
         .meta
-        .get(PROJECT_QUERIES_META)
+        .get(SEARCH_QUERIES_META)
         .and_then(|v| v.as_array())
         .map(|list| {
             list.iter()
@@ -203,19 +205,19 @@ fn asked_project_queries(envelope: &FlowEnvelope) -> Vec<String> {
 /// search flow's blocks and the chat read the same key.
 pub const RAG_CITATIONS_META: &str = "rag_citations";
 
-/// How many search hits the reranker reads for each one `core.project_search`
+/// How many search hits the reranker reads for each one `core.knowledge_search`
 /// returns: the search order alone put the wanted provision outside the first
 /// eight often enough that an agent gave up after one call.
-const PROJECT_SEARCH_POOL_FACTOR: usize = 4;
+const SEARCH_POOL_FACTOR: usize = 4;
 
-/// Longest fragment text `core.project_search` returns whole. A fragment is one
+/// Longest fragment text `core.knowledge_search` returns whole. A fragment is one
 /// provision; the answer usually stands past its first sentences.
-const PROJECT_SEARCH_FRAGMENT_CHARS: usize = 6_000;
+const SEARCH_FRAGMENT_CHARS: usize = 6_000;
 
-/// How many first hits of the search order `core.project_search` returns
+/// How many first hits of the search order `core.knowledge_search` returns
 /// without asking the reranker - the same guard as the reranker block's
 /// `keep_top` in the search flow.
-const PROJECT_SEARCH_KEEP_TOP: usize = 2;
+const SEARCH_KEEP_TOP: usize = 2;
 
 /// Human-wait budget for a permission grant card (§3.13 B). A grant has no
 /// model-supplied timeout (unlike ask_user), so it uses the shared default.
@@ -240,11 +242,11 @@ pub const READ_ONLY_CORE_TOOLS: [CoreToolName; 13] = [
     CoreToolName::CodeSearch,
     CoreToolName::WorkspaceInfo,
     CoreToolName::AgentList,
-    CoreToolName::ProjectSearch,
-    CoreToolName::ProjectListSources,
-    CoreToolName::ProjectList,
-    CoreToolName::ProjectFileSummaries,
-    CoreToolName::ProjectDigest,
+    CoreToolName::KnowledgeSearch,
+    CoreToolName::KnowledgeSources,
+    CoreToolName::KnowledgeList,
+    CoreToolName::KnowledgeFileSummaries,
+    CoreToolName::KnowledgeDigest,
 ];
 
 const DEFAULT_PERMISSION_TIMEOUT: Duration = Duration::from_secs(DEFAULT_INTERACTION_TIMEOUT_SECS);
@@ -367,35 +369,30 @@ impl ToolExecNodeAdapter {
         self
     }
 
-    /// One question to one project through `flow_id`, bound and finished the
-    /// way the project's chat does it: the vector scope is minted here after
-    /// the membership check, and the answer leaves through `finish_answer`.
-    async fn ask_project(
+    /// One question to one knowledge source through `flow_id`, bound and
+    /// finished the way the source's chat does it: the scope is minted here
+    /// after the access check, and the answer leaves through `finish_answer`.
+    async fn ask_source(
         runner: &SubflowRunner,
         ctx: &ExecutionContext,
         flow_id: &str,
         org: &str,
         user_id: &str,
-        project_id: &str,
+        handle: &KnowledgeHandle,
         question: &str,
     ) -> Result<String> {
-        let record = project_knowledge::require_member(org, project_id, user_id)?;
-        let project_model = crate::project_studio::rag_settings::search_target(project_id)
-            .and_then(|(_, model)| model);
-        let envelope = crate::project_studio::rag_settings::search_envelope(
-            question.to_string(),
-            project_id,
-            None,
-            project_model,
-        );
+        let scope = KnowledgeScope::for_project(org, handle.project_id(), user_id)?;
+        let label = scope.label().to_string();
+        let envelope =
+            crate::project_studio::rag_settings::search_envelope(question.to_string(), None);
         let mut child = ctx.clone();
-        child.addon_id = Some(crate::project_studio::ingest::vector_scope(project_id));
+        child.knowledge = Some(Arc::new(scope));
         // The flow answers the question it was handed, not the caller's chat.
         child.session_id = None;
         let answered = runner.run(flow_id, envelope, &child, 1, false).await?;
         // Access is read again after the run: it may have been withdrawn
         // while the flow worked.
-        project_knowledge::require_member(org, project_id, user_id)?;
+        project_knowledge::require_member(org, handle.project_id(), user_id)?;
         let settled = crate::project_studio::citations::finish_answer(
             answered.payload.as_text().unwrap_or_default(),
             &answered.meta,
@@ -416,22 +413,21 @@ impl ToolExecNodeAdapter {
                 }
             }
         }
-        let mut answer = format!("Project: {}\n{}", record.name, settled.text.trim());
+        let mut answer = format!("Source: {label}\n{}", settled.text.trim());
         if !files.is_empty() {
-            answer.push_str(&format!("\nSources: {}", files.join(", ")));
+            answer.push_str(&format!("\nFiles: {}", files.join(", ")));
         }
         Ok(answer)
     }
 
     /// A flow called as a tool (`agents::flow_tools`). The model supplies the
-    /// question and, for a project flow, candidate project ids; which projects
-    /// are asked is decided here, after the access check.
+    /// question and, for a knowledge flow, candidate source handles; which
+    /// sources are asked is decided here, after the access check.
     async fn run_flow_tool_call(
         service: &AgentService,
         flows: Option<&Arc<SubflowRunner>>,
         ctx: &ExecutionContext,
         principal: &AgentPrincipal,
-        envelope: &FlowEnvelope,
         call: &LlmToolCall,
     ) -> ToolCallResult {
         use crate::agents::flow_tools;
@@ -485,60 +481,51 @@ impl ToolExecNodeAdapter {
                     Err(e) => return error_result(call, e.to_string()),
                 }
             }
-            FlowToolTarget::Project => {
+            FlowToolTarget::Knowledge => {
                 let org = ctx
                     .org_id
                     .clone()
                     .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
-                let mut project_ids = string_array(&args, "project_ids");
-                if project_ids.is_empty() {
-                    // A run started inside a project already names it in the
-                    // entry point's stamp.
-                    if let Some(id) = envelope
-                        .meta
-                        .get("project_id")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                    {
-                        project_ids.push(id.to_string());
+                // The model's handles first; then the source Core bound to the
+                // run (a chat inside a project); then every source the user
+                // may read.
+                let mut sources = string_array(&args, "sources");
+                if sources.is_empty() {
+                    if let Some(scope) = ctx.knowledge.as_deref() {
+                        sources.push(scope.handle().to_string());
                     }
                 }
-                if project_ids.is_empty() {
-                    project_ids = match project_knowledge::readable_projects(&org, user_id) {
-                        Ok(projects) => projects.into_iter().map(|(id, _)| id).collect(),
+                if sources.is_empty() {
+                    sources = match project_knowledge::readable_projects(&org, user_id) {
+                        Ok(projects) => projects
+                            .into_iter()
+                            .map(|record| KnowledgeHandle::Project(record.project_id).to_string())
+                            .collect(),
                         Err(e) => return error_result(call, e.to_string()),
                     };
                 }
-                if project_ids.is_empty() {
-                    return error_result(call, "the user has no project to ask".to_string());
+                if sources.is_empty() {
+                    return error_result(call, "the user has no knowledge source to ask".to_string());
                 }
-                let skipped = project_ids
-                    .len()
-                    .saturating_sub(flow_tools::MAX_ASKED_PROJECTS);
-                project_ids.truncate(flow_tools::MAX_ASKED_PROJECTS);
-                let asked = futures::future::join_all(project_ids.iter().map(|project_id| {
-                    Self::ask_project(
-                        runner,
-                        ctx,
-                        &tool.flow_id,
-                        &org,
-                        user_id,
-                        project_id,
-                        question,
-                    )
+                let skipped = sources.len().saturating_sub(flow_tools::MAX_ASKED_SOURCES);
+                sources.truncate(flow_tools::MAX_ASKED_SOURCES);
+                let asked = futures::future::join_all(sources.iter().map(|raw| async {
+                    let handle = KnowledgeHandle::parse(raw)?;
+                    Self::ask_source(runner, ctx, &tool.flow_id, &org, user_id, &handle, question)
+                        .await
                 }))
                 .await;
-                // Plain text, one block per project: a small model reads an
+                // Plain text, one block per source: a small model reads an
                 // answer far better than the same answer escaped inside JSON.
                 let mut blocks = Vec::with_capacity(asked.len());
                 let mut answered = 0;
-                for (project_id, outcome) in project_ids.iter().zip(asked) {
+                for (source, outcome) in sources.iter().zip(asked) {
                     blocks.push(match outcome {
                         Ok(answer) => {
                             answered += 1;
                             answer
                         }
-                        Err(e) => format!("Project {project_id}: not asked - {e}"),
+                        Err(e) => format!("Source {source}: not asked - {e}"),
                     });
                 }
                 let mut output = blocks.join("\n\n---\n\n");
@@ -547,7 +534,7 @@ impl ToolExecNodeAdapter {
                 }
                 if skipped > 0 {
                     output.push_str(&format!(
-                        "\n\n{skipped} more projects were not asked; name them in project_ids to ask them."
+                        "\n\n{skipped} more sources were not asked; name them in sources to ask them."
                     ));
                 }
                 output
@@ -610,9 +597,9 @@ impl ToolExecNodeAdapter {
     /// True for the Project Studio knowledge builtins - async (the query
     /// embedding goes through `ctx.embeddings`), so they must never fall
     /// through to the synchronous core path.
-    fn is_project_knowledge(name: &str) -> bool {
+    fn is_knowledge(name: &str) -> bool {
         CoreToolName::from_public_name(name)
-            .map(|c| c.is_project_knowledge())
+            .map(|c| c.is_knowledge())
             .unwrap_or(false)
     }
 
@@ -825,11 +812,11 @@ impl ToolExecNodeAdapter {
     }
 
     /// Orders a pool of search hits by the reranking model and keeps `top_k`.
-    /// The first `PROJECT_SEARCH_KEEP_TOP` hits of the search order stay in
+    /// The first `SEARCH_KEEP_TOP` hits of the search order stay in
     /// the result whatever the model scores: it judges prose and can turn down the table
     /// or the bare rate that was asked for. Without a reranker the search
     /// order stands - an agent must still be able to search.
-    async fn rerank_project_hits(
+    async fn rerank_hits(
         ctx: &ExecutionContext,
         query: &str,
         pool: Vec<project_knowledge::KnowledgeHit>,
@@ -851,7 +838,7 @@ impl ToolExecNodeAdapter {
                 provenance: ctx.provenance(),
             })
             .await;
-        let mut order: Vec<usize> = (0..PROJECT_SEARCH_KEEP_TOP.min(pool.len())).collect();
+        let mut order: Vec<usize> = (0..SEARCH_KEEP_TOP.min(pool.len())).collect();
         let mut pool: Vec<Option<project_knowledge::KnowledgeHit>> =
             pool.into_iter().map(Some).collect();
         let reranked = response.is_ok();
@@ -869,12 +856,12 @@ impl ToolExecNodeAdapter {
                         .results
                         .into_iter()
                         .map(|result| result.index)
-                        .filter(|index| *index >= PROJECT_SEARCH_KEEP_TOP && *index < pool.len()),
+                        .filter(|index| *index >= SEARCH_KEEP_TOP && *index < pool.len()),
                 );
             }
             Err(error) => {
-                tracing::warn!("core.project_search: reranker unavailable, search order kept: {error}");
-                order.extend(PROJECT_SEARCH_KEEP_TOP..pool.len());
+                tracing::warn!("core.knowledge_search: reranker unavailable, search order kept: {error}");
+                order.extend(SEARCH_KEEP_TOP..pool.len());
             }
         }
         order.truncate(top_k);
@@ -890,12 +877,12 @@ impl ToolExecNodeAdapter {
         hits
     }
 
-    /// One `core.project_search` call over `targets` - the project the call or
-    /// the conversation names, or every project the user may read when
-    /// neither does. Each target carries the name its hits are marked with
-    /// (empty for a single named project).
+    /// One `core.knowledge_search` call over `targets` - `(project id, label)`
+    /// of the source the call or the conversation names, or of every source
+    /// the user may read when neither does. The label marks each hit (empty
+    /// for a single named source).
     #[allow(clippy::too_many_arguments)]
-    async fn search_projects(
+    async fn search_sources(
         ctx: &ExecutionContext,
         envelope: &FlowEnvelope,
         call: &LlmToolCall,
@@ -908,14 +895,14 @@ impl ToolExecNodeAdapter {
         // same words find the same fragments, so a repeat is dropped,
         // and a call made of repeats alone is refused with the one
         // thing that helps: a reason to change the words.
-        let asked = asked_project_queries(envelope);
-        let requested = requested_project_queries(args);
+        let asked = asked_search_queries(envelope);
+        let requested = requested_search_queries(args);
         if requested.is_empty() {
             return error_result(call, "missing required argument 'queries'".to_string());
         }
         let queries: Vec<String> = requested
             .into_iter()
-            .filter(|query| !asked.contains(&project_query_key(args, query)))
+            .filter(|query| !asked.contains(&search_query_key(args, query)))
             .collect();
         if queries.is_empty() {
             return error_result(
@@ -960,7 +947,7 @@ impl ToolExecNodeAdapter {
         };
         // The reranking model reads every fragment of every pool, so
         // several wordings share the depth one wording would get.
-        let pool_size = (top_k * PROJECT_SEARCH_POOL_FACTOR / queries.len())
+        let pool_size = (top_k * SEARCH_POOL_FACTOR / queries.len())
             .max(top_k)
             .min(project_knowledge::MAX_TOP_K as usize);
         let mut pools = Vec::with_capacity(queries.len());
@@ -988,7 +975,7 @@ impl ToolExecNodeAdapter {
                 }
             }
             // Scores of different collections are not one scale, so several
-            // projects give their fragments in turns, best of each first. Each
+            // sources give their fragments in turns, best of each first. Each
             // keeps the depth a search of it alone would have, up to what the
             // reranking model is asked to read at once.
             let merged = (pool_size * targets.len()).min(project_knowledge::MAX_TOP_K as usize);
@@ -1002,14 +989,14 @@ impl ToolExecNodeAdapter {
             queries
                 .iter()
                 .zip(pools)
-                .map(|(query, pool)| Self::rerank_project_hits(ctx, query, pool, top_k)),
+                .map(|(query, pool)| Self::rerank_hits(ctx, query, pool, top_k)),
         )
         .await;
         let hits = project_knowledge::interleave_hits(ranked, top_k);
         let output = project_knowledge::hits_to_json_bounded(
             &hits,
-            PROJECT_SEARCH_FRAGMENT_CHARS,
-            PROJECT_SEARCH_RESULT_BUDGET,
+            SEARCH_FRAGMENT_CHARS,
+            SEARCH_RESULT_BUDGET,
         );
         ToolCallResult {
             tool_call_id: call.id.clone(),
@@ -1019,14 +1006,15 @@ impl ToolExecNodeAdapter {
         }
     }
 
-    /// Runs one `core.project_search` / `core.project_list_sources` call.
-    /// The principal's user must be a member of the project (the shared
-    /// membership gate answers non-members and missing projects identically,
-    /// so an agent cannot probe project existence). Search shares the exact
-    /// node-adapter pipeline: `rag-embeddings` query embedding + the project's
-    /// `passages` namespace, with the result JSON bounded to fit the tool
-    /// budget intact.
-    async fn run_project_knowledge_call(
+    /// Runs one knowledge tool call. The source is the call's `source` handle,
+    /// else the one Core bound to the run (a chat inside a project), and only
+    /// a search may go on to every source the user may read. The principal's
+    /// user must be allowed to read the source; a refused source and a missing
+    /// one answer identically, so an agent cannot probe which exist. Search
+    /// shares the node-adapter pipeline: `rag-embeddings` query embedding + the
+    /// source's `passages` namespace, with the result JSON bounded to fit the
+    /// tool budget intact.
+    async fn run_knowledge_call(
         ctx: &ExecutionContext,
         principal: &AgentPrincipal,
         envelope: &FlowEnvelope,
@@ -1046,8 +1034,9 @@ impl ToolExecNodeAdapter {
             .org_id
             .clone()
             .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
-        if CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectList) {
-            return match project_knowledge::readable_projects_json(&org, user_id) {
+        let tool = CoreToolName::from_public_name(&call.name);
+        if tool == Some(CoreToolName::KnowledgeList) {
+            return match project_knowledge::readable_sources_json(&org, user_id) {
                 Ok(output) => ToolCallResult {
                     tool_call_id: call.id.clone(),
                     name: call.name.clone(),
@@ -1057,52 +1046,54 @@ impl ToolExecNodeAdapter {
                 Err(e) => error_result(call, e.to_string()),
             };
         }
-        // A run started inside a project (its chat) already names the project
-        // in the entry point's stamp; the model then need not repeat an id.
-        let named = args
-            .get("project_id")
+        let named = match args
+            .get("source")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                envelope
-                    .meta
-                    .get("project_id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-            });
-        let is_search =
-            CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectSearch);
-        let Some(project_id) = named else {
-            if !is_search {
-                return error_result(call, "missing required argument 'project_id'".to_string());
-            }
-            // A question that names no project is asked of every project the
-            // user may read: the model need not guess which one holds it.
-            let mut targets = match project_knowledge::readable_projects(&org, user_id) {
-                Ok(targets) => targets,
+            .filter(|s| !s.trim().is_empty())
+        {
+            Some(raw) => match KnowledgeHandle::parse(raw) {
+                Ok(handle) => Some(handle),
                 Err(e) => return error_result(call, e.to_string()),
-            };
-            targets.truncate(project_knowledge::MAX_SEARCHED_PROJECTS);
-            return Self::search_projects(ctx, envelope, call, &args, &org, user_id, targets).await;
+            },
+            None => ctx.knowledge.as_deref().map(|scope| scope.handle()),
         };
-        if let Err(e) = project_knowledge::require_member(&org, project_id, user_id) {
-            return error_result(call, e.to_string());
-        }
+        let is_search = tool == Some(CoreToolName::KnowledgeSearch);
+        let Some(handle) = named else {
+            if !is_search {
+                return error_result(call, "missing required argument 'source'".to_string());
+            }
+            // A question that names no source is asked of every source the
+            // user may read: the model need not guess which one holds it.
+            let mut targets: Vec<(String, String)> =
+                match project_knowledge::readable_projects(&org, user_id) {
+                    Ok(projects) => projects
+                        .into_iter()
+                        .map(|record| (record.project_id, record.name))
+                        .collect(),
+                    Err(e) => return error_result(call, e.to_string()),
+                };
+            targets.truncate(project_knowledge::MAX_SEARCHED_SOURCES);
+            return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
+        };
+        let scope = match KnowledgeScope::for_project(&org, handle.project_id(), user_id) {
+            Ok(scope) => scope,
+            Err(e) => return error_result(call, e.to_string()),
+        };
         if is_search {
-            let targets = vec![(project_id.to_string(), String::new())];
-            return Self::search_projects(ctx, envelope, call, &args, &org, user_id, targets).await;
+            let targets = vec![(scope.source_id().to_string(), String::new())];
+            return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
         }
 
-        let outcome = match CoreToolName::from_public_name(&call.name) {
-            Some(CoreToolName::ProjectListSources) => {
-                project_knowledge::list_sources_json(project_id)
+        let outcome = match tool {
+            Some(CoreToolName::KnowledgeSources) => {
+                scope.catalog().and_then(|catalog| catalog.sources_json())
             }
-            Some(CoreToolName::ProjectFileSummaries) => {
+            Some(CoreToolName::KnowledgeFileSummaries) => {
                 let source_ids = string_array(&args, "source_ids");
                 let file_ids = string_array(&args, "file_ids");
-                project_db::open(project_id).and_then(|pool| {
+                scope.catalog().and_then(|catalog| {
                     let (rows, total) = if !file_ids.is_empty() {
-                        let rows = summary::summaries_for_files(&pool, &file_ids)?;
+                        let rows = catalog.summaries_for(&file_ids)?;
                         let total = rows.len() as u32;
                         (rows, total)
                     } else if args.get("mode").and_then(|v| v.as_str()) == Some("random") {
@@ -1111,7 +1102,7 @@ impl ToolExecNodeAdapter {
                             .and_then(|v| v.as_u64())
                             .unwrap_or(5)
                             .clamp(1, 50) as u32;
-                        let rows = summary::random_summaries(&pool, &source_ids, count)?;
+                        let rows = catalog.random_summaries(&source_ids, count)?;
                         let total = rows.len() as u32;
                         (rows, total)
                     } else {
@@ -1122,7 +1113,7 @@ impl ToolExecNodeAdapter {
                             .and_then(|v| v.as_u64())
                             .unwrap_or(20)
                             .clamp(1, 200) as u32;
-                        summary::list_summaries(&pool, &source_ids, offset, limit)?
+                        catalog.list_summaries(&source_ids, offset, limit)?
                     };
                     Ok(summary::summaries_to_json_bounded(
                         &rows,
@@ -1131,7 +1122,7 @@ impl ToolExecNodeAdapter {
                     ))
                 })
             }
-            Some(CoreToolName::ProjectDigest) => {
+            Some(CoreToolName::KnowledgeDigest) => {
                 let source_ids = string_array(&args, "source_ids");
                 let file_ids = string_array(&args, "file_ids");
                 let focus = args.get("focus").and_then(|v| v.as_str()).unwrap_or("");
@@ -1140,21 +1131,20 @@ impl ToolExecNodeAdapter {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(3000)
                     .clamp(256, summary::SUMMARY_MAX_TOKENS as u64) as u32;
-                let selection = project_db::open(project_id).and_then(|pool| {
+                let selection = scope.catalog().and_then(|catalog| {
                     if !file_ids.is_empty() {
-                        let rows = summary::summaries_for_files(&pool, &file_ids)?;
+                        let rows = catalog.summaries_for(&file_ids)?;
                         let total = rows.len() as u32;
                         Ok((rows, total))
                     } else if let Some(count) = args.get("random_count").and_then(|v| v.as_u64()) {
-                        let rows = summary::random_summaries(
-                            &pool,
+                        let rows = catalog.random_summaries(
                             &source_ids,
                             (count as u32).clamp(1, summary::MAX_DIGEST_FILES),
                         )?;
                         let total = rows.len() as u32;
                         Ok((rows, total))
                     } else {
-                        summary::list_summaries(&pool, &source_ids, 0, summary::MAX_DIGEST_FILES)
+                        catalog.list_summaries(&source_ids, 0, summary::MAX_DIGEST_FILES)
                     }
                 });
                 match selection {
@@ -1172,7 +1162,7 @@ impl ToolExecNodeAdapter {
                         let outcome =
                             summary::digest_rows(&model, rows, total, focus, budget).await;
                         if let Err(error) =
-                            project_knowledge::require_member(&org, project_id, user_id)
+                            project_knowledge::require_member(&org, scope.source_id(), user_id)
                         {
                             return error_result(call, error.to_string());
                         }
@@ -1181,10 +1171,7 @@ impl ToolExecNodeAdapter {
                     Err(e) => Err(e),
                 }
             }
-            _ => Err(anyhow!(
-                "tool '{}' is not a project knowledge call",
-                call.name
-            )),
+            _ => Err(anyhow!("tool '{}' is not a knowledge call", call.name)),
         };
         match outcome {
             Ok(output) => ToolCallResult {
@@ -1694,9 +1681,9 @@ impl ToolExecNodeAdapter {
                 ),
             }
         } else if crate::agents::flow_tools::is_flow_tool(&call.name) {
-            Self::run_flow_tool_call(service, flows, ctx, principal, envelope, call).await
-        } else if Self::is_project_knowledge(&call.name) {
-            Self::run_project_knowledge_call(ctx, &principal, envelope, call).await
+            Self::run_flow_tool_call(service, flows, ctx, principal, call).await
+        } else if Self::is_knowledge(&call.name) {
+            Self::run_knowledge_call(ctx, &principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
             Self::run_case_save_call(ctx, &principal, envelope, call).await
         } else if Self::is_code_studio(&call.name) {
@@ -1999,7 +1986,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
 
         let mut results = results;
         for result in results.iter_mut().filter(|r| {
-            r.success && CoreToolName::from_public_name(&r.name) == Some(CoreToolName::ProjectSearch)
+            r.success && CoreToolName::from_public_name(&r.name) == Some(CoreToolName::KnowledgeSearch)
         }) {
             if let Ok(mut parsed) = serde_json::from_str::<Value>(&result.content) {
                 project_knowledge::label_hits(&mut parsed, &mut citations);
@@ -2023,9 +2010,9 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 && matches!(
                     CoreToolName::from_public_name(&r.name),
                     Some(
-                        CoreToolName::ProjectDigest
-                            | CoreToolName::ProjectFileSummaries
-                            | CoreToolName::ProjectListSources
+                        CoreToolName::KnowledgeDigest
+                            | CoreToolName::KnowledgeFileSummaries
+                            | CoreToolName::KnowledgeSources
                     )
                 )
         }) {
@@ -2040,13 +2027,13 @@ impl NodeAdapter for ToolExecNodeAdapter {
         if overview {
             out.meta.insert(RAG_OVERVIEW_META.into(), Value::Bool(true));
         }
-        let mut asked = asked_project_queries(&out);
+        let mut asked = asked_search_queries(&out);
         let asked_before = asked.len();
         // Only a search that ran: a call refused before it searched (a project
         // name in place of an id) left no fragments, and counting its words as
         // asked would refuse the corrected call that repeats them.
         for call in calls.iter().filter(|call| {
-            CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectSearch)
+            CoreToolName::from_public_name(&call.name) == Some(CoreToolName::KnowledgeSearch)
                 && results
                     .iter()
                     .any(|result| result.tool_call_id == call.id && result.success)
@@ -2054,8 +2041,8 @@ impl NodeAdapter for ToolExecNodeAdapter {
             let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
                 continue;
             };
-            for query in requested_project_queries(&args) {
-                let query = project_query_key(&args, &query);
+            for query in requested_search_queries(&args) {
+                let query = search_query_key(&args, &query);
                 if !asked.contains(&query) {
                     asked.push(query);
                 }
@@ -2063,7 +2050,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
         }
         if asked.len() > asked_before {
             out.meta
-                .insert(PROJECT_QUERIES_META.into(), serde_json::json!(asked));
+                .insert(SEARCH_QUERIES_META.into(), serde_json::json!(asked));
         }
 
         // The answer tool's output is kept whole, before the model-facing copy
@@ -2802,8 +2789,8 @@ mod tests {
             "core.code_search",
             "core.workspace_info",
             "core.agent_list",
-            "core.project_search",
-            "core.project_list_sources",
+            "core.knowledge_search",
+            "core.knowledge_sources",
         ] {
             assert!(
                 ToolExecNodeAdapter::is_parallel_safe(name, &[]),
@@ -2930,9 +2917,9 @@ mod tests {
     /// A search refused before it ran leaves its words free: the corrected
     /// call repeats them and must not be told they were already searched.
     #[tokio::test]
-    async fn a_refused_project_search_does_not_use_up_its_queries() {
+    async fn a_refused_knowledge_search_does_not_use_up_its_queries() {
         let pool = db();
-        seed_agent(&pool, "search-agent", r#"["core.project_search"]"#);
+        seed_agent(&pool, "search-agent", r#"["core.knowledge_search"]"#);
         let mut ctx = stub_ctx();
         ctx.user_id = Some("u1".into());
         ctx.org_id = Some("org-1".into());
@@ -2942,22 +2929,136 @@ mod tests {
             .messages
             .push(assistant_with_calls(vec![LlmToolCall {
                 id: "by-name".into(),
-                name: "core.project_search".into(),
-                arguments: json!({"project_id":"Taxes","queries":["tax-free amount"]}).to_string(),
+                name: "core.knowledge_search".into(),
+                arguments: json!({"source":"Taxes","queries":["tax-free amount"]}).to_string(),
             }]));
         let out = ToolExecNodeAdapter::new(service(pool))
             .execute(&node(json!({})), &[input(env)], &ctx)
             .await
             .expect("a refusal is a tool result");
         assert!(
-            out.meta.get(PROJECT_QUERIES_META).is_none(),
+            out.meta.get(SEARCH_QUERIES_META).is_none(),
             "{:?}",
             out.meta
         );
     }
 
+    /// Which source `core.knowledge_search` reads, with the precedence the
+    /// project tool always had: the call's `source` handle, else the source
+    /// Core bound to the run, and never a `project_id` written into meta. A
+    /// handle of a source the user may not read, or of another kind, is
+    /// refused exactly like a missing one and leaks nothing.
     #[tokio::test]
-    async fn project_search_rechecks_access_after_a_real_delayed_embedding() {
+    async fn knowledge_search_reads_the_bound_or_named_source_and_refuses_others() {
+        use crate::flow_engine::dispatchers::{EmbeddingsDispatcher, EmbeddingsResponse};
+        use crate::project_studio::ingest::access_test_support::seed_passage;
+        use crate::project_studio::{models::MemberInput, repository as project_repository};
+
+        struct FixedEmbeddings;
+        #[async_trait]
+        impl EmbeddingsDispatcher for FixedEmbeddings {
+            async fn embed(&self, req: EmbeddingsRequest) -> Result<EmbeddingsResponse> {
+                Ok(EmbeddingsResponse {
+                    vectors: req.inputs.iter().map(|_| vec![0.1, 0.2, 0.3]).collect(),
+                    usage: Default::default(),
+                })
+            }
+        }
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let _ = crate::project_studio::db::init(&root.path().join("projects.db"));
+        let org = "org-knowledge-scope";
+        let actor = format!("reader-{}", uuid::Uuid::new_v4());
+        let vectors = crate::flow_engine::node_adapter::test_support::stub_vectors();
+        let project = |label: &str, member: bool| -> String {
+            let id = format!("ks-{}-{}", label.to_lowercase(), uuid::Uuid::new_v4());
+            let dir = root.path().join(&id);
+            std::fs::create_dir_all(&dir).expect("project dir");
+            let members = if member {
+                vec![MemberInput {
+                    user_id: actor.clone(),
+                    functions: vec!["developer".into()],
+                    project_admin: false,
+                    expires_at: None,
+                }]
+            } else {
+                Vec::new()
+            };
+            project_repository::create_project(
+                &id, org, &id, "", "custom", "[\"knowledge\"]", "owner", &dir.to_string_lossy(),
+                "", None, false, false, false, &members,
+            )
+            .expect("project");
+            seed_passage(&vectors, org, &id, &format!("PASSAGE-{label}"));
+            id
+        };
+        let a = project("A", true);
+        let b = project("B", true);
+        let c = project("C", false);
+
+        let pool = db();
+        seed_agent(&pool, "search-agent", r#"["core.knowledge_search"]"#);
+        let mut ctx = stub_ctx();
+        ctx.user_id = Some(actor.clone());
+        ctx.org_id = Some(org.into());
+        ctx.vectors = vectors.clone();
+        ctx.embeddings = Arc::new(FixedEmbeddings);
+        ctx.knowledge = Some(Arc::new(
+            crate::services::knowledge::KnowledgeScope::for_project(org, &a, &actor)
+                .expect("the run is bound to A"),
+        ));
+        let search = |args: Value, meta_project: Option<&str>| {
+            let pool = pool.clone();
+            let ctx = ctx.clone();
+            let meta_project = meta_project.map(str::to_string);
+            async move {
+                let mut env = FlowEnvelope::empty();
+                env.meta.insert("agent_id".into(), json!("search-agent"));
+                if let Some(project) = meta_project {
+                    env.meta.insert("project_id".into(), json!(project));
+                }
+                env.context.messages.push(assistant_with_calls(vec![LlmToolCall {
+                    id: "s1".into(),
+                    name: "core.knowledge_search".into(),
+                    arguments: args.to_string(),
+                }]));
+                let out = ToolExecNodeAdapter::new(service(pool))
+                    .execute(&node(json!({})), &[input(env)], &ctx)
+                    .await
+                    .expect("a tool result");
+                let reply = out
+                    .context
+                    .messages
+                    .iter()
+                    .find(|m| m.role == ChatRole::Tool)
+                    .expect("tool result");
+                let ChatMessageContent::Text(text) = &reply.content else {
+                    panic!("tool result must be text")
+                };
+                text.clone()
+            }
+        };
+
+        let bound = search(json!({"queries": ["q"]}), Some(&b)).await;
+        assert!(bound.contains("PASSAGE-A"), "{bound}");
+        assert!(!bound.contains("PASSAGE-B"), "meta must not choose the source: {bound}");
+
+        let named = search(json!({"source": format!("project:{b}"), "queries": ["q2"]}), None).await;
+        assert!(named.contains("PASSAGE-B") && !named.contains("PASSAGE-A"), "{named}");
+
+        for refused in [format!("project:{c}"), "addon:notes".to_string(), "project:../x".to_string()] {
+            let denied = search(json!({"source": refused, "queries": ["q3"]}), None).await;
+            assert!(
+                denied.contains("knowledge source not found or access denied"),
+                "{refused}: {denied}"
+            );
+            assert!(!denied.contains("PASSAGE-"), "{refused}: {denied}");
+        }
+        std::mem::forget(root);
+    }
+
+    #[tokio::test]
+    async fn knowledge_search_rechecks_access_after_a_real_delayed_embedding() {
         use crate::flow_engine::dispatchers_impl::EmbeddingsDispatcherImpl;
         use crate::project_studio::ingest::access_test_support::{
             advertise_model, seed_passage, DelayedModel, ModelReply,
@@ -3032,7 +3133,7 @@ mod tests {
                 project_ingest::EMBEDDINGS_ALIAS,
                 &http.endpoint,
             );
-            seed_agent(&state.db, "search-agent", r#"["core.project_search"]"#);
+            seed_agent(&state.db, "search-agent", r#"["core.knowledge_search"]"#);
             let slot = service(state.db.clone());
             let mut ctx = stub_ctx();
             ctx.user_id = Some(actor.clone());
@@ -3045,9 +3146,9 @@ mod tests {
                 .messages
                 .push(assistant_with_calls(vec![LlmToolCall {
                     id: "delayed-search".into(),
-                    name: "core.project_search".into(),
+                    name: "core.knowledge_search".into(),
                     arguments:
-                        json!({"project_id":project_id,"query":"private project specification"})
+                        json!({"source":format!("project:{project_id}"),"query":"private project specification"})
                             .to_string(),
                 }]));
             let selected = node(json!({}));
@@ -3082,7 +3183,7 @@ mod tests {
                 panic!("tool result must contain text")
             };
             assert!(
-                content.contains("project not found or access denied"),
+                content.contains("knowledge source not found or access denied"),
                 "{content}"
             );
             assert!(!content.contains("PRIVATE-TOOL-PASSAGE"));

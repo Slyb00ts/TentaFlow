@@ -371,7 +371,7 @@ fn run_project_migrations(conn: &Connection) -> Result<i64> {
 
 /// Highest per-project schema version this binary knows. An archive produced by
 /// a NEWER node is refused on import rather than migrated blindly.
-pub const LATEST_SCHEMA_VERSION: i64 = 7;
+pub const LATEST_SCHEMA_VERSION: i64 = 8;
 
 /// Ordered per-project schema migrations (F4+ tables land as further entries).
 const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
@@ -382,6 +382,7 @@ const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
     (5, PROJECT_SCHEMA_V5),
     (6, PROJECT_SCHEMA_V6),
     (7, PROJECT_SCHEMA_V7),
+    (8, PROJECT_SCHEMA_V8),
 ];
 
 const PROJECT_SCHEMA_V1: &str = "
@@ -863,6 +864,11 @@ SELECT 'task_next_no',CAST(COALESCE(MAX(task_no),0)+1 AS TEXT) FROM tasks;
 INSERT INTO settings(key,value)
 SELECT 'project_key_prefix_locked',CASE WHEN COUNT(*) > 0 THEN '1' ELSE '0' END FROM tasks;
 ";
+
+/// TentaGraf tables. The graph of a project lives in its project.db so a
+/// source file row and its graph contribution go in one transaction (the
+/// `tg_documents` foreign key cascades from `source_files`).
+const PROJECT_SCHEMA_V8: &str = crate::services::tentagraf::schema::SCHEMA_V1;
 
 const PROJECT_SCHEMA_V7: &str = "
 CREATE TABLE file_summaries (
@@ -1595,5 +1601,130 @@ mod tests {
             )
             .expect("tasks.status accepts every kanban column after migration");
         }
+    }
+
+    /// v7 -> v8 on a REAL v7 database holding files and summaries: the rows
+    /// survive, the TentaGraf tables arrive empty with their metadata seeded,
+    /// and the pool's foreign keys make deleting a file row drop its graph.
+    #[test]
+    fn migration_v8_adds_empty_tentagraf_tables_and_keeps_data() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("proj");
+        std::fs::create_dir_all(&dir).expect("create project dir");
+        {
+            let conn = Connection::open(dir.join("project.db")).expect("open v7");
+            conn.execute_batch(
+                "CREATE TABLE project_schema_version (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );",
+            )
+            .expect("version table");
+            for (version, sql) in &MIGRATIONS_PROJECT[..7] {
+                assert!(*version <= 7, "test must seed a v7 database");
+                conn.execute_batch(sql).expect("apply v1..v7");
+                conn.execute(
+                    "INSERT INTO project_schema_version (version) VALUES (?1)",
+                    rusqlite::params![version],
+                )
+                .expect("record version");
+            }
+            conn.execute(
+                "INSERT INTO sources (source_id, kind, name, created_by) \
+                 VALUES ('s1', 'document', 'umowy', 'u1')",
+                [],
+            )
+            .expect("source");
+            conn.execute(
+                "INSERT INTO source_files (file_id, source_id, path, sha256, status, chunk_count) \
+                 VALUES ('f1', 's1', 'umowa.pdf', 'abc', 'ready', 12)",
+                [],
+            )
+            .expect("file");
+            conn.execute(
+                "INSERT INTO file_summaries (file_id, source_id, path, status, summary) \
+                 VALUES ('f1', 's1', 'umowa.pdf', 'ready', 'Umowa najmu lokalu w Łodzi')",
+                [],
+            )
+            .expect("summary");
+        }
+
+        let (pool, version) = open_pool_at(&dir).expect("migrate to v8");
+        assert_eq!(version, 8);
+        assert_eq!(version, LATEST_SCHEMA_VERSION);
+        let conn = pool.write().expect("write");
+        let file: (String, String, i64) = conn
+            .query_row(
+                "SELECT path, status, chunk_count FROM source_files WHERE file_id = 'f1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("file row survives");
+        assert_eq!(file, ("umowa.pdf".into(), "ready".into(), 12));
+        let summary: String = conn
+            .query_row(
+                "SELECT summary FROM file_summaries WHERE file_id = 'f1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("summary survives");
+        assert_eq!(summary, "Umowa najmu lokalu w Łodzi");
+        for table in [
+            "tg_documents",
+            "tg_passages",
+            "tg_entities",
+            "tg_facts",
+            "tg_fact_passages",
+            "tg_passage_entities",
+            "tg_synonyms",
+            "tg_openie_cache",
+        ] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .expect("table exists");
+            assert_eq!(n, 0, "{table} must start empty");
+        }
+        let (graph_version, normalization): (String, String) = conn
+            .query_row(
+                "SELECT (SELECT value FROM tg_meta WHERE key = 'graph_version'), \
+                 (SELECT value FROM tg_meta WHERE key = 'normalization')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("meta seeded");
+        assert_eq!(graph_version, "0");
+        assert_eq!(normalization, "nfkc_lower_alnum_v1");
+
+        let foreign_keys: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .expect("pragma");
+        assert_eq!(foreign_keys, 1, "project.db pools run with foreign keys on");
+        assert!(
+            conn.execute(
+                "INSERT INTO tg_documents (doc_id, status) VALUES ('missing', 'ready')",
+                [],
+            )
+            .is_err(),
+            "a graph document needs its source file"
+        );
+        conn.execute(
+            "INSERT INTO tg_documents (doc_id, status) VALUES ('f1', 'ready')",
+            [],
+        )
+        .expect("graph document of f1");
+        conn.execute("DELETE FROM source_files WHERE file_id = 'f1'", [])
+            .expect("delete file");
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tg_documents", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(
+            left, 0,
+            "deleting the file row cascades to its graph document"
+        );
+        drop(conn);
+        drop(pool);
+
+        let (_, reopened) = open_pool_at(&dir).expect("reopen");
+        assert_eq!(reopened, 8, "the v8 migration is applied once");
     }
 }

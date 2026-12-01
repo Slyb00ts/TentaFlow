@@ -1001,6 +1001,21 @@
   color: var(--warning);
 }
 
+/* TentaGraf status: each build action with its cost estimate beside it. */
+.ps-tentagraf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 14px;
+}
+
+.ps-tentagraf-action {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 360px;
+}
+
 .ps-fn-controls {
   display: flex;
   align-items: center;

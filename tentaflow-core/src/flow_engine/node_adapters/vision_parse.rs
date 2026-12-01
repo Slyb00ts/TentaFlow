@@ -282,6 +282,7 @@ mod tests {
             temperature: Some(0.2),
             max_tokens: Some(8000),
             reasoning_effort: None,
+            examples: Vec::new(),
         };
         let from_agent = VisionParseNodeAdapter::resolve_reader(&node(json!({})), Some(&agent));
         assert_eq!(from_agent.model, "agent-vlm");

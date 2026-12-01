@@ -1,7 +1,7 @@
 {
   "id": "ingest",
   "name": "RAG - ingest dokumentu",
-  "description": "Flow-ingest JEDNEGO dokumentu (Partia 3). trigger seeduje binarny payload: Image dla image/* (gałąź vision_parse), Other dla reszty (gałąź document_router, który klasyfikuje mime+magic-bytes i aktywuje DOKŁADNIE jeden port: pdf/xlsx/docx/pptx/text/unknown). PDF -> pdf_rasterize, który sam wybiera ścieżkę (active_output_ports, dokładnie jeden port): PDF z GOTOWĄ warstwą tekstową (FPDFText) idzie wprost portem 'text' do combine z pominięciem vision (sekundy zamiast minut - bo nie rasteryzujemy i nie wołamy modelu strona-po-stronie); skan/obraz idzie portem 'images' -> vision_parse_pages -> document_merge (gałąź vision NIENARUSZONA). xlsx/docx/pptx -> office-ekstraktory. text ORAZ unknown -> text_extract (fan-in z routera, R4-exempt jak combine): dla rozpoznanego tekstu dekoduje treść (UTF-8 lossy), a dla nieobsługiwanego typu binarnego (unknown) rzuca TWARDY błąd ingestu - zamiast cichego placeholdera '<file: mime>'. Wszystkie gałęzie rekonwergują w combine (fan-in, R4-exempt), który skleja tekst -> chunk -> embed_chunks -> store. Odpowiedzią flow jest wyjście bloku store (Json{markdown,chunks,page_count}, mapowane przez flow_outcome_to_ingest_response na IngestResponse) - wskazuje je jawnie blok „Wynik flow” (flow_result) za store, więc nie zależy to od długości gałęzi. Od chunk odchodzi równolegle gałąź grafu: graph_extract -> graph_conflicts -> graph_fact_vectors. graph_extract NIE ma tu zamrożonej flagi: ekstrakcja włącza się STRUKTURALNIE, gdy wołający ustawi `graph_home` (jak `vector_home`), nie jest jawnie wyłączona przez graph_enabled i build ma feature 'graph'. Dlatego ten sam flow obsługuje oba tory bez podwójnego zapisu: addon RAG NIE przekazuje graph_home (swój graf 'kg_active' buduje po swojej stronie przez host-fn + rejestr graph_artifacts), więc node jest u niego no-opem; Projekty przekazują `<projekt>/graph` i to one dostają ekstrakcję.",
+  "description": "Flow-ingest JEDNEGO dokumentu. trigger seeduje binarny payload: Image dla image/* (gałąź vision_parse), Other dla reszty (gałąź document_router, który klasyfikuje mime+magic-bytes i aktywuje DOKŁADNIE jeden port: pdf/xlsx/docx/pptx/text/unknown). PDF -> pdf_rasterize, który sam wybiera ścieżkę: PDF z gotową warstwą tekstową idzie wprost portem 'text' do combine; skan/obraz idzie portem 'images' -> vision_parse_pages -> document_merge. xlsx/docx/pptx -> ekstraktory office. text oraz unknown -> text_extract (dla nieobsługiwanego typu binarnego zgłasza twardy błąd). Wszystkie gałęzie zbiegają się w combine -> chunk -> embed_chunks -> store (wektory i indeks słów). Odpowiedzią flow jest wyjście bloku store - wskazuje je blok „Wynik flow” (flow_result). Za store stoi gałąź TentaGrafu: tentagraf_openie (encje i trójki każdego zapisanego fragmentu, z pamięcią podręczną po treści) -> tentagraf_build (graf w bazie źródła wiedzy). Stoi ZA store, a nie obok, bo błąd dowolnego bloku przerywa wszystkie gałęzie: wektory są już zapisane, gdy graf zaczyna pracę. TentaGraf działa tylko przy zapisie do źródła wiedzy (ingest projektu) i gdy wołający nie wyłączył go przez tentagraf_enabled; addon RAG nie ma źródła wiedzy Core, więc dla niego obie gałęzie grafu są przejściem bez kosztu.",
   "nodes": [
     {
       "id": "trigger",
@@ -150,66 +150,39 @@
       }
     },
     {
-      "id": "graph_extract",
-      "type": "graph_extract",
+      "id": "tentagraf_openie",
+      "type": "tentagraf_openie",
       "config": {
-        "entity_agent_id": "00000000-0000-4000-8000-000000000094",
-        "agent_id": "00000000-0000-4000-8000-000000000092",
-        "verify_agent_id": "",
+        "ner_agent_id": "00000000-0000-4000-8000-00000000009b",
+        "triple_agent_id": "00000000-0000-4000-8000-00000000009c",
         "model": "",
-        "model_meta_key": "project_model",
+        "knowledge_model": true,
         "model_fallback": "rag-llm",
-        "collection": "kg_active",
-        "batch_chars": 2500,
-        "max_items_per_batch": 16,
-        "min_fact_frequency": 1,
-        "timeout_secs": 21600,
-        "frequency_by_types": false,
-        "adopt_unlisted_ends": true,
-        "store_mentions": true
-      },
-      "position": {
-        "x": 2520,
-        "y": 200
-      }
-    },
-    {
-      "id": "graph_conflicts",
-      "type": "graph_conflicts",
-      "config": {
-        "timeout_secs": 7200,
-        "detect_agent_id": "00000000-0000-4000-8000-000000000096",
-        "resolve_agent_id": "00000000-0000-4000-8000-000000000097",
-        "model": "",
-        "model_meta_key": "project_model",
-        "model_fallback": "rag-llm",
-        "collection": "kg_active",
-        "group_by": "target_type",
-        "within_document": true,
-        "min_confidence": 0.85,
-        "max_group_facts": 20,
-        "max_groups": 64,
-        "evidence_per_fact": 2,
-        "evidence_chars": 1200
-      },
-      "position": {
-        "x": 2880,
-        "y": 200
-      }
-    },
-    {
-      "id": "graph_fact_vectors",
-      "type": "graph_fact_vectors",
-      "config": {
-        "timeout_secs": 3600,
-        "model": "rag-embeddings",
-        "namespace": "facts",
-        "collection": "kg_active",
-        "batch_size": 64,
-        "max_facts_per_run": 2000
+        "concurrency": 2,
+        "call_timeout_secs": 600,
+        "max_items": 128,
+        "max_element_chars": 200,
+        "unreadable_limit": 0.2
       },
       "position": {
         "x": 3240,
+        "y": 200
+      }
+    },
+    {
+      "id": "tentagraf_build",
+      "type": "tentagraf_build",
+      "config": {
+        "model": "rag-embeddings",
+        "embed_batch": 64,
+        "synonym_threshold": 0.8,
+        "synonym_max": 100,
+        "synonym_min_alnum": 3,
+        "align_inflected_ends": true,
+        "call_timeout_secs": 600
+      },
+      "position": {
+        "x": 3600,
         "y": 200
       }
     }
@@ -343,27 +316,6 @@
     },
     {
       "from_node": "chunk",
-      "to_node": "graph_extract",
-      "from_port": "full",
-      "to_port": "in",
-      "data_type": "json"
-    },
-    {
-      "from_node": "graph_extract",
-      "to_node": "graph_conflicts",
-      "from_port": "full",
-      "to_port": "in",
-      "data_type": "json"
-    },
-    {
-      "from_node": "graph_conflicts",
-      "to_node": "graph_fact_vectors",
-      "from_port": "full",
-      "to_port": "in",
-      "data_type": "json"
-    },
-    {
-      "from_node": "chunk",
       "to_node": "embed",
       "from_port": "full",
       "to_port": "in",
@@ -379,6 +331,20 @@
     {
       "from_node": "store",
       "to_node": "result",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "store",
+      "to_node": "tentagraf_openie",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "json"
+    },
+    {
+      "from_node": "tentagraf_openie",
+      "to_node": "tentagraf_build",
       "from_port": "full",
       "to_port": "in",
       "data_type": "json"
