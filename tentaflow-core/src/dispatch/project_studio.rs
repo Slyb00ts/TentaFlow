@@ -1275,6 +1275,7 @@ pub async fn project_studio_dispatch(
             search_flow_id,
             project_model,
             key_prefix,
+            summary_reasoning_effort,
         } => settings_save_v1(
             ctx,
             project_id,
@@ -1288,6 +1289,7 @@ pub async fn project_studio_dispatch(
                 (RagFlowKind::Search, search_flow_id.as_deref()),
             ],
             project_model.as_deref(),
+            summary_reasoning_effort.as_deref(),
             key_prefix.as_deref(),
         ),
         P::TagSaveRequest {
@@ -4830,6 +4832,8 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
                 .unwrap_or_default(),
             project_model: rag_settings::project_model(&pool).unwrap_or_default(),
             flow_options,
+            summary_reasoning_effort: rag_settings::summary_reasoning_effort(&pool)
+                .unwrap_or_default(),
         },
     }))
 }
@@ -4844,6 +4848,7 @@ fn settings_save_v1(
     graph_extraction: Option<bool>,
     rag_flows: [(RagFlowKind, Option<&str>); 2],
     project_model: Option<&str>,
+    summary_reasoning_effort: Option<&str>,
     key_prefix: Option<&str>,
 ) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
@@ -4964,6 +4969,25 @@ fn settings_save_v1(
             "settings",
             "",
             &serde_json::json!({ "model": model }).to_string(),
+        );
+    }
+    if let Some(level) = summary_reasoning_effort {
+        let level = level.trim();
+        if level.len() > rag_settings::SUMMARY_REASONING_MAX_LEN {
+            return Err(ProtocolError::bad_request(
+                "summary reasoning level is too long",
+            ));
+        }
+        repository::set_setting(&pool, rag_settings::SUMMARY_REASONING_SETTING, level)
+            .map_err(|e| db_error("settings_save", e))?;
+        activity::record(
+            &pool,
+            &org.user_id,
+            "user",
+            "settings.summary_reasoning_changed",
+            "settings",
+            "",
+            &serde_json::json!({ "reasoning_effort": level }).to_string(),
         );
     }
     if let Some(requested) = modules {

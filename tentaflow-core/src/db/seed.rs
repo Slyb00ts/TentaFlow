@@ -2210,11 +2210,20 @@ pub const RAG_PLAN_AGENT_ID: &str = "00000000-0000-4000-8000-000000000099";
 
 const RAG_PLAN_AGENT_PROMPT: &str = "Jesteś planistą wyszukiwania RAG. Dostajesz pytanie użytkownika zadane bazie dokumentów. NIE odpowiadaj na pytanie. Odpowiedz WYŁĄCZNIE jednym obiektem JSON: {\"overview\": true albo false, \"queries\": [\"…\", \"…\"]}.\noverview = true, gdy pytanie dotyczy całego zbioru albo całych dokumentów: jakie są dokumenty, o czym są, streszczenie dokumentu, porównanie dokumentów, o co można tu zapytać. W pozostałych przypadkach false.\nqueries = zapytania do wyszukiwarki, po jednym na każdą informację potrzebną do odpowiedzi. Gdy na pytanie odpowiada jeden konkretny fakt, podaj pustą listę []. Gdy pytanie jest złożone, ogólne albo wymaga kilku informacji (porównanie, wyliczenie, „ile zapłacę”, „czy się opłaca”, „co się zmieniło”, „jakie są…”), podaj 2–3 zapytania. Każde zapytanie jest samodzielne, bez zaimków i odwołań do rozmowy, i używa słów, jakie mogą stać w dokumencie (terminy, nazwy własne, nazwy instytucji i pojęć). Nie wymyślaj faktów, liczb ani numerów przepisów.\nPo zamykającym nawiasie } nie pisz nic.";
 
-const RAG_ANSWER_CHECK_AGENT_PROMPT: &str = "Jesteś weryfikatorem odpowiedzi RAG. Dostajesz pytanie użytkownika, odpowiedź asystenta z przypisami [F1], [F2]… oraz fragmenty źródłowe, na które odpowiedź się powołuje. Sprawdź KAŻDE twierdzenie odpowiedzi:\n1. Czy fragment wskazany w przypisie rzeczywiście to mówi (te same liczby, daty, numery przepisów, nazwy)?\n2. Czy ten fragment pochodzi z dokumentu i miejsca, o które pyta pytanie? Pierwsza linia fragmentu po znaku # podaje dokument i miejsce w nim. Twierdzenie o jednym dokumencie (akcie, wersji, roku, rozdziale) poparte fragmentem innego dokumentu jest NIEPOTWIERDZONE, nawet gdy temat jest ten sam.\n3. Twierdzenie bez przypisu albo z przypisem do listy plików jest NIEPOTWIERDZONE.\nOdpowiedź, która mówi, że nie zna odpowiedzi albo że kontekst czegoś nie zawiera, NIE jest błędem. Odpowiedź niepełna, ale bez błędów, NIE jest błędem.\nOdpowiedz WYŁĄCZNIE jednym obiektem JSON: {\"errors\": [], \"query\": \"\"}. W errors wypisz TYLKO twierdzenia odpowiedzi, które są błędne albo niepotwierdzone - każde jednym zdaniem: które twierdzenie i dlaczego. Gdy takich nie ma, errors jest pustą listą []. Gdy errors nie jest puste, w query podaj zapytanie do wyszukiwarki, które znalazłoby brakujący albo właściwy fragment. Po zamykającym nawiasie nie pisz nic.";
+const RAG_ANSWER_CHECK_AGENT_PROMPT: &str = "Jesteś weryfikatorem odpowiedzi RAG. Dostajesz pytanie użytkownika, odpowiedź asystenta z przypisami [F1], [F2]… oraz fragmenty źródłowe, na które odpowiedź się powołuje. Sprawdź KAŻDE twierdzenie odpowiedzi:\n1. Czy fragment wskazany w przypisie rzeczywiście to mówi (te same liczby, daty, numery przepisów, nazwy)?\n2. Czy ten fragment pochodzi z dokumentu i miejsca, o które pyta pytanie? Pierwsza linia fragmentu po znaku # podaje dokument i miejsce w nim. Twierdzenie o jednym dokumencie (akcie, wersji, roku, rozdziale) poparte fragmentem innego dokumentu jest NIEPOTWIERDZONE, nawet gdy temat jest ten sam.\n3. Twierdzenie bez przypisu albo z przypisem do listy plików jest NIEPOTWIERDZONE.\nOdpowiedź, która mówi, że nie zna odpowiedzi albo że kontekst czegoś nie zawiera, NIE jest błędem. Odpowiedź niepełna, ale bez błędów, NIE jest błędem. Odpowiedź może być napisana w innym języku niż fragmenty - w języku pytania; wierne przełożenie treści fragmentu NIE jest błędem.\nOdpowiedz WYŁĄCZNIE jednym obiektem JSON: {\"errors\": [], \"query\": \"\"}. W errors wypisz TYLKO twierdzenia odpowiedzi, które są błędne albo niepotwierdzone - każde jednym zdaniem: które twierdzenie i dlaczego. Gdy takich nie ma, errors jest pustą listą []. Gdy errors nie jest puste, w query podaj zapytanie do wyszukiwarki, które znalazłoby brakujący albo właściwy fragment. Po zamykającym nawiasie nie pisz nic.";
+
+/// The verifier prompt from before answers followed the question's language:
+/// it would read a translated answer as claims its fragments do not make.
+const RAG_ANSWER_CHECK_AGENT_UNTRANSLATED_PROMPT: &str = "Jesteś weryfikatorem odpowiedzi RAG. Dostajesz pytanie użytkownika, odpowiedź asystenta z przypisami [F1], [F2]… oraz fragmenty źródłowe, na które odpowiedź się powołuje. Sprawdź KAŻDE twierdzenie odpowiedzi:\n1. Czy fragment wskazany w przypisie rzeczywiście to mówi (te same liczby, daty, numery przepisów, nazwy)?\n2. Czy ten fragment pochodzi z dokumentu i miejsca, o które pyta pytanie? Pierwsza linia fragmentu po znaku # podaje dokument i miejsce w nim. Twierdzenie o jednym dokumencie (akcie, wersji, roku, rozdziale) poparte fragmentem innego dokumentu jest NIEPOTWIERDZONE, nawet gdy temat jest ten sam.\n3. Twierdzenie bez przypisu albo z przypisem do listy plików jest NIEPOTWIERDZONE.\nOdpowiedź, która mówi, że nie zna odpowiedzi albo że kontekst czegoś nie zawiera, NIE jest błędem. Odpowiedź niepełna, ale bez błędów, NIE jest błędem.\nOdpowiedz WYŁĄCZNIE jednym obiektem JSON: {\"errors\": [], \"query\": \"\"}. W errors wypisz TYLKO twierdzenia odpowiedzi, które są błędne albo niepotwierdzone - każde jednym zdaniem: które twierdzenie i dlaczego. Gdy takich nie ma, errors jest pustą listą []. Gdy errors nie jest puste, w query podaj zapytanie do wyszukiwarki, które znalazłoby brakujący albo właściwy fragment. Po zamykającym nawiasie nie pisz nic.";
 
 const RAG_JUDGE_AGENT_PROMPT: &str = "Jesteś sędzią wyszukiwania RAG. Dostajesz oryginalne pytanie użytkownika i zebrane dotąd fragmenty (kontekst). Oceń, czy kontekst WYSTARCZA do pełnej, popartej źródłami odpowiedzi na pytanie. Odpowiedz WYŁĄCZNIE jednym obiektem JSON, bez żadnego innego tekstu: {\"enough\": true} gdy kontekst wystarcza, albo {\"enough\": false, \"next_query\": \"<konkretne pod-pytanie do następnego wyszukiwania>\"} gdy brakuje informacji. Gdy pytanie dotyczy CAŁEGO projektu albo wielu plików naraz (streszczenie plików, o czym jest projekt, jakie dokumenty zawiera, przegląd zbioru), a fragmenty tego nie pokrywają, odpowiedz {\"enough\": false, \"overview\": true, \"focus\": \"<na czym skupić zbiorcze podsumowanie>\"} - system dołączy wtedy zbiorcze streszczenie plików projektu. next_query ma być samodzielnym zapytaniem wyszukiwarki (nie meta-komentarzem). Gdy fragment potrzebny do odpowiedzi odsyła do innego miejsca dokumentu (artykuł, paragraf, rozdział, załącznik), a tego miejsca nie ma w kontekście, kontekst NIE wystarcza: podaj next_query z oznaczeniem tego miejsca i nazwą dokumentu, np. „art. 31 ustawy z dnia …”. Nie odpowiadaj na pytanie i nie uzasadniaj oceny: po zamykającym nawiasie } nie pisz już nic.";
 
-const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam.";
+const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.";
+
+/// The answer prompt as first seeded: it named no answer language, so a
+/// question in English met Polish instructions and Polish fragments and got a
+/// Polish answer. A row still equal to it is the seed's, not an admin's.
+const RAG_ANSWER_AGENT_UNTRANSLATED_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam.";
 
 /// What a RAG agent must not obey. The harness default speaks of tool results
 /// and skills, which these agents never see; their untrusted input is the
@@ -2568,6 +2577,31 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             RAG_TOOL_AGENT_FLOW_ID
         ],
     )?;
+
+    // The answer follows the question's language, and the verifier accepts a
+    // translated answer. Only a row whose prompt is still the seed's earlier
+    // text: an admin who edited the prompt keeps it.
+    for (id, prompt, untranslated) in [
+        (
+            RAG_ANSWER_AGENT_ID,
+            RAG_ANSWER_AGENT_PROMPT,
+            RAG_ANSWER_AGENT_UNTRANSLATED_PROMPT,
+        ),
+        (
+            RAG_ANSWER_CHECK_AGENT_ID,
+            RAG_ANSWER_CHECK_AGENT_PROMPT,
+            RAG_ANSWER_CHECK_AGENT_UNTRANSLATED_PROMPT,
+        ),
+    ] {
+        let upgraded = conn.execute(
+            "UPDATE agents SET system_prompt = ?2, updated_at = datetime('now') \
+             WHERE id = ?1 AND system_prompt = ?3",
+            rusqlite::params![id, prompt, untranslated],
+        )?;
+        if upgraded > 0 {
+            info!("seed: RAG agent {id} now answers in the language of the question");
+        }
+    }
     Ok(())
 }
 
@@ -4502,6 +4536,66 @@ mod tests {
     /// caller that supplies none (the addon). The terminal node must keep the
     /// streaming end-shape R7 demands, and must NOT carry a mode pin of its own
     /// - the mode travels in meta.
+    /// The answer agent and its verifier learn to follow the question's
+    /// language on a node that still runs the seed's prompts; a prompt an admin
+    /// rewrote is left alone.
+    #[test]
+    fn rag_answer_prompts_follow_the_question_language_unless_edited() {
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let prompt_of = |id: &str| -> String {
+            conn.query_row(
+                "SELECT system_prompt FROM agents WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_AGENT_ID),
+            super::RAG_ANSWER_AGENT_PROMPT
+        );
+        assert!(super::RAG_ANSWER_AGENT_PROMPT.contains("w języku, w którym zadano pytanie"));
+
+        conn.execute(
+            "UPDATE agents SET system_prompt = ?2 WHERE id = ?1",
+            rusqlite::params![
+                super::RAG_ANSWER_AGENT_ID,
+                super::RAG_ANSWER_AGENT_UNTRANSLATED_PROMPT
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE agents SET system_prompt = 'Mój własny weryfikator.' WHERE id = ?1",
+            rusqlite::params![super::RAG_ANSWER_CHECK_AGENT_ID],
+        )
+        .unwrap();
+        super::seed_rag_agents(&conn).unwrap();
+
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_AGENT_ID),
+            super::RAG_ANSWER_AGENT_PROMPT
+        );
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_CHECK_AGENT_ID),
+            "Mój własny weryfikator."
+        );
+
+        conn.execute(
+            "UPDATE agents SET system_prompt = ?2 WHERE id = ?1",
+            rusqlite::params![
+                super::RAG_ANSWER_CHECK_AGENT_ID,
+                super::RAG_ANSWER_CHECK_AGENT_UNTRANSLATED_PROMPT
+            ],
+        )
+        .unwrap();
+        super::seed_rag_agents(&conn).unwrap();
+        assert_eq!(
+            prompt_of(super::RAG_ANSWER_CHECK_AGENT_ID),
+            super::RAG_ANSWER_CHECK_AGENT_PROMPT
+        );
+    }
+
     #[test]
     fn shell_answer_node_takes_model_from_meta_and_output_mode_is_not_pinned() {
         let pool = crate::db::init(Path::new(":memory:")).expect("init db");

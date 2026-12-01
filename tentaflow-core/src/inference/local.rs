@@ -228,6 +228,35 @@ mod reasoning_tests {
     }
 }
 
+/// The error for a request naming a model this process does not hold.
+///
+/// The router only sends a request here for a service it believes is running,
+/// so a model missing from the registry is one still loading - a node restart
+/// reloads every embedded model in the background while its service is already
+/// routable. Typed as `BackendUnavailable`, which a caller that can wait (a
+/// document ingest) waits out instead of failing the file.
+fn not_loaded_error(model_name: &str, loaded: &[String]) -> anyhow::Error {
+    crate::error::CoreError::BackendUnavailable {
+        backend_url: "local".to_string(),
+        reason: format!(
+            "model '{model_name}' is not loaded in this process yet (loaded: {})",
+            loaded.join(", ")
+        ),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod not_loaded_tests {
+    #[test]
+    fn a_model_that_is_not_loaded_yet_reads_as_an_unavailable_backend() {
+        let err = super::not_loaded_error("jina-embed", &["bielik".to_string()]);
+        let text = format!("embed_chunks: dispatch failed for embedded target: {err:#}");
+        assert!(crate::error::is_backend_unavailable_text(&text), "{text}");
+        assert!(text.contains("jina-embed"));
+    }
+}
+
 /// Literal that opens a call. Prose before it is free; everything after it must
 /// be a valid call. Only consumed by the llama.cpp grammar builder below.
 #[cfg(feature = "inference-llamacpp")]
@@ -441,13 +470,9 @@ impl LocalInferenceHandler {
     async fn loaded_model(&self, model_name: &str) -> anyhow::Result<ResolvedLocalModel> {
         let (engine, deploy_params) = {
             let manager = self.inference_manager.read().await;
-            manager.model(model_name).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Model '{}' nie jest załadowany lokalnie (załadowane: {})",
-                    model_name,
-                    manager.loaded_models().join(", ")
-                )
-            })?
+            manager
+                .model(model_name)
+                .ok_or_else(|| not_loaded_error(model_name, &manager.loaded_models()))?
         };
         let info = engine.model_info();
         let template = Self::chat_template_of(info.as_ref());

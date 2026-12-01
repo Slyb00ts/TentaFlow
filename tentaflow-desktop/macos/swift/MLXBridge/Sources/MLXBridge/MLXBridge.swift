@@ -151,6 +151,11 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     private var embedderContainer: EmbedderModelContainer?
     private var embedderModelPath: String?
 
+    /// Whether the embedder slot holds a model. Read by `MLXBridge_embed` to
+    /// tell "not loaded yet" (a node restart reloads it in the background)
+    /// from a failed embedding.
+    public var hasEmbedder: Bool { embedderContainer != nil }
+
     /// Kontener rerankera - ODDZIELNY od embeddera. Embedder (jina-embed-mlx)
     /// i reranker (jina-reranker-v3-mlx) sa osobnymi embedded serwisami i oba
     /// wchodza przez `loadEmbedder`; dziela jeden `MLXBridgeEngine`, wiec musza
@@ -911,6 +916,13 @@ public func MLXBridge_embed(
     guard let textStr = text.flatMap({ String(cString: $0) }),
           let ctx = context else { return nil }
     let engine = Unmanaged<MLXBridgeEngine>.fromOpaque(ctx).takeUnretainedValue()
+    // `outLen = -1` with NULL means the slot is empty, which the core treats as
+    // a backend that is not ready yet rather than as a failed embedding. Must
+    // match `EMBED_NOT_LOADED` in mlx_swift_bridge.rs.
+    guard engine.hasEmbedder else {
+        outLen?.pointee = -1
+        return nil
+    }
     guard let vec = engine.embed(text: textStr), !vec.isEmpty else { return nil }
 
     let bytes = vec.count * MemoryLayout<Float>.stride

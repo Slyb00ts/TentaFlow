@@ -90,6 +90,21 @@ pub fn project_model(project_pool: &DbPool) -> Option<String> {
     stored(project_pool, PROJECT_MODEL_SETTING)
 }
 
+/// `reasoning_effort` the file summaries and their digests send to the summary
+/// model (`summary::SUMMARY_ALIAS`). They run through no agent, so this is
+/// where the level a RAG block takes from its agent is set for them. Absent or
+/// empty sends nothing and the model keeps its own default.
+pub const SUMMARY_REASONING_SETTING: &str = "summary_reasoning_effort";
+
+/// Longest value [`SUMMARY_REASONING_SETTING`] accepts. Levels are short
+/// words (`none`, `low`, `high`); the set is the model's, not ours, so only the
+/// length is checked.
+pub const SUMMARY_REASONING_MAX_LEN: usize = 32;
+
+pub fn summary_reasoning_effort(project_pool: &DbPool) -> Option<String> {
+    stored(project_pool, SUMMARY_REASONING_SETTING)
+}
+
 /// Flows a project may pick for `kind`, factory flow first.
 pub fn selectable_flows(core_db: &DbPool, kind: RagFlowKind) -> anyhow::Result<Vec<DbFlow>> {
     let mut flows: Vec<DbFlow> = crate::db::repository::list_flows(core_db, 0, i64::MAX)?

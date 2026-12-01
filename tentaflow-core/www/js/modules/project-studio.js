@@ -20,6 +20,7 @@
 // tf-* components only; every visible string comes from i18n project_studio.*.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { byId, escapeHtml, escapeAttr, toast, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
@@ -4565,6 +4566,9 @@ async function renderSettings() {
     options.push({ value: a.alias, label: `↪ ${a.alias} → ${a.targetModel}` });
   }
   state.modelOptions = options;
+  // Summaries run on an alias, so any level some catalog model knows may apply
+  // (the same list an agent without a model of its own is offered).
+  await ModelModalities.load().catch(() => {});
   if (state.tab !== 'settings') return;
 
   const settings = state.settings || {};
@@ -4612,6 +4616,15 @@ async function renderSettings() {
   const projectModelOptions = [
     `<option value="" ${!projectModel ? 'selected' : ''}>${escapeHtml(t('settings_rag_model_default'))}</option>`,
     ...modelValues.map((m) => `<option value="${escapeAttr(m.value)}" ${m.value === projectModel ? 'selected' : ''}>${escapeHtml(m.label)}</option>`),
+  ].join('');
+  const summaryReasoning = settings.summaryReasoningEffort || '';
+  const reasoningLevels = [...ModelModalities.allReasoningLevels()];
+  if (!reasoningLevels.includes('none')) reasoningLevels.push('none');
+  // A stored level the catalog no longer lists stays selectable.
+  if (summaryReasoning && !reasoningLevels.includes(summaryReasoning)) reasoningLevels.push(summaryReasoning);
+  const summaryReasoningOptions = [
+    `<option value="" ${!summaryReasoning ? 'selected' : ''}>${escapeHtml(t('settings_rag_summary_reasoning_default'))}</option>`,
+    ...reasoningLevels.map((lvl) => `<option value="${escapeAttr(lvl)}" ${lvl === summaryReasoning ? 'selected' : ''}>${escapeHtml(lvl)}</option>`),
   ].join('');
   const ragRowHtml = (key, control) => `
     <div class="ps-setting-row">
@@ -4696,6 +4709,7 @@ async function renderSettings() {
       ${ragRowHtml('ingest_flow', flowSelectHtml('ps-set-ingest-flow', 'ingest', settings.ingestFlowId))}
       ${ragRowHtml('search_flow', flowSelectHtml('ps-set-search-flow', 'search', settings.searchFlowId))}
       ${ragRowHtml('project_model', `<tf-select id="ps-set-project-model" value="${escapeAttr(projectModel)}">${projectModelOptions}</tf-select>`)}
+      ${ragRowHtml('summary_reasoning', `<tf-select id="ps-set-summary-reasoning" value="${escapeAttr(summaryReasoning)}">${summaryReasoningOptions}</tf-select>`)}
       <tf-button variant="primary" icon="check" id="ps-set-rag-save">${escapeHtml(t('settings_save'))}</tf-button>
     </tf-section-card>
 
@@ -4802,6 +4816,7 @@ async function renderSettings() {
         ingestFlowId: String(byId('ps-set-ingest-flow')?.value ?? ''),
         searchFlowId: String(byId('ps-set-search-flow')?.value ?? ''),
         projectModel: String(byId('ps-set-project-model')?.value ?? ''),
+        summaryReasoningEffort: String(byId('ps-set-summary-reasoning')?.value ?? ''),
       });
       const resp = await ApiBinary.one('projectStudioSettingsGetRequest', { projectId: projectId() });
       state.settings = resp.settings;

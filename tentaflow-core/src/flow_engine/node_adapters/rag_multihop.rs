@@ -1040,6 +1040,7 @@ impl NodeAdapter for RagOverviewNodeAdapter {
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
             cancel: ctx.cancel_token.clone(),
+            reasoning_effort: crate::project_studio::rag_settings::summary_reasoning_effort(&pool),
         };
         let used = rows.len();
         let digest =

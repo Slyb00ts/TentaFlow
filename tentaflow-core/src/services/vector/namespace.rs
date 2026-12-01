@@ -322,6 +322,13 @@ struct NamespaceKey {
 pub struct NamespaceManager {
     pool: DbPool,
     backends: DashMap<NamespaceKey, Arc<dyn VectorBackend>>,
+    /// One gate per namespace, held while a cache miss resolves the row and
+    /// opens (or creates) the collection. Two documents of one project ingest
+    /// at once: without it both missed the cache, both inserted the row (the
+    /// loser failed on UNIQUE) and both opened the same zvec directory - the
+    /// loser's open failed on the collection the winner was still creating,
+    /// fell through to create and was refused with "path ... exists".
+    open_gates: DashMap<NamespaceKey, Arc<parking_lot::Mutex<()>>>,
     /// Override for the on-disk root - production uses `dirs::home_dir()`;
     /// tests inject a tempdir to avoid polluting `~`.
     root_override: Option<PathBuf>,
@@ -338,6 +345,7 @@ impl NamespaceManager {
         Self {
             pool,
             backends: DashMap::new(),
+            open_gates: DashMap::new(),
             root_override: None,
             remote_transport: parking_lot::RwLock::new(None),
         }
@@ -350,6 +358,7 @@ impl NamespaceManager {
         Self {
             pool,
             backends: DashMap::new(),
+            open_gates: DashMap::new(),
             root_override: Some(root),
             remote_transport: parking_lot::RwLock::new(None),
         }
@@ -383,6 +392,36 @@ impl NamespaceManager {
     /// Nastepny dostep otwiera indeks z nowej lokalizacji zapisanej w bazie.
     pub fn invalidate_all(&self) {
         self.backends.clear();
+    }
+
+    fn open_gate(&self, key: &NamespaceKey) -> Arc<parking_lot::Mutex<()>> {
+        self.open_gates
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(parking_lot::Mutex::new(())))
+            .clone()
+    }
+
+    /// A cached backend, checked against the shape the caller expects.
+    fn cached(
+        &self,
+        key: &NamespaceKey,
+        dim: u32,
+        metric: Metric,
+    ) -> Option<Result<Arc<dyn VectorBackend>>> {
+        let be = self.backends.get(key)?.clone();
+        if be.dim() != dim {
+            return Some(Err(VectorError::DimMismatch {
+                expected: be.dim(),
+                actual: dim,
+            }));
+        }
+        if be.metric() != metric {
+            return Some(Err(VectorError::MetricMismatch {
+                expected: be.metric().as_str(),
+                actual: metric.as_str().to_string(),
+            }));
+        }
+        Some(Ok(be))
     }
 
     fn file_path_for(&self, org_id: &str, addon_id: &str, namespace: &str) -> Result<PathBuf> {
@@ -732,21 +771,14 @@ impl NamespaceManager {
             namespace: namespace.to_string(),
         };
 
-        if let Some(be) = self.backends.get(&key) {
-            let be = be.clone();
-            if be.dim() != dim {
-                return Err(VectorError::DimMismatch {
-                    expected: be.dim(),
-                    actual: dim,
-                });
-            }
-            if be.metric() != metric {
-                return Err(VectorError::MetricMismatch {
-                    expected: be.metric().as_str(),
-                    actual: metric.as_str().to_string(),
-                });
-            }
-            return Ok(be);
+        if let Some(hit) = self.cached(&key, dim, metric) {
+            return hit;
+        }
+        let gate = self.open_gate(&key);
+        let _open = gate.lock();
+        // Whoever held the gate before us may have opened it already.
+        if let Some(hit) = self.cached(&key, dim, metric) {
+            return hit;
         }
 
         let existing = self.load_row(org_id, addon_id, namespace)?;
@@ -792,10 +824,34 @@ impl NamespaceManager {
                         }
                         None => self.file_path_for(org_id, addon_id, namespace)?,
                     };
-                    self.insert_row(
+                    if self.insert_row(
                         org_id, addon_id, namespace, dim, metric, &path, fields, sparse,
-                    )?;
-                    (dim, metric, path, fields.to_vec(), sparse)
+                    )? {
+                        (dim, metric, path, fields.to_vec(), sparse)
+                    } else {
+                        // Another process registered it first; its row is the
+                        // collection now, exactly as on a reopen.
+                        let (row_dim, row_metric, row_path, row_fields, row_sparse) =
+                            self.load_row(org_id, addon_id, namespace)?.ok_or_else(|| {
+                                VectorError::Db(format!(
+                                    "namespace '{namespace}' was registered concurrently \
+                                     and then disappeared"
+                                ))
+                            })?;
+                        if row_dim != dim {
+                            return Err(VectorError::DimMismatch {
+                                expected: row_dim,
+                                actual: dim,
+                            });
+                        }
+                        if row_metric != metric {
+                            return Err(VectorError::MetricMismatch {
+                                expected: row_metric.as_str(),
+                                actual: metric.as_str().to_string(),
+                            });
+                        }
+                        (row_dim, row_metric, row_path, row_fields, row_sparse)
+                    }
                 }
             };
 
@@ -829,6 +885,11 @@ impl NamespaceManager {
             addon_id: addon_id.to_string(),
             namespace: namespace.to_string(),
         };
+        if let Some(be) = self.backends.get(&key) {
+            return Ok(be.clone());
+        }
+        let gate = self.open_gate(&key);
+        let _open = gate.lock();
         if let Some(be) = self.backends.get(&key) {
             return Ok(be.clone());
         }
@@ -1146,6 +1207,10 @@ impl NamespaceManager {
         )))
     }
 
+    /// Registers a new namespace; `false` when its row already exists, which
+    /// only another process can have written since the caller's `load_row`
+    /// (this process serializes creation through `open_gates`).
+    #[allow(clippy::too_many_arguments)]
     fn insert_row(
         &self,
         org_id: &str,
@@ -1156,16 +1221,17 @@ impl NamespaceManager {
         file_path: &PathBuf,
         fields: &[FieldSpec],
         sparse: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let conn = self
             .pool
             .write()
             .map_err(|_| VectorError::Db("pool mutex poisoned".into()))?;
         let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT INTO addon_vector_namespaces \
              (addon_id, namespace, dim, metric, count, file_path, created_at, updated_at, org_id, fields_json, sparse) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?6, ?7, ?8, ?9) \
+             ON CONFLICT DO NOTHING",
             rusqlite::params![
                 addon_id,
                 namespace,
@@ -1179,7 +1245,7 @@ impl NamespaceManager {
             ],
         )
         .map_err(|e| VectorError::Db(e.to_string()))?;
-        Ok(())
+        Ok(inserted == 1)
     }
 
     /// Refreshes the cached `count` column after an upsert/delete. Done as a
@@ -1313,6 +1379,10 @@ impl NamespaceManager {
             addon_id: addon_id.to_string(),
             namespace: namespace.to_string(),
         };
+        // Not while another caller opens or creates the same collection: its
+        // directory would vanish under it, or be recreated under ours.
+        let gate = self.open_gate(&key);
+        let _open = gate.lock();
         self.backends.remove(&key);
 
         let path = {
@@ -1383,6 +1453,96 @@ mod tests {
     }
 
     use tentaflow_sdk_spec::FieldValue;
+
+    /// Two documents of one project create `facts` / `passages` at once: every
+    /// caller gets the one collection, none fails on the row's UNIQUE key or on
+    /// zvec refusing to create a directory the winner already made.
+    #[test]
+    fn concurrent_first_use_of_a_namespace_opens_one_collection() {
+        let (dir, mgr) = mgr();
+        let mgr = Arc::new(mgr);
+        let project_dir = dir.path().join("project").join("vectors");
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let mgr = mgr.clone();
+                let project_dir = project_dir.clone();
+                std::thread::spawn(move || {
+                    mgr.get_or_create_at(
+                        ORG_A,
+                        "ps-p1",
+                        "facts",
+                        4,
+                        Metric::Cosine,
+                        &[],
+                        false,
+                        &project_dir,
+                    )
+                })
+            })
+            .collect();
+        let backends: Vec<_> = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().expect("every concurrent caller opens it"))
+            .collect();
+        for be in &backends[1..] {
+            assert!(Arc::ptr_eq(&backends[0], be), "one shared handle");
+        }
+    }
+
+    /// After a restart the cache is empty while the collection exists on disk:
+    /// concurrent readers (`get`, the store's cleanup step) and writers must
+    /// still share one opened handle.
+    #[test]
+    fn concurrent_reopen_after_restart_shares_one_handle() {
+        let dir = TempDir::new().unwrap();
+        let pool = in_memory_db_with_v27();
+        let project_dir = dir.path().join("vectors");
+        {
+            let first = NamespaceManager::with_root(pool.clone(), dir.path().to_path_buf());
+            first
+                .get_or_create_at(
+                    ORG_A,
+                    "ps-p1",
+                    "passages",
+                    4,
+                    Metric::Cosine,
+                    &[],
+                    false,
+                    &project_dir,
+                )
+                .unwrap();
+        }
+        let restarted = Arc::new(NamespaceManager::with_root(pool, dir.path().to_path_buf()));
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let mgr = restarted.clone();
+                let project_dir = project_dir.clone();
+                std::thread::spawn(move || {
+                    if i % 2 == 0 {
+                        mgr.get(ORG_A, "ps-p1", "passages")
+                    } else {
+                        mgr.get_or_create_at(
+                            ORG_A,
+                            "ps-p1",
+                            "passages",
+                            4,
+                            Metric::Cosine,
+                            &[],
+                            false,
+                            &project_dir,
+                        )
+                    }
+                })
+            })
+            .collect();
+        let backends: Vec<_> = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().expect("every concurrent caller opens it"))
+            .collect();
+        for be in &backends[1..] {
+            assert!(Arc::ptr_eq(&backends[0], be), "one shared handle");
+        }
+    }
 
     /// A project's `passages` has no `collection_id`, yet the shared RAG hop
     /// asks for it: the search must answer with the columns that exist instead

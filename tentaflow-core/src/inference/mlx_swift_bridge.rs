@@ -75,6 +75,34 @@ type ModelInfoFn = extern "C" fn(model_path: *const c_char, context: *mut c_void
 type EmbedFn =
     extern "C" fn(text: *const c_char, out_len: *mut i32, context: *mut c_void) -> *mut f32;
 
+/// `out_len` the bridge writes beside a NULL embedding when its embedder slot
+/// is empty. Must match `MLXBridge_embed` in MLXBridge.swift.
+const EMBED_NOT_LOADED: i32 = -1;
+
+/// Turns one embed call's raw result into an error, or `None` for a vector.
+///
+/// After a node restart the embedder is reloaded in the background while the
+/// service is already routable, so the first requests meet an empty slot. That
+/// is a backend that is not ready yet: `CoreError::BackendUnavailable` lets a
+/// document ingest wait for it (`project_studio::ingest::BACKEND_RETRY`). A
+/// NULL from a LOADED embedder stays a hard error, so a text the model cannot
+/// embed never turns into a wait.
+fn embed_call_error(ptr_is_null: bool, len: i32) -> Option<anyhow::Error> {
+    if ptr_is_null && len == EMBED_NOT_LOADED {
+        return Some(
+            crate::error::CoreError::BackendUnavailable {
+                backend_url: "mlx-embedder".to_string(),
+                reason: "the embeddings model is not loaded yet".to_string(),
+            }
+            .into(),
+        );
+    }
+    if ptr_is_null || len <= 0 {
+        return Some(anyhow::anyhow!("Swift MLX: embed zwrócił pusty wynik"));
+    }
+    None
+}
+
 // =============================================================================
 // Wrapper na raw pointer - bezpieczne przesylanie miedzy watkami
 // =============================================================================
@@ -790,8 +818,8 @@ pub async fn embeddings(params: EmbeddingParams) -> Result<EmbeddingResult> {
             let c_text = to_cstring(t);
             let mut len: i32 = 0;
             let ptr = embed_fn(c_text.as_ptr(), &mut len as *mut i32, ctx.as_ptr());
-            if ptr.is_null() || len <= 0 {
-                anyhow::bail!("Swift MLX: embed zwrócił pusty wynik");
+            if let Some(err) = embed_call_error(ptr.is_null(), len) {
+                return Err(err);
             }
             // SAFETY: Swift zaalokowal `len` floatow przez malloc; kopiujemy
             // i zwalniamy przez libc free (ten sam alokator).
@@ -824,4 +852,26 @@ extern "C" {
     /// zaalokowanej po stronie Swift/C (np. JSON string z model_info_fn)
     #[link_name = "free"]
     fn libc_free(ptr: *mut c_void);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{embed_call_error, EMBED_NOT_LOADED};
+
+    #[test]
+    fn an_empty_embedder_slot_is_a_backend_that_is_not_ready() {
+        let err = embed_call_error(true, EMBED_NOT_LOADED).expect("an error");
+        assert!(crate::error::is_backend_unavailable_text(&format!(
+            "dispatch failed for embedded target: {err:#}"
+        )));
+    }
+
+    #[test]
+    fn a_loaded_embedder_that_returns_nothing_is_a_hard_error() {
+        let err = embed_call_error(true, 0).expect("an error");
+        assert!(!crate::error::is_backend_unavailable_text(&format!(
+            "{err:#}"
+        )));
+        assert!(embed_call_error(false, 1024).is_none());
+    }
 }

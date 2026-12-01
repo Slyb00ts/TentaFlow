@@ -85,6 +85,8 @@ pub struct RouterModel {
     /// The person the summaries are written for (whoever added the source), so
     /// the runs are theirs to see. `None` when nobody is known.
     pub attribution: Option<crate::auth::acl::UserContext>,
+    /// The project's [`super::rag_settings::SUMMARY_REASONING_SETTING`].
+    pub reasoning_effort: Option<String>,
 }
 
 #[async_trait]
@@ -100,7 +102,7 @@ impl SummaryModel for RouterModel {
             ..Default::default()
         };
         let request = ChatCompletionRequest {
-            reasoning_effort: None,
+            reasoning_effort: self.reasoning_effort.clone(),
             modalities: None,
             audio: None,
             model: SUMMARY_ALIAS.to_string(),
@@ -157,6 +159,8 @@ pub struct ContextModel {
     pub user_id: Option<String>,
     pub user_role: Option<String>,
     pub cancel: tokio_util::sync::CancellationToken,
+    /// The project's [`super::rag_settings::SUMMARY_REASONING_SETTING`].
+    pub reasoning_effort: Option<String>,
 }
 
 #[async_trait]
@@ -168,6 +172,7 @@ impl SummaryModel for ContextModel {
         request.messages = vec![ChatMessage::system(system), ChatMessage::user(user)];
         request.temperature = Some(0.2);
         request.max_tokens = Some(max_tokens);
+        request.reasoning_effort = self.reasoning_effort.clone();
         request.cancel_token = self.cancel.clone();
         request.user_id = self.user_id.clone();
         request.user_role = self.user_role.clone();
@@ -1019,6 +1024,77 @@ mod tests {
         assert!(line.ends_with(" …"));
         assert!(line.chars().count() <= 42);
         assert!(!line.contains("słow …"));
+    }
+
+    /// Sees what a summary call asked the model for.
+    struct ReasoningProbe(Mutex<Vec<Option<String>>>);
+
+    #[async_trait]
+    impl crate::flow_engine::dispatchers::LlmDispatcher for ReasoningProbe {
+        async fn execute_chat(
+            &self,
+            req: crate::flow_engine::dispatchers::LlmRequest,
+        ) -> Result<crate::flow_engine::dispatchers::LlmResponse> {
+            self.0.lock().unwrap().push(req.reasoning_effort.clone());
+            Ok(crate::flow_engine::dispatchers::LlmResponse {
+                model: None,
+                audio: None,
+                content: "streszczenie".into(),
+                reasoning_content: None,
+                usage: Default::default(),
+                finish_reason: crate::flow_engine::envelope::FinishReason::Stop,
+                tool_calls: Vec::new(),
+            })
+        }
+        async fn stream_chat(
+            &self,
+            _req: crate::flow_engine::dispatchers::LlmRequest,
+        ) -> Result<
+            futures::stream::BoxStream<
+                'static,
+                Result<crate::flow_engine::envelope::LlmStreamChunk>,
+            >,
+        > {
+            unreachable!("summaries use execute_chat only")
+        }
+    }
+
+    /// The project's summary reasoning level reaches every summary call, and a
+    /// project that set none sends none - the model keeps its default.
+    #[tokio::test]
+    async fn the_projects_summary_reasoning_level_reaches_the_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (pool, _) = crate::project_studio::project_db::open_pool_at(tmp.path()).unwrap();
+        assert_eq!(
+            crate::project_studio::rag_settings::summary_reasoning_effort(&pool),
+            None
+        );
+        crate::project_studio::repository::set_setting(
+            &pool,
+            crate::project_studio::rag_settings::SUMMARY_REASONING_SETTING,
+            " none ",
+        )
+        .unwrap();
+
+        let probe = Arc::new(ReasoningProbe(Mutex::new(Vec::new())));
+        for reasoning_effort in [
+            crate::project_studio::rag_settings::summary_reasoning_effort(&pool),
+            None,
+        ] {
+            let model = ContextModel {
+                llm: probe.clone(),
+                provenance: crate::flow_engine::node_adapter::test_support::stub_ctx().provenance(),
+                user_id: None,
+                user_role: None,
+                cancel: tokio_util::sync::CancellationToken::new(),
+                reasoning_effort,
+            };
+            summarize_text(&model, "Krótki dokument.").await.unwrap();
+        }
+        assert_eq!(
+            *probe.0.lock().unwrap(),
+            vec![Some("none".to_string()), None]
+        );
     }
 
     #[test]
