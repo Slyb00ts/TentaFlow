@@ -226,6 +226,13 @@ pub struct ResolvedHost {
 #[async_trait]
 pub trait DriverFactory: Send + Sync {
     async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError>;
+
+    /// The kinds this factory can open a connection for; what
+    /// `BusCapabilitiesWire::bridge_kinds` reports. Empty for a factory that
+    /// opens none.
+    fn kinds(&self) -> Vec<BridgeKind> {
+        Vec::new()
+    }
 }
 
 /// The factory of a build that has no driver (until M5-M registers one): every

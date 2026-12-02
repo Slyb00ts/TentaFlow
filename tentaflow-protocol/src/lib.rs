@@ -72,6 +72,12 @@ pub use bus::{
     BusTopicAccessWire, BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
     BusTopicStatsWire, BusTopicSummaryWire,
 };
+pub use bus::{
+    BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeErrorWire,
+    BusBridgeHistoryPointWire, BusBridgeJournalEntryWire, BusBridgeNodeStatusWire,
+    BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire, BusBridgeSecretInputWire,
+    BusBridgeSecretValue, BusBridgeSecretWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
+};
 pub use camera::{
     CameraAddOnvifRequest, CameraAddOnvifResponse, CameraAdminPayload, CameraDetectionsFrame,
     CameraDetectionsSubscribeRequest, CameraDiscoverRequest, CameraDiscoverResponse,
@@ -277,7 +283,9 @@ pub use message_body::{
     AliasVisibilitySetRequest,
     ApiKeyCreateRequest,
     ApiKeyCreateResponse,
+    ApiKeyBridgeRef,
     ApiKeySummary,
+    ApiKeyTopicRight,
     AppEntryWire,
     BusConsumerStatus,
     ServiceAccountFlowUsage,

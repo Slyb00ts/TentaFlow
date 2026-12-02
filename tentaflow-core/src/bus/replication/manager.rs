@@ -6252,6 +6252,32 @@ impl ReplicationCoordinator for ReplicationManager {
             .collect()
     }
 
+    fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        // The probe is the forwarding one: its answer carries every feature
+        // bit and is remembered in `peer_features`, which is what is read here.
+        let answers = self.node_forwarding(nodes, probe_within);
+        nodes
+            .iter()
+            .zip(answers)
+            .map(|(node, answer)| match answer {
+                NodeForwarding::NotAMember | NodeForwarding::Unknown => answer,
+                NodeForwarding::Capable | NodeForwarding::Lacking => {
+                    if *node == self.local_node_id {
+                        NodeForwarding::Capable
+                    } else if self
+                        .peer_features
+                        .get(node)
+                        .is_some_and(|features| *features & frames::BUS_FEATURE_BRIDGES != 0)
+                    {
+                        NodeForwarding::Capable
+                    } else {
+                        NodeForwarding::Lacking
+                    }
+                }
+            })
+            .collect()
+    }
+
     fn instance_assignments(&self) -> Result<Vec<PartitionAssignment>, ReplError> {
         self.assignments.list_for_instance(&self.instance_id)
     }
@@ -10546,6 +10572,45 @@ mod tests {
         );
         assert_eq!(fx.transport.dials("both"), 0);
         assert_eq!(fx.transport.dials("silent"), 0, "a zero budget asks nobody");
+    }
+
+    /// M5-0e S4: a node counts for bridges only when it advertised the
+    /// bridge bit; a build that forwards but predates bridges is `Lacking`
+    /// (forwarding is not a stand-in), and a peer nobody heard from is
+    /// `Unknown`, never vouched for.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn node_bridge_support_reads_the_bridge_bit() {
+        let fx = build("l");
+        fx.manager.peer_features.insert(
+            "with_bridges".to_string(),
+            frames::BUS_FEATURES_FORWARDING | frames::BUS_FEATURE_BRIDGES,
+        );
+        fx.manager.peer_features.insert(
+            "forwards_only".to_string(),
+            frames::BUS_FEATURES_FORWARDING | frames::BUS_FEATURE_COMMIT_FORWARD,
+        );
+        fx.manager.peer_features.insert("none".to_string(), 0);
+        let manager = Arc::clone(&fx.manager);
+        let answers = tokio::task::spawn_blocking(move || {
+            let nodes: Vec<String> = ["l", "with_bridges", "forwards_only", "none", "silent"]
+                .iter()
+                .map(|n| n.to_string())
+                .collect();
+            manager.node_bridge_support(&nodes, Duration::ZERO)
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            answers,
+            [
+                NodeForwarding::Capable,
+                NodeForwarding::Capable,
+                NodeForwarding::Lacking,
+                NodeForwarding::Lacking,
+                NodeForwarding::Unknown
+            ]
+        );
+        assert_ne!(frames::LOCAL_BUS_FEATURES & frames::BUS_FEATURE_BRIDGES, 0);
     }
 
     /// A peer never heard from is asked: a current build answers with its

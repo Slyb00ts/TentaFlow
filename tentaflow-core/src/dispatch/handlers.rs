@@ -1219,6 +1219,12 @@ pub fn api_key_list_request(
             } else {
                 0
             };
+            let (bridge_locked, bridge) = key_bridge_marking(db, &k.uid);
+            let topic_rights = if k.key_type == "general" {
+                key_topic_rights(db, &k.uid)
+            } else {
+                Vec::new()
+            };
             ApiKeySummary {
                 key_id: k.uid,
                 name: k.name,
@@ -1229,6 +1235,9 @@ pub fn api_key_list_request(
                 subject_label,
                 scope_count,
                 is_active: k.is_active,
+                topic_rights,
+                bridge_locked,
+                bridge,
             }
         })
         .collect();
@@ -1683,6 +1692,38 @@ fn refuse_bridge_key(ctx: &HandlerContext, key_uid: &str, attempted: &str) -> Pr
     )
 }
 
+/// The topic rights of a bridge's key are managed by the bridge's routes alone
+/// (the handlers of `bus_bridge.rs` reconcile them); a change from the key
+/// screen would be undone by the next edit and would break the bridge until
+/// then. Refused, audited, and refused too when the key cannot be read.
+pub(crate) fn refuse_bridge_key_rights(
+    ctx: &HandlerContext,
+    key_uid: &str,
+    attempted: &str,
+) -> Result<(), ProtocolError> {
+    match repository::bus_bridges::key_is_bridge_key(&ctx.state.db, key_uid) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+            let _ = repository::log_audit(
+                &ctx.state.db,
+                user_id.as_deref(),
+                None,
+                "bus.bridge.key_refused",
+                Some(&format!("apikey:{key_uid}")),
+                Some(&format!("attempted={attempted}")),
+                None,
+                Some(&ctx.state.local_node_id),
+            );
+            Err(ProtocolError::bad_request(
+                "bus.bridge_key_managed: the topic rights of a bridge key follow the routes of its \
+                 bridge; change the routes",
+            ))
+        }
+        Err(e) => Err(db_err(e)),
+    }
+}
+
 #[handler(variant = "ApiKeyRevokeRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -1759,6 +1800,60 @@ fn require_general_key(
     Ok(key)
 }
 
+/// The topic rights an API key holds, decoded from the composite resource ids
+/// of its `topic` rows (`instance / organization / topic`). A row whose id does
+/// not decode is skipped: it names nothing a person could open.
+fn key_topic_rights(
+    db: &crate::db::DbPool,
+    key_uid: &str,
+) -> Vec<tentaflow_protocol::ApiKeyTopicRight> {
+    repository::resource_permissions::list_for_subject(db, "api_key", key_uid)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.resource_type == "topic")
+        .filter_map(|r| {
+            let parts = crate::sync::resource_id::decode_segments(&r.resource_id)?;
+            let [instance_id, org_id, topic] = parts[..] else {
+                return None;
+            };
+            Some(tentaflow_protocol::ApiKeyTopicRight {
+                instance_id: instance_id.to_string(),
+                org_id: org_id.to_string(),
+                topic: topic.to_string(),
+                action: r.action,
+                access_level: r.access_level,
+            })
+        })
+        .collect()
+}
+
+/// Whether the key belongs to a bridge, by its `no-token:` verifier (never by
+/// its name), and which bridge.
+fn key_bridge_marking(
+    db: &crate::db::DbPool,
+    key_uid: &str,
+) -> (bool, Option<tentaflow_protocol::ApiKeyBridgeRef>) {
+    // Fail safe: a key whose kind cannot be read is shown locked, never open.
+    match repository::bus_bridges::key_is_bridge_key(db, key_uid) {
+        Ok(false) => return (false, None),
+        Ok(true) => {}
+        Err(e) => {
+            tracing::warn!(key = %key_uid, error = %e, "cannot tell whether a key belongs to a bridge");
+            return (true, None);
+        }
+    }
+    let bridge = repository::bus_bridges::bus_bridge_find_by_key_uid(db, key_uid)
+        .ok()
+        .flatten()
+        .map(|b| tentaflow_protocol::ApiKeyBridgeRef {
+            instance_id: b.instance_id,
+            bridge_id: b.bridge_id,
+            name: b.name,
+            kind: b.kind,
+        });
+    (true, bridge)
+}
+
 #[handler(variant = "ApiKeyScopeListRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -1789,7 +1884,12 @@ pub fn api_key_scope_list(
             action: r.action,
         })
         .collect();
-    Ok(MessageBody::ApiKeyScopeListResponse { entries })
+    let (bridge_locked, bridge) = key_bridge_marking(&ctx.state.db, key_uid);
+    Ok(MessageBody::ApiKeyScopeListResponse {
+        entries,
+        bridge_locked,
+        bridge,
+    })
 }
 
 #[handler(variant = "ApiKeyScopeSetRequest", since = (1, 0))]
@@ -1817,6 +1917,7 @@ pub fn api_key_scope_set(
         validate_scope_resource(&ctx.state.db, resource_type, resource_id, action.as_deref())?;
     require_general_key(ctx, key_uid)?;
     if resource_type == "topic" {
+        refuse_bridge_key_rights(ctx, key_uid, "scope_set")?;
         let (user_id, topic) =
             crate::dispatch::bus::require_key_topic_rights_admin(ctx, resource_id)?;
         // Same guarded write as TentaBus's own topic entries.
@@ -1905,6 +2006,9 @@ pub fn api_key_scope_clear(
     // revoked `write` never takes the key's separate `read` with it.
     let action = clear_scope_action(&ctx.state.db, resource_type, resource_id, action.as_deref())?;
     require_general_key(ctx, key_uid)?;
+    if resource_type == "topic" {
+        refuse_bridge_key_rights(ctx, key_uid, "scope_clear")?;
+    }
     let topic_admin = if resource_type == "topic" {
         let site_admin = require_user_id(ctx).map(|b| user_id_to_uuid(&b))?;
         Some(crate::dispatch::bus::require_key_topic_rights_clear(
@@ -15849,6 +15953,153 @@ mod bridge_key_handler_tests {
         assert_eq!(after.key_verifier, before.key_verifier, "no token was minted");
         assert_eq!(audits(&ctx, "bus.bridge.key_refused"), 2);
         assert_eq!(audits(&ctx, "apikey.rotate"), 0);
+    }
+
+    fn listed(ctx: &HandlerContext) -> Vec<ApiKeySummary> {
+        match api_key_list_request(&MessageBody::ApiKeyListRequest, ctx).unwrap() {
+            MessageBody::ApiKeyListResponse { keys } => keys,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// A bridge's key is recognised by its `no-token:` verifier. A key an
+    /// administrator merely named like one is an ordinary key.
+    #[test]
+    fn the_key_list_locks_a_key_by_its_verifier_and_never_by_its_name() {
+        let ctx = admin_ctx();
+        let created = bridge(&ctx);
+        let lookalike = repository::create_api_key(
+            &ctx.state.db,
+            &"cd".repeat(32),
+            "sk-...y",
+            "Mostek: plant-mqtt",
+            "general",
+            None,
+            60,
+        )
+        .unwrap()
+        .1;
+
+        let keys = listed(&ctx);
+        let real = keys.iter().find(|k| k.key_id == created.key_uid).unwrap();
+        assert!(real.bridge_locked);
+        let bridge_ref = real.bridge.as_ref().expect("the bridge it belongs to");
+        assert_eq!(bridge_ref.name, "plant-mqtt");
+        assert_eq!(bridge_ref.bridge_id, created.bridge_id);
+
+        let fake = keys.iter().find(|k| k.key_id == lookalike).unwrap();
+        assert_eq!(fake.name, "Mostek: plant-mqtt");
+        assert!(!fake.bridge_locked, "a name does not lock a key");
+        assert!(fake.bridge.is_none());
+
+        // The scope list says the same.
+        for (uid, locked) in [(&created.key_uid, true), (&lookalike, false)] {
+            match api_key_scope_list(
+                &MessageBody::ApiKeyScopeListRequest { key_uid: uid.clone() },
+                &ctx,
+            ) {
+                Ok(MessageBody::ApiKeyScopeListResponse { bridge_locked, .. }) => {
+                    assert_eq!(bridge_locked, locked)
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_key_list_carries_the_topic_rights_of_a_key() {
+        let ctx = admin_ctx();
+        let key = repository::create_api_key(
+            &ctx.state.db,
+            &"ef".repeat(32),
+            "sk-...z",
+            "reader",
+            "general",
+            None,
+            60,
+        )
+        .unwrap()
+        .1;
+        let resource =
+            crate::services::bus_authorizer::topic_acl_resource_id("tentabus-00000001", "org-1", "orders.created");
+        repository::resource_permissions::set_with_action(
+            &ctx.state.db,
+            "topic",
+            &resource,
+            "api_key",
+            &key,
+            "read",
+            "allow",
+        )
+        .unwrap();
+        let keys = listed(&ctx);
+        let listed_key = keys.iter().find(|k| k.key_id == key).unwrap();
+        assert_eq!(
+            listed_key.topic_rights,
+            vec![tentaflow_protocol::ApiKeyTopicRight {
+                instance_id: "tentabus-00000001".to_string(),
+                org_id: "org-1".to_string(),
+                topic: "orders.created".to_string(),
+                action: "read".to_string(),
+                access_level: "allow".to_string(),
+            }]
+        );
+        assert!(!listed_key.bridge_locked);
+    }
+
+    #[test]
+    fn the_topic_rights_of_a_bridge_key_cannot_be_changed_from_the_key_screen() {
+        let ctx = admin_ctx();
+        let created = bridge(&ctx);
+        let resource = crate::services::bus_authorizer::topic_acl_resource_id(
+            "tentabus-00000001",
+            "org-default",
+            "orders.created",
+        );
+        let set = api_key_scope_set(
+            &MessageBody::ApiKeyScopeSetRequest {
+                key_uid: created.key_uid.clone(),
+                resource_type: "topic".to_string(),
+                resource_id: resource.clone(),
+                access_level: "allow".to_string(),
+                action: Some("read".to_string()),
+            },
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(set.message.starts_with("bus.bridge_key_managed"), "{}", set.message);
+        let clear = api_key_scope_clear(
+            &MessageBody::ApiKeyScopeClearRequest {
+                key_uid: created.key_uid.clone(),
+                resource_type: "topic".to_string(),
+                resource_id: resource.clone(),
+                action: Some("read".to_string()),
+            },
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(clear.message.starts_with("bus.bridge_key_managed"), "{}", clear.message);
+        assert_eq!(audits(&ctx, "bus.bridge.key_refused"), 2);
+        assert_eq!(
+            repository::resource_permissions::list_for_subject(&ctx.state.db, "api_key", &created.key_uid)
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // An ordinary key is not held by this rule (the refusal is by verifier).
+        let plain = repository::create_api_key(
+            &ctx.state.db,
+            &"ab".repeat(32),
+            "sk-...p",
+            "Mostek: plant-mqtt",
+            "general",
+            None,
+            60,
+        )
+        .unwrap()
+        .1;
+        assert!(refuse_bridge_key_rights(&ctx, &plain, "scope_set").is_ok());
     }
 
     #[test]

@@ -13,6 +13,7 @@
 // =============================================================================
 
 pub mod addr_guard;
+pub mod audit;
 pub mod backoff;
 pub mod driver;
 pub mod mapping;
@@ -23,6 +24,7 @@ pub mod pump_out;
 pub mod status;
 pub mod store;
 pub mod supervisor;
+pub mod test_connection;
 pub mod tls;
 
 #[cfg(test)]

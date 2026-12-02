@@ -13114,6 +13114,177 @@ export const encode = {
     ));
   },
 
+
+  // ----- TentaBus bridges (M5-0e) -----
+
+  /** A field a bridge request cannot go without, under its camelCase or snake_case name; never `undefined` turned into text. */
+  _busBridgeRequired(payload, camel) {
+    const value = payload?.[camel] ?? payload?.[camel.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`)];
+    if (value == null || value === '') {
+      throw new Error(`bus bridge request requires a non-empty payload.${camel}`);
+    }
+    return value;
+  },
+
+  /**
+   * BusPayload::BridgeListRequest (bus.bridge + org Admin) - every bridge of the organisation with its state, plus the nodes that block creating one. payload: { instanceId }. Answers BusBridgeListResponse { bridges, blockers, statusComplete }.
+   */
+  busBridgeListRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeListRequest(
+      encode._busInstanceId(payload),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeGetRequest (bus.bridge + org Admin) - one bridge: configuration (open sections as `*Json` text), key, secret names and dates (never values), per-node status. payload: { instanceId, bridgeId }. Answers BusBridgeGetResponse { bridge }.
+   */
+  busBridgeGetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeGetRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeCreateRequest (bus.bridge + org Admin) - creates a bridge and its no-token key, and grants the key the topic rights its routes need. payload: { instanceId, config, confirmUnencrypted } - config { name, kind, environment, endpoint, tls, auth, limits, routes } with objects or JSON text. Refusals: bus.bridge_nodes_not_ready, bus.bridge_name_taken, bus.bridge_unencrypted_unconfirmed, bus.bridge_invalid.
+   */
+  busBridgeCreateRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeCreateRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'config'),
+      Boolean(payload.confirmUnencrypted ?? payload.confirm_unencrypted),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeUpdateRequest (bus.bridge + org Admin) - replaces the configuration (name and kind stay). payload: { instanceId, bridgeId, config, expectedUpdatedAtMs, confirmUnencrypted }. Another writer in between: bus.bridge_changed.
+   */
+  busBridgeUpdateRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeUpdateRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'config'),
+      Number(encode._busBridgeRequired(payload, 'expectedUpdatedAtMs')),
+      Boolean(payload.confirmUnencrypted ?? payload.confirm_unencrypted),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeDeleteRequest (bus.bridge + org Admin) - deletes the bridge, its key's rights and rules. payload: { instanceId, bridgeId, confirmName } - the typed name must match. Answers BusBridgeDeleteResponse { removal }.
+   */
+  busBridgeDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeDeleteRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'confirmName'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeSetEnabledRequest (bus.bridge + org Admin) - pauses or resumes a bridge. payload: { instanceId, bridgeId, enabled }.
+   */
+  busBridgeSetEnabledRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeSetEnabledRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      Boolean(payload.enabled),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeSecretSetRequest (bus.bridge + org Admin) - writes one secret (write-only; no answer carries a value). payload: { instanceId, bridgeId, name, value }. Answers BusBridgeSecretSetResponse { secrets } with names and dates.
+   */
+  busBridgeSecretSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeSecretSetRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'name'),
+      encode._busBridgeRequired(payload, 'value'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeSecretClearRequest (bus.bridge + org Admin) - removes one secret. payload: { instanceId, bridgeId, name }.
+   */
+  busBridgeSecretClearRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeSecretClearRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'name'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeRouteSetRequest (bus.bridge + org Admin) - adds or replaces one route (an empty routeId adds). payload: { instanceId, bridgeId, route, expectedUpdatedAtMs }. Answers { bridge, routeId }.
+   */
+  busBridgeRouteSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeRouteSetRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'route'),
+      Number(encode._busBridgeRequired(payload, 'expectedUpdatedAtMs')),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeRouteRemoveRequest (bus.bridge + org Admin) - removes one route and the right it alone needed. payload: { instanceId, bridgeId, routeId, expectedUpdatedAtMs }.
+   */
+  busBridgeRouteRemoveRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeRouteRemoveRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'routeId'),
+      Number(encode._busBridgeRequired(payload, 'expectedUpdatedAtMs')),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeStatusRequest (bus.bridge + org Admin) - the status of every node, optionally the 24 h chart of this node and the journal. payload: { instanceId, bridgeId, includeHistory, includeJournal }.
+   */
+  busBridgeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeStatusRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      Boolean(payload.includeHistory ?? payload.include_history),
+      Boolean(payload.includeJournal ?? payload.include_journal),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::BridgeTestRequest (bus.bridge + org Admin) - tries the connection step by step from this node. payload: { instanceId, bridgeId } for a stored bridge, or { instanceId, draft, secrets: [{ name, value }] } for one not saved yet. Answers { ok, nodeId, nodeLabel, steps: [{ step, ok, ms, messageCode, hintCode, detail }] }.
+   */
+  busBridgeTestRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeTestRequest(
+      encode._busInstanceId(payload),
+      payload.bridgeId ?? payload.bridge_id ?? null,
+      payload.draft ?? null,
+      payload.secrets ?? [],
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
 };
 
 // =============================================================================

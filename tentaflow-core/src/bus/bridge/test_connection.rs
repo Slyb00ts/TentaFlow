@@ -1,0 +1,640 @@
+// =============================================================================
+// File: bus/bridge/test_connection.rs - "Sprawdz polaczenie", step by step
+// =============================================================================
+// PLAN-M5-MOSTKI section 15. Tries what a bridge would do to connect, from
+// this node, and says per step what happened as stable tokens the UI turns into
+// words. It changes nothing and sends no message. A step's `detail` holds only
+// facts that are safe to show (a count, a date); text a broker or the system
+// returned is never passed on, because it may quote what was sent to it.
+//
+// Until a driver is registered for the kind, the answer is a plain
+// `driver_unavailable` step and the later steps are `skipped`: a test never
+// reports success for a connection it did not try.
+// =============================================================================
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tentaflow_protocol::environment::NodeEnvironment;
+
+use super::addr_guard;
+use super::driver::{DriverFactory, DriverSpec, ErrorClass, ResolvedHost};
+use super::mapping::RouteMapping;
+use super::model::{BridgeConfig, BridgeSecret};
+use super::supervisor::parse_hosts;
+use super::tls::{self, TlsSettings};
+
+/// Longest a single step may take.
+const STEP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longest the whole test may take: several hosts must not add up to minutes.
+const TOTAL_DEADLINE: Duration = Duration::from_secs(30);
+
+/// A part of a configuration that does not parse, found before anything
+/// connects (and when a bridge is saved).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigFault {
+    Tls,
+    /// A route's mapping, loop guard or on-reject section.
+    Mapping,
+}
+
+impl ConfigFault {
+    /// The stable code a save is refused with.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Tls => "bus.bridge_tls_invalid",
+            Self::Mapping => "bus.bridge_mapping_invalid",
+        }
+    }
+}
+
+/// What the runtime would refuse later (`config_invalid`), caught now: the TLS
+/// section and every route's mapping. Shared by the save path and the test.
+pub fn check_semantics(config: &BridgeConfig) -> Result<(), ConfigFault> {
+    TlsSettings::from_json(&config.tls).map_err(|_| ConfigFault::Tls)?;
+    for route in &config.routes {
+        RouteMapping::parse(&route.mapping, &route.loop_guard, &route.on_reject)
+            .map_err(|_| ConfigFault::Mapping)?;
+    }
+    Ok(())
+}
+
+pub const STEP_CONFIG: &str = "config";
+pub const STEP_DRIVER: &str = "driver";
+pub const STEP_ADDRESS: &str = "address";
+pub const STEP_TLS: &str = "tls";
+pub const STEP_CONNECT: &str = "connect";
+
+/// One step of the test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestStep {
+    pub step: &'static str,
+    pub ok: bool,
+    pub ms: u32,
+    pub message_code: &'static str,
+    pub hint_code: &'static str,
+    pub detail: String,
+}
+
+impl TestStep {
+    fn ok(step: &'static str, started: Instant, detail: String) -> Self {
+        Self {
+            step,
+            ok: true,
+            ms: elapsed_ms(started),
+            message_code: "ok",
+            hint_code: "",
+            detail,
+        }
+    }
+
+    fn failed(
+        step: &'static str,
+        started: Instant,
+        message_code: &'static str,
+        hint_code: &'static str,
+        detail: String,
+    ) -> Self {
+        Self {
+            step,
+            ok: false,
+            ms: elapsed_ms(started),
+            message_code,
+            hint_code,
+            detail,
+        }
+    }
+
+    fn skipped(step: &'static str) -> Self {
+        Self {
+            step,
+            ok: false,
+            ms: 0,
+            message_code: "skipped",
+            hint_code: "",
+            detail: String::new(),
+        }
+    }
+}
+
+fn elapsed_ms(started: Instant) -> u32 {
+    u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
+}
+
+/// The steps after `done` that did not run.
+fn skipped_after(done: &[TestStep]) -> Vec<TestStep> {
+    [
+        STEP_CONFIG,
+        STEP_DRIVER,
+        STEP_ADDRESS,
+        STEP_TLS,
+        STEP_CONNECT,
+    ]
+    .into_iter()
+    .filter(|step| !done.iter().any(|d| d.step == *step))
+    .map(TestStep::skipped)
+    .collect()
+}
+
+/// Runs the test. `secrets` are the values to connect with (the stored ones, or
+/// the ones typed into a draft).
+pub async fn run(
+    factory: Arc<dyn DriverFactory>,
+    env: NodeEnvironment,
+    bridge_id: &str,
+    config: &BridgeConfig,
+    secrets: BTreeMap<String, BridgeSecret>,
+) -> Vec<TestStep> {
+    run_within(
+        factory,
+        env,
+        bridge_id,
+        config,
+        secrets,
+        STEP_TIMEOUT,
+        TOTAL_DEADLINE,
+    )
+    .await
+}
+
+async fn run_within(
+    factory: Arc<dyn DriverFactory>,
+    env: NodeEnvironment,
+    bridge_id: &str,
+    config: &BridgeConfig,
+    secrets: BTreeMap<String, BridgeSecret>,
+    step_timeout: Duration,
+    total: Duration,
+) -> Vec<TestStep> {
+    let mut steps = Vec::new();
+    let deadline = Instant::now() + total;
+    // A step never outlives its own limit nor what is left of the whole test.
+    let budget = || step_timeout.min(deadline.saturating_duration_since(Instant::now()));
+
+    let started = Instant::now();
+    let checked = config.validate().map_err(|_| "").and_then(|()| {
+        check_semantics(config).map_err(|fault| match fault {
+            ConfigFault::Tls => "section=tls",
+            ConfigFault::Mapping => "section=mapping",
+        })
+    });
+    match checked {
+        Ok(()) => steps.push(TestStep::ok(STEP_CONFIG, started, String::new())),
+        Err(section) => {
+            steps.push(TestStep::failed(
+                STEP_CONFIG,
+                started,
+                "config_invalid",
+                "fix_configuration",
+                section.to_string(),
+            ));
+            steps.extend(skipped_after(&steps));
+            return steps;
+        }
+    }
+
+    let started = Instant::now();
+    if factory.kinds().contains(&config.kind) {
+        steps.push(TestStep::ok(
+            STEP_DRIVER,
+            started,
+            format!("kind={}", config.kind.as_str()),
+        ));
+    } else {
+        steps.push(TestStep::failed(
+            STEP_DRIVER,
+            started,
+            "driver_unavailable",
+            "driver_unavailable",
+            format!("kind={}", config.kind.as_str()),
+        ));
+        steps.extend(skipped_after(&steps));
+        return steps;
+    }
+
+    let started = Instant::now();
+    let hosts = match parse_hosts(&config.endpoint) {
+        Ok(hosts) => hosts,
+        Err(_) => {
+            steps.push(TestStep::failed(
+                STEP_ADDRESS,
+                started,
+                "config_invalid",
+                "fix_hosts",
+                String::new(),
+            ));
+            steps.extend(skipped_after(&steps));
+            return steps;
+        }
+    };
+    let mut resolved = Vec::with_capacity(hosts.len());
+    let mut address_count = 0usize;
+    for (host, port) in &hosts {
+        let lookup =
+            tokio::time::timeout(budget(), addr_guard::resolve_checked(host, *port, env)).await;
+        match lookup {
+            Ok(Ok(addrs)) => {
+                address_count += addrs.len();
+                resolved.push(ResolvedHost {
+                    host: host.clone(),
+                    addrs,
+                });
+            }
+            Ok(Err(addr_guard::AddrError::Unresolved)) => {
+                steps.push(TestStep::failed(
+                    STEP_ADDRESS,
+                    started,
+                    "address_unresolved",
+                    "check_address",
+                    format!("hosts={}", hosts.len()),
+                ));
+                steps.extend(skipped_after(&steps));
+                return steps;
+            }
+            Ok(Err(_)) => {
+                steps.push(TestStep::failed(
+                    STEP_ADDRESS,
+                    started,
+                    "address_not_allowed",
+                    "check_address",
+                    format!("hosts={}", hosts.len()),
+                ));
+                steps.extend(skipped_after(&steps));
+                return steps;
+            }
+            Err(_) => {
+                steps.push(TestStep::failed(
+                    STEP_ADDRESS,
+                    started,
+                    "address_unresolved",
+                    "check_address",
+                    format!("hosts={} timeout=1", hosts.len()),
+                ));
+                steps.extend(skipped_after(&steps));
+                return steps;
+            }
+        }
+    }
+    steps.push(TestStep::ok(
+        STEP_ADDRESS,
+        started,
+        format!("hosts={} addresses={address_count}", hosts.len()),
+    ));
+
+    let started = Instant::now();
+    let built = TlsSettings::from_json(&config.tls)
+        .and_then(|settings| tls::build_client_config(&settings, secrets.get("client_key_pem")));
+    let built = match built {
+        Ok(built) => built,
+        Err(_) => {
+            steps.push(TestStep::failed(
+                STEP_TLS,
+                started,
+                "tls_invalid",
+                "check_certificates",
+                String::new(),
+            ));
+            steps.extend(skipped_after(&steps));
+            return steps;
+        }
+    };
+    let detail = match &built {
+        None => "mode=off".to_string(),
+        Some(b) => b
+            .earliest_not_after_ms
+            .map_or_else(String::new, |ms| format!("not_after_ms={ms}")),
+    };
+    steps.push(TestStep::ok(STEP_TLS, started, detail));
+
+    let started = Instant::now();
+    let spec = DriverSpec {
+        kind: config.kind,
+        bridge_id: bridge_id.to_string(),
+        endpoint: config.endpoint.clone(),
+        auth: config.auth.clone(),
+        limits: config.limits.clone().unwrap_or_default(),
+        tls: built,
+        secrets,
+        addresses: resolved,
+    };
+    match tokio::time::timeout(budget(), factory.connect(&spec)).await {
+        Ok(Ok(driver)) => {
+            driver.close().await;
+            steps.push(TestStep::ok(STEP_CONNECT, started, String::new()));
+        }
+        Ok(Err(e)) => {
+            let (code, hint) = match e.class {
+                ErrorClass::Auth => ("auth_refused", "check_login"),
+                ErrorClass::Config => ("config_invalid", "fix_configuration"),
+                ErrorClass::Unsupported => ("driver_unavailable", "driver_unavailable"),
+                ErrorClass::Transient => ("connect_failed", "check_server"),
+            };
+            steps.push(TestStep::failed(
+                STEP_CONNECT,
+                started,
+                code,
+                hint,
+                String::new(),
+            ));
+        }
+        Err(_) => steps.push(TestStep::failed(
+            STEP_CONNECT,
+            started,
+            "connect_failed",
+            "check_server",
+            "timeout=1".to_string(),
+        )),
+    }
+    steps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::bridge::driver::{AckToken, InMessage, OutMessage, SendOutcome};
+    use crate::bus::bridge::driver::{BridgeDriver, DriverError, DriverRoute, ReceiveLimits};
+    use crate::bus::bridge::model::BridgeKind;
+    use async_trait::async_trait;
+    use serde_json::json;
+
+    struct Closing(Arc<std::sync::atomic::AtomicBool>);
+
+    #[async_trait]
+    impl BridgeDriver for Closing {
+        async fn send(
+            &self,
+            _: &DriverRoute,
+            _: Vec<OutMessage>,
+        ) -> Result<Vec<SendOutcome>, DriverError> {
+            unreachable!("a test sends nothing")
+        }
+        async fn receive(
+            &self,
+            _: &DriverRoute,
+            _: ReceiveLimits,
+        ) -> Result<Vec<InMessage>, DriverError> {
+            unreachable!("a test receives nothing")
+        }
+        async fn ack(&self, _: &DriverRoute, _: &[AckToken]) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn reject(&self, _: &DriverRoute, _: &[AckToken]) -> Result<(), DriverError> {
+            Ok(())
+        }
+        async fn release(&self, _: &DriverRoute) {}
+        async fn close(&self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    struct Factory {
+        kinds: Vec<BridgeKind>,
+        outcome: Result<(), DriverError>,
+        closed: Arc<std::sync::atomic::AtomicBool>,
+        saw_password: parking_lot::Mutex<Option<bool>>,
+    }
+
+    impl Factory {
+        fn new(kinds: Vec<BridgeKind>, outcome: Result<(), DriverError>) -> Arc<Self> {
+            Arc::new(Self {
+                kinds,
+                outcome,
+                closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                saw_password: parking_lot::Mutex::new(None),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl DriverFactory for Factory {
+        async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+            *self.saw_password.lock() = Some(spec.secrets.contains_key("password"));
+            self.outcome
+                .clone()
+                .map(|()| Arc::new(Closing(self.closed.clone())) as Arc<dyn BridgeDriver>)
+        }
+        fn kinds(&self) -> Vec<BridgeKind> {
+            self.kinds.clone()
+        }
+    }
+
+    fn config(host: &str) -> BridgeConfig {
+        BridgeConfig {
+            name: "plant-mqtt".to_string(),
+            kind: BridgeKind::Mqtt,
+            environment: "dev".to_string(),
+            endpoint: json!({"hosts": [host], "port": 1883})
+                .as_object()
+                .unwrap()
+                .clone(),
+            tls: serde_json::Map::new(),
+            auth: json!({"username": "svc"}).as_object().unwrap().clone(),
+            limits: None,
+            routes: vec![],
+        }
+    }
+
+    fn codes(steps: &[TestStep]) -> Vec<(&'static str, &'static str)> {
+        steps.iter().map(|s| (s.step, s.message_code)).collect()
+    }
+
+    #[tokio::test]
+    async fn without_a_driver_the_answer_is_driver_unavailable_and_nothing_else_is_tried() {
+        let factory = Factory::new(vec![], Ok(()));
+        let steps = run(
+            factory.clone(),
+            NodeEnvironment::Dev,
+            "b1",
+            &config("192.0.2.10"),
+            BTreeMap::new(),
+        )
+        .await;
+        assert_eq!(
+            codes(&steps),
+            [
+                ("config", "ok"),
+                ("driver", "driver_unavailable"),
+                ("address", "skipped"),
+                ("tls", "skipped"),
+                ("connect", "skipped"),
+            ]
+        );
+        assert!(steps.iter().all(|s| s.step == "config" || !s.ok));
+        assert_eq!(steps[1].hint_code, "driver_unavailable");
+        assert!(
+            factory.saw_password.lock().is_none(),
+            "no connection was attempted"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_configuration_stops_the_test_at_the_first_step() {
+        let mut bad = config("192.0.2.10");
+        bad.name = "Not A Slug".to_string();
+        let steps = run(
+            Factory::new(vec![BridgeKind::Mqtt], Ok(())),
+            NodeEnvironment::Dev,
+            "b1",
+            &bad,
+            BTreeMap::new(),
+        )
+        .await;
+        assert_eq!(steps[0].message_code, "config_invalid");
+        assert!(steps[1..].iter().all(|s| s.message_code == "skipped"));
+    }
+
+    #[tokio::test]
+    async fn every_step_passes_with_a_driver_and_the_connection_is_closed_again() {
+        let factory = Factory::new(vec![BridgeKind::Mqtt], Ok(()));
+        let mut secrets = BTreeMap::new();
+        secrets.insert(
+            "password".to_string(),
+            BridgeSecret::new("hunter2".to_string()),
+        );
+        let steps = run(
+            factory.clone(),
+            NodeEnvironment::Dev,
+            "b1",
+            &config("192.0.2.10"),
+            secrets,
+        )
+        .await;
+        assert!(steps.iter().all(|s| s.ok), "{steps:?}");
+        assert_eq!(steps[2].detail, "hosts=1 addresses=1");
+        assert_eq!(steps[3].detail, "mode=off");
+        assert_eq!(*factory.saw_password.lock(), Some(true));
+        assert!(factory.closed.load(std::sync::atomic::Ordering::SeqCst));
+        let shown = format!("{steps:?}");
+        assert!(!shown.contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_and_a_dead_server_are_told_apart() {
+        let steps = run(
+            Factory::new(vec![BridgeKind::Mqtt], Err(DriverError::auth("no"))),
+            NodeEnvironment::Dev,
+            "b1",
+            &config("192.0.2.10"),
+            BTreeMap::new(),
+        )
+        .await;
+        let last = steps.last().unwrap();
+        assert_eq!(
+            (last.step, last.message_code, last.hint_code),
+            ("connect", "auth_refused", "check_login")
+        );
+        // What the broker said is not passed on.
+        assert!(last.detail.is_empty());
+
+        let steps = run(
+            Factory::new(
+                vec![BridgeKind::Mqtt],
+                Err(DriverError::transient("io", "refused by 10.0.0.1")),
+            ),
+            NodeEnvironment::Dev,
+            "b1",
+            &config("192.0.2.10"),
+            BTreeMap::new(),
+        )
+        .await;
+        let last = steps.last().unwrap();
+        assert_eq!(last.message_code, "connect_failed");
+        assert!(!format!("{last:?}").contains("10.0.0.1"));
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_address_stops_before_any_connection() {
+        let factory = Factory::new(vec![BridgeKind::Mqtt], Ok(()));
+        // The cloud metadata address is refused in every environment.
+        let steps = run(
+            factory.clone(),
+            NodeEnvironment::Prod,
+            "b1",
+            &config("169.254.169.254"),
+            BTreeMap::new(),
+        )
+        .await;
+        let address = steps.iter().find(|s| s.step == "address").unwrap();
+        assert_eq!(address.message_code, "address_not_allowed");
+        assert!(factory.saw_password.lock().is_none());
+    }
+
+    struct Hanging;
+
+    #[async_trait]
+    impl DriverFactory for Hanging {
+        async fn connect(&self, _: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+            std::future::pending().await
+        }
+        fn kinds(&self) -> Vec<BridgeKind> {
+            vec![BridgeKind::Mqtt]
+        }
+    }
+
+    #[tokio::test]
+    async fn the_whole_test_has_one_deadline_shorter_than_its_steps_would_allow() {
+        let started = Instant::now();
+        let steps = run_within(
+            Arc::new(Hanging),
+            NodeEnvironment::Dev,
+            "b1",
+            &config("192.0.2.10"),
+            BTreeMap::new(),
+            Duration::from_secs(60),
+            Duration::from_millis(100),
+        )
+        .await;
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let last = steps.last().unwrap();
+        assert_eq!(
+            (last.step, last.message_code),
+            ("connect", "connect_failed")
+        );
+        assert_eq!(last.detail, "timeout=1");
+    }
+
+    #[test]
+    fn a_tls_section_and_a_mapping_that_do_not_parse_are_found_before_connecting() {
+        let mut bad_tls = config("192.0.2.10");
+        bad_tls.tls = json!({"mode": "sideways"}).as_object().unwrap().clone();
+        assert_eq!(check_semantics(&bad_tls), Err(ConfigFault::Tls));
+        assert_eq!(ConfigFault::Tls.code(), "bus.bridge_tls_invalid");
+
+        let mut bad_mapping = config("192.0.2.10");
+        bad_mapping
+            .routes
+            .push(crate::bus::bridge::model::BridgeRoute {
+                route_id: uuid::Uuid::new_v4().to_string(),
+                direction: crate::bus::bridge::model::RouteDirection::Out,
+                topic: "orders".to_string(),
+                enabled: true,
+                external: serde_json::Value::Null,
+                mapping: json!("not an object"),
+                loop_guard: serde_json::Value::Null,
+                on_reject: serde_json::Value::Null,
+            });
+        assert_eq!(check_semantics(&bad_mapping), Err(ConfigFault::Mapping));
+        assert_eq!(ConfigFault::Mapping.code(), "bus.bridge_mapping_invalid");
+        assert_eq!(check_semantics(&config("192.0.2.10")), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn the_config_step_reports_which_section_does_not_parse() {
+        let mut bad = config("192.0.2.10");
+        bad.tls = json!({"mode": "sideways"}).as_object().unwrap().clone();
+        let steps = run(
+            Factory::new(vec![BridgeKind::Mqtt], Ok(())),
+            NodeEnvironment::Dev,
+            "b1",
+            &bad,
+            BTreeMap::new(),
+        )
+        .await;
+        assert_eq!(
+            (steps[0].message_code, steps[0].detail.as_str()),
+            ("config_invalid", "section=tls")
+        );
+        assert!(steps[1..].iter().all(|s| s.message_code == "skipped"));
+    }
+}

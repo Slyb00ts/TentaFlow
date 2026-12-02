@@ -41,6 +41,7 @@ use crate::bus::{BusCallContext, BusService};
 use crate::crypto::SettingsCipher;
 use crate::db::repository::bus_bridges::DbBusBridge;
 
+use super::audit::{self, BridgeAudit};
 use super::backoff::{Clock, SystemClock};
 use super::driver::{DriverFactory, DriverSpec, SharedConnection, UnavailableDriverFactory};
 use super::mapping::{RouteMapping, WireIdentity};
@@ -183,6 +184,9 @@ pub struct BridgeSupervisor {
     /// Held by the tick loop for as long as it lives: a supervisor started for
     /// an instance that is being re-enabled waits here for the one before it.
     instance_lock: Arc<tokio::sync::Mutex<()>>,
+    /// What the windowed audit rows (`bus.bridge.state`, `delivery_failed`,
+    /// `loop_dropped`) have already reported.
+    audit: BridgeAudit,
 }
 
 fn now_ms() -> i64 {
@@ -263,6 +267,7 @@ impl BridgeSupervisor {
             cancel: CancellationToken::new(),
             task: parking_lot::Mutex::new(None),
             instance_lock,
+            audit: BridgeAudit::default(),
         })
     }
 
@@ -1035,6 +1040,26 @@ impl BridgeSupervisor {
         .await;
     }
 
+    /// The windowed audit rows of this node's bridges (see `audit`).
+    async fn record_audit(&self) {
+        let rows = self.audit.observe(&self.snapshots(), now_ms());
+        self.write_audit(rows).await;
+    }
+
+    async fn write_audit(&self, rows: Vec<audit::AuditRow>) {
+        if rows.is_empty() {
+            return;
+        }
+        let db = self.svc.db().clone();
+        let node_id = self.node_id();
+        let _ = blocking(move || {
+            for row in rows {
+                audit::write_row(&db, &node_id, &row);
+            }
+        })
+        .await;
+    }
+
     pub(crate) async fn housekeeping(&self) {
         let (publish, sample) = {
             let mut st = self.state.lock();
@@ -1051,6 +1076,7 @@ impl BridgeSupervisor {
             )
         };
         self.record_local(sample).await;
+        self.record_audit().await;
         // While replication is awaited, nothing is written to the bus: with no
         // coordinator a publish takes the local single-node path and could even
         // create the status topic without a placement. The local rows above are
@@ -1130,6 +1156,8 @@ impl BridgeSupervisor {
             .saturating_duration_since(tokio::time::Instant::now())
             .max(Duration::from_millis(1));
         futures::future::join_all(entries.into_iter().map(|e| Self::retire(e, left))).await;
+        // What is still folded is written now: nothing observes it later.
+        self.write_audit(self.audit.flush_all()).await;
     }
 
     pub fn is_closed(&self) -> bool {
@@ -1218,6 +1246,32 @@ fn factory_slot() -> &'static parking_lot::RwLock<Arc<dyn DriverFactory>> {
 /// bridge shows `driver_unavailable`.
 pub fn set_driver_factory(factory: Arc<dyn DriverFactory>) {
     *factory_slot().write() = factory;
+}
+
+/// The factory bridges connect through now (the connection test uses the same).
+pub fn driver_factory() -> Arc<dyn DriverFactory> {
+    factory_slot().read().clone()
+}
+
+/// The kinds the registered factory can connect, as the tokens of
+/// `BridgeKind::as_str`; empty while no driver is registered.
+pub fn registered_kinds() -> Vec<String> {
+    driver_factory()
+        .kinds()
+        .into_iter()
+        .map(|kind| kind.as_str().to_string())
+        .collect()
+}
+
+/// What the bridges running on this node say about themselves right now, for
+/// the engine of `instance_id`: `(org_id, snapshot)` per bridge. Fresher than
+/// the record this node published to the status topic a few seconds ago.
+/// Empty when no supervisor runs for the instance.
+pub fn local_snapshots(instance_id: &str) -> Vec<(String, BridgeSnapshot)> {
+    registry()
+        .get(instance_id)
+        .map(|supervisor| supervisor.snapshots())
+        .unwrap_or_default()
 }
 
 /// Starts the supervisor of an engine (a no-op when there already is one or
