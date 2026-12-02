@@ -112,14 +112,13 @@ pub fn summary_reasoning_effort(project_pool: &DbPool) -> Option<String> {
 /// anything a model or a block config says.
 pub const TENTAGRAF_SEARCH_SETTING: &str = "tentagraf_search";
 
-/// Reads the switch. Absent, unreadable or any value other than the two
-/// canonical truthy spellings means OFF: the switch is off by default until
-/// the graph's contribution is measured, and each graph search costs a model
-/// call.
+/// Reads the switch. Absent means ON: a project builds its graph at ingest by
+/// default, and a graph nobody searches only costs. A stored value other than
+/// the two canonical truthy spellings is OFF, and so is an unreadable one.
 pub fn tentagraf_search_enabled(project_pool: &DbPool) -> bool {
     match repository::get_setting(project_pool, TENTAGRAF_SEARCH_SETTING) {
         Ok(Some(raw)) => matches!(raw.trim(), "1" | "true"),
-        Ok(None) => false,
+        Ok(None) => true,
         Err(e) => {
             tracing::warn!("project TentaGraf search setting unreadable: {e}");
             false
@@ -237,11 +236,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tentagraf_search_is_off_until_switched_on() {
+    fn tentagraf_search_is_on_until_switched_off() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (pool, _) =
             crate::project_studio::project_db::open_pool_at(dir.path()).expect("project.db");
-        assert!(!tentagraf_search_enabled(&pool), "off by default");
+        assert!(tentagraf_search_enabled(&pool), "on by default");
+        set_tentagraf_search(&pool, false).unwrap();
+        assert!(!tentagraf_search_enabled(&pool));
         set_tentagraf_search(&pool, true).unwrap();
         assert!(tentagraf_search_enabled(&pool));
         set_tentagraf_search(&pool, false).unwrap();
