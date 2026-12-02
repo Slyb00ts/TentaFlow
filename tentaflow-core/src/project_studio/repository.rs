@@ -2341,18 +2341,14 @@ pub fn delete_source_rows(
 ) -> Result<bool> {
     let conn = pool.write().map_err(write_err)?;
     let tx = conn.unchecked_transaction()?;
-    let file_ids: Vec<String> = tx
-        .prepare("SELECT file_id FROM source_files WHERE source_id = ?1")?
-        .query_map(params![source_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     tx.execute(
         "DELETE FROM source_files WHERE source_id = ?1",
         params![source_id],
     )?;
     // The file rows took their graph documents with them (foreign key); what
     // only those documents used - facts, entities, cached extractions of their
-    // text - goes in the same commit.
-    super::tentagraf::forget_files(&tx, gate, &file_ids)?;
+    // text - goes in the same commit, by one sweep for the whole source.
+    super::tentagraf::forget_deleted_files(&tx, gate)?;
     super::summary::delete_summaries_for_source(&tx, source_id)?;
     tx.execute(
         "DELETE FROM ingest_jobs WHERE source_id = ?1",
@@ -3029,6 +3025,7 @@ pub fn sync_tree_files(
             .optional()?;
         if let Some(file_id) = file_id {
             super::summary::delete_summary_for_file(&tx, &file_id)?;
+            super::tentagraf::forget_files(&tx, gate, std::slice::from_ref(&file_id))?;
             tx.execute(
                 "DELETE FROM source_files WHERE file_id = ?1",
                 params![file_id],
@@ -3036,7 +3033,6 @@ pub fn sync_tree_files(
             removed_ids.push(file_id);
         }
     }
-    super::tentagraf::forget_files(&tx, gate, &removed_ids)?;
     let touched: std::collections::HashSet<&str> = delta
         .added
         .iter()

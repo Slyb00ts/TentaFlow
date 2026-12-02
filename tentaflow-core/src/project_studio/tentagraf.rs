@@ -208,6 +208,7 @@ pub async fn build_native(
                 project_pool,
                 &model,
                 &extractor,
+                file_id,
                 &texts,
                 &OpenIeSettings::default(),
             )
@@ -270,8 +271,9 @@ pub async fn mark_file_failed(
 }
 
 /// Removes the graph contribution of `file_ids` inside the caller's
-/// transaction, after or before their `source_files` rows went in the same
-/// transaction. The gate must be held by the caller - taken before the
+/// transaction, BEFORE their `source_files` rows are deleted in the same
+/// transaction (the cascade would hide which facts, entities and cached texts
+/// were theirs). The gate must be held by the caller - taken before the
 /// transaction was opened.
 pub fn forget_files(
     tx: &rusqlite::Transaction<'_>,
@@ -282,6 +284,25 @@ pub fn forget_files(
         tentagraf::delete_document(tx, gate, file_id)?;
     }
     Ok(())
+}
+
+/// Removes, inside the caller's transaction, everything the graph kept for
+/// files whose `source_files` rows that transaction already deleted (a whole
+/// source). The gate must be held by the caller.
+pub fn forget_deleted_files(tx: &rusqlite::Transaction<'_>, gate: &WriteGate) -> Result<()> {
+    tentagraf::sweep(tx, gate)?;
+    Ok(())
+}
+
+/// Takes the graph of `file_id` out after its fragments were written again
+/// without a successful graph build, so the file counts as a missing graph
+/// instead of a ready one describing its previous text. Errors are logged:
+/// the file itself is indexed, and the graph only stays stale until the next
+/// build of missing graphs.
+pub async fn withdraw_stale_graph(project_pool: &DbPool, project_id: &str, file_id: &str) {
+    if let Err(e) = tentagraf::withdraw(project_pool, project_id, file_id).await {
+        tracing::warn!(project_id = %project_id, error = %e, "TentaGraf of a rewritten file not withdrawn");
+    }
 }
 
 /// Which files a build covers.

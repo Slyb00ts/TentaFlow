@@ -70,6 +70,18 @@ pub(crate) fn writable_source(ctx: &ExecutionContext) -> Option<&KnowledgeScope>
         .filter(|source| source.access() == KnowledgeAccess::Write)
 }
 
+/// The document the run writes: the block's own `doc_id`, else the one the
+/// envelope carries (the `source_files.file_id` of a project file).
+pub(crate) fn document_id(node: &FlowNode, envelope: &FlowEnvelope, block: &str) -> Result<String> {
+    node.config
+        .get("doc_id")
+        .and_then(|v| v.as_str())
+        .or_else(|| envelope.meta.get("doc_id").and_then(|v| v.as_str()))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("{block}: no 'doc_id' (node config or envelope meta)"))
+}
+
 /// The fragments `store` passed on, in document order.
 pub(crate) fn fragments(envelope: &FlowEnvelope, block: &str) -> Result<Vec<Value>> {
     let FlowValue::Json(payload) = &envelope.payload else {
@@ -335,6 +347,7 @@ impl NodeAdapter for TentaGrafOpenIeNodeAdapter {
             return Ok(out);
         };
 
+        let doc_id = document_id(node, envelope, NODE_TYPE)?;
         let mut fragments = fragments(envelope, NODE_TYPE)?;
         let texts = fragments
             .iter()
@@ -376,7 +389,7 @@ impl NodeAdapter for TentaGrafOpenIeNodeAdapter {
             ) as u64),
         };
         let db = source.database()?;
-        let outcome = openie::extract(&db, &model, &extractor, &texts, &Self::settings(node))
+        let outcome = openie::extract(&db, &model, &extractor, &doc_id, &texts, &Self::settings(node))
             .await
             .map_err(|e| anyhow!("TentaGraf: {e}"))?;
 

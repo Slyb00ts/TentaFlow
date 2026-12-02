@@ -9,7 +9,9 @@
 // The entity matrix of a store is kept in memory between documents and is
 // valid for one (store_id, graph_version): reading every entity vector per
 // document would cost more than the KNN itself. A commit that only added
-// entities extends the cached matrix; anything else drops it.
+// entities extends the cached matrix; anything else drops it. The cache is
+// bounded by bytes as well as by count, and an ingest job releases the matrix
+// of its source when it ends.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -153,16 +155,107 @@ struct CachedMatrix {
     source_key: String,
     store_id: String,
     graph_version: i64,
+    bytes: usize,
     vectors: Arc<EntityVectors>,
 }
 
-/// Stores whose matrices stay in memory at once; a process indexing more
-/// sources than this reloads the least recently used one.
+impl EntityVectors {
+    /// Bytes held, for the memory budget of the cache.
+    fn heap_bytes(&self) -> usize {
+        self.data.len() * std::mem::size_of::<f32>()
+            + self.ids.iter().map(String::len).sum::<usize>()
+            + self.ids.len() * std::mem::size_of::<String>()
+    }
+}
+
+/// Matrices of several stores kept in memory, least recently used first,
+/// bounded by count and by bytes. A matrix larger than the whole byte budget
+/// is never kept: such a store reads its entities again per document instead
+/// of pinning hundreds of megabytes for the life of the process.
+pub(crate) struct MatrixCache {
+    entries: Vec<CachedMatrix>,
+    max_matrices: usize,
+    max_bytes: usize,
+}
+
+/// Stores whose matrices stay in memory at once.
 const MAX_CACHED_MATRICES: usize = 8;
 
-fn cache() -> &'static parking_lot::Mutex<Vec<CachedMatrix>> {
-    static CACHE: OnceLock<parking_lot::Mutex<Vec<CachedMatrix>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+/// Memory the cached matrices may hold together.
+const MAX_CACHED_MATRIX_BYTES: usize = 256 * 1024 * 1024;
+
+impl MatrixCache {
+    pub(crate) fn new(max_matrices: usize, max_bytes: usize) -> Self {
+        MatrixCache {
+            entries: Vec::new(),
+            max_matrices,
+            max_bytes,
+        }
+    }
+
+    /// The matrix of `source_key` if it was built for this exact store state;
+    /// a hit becomes the most recently used entry.
+    pub(crate) fn get(
+        &mut self,
+        source_key: &str,
+        store_id: &str,
+        graph_version: i64,
+    ) -> Option<Arc<EntityVectors>> {
+        let pos = self.entries.iter().position(|e| e.source_key == source_key)?;
+        let entry = self.entries.remove(pos);
+        if entry.store_id != store_id || entry.graph_version != graph_version {
+            return None;
+        }
+        let vectors = entry.vectors.clone();
+        self.entries.push(entry);
+        Some(vectors)
+    }
+
+    /// Records the matrix of `source_key` at a store state, replacing the
+    /// source's older one and evicting the least recently used beyond the
+    /// limits.
+    pub(crate) fn put(
+        &mut self,
+        source_key: &str,
+        store_id: &str,
+        graph_version: i64,
+        vectors: Arc<EntityVectors>,
+    ) {
+        self.forget(source_key);
+        let bytes = vectors.heap_bytes();
+        if bytes > self.max_bytes {
+            return;
+        }
+        self.entries.push(CachedMatrix {
+            source_key: source_key.to_string(),
+            store_id: store_id.to_string(),
+            graph_version,
+            bytes,
+            vectors,
+        });
+        while self.entries.len() > self.max_matrices
+            || self.entries.iter().map(|e| e.bytes).sum::<usize>() > self.max_bytes
+        {
+            self.entries.remove(0);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, source_key: &str) {
+        self.entries.retain(|e| e.source_key != source_key);
+    }
+
+    /// Sources held, least recently used first.
+    #[cfg(test)]
+    pub(crate) fn sources(&self) -> Vec<&str> {
+        self.entries.iter().map(|e| e.source_key.as_str()).collect()
+    }
+}
+
+fn cache() -> &'static parking_lot::Mutex<MatrixCache> {
+    static CACHE: OnceLock<parking_lot::Mutex<MatrixCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        parking_lot::Mutex::new(MatrixCache::new(MAX_CACHED_MATRICES, MAX_CACHED_MATRIX_BYTES))
+    })
 }
 
 /// Cached matrix of `source_key`, if it was built for this exact store state.
@@ -171,15 +264,7 @@ pub(crate) fn cached_matrix(
     store_id: &str,
     graph_version: i64,
 ) -> Option<Arc<EntityVectors>> {
-    let mut entries = cache().lock();
-    let pos = entries.iter().position(|e| e.source_key == source_key)?;
-    let entry = entries.remove(pos);
-    if entry.store_id != store_id || entry.graph_version != graph_version {
-        return None;
-    }
-    let vectors = entry.vectors.clone();
-    entries.push(entry);
-    Some(vectors)
+    cache().lock().get(source_key, store_id, graph_version)
 }
 
 /// Records the matrix of `source_key` at a store state.
@@ -189,20 +274,12 @@ pub(crate) fn remember_matrix(
     graph_version: i64,
     vectors: Arc<EntityVectors>,
 ) {
-    let mut entries = cache().lock();
-    entries.retain(|e| e.source_key != source_key);
-    if entries.len() >= MAX_CACHED_MATRICES {
-        entries.remove(0);
-    }
-    entries.push(CachedMatrix {
-        source_key: source_key.to_string(),
-        store_id: store_id.to_string(),
-        graph_version,
-        vectors,
-    });
+    cache()
+        .lock()
+        .put(source_key, store_id, graph_version, vectors);
 }
 
 /// Drops the matrix of `source_key`.
 pub(crate) fn forget_matrix(source_key: &str) {
-    cache().lock().retain(|e| e.source_key != source_key);
+    cache().lock().forget(source_key);
 }

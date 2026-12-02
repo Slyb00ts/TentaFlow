@@ -17,6 +17,10 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "embeddings";
 
+/// Envelope key naming the model behind the question's vector (an alias
+/// resolved to its target), stamped next to `rag_query_text`.
+pub const META_QUERY_EMBEDDING_MODEL: &str = "rag_query_embedding_model";
+
 pub struct EmbeddingsNodeAdapter;
 
 impl EmbeddingsNodeAdapter {
@@ -139,6 +143,7 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
             .cloned()
             .unwrap_or_default();
         let batch_count = inputs.len();
+        let req_model = model.clone();
         let req = EmbeddingsRequest {
             model,
             inputs,
@@ -181,6 +186,15 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
                     out.meta.insert(
                         "rag_query_text".to_string(),
                         serde_json::Value::String(t.clone()),
+                    );
+                    // The model behind the question's vector, so a search can
+                    // tell whether an index embedded elsewhere measures the
+                    // same space (equal dimensions do not prove it).
+                    out.meta.insert(
+                        META_QUERY_EMBEDDING_MODEL.to_string(),
+                        serde_json::Value::String(
+                            super::tentagraf_openie::target_model(&req_model),
+                        ),
                     );
                 }
             }

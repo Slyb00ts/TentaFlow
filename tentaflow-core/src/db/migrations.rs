@@ -1461,17 +1461,24 @@ const RETIRED_PROJECT_GRAPH_NODE_TYPES: [&str; 3] =
 /// gets its TentaGraf by an explicit build.
 fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    let doomed: Vec<String> = tx
+    let candidates: Vec<(String, String)> = tx
         .prepare(
-            "SELECT file_path FROM addon_vector_namespaces \
+            "SELECT addon_id, file_path FROM addon_vector_namespaces \
              WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
         )?
-        .query_map([], |r| r.get(0))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    tx.execute(
-        "DELETE FROM addon_vector_namespaces WHERE addon_id LIKE 'ps-%' AND namespace = 'facts'",
-        [],
-    )?;
+    let mut doomed = Vec::new();
+    for (scope, file_path) in candidates {
+        if !is_project_vector_scope(&scope) {
+            continue;
+        }
+        tx.execute(
+            "DELETE FROM addon_vector_namespaces WHERE addon_id = ?1 AND namespace = 'facts'",
+            rusqlite::params![scope],
+        )?;
+        doomed.push(file_path);
+    }
     tx.execute(
         "DELETE FROM agents WHERE id IN (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params_from_iter(RETIRED_PROJECT_GRAPH_AGENT_IDS),
@@ -1487,6 +1494,18 @@ fn drop_project_cozo_graph(conn: &Connection, version: i64, name: &str) -> Resul
     tx.commit()?;
     delete_retired_data_paths(version, doomed);
     Ok(())
+}
+
+/// Whether a vector scope is a project's: `ps-` and the project id, which the
+/// dispatcher mints as a hyphenated UUID (`services::knowledge::
+/// project_vector_scope`). An addon whose id merely starts with `ps-` keeps
+/// its namespaces.
+fn is_project_vector_scope(scope: &str) -> bool {
+    scope.strip_prefix("ps-").is_some_and(|id| {
+        id.len() == 36
+            && uuid::Uuid::parse_str(id).is_ok()
+            && id.bytes().all(|b| b == b'-' || b.is_ascii_digit() || b.is_ascii_lowercase())
+    })
 }
 
 /// v220 - the embedded graph engine is gone from the build, so nothing reads
@@ -1577,7 +1596,9 @@ fn roles_remove_permissions(conn: &Connection, permissions: &[&str]) -> Result<(
 /// take the names of a source-neutral knowledge layer. One deterministic
 /// rewrite on every node, with no Sync Ledger operation: each node arrives at
 /// the same rows by itself, and `SCHEMA_VERSION` keeps a node with the old
-/// names out of the mesh.
+/// names out of the mesh. Operations captured before the upgrade still carry
+/// the old names, so the materializer runs the same rewrite on every
+/// replicated flow, flow version and agent it applies.
 fn rename_knowledge_tools(conn: &Connection) -> Result<()> {
     let agents: Vec<(String, String, String, Option<String>)> = conn
         .prepare("SELECT id, tools_json, params_json, system_prompt FROM agents")?
@@ -1634,6 +1655,37 @@ fn rename_knowledge_tools(conn: &Connection) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+/// A stored flow graph (`flows` / `flow_versions`.flow_json) under the v218
+/// names. Sync applies it to every replicated flow, because an operation
+/// captured before a peer ran v218 can still be waiting in an outbox or inbox
+/// and would otherwise write the old names back after the upgrade. Idempotent;
+/// JSON that does not parse, or needs no rename, is returned unchanged.
+pub(crate) fn knowledge_flow_json(flow_json: String) -> String {
+    let Ok(mut flow) = serde_json::from_str::<serde_json::Value>(&flow_json) else {
+        return flow_json;
+    };
+    if !knowledge_flow(&mut flow) {
+        return flow_json;
+    }
+    serde_json::to_string(&flow).unwrap_or(flow_json)
+}
+
+/// An agent's tool list (`agents.tools_json`) under the v218 names, for the
+/// same reason as [`knowledge_flow_json`]; unchanged when nothing is renamed.
+pub(crate) fn knowledge_agent_tools(tools_json: String) -> String {
+    knowledge_tool_list(&tools_json).unwrap_or(tools_json)
+}
+
+/// An agent's parameters (`agents.params_json`) with the v218 answer tool.
+pub(crate) fn knowledge_agent_params(params_json: String) -> String {
+    knowledge_answer_tool(&params_json).unwrap_or(params_json)
+}
+
+/// An agent's system prompt with the v218 tool names.
+pub(crate) fn knowledge_agent_prompt(prompt: String) -> String {
+    knowledge_tool_text(&prompt)
 }
 
 /// Old and new name of every renamed knowledge tool. A longer name comes
@@ -15559,8 +15611,11 @@ mod tests {
     /// v219 on a node that built project graphs: the fact vectors of every
     /// project scope and their files go, the RAG addon's vectors and the
     /// project's passages stay, and so do the agents and blocks other flows use.
+    /// An addon whose id starts with `ps-` is not a project and keeps its facts.
     #[test]
     fn migration_v219_drops_the_project_graph_leftovers() {
+        const PROJECT: &str = "ps-0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d";
+        const PS_ADDON: &str = "ps-tools-0a1b2c3d";
         let conn = Connection::open_in_memory().unwrap();
         run_ladder_up_to(&conn, 218);
         let tmp = tempfile::tempdir().unwrap();
@@ -15570,10 +15625,13 @@ mod tests {
         std::fs::create_dir_all(&passages).unwrap();
         let addon_facts = tmp.path().join("addon").join("facts");
         std::fs::create_dir_all(&addon_facts).unwrap();
+        let ps_addon_facts = tmp.path().join("ps-tools").join("facts");
+        std::fs::create_dir_all(&ps_addon_facts).unwrap();
         for (addon, namespace, path) in [
-            ("ps-p1", "facts", &facts),
-            ("ps-p1", "passages", &passages),
+            (PROJECT, "facts", &facts),
+            (PROJECT, "passages", &passages),
             ("rag-instance", "facts", &addon_facts),
+            (PS_ADDON, "facts", &ps_addon_facts),
         ] {
             conn.execute(
                 "INSERT INTO addon_vector_namespaces \
@@ -15607,11 +15665,18 @@ mod tests {
 
         let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(
-            count("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = 'ps-p1'"),
+            count(&format!("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = '{PROJECT}'")),
             1,
             "the project's passages stay"
         );
         assert_eq!(count("SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = 'rag-instance'"), 1);
+        assert_eq!(
+            count(&format!(
+                "SELECT COUNT(*) FROM addon_vector_namespaces WHERE addon_id = '{PS_ADDON}' AND namespace = 'facts'"
+            )),
+            1,
+            "an addon named ps-... is not a project"
+        );
         assert_eq!(
             count("SELECT COUNT(*) FROM agents WHERE id IN (\
                    '00000000-0000-4000-8000-000000000092','00000000-0000-4000-8000-000000000094',\
@@ -15628,7 +15693,10 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) FROM flow_node_templates WHERE node_type = 'store'"), 1);
         assert_eq!(count("SELECT COUNT(*) FROM _migrations WHERE version = 219"), 1);
         assert!(!facts.exists(), "the project fact vectors are gone");
-        assert!(passages.exists() && addon_facts.exists(), "nothing else is touched");
+        assert!(
+            passages.exists() && addon_facts.exists() && ps_addon_facts.exists(),
+            "nothing else is touched"
+        );
     }
 
     /// v220 on a node whose projects and addons kept graph collections: every

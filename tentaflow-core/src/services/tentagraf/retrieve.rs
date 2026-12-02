@@ -24,7 +24,8 @@
 // built once per store state and kept in a small LRU in memory.
 //
 // Example:
-//   let outcome = retrieve(&pool, &project_id, question, &vector, &prompt, &model, &settings).await?;
+//   let question = Question { text, vector: &vector, embedding_model: "bge-m3" };
+//   let outcome = retrieve(&pool, &project_id, question, &prompt, &model, &settings).await?;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -37,8 +38,8 @@ use super::normalize::normalize;
 use super::openie::{parse_filtered_facts, Example};
 use super::ppr::personalized_pagerank;
 use super::{
-    entity_pair_weights, fact_rows, index_meta, passage_entity_links, passage_rows, prompts,
-    status, ChatReply, ChatRole, ChatTurn, GraphState, Result, TentaGrafError,
+    any_file_without_graph, entity_pair_weights, fact_rows, index_meta, passage_entity_links,
+    passage_rows, prompts, ChatReply, ChatRole, ChatTurn, Result, TentaGrafError,
 };
 use crate::db::DbPool;
 
@@ -117,7 +118,8 @@ pub enum SkipReason {
     Incomplete,
     /// The vectors were invalidated and wait for re-embedding.
     StaleEmbeddings,
-    /// The question's vector is not in the space the graph was embedded in.
+    /// The question was embedded by another model than the graph, or in
+    /// another number of dimensions.
     EmbeddingMismatch,
 }
 
@@ -282,20 +284,6 @@ impl GraphIndex {
         })
     }
 
-    pub fn facts(&self) -> &[FactNode] {
-        &self.facts
-    }
-
-    /// Node of entity `id`, if the graph has it.
-    pub fn entity_node(&self, id: &str) -> Option<usize> {
-        self.entity_ids.binary_search_by(|e| e.as_str().cmp(id)).ok()
-    }
-
-    /// |P(x)| of an entity node.
-    pub fn entity_passages(&self, node: usize) -> usize {
-        self.entity_passages[node]
-    }
-
     /// Bytes held, for the memory budget of the cache.
     fn heap_bytes(&self) -> usize {
         let strings: usize = self.entity_ids.iter().map(String::len).sum::<usize>()
@@ -312,6 +300,23 @@ impl GraphIndex {
             + self.facts.len() * std::mem::size_of::<FactNode>()
             + self.passages.len() * std::mem::size_of::<PassageNode>()
             + self.csr.heap_bytes()
+    }
+}
+
+#[cfg(test)]
+impl GraphIndex {
+    pub(crate) fn facts(&self) -> &[FactNode] {
+        &self.facts
+    }
+
+    /// Node of entity `id`, if the graph has it.
+    pub(crate) fn entity_node(&self, id: &str) -> Option<usize> {
+        self.entity_ids.binary_search_by(|e| e.as_str().cmp(id)).ok()
+    }
+
+    /// |P(x)| of an entity node.
+    pub(crate) fn entity_passages(&self, node: usize) -> usize {
+        self.entity_passages[node]
     }
 }
 
@@ -385,12 +390,20 @@ pub fn match_kept(candidates: &[[String; 3]], kept: &[[String; 3]]) -> Vec<usize
 /// `score(f) / |P(x)|`, averaged over the facts naming x; the best `limit`
 /// with a positive weight are kept, best first (equal weights in node order).
 /// An entity in no passage has no specificity and is not a seed.
+///
+/// One departure from the reference: when every kept fact scores 0 after the
+/// min-max normalization (the filter kept only the facts least similar to the
+/// question), the kept facts count equally instead of seeding nothing. The
+/// filter's verdict is the stronger signal there, and a zero mass would throw
+/// it away and leave the graph's list empty.
 pub fn entity_seeds(
     index: &GraphIndex,
     kept: &[usize],
     scores: &[f32],
     limit: usize,
 ) -> Vec<(usize, f64)> {
+    let uniform = kept.iter().all(|&fact| scores[fact] <= 0.0);
+    let score = |fact: usize| if uniform { 1.0 } else { f64::from(scores[fact]) };
     let mut sums: HashMap<usize, (f64, usize)> = HashMap::new();
     for &fact in kept {
         let node = &index.facts[fact];
@@ -405,7 +418,7 @@ pub fn entity_seeds(
                 continue;
             }
             let entry = sums.entry(entity).or_default();
-            entry.0 += f64::from(scores[fact]) / passages as f64;
+            entry.0 += score(fact) / passages as f64;
             entry.1 += 1;
         }
     }
@@ -512,24 +525,34 @@ pub fn filter_turns(prompt: &FilterPrompt, question: &str, candidates: &[[String
     turns
 }
 
+/// The question as retrieval takes it: its text for the filter, its vector,
+/// and the model that embedded it (an alias already resolved to its target).
+#[derive(Debug, Clone, Copy)]
+pub struct Question<'a> {
+    pub text: &'a str,
+    pub vector: &'a [f32],
+    pub embedding_model: &'a str,
+}
+
 /// Ranks the passages of the store in `pool` (source `source_key`) for one
-/// question whose vector is `query`. A graph that is not `ready`, or embedded
-/// in another space than the question, is skipped. Only reads: the store is
-/// never changed.
+/// question. A graph that is not `ready`, or embedded by another model or in
+/// another number of dimensions than the question, is skipped: two models'
+/// vectors of one size still measure nothing against each other. Only reads:
+/// the store is never changed.
 pub async fn retrieve(
     pool: &DbPool,
     source_key: &str,
-    question: &str,
-    query: &[f32],
+    question: Question<'_>,
     prompt: &FilterPrompt,
     model: &dyn FilterModel,
     settings: &RetrieveSettings,
 ) -> Result<Retrieval> {
+    let query = question.vector;
     let index = {
         let pool = pool.clone();
         let source_key = source_key.to_string();
-        let query_dim = query.len();
-        tokio::task::spawn_blocking(move || graph_for_search(&pool, &source_key, query_dim))
+        let space = (question.embedding_model.to_string(), query.len());
+        tokio::task::spawn_blocking(move || graph_for_search(&pool, &source_key, &space))
             .await
             .map_err(|e| TentaGrafError::Worker(e.to_string()))??
     };
@@ -558,7 +581,7 @@ pub async fn retrieve(
         .map(|&i| index.facts[i].words.clone())
         .collect();
     let reply = model
-        .complete(&filter_turns(prompt, question, &words))
+        .complete(&filter_turns(prompt, question.text, &words))
         .await
         .map_err(TentaGrafError::Model)?;
     let answered = parse_filtered_facts(&reply.text, reply.truncated).unwrap_or_default();
@@ -587,20 +610,29 @@ pub async fn retrieve(
 /// yet (no vectors recorded), else the cached or freshly loaded graph.
 type GraphForSearch = std::result::Result<Option<Arc<GraphIndex>>, SkipReason>;
 
-fn graph_for_search(pool: &DbPool, source_key: &str, query_dim: usize) -> Result<GraphForSearch> {
+/// The graph a search may use, for a question embedded by `space.0` in
+/// `space.1` dimensions. Asks only what the decision needs - the index
+/// metadata and whether any ready file lacks its graph - not the counts the
+/// status view shows.
+fn graph_for_search(
+    pool: &DbPool,
+    source_key: &str,
+    space: &(String, usize),
+) -> Result<GraphForSearch> {
+    let (query_model, query_dim) = space;
     let conn = pool.read()?;
     let tx = conn.unchecked_transaction()?;
-    let state = status(&tx)?.state;
-    match state {
-        GraphState::Ready => {}
-        GraphState::Incomplete => return Ok(Err(SkipReason::Incomplete)),
-        GraphState::StaleEmbeddings => return Ok(Err(SkipReason::StaleEmbeddings)),
-    }
     let meta = index_meta(&tx)?;
+    if meta.stale_embeddings {
+        return Ok(Err(SkipReason::StaleEmbeddings));
+    }
+    if any_file_without_graph(&tx)? {
+        return Ok(Err(SkipReason::Incomplete));
+    }
     let Some(dim) = meta.embedding_dim else {
         return Ok(Ok(None));
     };
-    if dim != query_dim {
+    if dim != *query_dim || meta.embedding_target_model != *query_model {
         return Ok(Err(SkipReason::EmbeddingMismatch));
     }
     if let Some(index) = cache()
@@ -633,8 +665,9 @@ struct CachedGraph {
 }
 
 /// Graphs kept in memory, least recently used first: one per source, bounded
-/// by count and by bytes. The most recent graph stays even when it alone is
-/// over the byte budget, so a big project is not reloaded on every search.
+/// by count and by bytes. A graph larger than the whole byte budget is never
+/// kept: it is loaded for its search and dropped, rather than pinned in memory
+/// for the life of the process.
 pub(crate) struct GraphCache {
     entries: Vec<CachedGraph>,
     max_graphs: usize,
@@ -686,16 +719,19 @@ impl GraphCache {
         index: Arc<GraphIndex>,
     ) {
         self.entries.retain(|e| e.source_key != source_key);
+        let bytes = index.heap_bytes();
+        if bytes > self.max_bytes {
+            return;
+        }
         self.entries.push(CachedGraph {
             source_key: source_key.to_string(),
             store_id: store_id.to_string(),
             graph_version,
-            bytes: index.heap_bytes(),
+            bytes,
             index,
         });
-        while self.entries.len() > 1
-            && (self.entries.len() > self.max_graphs
-                || self.entries.iter().map(|e| e.bytes).sum::<usize>() > self.max_bytes)
+        while self.entries.len() > self.max_graphs
+            || self.entries.iter().map(|e| e.bytes).sum::<usize>() > self.max_bytes
         {
             self.entries.remove(0);
         }
@@ -708,6 +744,12 @@ impl GraphCache {
             .iter()
             .map(|e| (e.source_key.as_str(), e.graph_version))
             .collect()
+    }
+
+    /// Bytes the held graphs count against the budget.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        self.entries.iter().map(|e| e.bytes).sum()
     }
 }
 

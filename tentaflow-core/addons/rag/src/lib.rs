@@ -1880,15 +1880,36 @@ fn resolve_explore_node(params: &Value) -> Option<String> {
     ) {
         return Some(normalized);
     }
-    // Fallback: fragment nazwy (LIKE) - parametryzowany wzorzec (zero interpolacji).
-    let pattern = format!("%{normalized}%");
+    // Fallback: a name fragment (LIKE) - a bound pattern whose wildcard
+    // characters are escaped, so `%` or `_` typed by the user match literally.
     sql_query_one(
-        "SELECT n_id FROM graph_artifacts WHERE kind = 'node' AND n_id LIKE ? ORDER BY n_id LIMIT 1",
-        &[SqlValue::String(pattern)],
+        EXPLORE_NODE_BY_FRAGMENT_SQL,
+        &[SqlValue::String(like_contains_pattern(&normalized))],
     )
     .ok()
     .flatten()
     .and_then(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
+}
+
+/// The first node whose id contains a fragment, bound as
+/// [`like_contains_pattern`].
+const EXPLORE_NODE_BY_FRAGMENT_SQL: &str =
+    "SELECT n_id FROM graph_artifacts WHERE kind = 'node' AND n_id LIKE ? ESCAPE '\\' \
+     ORDER BY n_id LIMIT 1";
+
+/// A `LIKE ... ESCAPE '\'` pattern matching any text that contains `text`
+/// literally: `\`, `%` and `_` are escaped, then the whole is wrapped in `%`.
+fn like_contains_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
 }
 
 /// Nazwa wyswietlana wezla. node_id to znormalizowana nazwa encji (lowercase+trim,
@@ -6652,6 +6673,46 @@ mod graph_db_tests {
             vec![("bohr".to_string(), "knows".to_string(), 1)],
             "d2 still carries einstein-knows-bohr; curie-met-einstein was d1's alone"
         );
+    }
+
+    /// A fragment typed by the user matches literally: `%` and `_` are not
+    /// wildcards and a backslash is an ordinary character.
+    #[test]
+    fn explorer_fragment_search_treats_wildcards_literally() {
+        let conn = migrated_db();
+        conn.execute(
+            "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'c1', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, collection_id, doc_id_blob, filename, mime, created_at) \
+             VALUES ('d1', 'c1', 'd1', 'd1', 'text/plain', 0)",
+            [],
+        )
+        .unwrap();
+        for node in ["abc", "a_c", "100% rabatu", "c:\\dane", "axc"] {
+            conn.execute(
+                "INSERT INTO graph_artifacts (document_id, kind, n_id, created_at) \
+                 VALUES ('d1', 'node', ?1, 0)",
+                rusqlite::params![node],
+            )
+            .unwrap();
+        }
+        let find = |fragment: &str| -> Option<String> {
+            conn.query_row(
+                EXPLORE_NODE_BY_FRAGMENT_SQL,
+                rusqlite::params![like_contains_pattern(fragment)],
+                |r| r.get(0),
+            )
+            .ok()
+        };
+        assert_eq!(find("_").as_deref(), Some("a_c"), "'_' is not any character");
+        assert_eq!(find("%").as_deref(), Some("100% rabatu"), "'%' is not any text");
+        assert_eq!(find("\\").as_deref(), Some("c:\\dane"));
+        assert_eq!(find("x").as_deref(), Some("axc"));
+        assert_eq!(find("a%c"), None, "no node contains 'a%c' literally");
+        assert_eq!(like_contains_pattern("a_%\\"), "%a\\_\\%\\\\%");
     }
 
     #[test]

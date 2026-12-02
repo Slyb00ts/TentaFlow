@@ -261,6 +261,18 @@ impl Store {
     }
 }
 
+/// Passages (dense `ref_id`s) a fact was extracted from, ascending.
+fn fact_passage_ids(s: &Store, fact: &str) -> Vec<u64> {
+    let conn = s.pool.read().expect("read");
+    let mut stmt = conn
+        .prepare("SELECT passage_id FROM tg_fact_passages WHERE fact_id = ?1 ORDER BY passage_id")
+        .expect("stmt");
+    let rows = stmt
+        .query_map([fact], |r| r.get::<_, i64>(0))
+        .expect("rows");
+    rows.map(|r| ref_id_of(r.expect("row"))).collect()
+}
+
 fn identity() -> EmbeddingIdentity {
     EmbeddingIdentity {
         alias: "rag-embeddings".into(),
@@ -528,6 +540,7 @@ fn extractor_identity_follows_prompt_model_and_parameters() {
 #[tokio::test]
 async fn recited_example_entities_are_dropped_unless_the_fragment_names_them() {
     let s = store();
+    s.add_file("doc");
     let model = ScriptedModel::new(vec![
         Script {
             marker: "Kowalscy",
@@ -550,6 +563,7 @@ async fn recited_example_entities_are_dropped_unless_the_fragment_names_them() {
         &s.pool,
         &model,
         &extractor(),
+        "doc",
         &fragments,
         &OpenIeSettings::default(),
     )
@@ -571,6 +585,7 @@ async fn recited_example_entities_are_dropped_unless_the_fragment_names_them() {
 #[tokio::test]
 async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() {
     let s = store();
+    s.add_file("doc");
     let model = ScriptedModel::new(vec![
         Script {
             marker: "alfa",
@@ -594,7 +609,7 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
         "Firma gamma dostarcza Deltę.".to_string(),
         "Spółka alfa współpracuje z Betą.".to_string(),
     ];
-    let first = extract(&s.pool, &model, &extractor(), &texts, &settings)
+    let first = extract(&s.pool, &model, &extractor(), "doc", &texts, &settings)
         .await
         .expect("first");
     // The third fragment repeats the first; with concurrency 2 both may run
@@ -602,7 +617,7 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
     assert!(first.llm_calls == 4 || first.llm_calls == 6);
     let calls_after_first = model.calls();
 
-    let again = extract(&s.pool, &model, &extractor(), &texts, &settings)
+    let again = extract(&s.pool, &model, &extractor(), "doc", &texts, &settings)
         .await
         .expect("again");
     assert_eq!(
@@ -614,7 +629,7 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
     assert_eq!(again.fragments, first.fragments);
 
     texts[1] = "Firma epsilon zastępuje Gammę.".to_string();
-    let changed = extract(&s.pool, &model, &extractor(), &texts, &settings)
+    let changed = extract(&s.pool, &model, &extractor(), "doc", &texts, &settings)
         .await
         .expect("changed");
     assert_eq!(
@@ -632,6 +647,7 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
         &s.pool,
         &model,
         &other,
+        "doc",
         &texts,
         &OpenIeSettings {
             concurrency: 1,
@@ -650,6 +666,7 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
 #[tokio::test]
 async fn unreadable_answers_get_one_repair_and_count_against_the_limit() {
     let s = store();
+    s.add_file("doc");
     let scripts = |broken: &'static str| {
         vec![
             Script {
@@ -689,6 +706,7 @@ async fn unreadable_answers_get_one_repair_and_count_against_the_limit() {
         &s.pool,
         &model,
         &extractor(),
+        "doc",
         &texts,
         &OpenIeSettings::default(),
     )
@@ -701,8 +719,51 @@ async fn unreadable_answers_get_one_repair_and_count_against_the_limit() {
     assert_eq!(outcome.fragments[2].state, OpenIeState::NoEntities);
     // naprawa 3, zepsuty 3, pusty 1 (no triple call), zwykly 2 + 2.
     assert_eq!(outcome.llm_calls, 11);
+    // An unreadable answer is the model failing on one call, not a property
+    // of the text: it is not cached, and the same document asks again.
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_openie_cache WHERE state = 'unreadable'"),
+        0
+    );
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 4);
+    let before_retry = model.calls();
+    let retry = extract(
+        &s.pool,
+        &model,
+        &extractor(),
+        "doc",
+        &texts,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect("retry");
+    assert_eq!(retry.cache_hits, 4, "the readable fragments come from the cache");
+    assert_eq!(
+        model.calls() - before_retry,
+        3,
+        "the unreadable fragment goes to the model again: entities, triples, repair"
+    );
+    assert_eq!(retry.unreadable, 1);
 
-    s.add_file("doc");
+    // A row stored as unreadable is a miss as well.
+    let broken_sha = text_sha256("zepsuty Omega");
+    write_cache(
+        &s.pool.write().unwrap(),
+        "doc",
+        &broken_sha,
+        &retry.extractor_id,
+        &Extraction {
+            state: OpenIeState::Unreadable,
+            entities: vec!["Omega".into()],
+            triples: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_cache(&s.pool.read().unwrap(), &broken_sha, &retry.extractor_id).unwrap(),
+        None
+    );
+
     let fragments = texts
         .iter()
         .zip(&outcome.fragments)
@@ -747,6 +808,7 @@ async fn unreadable_answers_get_one_repair_and_count_against_the_limit() {
         &s.pool,
         &ScriptedModel::new(scripts("zepsuty")),
         &extractor(),
+        "doc",
         &two_broken,
         &OpenIeSettings::default(),
     )
@@ -842,24 +904,31 @@ async fn build_writes_exact_entities_facts_links_and_weights() {
     assert_eq!(edge.weight, 3.0);
     assert_eq!(edge.synonym, None);
 
-    let counts = entity_passage_counts(
-        &conn,
-        &[entity_id("alfa"), entity_id("gamma"), entity_id("kappa")],
-    )
-    .expect("counts");
-    assert_eq!(counts.get(&entity_id("alfa")), Some(&2));
-    assert_eq!(counts.get(&entity_id("gamma")), Some(&1));
-    assert_eq!(counts.get(&entity_id("kappa")), None);
+    drop(conn);
+    let passages_of = |entity: &str| {
+        s.count(&format!(
+            "SELECT COUNT(*) FROM tg_passage_entities WHERE entity_id = '{}'",
+            entity_id(entity)
+        ))
+    };
+    assert_eq!(passages_of("alfa"), 2);
+    assert_eq!(passages_of("gamma"), 1);
+    assert_eq!(passages_of("kappa"), 0);
     assert_eq!(
-        fact_passages(&conn, &fact_id("alfa", "zna", "beta")).expect("passages"),
+        fact_passage_ids(&s, &fact_id("alfa", "zna", "beta")),
         vec![1, 2]
     );
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_facts WHERE text = 'gamma jest gamma'"),
+        1
+    );
+    let conn = s.pool.read().unwrap();
     let facts = fact_rows(&conn).expect("facts");
     let self_fact = facts
         .iter()
         .find(|f| f.subject_id == f.object_id)
         .expect("the s == o fact exists");
-    assert_eq!(self_fact.text, "gamma jest gamma");
+    assert_eq!(self_fact.subject_name, "Gamma", "the listed spelling");
     assert!(facts.iter().all(|f| f.embedding.len() == DIM));
     let passages = passage_rows(&conn).expect("passages");
     assert_eq!(
@@ -1261,7 +1330,7 @@ async fn deleting_a_document_sweeps_only_what_became_orphaned() {
             triples: vec![],
         };
         for text in a_texts.iter().chain([&b_text]) {
-            write_cache(&conn, &text_sha256(text), "x", &cached).unwrap();
+            assert!(write_cache(&conn, "B", &text_sha256(text), "x", &cached).unwrap());
         }
     }
     assert!(s.synonym_score("xawery", "ksawery").is_some());
@@ -1286,16 +1355,17 @@ async fn deleting_a_document_sweeps_only_what_became_orphaned() {
         s.norms(),
         ["xawery", "zenon"].iter().map(|s| s.to_string()).collect()
     );
-    let conn = s.pool.read().unwrap();
     assert_eq!(
-        entity_passage_counts(&conn, &[entity_id("xawery")]).unwrap()[&entity_id("xawery")],
+        s.count(&format!(
+            "SELECT COUNT(*) FROM tg_passage_entities WHERE entity_id = '{}'",
+            entity_id("xawery")
+        )),
         1
     );
     assert_eq!(
-        fact_passages(&conn, &fact_id("xawery", "współpracuje z", "zenon")).unwrap(),
+        fact_passage_ids(&s, &fact_id("xawery", "współpracuje z", "zenon")),
         vec![3]
     );
-    drop(conn);
     assert_eq!(
         s.count("SELECT COUNT(*) FROM tg_synonyms"),
         0,
@@ -1312,7 +1382,7 @@ async fn deleting_a_document_sweeps_only_what_became_orphaned() {
 }
 
 #[tokio::test]
-async fn deleting_the_file_row_first_still_leaves_no_orphans() {
+async fn removing_a_whole_source_sweeps_once_after_the_cascade() {
     let s = store();
     s.add_file("A");
     s.add_file("B");
@@ -1341,15 +1411,27 @@ async fn deleting_the_file_row_first_still_leaves_no_orphans() {
     )
     .await
     .unwrap();
+    {
+        let conn = s.pool.write().unwrap();
+        let cached = Extraction {
+            state: OpenIeState::Ok,
+            entities: vec![],
+            triples: vec![],
+        };
+        for text in ["a", "b"] {
+            assert!(write_cache(&conn, "B", &text_sha256(text), "x", &cached).unwrap());
+        }
+    }
     let gate = write_gate(&s.key).await;
     {
         let conn = s.pool.write().unwrap();
         let tx = conn.unchecked_transaction().unwrap();
         tx.execute("DELETE FROM source_files WHERE file_id = 'A'", [])
             .unwrap();
-        let report = delete_document(&tx, &gate, "A").expect("sweep");
+        let report = sweep(&tx, &gate).expect("sweep");
         assert!(!report.document_removed, "the cascade removed it already");
         assert_eq!((report.facts_removed, report.entities_removed), (1, 1));
+        assert_eq!(report.cache_rows_removed, 1, "A's text");
         tx.commit().unwrap();
     }
     assert_eq!(
@@ -1357,6 +1439,115 @@ async fn deleting_the_file_row_first_still_leaves_no_orphans() {
         ["ewa", "jan"].iter().map(|s| s.to_string()).collect()
     );
     assert_eq!(s.count("SELECT COUNT(*) FROM tg_facts"), 1);
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 1);
+}
+
+/// Deleting one file removes the cached extractions of ITS fragments only:
+/// another file's extraction in progress (cached, no passage yet) stays.
+/// A file whose graph failed has no passages, so its own cache rows are
+/// found by the sweep that deleting it runs.
+#[tokio::test]
+async fn deleting_a_file_keeps_the_cache_of_other_files() {
+    let s = store();
+    for f in ["A", "B", "F"] {
+        s.add_file(f);
+    }
+    s.build(
+        document("A", vec![fragment(1, 0, "tekst a", &[], &[["Jan", "zna", "Ewa"]])]),
+        &TestEmbedder::default(),
+    )
+    .await
+    .unwrap();
+    let cached = Extraction {
+        state: OpenIeState::Ok,
+        entities: vec![],
+        triples: vec![],
+    };
+    {
+        let conn = s.pool.write().unwrap();
+        for (file, text) in [("A", "tekst a"), ("B", "tekst b w toku"), ("F", "tekst f")] {
+            assert!(write_cache(&conn, file, &text_sha256(text), "x", &cached).unwrap());
+        }
+    }
+    let gate = write_gate(&s.key).await;
+    {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let report = delete_document(&tx, &gate, "A").unwrap();
+        tx.execute("DELETE FROM source_files WHERE file_id = 'A'", []).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(report.cache_rows_removed, 1, "A's own text only");
+    }
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 2);
+
+    {
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        mark_failed(&tx, &gate, "F", "model backend unavailable").unwrap();
+        let report = delete_document(&tx, &gate, "F").unwrap();
+        tx.execute("DELETE FROM source_files WHERE file_id = 'F'", []).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(report.cache_rows_removed, 2, "a failed file's fragments are unknown");
+    }
+    drop(gate);
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 0);
+
+    // The text of a file deleted while its extraction runs is never cached.
+    assert!(
+        !write_cache(&s.pool.write().unwrap(), "A", &text_sha256("late"), "x", &cached).unwrap(),
+        "no row for a deleted file"
+    );
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 0);
+}
+
+/// A file whose fragments were written again without a graph build loses its
+/// graph row: the graph is incomplete again and a search skips it. Its
+/// cached extractions stay for the next build, and a file without a graph
+/// row gets no write at all.
+#[tokio::test]
+async fn withdrawing_a_rewritten_file_makes_the_graph_incomplete() {
+    let s = retrieval_store().await;
+    assert_eq!(status_of(&s).state, GraphState::Ready);
+    assert!(write_cache(
+        &s.pool.write().unwrap(),
+        "umowa",
+        &text_sha256("fragment 11"),
+        "x",
+        &Extraction {
+            state: OpenIeState::Ok,
+            entities: vec![],
+            triples: vec![],
+        },
+    )
+    .unwrap());
+    let version = index_meta(&s.pool.read().unwrap()).unwrap().graph_version;
+
+    assert!(!withdraw(&s.pool, &s.key, "no-such-file").await.unwrap());
+    assert_eq!(
+        index_meta(&s.pool.read().unwrap()).unwrap().graph_version,
+        version,
+        "no graph row, no write"
+    );
+
+    assert!(withdraw(&s.pool, &s.key, "umowa").await.unwrap());
+    let status = status_of(&s);
+    assert_eq!(status.state, GraphState::Incomplete);
+    assert_eq!(status.files_without_graph, 1);
+    assert_eq!((status.passages, status.entities, status.facts), (0, 0, 0));
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 1, "the cache stays");
+    let filter = ScriptedFilter::keeping(Some("siedzibę"));
+    let outcome = retrieve(
+        &s.pool,
+        &s.key,
+        question("Gdzie ma siedzibę Alfa?", &axis(0)),
+        &FilterPrompt::factory(),
+        &filter,
+        &RetrieveSettings::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, Retrieval::Skipped(SkipReason::Incomplete));
+    assert_eq!(filter.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -1390,7 +1581,7 @@ async fn reingest_extracts_only_changed_fragments_and_embeds_only_new_items() {
     let ingest = |texts: Vec<String>| {
         let (s, model, embedder) = (&s, &model, &embedder);
         async move {
-            let outcome = extract(&s.pool, model, &extractor(), &texts, &settings)
+            let outcome = extract(&s.pool, model, &extractor(), "doc", &texts, &settings)
                 .await
                 .expect("extract");
             let fragments = texts
@@ -1673,49 +1864,6 @@ fn status_of(s: &Store) -> GraphStatus {
     status(&s.pool.read().unwrap()).unwrap()
 }
 
-#[tokio::test]
-async fn rebuilding_synonyms_gives_neighbours_back_after_a_delete() {
-    let s = store();
-    for f in ["d1", "d2"] {
-        s.add_file(f);
-    }
-    let embedder = TestEmbedder::with(&[
-        ("anna", axis(0)),
-        ("ania", at_cosine(0.92, 1)),
-        ("anka", at_cosine(0.9, 2)),
-    ]);
-    s.build(
-        document(
-            "d1",
-            vec![fragment(1, 0, "a", &[], &[["Anna", "zna", "Ania"]])],
-        ),
-        &embedder,
-    )
-    .await
-    .unwrap();
-    s.build(
-        document(
-            "d2",
-            vec![fragment(2, 0, "b", &[], &[["Anka", "zna", "Anna"]])],
-        ),
-        &embedder,
-    )
-    .await
-    .unwrap();
-    assert_eq!(s.synonym_norms().len(), 3);
-    s.pool
-        .write()
-        .unwrap()
-        .execute("DELETE FROM tg_synonyms", [])
-        .unwrap();
-    let gate = write_gate(&s.key).await;
-    let pairs = rebuild_synonyms(&s.pool, &gate, &SynonymSettings::default())
-        .await
-        .expect("rebuild");
-    assert_eq!(pairs, 3);
-    assert_eq!(s.synonym_norms().len(), 3);
-}
-
 #[test]
 fn knn_picks_highest_scores_deterministically() {
     let mut keys = EntityVectors::new(3);
@@ -1753,8 +1901,18 @@ fn knn_picks_highest_scores_deterministically() {
 
 use super::retrieve::{
     entity_seeds, fact_scores, match_kept, reset_vector, retrieve, FilterModel, FilterPrompt,
-    GraphCache, GraphIndex, Retrieval, RetrieveSettings, SkipReason,
+    GraphCache, GraphIndex, Question, Retrieval, RetrieveSettings, SkipReason,
 };
+use super::synonyms::MatrixCache;
+
+/// A question embedded by the model the test graphs record (`identity()`).
+fn question<'a>(text: &'a str, vector: &'a [f32]) -> Question<'a> {
+    Question {
+        text,
+        vector,
+        embedding_model: "bge-m3",
+    }
+}
 
 /// Keeps the candidates whose relation contains `keep` (none when `None`),
 /// read back from the JSON the filter turn carries, and counts its calls.
@@ -1869,8 +2027,21 @@ async fn entity_seeds_divide_by_the_passages_of_the_entity() {
         assert!((weight - want).abs() < 1e-6, "{norm}: {weight}");
     }
     assert_eq!(entity_seeds(&index, &[siedziba, zatrudnia], &scores, 2).len(), 2);
-    // A kept fact scoring 0 after min-max gives no seed.
-    assert!(entity_seeds(&index, &[kieruje], &scores, 5).is_empty());
+    // Kept facts that all score 0 after min-max count equally instead of
+    // seeding nothing: jan nowak and beta, each 1 / |P(x)|.
+    let seeds = entity_seeds(&index, &[kieruje], &scores, 5);
+    let expected = [("beta", 1.0), ("jan nowak", 0.5)];
+    assert_eq!(seeds.len(), expected.len());
+    for ((entity, weight), (norm, want)) in seeds.iter().zip(expected) {
+        assert_eq!(*entity, node(norm), "{norm}");
+        assert!((weight - want).abs() < 1e-6, "{norm}: {weight}");
+    }
+    // Beside a fact with a positive score, a zero-score fact keeps the
+    // reference weighting: it adds nothing but still counts in the mean.
+    let mixed = entity_seeds(&index, &[zatrudnia, kieruje], &scores, 5);
+    let jan = mixed.iter().find(|(e, _)| *e == node("jan nowak")).expect("jan nowak");
+    assert!((jan.1 - 0.125).abs() < 1e-6, "mean(0.5 / 2, 0 / 2)");
+    assert!(mixed.iter().all(|(e, _)| *e != node("beta")), "beta's only fact scores 0");
 }
 
 #[tokio::test]
@@ -1920,13 +2091,12 @@ async fn retrieval_walks_from_the_kept_fact_and_is_deterministic() {
     let filter = ScriptedFilter::keeping(Some("siedzibę"));
     let settings = RetrieveSettings::default();
     let prompt = FilterPrompt::factory();
-    let question = axis(0);
+    let query = axis(0);
     let run = || {
         retrieve(
             &s.pool,
             &s.key,
-            "Gdzie ma siedzibę Alfa?",
-            &question,
+            question("Gdzie ma siedzibę Alfa?", &query),
             &prompt,
             &filter,
             &settings,
@@ -1958,7 +2128,7 @@ async fn retrieval_walks_from_the_kept_fact_and_is_deterministic() {
         ..RetrieveSettings::default()
     };
     let Retrieval::Ranked(top) =
-        retrieve(&s.pool, &s.key, "q", &axis(0), &FilterPrompt::factory(), &filter, &capped)
+        retrieve(&s.pool, &s.key, question("q", &axis(0)), &FilterPrompt::factory(), &filter, &capped)
             .await
             .unwrap()
     else {
@@ -1974,8 +2144,7 @@ async fn an_empty_filter_gives_an_empty_list() {
     let outcome = retrieve(
         &s.pool,
         &s.key,
-        "Ile kosztuje bilet?",
-        &axis(0),
+        question("Ile kosztuje bilet?", &axis(0)),
         &FilterPrompt::factory(),
         &filter,
         &RetrieveSettings::default(),
@@ -1996,8 +2165,7 @@ async fn a_graph_that_is_not_ready_is_skipped_without_a_model_call() {
         retrieve(
             &s.pool,
             &s.key,
-            "q",
-            &query,
+            question("q", &query),
             &FilterPrompt::factory(),
             filter,
             &RetrieveSettings::default(),
@@ -2047,6 +2215,23 @@ async fn a_graph_that_is_not_ready_is_skipped_without_a_model_call() {
         run(&s, &filter, vec![1.0; DIM / 2]).await,
         Retrieval::Skipped(SkipReason::EmbeddingMismatch)
     );
+    // Another model with the same number of dimensions: its vectors measure
+    // nothing against the graph's.
+    let other_model = retrieve(
+        &s.pool,
+        &s.key,
+        Question {
+            text: "q",
+            vector: &axis(0),
+            embedding_model: "e5-large",
+        },
+        &FilterPrompt::factory(),
+        &filter,
+        &RetrieveSettings::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other_model, Retrieval::Skipped(SkipReason::EmbeddingMismatch));
     assert_eq!(filter.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -2068,6 +2253,43 @@ async fn the_graph_cache_is_bounded_and_keyed_by_store_state() {
 
     let mut tight = GraphCache::new(8, 1);
     tight.put("a", "store", 1, index.clone());
-    tight.put("b", "store", 1, index);
-    assert_eq!(tight.sources(), vec![("b", 1)], "the byte budget keeps only the newest");
+    tight.put("b", "store", 1, index.clone());
+    assert!(tight.sources().is_empty(), "a graph over the whole budget is never kept");
+
+    let bytes = {
+        let mut probe = GraphCache::new(1, usize::MAX);
+        probe.put("x", "store", 1, index.clone());
+        probe.bytes()
+    };
+    let mut two = GraphCache::new(8, 2 * bytes);
+    for source in ["a", "b", "c"] {
+        two.put(source, "store", 1, index.clone());
+    }
+    assert_eq!(two.sources(), vec![("b", 1), ("c", 1)], "the byte budget evicts the oldest");
+}
+
+#[test]
+fn the_entity_matrix_cache_is_bounded_by_bytes() {
+    let mut matrix = EntityVectors::new(4);
+    for i in 0..10 {
+        matrix.push(format!("e{i}"), &[1.0, 0.0, 0.0, 0.0]);
+    }
+    let matrix = Arc::new(matrix);
+    let one = matrix.data.len() * 4 + matrix.ids.iter().map(String::len).sum::<usize>()
+        + matrix.ids.len() * std::mem::size_of::<String>();
+
+    let mut cache = MatrixCache::new(8, 2 * one);
+    for source in ["a", "b", "c"] {
+        cache.put(source, "store", 1, matrix.clone());
+    }
+    assert_eq!(cache.sources(), vec!["b", "c"], "the oldest goes over the budget");
+    assert!(cache.get("b", "store", 1).is_some());
+    assert!(cache.get("b", "store", 2).is_none(), "another graph version misses");
+    assert_eq!(cache.sources(), vec!["c"], "and drops the stale entry");
+    cache.forget("c");
+    assert!(cache.sources().is_empty());
+
+    let mut tight = MatrixCache::new(8, one - 1);
+    tight.put("a", "store", 1, matrix);
+    assert!(tight.sources().is_empty(), "a matrix over the whole budget is never kept");
 }

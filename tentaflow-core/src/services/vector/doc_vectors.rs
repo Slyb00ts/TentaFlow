@@ -80,7 +80,8 @@ pub struct FusedHit {
 /// Ties are broken by the rank in the FIRST list (absent ranks last), then by
 /// `ref_id`, so equal scores always come out in the same order. A document
 /// keeps the first hit that carries fields, since only some lists return them.
-/// A non-positive weight drops its list.
+/// A weight that is not a positive finite number drops its list: an infinite
+/// one would turn every score of the fusion into infinity or NaN.
 pub fn fuse_weighted_rrf(lists: &[RankedList<'_>], rank_constant: u32) -> Vec<FusedHit> {
     struct Entry {
         hit: SearchHit,
@@ -90,7 +91,7 @@ pub fn fuse_weighted_rrf(lists: &[RankedList<'_>], rank_constant: u32) -> Vec<Fu
     let mut fused: Vec<Entry> = Vec::new();
     let mut position: HashMap<u64, usize> = HashMap::new();
     for (list_index, list) in lists.iter().enumerate() {
-        if list.weight.is_nan() || list.weight <= 0.0 {
+        if !list.weight.is_finite() || list.weight <= 0.0 {
             continue;
         }
         let weight = f64::from(list.weight);
@@ -236,13 +237,27 @@ pub struct FragmentRef {
     pub chunk_index: i64,
 }
 
+/// What [`fetch_fragments`] read back.
+#[derive(Debug, Clone, Default)]
+pub struct FetchedFragments {
+    /// The fragments found, in the order they were asked for.
+    pub hits: Vec<SearchHit>,
+    /// Fragments the index does not hold under their `ref_id` at all (not
+    /// those it holds but the caller's filter excludes).
+    pub missing: usize,
+}
+
 /// Reads `fragments` back from the namespace with `output_fields`, so a list
 /// that ranked them elsewhere (TentaGraf) can join a fusion with the same
 /// fields as a vector hit. The backend cannot be read by key, so each document
 /// is read through a search filtered to it and to the wanted chunks, AND the
 /// caller's `filter`: a fragment the filter excludes is not returned. The
-/// result keeps the order of `fragments`; a fragment the index does not hold
-/// is absent.
+/// result keeps the order of `fragments`.
+///
+/// A filtered ANN search may return fewer rows than match (the recall
+/// [`delete_doc_vectors`] works around), so a fragment the index holds but a
+/// pass missed is asked for again, alone with the other misses of its
+/// document, until a pass finds nothing new - at most [`CLEANUP_MAX_PASSES`].
 #[allow(clippy::too_many_arguments)]
 pub fn fetch_fragments(
     vectors: &NamespaceManager,
@@ -253,45 +268,63 @@ pub fn fetch_fragments(
     fragments: &[FragmentRef],
     filter: Option<&Filter>,
     output_fields: &[String],
-) -> Result<Vec<SearchHit>> {
+) -> Result<FetchedFragments> {
     if fragments.is_empty() {
-        return Ok(Vec::new());
+        return Ok(FetchedFragments::default());
     }
     let backend = vectors.get(org_id, scope, namespace)?;
     let output_fields = declared_output_fields(vectors, org_id, scope, namespace, output_fields)?;
-    let mut by_doc: Vec<(&str, Vec<i64>)> = Vec::new();
-    for fragment in fragments {
-        match by_doc.iter_mut().find(|(doc, _)| *doc == fragment.doc_id) {
-            Some((_, chunks)) => chunks.push(fragment.chunk_index),
-            None => by_doc.push((&fragment.doc_id, vec![fragment.chunk_index])),
-        }
-    }
-    let mut found: HashMap<u64, SearchHit> = HashMap::with_capacity(fragments.len());
-    for (doc_id, chunks) in by_doc {
-        let mut conditions = vec![
-            Filter::Eq("doc_id".to_string(), FieldValue::Str(doc_id.to_string())),
-            Filter::In(
-                "chunk_index".to_string(),
-                chunks.iter().map(|&c| FieldValue::Int(c)).collect(),
-            ),
-        ];
-        if let Some(outer) = filter {
-            conditions.push(outer.clone());
-        }
-        let hits = backend.search(
-            probe,
-            chunks.len(),
-            Some(&Filter::And(conditions)),
-            &output_fields,
-        )?;
-        for hit in hits {
-            found.insert(hit.ref_id, hit);
-        }
-    }
-    Ok(fragments
+    let held: Vec<&FragmentRef> = fragments
         .iter()
-        .filter_map(|fragment| found.remove(&fragment.ref_id))
-        .collect())
+        .filter(|fragment| backend.has_ref(fragment.ref_id))
+        .collect();
+    let missing = fragments.len() - held.len();
+    let mut found: HashMap<u64, SearchHit> = HashMap::with_capacity(held.len());
+    for _ in 0..CLEANUP_MAX_PASSES {
+        let mut by_doc: Vec<(&str, Vec<i64>)> = Vec::new();
+        for fragment in held.iter().filter(|f| !found.contains_key(&f.ref_id)) {
+            match by_doc.iter_mut().find(|(doc, _)| *doc == fragment.doc_id) {
+                Some((_, chunks)) => chunks.push(fragment.chunk_index),
+                None => by_doc.push((&fragment.doc_id, vec![fragment.chunk_index])),
+            }
+        }
+        if by_doc.is_empty() {
+            break;
+        }
+        let before = found.len();
+        for (doc_id, chunks) in by_doc {
+            let mut conditions = vec![
+                Filter::Eq("doc_id".to_string(), FieldValue::Str(doc_id.to_string())),
+                Filter::In(
+                    "chunk_index".to_string(),
+                    chunks.iter().map(|&c| FieldValue::Int(c)).collect(),
+                ),
+            ];
+            if let Some(outer) = filter {
+                conditions.push(outer.clone());
+            }
+            let hits = backend.search(
+                probe,
+                chunks.len(),
+                Some(&Filter::And(conditions)),
+                &output_fields,
+            )?;
+            for hit in hits {
+                found.insert(hit.ref_id, hit);
+            }
+        }
+        // Nothing new: what is left is excluded by the caller's filter.
+        if found.len() == before {
+            break;
+        }
+    }
+    Ok(FetchedFragments {
+        hits: fragments
+            .iter()
+            .filter_map(|fragment| found.remove(&fragment.ref_id))
+            .collect(),
+        missing,
+    })
 }
 
 /// Removes every vector of `doc_id` from `backend`.
@@ -642,6 +675,35 @@ mod tests {
                 60,
             );
             assert_eq!(order(&fused), vec![3, 9]);
+        }
+    }
+
+    /// A list weighted by infinity or NaN is dropped like a non-positive one:
+    /// it would make every score infinite or NaN and the order meaningless.
+    #[test]
+    fn a_weight_that_is_not_finite_drops_its_list() {
+        let dense = hits(&[1, 2]);
+        let words = hits(&[2, 1]);
+        let base = fuse_weighted_rrf(
+            &[
+                RankedList { weight: 1.0, hits: &dense },
+                RankedList { weight: 1.0, hits: &words },
+            ],
+            60,
+        );
+        let graph = hits(&[2, 9]);
+        for weight in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let fused = fuse_weighted_rrf(
+                &[
+                    RankedList { weight: 1.0, hits: &dense },
+                    RankedList { weight: 1.0, hits: &words },
+                    RankedList { weight, hits: &graph },
+                ],
+                60,
+            );
+            assert_eq!(order(&fused), order(&base), "weight {weight}");
+            assert!(fused.iter().all(|f| f.score.is_finite()), "weight {weight}");
+            assert!(fused.iter().all(|f| f.hit.ref_id != 9), "weight {weight}");
         }
     }
 

@@ -54,6 +54,9 @@ struct TentaGrafSearch<'a> {
     namespace: &'a str,
     question: &'a str,
     query: &'a [f32],
+    /// Model that embedded `query` (stamped by the `embeddings` block); a
+    /// question of unknown origin is not compared with the graph's vectors.
+    query_model: Option<&'a str>,
     top_k: usize,
     filter: Option<&'a Filter>,
     output_fields: &'a [String],
@@ -538,6 +541,13 @@ impl VectorNodeAdapter {
             top_k: search.top_k,
             ..RetrieveSettings::default()
         };
+        let Some(query_model) = search.query_model else {
+            out.meta.insert(
+                "tentagraf_skipped".into(),
+                serde_json::json!(retrieve::SkipReason::EmbeddingMismatch.as_str()),
+            );
+            return Ok(Vec::new());
+        };
         // The graph is one optional list of several: when it fails (model
         // down, unreadable store) the search goes on with dense and words, and
         // the run says so instead of losing the answer.
@@ -545,8 +555,11 @@ impl VectorNodeAdapter {
             Ok(pool) => retrieve::retrieve(
                 &pool,
                 source.source_id(),
-                search.question,
-                search.query,
+                retrieve::Question {
+                    text: search.question,
+                    vector: search.query,
+                    embedding_model: query_model,
+                },
                 &prompt,
                 &model,
                 &settings,
@@ -591,7 +604,9 @@ impl VectorNodeAdapter {
                 chunk_index: p.chunk_index,
             })
             .collect();
-        let hits = crate::services::vector::doc_vectors::fetch_fragments(
+        // Reading the ranked passages back from the index is part of the
+        // optional list as well: a failure there costs the graph's list only.
+        let fetched = match crate::services::vector::doc_vectors::fetch_fragments(
             &ctx.vectors,
             search.org,
             search.scope,
@@ -600,13 +615,26 @@ impl VectorNodeAdapter {
             &fragments,
             search.filter,
             search.output_fields,
-        )
-        .map_err(|e| anyhow!("vector adapter: TentaGraf fragments: {e}"))?;
+        ) {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                tracing::warn!(node = %node.id, "TentaGraf passages could not be read: {e}");
+                out.meta
+                    .insert("tentagraf_skipped".into(), serde_json::json!("error"));
+                return Ok(Vec::new());
+            }
+        };
         out.meta.insert(
             "tentagraf_passages".into(),
-            serde_json::json!(hits.len()),
+            serde_json::json!(fetched.hits.len()),
         );
-        Ok(hits)
+        // Passages the graph ranked that the vector index does not hold: a
+        // graph and an index out of step, worth seeing in the run.
+        out.meta.insert(
+            "tentagraf_passages_missing".into(),
+            serde_json::json!(fetched.missing),
+        );
+        Ok(fetched.hits)
     }
 
     /// Op search: dense k-NN. Query z payload (Embedding/Json), filter+
@@ -664,6 +692,11 @@ impl VectorNodeAdapter {
                         namespace: &namespace,
                         question,
                         query: &query,
+                        query_model: envelope
+                            .meta
+                            .get(super::embeddings::META_QUERY_EMBEDDING_MODEL)
+                            .and_then(|v| v.as_str())
+                            .filter(|model| !model.is_empty()),
                         top_k,
                         filter: filter.as_ref(),
                         output_fields: &output_fields,

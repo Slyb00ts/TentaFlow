@@ -2486,6 +2486,11 @@ async fn run_job(
     } = job_outcome(cancelled, failed, graph_failed, total);
     let _ = repository::finish_ingest_job(&project_pool, &job_id, job_status, &job_error);
     let _ = repository::set_source_status(&project_pool, &source_id, source_status, &source_error);
+    // The entity matrix of the synonym search only saves work between the
+    // files of a job; an idle project does not keep it in memory.
+    if run.tentagraf {
+        crate::services::tentagraf::release_write_memory(&project_id);
+    }
 
     // Summaries trail the ingest: the source is searchable the moment it is
     // `ready`, and a slow model must not hold the job (or its worker slot) open.
@@ -2883,32 +2888,39 @@ async fn ingest_file_via_flow(
 
     let fut = executor.execute_ingest(request, &mut rctx);
     tokio::pin!(fut);
-    loop {
+    let result = loop {
         tokio::select! {
-            result = &mut fut => {
-                return match result {
-                    Ok(response) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            FileResult::Cancelled
-                        } else if response.chunks == 0 {
-                            FileResult::Skipped("no text content".to_string())
-                        } else {
-                            stored_file(response.chunks, response.dense_rewritten, response.tentagraf_error)
-                        }
-                    }
-                    Err(e) => {
-                        if cancel.load(Ordering::Relaxed) {
-                            FileResult::Cancelled
-                        } else {
-                            model_call_failure(e.to_string())
-                        }
-                    }
-                };
-            }
+            result = &mut fut => break result,
             _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
                 if cancel.load(Ordering::Relaxed) {
                     token.cancel();
                 }
+            }
+        }
+    };
+    // The run's `store` may have written the file's fragments again before
+    // the graph branch failed or the run was cancelled; the graph row of the
+    // previous text goes then, so the file counts as a missing graph. A
+    // cancelled run does not say how far it got, so it is treated as written.
+    let graph_built = matches!(&result, Ok(response) if response.tentagraf_error.is_none());
+    if !graph_built && (cancel.load(Ordering::Relaxed) || result.is_ok()) {
+        super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
+    }
+    match result {
+        Ok(response) => {
+            if cancel.load(Ordering::Relaxed) {
+                FileResult::Cancelled
+            } else if response.chunks == 0 {
+                FileResult::Skipped("no text content".to_string())
+            } else {
+                stored_file(response.chunks, response.dense_rewritten, response.tentagraf_error)
+            }
+        }
+        Err(e) => {
+            if cancel.load(Ordering::Relaxed) {
+                FileResult::Cancelled
+            } else {
+                model_call_failure(e.to_string())
             }
         }
     }
@@ -3077,13 +3089,23 @@ async fn process_file(
         }
     }
     let count = chunks.len() as u32;
+    // Fragments written again leave the graph row of the previous text behind
+    // unless this run builds the graph anew; every exit below that does not
+    // end in a successful build takes that row out first.
+    let dense_written = !dense_current;
     if !run.tentagraf {
+        if dense_written {
+            super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
+        }
         return stored_file(count, false, None);
     }
     if cancel.load(Ordering::Relaxed)
         || require_ingest_access(project_pool, org_id, project_id, job_id).is_err()
     {
         cancel.store(true, Ordering::Relaxed);
+        if dense_written {
+            super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
+        }
         return FileResult::Cancelled;
     }
     let kind = match work.payload {
@@ -3114,10 +3136,13 @@ async fn process_file(
     .await
     .err()
     .map(|e| format!("TentaGraf: {e:#}"));
+    if graph.is_some() && dense_written {
+        super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
+    }
     if cancel.load(Ordering::Relaxed) {
         return FileResult::Cancelled;
     }
-    stored_file(count, run.graph_only && !dense_current, graph)
+    stored_file(count, run.graph_only && dense_written, graph)
 }
 
 #[cfg(test)]

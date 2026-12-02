@@ -48,11 +48,12 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 
 pub use store::{
-    build_document, delete_document, entity_pair_weights, entity_passage_counts, fact_passages,
-    fact_rows, index_meta, mark_failed, mark_stale_embeddings, passage_entity_links, passage_rows,
-    rebuild_synonyms, reembed, status, BuildReport, BuildSettings, DeleteReport, DocumentInput,
-    EmbeddingIdentity, EntityPairWeight, FactRow, FragmentInput, FragmentOpenIe, GraphState,
-    GraphStatus, IndexMeta, PassageRow, ReembedReport,
+    any_file_without_graph, build_document, delete_document, entity_pair_weights, fact_rows,
+    has_document, index_meta, mark_failed, mark_stale_embeddings, passage_entity_links,
+    passage_rows, reembed, status, sweep, withdraw, withdraw_document, BuildReport,
+    BuildSettings, DeleteReport, DocumentInput, EmbeddingIdentity, EntityPairWeight, FactRow,
+    FragmentInput, FragmentOpenIe, GraphState, GraphStatus, IndexMeta, PassageRow,
+    ReembedReport,
 };
 
 /// Errors of TentaGraf operations. Callers distinguish the variants:
@@ -164,6 +165,14 @@ pub struct ChatReply {
 #[async_trait]
 pub trait ChatModel: Send + Sync {
     async fn chat(&self, request: ChatRequest<'_>) -> anyhow::Result<ChatReply>;
+}
+
+/// Drops what this process keeps in memory to write the store of
+/// `source_key` (the entity matrix of the synonym search). An ingest job calls
+/// it when it ends: the matrix only saves reading every entity vector between
+/// the documents of one job, and a source nobody is indexing must not keep it.
+pub fn release_write_memory(source_key: &str) {
+    synonyms::forget_matrix(source_key);
 }
 
 /// Exclusive write permission for one TentaGraf store, held across the whole

@@ -7,6 +7,9 @@ use super::core_registry::{descriptor_for_table, CoreSyncResourceKind, CORE_SYNC
 use super::ledger::{
     ActionType, FieldValue, HybridLogicalTimestamp, LedgerResult, SyncLedgerError, SyncOperation,
 };
+use crate::db::migrations::{
+    knowledge_agent_params, knowledge_agent_prompt, knowledge_agent_tools, knowledge_flow_json,
+};
 use crate::db::DbPool;
 use rusqlite::OptionalExtension;
 
@@ -2028,6 +2031,9 @@ fn apply_sync_user_org_profile(
 }
 
 fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
+    // Flow graphs, flow versions and agents pass through the v218 rename
+    // (`knowledge_*`): an operation captured before a peer upgraded still
+    // names `project_knowledge` / `core.project_*` and must not undo it.
     let id = &operation.body.resource_id;
 
     // Seed-guard for system flows (ps-chat & co.). System flows are seeded
@@ -2074,7 +2080,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
                     field_optional_string(operation, "description")?,
                     field_bool_or(operation, "is_default", false)?,
                     field_optional_string(operation, "service_type")?,
-                    field_string(operation, "flow_json")?,
+                    knowledge_flow_json(field_string(operation, "flow_json")?),
                     field_string_or(operation, "status", "draft")?,
                     field_optional_string(operation, "published_model_name")?,
                     false,
@@ -2101,7 +2107,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
                     optional_present_bool(operation, "is_default")?,
                     nullable_update_string(operation, "service_type")?.0,
                     nullable_update_string(operation, "service_type")?.1,
-                    optional_present_string(operation, "flow_json")?,
+                    optional_present_string(operation, "flow_json")?.map(knowledge_flow_json),
                     optional_present_string(operation, "status")?,
                     nullable_update_string(operation, "published_model_name")?.0,
                     nullable_update_string(operation, "published_model_name")?.1,
@@ -2347,11 +2353,11 @@ fn apply_agent(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Led
                     field_string(operation, "name")?,
                     field_optional_string(operation, "display_name")?,
                     field_string(operation, "description")?,
-                    field_optional_string(operation, "system_prompt")?,
+                    field_optional_string(operation, "system_prompt")?.map(knowledge_agent_prompt),
                     field_optional_string(operation, "model")?,
-                    field_string_or(operation, "tools_json", "[]")?,
+                    knowledge_agent_tools(field_string_or(operation, "tools_json", "[]")?),
                     field_string_or(operation, "skills_json", "{}")?,
-                    field_string_or(operation, "params_json", "{}")?,
+                    knowledge_agent_params(field_string_or(operation, "params_json", "{}")?),
                     field_i64_or(operation, "max_iterations", 25)?,
                     field_i64_or(operation, "timeout_secs", 600)?,
                     field_i64_or(operation, "max_subagents", 0)?,
@@ -2374,6 +2380,7 @@ fn apply_agent(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Led
         ActionType::Update => {
             let display_name = nullable_update_string(operation, "display_name")?;
             let system_prompt = nullable_update_string(operation, "system_prompt")?;
+            let system_prompt = (system_prompt.0, system_prompt.1.map(knowledge_agent_prompt));
             let model = nullable_update_string(operation, "model")?;
             let flow_id = nullable_update_string(operation, "flow_id")?;
             tx.execute(
@@ -2407,9 +2414,9 @@ fn apply_agent(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Led
                     system_prompt.1,
                     model.0,
                     model.1,
-                    optional_present_string(operation, "tools_json")?,
+                    optional_present_string(operation, "tools_json")?.map(knowledge_agent_tools),
                     optional_present_string(operation, "skills_json")?,
-                    optional_present_string(operation, "params_json")?,
+                    optional_present_string(operation, "params_json")?.map(knowledge_agent_params),
                     optional_present_i64(operation, "max_iterations")?,
                     optional_present_i64(operation, "timeout_secs")?,
                     optional_present_i64(operation, "max_subagents")?,
@@ -2693,7 +2700,7 @@ fn apply_flow_version(
                     field_optional_string(operation, "description")?,
                     field_string(operation, "status")?,
                     field_optional_string(operation, "created_by")?,
-                    field_string(operation, "flow_json")?,
+                    knowledge_flow_json(field_string(operation, "flow_json")?),
                 ],
             )
             .map_err(sql_error)
@@ -6544,6 +6551,118 @@ mod tests {
         // A re-delivery of the same snapshot keeps the number it was given here.
         apply_flow_version(&tx, &flow_version_operation("v-remote", "f-1", 2)).unwrap();
         assert_eq!(number_of("v-remote"), 3);
+    }
+
+    /// An operation captured before its author ran migration v218 still names
+    /// the knowledge tools and blocks the old way. Applied after the upgrade it
+    /// must arrive under the new names, as v218 left the local rows - for an
+    /// insert, an update, a flow version and an agent alike.
+    #[test]
+    fn operations_from_before_v218_arrive_under_the_knowledge_names() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let mut conn = repository::acquire_for_baseline(&db).unwrap();
+        let tx = conn.transaction().unwrap();
+        let old_flow = serde_json::json!({
+            "agent_tool": {"target": "project", "name": "project_knowledge"},
+            "nodes": [{
+                "id": "k",
+                "type": "project_knowledge",
+                "config": {"project_id": "p-1", "model_meta_key": "project_model"}
+            }]
+        })
+        .to_string();
+        let flow_json_of = |tx: &rusqlite::Transaction<'_>, sql: &str| -> serde_json::Value {
+            let raw: String = tx.query_row(sql, [], |row| row.get(0)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let assert_renamed = |flow: &serde_json::Value| {
+            assert_eq!(flow["agent_tool"]["target"], "knowledge");
+            assert_eq!(flow["agent_tool"]["name"], "knowledge_ask");
+            assert_eq!(flow["nodes"][0]["type"], "knowledge_search");
+            assert_eq!(flow["nodes"][0]["config"]["source"], "project:p-1");
+            assert_eq!(flow["nodes"][0]["config"]["knowledge_model"], true);
+            assert!(flow["nodes"][0]["config"].get("project_id").is_none());
+        };
+
+        let mut insert = rollup_operation(
+            "f-old",
+            field_map(&[
+                ("name", FieldValue::String("Old".into())),
+                ("flow_json", FieldValue::String(old_flow.clone())),
+            ]),
+        );
+        insert.body.resource_type = "core.flow".to_string();
+        insert.body.table_name = "flows".to_string();
+        apply_flow(&tx, &insert).unwrap();
+        assert_renamed(&flow_json_of(&tx, "SELECT flow_json FROM flows WHERE id = 'f-old'"));
+
+        tx.execute("UPDATE flows SET flow_json = '{}' WHERE id = 'f-old'", []).unwrap();
+        let mut update = insert.clone();
+        update.body.action = ActionType::Update;
+        update.body.changed_fields = field_map(&[("flow_json", FieldValue::String(old_flow.clone()))]);
+        apply_flow(&tx, &update).unwrap();
+        assert_renamed(&flow_json_of(&tx, "SELECT flow_json FROM flows WHERE id = 'f-old'"));
+
+        let mut version = flow_version_operation("v-old", "f-old", 1);
+        version
+            .body
+            .changed_fields
+            .insert("flow_json".into(), FieldValue::String(old_flow));
+        apply_flow_version(&tx, &version).unwrap();
+        assert_renamed(&flow_json_of(&tx, "SELECT flow_json FROM flow_versions WHERE id = 'v-old'"));
+
+        let mut agent = rollup_operation(
+            "a-old",
+            field_map(&[
+                ("name", FieldValue::String("old-agent".into())),
+                ("description", FieldValue::String("x".into())),
+                (
+                    "system_prompt",
+                    FieldValue::String("Use core.project_search. Parametru project_id nie podawaj.".into()),
+                ),
+                (
+                    "tools_json",
+                    FieldValue::String(r#"["core.project_search","core.knowledge_search"]"#.into()),
+                ),
+                (
+                    "params_json",
+                    FieldValue::String(r#"{"answer_with_tool":"core.project_list"}"#.into()),
+                ),
+            ]),
+        );
+        agent.body.resource_type = "core.agent".to_string();
+        agent.body.table_name = "agents".to_string();
+        apply_agent(&tx, &agent).unwrap();
+        let (prompt, tools, params): (String, String, String) = tx
+            .query_row(
+                "SELECT system_prompt, tools_json, params_json FROM agents WHERE id = 'a-old'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(prompt, "Use core.knowledge_search. Parametru source nie podawaj.");
+        assert_eq!(tools, r#"["core.knowledge_search"]"#);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&params).unwrap()["answer_with_tool"],
+            "core.knowledge_list"
+        );
+
+        // A flow already under the new names is stored byte for byte.
+        let current = r#"{"nodes":[{"id":"k","type":"knowledge_search","config":{}}]}"#;
+        let mut fresh = rollup_operation(
+            "f-new",
+            field_map(&[
+                ("name", FieldValue::String("New".into())),
+                ("flow_json", FieldValue::String(current.into())),
+            ]),
+        );
+        fresh.body.resource_type = "core.flow".to_string();
+        fresh.body.table_name = "flows".to_string();
+        apply_flow(&tx, &fresh).unwrap();
+        let stored: String = tx
+            .query_row("SELECT flow_json FROM flows WHERE id = 'f-new'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, current);
     }
 
     /// A registry row for a node this installation has never paired with must

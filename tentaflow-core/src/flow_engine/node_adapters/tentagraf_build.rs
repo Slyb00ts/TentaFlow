@@ -9,7 +9,9 @@
 //
 // The passage vector is the fragment's dense vector from `embed`, so the
 // graph and the dense index share one embedding space and one set of
-// `ref_id`s. Same gates as `tentagraf_openie`.
+// `ref_id`s. Same gates as `tentagraf_openie`, with one write when the switch
+// is off: a document `store` just wrote again loses its old graph row, so the
+// graph never claims to cover text it was not built from.
 
 use std::time::Duration;
 
@@ -18,12 +20,13 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::flow_engine::dispatchers::embeddings::EmbeddingsRequest;
-use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
+use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::model_call;
 use crate::flow_engine::node_adapters::setting_usize;
 use crate::flow_engine::node_adapters::tentagraf_openie::{
-    fragments, target_model, tentagraf_enabled, writable_source, DEFAULT_CALL_TIMEOUT_SECS,
+    document_id, fragments, target_model, tentagraf_enabled, writable_source,
+    DEFAULT_CALL_TIMEOUT_SECS,
 };
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::tentagraf::openie::{Extraction, OpenIeState};
@@ -194,6 +197,18 @@ impl TentaGrafBuildNodeAdapter {
     }
 }
 
+/// Whether `store` wrote fragments in this run (a verification that found the
+/// stored document current writes none).
+fn dense_written(envelope: &FlowEnvelope) -> bool {
+    match &envelope.payload {
+        FlowValue::Json(payload) => payload
+            .get("written")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|n| n > 0),
+        _ => false,
+    }
+}
+
 fn parse_extraction(value: &Value) -> Option<Extraction> {
     Some(Extraction {
         state: OpenIeState::parse(value.get("state")?.as_str()?)?,
@@ -233,22 +248,30 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
             .ok_or_else(|| anyhow!("{NODE_TYPE}: missing input edge"))?;
         let envelope = &input.envelope;
         let mut out = (**envelope).clone();
-        if !tentagraf_enabled(node, envelope) {
-            return Ok(out);
-        }
         let Some(source) = writable_source(ctx) else {
             return Ok(out);
         };
+        if !tentagraf_enabled(node, envelope) {
+            // `store` just wrote the document's fragments again without a
+            // graph: a graph document left `ready` would describe the previous
+            // text and keep the graph counted as complete. Only a document
+            // that has a graph row is touched, so a source without a graph
+            // gets no write.
+            if dense_written(envelope) {
+                let doc_id = document_id(node, envelope, NODE_TYPE)?;
+                source.require_write(NODE_TYPE)?;
+                let withdrawn = tentagraf::withdraw(&source.database()?, source.source_id(), &doc_id)
+                    .await
+                    .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+                if withdrawn {
+                    out.meta.insert("tentagraf_status".into(), json!("withdrawn"));
+                }
+            }
+            return Ok(out);
+        }
         source.require_write(NODE_TYPE)?;
 
-        let doc_id = node
-            .config
-            .get("doc_id")
-            .and_then(|v| v.as_str())
-            .or_else(|| envelope.meta.get("doc_id").and_then(|v| v.as_str()))
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow!("{NODE_TYPE}: no 'doc_id' (node config or envelope meta)"))?
-            .to_string();
+        let doc_id = document_id(node, envelope, NODE_TYPE)?;
         let alias = node
             .config
             .get("model")
@@ -574,10 +597,21 @@ mod tests {
         meta: &[(&str, serde_json::Value)],
         vectors: Arc<crate::services::vector::NamespaceManager>,
     ) -> FlowExecutionOutcome {
+        ingest_text(project, file_id, DOCUMENT, model, meta, vectors).await
+    }
+
+    async fn ingest_text(
+        project: &Project,
+        file_id: &str,
+        text: &str,
+        model: &Arc<ScriptedModel>,
+        meta: &[(&str, serde_json::Value)],
+        vectors: Arc<crate::services::vector::NamespaceManager>,
+    ) -> FlowExecutionOutcome {
         let db = core_db();
         let (compiled, registry) = compiled();
         let mut initial = FlowEnvelope::empty();
-        initial.payload = FlowValue::Text(DOCUMENT.to_string());
+        initial.payload = FlowValue::Text(text.to_string());
         initial.meta.insert("doc_id".into(), serde_json::json!(file_id));
         initial.meta.insert("source_id".into(), serde_json::json!("src-1"));
         initial.meta.insert("path".into(), serde_json::json!("umowa.md"));
@@ -786,15 +820,199 @@ mod tests {
         assert_eq!(count(&project.pool, "SELECT COUNT(*) FROM tg_openie_cache"), 0);
     }
 
+    /// The `vector` block of the search flow asking "Kogo zatrudnia spółka
+    /// Alfa?" over the project's index, with the project's TentaGraf switch
+    /// as given. The question carries the model stamp the `embeddings` block
+    /// puts beside it.
+    async fn search_flow_block(
+        project: &Project,
+        model: &Arc<ScriptedModel>,
+        vectors: &Arc<crate::services::vector::NamespaceManager>,
+        switch: bool,
+    ) -> Result<FlowEnvelope> {
+        use crate::flow_engine::node_adapter::NodeAdapter;
+        use crate::flow_engine::node_adapters::vector::VectorNodeAdapter;
+
+        let question = "Kogo zatrudnia spółka Alfa?";
+        let scope = KnowledgeScope::for_test(
+            &project.id,
+            ORG,
+            project.scope.data_home(),
+            KnowledgeAccess::Read,
+            None,
+        )
+        .with_tentagraf_search(switch);
+        let mut ctx = stub_ctx();
+        ctx.knowledge = Some(Arc::new(scope));
+        ctx.org_id = Some(ORG.to_string());
+        ctx.llm = model.clone();
+        ctx.vectors = vectors.clone();
+        let mut envelope = FlowEnvelope::empty();
+        envelope.payload = FlowValue::Embedding(hash_vector(question));
+        envelope
+            .meta
+            .insert("rag_query_text".into(), serde_json::json!(question));
+        envelope.meta.insert(
+            crate::flow_engine::node_adapters::embeddings::META_QUERY_EMBEDDING_MODEL.into(),
+            serde_json::json!(super::target_model(super::DEFAULT_EMBEDDING_MODEL)),
+        );
+        let node = crate::flow_engine::types::FlowNode {
+            id: "retrieve".into(),
+            node_type: "vector".into(),
+            config: serde_json::json!({
+                "op": "search", "namespace": "passages", "top_k": 10, "lexical": true,
+                "tentagraf": true, "tentagraf_weight": 0.5,
+                "output_fields": ["text", "doc_id", "chunk_index"]
+            }),
+            position: None,
+            label: None,
+            region: None,
+        };
+        let input = crate::flow_engine::envelope::NodeInput {
+            from_node_id: "embed".into(),
+            from_port: "full".into(),
+            envelope: Arc::new(envelope),
+        };
+        VectorNodeAdapter::new().execute(&node, &[input], &ctx).await
+    }
+
+    /// A file indexed with its graph, then changed and indexed again with the
+    /// graph switched off: the graph row of the old text is withdrawn, so the
+    /// graph is no longer complete and a search with TentaGraf leaves it out
+    /// instead of ranking passages built from text the index no longer holds.
+    #[tokio::test]
+    async fn a_reingest_without_the_graph_withdraws_the_stale_graph() {
+        let project = project();
+        let file = add_file(&project, "umowa.md");
+        let model = ScriptedModel::new(false);
+        let vectors = crate::flow_engine::node_adapter::test_support::stub_vectors();
+        let outcome = ingest(&project, &file, &model, &[], vectors.clone()).await;
+        assert_eq!(outcome.error, None, "trace: {:?}", outcome.trace);
+        // The ingest job marks an indexed file ready; coverage counts only those.
+        project
+            .pool
+            .write()
+            .unwrap()
+            .execute(
+                "UPDATE source_files SET status = 'ready' WHERE file_id = ?1",
+                [&file],
+            )
+            .unwrap();
+        let status = |project: &Project| {
+            crate::services::tentagraf::status(&project.pool.read().unwrap()).unwrap()
+        };
+        assert_eq!(status(&project).state, crate::services::tentagraf::GraphState::Ready);
+        let cached = count(&project.pool, "SELECT COUNT(*) FROM tg_openie_cache");
+        assert!(cached > 0);
+
+        let calls = model.calls();
+        let changed = "# Umowa zmieniona\n\n§ 1\n\nSpółka Alfa zatrudnia Jana Nowaka w Gdańsku.";
+        let outcome = ingest_text(
+            &project,
+            &file,
+            changed,
+            &model,
+            &[(super::super::tentagraf_openie::META_TENTAGRAF_ENABLED, serde_json::json!(false))],
+            vectors.clone(),
+        )
+        .await;
+        assert_eq!(outcome.error, None, "trace: {:?}", outcome.trace);
+        assert_eq!(model.calls(), calls, "the switched-off graph calls no model");
+
+        let after = status(&project);
+        assert_eq!(after.state, crate::services::tentagraf::GraphState::Incomplete);
+        assert_eq!(after.files_without_graph, 1);
+        assert_eq!((after.documents_ready, after.passages, after.facts), (0, 0, 0));
+        assert_eq!(
+            count(&project.pool, "SELECT COUNT(*) FROM tg_openie_cache"),
+            cached,
+            "the extractions stay for the next build"
+        );
+
+        let searched = search_flow_block(&project, &model, &vectors, true)
+            .await
+            .expect("the search runs without the graph");
+        assert_eq!(searched.meta["tentagraf_skipped"], "incomplete");
+        assert_eq!(model.calls(), calls, "no filter call for a skipped graph");
+        let FlowValue::Json(payload) = &searched.payload else {
+            panic!("search hits");
+        };
+        assert!(!payload["hits"].as_array().expect("hits").is_empty(), "dense and words answer");
+    }
+
+    /// A question whose vector carries no model stamp is not compared with the
+    /// graph: equal dimensions do not prove one embedding space.
+    #[tokio::test]
+    async fn a_question_of_unknown_embedding_model_skips_the_graph() {
+        use crate::flow_engine::node_adapter::NodeAdapter;
+        use crate::flow_engine::node_adapters::vector::VectorNodeAdapter;
+
+        let project = project();
+        let file = add_file(&project, "umowa.md");
+        let model = ScriptedModel::new(false);
+        let vectors = crate::flow_engine::node_adapter::test_support::stub_vectors();
+        let outcome = ingest(&project, &file, &model, &[], vectors.clone()).await;
+        assert_eq!(outcome.error, None, "trace: {:?}", outcome.trace);
+
+        let calls = model.calls();
+        let scope = KnowledgeScope::for_test(
+            &project.id,
+            ORG,
+            project.scope.data_home(),
+            KnowledgeAccess::Read,
+            None,
+        )
+        .with_tentagraf_search(true);
+        let mut ctx = stub_ctx();
+        ctx.knowledge = Some(Arc::new(scope));
+        ctx.org_id = Some(ORG.to_string());
+        ctx.llm = model.clone();
+        ctx.vectors = vectors.clone();
+        for stamp in [None, Some("another-embedder")] {
+            let question = "Kogo zatrudnia spółka Alfa?";
+            let mut envelope = FlowEnvelope::empty();
+            envelope.payload = FlowValue::Embedding(hash_vector(question));
+            envelope
+                .meta
+                .insert("rag_query_text".into(), serde_json::json!(question));
+            if let Some(stamp) = stamp {
+                envelope.meta.insert(
+                    crate::flow_engine::node_adapters::embeddings::META_QUERY_EMBEDDING_MODEL
+                        .into(),
+                    serde_json::json!(stamp),
+                );
+            }
+            let node = crate::flow_engine::types::FlowNode {
+                id: "retrieve".into(),
+                node_type: "vector".into(),
+                config: serde_json::json!({
+                    "op": "search", "namespace": "passages", "top_k": 10,
+                    "tentagraf": true, "output_fields": ["text"]
+                }),
+                position: None,
+                label: None,
+                region: None,
+            };
+            let input = crate::flow_engine::envelope::NodeInput {
+                from_node_id: "embed".into(),
+                from_port: "full".into(),
+                envelope: Arc::new(envelope),
+            };
+            let out = VectorNodeAdapter::new()
+                .execute(&node, &[input], &ctx)
+                .await
+                .expect("search");
+            assert_eq!(out.meta["tentagraf_skipped"], "embedding_mismatch", "{stamp:?}");
+        }
+        assert_eq!(model.calls(), calls, "no filter call");
+    }
+
     /// The `vector` block of the search flow over a real project.db and zvec
     /// index: the project's switch ON adds the TentaGraf list to the fusion
     /// (one filter call); OFF reads no `tg_*` table at all - the search still
     /// works with every TentaGraf table dropped.
     #[tokio::test]
     async fn the_project_switch_adds_the_graph_list_and_off_reads_no_graph() {
-        use crate::flow_engine::node_adapter::NodeAdapter;
-        use crate::flow_engine::node_adapters::vector::VectorNodeAdapter;
-
         let project = project();
         let file = add_file(&project, "umowa.md");
         let model = ScriptedModel::new(false);
@@ -808,46 +1026,7 @@ mod tests {
             crate::services::tentagraf::GraphState::Ready
         );
 
-        let question = "Kogo zatrudnia spółka Alfa?";
-        let query = hash_vector(question);
-        let search = |switch: bool| {
-            let scope = KnowledgeScope::for_test(
-                &project.id,
-                ORG,
-                project.scope.data_home(),
-                KnowledgeAccess::Read,
-                None,
-            )
-            .with_tentagraf_search(switch);
-            let mut ctx = stub_ctx();
-            ctx.knowledge = Some(Arc::new(scope));
-            ctx.org_id = Some(ORG.to_string());
-            ctx.llm = model.clone();
-            ctx.vectors = vectors.clone();
-            let mut envelope = FlowEnvelope::empty();
-            envelope.payload = FlowValue::Embedding(query.clone());
-            envelope
-                .meta
-                .insert("rag_query_text".into(), serde_json::json!(question));
-            let node = crate::flow_engine::types::FlowNode {
-                id: "retrieve".into(),
-                node_type: "vector".into(),
-                config: serde_json::json!({
-                    "op": "search", "namespace": "passages", "top_k": 10, "lexical": true,
-                    "tentagraf": true, "tentagraf_weight": 0.5,
-                    "output_fields": ["text", "doc_id", "chunk_index"]
-                }),
-                position: None,
-                label: None,
-                region: None,
-            };
-            let input = crate::flow_engine::envelope::NodeInput {
-                from_node_id: "embed".into(),
-                from_port: "full".into(),
-                envelope: Arc::new(envelope),
-            };
-            async move { VectorNodeAdapter::new().execute(&node, &[input], &ctx).await }
-        };
+        let search = |switch: bool| search_flow_block(&project, &model, &vectors, switch);
 
         let calls = model.calls();
         let on = search(true).await.expect("search with the graph");
@@ -856,6 +1035,10 @@ mod tests {
         assert_eq!(on.meta["tentagraf_facts"], 1, "the employment fact was kept");
         let graph_passages = on.meta["tentagraf_passages"].as_u64().expect("graph list size");
         assert!(graph_passages >= 1, "the graph list joined the fusion");
+        assert_eq!(
+            on.meta["tentagraf_passages_missing"], 0,
+            "every passage the graph ranked is in the index"
+        );
         let FlowValue::Json(on_payload) = &on.payload else {
             panic!("search hits");
         };

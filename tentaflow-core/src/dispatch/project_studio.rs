@@ -3882,11 +3882,25 @@ async fn source_update_v1(
             // URL changed: old page rows + their vectors are stale.
             let files = repository::files_for_ingest(&pool, source_id, None)
                 .map_err(|e| db_error("files_for_ingest", e))?;
+            let file_ids: Vec<String> = files.iter().map(|f| f.file_id.clone()).collect();
+            {
+                let core_db = ctx.state.db.clone();
+                let org_id = org.org_id.clone();
+                let project_owned = project_id.to_string();
+                let file_ids = file_ids.clone();
+                tokio::task::spawn_blocking(move || {
+                    for file_id in &file_ids {
+                        ingest::delete_file_vectors(&core_db, &org_id, &project_owned, file_id)?;
+                    }
+                    Ok::<(), anyhow::Error>(())
+                })
+                .await
+                .map_err(|_| ProtocolError::internal("knowledge cleanup task panicked"))?
+                .map_err(|e| db_error("delete_vectors", e))?;
+            }
             let gate = crate::services::tentagraf::write_gate(project_id).await;
-            for f in &files {
-                ingest::delete_file_vectors(&ctx.state.db, &org.org_id, project_id, &f.file_id)
-                    .map_err(|e| db_error("delete_vectors", e))?;
-                repository::delete_source_file_row(&pool, &gate, &f.file_id)
+            for file_id in &file_ids {
+                repository::delete_source_file_row(&pool, &gate, file_id)
                     .map_err(|e| db_error("file_delete", e))?;
             }
             drop(gate);

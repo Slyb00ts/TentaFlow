@@ -17,7 +17,11 @@
 // Results are cached under (sha256 of the fragment text, extractor identity)
 // BEFORE normalization and filtering, written right after each successful
 // fragment, so an interrupted document pays only for the fragments it had not
-// reached and a re-ingest of unchanged text calls no model at all.
+// reached and a re-ingest of unchanged text calls no model at all. An
+// unreadable answer is never cached: it is the model failing on this call,
+// not a property of the text, and a retry of the document must ask again.
+// A row is written only while the document's source file exists, so an
+// extraction still running when its file is deleted leaves no text behind.
 
 use std::collections::HashSet;
 
@@ -213,14 +217,16 @@ pub struct OpenIeOutcome {
     pub unreadable: usize,
 }
 
-/// Extracts entities and triples of every fragment of one document. Cache
-/// hits call no model; every fresh result is cached immediately. Fails on the
-/// first model error (finished fragments stay cached) and when the share of
-/// unreadable fragments exceeds `settings.unreadable_limit`.
+/// Extracts entities and triples of every fragment of document `doc_id` (its
+/// `source_files.file_id`). Cache hits call no model; every fresh readable
+/// result is cached immediately. Fails on the first model error (finished
+/// fragments stay cached), when the source file was deleted meanwhile, and
+/// when the share of unreadable fragments exceeds `settings.unreadable_limit`.
 pub async fn extract(
     db: &DbPool,
     model: &dyn ChatModel,
     extractor: &Extractor,
+    doc_id: &str,
     fragments: &[String],
     settings: &OpenIeSettings,
 ) -> Result<OpenIeOutcome> {
@@ -232,7 +238,9 @@ pub async fn extract(
     let jobs: Vec<_> = fragments
         .iter()
         .enumerate()
-        .map(|(index, text)| extract_fragment(db, model, extractor, &extractor_id, index, text))
+        .map(|(index, text)| {
+            extract_fragment(db, model, extractor, &extractor_id, doc_id, index, text)
+        })
         .collect();
     let results: Vec<(Extraction, usize, bool)> = futures::stream::iter(jobs)
         .buffered(settings.concurrency.max(1))
@@ -274,6 +282,7 @@ async fn extract_fragment(
     model: &dyn ChatModel,
     extractor: &Extractor,
     extractor_id: &str,
+    doc_id: &str,
     index: usize,
     text: &str,
 ) -> Result<(Extraction, usize, bool)> {
@@ -286,9 +295,13 @@ async fn extract_fragment(
         return Ok((hit, 0, true));
     }
     let (fresh, calls) = run_fragment(model, extractor, index, text).await?;
-    {
+    if fresh.state != OpenIeState::Unreadable {
         let conn = db.write()?;
-        write_cache(&conn, &sha, extractor_id, &fresh)?;
+        if !write_cache(&conn, doc_id, &sha, extractor_id, &fresh)? {
+            return Err(TentaGrafError::InvalidDocument(
+                "the source file no longer exists".into(),
+            ));
+        }
     }
     Ok((fresh, calls, false))
 }
@@ -428,7 +441,8 @@ fn screen(
     }
 }
 
-/// Cached extraction for `(text_sha256, extractor_id)`.
+/// Cached extraction for `(text_sha256, extractor_id)`. A row in the
+/// `unreadable` state is never a hit: the fragment goes to the model again.
 pub fn read_cache(
     conn: &Connection,
     text_sha256: &str,
@@ -447,6 +461,9 @@ pub fn read_cache(
     };
     let corrupt = |what: &str| TentaGrafError::Corrupt(format!("OpenIE cache {what}"));
     let state = OpenIeState::parse(&state).ok_or_else(|| corrupt("state"))?;
+    if state == OpenIeState::Unreadable {
+        return Ok(None);
+    }
     let entities: Vec<String> = serde_json::from_str(&ner_json).map_err(|_| corrupt("entities"))?;
     let triples: Vec<[String; 3]> =
         serde_json::from_str(&triples_json).map_err(|_| corrupt("triples"))?;
@@ -457,20 +474,25 @@ pub fn read_cache(
     }))
 }
 
-/// Stores one raw extraction; a later write for the same key replaces it.
+/// Stores one raw extraction of a fragment of document `doc_id`; a later
+/// write for the same key replaces it. The existence of the source file is
+/// checked in the same statement, so a file deleted while its extraction ran
+/// gets no row. Returns whether the row was written.
 pub fn write_cache(
     conn: &Connection,
+    doc_id: &str,
     text_sha256: &str,
     extractor_id: &str,
     extraction: &Extraction,
-) -> Result<()> {
+) -> Result<bool> {
     let ner_json = serde_json::to_string(&extraction.entities)
         .map_err(|e| TentaGrafError::Corrupt(format!("OpenIE entities: {e}")))?;
     let triples_json = serde_json::to_string(&extraction.triples)
         .map_err(|e| TentaGrafError::Corrupt(format!("OpenIE triples: {e}")))?;
-    conn.execute(
+    let written = conn.execute(
         "INSERT INTO tg_openie_cache(text_sha256, extractor_id, state, ner_json, triples_json) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS \
+         (SELECT 1 FROM source_files WHERE file_id = ?6) \
          ON CONFLICT(text_sha256, extractor_id) DO UPDATE SET \
          state = excluded.state, ner_json = excluded.ner_json, \
          triples_json = excluded.triples_json, created_at = datetime('now')",
@@ -479,10 +501,11 @@ pub fn write_cache(
             extractor_id,
             extraction.state.as_str(),
             ner_json,
-            triples_json
+            triples_json,
+            doc_id
         ],
     )?;
-    Ok(())
+    Ok(written > 0)
 }
 
 /// Entity list of an answer: the `named_entities` list of the first JSON

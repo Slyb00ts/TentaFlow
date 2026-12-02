@@ -197,27 +197,26 @@ pub struct EntityPairWeight {
     pub weight: f32,
 }
 
-/// A fact with its vector and the display names of its ends.
+/// A fact as retrieval reads it: the ids and display names of its ends, the
+/// predicate and the vector.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactRow {
-    pub fact_id: String,
     pub subject_id: String,
     pub subject_name: String,
     pub predicate: String,
     pub object_id: String,
     pub object_name: String,
-    pub text: String,
     pub embedding: Vec<f32>,
 }
 
-/// A passage with its vector.
+/// A passage as retrieval reads it: its place and its vector. The fragment
+/// text stays in the store; retrieval returns places and the vector index
+/// supplies the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PassageRow {
     pub ref_id: u64,
     pub doc_id: String,
     pub chunk_index: i64,
-    pub text: String,
-    pub openie_state: String,
     pub embedding: Vec<f32>,
 }
 
@@ -518,41 +517,118 @@ fn commit_document(
 
 /// Removes the graph contribution of `doc_id` inside the caller's
 /// transaction: the document, its passages and links, the facts and entities
-/// no other passage uses (their synonyms go by cascade), and every OpenIE
-/// cache row no passage refers to any more - the text of a deleted file must
-/// not survive in the cache. Shared facts and entities stay.
+/// no other passage uses (their synonyms go by cascade), and the OpenIE cache
+/// rows of the document's fragment texts that no passage refers to any more -
+/// the text of a deleted file must not survive in the cache. Shared facts and
+/// entities stay.
 ///
-/// Called before or after the `source_files` row is deleted in the same
-/// transaction: when the row went first, the foreign-key cascade already
-/// removed the document, and the orphans are found by a full sweep instead of
-/// through the document's passages.
+/// Must run BEFORE the `source_files` row is deleted: the foreign-key cascade
+/// would take the document's passages first, and with them the only record
+/// of which facts, entities and cached texts were its own. A caller removing
+/// many rows at once (a whole source) deletes them first and calls [`sweep`].
+///
+/// A document recorded as failed has no passages left (see [`mark_failed`])
+/// while the cache still holds the extractions of its fragments, so for it,
+/// and for a file that never reached the graph (an extraction stopped before
+/// the build), every cache row no passage uses goes.
 pub fn delete_document(
+    tx: &Transaction<'_>,
+    gate: &WriteGate,
+    doc_id: &str,
+) -> Result<DeleteReport> {
+    let status: Option<String> = tx
+        .query_row(
+            "SELECT status FROM tg_documents WHERE doc_id = ?1",
+            [doc_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let shas = touched(tx, doc_id)?.shas;
+    let mut report = withdraw_document(tx, gate, doc_id)?;
+    report.cache_rows_removed = if status.as_deref() == Some("ready") {
+        remove_unused_cache(tx, &shas)?
+    } else {
+        sweep_cache(tx)?
+    };
+    if report.cache_rows_removed > 0 && !report.document_removed {
+        bump_version(tx)?;
+    }
+    Ok(report)
+}
+
+/// Removes the graph contribution of `doc_id` inside the caller's
+/// transaction while the file stays: its document row, passages and links,
+/// and the facts and entities only they used. The OpenIE cache is kept - the
+/// file's text may be extracted again, and the cache is what makes that free.
+///
+/// Used when the file's fragments were written again without a graph build
+/// (TentaGraf switched off, a cancelled or failed build): a graph document
+/// left `ready` would describe text the dense index no longer holds, and the
+/// graph would count as complete. Without the row the file is a missing
+/// graph, so the graph is `Incomplete` and searches skip it until a build.
+/// Writes nothing when the document has no graph row.
+pub fn withdraw_document(
     tx: &Transaction<'_>,
     _gate: &WriteGate,
     doc_id: &str,
 ) -> Result<DeleteReport> {
-    let present = tx
+    if !has_document(tx, doc_id)? {
+        return Ok(DeleteReport::default());
+    }
+    let old = touched(tx, doc_id)?;
+    tx.execute("DELETE FROM tg_documents WHERE doc_id = ?1", [doc_id])?;
+    let (facts_removed, entities_removed) = remove_orphans(tx, &old.facts, &old.entities)?;
+    bump_version(tx)?;
+    Ok(DeleteReport {
+        document_removed: true,
+        facts_removed,
+        entities_removed,
+        cache_rows_removed: 0,
+    })
+}
+
+/// Whether `doc_id` has a graph row (ready or failed).
+pub fn has_document(conn: &Connection, doc_id: &str) -> Result<bool> {
+    Ok(conn
         .query_row(
             "SELECT 1 FROM tg_documents WHERE doc_id = ?1",
             [doc_id],
             |_| Ok(()),
         )
         .optional()?
-        .is_some();
-    let (facts_removed, entities_removed) = if present {
-        let old = touched(tx, doc_id)?;
-        tx.execute("DELETE FROM tg_documents WHERE doc_id = ?1", [doc_id])?;
-        remove_orphans(tx, &old.facts, &old.entities)?
-    } else {
-        sweep_orphans(tx)?
+        .is_some())
+}
+
+/// [`withdraw_document`] in a transaction of its own, for a caller outside
+/// any transaction. Reads first and takes neither the gate nor the write lock
+/// when the document has no graph row, so a source that never built a graph
+/// gets no write at all.
+pub async fn withdraw(db: &DbPool, source_key: &str, doc_id: &str) -> Result<bool> {
+    let present = {
+        let conn = db.read()?;
+        has_document(&conn, doc_id)?
     };
-    let cache_rows_removed = tx.execute(
-        "DELETE FROM tg_openie_cache WHERE NOT EXISTS (SELECT 1 FROM tg_passages p \
-         WHERE p.text_sha256 = tg_openie_cache.text_sha256)",
-        [],
-    )?;
+    if !present {
+        return Ok(false);
+    }
+    let gate = super::write_gate(source_key).await;
+    let mut conn = db.write()?;
+    let tx = conn.transaction()?;
+    let report = withdraw_document(&tx, &gate, doc_id)?;
+    tx.commit()?;
+    Ok(report.document_removed)
+}
+
+/// Removes, inside the caller's transaction, what deleted `source_files`
+/// rows left behind once the cascade took their documents: every fact without
+/// a passage, every entity without a passage or fact, every OpenIE cache row
+/// no passage uses. For the removal of many files at once (a whole source),
+/// where one sweep is cheaper than one [`delete_document`] per file.
+pub fn sweep(tx: &Transaction<'_>, _gate: &WriteGate) -> Result<DeleteReport> {
+    let (facts_removed, entities_removed) = sweep_orphans(tx)?;
+    let cache_rows_removed = sweep_cache(tx)?;
     let report = DeleteReport {
-        document_removed: present,
+        document_removed: false,
         facts_removed,
         entities_removed,
         cache_rows_removed,
@@ -703,49 +779,6 @@ pub async fn reembed(
     })
 }
 
-/// Recomputes every synonym pair from the stored entity vectors (all entities
-/// query all). Entities whose neighbour slots were filled by entities deleted
-/// since get new neighbours only this way. Returns the number of pairs.
-pub async fn rebuild_synonyms(
-    db: &DbPool,
-    gate: &WriteGate,
-    settings: &SynonymSettings,
-) -> Result<usize> {
-    let (store_id, graph_version, matrix, norms) = {
-        let conn = db.read()?;
-        if stored_stale(&conn)? {
-            return Err(TentaGrafError::StaleEmbeddings);
-        }
-        let (store_id, graph_version) = store_state(&conn)?;
-        let dim = stored_dim(&conn)?.unwrap_or(0);
-        let matrix = load_entity_vectors(&conn, dim)?;
-        let norms = id_texts(
-            &conn,
-            "SELECT entity_id, norm FROM tg_entities ORDER BY entity_id",
-        )?
-        .into_iter()
-        .map(|(_, norm)| norm)
-        .collect::<Vec<_>>();
-        (store_id, graph_version, Arc::new(matrix), norms)
-    };
-    let knn_result = full_knn(matrix.clone(), norms, *settings).await?;
-    let graph_version = {
-        let mut conn = db.write()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if store_state(&tx)? != (store_id.clone(), graph_version) {
-            return Err(TentaGrafError::ConcurrentChange);
-        }
-        tx.execute("DELETE FROM tg_synonyms", [])?;
-        write_synonyms(&tx, &knn_result.pairs)?;
-        record_synonym_settings(&tx, settings)?;
-        let version = bump_version(&tx)?;
-        tx.commit()?;
-        version
-    };
-    remember_matrix(gate.source_key(), &store_id, graph_version, matrix);
-    Ok(knn_result.pairs.len())
-}
-
 /// Coverage and size of the graph. Coverage is computed against
 /// `source_files` at read time, never stored, so it cannot drift.
 pub fn status(conn: &Connection) -> Result<GraphStatus> {
@@ -753,10 +786,9 @@ pub fn status(conn: &Connection) -> Result<GraphStatus> {
         Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))? as usize)
     };
     let files_ready = count("SELECT COUNT(*) FROM source_files WHERE status = 'ready'")?;
-    let files_without_graph = count(
-        "SELECT COUNT(*) FROM source_files f WHERE f.status = 'ready' AND NOT EXISTS \
-         (SELECT 1 FROM tg_documents d WHERE d.doc_id = f.file_id AND d.status = 'ready')",
-    )?;
+    let files_without_graph = count(&format!(
+        "SELECT COUNT(*) FROM source_files f WHERE {FILE_WITHOUT_GRAPH}"
+    ))?;
     let meta = index_meta(conn)?;
     let state = if meta.stale_embeddings {
         GraphState::StaleEmbeddings
@@ -781,6 +813,20 @@ pub fn status(conn: &Connection) -> Result<GraphStatus> {
     })
 }
 
+/// A ready source file without a ready graph document.
+const FILE_WITHOUT_GRAPH: &str = "f.status = 'ready' AND NOT EXISTS \
+     (SELECT 1 FROM tg_documents d WHERE d.doc_id = f.file_id AND d.status = 'ready')";
+
+/// Whether any ready file lacks a ready graph: the one coverage question a
+/// search asks, answered without counting anything.
+pub fn any_file_without_graph(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM source_files f WHERE {FILE_WITHOUT_GRAPH})"),
+        [],
+        |row| row.get::<_, bool>(0),
+    )?)
+}
+
 /// Index metadata (normalization, fact text format, embedding space, version).
 pub fn index_meta(conn: &Connection) -> Result<IndexMeta> {
     let meta = read_meta(conn)?;
@@ -801,37 +847,6 @@ pub fn index_meta(conn: &Connection) -> Result<IndexMeta> {
         stale_embeddings: text(meta_key::STATE) == schema::STATE_STALE_EMBEDDINGS,
         store_id: text(meta_key::STORE_ID),
     })
-}
-
-/// |P(x)|: number of passages containing each entity (entity specificity).
-/// Unknown ids are absent from the map.
-pub fn entity_passage_counts(
-    conn: &Connection,
-    entity_ids: &[String],
-) -> Result<HashMap<String, usize>> {
-    let mut stmt =
-        conn.prepare_cached("SELECT COUNT(*) FROM tg_passage_entities WHERE entity_id = ?1")?;
-    let mut counts = HashMap::with_capacity(entity_ids.len());
-    for id in entity_ids {
-        let n: i64 = stmt.query_row([id], |row| row.get(0))?;
-        if n > 0 {
-            counts.insert(id.clone(), n as usize);
-        }
-    }
-    Ok(counts)
-}
-
-/// Passages (dense `ref_id`s) a fact was extracted from, ascending.
-pub fn fact_passages(conn: &Connection, fact_id: &str) -> Result<Vec<u64>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT passage_id FROM tg_fact_passages WHERE fact_id = ?1 ORDER BY passage_id",
-    )?;
-    let rows = stmt.query_map([fact_id], |row| row.get::<_, i64>(0))?;
-    Ok(rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(ref_id_of)
-        .collect())
 }
 
 /// Every undirected entity-entity edge with its weight. Self-loops are not
@@ -897,21 +912,19 @@ pub fn passage_entity_links(conn: &Connection) -> Result<Vec<(u64, String)>> {
 /// Every fact with its vector, ordered by id.
 pub fn fact_rows(conn: &Connection) -> Result<Vec<FactRow>> {
     let mut stmt = conn.prepare(
-        "SELECT f.fact_id, f.subject_id, s.display_name, f.predicate, f.object_id, \
-         o.display_name, f.text, f.embedding FROM tg_facts f \
+        "SELECT f.subject_id, s.display_name, f.predicate, f.object_id, o.display_name, \
+         f.embedding FROM tg_facts f \
          JOIN tg_entities s ON s.entity_id = f.subject_id \
          JOIN tg_entities o ON o.entity_id = f.object_id ORDER BY f.fact_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(FactRow {
-            fact_id: row.get(0)?,
-            subject_id: row.get(1)?,
-            subject_name: row.get(2)?,
-            predicate: row.get(3)?,
-            object_id: row.get(4)?,
-            object_name: row.get(5)?,
-            text: row.get(6)?,
-            embedding: decode(&row.get::<_, Vec<u8>>(7)?),
+            subject_id: row.get(0)?,
+            subject_name: row.get(1)?,
+            predicate: row.get(2)?,
+            object_id: row.get(3)?,
+            object_name: row.get(4)?,
+            embedding: decode(&row.get::<_, Vec<u8>>(5)?),
         })
     })?;
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
@@ -920,17 +933,15 @@ pub fn fact_rows(conn: &Connection) -> Result<Vec<FactRow>> {
 /// Every passage with its vector, ordered by `ref_id` key.
 pub fn passage_rows(conn: &Connection) -> Result<Vec<PassageRow>> {
     let mut stmt = conn.prepare(
-        "SELECT passage_id, doc_id, chunk_index, text, openie_state, embedding \
-         FROM tg_passages ORDER BY passage_id",
+        "SELECT passage_id, doc_id, chunk_index, embedding FROM tg_passages \
+         ORDER BY passage_id",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(PassageRow {
             ref_id: ref_id_of(row.get(0)?),
             doc_id: row.get(1)?,
             chunk_index: row.get(2)?,
-            text: row.get(3)?,
-            openie_state: row.get(4)?,
-            embedding: decode(&row.get::<_, Vec<u8>>(5)?),
+            embedding: decode(&row.get::<_, Vec<u8>>(3)?),
         })
     })?;
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
@@ -1330,6 +1341,15 @@ fn remove_unused_cache(conn: &Connection, shas: &[String]) -> Result<usize> {
         removed += delete.execute([sha])?;
     }
     Ok(removed)
+}
+
+/// Deletes every OpenIE cache row no passage uses.
+fn sweep_cache(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        "DELETE FROM tg_openie_cache WHERE NOT EXISTS (SELECT 1 FROM tg_passages p \
+         WHERE p.text_sha256 = tg_openie_cache.text_sha256)",
+        [],
+    )?)
 }
 
 /// Inserts pairs whose two entities still exist, keeping the higher score

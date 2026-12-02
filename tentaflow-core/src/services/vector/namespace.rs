@@ -2351,7 +2351,7 @@ mod tests {
         };
         let fragments = [wanted("b", 0), wanted("a", 1), wanted("a", 7)];
         let probe = [0.5, 0.5, 0.5, 0.5];
-        let hits = fetch_fragments(
+        let fetched = fetch_fragments(
             &mgr,
             ORG_A,
             "ps-fetch",
@@ -2362,15 +2362,16 @@ mod tests {
             &["text".to_string(), "collection_id".to_string()],
         )
         .unwrap();
-        let texts: Vec<&FieldValue> = hits.iter().map(|h| &h.fields[0].value).collect();
+        let texts: Vec<&FieldValue> = fetched.hits.iter().map(|h| &h.fields[0].value).collect();
         assert_eq!(
             texts,
             vec![&FieldValue::Str("b0".into()), &FieldValue::Str("a1".into())],
             "caller's order; a chunk the index lacks is absent"
         );
+        assert_eq!(fetched.missing, 1, "the chunk the index lacks is counted");
         // The caller's filter still applies to fragments fetched this way.
         let only_a = Filter::Eq("doc_id".into(), FieldValue::Str("a".into()));
-        let hits = fetch_fragments(
+        let fetched = fetch_fragments(
             &mgr,
             ORG_A,
             "ps-fetch",
@@ -2381,8 +2382,12 @@ mod tests {
             &["text".to_string()],
         )
         .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].ref_id, ref_id_for("a", 1));
+        assert_eq!(fetched.hits.len(), 1);
+        assert_eq!(fetched.hits[0].ref_id, ref_id_for("a", 1));
+        assert_eq!(
+            fetched.missing, 1,
+            "a fragment the filter excludes is held by the index, not missing"
+        );
     }
 
     #[test]

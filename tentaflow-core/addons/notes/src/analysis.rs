@@ -1550,7 +1550,12 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
         now,
     );
     run_transaction(&stmts).map_err(|e| format!("merge persist: {e}"))?;
-    drain_vector_outbox()?;
+    // The merge is committed and its vector delete sits in the outbox, which
+    // the next drain applies; reporting the drain as a failed merge would
+    // invite a retry of a merge that already happened.
+    if let Err(e) = drain_vector_outbox() {
+        log::warn(&format!("notes: vector outbox drain after merge '{merge_id}' failed: {e}"));
+    }
     Ok(merge_id)
 }
 
