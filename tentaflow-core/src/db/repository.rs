@@ -1731,14 +1731,9 @@ pub fn get_model_alias(pool: &DbPool, id: i64) -> Result<Option<DbModelAlias>> {
     Ok(result)
 }
 
-/// Context window, in tokens, the service behind `model` (a model name or an
-/// active alias) was deployed with. Engines name the parameter differently;
-/// the registry's own `context_length` comes next. A cloud provider's service
-/// (`deploy_method = 'external'`) states neither and is counted at
-/// `CLOUD_CONTEXT_TOKENS`. `None` when nothing states a window.
-pub fn model_context_tokens(pool: &DbPool, model: &str) -> Result<Option<u32>> {
-    const WINDOW_PARAMETERS: [&str; 3] = ["max_context_tokens", "ctx_size", "max_model_len"];
-    const CLOUD_CONTEXT_TOKENS: u64 = 262_144;
+/// The model `model` stands for: the target of an active alias of that name,
+/// else the name itself.
+pub fn model_alias_target(pool: &DbPool, model: &str) -> Result<String> {
     let conn = acquire(pool)?;
     let target: Option<String> = conn
         .query_row(
@@ -1747,7 +1742,20 @@ pub fn model_context_tokens(pool: &DbPool, model: &str) -> Result<Option<u32>> {
             |row| row.get(0),
         )
         .optional()?;
-    let name = target.as_deref().unwrap_or(model);
+    Ok(target.unwrap_or_else(|| model.to_string()))
+}
+
+/// Context window, in tokens, the service behind `model` (a model name or an
+/// active alias) was deployed with. Engines name the parameter differently;
+/// the registry's own `context_length` comes next. A cloud provider's service
+/// (`deploy_method = 'external'`) states neither and is counted at
+/// `CLOUD_CONTEXT_TOKENS`. `None` when nothing states a window.
+pub fn model_context_tokens(pool: &DbPool, model: &str) -> Result<Option<u32>> {
+    const WINDOW_PARAMETERS: [&str; 3] = ["max_context_tokens", "ctx_size", "max_model_len"];
+    const CLOUD_CONTEXT_TOKENS: u64 = 262_144;
+    let name = model_alias_target(pool, model)?;
+    let name = name.as_str();
+    let conn = acquire(pool)?;
     let row: Option<(Option<i64>, String, String)> = conn
         .query_row(
             "SELECT m.context_length, s.config_json, s.deploy_method FROM model_registry m \
@@ -27024,6 +27032,17 @@ pub fn recent_conversation_messages(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Number of messages stored for a session.
+pub fn count_conversation_messages(pool: &DbPool, session_id: &str) -> Result<u64> {
+    let conn = acquire_read(pool)?;
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM conversation_messages WHERE session_id = ?1",
+        rusqlite::params![session_id],
+        |r| r.get(0),
+    )?;
+    Ok(n as u64)
 }
 
 /// Appends ONE project-chat (ps-chat) message to a session and returns its row

@@ -271,15 +271,11 @@ pub struct IngestRequest {
     pub document_bytes: Vec<u8>,
     pub mime: String,
     pub options: serde_json::Map<String, serde_json::Value>,
-    /// Katalog dla NOWEJ przestrzeni wektorowej - patrz
-    /// `ExecutionContext::vector_home`. Osobne pole, NIE klucz w `options`:
-    /// `options` sa przepisywane wprost do `envelope.meta`, ktore addon moze
-    /// nadpisac, a to jest sciezka tworzenia pliku indeksu na dysku.
-    pub vector_home: Option<std::path::PathBuf>,
-    /// Katalog dla NOWEJ kolekcji grafowej - patrz
-    /// `ExecutionContext::graph_home`. Osobne pole, NIE klucz w `options`, z tego
-    /// samego powodu co `vector_home`.
-    pub graph_home: Option<std::path::PathBuf>,
+    /// The knowledge source the ingest writes - see `ExecutionContext::knowledge`.
+    /// A field, NOT a key in `options`: `options` are copied verbatim into
+    /// `envelope.meta`, which an addon and every node may rewrite, and this
+    /// decides which index is written and where it is created on disk.
+    pub knowledge: Option<std::sync::Arc<crate::services::knowledge::KnowledgeScope>>,
     /// Anulowanie przeprowadzone od wolajacego. `execute_ingest` buduje wlasne
     /// `FlowRequestMeta`, wiec bez tego pola flow dostawalby SWIEZY token i przebieg
     /// bylby nieanulowalny - job zatrzymany przez uzytkownika dalej mielilby model.
@@ -296,6 +292,12 @@ pub struct IngestResponse {
     pub markdown: String,
     pub chunks: u32,
     pub page_count: u32,
+    /// The document is stored and searchable, but its TentaGraf could not be
+    /// built: the error of the failing TentaGraf block.
+    pub tentagraf_error: Option<String>,
+    /// A TentaGraf build of an indexed file found its stored fragments out of
+    /// date and wrote the document's dense and word index again.
+    pub dense_rewritten: bool,
 }
 
 /// PARTIA 0 - żądanie detekcji struktury dokumentu przez typed surface
@@ -4372,7 +4374,7 @@ pub(crate) async fn ingest_request_to_initial_envelope(
         "ingest_model".into(),
         serde_json::Value::String(request.model.clone()),
     );
-    // Opcje ingestu z addona (collection_id, graph_enabled, chunking) wstrzyknięte
+    // Opcje ingestu (collection_id, tentagraf_enabled, chunking) wstrzyknięte
     // do flow.meta pod kluczami źródłowymi - węzły flow czytają je przez fallback
     // `node.config -> envelope.meta`, jak parametry seedów query.
     for (key, value) in &request.options {
@@ -4383,8 +4385,7 @@ pub(crate) async fn ingest_request_to_initial_envelope(
         origin,
         actor,
     );
-    meta.vector_home = request.vector_home.clone();
-    meta.graph_home = request.graph_home.clone();
+    meta.knowledge = request.knowledge.clone();
     if let Some(token) = &request.cancel_token {
         meta.cancel_token = token.clone();
     }
@@ -4402,13 +4403,28 @@ pub(crate) async fn ingest_request_to_initial_envelope(
 pub(crate) fn flow_outcome_to_ingest_response(
     outcome: crate::flow_engine::envelope::FlowExecutionOutcome,
 ) -> Result<IngestResponse, ExecutorError> {
-    use crate::flow_engine::envelope::FlowValue;
-    // The answer block sits on the vector branch, so a flow whose graph branch
-    // failed still carries a complete-looking answer. Reporting that as an
-    // indexed document left a 140-page file "ready" with no graph at all.
-    if let Some(error) = &outcome.error {
-        return Err(ExecutorError::Internal(format!("ingest flow failed: {error}")));
-    }
+    use crate::flow_engine::envelope::{FlowValue, TraceStatus};
+    // TentaGraf stands behind `store`, so a failure in it leaves the document
+    // stored and searchable: that is a document without a graph, not a failed
+    // document. Any other failure - a block before `store`, `store` itself,
+    // cancellation, the deadline - fails the document.
+    let stored = outcome
+        .trace
+        .iter()
+        .any(|step| step.node_type == "store" && matches!(step.status, TraceStatus::Ok));
+    let tentagraf_error = outcome.trace.iter().find_map(|step| match &step.status {
+        TraceStatus::Error { message } if step.node_type.starts_with("tentagraf_") => {
+            Some(message.clone())
+        }
+        _ => None,
+    });
+    let tentagraf_error = match (&outcome.error, tentagraf_error) {
+        (None, _) => None,
+        (Some(_), Some(graph)) if stored => Some(graph),
+        (Some(error), _) => {
+            return Err(ExecutorError::Internal(format!("ingest flow failed: {error}")))
+        }
+    };
     let json = match &outcome.final_envelope.payload {
         FlowValue::Json(v) => v.clone(),
         _ => {
@@ -4437,10 +4453,16 @@ pub(crate) fn flow_outcome_to_ingest_response(
     // wektorów (niespójność). Addon czyta teksty chunków z przestrzeni wektorowej
     // `passages` po `doc_id` (to samo źródło prawdy co cleanup/delete) - graf nie
     // potrzebuje ich z odpowiedzi.
+    let dense_rewritten = json
+        .get("dense_rewritten")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     Ok(IngestResponse {
         markdown,
         chunks,
         page_count,
+        tentagraf_error,
+        dense_rewritten,
     })
 }
 
@@ -5241,24 +5263,37 @@ mod provenance_tests {
         assert_eq!(meta.actor_user_id, None);
     }
 
-    /// `graph_home` is the graph twin of `vector_home`: a server-minted field on
-    /// the REQUEST, copied onto `FlowRequestMeta` and never into `envelope.meta`.
-    /// If it ever leaked into meta, a WASM addon block could rewrite the
-    /// directory a Cozo database is created in.
+    /// The knowledge source rides on the REQUEST, is copied onto
+    /// `FlowRequestMeta` and never into `envelope.meta`. Ingest options are
+    /// copied into meta verbatim, so options naming another project, another
+    /// model or a whole scope reach meta as plain data and change neither the
+    /// source nor its model.
     #[tokio::test]
-    async fn ingest_entry_threads_graph_home_off_the_envelope() {
+    async fn ingest_entry_threads_the_knowledge_source_off_the_envelope() {
         let blobs: std::sync::Arc<dyn crate::flow_engine::blob_store::BlobStore> =
             std::sync::Arc::new(crate::flow_engine::blob_store::InMemoryBlobStore::new());
-        let home = std::path::PathBuf::from("/data/projects/p-1/graph");
+        let home = std::path::PathBuf::from("/data/projects/p-a");
+        let scope = std::sync::Arc::new(crate::services::knowledge::KnowledgeScope::for_test(
+            "p-a",
+            "org-1",
+            &home,
+            crate::services::knowledge::KnowledgeAccess::Write,
+            Some("model-a"),
+        ));
         let mut options = serde_json::Map::new();
         options.insert("graph_enabled".into(), serde_json::Value::Bool(false));
+        options.insert("project_id".into(), serde_json::json!("p-b"));
+        options.insert("project_model".into(), serde_json::json!("model-x"));
+        options.insert(
+            "knowledge".into(),
+            serde_json::json!({"source_id": "p-b", "access": "write", "data_home": "/tmp/evil"}),
+        );
         let request = IngestRequest {
             model: "core:rag-ingest".into(),
             document_bytes: b"hello".to_vec(),
             mime: "text/plain".into(),
             options,
-            vector_home: None,
-            graph_home: Some(home.clone()),
+            knowledge: Some(scope),
             cancel_token: None,
             flow_depth: 0,
         };
@@ -5266,20 +5301,22 @@ mod provenance_tests {
             &request,
             None,
             FlowOrigin::Project,
-            FlowActor::system_component("project:p-1"),
+            FlowActor::system_component("project:p-a"),
             blobs,
         )
         .await
         .expect("ingest seed");
 
-        assert_eq!(meta.graph_home.as_deref(), Some(home.as_path()));
-        assert!(
-            !env.meta.contains_key("graph_home"),
-            "graph_home must never travel in envelope.meta: {:?}",
-            env.meta.get("graph_home")
-        );
+        let bound = meta.knowledge.as_deref().expect("the request's source is bound");
+        assert_eq!(bound.source_id(), "p-a");
+        assert_eq!(bound.vectors_dir(), home.join("vectors"));
+        assert_eq!(bound.model_hint(), Some("model-a"));
+        // The hostile options are only data in meta; nothing reads a source,
+        // a directory or a model from there.
+        assert_eq!(env.meta.get("project_id"), Some(&serde_json::json!("p-b")));
+        assert!(env.meta.contains_key("knowledge"));
         // The toggle, by contrast, IS a meta key - it is a behaviour switch, not
-        // a filesystem decision, so a node is allowed to read it from there.
+        // a decision about where anything is written.
         assert_eq!(
             env.meta.get("graph_enabled"),
             Some(&serde_json::Value::Bool(false))
@@ -5297,8 +5334,7 @@ mod provenance_tests {
             document_bytes: b"hello".to_vec(),
             mime: "text/plain".into(),
             options: serde_json::Map::new(),
-            vector_home: None,
-            graph_home: None,
+            knowledge: None,
             cancel_token: None,
             flow_depth: 0,
         };
@@ -6105,18 +6141,86 @@ mod tests {
         }
     }
 
+    fn step(
+        node_type: &str,
+        status: crate::flow_engine::envelope::TraceStatus,
+    ) -> crate::flow_engine::envelope::TraceStep {
+        crate::flow_engine::envelope::TraceStep {
+            node_id: node_type.to_string(),
+            node_type: node_type.to_string(),
+            started_at_ms: 0,
+            duration_ms: 0,
+            status,
+            usage: None,
+        }
+    }
+
     #[test]
     fn an_ingest_flow_that_failed_is_not_an_indexed_document() {
+        use crate::flow_engine::envelope::TraceStatus;
         let stored = || {
             outcome_with_payload(crate::flow_engine::envelope::FlowValue::Json(
                 serde_json::json!({"markdown": "", "chunks": 329, "page_count": 140}),
             ))
         };
-        assert_eq!(flow_outcome_to_ingest_response(stored()).expect("ok").chunks, 329);
+        let ok = flow_outcome_to_ingest_response(stored()).expect("ok");
+        assert_eq!(ok.chunks, 329);
+        assert_eq!(ok.tentagraf_error, None);
+
+        // A block before `store` failed: nothing was indexed.
         let mut failed = stored();
-        failed.error = Some("node 'graph_extract' timeout after 600s".into());
-        let err = flow_outcome_to_ingest_response(failed).expect_err("a failed branch fails the file");
-        assert!(err.to_string().contains("graph_extract"), "{err}");
+        failed.error = Some("node 'embed' timeout after 600s".into());
+        failed.trace = vec![step(
+            "embed_chunks",
+            TraceStatus::Error {
+                message: "node 'embed' timeout after 600s".into(),
+            },
+        )];
+        let err = flow_outcome_to_ingest_response(failed).expect_err("a failed document");
+        assert!(err.to_string().contains("embed"), "{err}");
+
+        // `store` itself failed while TentaGraf never ran: still a failure.
+        let mut store_failed = stored();
+        store_failed.error = Some("store: batch upsert failed".into());
+        store_failed.trace = vec![step(
+            "store",
+            TraceStatus::Error {
+                message: "store: batch upsert failed".into(),
+            },
+        )];
+        assert!(flow_outcome_to_ingest_response(store_failed).is_err());
+    }
+
+    /// TentaGraf stands behind `store`: when only it fails, the document is
+    /// stored and searchable and the response says the graph failed.
+    #[test]
+    fn a_tentagraf_failure_after_store_keeps_the_document() {
+        use crate::flow_engine::envelope::TraceStatus;
+        let mut outcome = outcome_with_payload(crate::flow_engine::envelope::FlowValue::Json(
+            serde_json::json!({"markdown": "", "chunks": 12, "page_count": 3}),
+        ));
+        let message = "TentaGraf: the model returned unreadable answers for 5 of 12 fragments";
+        outcome.error = Some(message.into());
+        outcome.trace = vec![
+            step("store", TraceStatus::Ok),
+            step(
+                "tentagraf_openie",
+                TraceStatus::Error {
+                    message: message.into(),
+                },
+            ),
+        ];
+        let response = flow_outcome_to_ingest_response(outcome).expect("the document is stored");
+        assert_eq!(response.chunks, 12);
+        assert_eq!(response.tentagraf_error.as_deref(), Some(message));
+
+        // Cancellation during TentaGraf is not a graph failure: the file stops.
+        let mut cancelled = outcome_with_payload(crate::flow_engine::envelope::FlowValue::Json(
+            serde_json::json!({"markdown": "", "chunks": 12}),
+        ));
+        cancelled.error = Some("cancelled".into());
+        cancelled.trace = vec![step("store", TraceStatus::Ok)];
+        assert!(flow_outcome_to_ingest_response(cancelled).is_err());
     }
 
     /// Single-vector outcome trafia do `data[0]` z `index=0`.

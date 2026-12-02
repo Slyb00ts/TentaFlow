@@ -2258,29 +2258,96 @@ async function renderKnowledgeView() {
 }
 
 // =============================================================================
-// Knowledge graph - entities and relations extracted from the project's files
+// Knowledge graph - TentaGraf status, build actions, entities and facts
 // =============================================================================
 
 const GRAPH_VIEW_LIMIT = 2000;
+
+const TENTAGRAF_STATE_CHIP = {
+  ready: 'ok',
+  incomplete: 'warn',
+  stale: 'warn',
+  building: 'info',
+  failed: 'err',
+};
+
+// Every fragment costs at most two model calls (entities, then triples); the
+// estimate is an upper bound because fragments already in the cache cost none.
+function tentagrafStatusCard(status) {
+  const state = TENTAGRAF_STATE_CHIP[status.state] ? status.state : 'incomplete';
+  const n = (value) => Number(value ?? 0);
+  const hints = [];
+  if (!status.enabled) hints.push(t('tentagraf_hint_off'));
+  if (state === 'stale') hints.push(t('tentagraf_hint_stale'));
+  if (n(status.filesWithoutGraph) > 0) hints.push(t('tentagraf_hint_incomplete', { count: n(status.filesWithoutGraph) }));
+  if (n(status.documentsFailed) > 0) hints.push(t('tentagraf_hint_failed', { count: n(status.documentsFailed) }));
+  const canBuild = canArea('knowledge', 'write') && state !== 'building';
+  const action = (id, icon, label, cost, enabled) => `
+    <div class="ps-tentagraf-action">
+      <tf-button variant="secondary" icon="${icon}" data-tentagraf-build="${id}" ${canBuild && enabled ? '' : 'disabled'}>${escapeHtml(t(label))}</tf-button>
+      <span class="ps-field-hint">${escapeHtml(cost)}</span>
+    </div>`;
+  const buildCost = (fragments) => t('tentagraf_cost_build', { count: fragments, calls: fragments * 2 });
+  return `
+    <tf-section-card title="${escapeAttr(t('tentagraf_status_title'))}" icon="network">
+      <tf-chip slot="actions" status="${TENTAGRAF_STATE_CHIP[state]}" dot>${escapeHtml(t(`tentagraf_state_${state}`))}</tf-chip>
+      ${hints.map((hint) => `<div class="ps-field-hint">${escapeHtml(hint)}</div>`).join('')}
+      <div class="ps-kpi-grid">
+        <tf-stat-card icon="file" label="${escapeAttr(t('tentagraf_stat_documents'))}" value="${n(status.documentsReady)}/${n(status.filesReady)}"></tf-stat-card>
+        <tf-stat-card icon="list" label="${escapeAttr(t('tentagraf_stat_passages'))}" value="${n(status.passages)}"></tf-stat-card>
+        <tf-stat-card icon="users" label="${escapeAttr(t('tentagraf_stat_entities'))}" value="${n(status.entities)}"></tf-stat-card>
+        <tf-stat-card icon="branch" label="${escapeAttr(t('tentagraf_stat_facts'))}" value="${n(status.facts)}"></tf-stat-card>
+        <tf-stat-card icon="share" label="${escapeAttr(t('tentagraf_stat_synonyms'))}" value="${n(status.synonyms)}"></tf-stat-card>
+      </div>
+      <div class="ps-tentagraf-actions">
+        ${action('missing', 'play', 'tentagraf_build_missing', buildCost(n(status.missingFragments)), n(status.filesWithoutGraph) > 0)}
+        ${action('failed', 'refresh', 'tentagraf_build_failed', buildCost(n(status.failedFragments)), n(status.documentsFailed) > 0)}
+        ${action('reembed', 'database', 'tentagraf_reembed', t('tentagraf_cost_reembed', { count: n(status.reembedTexts) }), state === 'stale')}
+      </div>
+    </tf-section-card>`;
+}
+
+async function startTentagrafBuild(scope) {
+  try {
+    const resp = await ApiBinary.one('projectStudioTentaGrafBuildRequest', { projectId: projectId(), scope });
+    const jobs = Array.isArray(resp.jobIds) ? resp.jobIds : [];
+    toast(t(jobs.length ? 'tentagraf_build_started' : 'tentagraf_build_nothing'), jobs.length ? 'success' : 'info');
+  } catch (err) {
+    toast(`${t('tentagraf_build_error')}: ${err.message}`, 'error');
+  }
+  if (state.kbView === 'graph') await renderKnowledgeGraph();
+}
 
 async function renderKnowledgeGraph() {
   const host = byId('ps-kb-host');
   if (!host) return;
   let graph;
+  let status = null;
   try {
-    graph = await ApiBinary.one('projectStudioKnowledgeGraphRequest', { projectId: projectId(), limit: GRAPH_VIEW_LIMIT });
+    [graph, status] = await Promise.all([
+      ApiBinary.one('projectStudioKnowledgeGraphRequest', { projectId: projectId(), limit: GRAPH_VIEW_LIMIT }),
+      ApiBinary.one('projectStudioTentaGrafStatusRequest', { projectId: projectId() })
+        .then((resp) => resp.status ?? null)
+        .catch((err) => { toast(`${t('tentagraf_status_load_failed')}: ${err.message}`, 'error'); return null; }),
+    ]);
   } catch (err) {
     host.innerHTML = `<tf-empty-state icon="alert" title="${escapeAttr(t('graph_load_failed'))}" description="${escapeAttr(err.message)}"></tf-empty-state>`;
     return;
   }
   if (state.kbView !== 'graph') return;
+  const statusCard = status ? tentagrafStatusCard(status) : '';
+  const bindBuild = () => {
+    host.querySelectorAll('[data-tentagraf-build]').forEach((button) => {
+      button.addEventListener('click', () => startTentagrafBuild(button.dataset.tentagrafBuild));
+    });
+  };
   const entities = Array.isArray(graph.entities) ? graph.entities : [];
   const relations = Array.isArray(graph.relations) ? graph.relations : [];
   const entityTotal = Number(graph.entityTotal ?? entities.length);
   const relationTotal = Number(graph.relationTotal ?? relations.length);
-  const pendingTotal = Number(graph.pendingTotal ?? 0);
-  if (!entityTotal && !pendingTotal) {
-    host.innerHTML = `<tf-empty-state icon="network" title="${escapeAttr(t('graph_empty'))}" description="${escapeAttr(t('graph_empty_desc'))}"></tf-empty-state>`;
+  if (!entityTotal) {
+    host.innerHTML = `${statusCard}<tf-empty-state icon="network" title="${escapeAttr(t('graph_empty'))}" description="${escapeAttr(t('graph_empty_desc'))}"></tf-empty-state>`;
+    bindBuild();
     return;
   }
   const nameOf = new Map(entities.map((e) => [e.id, e.name || e.id]));
@@ -2290,7 +2357,7 @@ async function renderKnowledgeGraph() {
     degree.set(r.target, (degree.get(r.target) ?? 0) + 1);
   }
 
-  host.innerHTML = `
+  host.innerHTML = `${statusCard}
     <tf-section-card title="${escapeAttr(t('graph_title'))}" icon="network">
       <span slot="subtitle">${escapeHtml(t('graph_sub'))}</span>
       <div class="tf-toolbar">
@@ -2315,18 +2382,18 @@ async function renderKnowledgeGraph() {
     let shown;
     if (mode === 'entities') {
       const rows = entities
-        .filter((e) => hit(e.name, e.kind))
+        .filter((e) => hit(e.name))
         .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) || String(a.name).localeCompare(String(b.name)));
       shown = rows.length;
       tableHost.innerHTML = `
         <tf-table id="ps-graph-table">
           <tf-column key="name" label="${escapeAttr(t('graph_col_entity'))}"></tf-column>
-          <tf-column key="kind" label="${escapeAttr(t('graph_col_kind'))}"></tf-column>
           <tf-column key="relations" label="${escapeAttr(t('graph_col_relations'))}"></tf-column>
+          <tf-column key="passages" label="${escapeAttr(t('graph_col_passages'))}"></tf-column>
           <tf-column key="files" label="${escapeAttr(t('graph_col_files'))}"></tf-column>
         </tf-table>`;
       tableHost.querySelector('#ps-graph-table').rows = rows.map((e) => ({
-        name: e.name, kind: e.kind, relations: String(degree.get(e.id) ?? 0), files: String(e.fileCount ?? 0),
+        name: e.name, relations: String(degree.get(e.id) ?? 0), passages: String(e.passageCount ?? 0), files: String(e.fileCount ?? 0),
       }));
     } else {
       const rows = relations
@@ -2345,10 +2412,10 @@ async function renderKnowledgeGraph() {
     const footer = byId('ps-graph-footer');
     if (footer) {
       footer.textContent = t('graph_footer', { shown, entities: entityTotal, relations: relationTotal })
-        + (pendingTotal ? ` · ${t('graph_footer_pending', { count: pendingTotal })}` : '')
         + (entityTotal > entities.length || relationTotal > relations.length ? ` · ${t('graph_footer_cut', { limit: GRAPH_VIEW_LIMIT })}` : '');
     }
   };
+  bindBuild();
   byId('ps-graph-mode')?.addEventListener('change', (e) => { mode = e.detail?.value === 'entities' ? 'entities' : 'relations'; draw(); });
   byId('ps-graph-filter')?.addEventListener('search', (e) => { filter = String(e.detail?.value ?? ''); draw(); });
   draw();
@@ -3789,9 +3856,9 @@ function parseCitations(citationsJson) {
   }
 }
 
-// What a citation is called: the two synthetic passages the retrieval adds
-// (file catalog, whole-project digest) have no file behind them.
-const CITATION_PSEUDO_DOCS = { 'project-files': 'chat_src_project_files', 'project-overview': 'chat_src_project_overview' };
+// What a citation is called: the digest of the whole source an agent read has
+// no file behind it.
+const CITATION_PSEUDO_DOCS = { 'source-overview': 'chat_src_project_overview' };
 
 // One entry per file: the answer cites several fragments of the same document,
 // and listing each as its own row made the sources longer than the answer.
@@ -4581,6 +4648,7 @@ async function renderSettings() {
   );
   const moduleLocked = (mod) => mod.locked && !state.project.parentId && state.project.template !== 'empty';
   const graphExtraction = settings?.graphExtraction === true;
+  const graphSearch = settings?.tentagrafSearch === true;
 
   const bindingOf = (fn) => agents.find((a) => a.function === fn)
     || { function: fn, agentId: '', agentName: '', modelLabel: '' };
@@ -4702,6 +4770,15 @@ async function renderSettings() {
       </div>
       <div class="ps-graph-cost">${sprite('alert')}<span>${escapeHtml(t('settings_graph_cost'))}</span></div>
       <tf-button variant="primary" icon="check" id="ps-set-graph-save">${escapeHtml(t('settings_save'))}</tf-button>
+      <div class="ps-setting-row">
+        <div class="ps-sr-main">
+          <div class="ps-sr-label">${escapeHtml(t('settings_graph_search_label'))}</div>
+          <div class="ps-sr-desc">${escapeHtml(t('settings_graph_search_desc'))}</div>
+        </div>
+        <tf-toggle id="ps-set-graph-search" ${graphSearch ? 'checked' : ''}></tf-toggle>
+      </div>
+      <div class="ps-graph-cost">${sprite('alert')}<span>${escapeHtml(t('settings_graph_search_cost'))}</span></div>
+      <tf-button variant="primary" icon="check" id="ps-set-graph-search-save">${escapeHtml(t('settings_save'))}</tf-button>
     </tf-section-card>
 
     <tf-section-card title="${escapeAttr(t('settings_rag_title'))}" icon="database">
@@ -4845,6 +4922,29 @@ async function renderSettings() {
         else toggle.removeAttribute('checked');
       }
       toast(t(stored ? 'settings_graph_on' : 'settings_graph_off'), 'success');
+    } catch (err) {
+      toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
+    }
+  });
+
+  // Submitted alone like the ingest toggle, and re-read afterwards: the
+  // switch adds a model call to every search, so it changes only on purpose.
+  byId('ps-set-graph-search-save')?.addEventListener('click', async () => {
+    const toggle = byId('ps-set-graph-search');
+    const enabled = toggle?.hasAttribute('checked') === true;
+    try {
+      await ApiBinary.one('projectStudioSettingsSaveRequest', {
+        projectId: projectId(),
+        tentagrafSearch: enabled,
+      });
+      const resp = await ApiBinary.one('projectStudioSettingsGetRequest', { projectId: projectId() });
+      state.settings = resp.settings;
+      const stored = (resp.settings ?? {}).tentagrafSearch === true;
+      if (toggle) {
+        if (stored) toggle.setAttribute('checked', '');
+        else toggle.removeAttribute('checked');
+      }
+      toast(t(stored ? 'settings_graph_search_on' : 'settings_graph_search_off'), 'success');
     } catch (err) {
       toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
     }

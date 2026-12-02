@@ -514,12 +514,12 @@ pub(crate) const MODALITY_CONTRIBUTING_NODE_TYPES: &[&str] = &[
     "ocr",
     // VLM page parsing (page image → structured markdown).
     "document_parse",
-    // Project Studio knowledge search (text query → text with citations).
-    "project_knowledge",
-    // Knowledge-graph extraction: reads chunk TEXT through a chat model. It
-    // emits no media of its own (the graph is a side effect and the payload
-    // passes through), so it contributes the input constraint only.
-    "graph_extract",
+    // Knowledge source search (text query → text with citations).
+    "knowledge_search",
+    // TentaGraf extraction reads fragment TEXT through a chat model. It emits
+    // no media of its own (the graph is a side effect and the payload passes
+    // through), so it contributes the input constraint only.
+    "tentagraf_openie",
 ];
 
 /// Node types that intentionally do not contribute modalities - they do
@@ -530,24 +530,16 @@ pub(crate) const MODALITY_CONTRIBUTING_NODE_TYPES: &[&str] = &[
 #[allow(dead_code)]
 pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "trigger",
-    // Curates the graph `graph_extract` wrote; the payload passes through.
-    "graph_conflicts",
-    "graph_fact_vectors",
+    // Writes the graph `tentagraf_openie` read; the payload passes through.
+    "tentagraf_build",
     "flow_result",
-    // Steps of the RAG search loop: they select, order and assemble text the
-    // flow already carries and add no media of their own.
+    // Steps of the RAG search: they select, order and assemble text the flow
+    // already carries and add no media of their own.
     "rag_query_seed",
-    "rag_graph_seed",
     "vector",
     "reranker",
     "rag_accumulate",
-    "rag_overview",
-    "rag_graph_facts",
-    "rag_judge",
     "rag_finalize",
-    "rag_answer_check",
-    "rag_answer_verdict",
-    "rag_plan",
     // Reports a BPMN activity's result; the payload passes through.
     "activity_result",
     // Reactive entry: same passthrough modality role as `trigger` - it forwards
@@ -680,10 +672,10 @@ fn infer_flow_modalities(flow_json: &str) -> (Vec<InputModality>, Vec<OutputModa
             "page_detect" | "graphic_elements" => {
                 inputs.insert(InputModality::Image);
             }
-            // graph_extract reads chunk text with a chat model and writes a
-            // graph; its output port carries the INPUT payload through, so it
-            // adds a Text input constraint and no output modality.
-            "graph_extract" => {
+            // tentagraf_openie reads fragment text with a chat model; its
+            // output port carries the INPUT payload through, so it adds a Text
+            // input constraint and no output modality.
+            "tentagraf_openie" => {
                 inputs.insert(InputModality::Text);
             }
             "embeddings" => {
@@ -699,8 +691,8 @@ fn infer_flow_modalities(flow_json: &str) -> (Vec<InputModality>, Vec<OutputModa
                 inputs.insert(InputModality::Text);
                 outputs.insert(OutputModality::Embedding);
             }
-            // project_knowledge: text query in, text passages out.
-            "llm" | "chat" | "memory" | "conversation_history" | "project_knowledge" => {
+            // knowledge_search: text query in, text passages out.
+            "llm" | "chat" | "memory" | "conversation_history" | "knowledge_search" => {
                 // Default chat-like output shape.
                 has_text_output = true;
             }

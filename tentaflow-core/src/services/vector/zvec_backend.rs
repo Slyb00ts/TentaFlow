@@ -60,6 +60,21 @@ fn from_zvalue(v: ZFieldValue) -> FieldValue {
     }
 }
 
+fn into_search_hit(h: tentaflow_zvec::Hit) -> SearchHit {
+    SearchHit {
+        ref_id: h.ref_id,
+        score: h.score,
+        fields: h
+            .fields
+            .into_iter()
+            .map(|f| Field {
+                name: f.name,
+                value: from_zvalue(f.value),
+            })
+            .collect(),
+    }
+}
+
 fn to_zvec_metric(m: Metric) -> ZMetric {
     match m {
         Metric::Cosine => ZMetric::Cosine,
@@ -276,21 +291,37 @@ impl VectorBackend for ZvecBackend {
                 to_zvec_fusion(&fusion),
             )
             .map_err(map_err)?;
-        Ok(hits
-            .into_iter()
-            .map(|h| SearchHit {
-                ref_id: h.ref_id,
-                score: h.score,
-                fields: h
-                    .fields
-                    .into_iter()
-                    .map(|f| Field {
-                        name: f.name,
-                        value: from_zvalue(f.value),
-                    })
-                    .collect(),
-            })
-            .collect())
+        Ok(hits.into_iter().map(into_search_hit).collect())
+    }
+
+    fn sparse_search(
+        &self,
+        sparse: &SparseVector,
+        k: usize,
+        filter: Option<&Filter>,
+        output_fields: &[String],
+    ) -> Result<Vec<SearchHit>> {
+        if !self.sparse {
+            return Err(VectorError::Backend(
+                "namespace does not support word search (declare sparse = true)".into(),
+            ));
+        }
+        let filter_str = match filter {
+            Some(f) => Some(filter::to_zvec(f)?),
+            None => None,
+        };
+        let hits = self
+            .inner
+            .lock()
+            .sparse_search(
+                &sparse.indices,
+                &sparse.values,
+                k,
+                filter_str.as_deref(),
+                output_fields,
+            )
+            .map_err(map_err)?;
+        Ok(hits.into_iter().map(into_search_hit).collect())
     }
 
     fn search(
@@ -318,21 +349,7 @@ impl VectorBackend for ZvecBackend {
             .lock()
             .search(query, k, filter_str.as_deref(), output_fields)
             .map_err(map_err)?;
-        Ok(hits
-            .into_iter()
-            .map(|h| SearchHit {
-                ref_id: h.ref_id,
-                score: h.score,
-                fields: h
-                    .fields
-                    .into_iter()
-                    .map(|f| Field {
-                        name: f.name,
-                        value: from_zvalue(f.value),
-                    })
-                    .collect(),
-            })
-            .collect())
+        Ok(hits.into_iter().map(into_search_hit).collect())
     }
 
     fn delete(&self, ref_id: u64) -> Result<bool> {

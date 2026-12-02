@@ -13,7 +13,7 @@ import '/js/components/tf-toggle.js';
 // The same rule the server applies (agents::flow_tools::validate): the name is
 // typed into allowlists and written by models.
 const NAME_RE = /^[a-z0-9_-]{1,48}$/;
-const TARGETS = ['none', 'project'];
+const TARGETS = ['none', 'knowledge'];
 
 const T = (key, params) => I18n.t(`flow_agent_tool.${key}`, params);
 

@@ -39,7 +39,7 @@ impl LlmNodeAdapter {
         Self
     }
 
-    fn pick_model(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
+    fn pick_model(node: &FlowNode, envelope: &FlowEnvelope, ctx: &ExecutionContext) -> Result<String> {
         // 1. Override z node config - najwyższy priorytet (operator pin'uje
         //    konkretny backend dla tej ścieżki flow).
         if let Some(m) = node
@@ -50,23 +50,23 @@ impl LlmNodeAdapter {
         {
             return Ok(m.to_string());
         }
-        // 2. Model z envelope.meta - trigger seed'uje go z requestu. `model` is
-        //    the default entry, but a flow published AS a model gets its own
-        //    published name seeded there by routing, so a shell that must not
-        //    dispatch itself names a dedicated entry via `model_meta_key`.
-        let meta_key = node
-            .config
-            .get("model_meta_key")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("model");
-        if let Some(m) = envelope
-            .meta
-            .get(meta_key)
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            return Ok(m.to_string());
+        // 2. A block that asks for the knowledge source's model takes it from
+        //    the scope Core bound to the run, and never reads `meta["model"]`:
+        //    a flow published AS a model gets its own published name seeded
+        //    there by routing, and dispatching that would re-enter the flow.
+        //    Without it, `meta["model"]` is the model the request named.
+        let caller_model = if super::setting_bool(node, super::KNOWLEDGE_MODEL_SETTING, false) {
+            super::knowledge_model(node, ctx).map(str::to_string)
+        } else {
+            envelope
+                .meta
+                .get("model")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        if let Some(m) = caller_model {
+            return Ok(m);
         }
         // 3. `model_fallback` - the model a caller that supplied none gets. It
         //    is a fallback, NOT a pin: a caller that names one always wins.
@@ -140,12 +140,12 @@ impl LlmNodeAdapter {
     /// `envelope.meta` (a JSON array of `{name, description, parameters}`); when
     /// present and the node is not on the final pass, the LLM request carries
     /// them so the model can call tools (§3.1, §3.4). Empty/absent = plain chat.
-    /// The grace-summary iteration (`loop_final_pass`) drops tools so the model
-    /// produces a final answer (§1.1).
+    /// The grace-summary iteration (`loop_final_pass`) keeps the tools but sets
+    /// `tool_choice: "none"`, so the model produces a final answer (§1.1).
+    /// Removing them instead changed the prompt right after the system prompt
+    /// (chat templates render the tool list there), so a model server
+    /// recomputed the whole loop instead of reusing every earlier round.
     fn pick_tools(envelope: &FlowEnvelope) -> (Vec<LlmToolSpec>, Option<String>) {
-        if Self::is_final_pass(envelope) {
-            return (Vec::new(), None);
-        }
         let tools = envelope
             .meta
             .get("harness_tools")
@@ -172,6 +172,8 @@ impl LlmNodeAdapter {
             .unwrap_or_default();
         let tool_choice = if tools.is_empty() {
             None
+        } else if Self::is_final_pass(envelope) {
+            Some("none".to_string())
         } else {
             envelope
                 .meta
@@ -545,7 +547,7 @@ impl LlmNodeAdapter {
         envelope: &FlowEnvelope,
         ctx: &ExecutionContext,
     ) -> Result<LlmRequest> {
-        let model = Self::pick_model(node, envelope)?;
+        let model = Self::pick_model(node, envelope, ctx)?;
         // Named here rather than at the call sites: this is the one point where
         // both the node override and the envelope fallback have been applied,
         // and it is shared by the blocking and the streaming path.
@@ -929,7 +931,9 @@ impl NodeAdapter for LlmNodeAdapter {
         // A truncated generation yields half a JSON object; keeping it poisons
         // every later turn (`sanitize_tool_calls`).
         let (calls, note) = Self::sanitize_tool_calls(response.tool_calls, response.finish_reason);
-        if !calls.is_empty() {
+        // The final pass still lists the tools (`pick_tools`); a backend that
+        // ignores `tool_choice: "none"` must not get one more round of calls.
+        if !calls.is_empty() && !Self::is_final_pass(envelope) {
             // Tool calls ride on the assistant message so downstream nodes
             // (tool executor, converter) see them in conversation context.
             assistant.tool_calls = Some(calls);
@@ -1337,40 +1341,57 @@ mod tests {
         let mut env = FlowEnvelope::empty();
         env.meta.insert("model".into(), json!("envelope-model"));
         let n = node(json!({"model": "node-model"}));
-        assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "node-model");
+        assert_eq!(LlmNodeAdapter::pick_model(&n, &env, &stub_ctx()).unwrap(), "node-model");
         let n = node(json!({}));
         assert_eq!(
-            LlmNodeAdapter::pick_model(&n, &env).unwrap(),
+            LlmNodeAdapter::pick_model(&n, &env, &stub_ctx()).unwrap(),
             "envelope-model"
         );
     }
 
-    /// The shared RAG shell: the answer node names its own meta entry, so the
-    /// project chat's model reaches it while the shell's own published name
-    /// (seeded into `meta["model"]` when the addon asks it by name) does not.
-    #[test]
-    fn pick_model_reads_the_configured_meta_key_not_the_default_one() {
-        let mut env = FlowEnvelope::empty();
-        env.meta.insert("model".into(), json!("core:rag-query"));
-        env.meta
-            .insert("project_model".into(), json!("projekt-llm"));
-        let n = node(json!({
-            "model_meta_key": "project_model",
-            "model_fallback": "rag-llm"
-        }));
-        assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "projekt-llm");
+    fn knowledge_ctx(model_hint: Option<&str>) -> ExecutionContext {
+        let mut ctx = stub_ctx();
+        ctx.knowledge = Some(std::sync::Arc::new(
+            crate::services::knowledge::KnowledgeScope::for_test(
+                "p-a",
+                "org-1",
+                std::path::Path::new("/data/projects/p-a"),
+                crate::services::knowledge::KnowledgeAccess::Read,
+                model_hint,
+            ),
+        ));
+        ctx
     }
 
-    /// Same node, caller without a model (the addon's `ask`) - the alias.
+    /// The shared search flow: a block with `knowledge_model` answers on the
+    /// model the run's knowledge source names. Neither the flow's own
+    /// published name (seeded into `meta["model"]` when the addon asks it by
+    /// name) nor a `project_model` written into meta can choose it.
     #[test]
-    fn pick_model_falls_back_when_the_configured_meta_key_is_absent() {
+    fn pick_model_takes_the_knowledge_source_model_never_meta() {
         let mut env = FlowEnvelope::empty();
-        env.meta.insert("model".into(), json!("core:rag-query"));
-        let n = node(json!({
-            "model_meta_key": "project_model",
-            "model_fallback": "rag-llm"
-        }));
-        assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "rag-llm");
+        env.meta.insert("model".into(), json!("core:rag-agentic"));
+        env.meta.insert("project_model".into(), json!("forged-llm"));
+        let n = node(json!({"knowledge_model": true, "model_fallback": "rag-llm"}));
+        assert_eq!(
+            LlmNodeAdapter::pick_model(&n, &env, &knowledge_ctx(Some("projekt-llm"))).unwrap(),
+            "projekt-llm"
+        );
+    }
+
+    /// Same block without a source (the addon's `ask`) or with a source that
+    /// names no model - the alias.
+    #[test]
+    fn pick_model_falls_back_without_a_source_model() {
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("model".into(), json!("core:rag-agentic"));
+        env.meta.insert("project_model".into(), json!("forged-llm"));
+        let n = node(json!({"knowledge_model": true, "model_fallback": "rag-llm"}));
+        assert_eq!(LlmNodeAdapter::pick_model(&n, &env, &stub_ctx()).unwrap(), "rag-llm");
+        assert_eq!(
+            LlmNodeAdapter::pick_model(&n, &env, &knowledge_ctx(None)).unwrap(),
+            "rag-llm"
+        );
     }
 
     /// `model_fallback` is a fallback, not a pin: a caller that names a model
@@ -1381,7 +1402,7 @@ mod tests {
         env.meta.insert("model".into(), json!("caller-model"));
         let n = node(json!({"model_fallback": "rag-llm"}));
         assert_eq!(
-            LlmNodeAdapter::pick_model(&n, &env).unwrap(),
+            LlmNodeAdapter::pick_model(&n, &env, &stub_ctx()).unwrap(),
             "caller-model"
         );
     }
@@ -1390,7 +1411,7 @@ mod tests {
     fn pick_model_errors_when_neither_source_has_value() {
         let env = FlowEnvelope::empty();
         let n = node(json!({}));
-        assert!(LlmNodeAdapter::pick_model(&n, &env).is_err());
+        assert!(LlmNodeAdapter::pick_model(&n, &env, &stub_ctx()).is_err());
     }
 
     #[test]
@@ -1464,20 +1485,19 @@ mod tests {
     }
 
     #[test]
-    fn final_pass_drops_tools() {
+    fn final_pass_keeps_the_tools_but_forbids_calling_them() {
         let mut env = FlowEnvelope::empty();
         env.meta.insert("model".into(), json!("m"));
         env.meta.insert(
             "harness_tools".into(),
             json!([{"name": "core.skill_view", "description": "x", "parameters": {}}]),
         );
+        env.meta.insert("tool_choice".into(), json!("auto"));
         env.meta.insert("loop_final_pass".into(), json!(true));
         let req = LlmNodeAdapter::build_llm_request(&node(json!({})), &env, &stub_ctx()).unwrap();
-        assert!(
-            req.tools.is_empty(),
-            "final pass must drop tools (grace summary)"
-        );
-        assert!(req.tool_choice.is_none());
+        // The tool list stays so the prompt keeps the prefix of earlier rounds.
+        assert_eq!(req.tools.len(), 1);
+        assert_eq!(req.tool_choice.as_deref(), Some("none"));
     }
 
     /// The grace iteration tells the model the tools are gone, at the end of

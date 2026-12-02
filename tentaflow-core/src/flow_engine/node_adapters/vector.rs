@@ -2,23 +2,218 @@
 // Plik: flow_engine/node_adapters/vector.rs
 // Opis: VectorNodeAdapter (NODE_TYPE="vector") - węzeł flow upsert/search/hybrid
 //       nad `NamespaceManager` z `ctx.vectors`, scoped do (org, addon_instance,
-//       namespace). Tożsamość instancji bierze z `ctx.addon_id` (RAG E1.0); org z
-//       `ctx.org_id` (fallback DEFAULT_ORG_ID tylko gdy None). Bez `addon_id` →
-//       czytelny błąd zamiast zapisu w cudzą/domyślną przestrzeń.
+//       namespace). The owner is the knowledge source Core bound to the run or
+//       the calling addon instance (`ExecutionContext::storage_scope`); with
+//       neither the block refuses instead of touching someone else's space.
 // Przykład: node config {"op":"search","namespace":"passages","dim":4,"top_k":10}
 // =============================================================================
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
-use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
+use crate::flow_engine::envelope::{ChatMessage, FinishReason, FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::model_call::{self, ChatCall};
+use crate::flow_engine::node_adapters::{
+    block_agent_named, setting_bool, setting_usize, BlockAgent,
+};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
-use crate::services::org::DEFAULT_ORG_ID;
+use crate::services::knowledge::{KnowledgeScope, KnowledgeSet, PROJECT_ID_KEY, PROJECT_NAME_KEY};
 use crate::services::vector::backend::{Field, FieldSpec, Fusion, Metric, SparseVector};
 use tentaflow_sdk_spec::{FieldType, FieldValue, Filter};
 
 const NODE_TYPE: &str = "vector";
+
+/// Block setting: a search adds the TentaGraf's list to the fusion when the
+/// run's knowledge source has the switch on.
+const TENTAGRAF_SETTING: &str = "tentagraf";
+
+/// Block setting: the agent that filters the candidate facts; absent = the
+/// built-in filter prompt.
+const TENTAGRAF_FILTER_AGENT_SETTING: &str = "tentagraf_filter_agent_id";
+
+/// Block setting: weight of the TentaGraf list in the fusion.
+const TENTAGRAF_WEIGHT_SETTING: &str = "tentagraf_weight";
+
+/// Weight of the TentaGraf list next to dense and words (1 each) until a
+/// measurement says otherwise.
+const DEFAULT_TENTAGRAF_WEIGHT: f64 = 0.5;
+
+/// Model of the filter when neither its agent nor the source names one.
+const DEFAULT_FILTER_MODEL: &str = "rag-llm";
+
+/// Answer limit of the filter: a handful of short triples.
+const DEFAULT_FILTER_MAX_TOKENS: u32 = 512;
+
+const DEFAULT_FILTER_TIMEOUT_SECS: usize = 120;
+
+/// Where a TentaGraf search runs and what its hits must carry.
+struct TentaGrafSearch<'a> {
+    org: &'a str,
+    scope: &'a str,
+    namespace: &'a str,
+    question: &'a str,
+    query: &'a [f32],
+    /// Model that embedded `query` (stamped by the `embeddings` block); a
+    /// question of unknown origin is not compared with the graph's vectors.
+    query_model: Option<&'a str>,
+    top_k: usize,
+    filter: Option<&'a Filter>,
+    output_fields: &'a [String],
+}
+
+/// What one search asks of a store, the same for every store of a set.
+struct StoreSearch<'a> {
+    namespace: &'a str,
+    top_k: usize,
+    query: &'a [f32],
+    filter: Option<&'a Filter>,
+    output_fields: &'a [String],
+    /// The question's text, for the word search and the TentaGraf.
+    question: Option<&'a str>,
+}
+
+/// Counter keys of the TentaGraf list that a search over several sources sums.
+const TENTAGRAF_COUNTERS: [&str; 4] = [
+    "tentagraf_candidates",
+    "tentagraf_facts",
+    "tentagraf_passages",
+    "tentagraf_passages_missing",
+];
+
+/// The TentaGraf's meta of a search over several sources: the counters summed
+/// over the sources and the reason each skipped source gave, by its name.
+#[derive(Default)]
+struct GraphReport {
+    counters: std::collections::BTreeMap<&'static str, u64>,
+    skipped: serde_json::Map<String, serde_json::Value>,
+}
+
+impl GraphReport {
+    fn add(&mut self, label: &str, source: &FlowEnvelope) {
+        for key in TENTAGRAF_COUNTERS {
+            if let Some(n) = source.meta.get(key).and_then(|v| v.as_u64()) {
+                *self.counters.entry(key).or_default() += n;
+            }
+        }
+        if let Some(reason) = source.meta.get("tentagraf_skipped") {
+            self.skipped.insert(label.to_string(), reason.clone());
+        }
+    }
+
+    fn write(self, out: &mut FlowEnvelope) {
+        for (key, n) in self.counters {
+            out.meta.insert(key.to_string(), serde_json::json!(n));
+        }
+        if !self.skipped.is_empty() {
+            out.meta.insert(
+                "tentagraf_skipped".into(),
+                serde_json::Value::Object(self.skipped),
+            );
+        }
+    }
+}
+
+/// Marks a hit with the knowledge source it came from: the project's id and
+/// name join the fields of the index, so the reranker, the context and the
+/// citations each know which project a fragment belongs to.
+fn tag_source(hit: &mut crate::services::vector::backend::SearchHit, source: &KnowledgeScope) {
+    hit.fields.retain(|f| f.name != PROJECT_ID_KEY && f.name != PROJECT_NAME_KEY);
+    hit.fields.push(Field {
+        name: PROJECT_ID_KEY.to_string(),
+        value: FieldValue::Str(source.source_id().to_string()),
+    });
+    hit.fields.push(Field {
+        name: PROJECT_NAME_KEY.to_string(),
+        value: FieldValue::Str(source.label().to_string()),
+    });
+}
+
+/// One list out of the lists of several sources, `top_k` long.
+///
+/// Scores of different collections are not one scale, so the lists are fused
+/// by rank: reciprocal rank fusion with equal weights over lists that share no
+/// fragment orders them by their rank in their own source, the sources' order
+/// breaking ties - the best of each source before the second best of any. That
+/// is also the floor every source with hits gets: its best fragment stands
+/// among the first ones whenever `top_k` covers the sources. Past this point
+/// the reranker orders the fragments by one model's score, comparable across
+/// sources, and may leave a source out of the answer's context; a floor there
+/// would push an unrelated project's weakest fragment into every answer.
+///
+/// A hit leaves with the distance its fused score gives against the best one,
+/// the scale `search_namespace` returns.
+fn merge_source_lists(
+    lists: Vec<Vec<crate::services::vector::backend::SearchHit>>,
+    top_k: usize,
+) -> Vec<crate::services::vector::backend::SearchHit> {
+    let rank_constant = f64::from(crate::services::vector::doc_vectors::RRF_RANK_CONSTANT);
+    let best = 1.0 / (rank_constant + 1.0);
+    let mut lists: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
+    let mut merged = Vec::with_capacity(top_k);
+    let mut rank = 0usize;
+    while merged.len() < top_k {
+        rank += 1;
+        let mut advanced = false;
+        for list in lists.iter_mut() {
+            let Some(mut hit) = list.next() else {
+                continue;
+            };
+            advanced = true;
+            let fused = 1.0 / (rank_constant + rank as f64);
+            hit.score = (1.0 - fused / best) as f32;
+            merged.push(hit);
+            if merged.len() == top_k {
+                break;
+            }
+        }
+        if !advanced {
+            break;
+        }
+    }
+    merged
+}
+
+/// The run's model dispatcher as the TentaGraf filter: one call, logged as a
+/// step of the block.
+struct FilterCall<'a> {
+    node: &'a FlowNode,
+    envelope: &'a FlowEnvelope,
+    ctx: &'a ExecutionContext,
+    call: ChatCall,
+}
+
+#[async_trait]
+impl crate::services::tentagraf::retrieve::FilterModel for FilterCall<'_> {
+    async fn complete(
+        &self,
+        turns: &[crate::services::tentagraf::ChatTurn],
+    ) -> Result<crate::services::tentagraf::ChatReply> {
+        use crate::services::tentagraf::ChatRole;
+        let messages = turns
+            .iter()
+            .map(|turn| match turn.role {
+                ChatRole::System => ChatMessage::system(turn.content.as_str()),
+                ChatRole::User => ChatMessage::user(turn.content.as_str()),
+                ChatRole::Assistant => ChatMessage::assistant(turn.content.as_str()),
+            })
+            .collect();
+        let response = model_call::chat(
+            self.node,
+            self.envelope,
+            self.ctx,
+            format!("{}/tentagraf_filter", self.node.id),
+            "tentagraf_filter",
+            &self.call,
+            messages,
+        )
+        .await?;
+        Ok(crate::services::tentagraf::ChatReply {
+            text: response.content,
+            truncated: response.finish_reason == FinishReason::Length,
+        })
+    }
+}
 
 /// Twardy cap na `top_k` - lustro `MAX_SEARCH_K` z host-fn wektorowych. `top_k`
 /// ponad to jest odrzucane (a nie cicho capowane), żeby flow nie maskował błędu
@@ -64,26 +259,6 @@ pub struct VectorNodeAdapter;
 impl VectorNodeAdapter {
     pub fn new() -> Self {
         Self
-    }
-
-    /// Org-scope: `ctx.org_id` gdy `Some`, w p.p. `DEFAULT_ORG_ID`. NIE
-    /// hardkodujemy DEFAULT_ORG_ID - to fallback tylko dla wywołań bez org.
-    fn org_scope(ctx: &ExecutionContext) -> String {
-        ctx.org_id
-            .clone()
-            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string())
-    }
-
-    /// Tożsamość instancji addona z kontekstu. `None` (wywołanie nie-addonowe)
-    /// → błąd: węzeł retrievalu nie wie w którą przestrzeń uderzać, więc odmawia
-    /// zamiast zapisać/czytać z błędnej.
-    fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
-        ctx.addon_id.as_deref().ok_or_else(|| {
-            anyhow!(
-                "vector adapter: brak tożsamości addona (ctx.addon_id=None) - węzeł \
-                 vector wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
-            )
-        })
     }
 
     /// Wybiera `op` z node.config (wymagane). `upsert`|`search`|`hybrid`.
@@ -309,8 +484,10 @@ impl VectorNodeAdapter {
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("vector adapter")?;
+        target.require_write("vector adapter: upsert")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let metric = Self::pick_metric(node)?;
 
@@ -397,7 +574,7 @@ impl VectorNodeAdapter {
                     &p.values,
                     sparse_ns,
                     p.sparse.as_ref(),
-                    ctx.vector_home.as_deref(),
+                    target.vectors_home().as_deref(),
                 )
                 .map_err(|e| anyhow!("vector adapter: upsert: {e}"))?;
             written += 1;
@@ -413,58 +590,314 @@ impl VectorNodeAdapter {
         Ok(())
     }
 
+    /// The TentaGraf's passage list for the question, with the fields of the
+    /// vector index, best first. A graph that cannot take part (not ready,
+    /// other embedding space, a failed read or filter call) gives an empty
+    /// list and says why in `meta["tentagraf_skipped"]`; the meta keys carry
+    /// counts and states only. The block's own agent setting is an error when
+    /// it names a missing agent: that is a broken flow, not a graph state.
+    async fn tentagraf_hits(
+        node: &FlowNode,
+        envelope: &FlowEnvelope,
+        ctx: &ExecutionContext,
+        source: &KnowledgeScope,
+        search: TentaGrafSearch<'_>,
+        out: &mut FlowEnvelope,
+    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+        use crate::services::tentagraf::retrieve::{self, Retrieval, RetrieveSettings};
+
+        let agent = match node
+            .config
+            .get(TENTAGRAF_FILTER_AGENT_SETTING)
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+        {
+            Some(agent_id) => block_agent_named(NODE_TYPE, agent_id)?,
+            None => BlockAgent::default(),
+        };
+        let prompt = retrieve::FilterPrompt {
+            system: agent
+                .prompt
+                .clone()
+                .unwrap_or_else(|| retrieve::FilterPrompt::factory().system),
+            examples: if agent.prompt.is_some() {
+                agent.examples.clone()
+            } else {
+                retrieve::FilterPrompt::factory().examples
+            },
+        };
+        let model = FilterCall {
+            node,
+            envelope,
+            ctx,
+            call: ChatCall {
+                model: agent
+                    .model
+                    .clone()
+                    .or_else(|| source.model_hint().map(str::to_string))
+                    .unwrap_or_else(|| DEFAULT_FILTER_MODEL.to_string()),
+                // Recognition, not writing: the same question keeps the same facts.
+                temperature: Some(agent.temperature.unwrap_or(0.0)),
+                max_tokens: Some(agent.max_tokens.unwrap_or(DEFAULT_FILTER_MAX_TOKENS)),
+                reasoning_effort: agent.reasoning_effort.clone(),
+                timeout: std::time::Duration::from_secs(setting_usize(
+                    node,
+                    "tentagraf_timeout_secs",
+                    DEFAULT_FILTER_TIMEOUT_SECS,
+                    5,
+                    1800,
+                ) as u64),
+            },
+        };
+        let settings = RetrieveSettings {
+            top_k: search.top_k,
+            ..RetrieveSettings::default()
+        };
+        let Some(query_model) = search.query_model else {
+            out.meta.insert(
+                "tentagraf_skipped".into(),
+                serde_json::json!(retrieve::SkipReason::EmbeddingMismatch.as_str()),
+            );
+            return Ok(Vec::new());
+        };
+        // The graph is one optional list of several: when it fails (model
+        // down, unreadable store) the search goes on with dense and words, and
+        // the run says so instead of losing the answer.
+        let outcome = match source.database() {
+            Ok(pool) => retrieve::retrieve(
+                &pool,
+                source.source_id(),
+                retrieve::Question {
+                    text: search.question,
+                    vector: search.query,
+                    embedding_model: query_model,
+                },
+                &prompt,
+                &model,
+                &settings,
+            )
+            .await
+            .map_err(anyhow::Error::from),
+            Err(e) => Err(e),
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                tracing::warn!(node = %node.id, "TentaGraf search failed: {e:#}");
+                out.meta
+                    .insert("tentagraf_skipped".into(), serde_json::json!("error"));
+                return Ok(Vec::new());
+            }
+        };
+        let ranking = match outcome {
+            Retrieval::Skipped(reason) => {
+                out.meta.insert(
+                    "tentagraf_skipped".into(),
+                    serde_json::json!(reason.as_str()),
+                );
+                return Ok(Vec::new());
+            }
+            Retrieval::Ranked(ranking) => ranking,
+        };
+        out.meta.insert(
+            "tentagraf_candidates".into(),
+            serde_json::json!(ranking.candidates),
+        );
+        out.meta.insert(
+            "tentagraf_facts".into(),
+            serde_json::json!(ranking.kept_facts),
+        );
+        let fragments: Vec<crate::services::vector::doc_vectors::FragmentRef> = ranking
+            .passages
+            .iter()
+            .map(|p| crate::services::vector::doc_vectors::FragmentRef {
+                ref_id: p.ref_id,
+                doc_id: p.doc_id.clone(),
+                chunk_index: p.chunk_index,
+            })
+            .collect();
+        // Reading the ranked passages back from the index is part of the
+        // optional list as well: a failure there costs the graph's list only.
+        let fetched = match crate::services::vector::doc_vectors::fetch_fragments(
+            &ctx.vectors,
+            search.org,
+            search.scope,
+            search.namespace,
+            search.query,
+            &fragments,
+            search.filter,
+            search.output_fields,
+        ) {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                tracing::warn!(node = %node.id, "TentaGraf passages could not be read: {e}");
+                out.meta
+                    .insert("tentagraf_skipped".into(), serde_json::json!("error"));
+                return Ok(Vec::new());
+            }
+        };
+        out.meta.insert(
+            "tentagraf_passages".into(),
+            serde_json::json!(fetched.hits.len()),
+        );
+        // Passages the graph ranked that the vector index does not hold: a
+        // graph and an index out of step, worth seeing in the run.
+        out.meta.insert(
+            "tentagraf_passages_missing".into(),
+            serde_json::json!(fetched.missing),
+        );
+        Ok(fetched.hits)
+    }
+
     /// Op search: dense k-NN. Query z payload (Embedding/Json), filter+
-    /// output_fields z node.config.
-    fn op_search(
+    /// output_fields z node.config. A run over several knowledge sources
+    /// searches each of them and merges the lists (`search_set`).
+    async fn op_search(
         node: &FlowNode,
         envelope: &FlowEnvelope,
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
         let namespace = Self::pick_namespace(node)?;
-        let top_k = Self::parse_top_k(node, envelope)?;
         let query = Self::query_vector(envelope)?;
         let config_filter = parse_filter(node.config.get("filter"))?;
         let filter = Self::merge_collection_filter(config_filter, envelope);
         let output_fields = parse_output_fields(node.config.get("output_fields"));
+        let search = StoreSearch {
+            namespace: &namespace,
+            top_k: Self::parse_top_k(node, envelope)?,
+            query: &query,
+            filter: filter.as_ref(),
+            output_fields: &output_fields,
+            // Search by words beside search by meaning needs the question's
+            // text, which travels with its embedding.
+            question: envelope
+                .meta
+                .get("rag_query_text")
+                .and_then(|v| v.as_str())
+                .filter(|text| !text.trim().is_empty()),
+        };
 
-        // Search by words beside search by meaning, when the block asks for it,
-        // the question's text travelled with its embedding and the namespace
-        // stores word vectors (one written before word search existed does not).
-        let question = envelope
-            .meta
-            .get("rag_query_text")
-            .and_then(|v| v.as_str())
-            .filter(|text| !text.trim().is_empty());
-        let by_words = node
-            .config
-            .get("lexical")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+        let hits = match ctx.knowledge_set.as_deref() {
+            Some(set) => Self::search_set(node, envelope, ctx, set, &search, out).await?,
+            None => {
+                let target = ctx.storage_scope("vector adapter")?;
+                // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
+                // pusty wynik - stad `missing_is_empty = false` (odwrotnie niz w Projektach).
+                Self::search_store(
+                    node,
+                    envelope,
+                    ctx,
+                    &target.org_id,
+                    &target.scope,
+                    target.knowledge,
+                    &search,
+                    false,
+                    out,
+                )
+                .await?
+            }
+        };
+
+        // RAG E2.0 - realne cytaty z faktycznych hitów retrievalu wędrują w
+        // envelope.meta["rag_citations"] (NIE zmyślony SELECT po stronie addona).
+        // Każdy hit niesie doc_id/chunk_index/score/text z pól wektora. Meta
+        // propaguje się przez combine→llm→output (każdy klonuje envelope bazowy),
+        // a output node serializuje {answer, citations} gdy ma ten klucz.
+        out.meta.insert(
+            "rag_citations".to_string(),
+            citations_from_hits(hits.iter()),
+        );
+        out.payload = FlowValue::Json(hits_to_json(&namespace, "search", hits));
+        Ok(())
+    }
+
+    /// One search of one store `(org, scope)`: by meaning, by words when the
+    /// block asks for it and the namespace stores word vectors, with the
+    /// TentaGraf's list when `source` has its switch on, and with the
+    /// fragments at the places the question names put first.
+    #[allow(clippy::too_many_arguments)]
+    async fn search_store(
+        node: &FlowNode,
+        envelope: &FlowEnvelope,
+        ctx: &ExecutionContext,
+        org: &str,
+        scope: &str,
+        source: Option<&KnowledgeScope>,
+        search: &StoreSearch<'_>,
+        missing_is_empty: bool,
+        out: &mut FlowEnvelope,
+    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+        let namespace = search.namespace;
+        // A namespace written before word search existed does not store word vectors.
+        let by_words = setting_bool(node, "lexical", false)
             && ctx
                 .vectors
-                .stores_sparse(&org, addon, &namespace)
+                .stores_sparse(org, scope, namespace)
                 .map_err(|e| anyhow!("vector adapter: search: {e}"))?
                 == Some(true);
 
-        // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
-        // pusty wynik - stad `missing_is_empty = false` (odwrotnie niz w Projektach).
-        let hits = crate::services::vector::doc_vectors::search_namespace(
+        // The TentaGraf ranking joins the fusion only when the block takes part
+        // and the knowledge source Core bound to the run has the project's
+        // switch on; otherwise not one `tg_*` row is read.
+        let graph_hits = match (source, search.question) {
+            (Some(source), Some(question))
+                if source.tentagraf_search() && setting_bool(node, TENTAGRAF_SETTING, false) =>
+            {
+                Self::tentagraf_hits(
+                    node,
+                    envelope,
+                    ctx,
+                    source,
+                    TentaGrafSearch {
+                        org,
+                        scope,
+                        namespace,
+                        question,
+                        query: search.query,
+                        query_model: envelope
+                            .meta
+                            .get(super::embeddings::META_QUERY_EMBEDDING_MODEL)
+                            .and_then(|v| v.as_str())
+                            .filter(|model| !model.is_empty()),
+                        top_k: search.top_k,
+                        filter: search.filter,
+                        output_fields: search.output_fields,
+                    },
+                    out,
+                )
+                .await?
+            }
+            _ => Vec::new(),
+        };
+        let graph_weight = node
+            .config
+            .get(TENTAGRAF_WEIGHT_SETTING)
+            .and_then(|v| v.as_f64())
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(DEFAULT_TENTAGRAF_WEIGHT) as f32;
+        let extra = [crate::services::vector::doc_vectors::RankedList {
+            weight: graph_weight,
+            hits: &graph_hits,
+        }];
+        let extra: &[_] = if graph_hits.is_empty() { &[] } else { &extra };
+
+        let mut hits = crate::services::vector::doc_vectors::search_namespace(
             &ctx.vectors,
-            &org,
-            addon,
-            &namespace,
-            &query,
-            question
+            org,
+            scope,
+            namespace,
+            search.query,
+            search
+                .question
                 .filter(|_| by_words)
                 .map(crate::services::vector::lexical::encode_query)
                 .as_ref(),
-            top_k,
-            filter.as_ref(),
-            &output_fields,
-            false,
+            extra,
+            search.top_k,
+            search.filter,
+            search.output_fields,
+            missing_is_empty,
         )
         .map_err(|e| anyhow!("vector adapter: search: {e}"))?;
 
@@ -479,30 +912,66 @@ impl VectorNodeAdapter {
             0,
             MAX_LOOKUP_PLACES,
         );
-        let mut hits = hits;
-        if let Some(question) = question.filter(|_| lookup > 0) {
+        if let Some(question) = search.question.filter(|_| lookup > 0) {
             let places = crate::services::document::outline::places_named(question);
             if !places.is_empty() {
                 let found = Self::fragments_at(
-                    ctx, &org, addon, &namespace, &query, filter.as_ref(), &output_fields, &hits,
-                    &places, lookup,
+                    ctx, org, scope, namespace, search.query, search.filter,
+                    search.output_fields, &hits, &places, lookup,
                 )?;
                 hits.retain(|hit| found.iter().all(|f| f.ref_id != hit.ref_id));
                 hits.splice(0..0, found);
             }
         }
+        Ok(hits)
+    }
 
-        // RAG E2.0 - realne cytaty z faktycznych hitów retrievalu wędrują w
-        // envelope.meta["rag_citations"] (NIE zmyślony SELECT po stronie addona).
-        // Każdy hit niesie doc_id/chunk_index/score/text z pól wektora. Meta
-        // propaguje się przez combine→llm→output (każdy klonuje envelope bazowy),
-        // a output node serializuje {answer, citations} gdy ma ten klucz.
-        out.meta.insert(
-            "rag_citations".to_string(),
-            citations_from_hits(hits.iter()),
-        );
-        out.payload = FlowValue::Json(hits_to_json(&namespace, "search", hits));
-        Ok(())
+    /// One search over every source of `set`. Each source is searched the
+    /// way a run bound to it alone would be, and each hit is tagged with its
+    /// project, so the same document id in two projects stays two fragments.
+    /// A source never indexed adds nothing instead of failing the question.
+    async fn search_set(
+        node: &FlowNode,
+        envelope: &FlowEnvelope,
+        ctx: &ExecutionContext,
+        set: &KnowledgeSet,
+        search: &StoreSearch<'_>,
+        out: &mut FlowEnvelope,
+    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+        let mut lists = Vec::with_capacity(set.sources().len());
+        let mut graph = GraphReport::default();
+        for source in set.sources() {
+            let indexed = ctx
+                .vectors
+                .stores_sparse(source.org_id(), source.vector_scope(), search.namespace)
+                .map_err(|e| anyhow!("vector adapter: search: {e}"))?
+                .is_some();
+            if !indexed {
+                continue;
+            }
+            // The graph's counters of each source land in a scratch envelope
+            // and are summed below, so one source cannot overwrite another's.
+            let mut scratch = FlowEnvelope::empty();
+            let mut hits = Self::search_store(
+                node,
+                envelope,
+                ctx,
+                source.org_id(),
+                source.vector_scope(),
+                Some(source),
+                search,
+                true,
+                &mut scratch,
+            )
+            .await?;
+            graph.add(source.label(), &scratch);
+            for hit in &mut hits {
+                tag_source(hit, source);
+            }
+            lists.push(hits);
+        }
+        graph.write(out);
+        Ok(merge_source_lists(lists, search.top_k))
     }
 
     /// Fragments whose own place is one of `places`, read from the documents
@@ -549,6 +1018,7 @@ impl VectorNodeAdapter {
                 namespace,
                 query,
                 None,
+                &[],
                 crate::services::vector::doc_vectors::CLEANUP_SEARCH_K,
                 Some(&scoped),
                 output_fields,
@@ -583,8 +1053,9 @@ impl VectorNodeAdapter {
         ctx: &ExecutionContext,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
-        let org = Self::org_scope(ctx);
-        let addon = Self::addon_scope(ctx)?;
+        let target = ctx.storage_scope("vector adapter")?;
+        let org = target.org_id.clone();
+        let addon = target.scope.as_str();
         let namespace = Self::pick_namespace(node)?;
         let top_k = Self::parse_top_k(node, envelope)?;
         let query = Self::query_vector(envelope)?;
@@ -652,7 +1123,7 @@ impl NodeAdapter for VectorNodeAdapter {
 
         match Self::pick_op(node)? {
             "upsert" => Self::op_upsert(node, envelope, ctx, &mut out).await?,
-            "search" => Self::op_search(node, envelope, ctx, &mut out)?,
+            "search" => Self::op_search(node, envelope, ctx, &mut out).await?,
             "hybrid" => Self::op_hybrid(node, envelope, ctx, &mut out)?,
             other => {
                 return Err(anyhow!(
@@ -840,7 +1311,7 @@ fn hits_to_json(
 
 /// RAG E2.0 - buduje listę cytatów z REALNYCH hitów retrievalu. Każdy cytat to
 /// `{doc_id, chunk_index, text, score}` (+ `path`/`location`, gdy namespace je ma) wyciągnięte z pól wektora (output_fields
-/// muszą zawierać `doc_id`/`chunk_index`/`text`, jak w query.flow.json). `score`
+/// muszą zawierać `doc_id`/`chunk_index`/`text`, jak w agentic.flow.json). `score`
 /// to faktyczny dystans z backendu. To jedyne źródło prawdy o cytatach - addon
 /// NIE buduje ich osobnym SELECT-em.
 fn citations_from_hits<'a>(
@@ -853,6 +1324,8 @@ fn citations_from_hits<'a>(
             let mut text = serde_json::Value::Null;
             let mut path = None;
             let mut location = None;
+            let mut project_id = None;
+            let mut project = None;
             for f in &h.fields {
                 match f.name.as_str() {
                     "doc_id" => doc_id = field_value_to_json(f.value.clone()),
@@ -860,6 +1333,8 @@ fn citations_from_hits<'a>(
                     "text" => text = field_value_to_json(f.value.clone()),
                     "path" => path = Some(field_value_to_json(f.value.clone())),
                     "location" => location = Some(field_value_to_json(f.value.clone())),
+                    PROJECT_ID_KEY => project_id = Some(field_value_to_json(f.value.clone())),
+                    PROJECT_NAME_KEY => project = Some(field_value_to_json(f.value.clone())),
                     _ => {}
                 }
             }
@@ -871,8 +1346,14 @@ fn citations_from_hits<'a>(
             });
             // Only namespaces that store them carry the file path and the place
             // in it; the addon's namespace does not, and a null would read as
-            // "a file named null".
-            for (key, value) in [("path", path), ("location", location)] {
+            // "a file named null". Only a search over several sources names
+            // the project.
+            for (key, value) in [
+                ("path", path),
+                ("location", location),
+                (PROJECT_ID_KEY, project_id),
+                (PROJECT_NAME_KEY, project),
+            ] {
                 if let Some(v) = value.filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
                     cite[key] = v;
                 }
@@ -1259,8 +1740,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            err.to_string().contains("brak tożsamości addona"),
-            "błąd ma wskazywać brak addon_id, był: {err}"
+            err.to_string().contains("neither a knowledge source nor a calling addon"),
+            "the error must name the missing owner, was: {err}"
         );
     }
 
@@ -1453,5 +1934,167 @@ mod tests {
             err.to_string().contains("sparse.indices") && err.to_string().contains("u32"),
             "sparse index poza u32 ma być błędem, był: {err}"
         );
+    }
+
+    /// A context bound to a set of two read-only projects whose vectors live
+    /// under their `ps-<id>` scopes in `vectors`.
+    fn set_ctx(
+        org: &str,
+        projects: &[&str],
+        vectors: Arc<crate::services::vector::NamespaceManager>,
+    ) -> ExecutionContext {
+        use crate::services::knowledge::KnowledgeAccess;
+        let scopes = projects
+            .iter()
+            .map(|id| {
+                KnowledgeScope::for_test(
+                    id,
+                    org,
+                    std::path::Path::new("/tmp/set"),
+                    KnowledgeAccess::Read,
+                    None,
+                )
+            })
+            .collect();
+        let mut ctx = stub_ctx();
+        ctx.org_id = Some(org.to_string());
+        ctx.vectors = vectors;
+        ctx.knowledge_set = Some(Arc::new(KnowledgeSet::from_scopes(scopes).expect("set")));
+        ctx
+    }
+
+    async fn seed(
+        vectors: &Arc<crate::services::vector::NamespaceManager>,
+        org: &str,
+        project: &str,
+        items: serde_json::Value,
+    ) {
+        let ctx = addon_ctx(
+            &crate::services::knowledge::project_vector_scope(project),
+            org,
+            vectors.clone(),
+        );
+        VectorNodeAdapter::new()
+            .execute(
+                &node(json!({"op": "upsert", "namespace": "passages"})),
+                &[input(upsert_payload(items))],
+                &ctx,
+            )
+            .await
+            .unwrap();
+    }
+
+    fn fragment(ref_id: u64, vector: [f32; 3], doc: &str, chunk: i64, text: &str) -> serde_json::Value {
+        json!({"ref_id": ref_id, "vector": vector, "fields": [
+            {"name": "doc_id", "value": doc},
+            {"name": "chunk_index", "value": chunk},
+            {"name": "text", "value": text}
+        ]})
+    }
+
+    /// One search over a set reads every project's namespace and takes the
+    /// lists in turns, best of each first, in the set's order - whatever the
+    /// raw distances, which two collections do not share. Each hit and each
+    /// citation names its project, and the same document id and chunk in two
+    /// projects stay two fragments, even with one ref id.
+    #[tokio::test]
+    async fn a_search_over_a_set_merges_the_projects_in_turns_and_tags_each_hit() {
+        let v = stub_vectors();
+        let org = "org-set";
+        seed(&v, org, "alfa", json!([
+            fragment(1, [1.0, 0.0, 0.0], "shared", 0, "alfa-best"),
+            fragment(2, [0.9, 0.1, 0.0], "a2", 0, "alfa-second"),
+        ]))
+        .await;
+        seed(&v, org, "beta", json!([
+            fragment(1, [0.0, 1.0, 0.0], "shared", 0, "beta-best"),
+            fragment(3, [0.0, 0.0, 1.0], "b2", 0, "beta-second"),
+        ]))
+        .await;
+        let ctx = set_ctx(org, &["alfa", "beta", "never-indexed"], v);
+        let search = node(json!({
+            "op": "search",
+            "namespace": "passages",
+            "top_k": 10,
+            "output_fields": ["text", "doc_id", "chunk_index"]
+        }));
+        let run = || async {
+            VectorNodeAdapter::new()
+                .execute(&search, &[input(FlowValue::Embedding(vec![1.0, 0.0, 0.0]))], &ctx)
+                .await
+                .expect("a project without an index adds nothing instead of failing")
+        };
+        let out = run().await;
+        let FlowValue::Json(payload) = &out.payload else {
+            panic!("expected Json, got {:?}", out.payload)
+        };
+        let hits = payload["hits"].as_array().unwrap();
+        let order: Vec<(&str, &str)> = hits
+            .iter()
+            .map(|h| {
+                (
+                    h["fields"][PROJECT_NAME_KEY].as_str().unwrap(),
+                    h["fields"]["text"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("project alfa", "alfa-best"),
+                ("project beta", "beta-best"),
+                ("project alfa", "alfa-second"),
+                ("project beta", "beta-second"),
+            ]
+        );
+        assert_eq!(hits[1]["fields"][PROJECT_ID_KEY], "beta");
+        let scores: Vec<f64> = hits.iter().map(|h| h["score"].as_f64().unwrap()).collect();
+        assert!(scores.windows(2).all(|w| w[0] <= w[1]), "distances grow: {scores:?}");
+
+        let cites = out.meta["rag_citations"].as_array().unwrap();
+        let shared: Vec<&serde_json::Value> =
+            cites.iter().filter(|c| c["doc_id"] == "shared").collect();
+        assert_eq!(shared.len(), 2, "one document id in two projects is two fragments");
+        assert_eq!(shared[0][PROJECT_ID_KEY], "alfa");
+        assert_eq!(shared[1][PROJECT_ID_KEY], "beta");
+
+        // The same question gives the same list.
+        assert_eq!(run().await.payload, out.payload);
+    }
+
+    /// `top_k` cuts the merged list, not each project's: with more projects
+    /// than places, the first projects keep their best fragment.
+    #[test]
+    fn the_merged_list_is_cut_to_top_k() {
+        use crate::services::vector::backend::SearchHit;
+        let hit = |ref_id: u64| SearchHit { ref_id, score: 0.0, fields: Vec::new() };
+        let merged = merge_source_lists(
+            vec![vec![hit(1), hit(2)], vec![], vec![hit(3), hit(4)], vec![hit(5)]],
+            4,
+        );
+        let ids: Vec<u64> = merged.iter().map(|h| h.ref_id).collect();
+        assert_eq!(ids, [1, 3, 5, 2]);
+        assert_eq!(merged[0].score, 0.0);
+        assert_eq!(merged[1].score, 0.0, "the best of each project shares rank one");
+        assert!(merged[3].score > 0.0);
+    }
+
+    /// A block that works on one store cannot run over a set: it would read
+    /// one project, or the calling addon's tree, as if it were all of them.
+    #[tokio::test]
+    async fn a_single_store_block_refuses_a_run_over_a_set() {
+        let v = stub_vectors();
+        let mut ctx = set_ctx("org-set", &["alfa", "beta"], v);
+        ctx.addon_id = Some("inst-a".into());
+        let err = VectorNodeAdapter::new()
+            .execute(
+                &node(json!({"op": "upsert", "namespace": "passages"})),
+                &[input(upsert_payload(json!([{"ref_id": 1, "vector": [1.0, 0.0]}])))],
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("several knowledge sources"), "{err}");
+        assert!(ctx.storage_scope("store").is_err());
     }
 }

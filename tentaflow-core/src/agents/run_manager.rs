@@ -2043,8 +2043,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             // account's grant is decided per organisation, and a flow that
             // dropped it here refused every shared account as not granted.
             org_id: principal.org_id.clone(),
-            vector_home: None,
-            graph_home: None,
+            knowledge: None,
             // §2.5 - a run inherits the principal's provenance verbatim, so a
             // sub-agent still reports the entry point that started the chain.
             origin: principal.origin,

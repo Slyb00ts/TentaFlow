@@ -3,7 +3,7 @@
 # Purpose: Notes addon crate (WASM cdylib) - notes CRUD with ACL shares, the
 #          three-column panel (list | editor | links) rendered via ui_v1 and
 #          the auto-graph analysis pipeline (embeddings, entities, note links,
-#          entity merge, graph outbox).
+#          entity merge, vector outbox).
 # =============================================================================
 [package]
 name = "tentaflow-addon-notes"

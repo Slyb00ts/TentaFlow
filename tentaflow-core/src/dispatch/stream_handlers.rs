@@ -1933,10 +1933,9 @@ inventory::submit! {
 // =============================================================================
 // The frontend subscribes via ApiBinary.subscribe('projectStudioChatStreamRequest',
 // { projectId, chatId, message }). One turn: persist the user message, run the
-// seeded `core:rag-query` shell by id (trigger -> loop -> rag_finalize ->
-// conversation_history -> llm -> output) - the SAME graph the RAG addon asks,
-// with NO project_knowledge node: retrieval happens inside the loop against the
-// vector scope minted below. Forward tokens as ChatStreamChunk{kind:"token"},
+// project's search flow by id (the factory one is `core:rag-agentic`) - the
+// SAME graph the RAG addon asks; retrieval runs against the knowledge scope
+// minted below. Forward tokens as ChatStreamChunk{kind:"token"},
 // emit ONE ChatStreamChunk{kind:"citations"} from the final envelope's rag_citations,
 // persist the assistant reply (content + citations_json) and finish with
 // ChatStreamEnd{message_id}. Dropping the subscription cancels the generation
@@ -2066,8 +2065,7 @@ fn project_studio_chat_stream_handler(
     };
     let caller_id = org.user_id.clone();
     let org_id = org.org_id.clone();
-    let Some((search_flow_id, project_model)) =
-        crate::project_studio::rag_settings::search_target(&project_id)
+    let Some(search_flow_id) = crate::project_studio::rag_settings::search_flow_id(&project_id)
     else {
         end_error(&sub, &chat_id, "project settings are unavailable".into());
         return;
@@ -2123,10 +2121,23 @@ fn project_studio_chat_stream_handler(
 
         let mut envelope = crate::project_studio::rag_settings::search_envelope(
             message,
-            &project_id,
             Some(&chat.session_id),
-            project_model,
         );
+        // The project the turn searches and the model it names, minted HERE -
+        // after the membership check and the `get_chat` filtered by user_id,
+        // never from the model's message. The `ps_generation` pattern: what the
+        // flow works on is a server binding, not a parameter it could redirect.
+        let knowledge = match crate::services::knowledge::KnowledgeScope::for_project(
+            &org_id,
+            &project_id,
+            &caller_id,
+        ) {
+            Ok(scope) => Arc::new(scope),
+            Err(e) => {
+                end_error(&sub, &chat_id, e.to_string());
+                return;
+            }
+        };
 
         // Cancel bound to the subscription: a dropped/unsubscribed client
         // aborts the flow (push failure below fires this token).
@@ -2151,11 +2162,7 @@ fn project_studio_chat_stream_handler(
         meta.user_id = Some(caller_id.clone());
         meta.user_role = user_role;
         meta.org_id = Some(org_id);
-        // Scope przestrzeni wektorowej projektu. Mintowany TUTAJ, czyli PO
-        // sprawdzeniu czlonkostwa i po `get_chat` filtrowanym po user_id - nigdy z
-        // wiadomosci modelu. Wzorzec `ps_generation`: to, na czym flow pracuje, ma
-        // byc wiazaniem serwera, a nie parametrem, ktory da sie przekierowac.
-        meta.addon_id = Some(crate::project_studio::ingest::vector_scope(&project_id));
+        meta.knowledge = Some(knowledge);
         meta.cancel_token = cancel.clone();
         // Without a sink the run publishes nothing and never reaches the event
         // log; it records under a scope of its own, not the chat's session id.
@@ -3056,9 +3063,9 @@ inventory::submit! {
 // blocks that flow carries (tools, memory, RAG) run for this turn too - this is
 // not a tool-free path. Only the final text is used (the proposal), so a tool
 // call cannot change what the editor inserts, but a flow with side-effecting
-// tools would execute them. A dedicated system flow (the `core:rag-query`
-// pattern) would close that off; it needs its own seed + streaming contract,
-// so it is deliberately NOT bolted on here.
+// tools would execute them. A dedicated system flow would close that off; it
+// needs its own seed + streaming contract, so it is deliberately NOT bolted on
+// here.
 
 fn project_studio_code_assist_stream_handler(
     req: MessageBody,
@@ -3179,10 +3186,6 @@ fn project_studio_code_assist_stream_handler(
         let mut envelope = FlowEnvelope::empty();
         envelope.payload = FlowValue::Text(user_turn);
         envelope.context.system_prompts.push(system);
-        envelope.meta.insert(
-            "project_id".into(),
-            serde_json::Value::String(project_id.clone()),
-        );
         // The audit event carries the agent this assist acted as.
         envelope
             .meta
@@ -3203,6 +3206,16 @@ fn project_studio_code_assist_stream_handler(
             FlowActor::user(caller_id.clone()),
         );
         meta.correlation_id = Some(correlation_key);
+        // The project the assist works in, for tools that read its knowledge.
+        // A user who may not read that knowledge gets no source: the tools
+        // then refuse it like any other unreadable project.
+        meta.knowledge = crate::services::knowledge::KnowledgeScope::for_project(
+            &org_id,
+            &project_id,
+            &caller_id,
+        )
+        .ok()
+        .map(Arc::new);
         meta.user_id = Some(caller_id);
         meta.user_role = user_role;
         meta.org_id = Some(org_id);
@@ -5341,9 +5354,9 @@ mod tests {
         assert!(status(&started("m1")).is_none());
         let tool = ProgressEvent::ToolCallStarted {
             call_id: "c1".into(),
-            name: "core.project_search".into(),
+            name: "core.knowledge_search".into(),
         };
-        assert_eq!(status(&tool).unwrap()["tool"], "core.project_search");
+        assert_eq!(status(&tool).unwrap()["tool"], "core.knowledge_search");
     }
 
     #[test]
@@ -6735,7 +6748,8 @@ mod tests {
 
     /// A project chat turn runs what the project's settings name: its search
     /// flow and its model. A project that set neither runs the factory search
-    /// flow and stamps no model, leaving the choice to the flow's alias fallback.
+    /// flow and its scope names no model, leaving the choice to the flow's
+    /// alias fallback. The envelope carries neither the project nor its model.
     #[test]
     fn project_chat_target_follows_the_project_settings() {
         use crate::project_studio::rag_settings::{RagFlowKind, PROJECT_MODEL_SETTING};
@@ -6767,9 +6781,16 @@ mod tests {
         .expect("create project");
 
         assert_eq!(
-            crate::project_studio::rag_settings::search_target(&project_id),
-            Some((crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string(), None))
+            crate::project_studio::rag_settings::search_flow_id(&project_id),
+            Some(crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string())
         );
+        let unset = crate::services::knowledge::KnowledgeScope::for_project(
+            &org_id,
+            &project_id,
+            &user_id,
+        )
+        .expect("the owner reads the project");
+        assert_eq!(unset.model_hint(), None);
         // The search flow without an agent is retired: it cannot be chosen,
         // and a project that had chosen it follows the factory flow.
         let retired = crate::project_studio::project_db::open(&project_id).expect("project db");
@@ -6777,28 +6798,22 @@ mod tests {
             &state.db,
             &retired,
             RagFlowKind::Search,
-            crate::db::seed::RAG_QUERY_FLOW_ID,
+            crate::db::seed::LEGACY_RAG_QUERY_FLOW_ID,
         )
         .is_err());
         crate::project_studio::repository::set_setting(
             &retired,
             "rag_search_flow",
-            crate::db::seed::RAG_QUERY_FLOW_ID,
+            crate::db::seed::LEGACY_RAG_QUERY_FLOW_ID,
         )
         .expect("an older choice");
         assert_eq!(
-            crate::project_studio::rag_settings::search_target(&project_id),
-            Some((crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string(), None))
+            crate::project_studio::rag_settings::search_flow_id(&project_id),
+            Some(crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string())
         );
-        let unstamped = crate::project_studio::rag_settings::search_envelope(
-            "q".into(),
-            &project_id,
-            Some("s"),
-            None,
-        );
-        assert!(!unstamped
-            .meta
-            .contains_key(crate::db::seed::PROJECT_MODEL_META));
+        let envelope = crate::project_studio::rag_settings::search_envelope("q".into(), Some("s"));
+        assert!(!envelope.meta.contains_key("project_id"));
+        assert!(!envelope.meta.contains_key("project_model"));
 
         let pool = crate::project_studio::project_db::open(&project_id).expect("project db");
         crate::project_studio::repository::set_setting(&pool, PROJECT_MODEL_SETTING, "team-llm")
@@ -6812,12 +6827,16 @@ mod tests {
         )
         .expect("pick another search flow");
         assert_eq!(
-            crate::project_studio::rag_settings::search_target(&project_id),
-            Some((
-                crate::db::seed::DEFAULT_CHAT_FLOW_ID.to_string(),
-                Some("team-llm".to_string())
-            ))
+            crate::project_studio::rag_settings::search_flow_id(&project_id),
+            Some(crate::db::seed::DEFAULT_CHAT_FLOW_ID.to_string())
         );
+        let named = crate::services::knowledge::KnowledgeScope::for_project(
+            &org_id,
+            &project_id,
+            &user_id,
+        )
+        .expect("the owner reads the project");
+        assert_eq!(named.model_hint(), Some("team-llm"));
         // The ingest slot takes ingest flows only.
         assert!(crate::project_studio::rag_settings::set_flow(
             &state.db,
@@ -6832,216 +6851,6 @@ mod tests {
         );
     }
 
-    // --- graph gate of a project chat turn ---------------------------------
-    //
-    // The turn's envelope decides whether the shell's graph hop runs at all:
-    // the shared `graph_enabled` key means ON when absent, so a stamped `false`
-    // is the one thing that can make a project's own knowledge graph unreadable
-    // from chat. Both directions are pinned on the REAL retrieval adapters
-    // (`rag_graph_seed` -> `rag_graph_facts`), not on the meta key alone - the
-    // key matters only through what those nodes then do.
-
-    /// The join `rag_accumulate` performs on the graph branch's report.
-    fn joined(
-        mut out: crate::flow_engine::envelope::FlowEnvelope,
-    ) -> crate::flow_engine::envelope::FlowEnvelope {
-        use crate::flow_engine::envelope::FlowValue;
-        use crate::flow_engine::node_adapters::rag_graphrag::{fuse_graph_round, META_GRAPH_ROUND};
-        let round = out.meta.get(META_GRAPH_ROUND).cloned();
-        let context = out.payload.as_text().unwrap_or_default().to_string();
-        let text = fuse_graph_round(&mut out, round.as_ref(), &context);
-        out.payload = FlowValue::Text(text);
-        out
-    }
-
-    fn graph_node(node_type: &str) -> crate::flow_engine::types::FlowNode {
-        crate::flow_engine::types::FlowNode {
-            id: format!("{node_type}-1"),
-            node_type: node_type.into(),
-            config: serde_json::Value::Null,
-            position: None,
-            label: None,
-            region: None,
-        }
-    }
-
-    fn graph_input(
-        env: crate::flow_engine::envelope::FlowEnvelope,
-    ) -> crate::flow_engine::envelope::NodeInput {
-        crate::flow_engine::envelope::NodeInput {
-            from_node_id: "prev".into(),
-            from_port: "full".into(),
-            envelope: std::sync::Arc::new(env),
-        }
-    }
-
-    /// Context text `rag_accumulate` hands the facts node in a real hop: the
-    /// question plus the retrieved passages.
-    const VECTOR_CONTEXT: &str = "Pytanie: gdzie pracowal Einstein?\n\npasaz wektorowy\n";
-
-    /// A project that HAS a knowledge graph must be able to read it from chat.
-    /// `graph_extract` writes into the project's graph home under the very scope
-    /// this turn dispatches against, so the retrieval hop has to reach it: with
-    /// the turn's own envelope the seed node anchors PPR on the question's
-    /// entities and the facts node fuses the edge into the answer context.
-    #[cfg(feature = "graph")]
-    #[tokio::test]
-    async fn project_chat_turn_reads_an_existing_project_graph() {
-        use crate::flow_engine::envelope::FlowValue;
-        use crate::flow_engine::node_adapter::test_support::{stub_ctx, stub_graph};
-        use crate::flow_engine::node_adapter::NodeAdapter;
-
-        // Collection the retrieval hop reads (`rag_graphrag::KG_COLLECTION`,
-        // private there) and `graph_extract` writes.
-        const KG_COLLECTION: &str = "kg_active";
-
-        let project_id = uuid::Uuid::new_v4().to_string();
-        let scope = crate::project_studio::ingest::vector_scope(&project_id);
-        let org_id = "org-1";
-        let graph = stub_graph();
-        let mut ctx = stub_ctx();
-        ctx.addon_id = Some(scope.clone());
-        ctx.org_id = Some(org_id.to_string());
-        ctx.graph = graph.clone();
-
-        // The project's graph as extraction leaves it: one edge under the turn's
-        // own scope. Where the file sits is irrelevant to the read path - the
-        // registry row is what resolves a collection, so one created at a project
-        // graph home reopens exactly like this one.
-        for id in ["einstein", "princeton"] {
-            graph
-                .upsert_node_with_quota(org_id, &scope, KG_COLLECTION, id, "Entity", "{}", "null")
-                .expect("seed graph node");
-        }
-        graph
-            .upsert_edge_with_quota(
-                org_id,
-                &scope,
-                KG_COLLECTION,
-                "einstein",
-                "pracowal_w",
-                "princeton",
-                1.0,
-                "{}",
-                "null",
-            )
-            .expect("seed graph edge");
-
-        let envelope = crate::project_studio::rag_settings::search_envelope(
-            "gdzie pracowal Einstein".into(),
-            &project_id,
-            Some("sess-1"),
-            Some("team-llm".into()),
-        );
-        // Read before the envelope is consumed: asserted at the END, so a pinned
-        // stamp fails this test on the unreadable graph first and on the contract
-        // second.
-        let pinned_toggle = envelope.meta.get("graph_enabled").cloned();
-        let seeded = crate::flow_engine::node_adapters::RagGraphSeedNodeAdapter::new()
-            .execute(
-                &graph_node("rag_graph_seed"),
-                &[graph_input(envelope)],
-                &ctx,
-            )
-            .await
-            .expect("rag_graph_seed");
-        let mut accumulated = seeded;
-        accumulated.payload = FlowValue::Text(VECTOR_CONTEXT.into());
-        let out = crate::flow_engine::node_adapters::RagGraphFactsNodeAdapter::new()
-            .execute(
-                &graph_node("rag_graph_facts"),
-                &[graph_input(accumulated)],
-                &ctx,
-            )
-            .await
-            .expect("rag_graph_facts");
-        let out = joined(out);
-
-        let fused = out.payload.as_text().expect("text context");
-        assert!(
-            fused.contains("pasaz wektorowy"),
-            "the vector context must survive the fusion: {fused}"
-        );
-        assert!(
-            fused.contains("einstein - pracowal_w → princeton"),
-            "a project graph must reach the answer context: {fused}"
-        );
-        assert!(
-            pinned_toggle.is_none(),
-            "the turn must not pin the graph toggle - a stamped value is the one \
-             thing no configuration can reopen"
-        );
-    }
-
-    /// Every project that exists today has NO graph collection, so that state is
-    /// the regression that matters. With the toggle absent the hop DOES run: it
-    /// resolves nothing for the scope (the read path is non-creating -
-    /// `entry_get` -> `CollectionNotFound`) and degrades to the plain vector
-    /// context, byte-identical, with an empty fact state proving the node itself
-    /// ran instead of being skipped upstream. Cost of that degradation: NOT ONE
-    /// model call - `stub_ctx` carries an `LlmDispatcher` that panics on any
-    /// call, so a model call on this path would fail the test rather than pass
-    /// unnoticed.
-    #[tokio::test]
-    async fn project_chat_turn_without_a_graph_degrades_without_spending_a_model_call() {
-        use crate::flow_engine::envelope::FlowValue;
-        use crate::flow_engine::node_adapter::test_support::stub_ctx;
-        use crate::flow_engine::node_adapter::NodeAdapter;
-        use crate::flow_engine::node_adapters::rag_graphrag::{META_GRAPH_FACTS, META_GRAPH_SEEDS};
-
-        let project_id = uuid::Uuid::new_v4().to_string();
-        let mut ctx = stub_ctx();
-        ctx.addon_id = Some(crate::project_studio::ingest::vector_scope(&project_id));
-        ctx.org_id = Some("org-1".to_string());
-
-        let envelope = crate::project_studio::rag_settings::search_envelope(
-            "gdzie pracowal Einstein".into(),
-            &project_id,
-            Some("sess-1"),
-            Some("team-llm".into()),
-        );
-        let seeded = crate::flow_engine::node_adapters::RagGraphSeedNodeAdapter::new()
-            .execute(
-                &graph_node("rag_graph_seed"),
-                &[graph_input(envelope)],
-                &ctx,
-            )
-            .await
-            .expect("a project without a graph must not fail the seed hop");
-        assert!(
-            seeded.meta.get(META_GRAPH_SEEDS).is_some(),
-            "the open gate must let the seed node run - it is the facts node \
-             that discovers there is no collection"
-        );
-
-        let mut accumulated = seeded;
-        accumulated.payload = FlowValue::Text(VECTOR_CONTEXT.into());
-        let out = crate::flow_engine::node_adapters::RagGraphFactsNodeAdapter::new()
-            .execute(
-                &graph_node("rag_graph_facts"),
-                &[graph_input(accumulated)],
-                &ctx,
-            )
-            .await
-            .expect("a project without a graph must not fail the turn");
-
-        assert!(
-            out.meta
-                .contains_key(crate::flow_engine::node_adapters::rag_graphrag::META_GRAPH_ROUND),
-            "the facts node must have run and reported an empty round - a missing \
-             key would mean the hop was gated off before it ever looked"
-        );
-        let out = joined(out);
-        assert_eq!(
-            out.payload.as_text(),
-            Some(VECTOR_CONTEXT),
-            "no graph means the answer context is the vector context, unchanged"
-        );
-        assert_eq!(
-            out.meta.get(META_GRAPH_FACTS).and_then(|v| v.as_str()),
-            Some("")
-        );
-    }
     #[tokio::test]
     async fn project_try_run_requires_test_write_and_environment_read_at_start_and_cancel() {
         use super::super::subscription::{SubscriptionKey, SubscriptionRegistry};

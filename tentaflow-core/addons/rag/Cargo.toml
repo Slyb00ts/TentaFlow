@@ -17,3 +17,8 @@ tentaflow-sdk-spec = { workspace = true }
 minicbor = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, default-features = true }
 serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+# Native-only: runs the addon's own SQL against its real migrations in an
+# in-memory SQLite (host fns are unavailable on the test target).
+rusqlite = { workspace = true, features = ["bundled"] }

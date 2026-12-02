@@ -532,6 +532,8 @@ export const requests = {
   encodeProjectStudioIngestCancelRequest: (projectId, jobId) => encode('ProjectStudioBody', 'IngestCancelRequest', { project_id: projectId, job_id: jobId }),
   encodeProjectStudioIngestStatusRequest: (projectId, jobId) => encode('ProjectStudioBody', 'IngestStatusRequest', { project_id: projectId, job_id: jobId }),
   encodeProjectStudioKnowledgeGraphRequest: (projectId, limit) => encode('ProjectStudioBody', 'KnowledgeGraphRequest', { project_id: projectId, limit }),
+  encodeProjectStudioTentaGrafStatusRequest: (projectId) => encode('ProjectStudioBody', 'TentaGrafStatusRequest', { project_id: projectId }),
+  encodeProjectStudioTentaGrafBuildRequest: (projectId, scope) => encode('ProjectStudioBody', 'TentaGrafBuildRequest', { project_id: projectId, scope }),
   encodeProjectStudioSourceFilesListRequest: (projectId, sourceId, offset, limit, filter) => encode('ProjectStudioBody', 'SourceFilesListRequest', { project_id: projectId, source_id: sourceId, offset, limit, filter }),
   encodeProjectStudioSourceFileDeleteRequest: (projectId, fileId) => encode('ProjectStudioBody', 'SourceFileDeleteRequest', { project_id: projectId, file_id: fileId }),
   encodeProjectStudioSourceFilePreviewRequest: (projectId, fileId, maxBytes) => encode('ProjectStudioBody', 'SourceFilePreviewRequest', { project_id: projectId, file_id: fileId, max_bytes: maxBytes }),
@@ -1191,7 +1193,7 @@ export const requests = {
     if (before !== null && !Number.isSafeInteger(before)) throw new Error(`invalid before_id: ${beforeId}`);
     return encode('ProjectStudioBody', 'ActivityListRequest', { project_id: projectId, before_id: before, limit });
   },
-  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction, ingestFlowId, searchFlowId, projectModel, summaryReasoningEffort) => {
+  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction, ingestFlowId, searchFlowId, projectModel, summaryReasoningEffort, tentagrafSearch) => {
     const raw = modulesJson?.trim();
     return encode('ProjectStudioBody', 'SettingsSaveRequest', {
       project_id: projectId,
@@ -1205,6 +1207,7 @@ export const requests = {
       search_flow_id: searchFlowId,
       project_model: projectModel,
       summary_reasoning_effort: summaryReasoningEffort,
+      tentagraf_search: tentagrafSearch,
     });
   },
   encodeProcessRequest: (variant, fieldsJson) => encodeJson('ProcessBody', variant, fieldsJson),

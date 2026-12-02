@@ -32,20 +32,15 @@ pub mod embed_chunks;
 pub mod embeddings;
 pub mod exec_command;
 pub mod task_gate;
-// Registered UNCONDITIONALLY: a seeded flow naming `graph_extract` must still
-// validate on a build without cozo (the writes inside are feature-gated).
 pub mod flow_result;
-pub mod graph_conflicts;
-pub mod graph_fact_vectors;
-pub mod graph_extract;
-#[cfg(feature = "graph")]
-pub mod graph_search;
 pub mod graphic_elements;
 pub mod interval;
+pub mod knowledge_search;
 pub mod llm;
 pub mod loop_block;
 pub mod map_block;
 pub mod memory;
+pub mod model_call;
 pub mod ocr;
 pub mod ocr_pages;
 pub mod office_extract;
@@ -59,8 +54,6 @@ pub mod pdf_rasterize;
 pub mod persist_turn;
 pub mod pii_filter;
 pub mod platform_switch;
-pub mod project_knowledge;
-pub mod rag_graphrag;
 pub mod rag_multihop;
 pub mod reranker;
 pub mod sentence_buffer;
@@ -72,6 +65,8 @@ pub mod stt;
 pub mod subagent_status;
 pub mod subflow;
 pub mod table_structure;
+pub mod tentagraf_build;
+pub mod tentagraf_openie;
 pub mod text_extract;
 pub mod tool_exec;
 pub mod trigger;
@@ -113,13 +108,9 @@ pub use embed_chunks::EmbedChunksNodeAdapter;
 pub use embeddings::EmbeddingsNodeAdapter;
 pub use exec_command::ExecCommandNodeAdapter;
 pub use flow_result::FlowResultNodeAdapter;
-pub use graph_conflicts::GraphConflictsNodeAdapter;
-pub use graph_fact_vectors::GraphFactVectorsNodeAdapter;
-pub use graph_extract::GraphExtractNodeAdapter;
-#[cfg(feature = "graph")]
-pub use graph_search::GraphSearchNodeAdapter;
 pub use graphic_elements::GraphicElementsNodeAdapter;
 pub use interval::IntervalNodeAdapter;
+pub use knowledge_search::KnowledgeSearchNodeAdapter;
 pub use llm::LlmNodeAdapter;
 pub use loop_block::LoopNodeAdapter;
 pub use map_block::MapNodeAdapter;
@@ -136,12 +127,7 @@ pub use pdf_rasterize::PdfRasterizeNodeAdapter;
 pub use persist_turn::PersistTurnNodeAdapter;
 pub use pii_filter::PiiFilterNodeAdapter;
 pub use platform_switch::PlatformSwitchNodeAdapter;
-pub use project_knowledge::ProjectKnowledgeNodeAdapter;
-pub use rag_graphrag::{RagGraphFactsNodeAdapter, RagGraphSeedNodeAdapter};
-pub use rag_multihop::{
-    RagAccumulateNodeAdapter, RagAnswerCheckNodeAdapter, RagAnswerVerdictNodeAdapter, RagFinalizeNodeAdapter, RagPlanNodeAdapter, RagJudgeNodeAdapter, RagOverviewNodeAdapter,
-    RagQuerySeedNodeAdapter,
-};
+pub use rag_multihop::{RagAccumulateNodeAdapter, RagFinalizeNodeAdapter, RagQuerySeedNodeAdapter};
 pub use reranker::RerankerNodeAdapter;
 pub use sentence_buffer::SentenceBufferNodeAdapter;
 pub use session_context::SessionContextNodeAdapter;
@@ -153,6 +139,8 @@ pub use subagent_status::SubagentStatusNodeAdapter;
 pub use subflow::SubflowNodeAdapter;
 pub use table_structure::TableStructureNodeAdapter;
 pub use task_gate::TaskGateNodeAdapter;
+pub use tentagraf_build::TentaGrafBuildNodeAdapter;
+pub use tentagraf_openie::TentaGrafOpenIeNodeAdapter;
 pub use text_extract::TextExtractNodeAdapter;
 pub use tool_exec::ToolExecNodeAdapter;
 pub use trigger::TriggerNodeAdapter;
@@ -178,6 +166,11 @@ pub(crate) struct BlockAgent {
     /// default on some servers (vLLM with Gemma 4), which made one extraction
     /// call several times longer for reasoning no block reads.
     pub reasoning_effort: Option<String>,
+    /// One-shot examples (`params_json.examples`, a list of `{user,
+    /// assistant}`), replayed to the model as real turns before the input. A
+    /// model imitates the answer it was shown far more reliably than a format
+    /// described in the prompt.
+    pub examples: Vec<crate::services::tentagraf::openie::Example>,
 }
 
 impl BlockAgent {
@@ -206,6 +199,21 @@ impl BlockAgent {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            examples: params
+                .get("examples")
+                .and_then(|v| v.as_array())
+                .map(|examples| {
+                    examples
+                        .iter()
+                        .filter_map(|example| {
+                            Some(crate::services::tentagraf::openie::Example {
+                                user: example.get("user")?.as_str()?.to_string(),
+                                assistant: example.get("assistant")?.as_str()?.to_string(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }
@@ -233,7 +241,12 @@ pub(crate) fn block_agent_at(
     else {
         return Ok(None);
     };
-    let block = &node.node_type;
+    block_agent_named(&node.node_type, agent_id).map(Some)
+}
+
+/// The agent `agent_id` for the block type `block`. A missing or disabled
+/// agent is an error, not a silent return to built-in behaviour.
+pub(crate) fn block_agent_named(block: &str, agent_id: &str) -> anyhow::Result<BlockAgent> {
     let pool = crate::db::global_pool()
         .ok_or_else(|| anyhow::anyhow!("{block}: core database unavailable"))?;
     let agent = crate::db::repository::get_agent(&pool, agent_id)?
@@ -241,7 +254,7 @@ pub(crate) fn block_agent_at(
     if !agent.is_enabled {
         anyhow::bail!("{block}: agent '{}' is disabled", agent.name);
     }
-    Ok(Some(BlockAgent::from_row(&agent)))
+    Ok(BlockAgent::from_row(&agent))
 }
 
 /// Integer setting of a block (`node.config[key]`), clamped to `min..=max`. An
@@ -297,19 +310,25 @@ pub(crate) fn setting_bool(
         .unwrap_or(default)
 }
 
-/// Fractional setting of a block, clamped to `min..=max`; an absent or
-/// non-numeric value yields `default`.
-pub(crate) fn setting_f64(
+/// Config key of a block that asks for the model its knowledge source names
+/// (a project's "Model projektu") when nothing more specific is set.
+pub(crate) const KNOWLEDGE_MODEL_SETTING: &str = "knowledge_model";
+
+/// The model the run's knowledge source names, when the block asks for it with
+/// `knowledge_model: true`. Read from the scope Core bound to the run, never
+/// from the envelope, so neither a node nor the model can choose it.
+pub(crate) fn knowledge_model<'a>(
     node: &crate::flow_engine::types::FlowNode,
-    key: &str,
-    default: f64,
-    min: f64,
-    max: f64,
-) -> f64 {
-    node.config
-        .get(key)
-        .and_then(|v| v.as_f64())
-        .filter(|n| n.is_finite())
-        .map(|n| n.clamp(min, max))
-        .unwrap_or(default)
+    ctx: &'a crate::flow_engine::node_adapter::ExecutionContext,
+) -> Option<&'a str> {
+    if !setting_bool(node, KNOWLEDGE_MODEL_SETTING, false) {
+        return None;
+    }
+    // A run over several sources takes their model only when all name the same.
+    ctx.knowledge
+        .as_deref()
+        .and_then(|scope| scope.model_hint())
+        .or_else(|| ctx.knowledge_set.as_deref().and_then(|set| set.model_hint()))
+        .filter(|model| !model.is_empty())
 }
+

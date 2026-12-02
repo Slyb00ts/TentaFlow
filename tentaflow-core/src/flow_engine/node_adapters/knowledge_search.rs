@@ -1,11 +1,10 @@
-// ===== File: flow_engine/node_adapters/project_knowledge.rs -
-// ProjectKnowledgeNodeAdapter (node_type "project_knowledge", category
-// service). Exposes a Project Studio knowledge base to flows: `search` embeds
-// the Text payload through the shared `rag-embeddings` alias (the same space
-// the project ingest writes to) and queries the project's `passages`
-// namespace; `list_sources` returns the source catalog. The executing user's
-// project membership is enforced on every call - a flow acts strictly as the
-// user, never as the platform. =====
+// ===== File: flow_engine/node_adapters/knowledge_search.rs -
+// KnowledgeSearchNodeAdapter (node_type "knowledge_search", category service).
+// Exposes a knowledge source to flows: `search` embeds the Text payload through
+// the shared `rag-embeddings` alias (the same space the ingest writes to) and
+// queries the source's `passages` namespace; `list_sources` returns its
+// document collections. The executing user's access is enforced on every call -
+// a flow acts strictly as the user, never as the platform. =====
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -16,13 +15,14 @@ use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::project_studio::{ingest, knowledge};
+use crate::services::knowledge::KnowledgeHandle;
 use crate::services::org::DEFAULT_ORG_ID;
 
-const NODE_TYPE: &str = "project_knowledge";
+const NODE_TYPE: &str = "knowledge_search";
 
-pub struct ProjectKnowledgeNodeAdapter;
+pub struct KnowledgeSearchNodeAdapter;
 
-impl ProjectKnowledgeNodeAdapter {
+impl KnowledgeSearchNodeAdapter {
     pub fn new() -> Self {
         Self
     }
@@ -33,7 +33,7 @@ impl ProjectKnowledgeNodeAdapter {
         ctx.user_id
             .as_deref()
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow!("project_knowledge requires a user identity"))
+            .ok_or_else(|| anyhow!("knowledge_search requires a user identity"))
     }
 
     fn org_scope(ctx: &ExecutionContext) -> String {
@@ -42,30 +42,29 @@ impl ProjectKnowledgeNodeAdapter {
             .unwrap_or_else(|| DEFAULT_ORG_ID.to_string())
     }
 
-    /// Node config wins; an empty config falls back to `envelope.meta
-    /// ["project_id"]`. The fallback exists for a shared system flow such as
-    /// `core:rag-query`: ONE global flow serves every project, so the project
-    /// identity must ride on the envelope seeded by the caller, not be pinned
-    /// in the graph.
-    fn pick_project_id(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
-        node.config
-            .get("project_id")
+    /// The block's own `source` handle wins; without one the block works on
+    /// the knowledge source Core bound to the run (a project chat), so one
+    /// shared flow serves every project without naming any. Nothing in the
+    /// envelope can choose the source.
+    fn pick_source(node: &FlowNode, ctx: &ExecutionContext) -> Result<KnowledgeHandle> {
+        match node
+            .config
+            .get("source")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .or_else(|| {
-                envelope
-                    .meta
-                    .get("project_id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-            })
-            .ok_or_else(|| {
-                anyhow!(
-                    "project_knowledge: no project id - config 'project_id' nor envelope.meta['project_id']"
-                )
-            })
+            .filter(|s| !s.trim().is_empty())
+        {
+            Some(raw) => KnowledgeHandle::parse(raw),
+            None => ctx
+                .knowledge
+                .as_deref()
+                .map(|scope| scope.handle())
+                .ok_or_else(|| {
+                    anyhow!(
+                        "knowledge_search: no knowledge source - set 'source' on the block or \
+                         run it where Core binds one (a project chat)"
+                    )
+                }),
+        }
     }
 
     fn pick_source_ids(node: &FlowNode) -> Vec<String> {
@@ -91,7 +90,7 @@ impl ProjectKnowledgeNodeAdapter {
             .map(|s| s.to_string())
             .ok_or_else(|| {
                 anyhow!(
-                    "project_knowledge: search requires a non-empty Text payload, got {}",
+                    "knowledge_search: search requires a non-empty Text payload, got {}",
                     envelope.payload.kind()
                 )
             })
@@ -126,13 +125,13 @@ impl ProjectKnowledgeNodeAdapter {
                 provenance: ctx.provenance(),
             })
             .await
-            .map_err(|e| dispatcher_failure("project_knowledge: query embedding", e))?;
+            .map_err(|e| dispatcher_failure("knowledge_search: query embedding", e))?;
         let query_vec = response
             .vectors
             .into_iter()
             .next()
             .filter(|v| !v.is_empty())
-            .ok_or_else(|| anyhow!("project_knowledge: query embedding empty"))?;
+            .ok_or_else(|| anyhow!("knowledge_search: query embedding empty"))?;
         ctx.usage_sink.record(&node.id, response.usage);
 
         let org = Self::org_scope(ctx);
@@ -170,14 +169,14 @@ impl ProjectKnowledgeNodeAdapter {
     }
 }
 
-impl Default for ProjectKnowledgeNodeAdapter {
+impl Default for KnowledgeSearchNodeAdapter {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[async_trait]
-impl NodeAdapter for ProjectKnowledgeNodeAdapter {
+impl NodeAdapter for KnowledgeSearchNodeAdapter {
     fn node_type(&self) -> &str {
         NODE_TYPE
     }
@@ -196,13 +195,14 @@ impl NodeAdapter for ProjectKnowledgeNodeAdapter {
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
-            .ok_or_else(|| anyhow!("project_knowledge: missing input edge"))?;
+            .ok_or_else(|| anyhow!("knowledge_search: missing input edge"))?;
         let envelope = &input.envelope;
         let mut out: FlowEnvelope = (**envelope).clone();
 
         let user_id = Self::user_scope(ctx)?;
         let org = Self::org_scope(ctx);
-        let project_id = Self::pick_project_id(node, envelope)?;
+        let source = Self::pick_source(node, ctx)?;
+        let project_id = source.project_id().to_string();
         // Membership gate BEFORE any operation - a non-member gets the same
         // error as a missing project (no existence leak).
         knowledge::require_member(&org, &project_id, user_id)?;
@@ -220,7 +220,7 @@ impl NodeAdapter for ProjectKnowledgeNodeAdapter {
             }
             other => {
                 return Err(anyhow!(
-                    "project_knowledge: unknown 'operation'='{other}' (search|list_sources)"
+                    "knowledge_search: unknown 'operation'='{other}' (search|list_sources)"
                 ))
             }
         }
@@ -324,7 +324,7 @@ mod tests {
         text: &str,
         vec: &[f32],
     ) {
-        let scope = crate::project_studio::ingest::vector_scope(project_id);
+        let scope = crate::services::knowledge::project_vector_scope(project_id);
         let specs = vec![
             FieldSpec {
                 name: "doc_id".into(),
@@ -407,9 +407,9 @@ mod tests {
     #[tokio::test]
     async fn missing_user_identity_is_an_error() {
         let ctx = stub_ctx();
-        let err = ProjectKnowledgeNodeAdapter::new()
+        let err = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": "p", "operation": "search"})),
+                &node(json!({"source": "project:p", "operation": "search"})),
                 &[input(FlowValue::Text("q".into()))],
                 &ctx,
             )
@@ -427,25 +427,25 @@ mod tests {
         let mut ctx = stub_ctx();
         ctx.user_id = Some("intruder".into());
         ctx.org_id = Some("org-1".into());
-        let err = ProjectKnowledgeNodeAdapter::new()
+        let err = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": project_id, "operation": "list_sources"})),
+                &node(json!({"source": format!("project:{project_id}"), "operation": "list_sources"})),
                 &[input(FlowValue::Empty)],
                 &ctx,
             )
             .await
             .unwrap_err();
         // Non-member and missing project produce the SAME message (no leak).
-        let missing = ProjectKnowledgeNodeAdapter::new()
+        let missing = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": "no-such-project", "operation": "list_sources"})),
+                &node(json!({"source": "project:no-such-project", "operation": "list_sources"})),
                 &[input(FlowValue::Empty)],
                 &ctx,
             )
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), missing.to_string());
-        assert!(err.to_string().contains("not found or access denied"));
+        assert!(err.to_string().contains("knowledge source not found or access denied"));
     }
 
     #[tokio::test]
@@ -471,9 +471,9 @@ mod tests {
             &[1.0, 0.0, 0.0],
         );
 
-        let out = ProjectKnowledgeNodeAdapter::new()
+        let out = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": project_id, "operation": "search", "top_k": 5})),
+                &node(json!({"source": format!("project:{project_id}"), "operation": "search", "top_k": 5})),
                 &[input(FlowValue::Text("what do the specs say?".into()))],
                 &ctx,
             )
@@ -508,27 +508,35 @@ mod tests {
         assert!(out.context.system_prompts[0].contains("[1]"));
     }
 
-    /// A shared system flow (`core:rag-query`): ONE global flow serves every
-    /// project, so the node must resolve the project from
-    /// `envelope.meta["project_id"]` when the config leaves it empty. Missing
-    /// both is a hard error.
+    /// A shared flow serves every project: with no `source` on the block it
+    /// works on the source Core bound to the run. A `project_id` in the
+    /// envelope - which every node and the model can write - chooses nothing,
+    /// and without a bound source the block refuses.
     #[tokio::test]
-    async fn project_id_falls_back_to_envelope_meta() {
+    async fn the_source_comes_from_the_run_never_from_the_envelope() {
         let project_id = seed_project("owner-4", &[]);
+        let other = seed_project("owner-4", &[]);
         let pool = project_db::open(&project_id).expect("open project pool");
-        repository::create_source(&pool, "src-m", "document", "Meta docs", "{}", "owner-4")
+        repository::create_source(&pool, "src-m", "document", "Bound docs", "{}", "owner-4")
             .expect("create source");
+        let other_pool = project_db::open(&other).expect("open other pool");
+        repository::create_source(&other_pool, "src-o", "document", "Other", "{}", "owner-4")
+            .expect("create other source");
 
         let mut ctx = stub_ctx();
         ctx.user_id = Some("owner-4".into());
         ctx.org_id = Some("org-1".into());
+        ctx.knowledge = Some(Arc::new(
+            crate::services::knowledge::KnowledgeScope::for_project("org-1", &project_id, "owner-4")
+                .expect("bound scope"),
+        ));
 
         let mut env = FlowEnvelope::empty();
-        env.meta
-            .insert("project_id".into(), json!(project_id.clone()));
-        let out = ProjectKnowledgeNodeAdapter::new()
+        env.meta.insert("project_id".into(), json!(other.clone()));
+        env.meta.insert("knowledge".into(), json!({"source_id": other.clone()}));
+        let out = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": "", "operation": "list_sources"})),
+                &node(json!({"source": "", "operation": "list_sources"})),
                 &[NodeInput {
                     from_node_id: "trigger".into(),
                     from_port: "full".into(),
@@ -537,27 +545,32 @@ mod tests {
                 &ctx,
             )
             .await
-            .expect("list_sources via meta project_id");
+            .expect("list_sources of the bound source");
         match &out.payload {
             FlowValue::Json(v) => {
+                assert_eq!(v["sources"].as_array().map(Vec::len), Some(1));
                 assert_eq!(v["sources"][0]["source_id"].as_str(), Some("src-m"));
             }
             other => panic!("expected Json, got {other:?}"),
         }
 
-        // Neither config nor meta → explicit error naming both channels.
-        let err = ProjectKnowledgeNodeAdapter::new()
+        // Without a bound source the envelope still chooses nothing.
+        ctx.knowledge = None;
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("project_id".into(), json!(other));
+        let err = KnowledgeSearchNodeAdapter::new()
             .execute(
                 &node(json!({"operation": "list_sources"})),
-                &[input(FlowValue::Empty)],
+                &[NodeInput {
+                    from_node_id: "trigger".into(),
+                    from_port: "full".into(),
+                    envelope: Arc::new(env),
+                }],
                 &ctx,
             )
             .await
             .unwrap_err();
-        assert!(
-            err.to_string().contains("envelope.meta['project_id']"),
-            "was: {err}"
-        );
+        assert!(err.to_string().contains("no knowledge source"), "was: {err}");
     }
 
     #[tokio::test]
@@ -571,9 +584,9 @@ mod tests {
         ctx.user_id = Some("owner-2".into());
         ctx.org_id = Some("org-1".into());
 
-        let out = ProjectKnowledgeNodeAdapter::new()
+        let out = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": project_id, "operation": "list_sources"})),
+                &node(json!({"source": format!("project:{project_id}"), "operation": "list_sources"})),
                 &[input(FlowValue::Empty)],
                 &ctx,
             )
@@ -599,9 +612,9 @@ mod tests {
             vector: vec![1.0, 0.0],
         });
 
-        let out = ProjectKnowledgeNodeAdapter::new()
+        let out = KnowledgeSearchNodeAdapter::new()
             .execute(
-                &node(json!({"project_id": project_id})),
+                &node(json!({"source": format!("project:{project_id}")})),
                 &[input(FlowValue::Text("anything".into()))],
                 &ctx,
             )
@@ -657,10 +670,10 @@ mod tests {
                 None,
                 Arc::new(String::new),
             ));
-            let selected = node(json!({"project_id":project_id,"operation":"search"}));
+            let selected = node(json!({"source": format!("project:{project_id}"), "operation": "search"}));
             let request = input(FlowValue::Text("private project specification".into()));
             let search = tokio::spawn(async move {
-                ProjectKnowledgeNodeAdapter::new()
+                KnowledgeSearchNodeAdapter::new()
                     .execute(&selected, &[request], &ctx)
                     .await
             });
@@ -682,7 +695,7 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .starts_with("project not found or access denied"),
+                    .starts_with("knowledge source not found or access denied"),
                 "{error}"
             );
             assert!(!error.to_string().contains("PRIVATE-ADAPTER-PASSAGE"));

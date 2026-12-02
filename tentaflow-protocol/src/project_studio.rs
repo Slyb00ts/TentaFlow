@@ -361,17 +361,50 @@ pub struct TagInfo {
     pub usage_count: u32,
 }
 
-/// One entity of a project's knowledge graph.
+/// One entity of a project's TentaGraf.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KnowledgeGraphEntity {
     /// Normalized key relations refer to.
     pub id: String,
     /// The name as the documents wrote it.
     pub name: String,
-    /// Entity type as the extractor named it ("osoba", "organizacja", …).
+    /// Always empty: TentaGraf entities carry no type. Kept because fields of
+    /// the wire are never removed.
     pub kind: String,
     /// How many of the project's files name this entity.
     pub file_count: u32,
+    /// How many fragments name this entity (its specificity in the graph).
+    #[serde(default)]
+    pub passage_count: u32,
+}
+
+/// TentaGraf status of a project, with what each build would cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TentaGrafStatus {
+    /// `ready` | `incomplete` | `stale` | `building` | `failed`.
+    pub state: String,
+    /// Whether the project builds TentaGraf while indexing.
+    pub enabled: bool,
+    /// Indexed (`ready`) files of the project.
+    pub files_ready: u32,
+    /// Of those, files without a ready graph.
+    pub files_without_graph: u32,
+    pub documents_ready: u32,
+    pub documents_failed: u32,
+    pub passages: u64,
+    pub entities: u64,
+    pub facts: u64,
+    pub synonyms: u64,
+    pub graph_version: u64,
+    /// Embedding model the graph vectors were computed with.
+    pub embedding_model: String,
+    /// Fragments a `missing` / `failed` / `all` build would read with the
+    /// model (two calls each at most; fragments in the cache cost none).
+    pub missing_fragments: u64,
+    pub failed_fragments: u64,
+    pub all_fragments: u64,
+    /// Texts a `reembed` would embed again (fragments, entities, facts).
+    pub reembed_texts: u64,
 }
 
 /// One stated relation between two entities (`source -[relation]-> target`).
@@ -425,6 +458,11 @@ pub struct ProjectSettings {
     /// is sent and the model keeps its own default.
     #[serde(default)]
     pub summary_reasoning_effort: String,
+    /// Whether a search in this project's knowledge adds the TentaGraf's
+    /// passage ranking. Appended field; `false` is also what a project that
+    /// never set it gets.
+    #[serde(default)]
+    pub tentagraf_search: bool,
 }
 
 /// Attachment reference stored on cases, run items, steps and tasks.
@@ -1461,6 +1499,9 @@ pub enum ProjectStudioPayload {
         /// level again.
         #[serde(default)]
         summary_reasoning_effort: Option<String>,
+        /// Search with the TentaGraf. `None` leaves the stored value alone.
+        #[serde(default)]
+        tentagraf_search: Option<bool>,
     },
     SettingsSaveResult {
         ok: bool,
@@ -2886,9 +2927,30 @@ pub enum ProjectStudioPayload {
         relations: Vec<KnowledgeGraphRelation>,
         entity_total: u64,
         relation_total: u64,
-        /// Stated facts held back until their relation recurs in the project.
+        /// Always 0: TentaGraf holds no facts back. Kept because fields of the
+        /// wire are never removed.
         #[serde(default)]
         pending_total: u64,
+    },
+    /// TentaGraf status of a project.
+    TentaGrafStatusRequest {
+        project_id: String,
+    },
+    TentaGrafStatusResponse {
+        status: TentaGrafStatus,
+    },
+    /// Queues a TentaGraf build. `scope`: `missing` | `failed` | `all` builds
+    /// the graph of indexed files without writing their dense index again,
+    /// `reembed` recomputes the graph's vectors with the current embedding
+    /// model (no language model call).
+    TentaGrafBuildRequest {
+        project_id: String,
+        scope: String,
+    },
+    /// The jobs queued, one per source with files to build (or one for
+    /// `reembed`); empty when there was nothing to build.
+    TentaGrafBuildResponse {
+        job_ids: Vec<String>,
     },
 }
 
@@ -3078,6 +3140,30 @@ mod tests {
             ),
             "SourcesListResponse wire drift"
         );
+
+        // TentaGrafBuildRequest - the build of a project's graph, appended at
+        // the end of the enum (name + field set).
+        let build = ProjectStudioPayload::TentaGrafBuildRequest {
+            project_id: "p1".to_string(),
+            scope: "missing".to_string(),
+        };
+        let bytes = crate::cbor::encode(&build).expect("encode");
+        assert_eq!(
+            bytes,
+            hex_bytes(
+                "a17554656e7461477261664275696c6452657175657374a26a70726f6a6563745f69646270316573636f7065676d697373696e67"
+            ),
+            "TentaGrafBuildRequest wire drift"
+        );
+        // An entity sent by a peer that predates `passage_count` still decodes.
+        let old_entity: KnowledgeGraphEntity = crate::cbor::decode(
+            &crate::cbor::encode(&serde_json::json!({
+                "id": "e1", "name": "Norda", "kind": "", "file_count": 2
+            }))
+            .expect("encode"),
+        )
+        .expect("an entity without passage_count decodes");
+        assert_eq!(old_entity.passage_count, 0);
 
         // F2: CasesListRequest - pins the first appended F2 variant (name +
         // full field set with defaulted filters).

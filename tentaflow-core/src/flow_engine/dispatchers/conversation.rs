@@ -21,6 +21,9 @@ pub trait ConversationHistoryStore: Send + Sync {
     /// Pobierz ostatnie `limit` wiadomości dla sesji. Pusta lista gdy brak.
     async fn recent(&self, session_id: &str, limit: u32) -> Result<Vec<ChatMessage>>;
 
+    /// Number of stored messages of the session.
+    async fn count(&self, session_id: &str) -> Result<u64>;
+
     /// Dopisz pojedynczą wiadomość do historii (durable).
     async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()>;
 

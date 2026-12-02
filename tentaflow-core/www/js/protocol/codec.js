@@ -7831,6 +7831,25 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  /** MessageBody::ProjectStudioBody(TentaGrafStatusRequest). payload: { projectId }. */
+  projectStudioTentaGrafStatusRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioTentaGrafStatusRequest(
+      String(payload.projectId ?? payload.project_id ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** MessageBody::ProjectStudioBody(TentaGrafBuildRequest). payload: { projectId, scope: missing|failed|all|reembed }. */
+  projectStudioTentaGrafBuildRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioTentaGrafBuildRequest(
+      String(payload.projectId ?? payload.project_id ?? ''),
+      String(payload.scope ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourceFilesListRequest). payload: { projectId, sourceId, offset, limit, filter? }. */
   projectStudioSourceFilesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -7957,7 +7976,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) - partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel?, summaryReasoningEffort? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
+  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) - partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel?, summaryReasoningEffort?, tentagrafSearch? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle, `tentagrafSearch` the switch that adds the graph to the project's search. */
   projectStudioSettingsSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     let agentsJson;
@@ -7976,6 +7995,8 @@ export const encode = {
     const optionalString = (value) => (value == null ? undefined : String(value));
     const rawGraph = payload.graphExtraction ?? payload.graph_extraction;
     const graphExtraction = rawGraph == null ? undefined : Boolean(rawGraph);
+    const rawGraphSearch = payload.tentagrafSearch ?? payload.tentagraf_search;
+    const tentagrafSearch = rawGraphSearch == null ? undefined : Boolean(rawGraphSearch);
     const body = requests.encodeProjectStudioSettingsSaveRequest(
       String(payload.projectId ?? payload.project_id ?? ''),
       payload.name == null ? undefined : String(payload.name),
@@ -7988,6 +8009,7 @@ export const encode = {
       optionalString(payload.searchFlowId),
       optionalString(payload.projectModel),
       optionalString(payload.summaryReasoningEffort),
+      tentagrafSearch,
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },

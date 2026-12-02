@@ -10,11 +10,7 @@
 mod ui;
 
 use tentaflow_addon_sdk::prelude::*;
-use tentaflow_addon_sdk::{
-    graph_delete_edge, graph_delete_node, graph_neighbors,
-    graph_upsert_edge, graph_upsert_node, vector_delete, vector_upsert, GraphDirection, GraphNode,
-    GraphProp, Provenance, VectorField, VectorFieldValue,
-};
+use tentaflow_addon_sdk::{vector_delete, vector_upsert, VectorField, VectorFieldValue};
 
 // Niskopoziomowy binding llm_generate z pelnym ABI (model + opcje) - dokladnie
 // ten sam mechanizm embeddingow co addon embeddings-chunker (Core routuje na
@@ -52,15 +48,6 @@ const EMBED_DIM_STATE_KEY: &str = "embed_dimensions";
 
 // --- Ekstrakcja encji/relacji do grafu wiedzy (GraphRAG, Etap 2 / slice E3.0) ---
 
-/// Nazwa kolekcji grafowej aktywnego widoku (zgodna z [[graph_collection]] w
-/// manifescie). 'kg_active' zawiera TYLKO aktywne fakty (w D1 = wszystkie); jest
-/// odtwarzalna materializacja outboxu, a zrodlem prawdy jest SQLite addona (R1/R2).
-const KG_COLLECTION: &str = "kg_active";
-
-/// Wersja ekstraktora - wpisywana w provenance kazdego wezla/krawedzi, by mozna
-/// bylo pozniej (re)ekstrahowac i odroznic generacje faktow.
-const EXTRACTOR_VERSION: &str = "rag-e3.0";
-
 /// Bufor na odpowiedz ekstrakcji (JSON z lista encji/relacji - kilka KB wystarcza,
 /// ale dajemy zapas na wieksze chunki).
 const EXTRACT_BUFFER_SIZE: usize = 65_536;
@@ -70,7 +57,7 @@ const DEFAULT_CONFIDENCE: f32 = 0.6;
 
 /// Domyslny prog tau Thematic Denoising (D2): schemat (head_type, relation,
 /// tail_type) staje sie 'stable' dopiero gdy freq >= tau. Dopoki jest 'candidate',
-/// jego krawedzie NIE trafiaja do 'kg_active' (sa zapisane w SQLite z active=0), wiec
+/// jego krawedzie NIE sa aktywne (sa zapisane w SQLite z active=0), wiec
 /// schematy szumowe (pojedyncze wystapienia) nie zatruwaja retrievalu. tau=1 = denoising
 /// wylaczony (wszystko od razu stable - sensowne dla telefonu/malego korpusu).
 const DEFAULT_DENOISING_THRESHOLD: u64 = 2;
@@ -165,7 +152,7 @@ pub extern "C" fn on_start() -> i32 {
     // wolalny przez Scheduler (interval) ORAZ recznie do testow/debugu.
     register_tool(
         "conflict_resolve",
-        "A_res (LLM): adjudykuje OTWARTE konflikty (z conflict_scan) evidence-driven przez rag-llm. Dla każdego konfliktu zbiera pasaże źródłowe, prosi LLM o decyzję (keep_winner/temporal_split/merge_entities/escalate) i stosuje ją ODWRACALNIE (tombstone przegranych przez outbox). Batch z twardym capem kosztu, cache po zbiorze faktów, claim exactly-once.",
+        "A_res (LLM): adjudykuje OTWARTE konflikty (z conflict_scan) evidence-driven przez rag-llm. Dla każdego konfliktu zbiera pasaże źródłowe, prosi LLM o decyzję (keep_winner/temporal_split/merge_entities/escalate) i stosuje ją ODWRACALNIE (dezaktywacja przegranych). Batch z twardym capem kosztu, cache po zbiorze faktów, claim exactly-once.",
         json!({
             "type": "object",
             "properties": {
@@ -179,7 +166,7 @@ pub extern "C" fn on_start() -> i32 {
     // Wolalny przez Scheduler (interval) ORAZ recznie. Konsumuje tez konflikty merge_pending z A_res.
     register_tool(
         "entity_merge_scan",
-        "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie, przez outbox), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res.",
+        "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res.",
         json!({
             "type": "object",
             "properties": {
@@ -189,10 +176,10 @@ pub extern "C" fn on_start() -> i32 {
         }),
     );
 
-    // Odwracalnosc (R5): cofniecie zastosowanego merge encji z entity_merge_log (inverse-outbox).
+    // Odwracalnosc (R5): cofniecie zastosowanego merge encji z entity_merge_log.
     register_tool(
         "entity_merge_undo",
-        "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza inverse-outbox (przywraca krawędzie aliasu, kasuje dodane kanoniczne gdy nie są współdzielone), oznacza alias 'reverted'.",
+        "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza stan sprzed scalenia (przywraca krawędzie aliasu, kasuje dodane kanoniczne gdy nie są współdzielone), oznacza alias 'reverted'.",
         json!({
             "type": "object",
             "properties": { "alias_id": {"type": "string"} },
@@ -854,7 +841,7 @@ fn run_ingest_pipeline(
 
     if graph_on {
         // Reconcile na starcie (samonaprawa po crashu): domyka zalegle promocje/
-        // aktywacje i re-drain outboxu (applied=0) sprzed crashu, zanim dolozymy fakty.
+        // aktywacje sprzed crashu, zanim dolozymy fakty.
         if let Err(e) = reconcile_schemas() {
             graph_partial = true;
             log::warn(&format!(
@@ -1038,13 +1025,9 @@ fn cleanup_document_artifacts(document_id: &str) -> Result<(), String> {
         }
     }
 
-    // Odwracalny cleanup grafu: skasuj wezly/krawedzie wniesione przez ten dokument
-    // wg rejestru graph_artifacts. Krawedzie kasujemy PRZED wezlami (kasowanie wezla
-    // i tak usuwa incydentne krawedzie, ale jawne usuniecie krawedzi czysci te,
-    // ktorych konce wspoldziela inny dokument i nie powinny zniknac).
-    // Cleanup grafu jest KRYTYCZNY dla spojnosci (graf TYLKO przez outbox, refcount):
-    // jego blad przerywa cala operacje, by caller nie usunal wiersza dokumentu nad
-    // osieroconym grafem.
+    // Cleanup grafu: usun wiersze rejestru graph_artifacts tego dokumentu. Jego blad
+    // przerywa cala operacje, by caller nie usunal wiersza dokumentu nad osieroconymi
+    // artefaktami grafu.
     cleanup_document_graph(document_id)?;
 
     // Na koncu usun chunki dokumentu. Blad tego DELETE tez przerywa - chunki bez
@@ -1057,106 +1040,24 @@ fn cleanup_document_artifacts(document_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Kasuje artefakty grafu dokumentu (kolekcja 'kg_active') po rejestrze graph_artifacts
-/// z REFCOUNTEM i czysci wlasne wiersze rejestru. Idempotentny - wolany przy
-/// re-ingescie i cleanup-on-failure.
-///
-/// Wezly/krawedzie maja id = znormalizowana nazwa, wiec sa WSPOLDZIELONE miedzy
-/// dokumentami. Kasujemy je z grafu TYLKO gdy zaden inny dokument ich juz nie
-/// referuje (refcount po rejestrze == 0). Inaczej zostawiamy je w grafie, bo nalezą
-/// tez do innego dokumentu (multi-doc GraphRAG). Refcount liczymy PRZED usunieciem
-/// wlasnych wierszy (z warunkiem document_id != self).
-///
-/// R1: graf jest mutowany WYLACZNIE przez outbox. Cleanup NIE wola graph_delete_*
-/// wprost - enqueue'uje intencje delete_node/delete_edge do graph_outbox (applied=0)
-/// w TEJ SAMEJ transakcji SQLite co usuniecie wierszy graph_artifacts (atomowo), a
-/// nastepnie woła drain. Logika refcountu jest bez zmian - zmienia sie tylko SPOSOB
-/// usuniecia z grafu (outbox zamiast direct). Bez tego direct-delete kasowal graf z
-/// pominieciem outboxu, wiec re-ingest tego samego faktu (partial-unique dedup) nie
-/// tworzyl nowego pending i graf nie wracal - łamało R1/R3.
+/// Statement of `cleanup_document_graph`, bound to the document id.
+const CLEANUP_DOCUMENT_GRAPH_SQL: &str = "DELETE FROM graph_artifacts WHERE document_id = ?";
+
+/// Drops the document's rows from the graph_artifacts registry. Idempotent - called
+/// on re-ingest and on cleanup-on-failure. Nodes and edges are shared between
+/// documents (ids are normalized names); a row of another document keeps them
+/// in the neighbourhood the explorer reads, so only this document's rows go.
 fn cleanup_document_graph(document_id: &str) -> Result<(), String> {
-    let now = now_unix();
-    let mut tx: Vec<(String, Vec<SqlValue>)> = Vec::new();
-
-    // Blocker 3 (wyscig cleanup<->merge): cala decyzja co usunac jest podejmowana w SQL WEWNATRZ
-    // jednej sql_transaction (BEGIN IMMEDIATE), BEZ zadnych pre-tx odczytow sterujacych zapisem.
-    // Dawniej cleanup enumerowal krawedzie i robil resolve_edge_redirect POZA tx, potem dopiero
-    // otwieral tx - przeplot mogl wygladac tak: cleanup czyta stary alias bez redirectu, merge
-    // commituje redirect na kanoniczny, cleanup w tx kasuje wiersze dokumentu i kanoniczna krawedz
-    // zostaje jako stale materializacja. Teraz enqueue jest INSERT...SELECT czytajacym graph_artifacts
-    // W TEJ SAMEJ serializowanej tx, wiec widzi juz-zcommitowane przepisanie merge'u na kanoniczne
-    // klucze (merge przepisuje graph_artifacts dokumentu na kanoniczne src/rel/dst w SWOJEJ tx).
-    // Dzieki temu resolve_edge_redirect/resolve_node_redirect sa tu ZBEDNE.
-    //
-    // dedup_key/payload outboxu budowane SA czystym SQL z kolumn graph_artifacts:
-    //   * dedup_key = canonical_key([op, collection, klucz]) - length-prefixed po BAJTACH; w SQL
-    //     length(CAST(x AS BLOB)) zwraca bajty (= Rust str::len), wiec klucz jest IDENTYCZNY z tym
-    //     budowanym w outbox_dedup_key (spojny INSERT OR IGNORE po partial-unique applied=0).
-    //   * payload = json_object(...) (JSON1 z bundled SQLite) - ten sam ksztalt co outbox_delete_*.
-    // Kolejnosc: najpierw enqueue (warunek NOT EXISTS musi jeszcze widziec wlasne wiersze dokumentu,
-    // by liczyc TYLKO inne dokumenty przez document_id<>:doc), potem DELETE wierszy tego dokumentu.
-
-    // (1) enqueue delete_edge dla krawedzi, ktorych ZADEN inny dokument nie trzyma.
-    tx.push((
-        format!(
-            "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-             SELECT DISTINCT \
-               {edge_dedup}, 'delete_edge', '{coll}', \
-               json_object('src', ga.src, 'rel', ga.rel, 'dst', ga.dst), 0, ? \
-             FROM graph_artifacts ga \
-             WHERE ga.document_id = ? AND ga.kind = 'edge' \
-               AND NOT EXISTS (SELECT 1 FROM graph_artifacts o \
-                 WHERE o.kind = 'edge' AND o.src = ga.src AND o.rel = ga.rel AND o.dst = ga.dst \
-                   AND o.document_id <> ga.document_id)",
-            edge_dedup = sql_delete_edge_dedup_expr("ga.src", "ga.rel", "ga.dst"),
-            coll = KG_COLLECTION,
-        ),
-        vec![SqlValue::I64(now), SqlValue::String(document_id.to_string())],
-    ));
-
-    // (2) enqueue delete_node dla wezlow, ktorych ZADEN inny dokument nie trzyma.
-    tx.push((
-        format!(
-            "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-             SELECT DISTINCT \
-               {node_dedup}, 'delete_node', '{coll}', \
-               json_object('id', ga.n_id), 0, ? \
-             FROM graph_artifacts ga \
-             WHERE ga.document_id = ? AND ga.kind = 'node' \
-               AND NOT EXISTS (SELECT 1 FROM graph_artifacts o \
-                 WHERE o.kind = 'node' AND o.n_id = ga.n_id AND o.document_id <> ga.document_id)",
-            node_dedup = sql_delete_node_dedup_expr("ga.n_id"),
-            coll = KG_COLLECTION,
-        ),
-        vec![SqlValue::I64(now), SqlValue::String(document_id.to_string())],
-    ));
-
-    // (3) Usun rejestr dokumentu w TEJ SAMEJ tx co enqueue - atomowo.
-    tx.push((
-        "DELETE FROM graph_artifacts WHERE document_id = ?".to_string(),
-        vec![SqlValue::String(document_id.to_string())],
-    ));
-
-    let stmts: Vec<(&str, &[SqlValue])> =
-        tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
-    if let Err(e) = sql_transaction(&stmts) {
-        // Zapis intencji delete do outboxu jest atomowy z usunieciem rejestru
-        // graph_artifacts; gdy padnie, NIC nie zostalo zmienione - zwracamy blad,
-        // by caller PRZERWAL usuwanie dokumentu (inaczej powstalyby osierocone
-        // artefakty grafu wzgledem skasowanego wiersza dokumentu).
-        let msg = format!("cleanup grafu dokumentu '{document_id}' (zapis outboxu) nieudany: {e}");
+    sql_exec(
+        CLEANUP_DOCUMENT_GRAPH_SQL,
+        &[SqlValue::String(document_id.to_string())],
+    )
+    .map(|_| ())
+    .map_err(|e| {
+        let msg = format!("cleanup grafu dokumentu '{document_id}' nieudany: {e}");
         log::warn(&format!("rag: {msg}"));
-        return Err(msg);
-    }
-
-    // Materializacja delete'ow z trwalej kolejki. Crash przed/podczas drainu jest
-    // odtwarzalny (re-drain domknie applied=0) - drain NIE jest blokujacy dla
-    // spojnosci (intencje sa juz trwale w outboxie), wiec jego blad logujemy, ale
-    // NIE przerywamy usuwania dokumentu (kolejny drain domknie zaleglosci).
-    if let Err(e) = drain_graph_outbox() {
-        log::warn(&format!("rag: drain cleanupu dokumentu '{document_id}' nieudany (domknie nastepny drain): {e}"));
-    }
-    Ok(())
+        msg
+    })
 }
 
 /// Lista dokumentow w kolekcji.
@@ -1265,7 +1166,7 @@ fn sanitize_page(params: &Value) -> (i64, i64) {
 fn register_read_side_tools() {
     register_tool(
         "delete_collection",
-        "Usuwa kolekcję wraz z dokumentami, chunkami, wektorami i artefaktami grafu (kaskada, odwracalny cleanup grafu przez outbox).",
+        "Usuwa kolekcję wraz z dokumentami, chunkami, wektorami i artefaktami grafu (kaskada, z cleanupem artefaktów grafu).",
         json!({"type": "object", "properties": {"collection_id": {"type": "string"}}, "required": ["collection_id"]}),
     );
     register_tool(
@@ -1290,12 +1191,12 @@ fn register_read_side_tools() {
     );
     register_tool(
         "resolve_escalated",
-        "Ręczne rozstrzygnięcie eskalowanego konfliktu (escalated -> resolved): keep_winner (winner_fact_key) tombstone'uje przegranych ODWRACALNIE przez outbox, albo dismiss (zamyka bez zmiany faktów).",
+        "Ręczne rozstrzygnięcie eskalowanego konfliktu (escalated -> resolved): keep_winner (winner_fact_key) dezaktywuje przegranych ODWRACALNIE, albo dismiss (zamyka bez zmiany faktów).",
         json!({"type": "object", "properties": {"conflict_id": {"type": "integer"}, "action": {"type": "string", "enum": ["keep_winner", "dismiss"]}, "winner_fact_key": {"type": "string"}}, "required": ["conflict_id", "action"]}),
     );
     register_tool(
         "graph_explore",
-        "Eksplorator grafu: sąsiedztwo encji w 'kg_active' (po node_id albo zapytaniu tekstowym dopasowanym do nazwy węzła), z faktami i provenance. Cap węzłów/krawędzi.",
+        "Eksplorator grafu: sąsiedztwo encji wśród aktywnych faktów (po node_id albo zapytaniu tekstowym dopasowanym do nazwy węzła), z faktami i dokumentem źródłowym. Cap węzłów/krawędzi.",
         json!({"type": "object", "properties": {"entity_query": {"type": "string"}, "node_id": {"type": "string"}, "depth": {"type": "integer"}, "limit": {"type": "integer"}}}),
     );
 }
@@ -1319,8 +1220,8 @@ fn handle_delete_collection(params: &Value) -> Value {
         Err(e) => return err(&format!("Błąd weryfikacji kolekcji: {e}")),
     }
 
-    // Cleanup grafu/wektorow/chunkow per dokument (musi przejsc przez logike refcountu
-    // i outboxu - bezposrednie DELETE z SQL zostawiloby orphan wektory i graf).
+    // Cleanup grafu/wektorow/chunkow per dokument (bezposrednie DELETE z SQL
+    // zostawiloby osierocone wektory i artefakty grafu).
     let doc_ids: Vec<String> = match sql_query(
         "SELECT id FROM documents WHERE collection_id = ?",
         &[SqlValue::String(collection_id.to_string())],
@@ -1334,8 +1235,8 @@ fn handle_delete_collection(params: &Value) -> Value {
 
     let doc_count = doc_ids.len();
     for doc_id in &doc_ids {
-        // Per-dokument: blad cleanupu grafu/outboxu PRZERYWA kaskade z jasnym bledem.
-        // Nie usuwamy wiersza dokumentu (ani kolekcji) jesli graf/outbox nie zostal
+        // Per-dokument: blad cleanupu grafu PRZERYWA kaskade z jasnym bledem.
+        // Nie usuwamy wiersza dokumentu (ani kolekcji) jesli graf nie zostal
         // spojnie wyczyszczony - inaczej zostalyby osierocone artefakty grafu. Juz
         // usuniete (wczesniejsze) dokumenty pozostaja usuniete; kolekcja zostaje, bo
         // jej DELETE jest na koncu - admin moze ponowic.
@@ -1382,9 +1283,8 @@ fn handle_delete_document(params: &Value) -> Value {
         Err(e) => return err(&format!("Błąd weryfikacji dokumentu: {e}")),
     }
 
-    // Blad cleanupu grafu/outboxu PRZERYWA usuwanie - nie usuwamy wiersza dokumentu
-    // nad osieroconymi artefaktami grafu (inwariant: graf TYLKO przez outbox, spojny
-    // refcount). Admin moze ponowic po usunieciu przyczyny.
+    // Blad cleanupu grafu PRZERYWA usuwanie - nie usuwamy wiersza dokumentu nad
+    // osieroconymi artefaktami grafu. Admin moze ponowic po usunieciu przyczyny.
     if let Err(e) = cleanup_document_artifacts(document_id) {
         return err(&format!("Cleanup dokumentu nieudany; usuwanie przerwane: {e}"));
     }
@@ -1628,14 +1528,14 @@ fn collect_fact_evidence_passages(fact_key: &str) -> Vec<Value> {
 
 /// Reczne rozstrzygniecie ESKALOWANEGO konfliktu (panel D7). Dwie akcje:
 /// - keep_winner: zwyciezca = winner_fact_key; przegranych (czlonkowie != winner)
-///   dezaktywujemy (active=0, conflict_state='resolved_loser') i tombstone'ujemy ich
-///   krawedzie przez graph_outbox (ODWRACALNE - jak A_res). Status -> 'resolved_auto'.
+///   dezaktywujemy (active=0, conflict_state='resolved_loser'; ODWRACALNE - jak A_res).
+///   Status -> 'resolved_auto'.
 /// - dismiss: zamkniecie bez zmiany faktow (status -> 'resolved_auto', decision z
 ///   action='dismiss') - admin uznaje, ze konflikt nie wymaga zmiany grafu.
 ///
 /// Konflikt musi byc 'escalated' (reczna sciezka dotyczy WYLACZNIE eskalacji).
 ///
-/// Czy TA proba domknela konflikt: po atomowej tx (finalize + tombstone w jednej
+/// Czy TA proba domknela konflikt: po atomowej tx (finalize + deaktywacja w jednej
 /// sql_transaction, kazdy guard na status='escalated' AND members_rev=:rev0) suma
 /// rows_affected w `run_escalated_apply` rozstrzyga sukces (affected>0 => TA proba
 /// zastosowala; affected==0 => no-op cudzej proby/zmiany zbioru). Audit TYLKO gdy
@@ -1651,7 +1551,7 @@ fn handle_resolve_escalated(params: &Value) -> Value {
     };
 
     // rev0: snapshot members_rev odczytany RAZEM ze stanem konfliktu. Wszystkie
-    // writy (tombstone przegranych + finalize) warunkujemy na members_rev=:rev0,
+    // writy (deaktywacja przegranych + finalize) warunkujemy na members_rev=:rev0,
     // wiec gdy zbior czlonkow zmieni sie miedzy odczytem a apply (D3 doklejil
     // czlonka), apply jest NO-OPem i konflikt zostaje 'escalated' do ponownego
     // recznego rozstrzygniecia na pelnym zbiorze (wzor D4 run_owned_apply).
@@ -1672,7 +1572,7 @@ fn handle_resolve_escalated(params: &Value) -> Value {
         return err("Ręczne rozstrzygnięcie dotyczy tylko konfliktów 'escalated'");
     }
 
-    // Fakty grupy (z fact_state) - potrzebne do tombstone'u przegranych i audytu.
+    // Fakty grupy (z fact_state) - potrzebne do deaktywacji przegranych i audytu.
     let facts = match collect_conflict_facts(&dedup_key) {
         Ok(f) => f,
         Err(e) => return err(&format!("Błąd odczytu faktów konfliktu: {e}")),
@@ -1698,33 +1598,20 @@ fn handle_resolve_escalated(params: &Value) -> Value {
             });
 
             // ATOMOWO (jedna sql_transaction, BEGIN IMMEDIATE): deaktywacja przegranych +
-            // enqueue tombstone (delete_edge, outbox applied=0) + finalize escalated->
-            // resolved_auto. KAZDY write warunkowany EXISTS(status='escalated' AND
-            // members_rev=:rev0), wiec albo wszystko sie aplikuje (zwyciezca CAS), albo
-            // nic (rollback). Eliminuje wczesniejszy split (osobny finalize + osobna tx
-            // tombstone), w ktorym blad tombstone zostawial konflikt resolved_auto BEZ
-            // tombstone (zlamany inwariant loser-active=0 <=> tombstone enqueued, a retry
-            // odrzucal bo status!=escalated). Inwariant trzyma teraz transakcyjnosc.
+            // finalize escalated->resolved_auto. KAZDY write warunkowany
+            // EXISTS(status='escalated' AND members_rev=:rev0), wiec albo wszystko sie
+            // aplikuje (zwyciezca CAS), albo nic (rollback).
             let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
             for loser in &losers {
                 stmts.push(escalated_deactivate_loser_stmt(
                     conflict_id, rev0, &loser.fact_key, now,
-                ));
-                stmts.push(escalated_enqueue_tombstone_stmt(
-                    conflict_id, rev0, &loser.head_id, &loser.rel, &loser.tail_id, now,
                 ));
             }
             stmts.push(escalated_finalize_stmt(conflict_id, rev0, &decision, now));
 
             match run_escalated_apply(conflict_id, rev0, &stmts) {
                 Ok(true) => {
-                    // TA proba domknela konflikt - materializuj tombstone'y (idempotentna,
-                    // re-drain domknie po crashu) i audytuj WLASNA decyzje.
-                    if let Err(e) = drain_graph_outbox() {
-                        log::warn(&format!(
-                            "rag: resolve_escalated drain tombstone'ow konfliktu id={conflict_id} nieudany (domknie nastepny drain): {e}"
-                        ));
-                    }
+                    // TA proba domknela konflikt - audytuj WLASNA decyzje.
                     audit_decision(conflict_id, "keep_winner_manual", &head_id, &rel, false, &members);
                     json!({"ok": true, "data": {"conflict_id": conflict_id, "status": "resolved_auto", "action": "keep_winner"}})
                 }
@@ -1780,43 +1667,9 @@ fn escalated_deactivate_loser_stmt(
     )
 }
 
-/// Statement enqueue tombstone (delete_edge) przegranego dla recznej sciezki, warunkowany
-/// na status='escalated' AND members_rev=:rev0 (mirror deaktywacji - inwariant loser-active=0
-/// <=> tombstone enqueued trzyma sie w obrebie jednej transakcji). ODWRACALNE: outbox
-/// applied=0, INSERT OR IGNORE idempotentny; ponowny upsert_edge ozywia krawedz (D1).
-fn escalated_enqueue_tombstone_stmt(
-    id: i64,
-    rev0: i64,
-    src: &str,
-    rel: &str,
-    dst: &str,
-    now: i64,
-) -> (String, Vec<SqlValue>) {
-    let edge_dedup = outbox_dedup_key(
-        "delete_edge",
-        KG_COLLECTION,
-        &canonical_key(&[src, rel, dst]),
-    );
-    let payload = json!({ "src": src, "rel": rel, "dst": dst });
-    (
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         SELECT ?, 'delete_edge', ?, ?, 0, ? \
-         WHERE EXISTS (SELECT 1 FROM conflicts WHERE id = ? AND status = 'escalated' AND members_rev = ?)"
-            .to_string(),
-        vec![
-            SqlValue::String(edge_dedup),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload.to_string()),
-            SqlValue::I64(now),
-            SqlValue::I64(id),
-            SqlValue::I64(rev0),
-        ],
-    )
-}
-
 /// Statement finalize recznej sciezki: escalated -> resolved_auto, warunkowany na
-/// status='escalated' AND members_rev=:rev0. To kotwica CAS - w jednej tx z deaktywacja/
-/// tombstone gwarantuje atomowosc (finalize <=> tombstone enqueued).
+/// status='escalated' AND members_rev=:rev0. To kotwica CAS - w jednej tx z deaktywacja
+/// gwarantuje atomowosc (finalize <=> przegrani zdezaktywowani).
 fn escalated_finalize_stmt(
     id: i64,
     rev0: i64,
@@ -1914,15 +1767,15 @@ fn run_escalated_apply(
     Ok(true)
 }
 
-/// Eksplorator grafu: sasiedztwo encji w 'kg_active'. Wejscie to node_id (wprost)
-/// albo entity_query (tekst -> znormalizowane id przez normalize_entity_name, z
-/// fallbackiem dopasowania po nazwie wezla z graph_artifacts). Zwraca centralny wezel,
-/// jego sasiadow (graph_neighbors, kierunek Both) i fakty (head -rel-> tail) z provenance.
+/// Eksplorator grafu: sasiedztwo encji. Wejscie to node_id (wprost) albo entity_query
+/// (tekst -> znormalizowane id przez normalize_entity_name, z fallbackiem dopasowania po
+/// nazwie wezla z graph_artifacts). Zwraca centralny wezel, jego sasiadow (oba kierunki,
+/// `graph_neighbors_query`) i fakty (head -rel-> tail) z dokumentem zrodlowym.
 fn handle_graph_explore(params: &Value) -> Value {
-    // Bramka toggle opcjonalnego grafu: przy OFF NIE czytamy `graph_neighbors` (zero
-    // zapytan do grafu). GUI lockuje zakladke explorera, ale bezposrednie wywolanie
-    // akcji lub stale UI moglyby tu trafic - backend musi bramkowac sam. NO-OP z jasnym
-    // komunikatem (jak conflict_scan), nie blad.
+    // Bramka toggle opcjonalnego grafu: przy OFF NIE czytamy sasiedztwa. GUI lockuje
+    // zakladke explorera, ale bezposrednie wywolanie akcji lub stale UI moglyby tu
+    // trafic - backend musi bramkowac sam. NO-OP z jasnym komunikatem (jak
+    // conflict_scan), nie blad.
     if !graph_enabled() {
         return graph_disabled_tool_response();
     }
@@ -1938,19 +1791,21 @@ fn handle_graph_explore(params: &Value) -> Value {
         None => return err("Podaj 'node_id' albo 'entity_query' dopasowane do encji w grafie"),
     };
 
-    let neighbors = match graph_neighbors(KG_COLLECTION, &node_id, GraphDirection::Both, None, limit) {
-        Ok(n) => n,
+    let (sql, sql_params) = graph_neighbors_query(&node_id, limit);
+    let rows = match sql_query(&sql, &sql_params) {
+        Ok(r) => r,
         Err(e) => return err(&format!("Błąd odczytu sąsiedztwa grafu: {e}")),
     };
 
-    let neighbor_json: Vec<Value> = neighbors
+    let neighbor_json: Vec<Value> = rows
         .iter()
-        .map(|n| {
+        .map(|row| {
+            let id = row.first().and_then(|v| v.as_str()).unwrap_or_default();
             json!({
-                "id": n.id,
-                "rel": n.rel,
-                "weight": n.weight,
-                "name": graph_node_display_name(&n.id),
+                "id": id,
+                "rel": row.get(1).and_then(|v| v.as_str()).unwrap_or_default(),
+                "weight": row.get(2).and_then(|v| v.as_i64()).unwrap_or(0),
+                "name": graph_node_display_name(id),
             })
         })
         .collect();
@@ -1967,6 +1822,39 @@ fn handle_graph_explore(params: &Value) -> Value {
             "facts": facts,
         }
     })
+}
+
+/// Neighbourhood of `node_id` in both directions, read from the graph_artifacts
+/// registry: one row per distinct edge `(src, rel, dst)` touching the node, with
+/// the other end as the neighbour and the number of documents that carry the edge
+/// as its weight. Only edges of active facts count - a deactivated conflict loser
+/// or a fact of a schema still below the denoising threshold is not part of the
+/// graph a reader sees. Strongest edges first, ties by neighbour id, capped at
+/// `limit`. Returned as SQL + params so the statement is testable natively.
+fn graph_neighbors_query(node_id: &str, limit: u32) -> (String, Vec<SqlValue>) {
+    let fact_key = format!(
+        "({} || {} || {})",
+        sql_lp("ga.src"),
+        sql_lp("ga.rel"),
+        sql_lp("ga.dst")
+    );
+    (
+        format!(
+            "SELECT CASE WHEN ga.src = ?1 THEN ga.dst ELSE ga.src END AS neighbor, \
+                    ga.rel, COUNT(DISTINCT ga.document_id) AS weight \
+             FROM graph_artifacts ga \
+             WHERE ga.kind = 'edge' AND (ga.src = ?1 OR ga.dst = ?1) \
+               AND EXISTS (SELECT 1 FROM fact_state fs \
+                           WHERE fs.fact_key = {fact_key} AND fs.active = 1) \
+             GROUP BY ga.src, ga.rel, ga.dst \
+             ORDER BY weight DESC, neighbor, ga.rel \
+             LIMIT ?2"
+        ),
+        vec![
+            SqlValue::String(node_id.to_string()),
+            SqlValue::I64(i64::from(limit)),
+        ],
+    )
 }
 
 /// Rozwiazuje centralny wezel eksploracji. Priorytet: jawny node_id; potem
@@ -1992,15 +1880,36 @@ fn resolve_explore_node(params: &Value) -> Option<String> {
     ) {
         return Some(normalized);
     }
-    // Fallback: fragment nazwy (LIKE) - parametryzowany wzorzec (zero interpolacji).
-    let pattern = format!("%{normalized}%");
+    // Fallback: a name fragment (LIKE) - a bound pattern whose wildcard
+    // characters are escaped, so `%` or `_` typed by the user match literally.
     sql_query_one(
-        "SELECT n_id FROM graph_artifacts WHERE kind = 'node' AND n_id LIKE ? ORDER BY n_id LIMIT 1",
-        &[SqlValue::String(pattern)],
+        EXPLORE_NODE_BY_FRAGMENT_SQL,
+        &[SqlValue::String(like_contains_pattern(&normalized))],
     )
     .ok()
     .flatten()
     .and_then(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
+}
+
+/// The first node whose id contains a fragment, bound as
+/// [`like_contains_pattern`].
+const EXPLORE_NODE_BY_FRAGMENT_SQL: &str =
+    "SELECT n_id FROM graph_artifacts WHERE kind = 'node' AND n_id LIKE ? ESCAPE '\\' \
+     ORDER BY n_id LIMIT 1";
+
+/// A `LIKE ... ESCAPE '\'` pattern matching any text that contains `text`
+/// literally: `\`, `%` and `_` are escaped, then the whole is wrapped in `%`.
+fn like_contains_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
 }
 
 /// Nazwa wyswietlana wezla. node_id to znormalizowana nazwa encji (lowercase+trim,
@@ -2048,8 +1957,8 @@ fn collect_entity_facts(node_id: &str, limit: i64) -> Vec<Value> {
 //
 // Po zapisaniu wektora chunku wolamy rag-llm (llm_generate, model=rag-llm) z
 // promptem ekstrakcji i parsujemy JSON {entities, relations}. Encje -> wezly,
-// relacje -> krawedzie w kolekcji 'kg' z OBOWIAZKOWYM provenance (doc_id,
-// chunk_index, extractor_version) i odwracalnym rejestrem (graph_artifacts).
+// relacje -> fakty w ledgerze SQLite z dowodem (dokument, chunk) i odwracalnym
+// rejestrem (graph_artifacts).
 //
 // Graf jest BEST-EFFORT: gdy rag-llm jest niedostepny albo zwroci smieci, NIE
 // wywalamy ingestu - wektory sa krytyczne, graf to wzbogacenie. Blad ekstrakcji
@@ -2376,19 +2285,6 @@ fn call_extraction_llm(chunk_text: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&buffer[..out_len as usize]).to_string())
 }
 
-/// Buduje provenance faktu - OBOWIAZKOWE pola (doc_id, chunk_id, extractor_version)
-/// + confidence. Wspolne dla wezlow i krawedzi tego chunku.
-fn build_provenance(document_id: &str, chunk_index: usize) -> Provenance {
-    Provenance {
-        chunk_id: Some(chunk_index.to_string()),
-        doc_id: Some(document_id.to_string()),
-        page: None,
-        span: None,
-        confidence: Some(DEFAULT_CONFIDENCE),
-        extractor_version: Some(EXTRACTOR_VERSION.to_string()),
-    }
-}
-
 /// Parsuje wartosc progu tau z surowego stanu KV (bajty zapisane przez admina jako
 /// tekst). Pusta/nieparsowalna/zerowa wartosc -> DEFAULT_DENOISING_THRESHOLD (nigdy 0,
 /// bo tau=0 promowalby kazdy schemat przy pierwszym wystapieniu, czyli tau=1 - a
@@ -2457,7 +2353,7 @@ fn schema_reaches_threshold(freq: u64, tau: u64) -> bool {
 /// RECONCILE (sedno D2) - idempotentny, samonaprawialny krok PO commicie ledgera, ktory
 /// (A) promuje schematy candidate->stable na podstawie AUTORYTATYWNEGO COUNT (nie predykcji)
 /// i (B) aktywuje partiami WSZYSTKIE zalegle (active=0) krawedzie stabilnych schematow,
-/// enqueue'ujac ich materializacje do grafu. Na koncu woła drain_graph_outbox.
+/// rejestrujac ich krawedzie w graph_artifacts.
 ///
 /// DLACZEGO oddzielnie od ingestu: ingest-tx liczyl promocje z predykcji freq_after sprzed
 /// commitu (stale-read) - przy rownoleglym ingescie dwa zapisy mogly NIE zauwazyc, ze
@@ -2466,16 +2362,13 @@ fn schema_reaches_threshold(freq: u64, tau: u64) -> bool {
 /// stan. Globalny zasieg (wszystkie schematy, nie tylko z tego ingestu) sprzata tez
 /// zaleglosci innych rownoleglych ingestow -> samonaprawa.
 ///
-/// CONCURRENCY (exactly-once aktywacji): dwa rownolegle reconcile NIE moga podwojnie
-/// zmaterializowac tej samej krawedzi. Aktywacja kazdego faktu to w jednej tx (BEGIN
-/// IMMEDIATE - write-lock od startu, wiec rownolegle tx serializuja sie OD POCZATKU):
-///   1. enqueue WARUNKOWANY `INSERT ... SELECT ... WHERE EXISTS(active=0)` (zero op gdy juz aktywny),
-///   2. flip WARUNKOWY `UPDATE ... WHERE active=0` (zero wierszy gdy juz aktywny).
+/// CONCURRENCY (exactly-once aktywacji): aktywacja kazdego faktu to w jednej tx (BEGIN
+/// IMMEDIATE - write-lock od startu, wiec rownolegle tx serializuja sie OD POCZATKU) rejestr
+/// krawedzi (INSERT OR IGNORE graph_artifacts) + flip WARUNKOWY `UPDATE ... WHERE active=0`.
 /// Pierwszy reconcile flipuje active=0->1; drugi, po serializacji, widzi active=1, wiec jego
-/// enqueue wstawia 0 op i flip zmienia 0 wierszy. Crash-safe: enqueue i flip sa w jednej tx
-/// (atomowo), brak okna "active=1 bez outboxu". Partial-unique outbox (WHERE applied=0) +
-/// INSERT OR IGNORE artefaktow to druga warstwa dedupu. Promocja przez UPDATE status='stable'
-/// (WHERE candidate) jest jednokrotna; zaden prog sie nie gubi (decyzja z COUNT, nie z predykcji).
+/// flip zmienia 0 wierszy, a INSERT OR IGNORE nie mnozy artefaktow. Promocja przez UPDATE
+/// status='stable' (WHERE candidate) jest jednokrotna; zaden prog sie nie gubi (decyzja z
+/// COUNT, nie z predykcji).
 ///
 /// INWARIANT (testowany w SchemaModel): po DOMKNIETYM reconcile NIE istnieje fact_state.active=0
 /// dla schematu 'stable'. Inwariant jest EVENTUALLY-CONSISTENT, nie per-jedno-wywolanie: petla
@@ -2544,14 +2437,6 @@ fn reconcile_schemas() -> Result<(), String> {
                 push_edge_artifact(&mut tx, ev_doc, head_id, rel, tail_id, batch_now);
             }
 
-            // EXACTLY-ONCE (blocker 1): enqueue WARUNKOWANY na active=0 MUSI byc przed
-            // flipem active=1, w tej samej tx (BEGIN IMMEDIATE serializuje rownolegle
-            // reconcile). Outbox upsert_edge: rekonstrukcja krawedzi z fact_state +
-            // DETERMINISTYCZNA, reprezentatywna provenance z fact_evidence (#6 ORDER BY).
-            let prov = representative_provenance(fact_key);
-            let op = outbox_upsert_edge(head_id, rel, tail_id, &prov);
-            push_outbox_if_inactive(&mut tx, &op, fact_key, batch_now);
-
             // Flip WARUNKOWY active=0 -> 1 + MONOTONICZNY activation_seq (kursor A_det/D3).
             // activation_seq = MAX(activation_seq)+1 podselect W TYM SAMYM UPDATE: poniewaz
             // reconcile dziala pod BEGIN IMMEDIATE (serializacja per-instancja), kolejne flipy
@@ -2560,7 +2445,7 @@ fn reconcile_schemas() -> Result<(), String> {
             // a aktywowany pozno dostaje wysoki seq. updated_at bumpujemy nadal (audyt/diagnoza),
             // ale NIE jest juz kursorem. WHERE active=0 sprawia, ze drugi rownolegly reconcile
             // (widzacy juz active=1) zmienia 0 wierszy => nie marnuje numeru seq (lustro zerowego
-            // enqueue powyzej).
+            // INSERT OR IGNORE artefaktow).
             tx.push((
                 "UPDATE fact_state \
                  SET active = 1, \
@@ -2611,8 +2496,7 @@ fn reconcile_schemas() -> Result<(), String> {
         ));
     }
 
-    // (3) Materializacja krawedzi (i ewentualnych zaleglych wezlow) z trwalej kolejki.
-    drain_graph_outbox()
+    Ok(())
 }
 
 // =============================================================================
@@ -2650,7 +2534,7 @@ const MAX_CONFLICT_PEERS: usize = 64;
 /// capowana, reprezentatywna proba wystarcza do decyzji.
 const MAX_CONFLICT_MEMBERS: i64 = 64;
 
-/// Kursor skanu jest per-INSTANCJA, nie per-kolekcja-logiczna: graf 'kg_active' i wszystkie
+/// Kursor skanu jest per-INSTANCJA, nie per-kolekcja-logiczna: graf i wszystkie
 /// fakty (fact_state) sa wspoldzielone w obrebie jednej instancji addona (jeden SQLite,
 /// jeden graf), a fakt moze pochodzic z dokumentow wielu kolekcji. Konflikty wykrywamy
 /// wiec na calej instancji. collection_id z payloadu joba odwzorowujemy na ten jeden
@@ -2674,7 +2558,7 @@ fn conflict_type_for_kind(kind: &str) -> Option<&'static str> {
 }
 
 /// Kanoniczny dedup_key GRUPY konfliktowej: (conflict_type, head_id, rel), length-prefixed
-/// (jak schema_id/outbox dedup_key - bezkolizyjny). TOZSAMOSCIA konfliktu jest GRUPA (head,rel),
+/// (jak schema_id - bezkolizyjny). TOZSAMOSCIA konfliktu jest GRUPA (head,rel),
 /// NIE pelny zbior faktow: A_res (D4) oczekuje jednego konfliktu na grupe. Dlatego dojscie
 /// nowego faktu do grupy z istniejacym open konfliktem DOPISUJE wiersz do conflict_members
 /// (INSERT OR IGNORE), a nie tworzy drugiego open. Partial-unique ux_conflicts_open(dedup_key)
@@ -3158,8 +3042,7 @@ fn relation_kind(rel: &str) -> Result<Option<String>, String> {
 //
 // A_res jest OSOBNY od A_det (conflict_scan): detekcja jest tania (0 LLM) i moze biec
 // czesto, adjudykacja jest droga (LLM) i musi miec twarde limity kosztu (R8). Rozdzielenie
-// pozwala na niezalezne harmonogramy. A_res czyta i decyduje WYLACZNIE z SQLite (R1); graf
-// jest tylko KARMIONY tombstone'ami przez graph_outbox (R3), nigdy pytany o stan.
+// pozwala na niezalezne harmonogramy. A_res czyta i decyduje WYLACZNIE z SQLite (R1).
 
 /// Twardy cap liczby konfliktow adjudykowanych w JEDNYM przebiegu conflict_resolve (R8).
 /// Kazdy konflikt to potencjalnie jedno wywolanie LLM - to gorne ograniczenie kosztu na
@@ -3305,7 +3188,7 @@ fn handle_conflict_resolve(params: &Value) -> Value {
 /// Rdzen A_res. Bierze do MAX_CONFLICTS_PER_RUN konfliktow OPEN (lub 'resolving' po TTL =
 /// recovery), claimuje kazdy exactly-once (open->resolving), zbiera evidence z capem, decyduje
 /// (cache lub LLM) i stosuje decyzje ODWRACALNIE. Wszystkie odczyty/decyzje WYLACZNIE z SQLite
-/// (R1) - graf karmiony tombstone'ami przez outbox (R3).
+/// (R1).
 fn run_conflict_resolve(max_conflicts: usize) -> Result<ConflictResolveStats, String> {
     let mut stats = ConflictResolveStats::default();
     let now = now_unix();
@@ -3844,13 +3727,11 @@ fn parse_resolution_response(raw: &str, facts: &[ConflictFact]) -> ResolveDecisi
 /// pochodzi z cache (reaplikacja) czy ze swiezego LLM. Wszystkie akcje zapisuja KOMPLETNY
 /// decision JSON (czlonkowie + akcja + reason) => provenance i odwracalnosc.
 ///
-/// OWNERSHIP exactly-once (blocker 3+4): caly apply (deaktywacja przegranych + enqueue
-/// tombstone) ORAZ finalize ida w JEDNEJ transakcji SQLite, a KAZDY write jest warunkowany na
-/// (status='resolving' AND resolve_owner=owner). Gdy ten przebieg STRACIL ownership (drugi
-/// resolver przejal konflikt po TTL, bo LLM tego przebiegu trwal >TTL), wszystkie warunki sa
-/// falszywe => transakcja nic nie zmienia (no-op): brak podwojnego apply i brak rozjazdu
-/// "loser active=0 bez tombstone'a". drain_graph_outbox idzie PO commicie (idempotentny;
-/// blad drainu nie cofa decyzji - domknie go nastepny drain).
+/// OWNERSHIP exactly-once (blocker 3+4): caly apply (deaktywacja przegranych) ORAZ finalize
+/// ida w JEDNEJ transakcji SQLite, a KAZDY write jest warunkowany na (status='resolving' AND
+/// resolve_owner=owner). Gdy ten przebieg STRACIL ownership (drugi resolver przejal konflikt
+/// po TTL, bo LLM tego przebiegu trwal >TTL), wszystkie warunki sa falszywe => transakcja nic
+/// nie zmienia (no-op): brak podwojnego apply.
 #[allow(clippy::too_many_arguments)]
 fn apply_decision(
     id: i64,
@@ -3873,9 +3754,7 @@ fn apply_decision(
                 .ok_or_else(|| "keep_winner bez winner_fact_key".to_string())?;
 
             // Przegrani = czlonkowie != winner. Dla kazdego w TEJ SAMEJ transakcji:
-            // fact_state.active=0 + conflict_state='resolved_loser' (warunkowane na ownerze)
-            // ORAZ enqueue delete_edge (tombstone, tez warunkowany na ownerze). Atomowosc
-            // gwarantuje INWARIANT: loser active=0 <=> tombstone enqueued (nigdy rozjazd).
+            // fact_state.active=0 + conflict_state='resolved_loser' (warunkowane na ownerze).
             let losers: Vec<&ConflictFact> =
                 facts.iter().filter(|f| f.fact_key != winner).collect();
 
@@ -3890,21 +3769,9 @@ fn apply_decision(
             let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
             for loser in &losers {
                 stmts.push(deactivate_loser_stmt(id, owner, rev0, &loser.fact_key));
-                stmts.push(enqueue_loser_tombstone_stmt(
-                    id, owner, rev0, &loser.head_id, &loser.rel, &loser.tail_id,
-                ));
             }
             stmts.push(finalize_conflict_stmt(id, owner, rev0, "resolved_auto", &decision_json, member_set_hash));
             run_owned_apply(id, owner, rev0, &stmts)?;
-
-            // Drain materializuje tombstone'y do kg_active (idempotentnie) PO commicie. Blad
-            // drainu nie cofa decyzji w SQLite (zrodlo prawdy) - kolejny drain/przebieg ja domknie.
-            if let Err(e) = drain_graph_outbox() {
-                log::warn(&format!(
-                    "rag: conflict_resolve drain tombstone'ow konfliktu id={id} nie powiodl sie \
-                     (domknie nastepny drain): {e}"
-                ));
-            }
 
             audit_decision(id, "keep_winner", head_id, rel, from_cache, &members);
             Ok(ResolveOutcome::ResolvedAuto { cache_hit: from_cache })
@@ -4050,38 +3917,6 @@ fn deactivate_loser_stmt(id: i64, owner: &str, rev0: i64, fact_key: &str) -> (St
     )
 }
 
-/// (5) Statement enqueue tombstone (delete_edge) przegranego, WARUNKOWANY na ownerze. Tombstone
-/// w kg_active jest ODWRACALNY (D1: ponowny upsert_edge ozywia krawedz). INSERT OR IGNORE ...
-/// SELECT ... WHERE EXISTS(owner): wstawia wiersz pending TYLKO gdy ten przebieg wlada
-/// konfliktem (mirror deaktywacji), zachowujac inwariant loser-active=0 <=> tombstone enqueued.
-fn enqueue_loser_tombstone_stmt(
-    id: i64,
-    owner: &str,
-    rev0: i64,
-    src: &str,
-    rel: &str,
-    dst: &str,
-) -> (String, Vec<SqlValue>) {
-    let op = outbox_delete_edge(src, rel, dst);
-    let payload = serde_json::to_string(&op.payload).unwrap_or_else(|_| "{}".to_string());
-    (
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         SELECT ?, ?, ?, ?, 0, ? \
-         WHERE EXISTS (SELECT 1 FROM conflicts WHERE id = ? AND status = 'resolving' AND resolve_owner = ? AND members_rev = ?)"
-            .to_string(),
-        vec![
-            SqlValue::String(op.dedup_key),
-            SqlValue::String(op.op.to_string()),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload),
-            SqlValue::I64(now_unix()),
-            SqlValue::I64(id),
-            SqlValue::String(owner.to_string()),
-            SqlValue::I64(rev0),
-        ],
-    )
-}
-
 /// (5) Statement domkniecia konfliktu, WARUNKOWANY na ownerze: status, KOMPLETNY decision JSON
 /// (provenance/odwracalnosc; w tym surowy reason z LLM - DB, nie log), resolved_members_hash
 /// (cache R8), resolved_at, updated_at - ale TYLKO gdy ten przebieg wciaz wlada konfliktem
@@ -4190,21 +4025,12 @@ fn derive_schema_id(head_type: &str, relation: &str, tail_type: &str) -> String 
 /// dwuznaczny: id encji albo nazwa relacji moga ZAWIERAC '|' (parser ekstrakcji ich
 /// nie ucieka), wiec `(a, "b|c", d)` i `(a|b, c, d)` sklejaly sie do tego samego
 /// "a|b|c|d" => kolizja fact_key w fact_schema/fact_evidence/fact_state ORAZ w
-/// dedup_key outboxu. Length-prefix czyni granice pol jednoznacznymi -> klucz jest
-/// bezkolizyjny globalnie i propaguje sie spojnie do wszystkich tabel D1 i outboxu.
+/// Length-prefix czyni granice pol jednoznacznymi -> klucz jest bezkolizyjny globalnie
+/// i propaguje sie spojnie do wszystkich tabel D1.
 /// graph_artifacts trzyma OSOBNE kolumny src/rel/dst (nie fact_key), wiec refcount
 /// cleanup jest nietkniety i NIE rozbija tego klucza po '|'.
 fn fact_key_for(src: &str, rel: &str, dst: &str) -> String {
     canonical_key(&[src, rel, dst])
-}
-
-/// dedup_key outboxu: kanoniczny, length-prefixed klucz z (op, collection, klucz obiektu).
-/// Bezkolizyjny i jednoznaczny => ponowny ingest tego samego faktu probuje wstawic ten
-/// sam dedup_key (INSERT OR IGNORE po PARTIAL-UNIQUE applied=0), wiec kolejka nie puchnie
-/// duplikatami PENDING, a re-drain jest bezpieczny. Po applied=1 klucz sie zwalnia
-/// (re-materializacja po cleanupie) - patrz migracja 003.
-fn outbox_dedup_key(op: &str, collection: &str, key: &str) -> String {
-    canonical_key(&[op, collection, key])
 }
 
 /// Length-prefix JEDNEGO pola w SQL, bajt-w-bajt zgodny z canonical_key (Rust str::len = bajty):
@@ -4214,127 +4040,15 @@ fn sql_lp(col: &str) -> String {
     format!("(length(CAST({col} AS BLOB)) || ':' || {col})")
 }
 
-/// Length-prefix STALEGO literalu (op/collection) - n jest znane w czasie kompilacji (bajty).
-fn sql_lp_literal(lit: &str) -> String {
-    format!("'{}:{}'", lit.len(), lit)
-}
-
-/// Wyrazenie SQL liczace dedup_key delete_edge IDENTYCZNIE jak outbox_delete_edge +
-/// outbox_dedup_key: canonical_key(['delete_edge', KG_COLLECTION, fact_key]), gdzie
-/// fact_key = canonical_key([src, rel, dst]). Wszystko length-prefixed po bajtach (sql_lp).
-fn sql_delete_edge_dedup_expr(src: &str, rel: &str, dst: &str) -> String {
-    let fact_key = format!("({} || {} || {})", sql_lp(src), sql_lp(rel), sql_lp(dst));
-    format!(
-        "({} || {} || (length(CAST({fact_key} AS BLOB)) || ':' || {fact_key}))",
-        sql_lp_literal("delete_edge"),
-        sql_lp_literal(KG_COLLECTION),
-    )
-}
-
-/// Wyrazenie SQL liczace dedup_key delete_node IDENTYCZNIE jak outbox_delete_node:
-/// canonical_key(['delete_node', KG_COLLECTION, n_id]).
-fn sql_delete_node_dedup_expr(n_id: &str) -> String {
-    format!(
-        "({} || {} || {})",
-        sql_lp_literal("delete_node"),
-        sql_lp_literal(KG_COLLECTION),
-        sql_lp(n_id),
-    )
-}
-
-/// Operacja outboxu czekajaca na materializacje do grafu: jeden wiersz graph_outbox.
-struct OutboxOp {
-    dedup_key: String,
-    op: &'static str,
-    payload: Value,
-}
-
-/// Serializuje pola Provenance do plaskiego JSON-a payloadu. Provenance ze sdk-spec
-/// ma tylko derive Encode/Decode (CBOR), NIE serde - wiec zamiast serializowac strukture
-/// trzymamy w payloadzie pola, ktorych drain potrzebuje do jej odtworzenia.
-fn provenance_to_json(provenance: &Provenance) -> Value {
-    json!({
-        "doc_id": provenance.doc_id,
-        "chunk_id": provenance.chunk_id,
-        "confidence": provenance.confidence,
-        "extractor_version": provenance.extractor_version,
-    })
-}
-
-/// Odtwarza Provenance z plaskiego JSON-a payloadu (lustro `provenance_to_json`).
-/// page/span nie sa niesione w D1 (build_provenance ich nie ustawia).
-fn provenance_from_json(p: &Value) -> Provenance {
-    Provenance {
-        chunk_id: p.get("chunk_id").and_then(|v| v.as_str()).map(str::to_string),
-        doc_id: p.get("doc_id").and_then(|v| v.as_str()).map(str::to_string),
-        page: None,
-        span: None,
-        confidence: p.get("confidence").and_then(|v| v.as_f64()).map(|c| c as f32),
-        extractor_version: p
-            .get("extractor_version")
-            .and_then(|v| v.as_str())
-            .map(str::to_string),
-    }
-}
-
-/// Buduje wpis outboxu upsert_node dla wezla. payload niesie wszystko, czego drain
-/// potrzebuje do `graph_upsert_node` bez ponownego siegania do innych tabel.
-fn outbox_upsert_node(id: &str, label: &str, name: &str, provenance: &Provenance) -> OutboxOp {
-    OutboxOp {
-        dedup_key: outbox_dedup_key("upsert_node", KG_COLLECTION, id),
-        op: "upsert_node",
-        payload: json!({
-            "id": id,
-            "label": label,
-            "name": name,
-            "provenance": provenance_to_json(provenance),
-        }),
-    }
-}
-
-/// Buduje wpis outboxu upsert_edge dla krawedzi (klucz = kanoniczny fact_key z src/rel/dst).
-fn outbox_upsert_edge(src: &str, rel: &str, dst: &str, provenance: &Provenance) -> OutboxOp {
-    OutboxOp {
-        dedup_key: outbox_dedup_key("upsert_edge", KG_COLLECTION, &fact_key_for(src, rel, dst)),
-        op: "upsert_edge",
-        payload: json!({
-            "src": src,
-            "rel": rel,
-            "dst": dst,
-            "confidence": DEFAULT_CONFIDENCE as f64,
-            "provenance": provenance_to_json(provenance),
-        }),
-    }
-}
-
-/// Buduje wpis outboxu delete_node. Cleanup (refcount->0) NIE kasuje grafu wprost -
-/// enqueue'uje te intencje, by graf byl mutowany WYLACZNIE przez outbox (R1).
-fn outbox_delete_node(id: &str) -> OutboxOp {
-    OutboxOp {
-        dedup_key: outbox_dedup_key("delete_node", KG_COLLECTION, id),
-        op: "delete_node",
-        payload: json!({ "id": id }),
-    }
-}
-
-/// Buduje wpis outboxu delete_edge (klucz = kanoniczny fact_key z src/rel/dst).
-fn outbox_delete_edge(src: &str, rel: &str, dst: &str) -> OutboxOp {
-    OutboxOp {
-        dedup_key: outbox_dedup_key("delete_edge", KG_COLLECTION, &fact_key_for(src, rel, dst)),
-        op: "delete_edge",
-        payload: json!({ "src": src, "rel": rel, "dst": dst }),
-    }
-}
-
-/// Ekstrakcja grafu dla jednego chunku: wola rag-llm, parsuje i - zamiast pisac WPROST
-/// do grafu - zapisuje stan do SQLite-ledgera (R1: schema_registry/fact_schema/
-/// fact_evidence/fact_state) ORAZ TRWALA INTENCJE materializacji WEZLOW do graph_outbox
-/// (R3), wszystko w JEDNEJ transakcji SQLite (sql_transaction). Zwraca `(encje, relacje)`.
+/// Ekstrakcja grafu dla jednego chunku: wola rag-llm, parsuje i zapisuje stan do
+/// SQLite-ledgera (R1: schema_registry/fact_schema/fact_evidence/fact_state) ORAZ rejestr
+/// wezlow (graph_artifacts), wszystko w JEDNEJ transakcji SQLite (sql_transaction).
+/// Zwraca `(encje, relacje)`.
 /// BEST-EFFORT: kazdy blad (LLM/parsowanie/zapis SQL) -> Err -> graph_partial.
 ///
 /// PODZIAL D2 (NAPRAWA wyscigu promocji): ta funkcja TYLKO ZAPISUJE ledger - NIE
-/// przewiduje freq_after, NIE promuje schematow, NIE aktywuje krawedzi i NIE enqueue'uje
-/// krawedzi. Cala promocja/aktywacja (Candidate->Stable + materializacja krawedzi) dzieje
+/// przewiduje freq_after, NIE promuje schematow, NIE aktywuje krawedzi i NIE rejestruje
+/// krawedzi. Cala promocja/aktywacja (Candidate->Stable + rejestr krawedzi) dzieje
 /// sie w osobnym, idempotentnym kroku `reconcile_schemas` PO commicie ledgera, na
 /// podstawie autorytatywnego COUNT - dzieki czemu nie ma stale-read (predykcja freq sprzed
 /// commitu) ani niewidocznosci faktow z tej samej tx. To eliminuje oba blokery wyscigu i
@@ -4346,9 +4060,8 @@ fn outbox_delete_edge(src: &str, rel: &str, dst: &str) -> OutboxOp {
 ///  - fact_schema (Phi), fact_evidence (Psi): INSERT OR IGNORE / upsert idempotentny.
 ///  - fact_state: upsert z active=0 dla NOWYCH faktow; active istniejacych nie cofamy
 ///    (MAX(active, 0) = bez zmian - reconcile/promocja juz mogla je aktywowac).
-///  - wezly head/tail: graph_artifacts (node) + outbox upsert_node ZAWSZE (jak D1) -
-///    izolowany wezel jest nieszkodliwy dla PPR/neighbors, a materializacja wezlow nie
-///    zalezy od stabilnosci schematu.
+///  - wezly head/tail: graph_artifacts (node) ZAWSZE (jak D1) - izolowany wezel jest
+///    nieszkodliwy dla sasiedztwa, a rejestr wezlow nie zalezy od stabilnosci schematu.
 ///
 /// `doc_triples_so_far` to licznik triple'ow juz zapisanych dla calego dokumentu
 /// (cap MAX_TRIPLES_PER_DOC) - aktualizowany o realnie wstawione krawedzie.
@@ -4375,7 +4088,6 @@ fn extract_chunk_graph(
         return Ok((0, 0));
     }
 
-    let provenance = build_provenance(document_id, chunk_index);
     let now = now_unix();
     let chunk_id = chunk_index.to_string();
 
@@ -4390,14 +4102,12 @@ fn extract_chunk_graph(
             .unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string())
     };
 
-    // Statementy ledgera+outboxu (tylko wezly) zbierane do JEDNEJ transakcji SQLite.
-    // Materializacja KRAWEDZI jest poza ta transakcja: zrobi ja reconcile_schemas po
-    // commicie (autorytatywny COUNT, zero predykcji). Atomowosc tu obejmuje caly ledger
-    // faktu + intencje wezlow grafu.
+    // Statementy ledgera i rejestru wezlow zbierane do JEDNEJ transakcji SQLite. Rejestr
+    // KRAWEDZI jest poza ta transakcja: zrobi go reconcile_schemas po commicie
+    // (autorytatywny COUNT, zero predykcji).
     let mut tx: Vec<(String, Vec<SqlValue>)> = Vec::new();
 
-    // Wezly encji. INWARIANT (bug 4): graph_artifacts MUSI byc nadzbiorem grafu, wiec
-    // rejestr i intencja outboxu sa w tej samej transakcji co reszta ledgera. INSERT OR
+    // Wezly encji. Rejestr jest w tej samej transakcji co reszta ledgera. INSERT OR
     // IGNORE (bug 4 idempotencja): ux_graph_artifacts_node dedupuje per (dokument, n_id).
     // Blocker 2: kanonizacja przy ingescie. Jezeli encja jest aktywnym aliasem, materializujemy
     // wezel/krawedzie/ledger na KANONICZNYM id (resolve_canonical), nie na aliasowym. Inaczej nowy
@@ -4410,8 +4120,6 @@ fn extract_chunk_graph(
         entity_types.push((entity.id.clone(), entity.entity_type.clone()));
         let node_id = resolve_canonical(&entity.id);
         push_node_artifact(&mut tx, document_id, &node_id, now);
-        let op = outbox_upsert_node(&node_id, &entity.entity_type, &entity.name, &provenance);
-        push_outbox(&mut tx, &op, now);
         if !known.contains(&node_id) {
             known.push(node_id);
         }
@@ -4419,8 +4127,8 @@ fn extract_chunk_graph(
     }
 
     // Krawedzie relacji. head/tail musza byc znanymi encjami tego chunku; gdy brakuje
-    // wezla konca, materializujemy go (label fallback "Entity"). Respektujemy cap
-    // triple'ow na dokument. KRAWEDZI tu NIE enqueue'ujemy i NIE aktywujemy - to robi
+    // wezla konca, rejestrujemy go. Respektujemy cap triple'ow na dokument. KRAWEDZI tu
+    // NIE rejestrujemy i NIE aktywujemy - to robi
     // reconcile po commicie. Zapisujemy WYLACZNIE ledger (schema_registry/fact_schema/
     // fact_evidence/fact_state) jednolicie dla kazdego faktu.
     let mut relation_count = 0usize;
@@ -4431,14 +4139,12 @@ fn extract_chunk_graph(
             break;
         }
         // Blocker 2: konce krawedzi liczymy na KANONICZNYCH id (resolve_canonical), wiec brakujace
-        // wezly konca, fact_key, graph_artifacts, outbox i fact_state ida juz kanonicznie.
+        // wezly konca, fact_key, graph_artifacts i fact_state ida juz kanonicznie.
         let head_canon = resolve_canonical(&rel.head_id);
         let tail_canon = resolve_canonical(&rel.tail_id);
         for endpoint in [&head_canon, &tail_canon] {
             if !known.contains(endpoint) {
                 push_node_artifact(&mut tx, document_id, endpoint, now);
-                let op = outbox_upsert_node(endpoint, FALLBACK_ENTITY_TYPE, endpoint, &provenance);
-                push_outbox(&mut tx, &op, now);
                 known.push(endpoint.clone());
             }
         }
@@ -4454,7 +4160,7 @@ fn extract_chunk_graph(
         // kolejnego SELECT COUNT w tej samej tx - to naprawia bug #3 double-count przy
         // rownoleglym re-ingescie: freq nie zalezy od freq+1, tylko od realnej liczby par).
         push_fact_schema(&mut tx, &fact_key, &schema_id, document_id);
-        push_fact_evidence(&mut tx, &fact_key, document_id, &chunk_id, &provenance);
+        push_fact_evidence(&mut tx, &fact_key, document_id, &chunk_id, DEFAULT_CONFIDENCE);
         push_schema_registry(&mut tx, &schema_id, &head_type, &rel.relation, &tail_type, now);
 
         // fact_state: NOWE fakty z active=0. Istniejacych NIE cofamy (MAX(active,0)):
@@ -4471,7 +4177,7 @@ fn extract_chunk_graph(
         *doc_triples_so_far += 1;
     }
 
-    // Jedna atomowa transakcja: ledger + intencje wezlow + graph_artifacts(node).
+    // Jedna atomowa transakcja: ledger + graph_artifacts(node).
     let stmts: Vec<(&str, &[SqlValue])> =
         tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
     sql_transaction(&stmts).map_err(|e| format!("zapis ledgera grafu: {e}"))?;
@@ -4582,54 +4288,6 @@ fn sql_value_to_f32(v: &SqlValue) -> Option<f32> {
     }
 }
 
-/// Buduje reprezentatywna Provenance krawedzi z JEDNEGO wiersza fact_evidence danego
-/// faktu (LIMIT 1). Sluzy do rekonstrukcji payloadu outboxu przy hurtowej aktywacji -
-/// fakt zostal wyekstrahowany wczesniej, wiec jego dowod (doc/chunk/confidence) zyje w
-/// fact_evidence. Brak evidence (teoretycznie niemozliwy, bo fact_evidence pisane razem z
-/// fact_state) -> provenance z biezacym extractor_version i domyslna pewnoscia.
-fn representative_provenance(fact_key: &str) -> Provenance {
-    // span pomijamy: D1/D2 nie zapisuja offsetow do fact_evidence (ekstrakcja LLM ich
-    // nie zwraca), wiec Provenance.span pozostaje None - spojnie z build_provenance.
-    // DETERMINIZM (#6): bez ORDER BY LIMIT 1 zwracalby dowolny wiersz (zaleznie od planu
-    // SQLite) - przy rownoleglej aktywacji rozne reconcile moglyby wziac rozne provenance.
-    // Sortujemy po (confidence DESC, document_id, chunk_id): najpewniejszy dowod, a remis
-    // rozstrzyga stabilnie po kluczach. Provenance jest tylko reprezentatywna dla grafu.
-    let row = sql_query_one(
-        "SELECT document_id, chunk_id, confidence FROM fact_evidence \
-         WHERE fact_key = ? ORDER BY confidence DESC, document_id, chunk_id LIMIT 1",
-        &[SqlValue::String(fact_key.to_string())],
-    )
-    .ok()
-    .flatten();
-
-    match row {
-        Some(r) => {
-            let doc_id = r.first().and_then(|v| v.as_str()).map(str::to_string);
-            let chunk_id = r.get(1).and_then(|v| v.as_str()).map(str::to_string);
-            let confidence = r
-                .get(2)
-                .and_then(sql_value_to_f32)
-                .or(Some(DEFAULT_CONFIDENCE));
-            Provenance {
-                chunk_id,
-                doc_id,
-                page: None,
-                span: None,
-                confidence,
-                extractor_version: Some(EXTRACTOR_VERSION.to_string()),
-            }
-        }
-        None => Provenance {
-            chunk_id: None,
-            doc_id: None,
-            page: None,
-            span: None,
-            confidence: Some(DEFAULT_CONFIDENCE),
-            extractor_version: Some(EXTRACTOR_VERSION.to_string()),
-        },
-    }
-}
-
 /// Phi (fakt->schemat) per dokument. Idempotentne po (fact_key, document_id).
 fn push_fact_schema(
     tx: &mut Vec<(String, Vec<SqlValue>)>,
@@ -4658,10 +4316,10 @@ fn push_fact_evidence(
     fact_key: &str,
     document_id: &str,
     chunk_id: &str,
-    provenance: &Provenance,
+    confidence: f32,
 ) {
     // span nie jest niesiony w D1 (ekstrakcja LLM nie zwraca offsetow) -> NULL.
-    let confidence = provenance.confidence.unwrap_or(DEFAULT_CONFIDENCE) as f64;
+    let confidence = f64::from(confidence);
     tx.push((
         "INSERT INTO fact_evidence (fact_key, document_id, chunk_id, span, confidence) \
          VALUES (?, ?, ?, NULL, ?) \
@@ -4713,65 +4371,6 @@ fn push_fact_state(
     ));
 }
 
-/// Dokleja INSERT intencji outboxu. INSERT OR IGNORE po dedup_key z PARTIAL-UNIQUE
-/// (ux_graph_outbox_pending WHERE applied=0): dedup obejmuje tylko PENDING, wiec ten
-/// sam fakt z innego chunku/dokumentu nie tworzy drugiego wiersza dopoki poprzedni
-/// czeka. Po applied=1 klucz sie zwalnia, wiec re-ingest/re-delete tworzy NOWY pending
-/// (re-materializacja po cleanupie) - patrz migracja 003.
-fn push_outbox(tx: &mut Vec<(String, Vec<SqlValue>)>, op: &OutboxOp, now: i64) {
-    let payload = serde_json::to_string(&op.payload).unwrap_or_else(|_| "{}".to_string());
-    tx.push((
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         VALUES (?, ?, ?, ?, 0, ?)"
-            .to_string(),
-        vec![
-            SqlValue::String(op.dedup_key.clone()),
-            SqlValue::String(op.op.to_string()),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload),
-            SqlValue::I64(now),
-        ],
-    ));
-}
-
-/// Warunkowy enqueue uzywany WYLACZNIE przy aktywacji faktu w reconcile: wstawia op do
-/// outboxu TYLKO gdy fakt jest jeszcze nieaktywny (`fact_state.active=0`). To rdzen
-/// exactly-once przy rownoleglym reconcile - INSERT ... SELECT ... WHERE EXISTS(active=0)
-/// jest w TEJ SAMEJ tx co warunkowy flip active=0->1, a tx leci jako BEGIN IMMEDIATE, wiec
-/// drugi reconcile (po serializacji) widzi juz active=1: jego SELECT nie produkuje wiersza,
-/// INSERT wstawia 0 op -> brak podwojnej materializacji. INSERT OR IGNORE po partial-unique
-/// (applied=0) zostaje jako druga warstwa dedupu w obrebie jednego okna pending.
-fn push_outbox_if_inactive(
-    tx: &mut Vec<(String, Vec<SqlValue>)>,
-    op: &OutboxOp,
-    fact_key: &str,
-    now: i64,
-) {
-    let payload = serde_json::to_string(&op.payload).unwrap_or_else(|_| "{}".to_string());
-    tx.push((
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         SELECT ?, ?, ?, ?, 0, ? \
-         WHERE EXISTS (SELECT 1 FROM fact_state WHERE fact_key = ? AND active = 0)"
-            .to_string(),
-        vec![
-            SqlValue::String(op.dedup_key.clone()),
-            SqlValue::String(op.op.to_string()),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload),
-            SqlValue::I64(now),
-            SqlValue::String(fact_key.to_string()),
-        ],
-    ));
-}
-
-/// Maks. liczba wierszy outboxu przetwarzanych w jednej iteracji drainu - chroni przed
-/// DoS/OOM przy duzej zaleglosci (np. wiele nieprzetworzonych dokumentow po crashu).
-const OUTBOX_DRAIN_BATCH: usize = 256;
-
-/// Twardy limit iteracji petli drainu (BATCH * ITER = gorne ograniczenie pracy na
-/// jedno wywolanie). Reszta zaleglosci domknie sie przy nastepnym drainie.
-const OUTBOX_DRAIN_MAX_ITERS: usize = 4096;
-
 /// Rozmiar partii aktywacji faktow w reconcile: jedna transakcja na batch faktow
 /// przechodzacych z active=0 do active=1 (krawedzie stabilnych schematow). Chroni
 /// przed gigantyczna pojedyncza transakcja przy duzej zaleglosci.
@@ -4782,119 +4381,15 @@ const ACTIVATION_BATCH: usize = 256;
 /// domknie sie przy nastepnym reconcile (samonaprawa).
 const RECONCILE_MAX_ITERS: usize = 4096;
 
-/// Materializuje TRWALE intencje outboxu (graph_outbox WHERE applied=0) do grafu
-/// 'kg_active' i po sukcesie znacza je applied=1. Zrodlem jest SQLite (R3), NIE pamiec
-/// biezacego wywolania - dzieki temu crash po commicie SQLite a przed/podczas drainu
-/// jest ODTWARZALNY: nastepny drain (start kolejnego ingestu lub re-ingest) dokonczy
-/// applied=0. Idempotentny: upsert grafu jest bezstanowy (ponowny upsert nieszkodliwy),
-/// a flaga applied chroni przed powtorka w normalnym biegu.
-///
-/// Batch + cap iteracji chronia przed DoS przy duzej zaleglosci. Pierwszy blad host-fn
-/// -> przerwij drain, zostaw applied=0 (domknie sie nastepnym razem), zwroc Err
-/// (caller: graph_partial). Semantyka best-effort zachowana.
-fn drain_graph_outbox() -> Result<(), String> {
-    for _ in 0..OUTBOX_DRAIN_MAX_ITERS {
-        let rows = sql_query(
-            "SELECT id, op, collection, payload FROM graph_outbox \
-             WHERE applied = 0 ORDER BY id LIMIT ?",
-            &[SqlValue::I64(OUTBOX_DRAIN_BATCH as i64)],
-        )
-        .map_err(|e| format!("odczyt graph_outbox: {e}"))?;
-
-        if rows.is_empty() {
-            return Ok(());
-        }
-
-        for row in &rows {
-            let id = row.first().and_then(|v| v.as_i64()).unwrap_or_default();
-            let op = row.get(1).and_then(|v| v.as_str()).unwrap_or_default();
-            let collection = row
-                .get(2)
-                .and_then(|v| v.as_str())
-                .unwrap_or(KG_COLLECTION);
-            let payload_raw = row.get(3).and_then(|v| v.as_str()).unwrap_or("{}");
-            let payload: Value = serde_json::from_str(payload_raw)
-                .map_err(|e| format!("deserializacja payloadu outboxu id={id}: {e}"))?;
-
-            apply_outbox_op(op, collection, &payload)?;
-
-            sql_exec(
-                "UPDATE graph_outbox SET applied = 1, applied_at = ? WHERE id = ?",
-                &[SqlValue::I64(now_unix()), SqlValue::I64(id)],
-            )
-            .map_err(|e| format!("oznaczenie applied dla outboxu id={id}: {e}"))?;
-        }
-
-        // Mniej niz pelny batch => kolejka opadla; nie ma sensu pytac ponownie.
-        if rows.len() < OUTBOX_DRAIN_BATCH {
-            return Ok(());
-        }
-    }
-    Ok(())
-}
-
-/// Aplikuje pojedyncza operacje outboxu do grafu przez host-fn. Wydzielone z petli
-/// drainu, by deserializacja/IO byly rozdzielone od materializacji do grafu.
-fn apply_outbox_op(op: &str, collection: &str, payload: &Value) -> Result<(), String> {
-    match op {
-        "upsert_node" => {
-            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-            let label = payload.get("label").and_then(|v| v.as_str()).unwrap_or(FALLBACK_ENTITY_TYPE);
-            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or(id);
-            let provenance = payload.get("provenance").map(provenance_from_json);
-            let node = GraphNode {
-                id: id.to_string(),
-                label: label.to_string(),
-                props: vec![GraphProp {
-                    name: "name".to_string(),
-                    value: VectorFieldValue::Str(name.to_string()),
-                }],
-                provenance,
-            };
-            graph_upsert_node(collection, node)
-                .map(|_| ())
-                .map_err(|e| format!("upsert węzła '{id}': {e}"))
-        }
-        "upsert_edge" => {
-            let src = payload.get("src").and_then(|v| v.as_str()).unwrap_or_default();
-            let rel = payload.get("rel").and_then(|v| v.as_str()).unwrap_or_default();
-            let dst = payload.get("dst").and_then(|v| v.as_str()).unwrap_or_default();
-            let confidence = payload.get("confidence").and_then(|v| v.as_f64());
-            let provenance = payload.get("provenance").map(provenance_from_json);
-            graph_upsert_edge(collection, src, rel, dst, confidence, Vec::new(), provenance)
-                .map(|_| ())
-                .map_err(|e| format!("upsert krawędzi '{src}-{rel}-{dst}': {e}"))
-        }
-        // delete_* sa idempotentne: host-fn delete = tombstone, wiec ponowne usuniecie
-        // nieistniejacego wezla/krawedzi jest nieszkodliwe. Drain stosuje ops ORDER BY id
-        // (FIFO), wiec delete po wczesniejszym upsercie tego samego klucza nie wyprzedzi go.
-        "delete_node" => {
-            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-            graph_delete_node(collection, id)
-                .map(|_| ())
-                .map_err(|e| format!("delete węzła '{id}': {e}"))
-        }
-        "delete_edge" => {
-            let src = payload.get("src").and_then(|v| v.as_str()).unwrap_or_default();
-            let rel = payload.get("rel").and_then(|v| v.as_str()).unwrap_or_default();
-            let dst = payload.get("dst").and_then(|v| v.as_str()).unwrap_or_default();
-            graph_delete_edge(collection, src, rel, dst)
-                .map(|_| ())
-                .map_err(|e| format!("delete krawędzi '{src}-{rel}-{dst}': {e}"))
-        }
-        other => Err(format!("nieznana operacja outboxu '{other}'")),
-    }
-}
-
 // =============================================================================
 // A_uni - Structural Unification / entity merge (MemGraphRAG D5, R5: odwracalny)
 // =============================================================================
 //
 // Encje = wezly grafu (node_id = normalize_entity_name). Aliasy roznych nazw tej samej
 // encji ("usa" / "united states") rozbijaja graf na pod-grafy => slabszy PPR/retrieval.
-// D5 scala alias w kanoniczny wezel LOGICZNA transakcja SQLite + redirectem artefaktow +
-// przekierowaniem krawedzi PRZEZ outbox (R1/R3 - graf NIGDY nie jest mutowany bezposrednio).
-// Wszystko jest ODWRACALNE z entity_merge_log (inverse-outbox).
+// D5 scala alias w kanoniczny wezel LOGICZNA transakcja SQLite: redirect artefaktow
+// (graph_artifacts) i przekierowanie faktow (fact_state/Phi/Psi). Wszystko jest ODWRACALNE
+// z entity_merge_log.
 //
 // Detekcja kandydatow (0 LLM, jak A_det):
 //   * type-based      - wezly o tym samym `label` (typ) i bardzo podobnych nazwach (prefix
@@ -5112,7 +4607,7 @@ struct AliasEdge {
 }
 
 /// Zbiera WSZYSTKIE krawedzie grafu, w ktorych alias_id wystepuje jako src lub dst - ze STANU
-/// PRAWDY (fact_state.active=1), NIE z grafu (R1: czytamy SQLite, graf tylko karmimy outboxem).
+/// PRAWDY (fact_state.active=1, R1).
 /// To krawedzie, ktore merge przekieruje na canonical_id. Cap MERGE_MAX_EDGES (anti-DoS):
 /// przekroczenie => Err (merge odrzucony w calosci, bo edge_diff musi byc kompletny do undo).
 fn collect_alias_edges(alias_id: &str) -> Result<Vec<AliasEdge>, String> {
@@ -5312,17 +4807,6 @@ fn snapshot_node_documents(node_id: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// Snapshot wezla aliasu (label, name) sprzed delete_node - by undo odtworzyl jego typ zamiast
-/// fallbacku (Blocker 1). label z node_label (schema), name z props.name pierwszej krawedzi nie
-/// jest dostepny w SQLite, wiec name=alias_id (znormalizowane id). Brak label => fallback "Entity".
-fn snapshot_alias_node(alias_id: &str) -> (String, String) {
-    let label = node_label(alias_id)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string());
-    (label, alias_id.to_string())
-}
-
 /// Deterministyczny schema_id kanonicznej krawedzi z KANONICZNYCH typow koncow (Blocker 3). Typ
 /// czytamy z node_label (schema_registry przez fact_state); brak typu => FALLBACK_ENTITY_TYPE.
 /// Dwie krawedzie scalane w ten sam kanoniczny fact_key dostaja IDENTYCZNY schema_id niezaleznie od
@@ -5364,9 +4848,7 @@ fn redirect_endpoints(edge: &AliasEdge, alias_id: &str, canonical_id: &str) -> (
 ///     przepisanie graph_artifacts (wezly + krawedzie) na KANONICZNE klucze (cleanup widzi je
 ///     w tx, bez osobnej tabeli redirectow),
 ///     przeniesienie fact_state na kanoniczne fact_key (z obsluga KOLIZJI: MAX(active)),
-///     redirect fact_schema/fact_evidence/conflict_members na kanoniczne fact_key,
-///     enqueue outbox: upsert_edge kanonicznej + delete_edge starej + delete_node aliasu.
-///  3. Po commicie drain materializuje przeniesienie do grafu (idempotentnie).
+///     redirect fact_schema/fact_evidence/conflict_members na kanoniczne fact_key.
 /// `method`/`similarity` to provenance decyzji. Zwraca liczbe przekierowanych krawedzi.
 fn merge_entities(
     alias_id: &str,
@@ -5390,14 +4872,6 @@ fn merge_entities(
 
     let edges = collect_alias_edges(alias_id)?;
     let now = now_unix();
-    let prov = Provenance {
-        chunk_id: None,
-        doc_id: None,
-        page: None,
-        span: None,
-        confidence: Some(DEFAULT_CONFIDENCE),
-        extractor_version: Some(EXTRACTOR_VERSION.to_string()),
-    };
 
     let mut tx: Vec<(String, Vec<SqlValue>)> = Vec::new();
     // Diff przekierowania do entity_merge_log (pelny - do undo).
@@ -5501,13 +4975,6 @@ fn merge_entities(
         for stmt in redirect_delete_old_indexes_stmts(&old_fact_key) {
             tx.push(stmt);
         }
-
-        // (f) Outbox: materializuj kanoniczna krawedz + tombstone starej (R3). delete_node aliasu
-        // dopiero PO przeniesieniu wszystkich krawedzi (nizej).
-        let up = outbox_upsert_edge(&new_src, &edge.rel, &new_dst, &prov);
-        push_outbox(&mut tx, &up, now);
-        let del = outbox_delete_edge(&edge.src, &edge.rel, &edge.dst);
-        push_outbox(&mut tx, &del, now);
     }
 
     // Blocker 3: przelicz members_rev = COUNT(*) dla KAZDEJ dotknietej grupy konfliktowej W TEJ
@@ -5529,18 +4996,10 @@ fn merge_entities(
         ));
     }
 
-    // (g) delete_node aliasu PO przeniesieniu krawedzi (R3, FIFO drain stosuje po krawedziach).
-    let del_node = outbox_delete_node(alias_id);
-    push_outbox(&mut tx, &del_node, now);
-
-    // (h) Rejestr aliasu + log diffa - zapisane w tej samej tx (atomowo z redirectami). Snapshot
-    // wezla aliasu (label+name) pozwala undo odtworzyc jego typ zamiast fallbacku (Blocker 1).
-    let (alias_label, alias_name) = snapshot_alias_node(alias_id);
+    // (g) Rejestr aliasu + log diffa - zapisane w tej samej tx (atomowo z redirectami).
     let edge_diff = json!({
         "alias_id": alias_id,
         "canonical_id": canonical_id,
-        "alias_label": alias_label,
-        "alias_name": alias_name,
         "edges": diff_edges,
         // Blocker 3: dokumenty trzymajace wezel aliasu i kanonicznego SPRZED przepisania node
         // graph_artifacts - undo odtwarza aliasowe wiersze i kasuje kanoniczne wniesione przez alias.
@@ -5586,15 +5045,6 @@ fn merge_entities(
 
     let refs: Vec<(&str, &[SqlValue])> = tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
     sql_transaction(&refs).map_err(|e| format!("atomowy merge encji '{alias_id}'->'{canonical_id}': {e}"))?;
-
-    // (i) Materializacja przeniesienia do grafu (idempotentna). Blad drainu nie cofa merge'u w
-    // SQLite (zrodlo prawdy) - domknie go nastepny drain.
-    if let Err(e) = drain_graph_outbox() {
-        log::warn(&format!(
-            "rag: entity merge '{alias_id}'->'{canonical_id}' drain przeniesienia nie powiodl sie \
-             (domknie nastepny drain): {e}"
-        ));
-    }
 
     log::info(&format!(
         "rag: entity merge '{alias_id}' -> '{canonical_id}' (method={method} edges={}) zastosowany (odwracalny)",
@@ -5788,7 +5238,7 @@ const ALIAS_CHAIN_MAX_DEPTH: usize = 32;
 /// jest aktywnym aliasem (entity_aliases.alias_id=node_id, status='active') -> podstawia
 /// canonical_id i kontynuuje, az dojdzie do wezla niebedacego aliasem (korzen) albo do limitu
 /// glebokosci. Bez aktywnego aliasu zwraca oryginal. To JEDYNY punkt kanonizacji przy ingescie:
-/// extract_chunk_graph liczy fact_key/graph_artifacts/outbox/fact_state na WYNIKU tej funkcji,
+/// extract_chunk_graph liczy fact_key/graph_artifacts/fact_state na WYNIKU tej funkcji,
 /// wiec nowy fakt jest od razu kanoniczny i aliasowa krawedz nigdy sie nie re-materializuje
 /// (skan ja pomijal jako active, a ingest dotad odtwarzal). Zabezpieczenie przed cyklem: po
 /// ALIAS_CHAIN_MAX_DEPTH przerywamy i zwracamy ostatni rozwiniety wezel (degradacja bezpieczna -
@@ -6509,7 +5959,7 @@ fn write_merge_scan_cursor(fact_seq: i64) -> Result<(), String> {
 }
 
 // =============================================================================
-// UNDO merge (R5) - inverse-outbox z entity_merge_log
+// UNDO merge (R5) - odwrocenie z entity_merge_log
 // =============================================================================
 
 /// Handler tool entity_merge_undo. Cofa OSTATNI aktywny merge danego aliasu (R5).
@@ -6524,16 +5974,16 @@ fn handle_entity_merge_undo(params: &Value) -> Value {
     }
 }
 
-/// Cofa zastosowany merge aliasu (PELNA sciezka odwrocenia, R5). Z entity_merge_log.edge_diff
-/// odtwarza inverse-outbox:
-///   * przywraca krawedzie aliasu (upsert_edge old) i ich ledger (fact_state/Phi/Psi),
-///   * kasuje dodane kanoniczne krawedzie (delete_edge new) GDY nie sa wspoldzielone przez inny,
-///     niezalezny fakt (graph_artifacts dla new pochodzacy SPOZA przekierowanych dokumentow),
-///   * przywraca wezel aliasu (upsert_node + jego graph_artifacts) i znaczy alias status='reverted'.
+/// Cofa zastosowany merge aliasu (PELNA sciezka odwrocenia, R5). Z entity_merge_log.edge_diff:
+///   * przywraca krawedzie aliasu i ich ledger (fact_state/Phi/Psi),
+///   * kasuje dodane kanoniczne fakty GDY nie sa wspoldzielone przez inny, niezalezny fakt
+///     (graph_artifacts dla new pochodzacy SPOZA przekierowanych dokumentow),
+///   * przywraca wezel aliasu (jego graph_artifacts) i znaczy alias status='reverted'.
+///
 /// Dla canonical_pre_existed=true cofa DOKLADNIE wklad aliasu (bit-w-bit): przywraca stary
 /// active/schema_id kanonicznego i usuwa z grafu/Phi/Psi tylko dokumenty/evidence wniesione przez
-/// alias, zostawiajac to, co kanoniczny mial samodzielnie. Wszystko w JEDNEJ sql_transaction +
-/// drain. Bezstratne: edge_diff jest kompletny (merge odrzuca >MERGE_MAX_EDGES).
+/// alias, zostawiajac to, co kanoniczny mial samodzielnie. Wszystko w JEDNEJ sql_transaction.
+/// Bezstratne: edge_diff jest kompletny (merge odrzuca >MERGE_MAX_EDGES).
 fn undo_merge(alias_id: &str) -> Result<usize, String> {
     let log_row = sql_query_one(
         "SELECT id, canonical_id, edge_diff FROM entity_merge_log \
@@ -6553,14 +6003,6 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
     let edges = diff.get("edges").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 
     let now = now_unix();
-    let prov = Provenance {
-        chunk_id: None,
-        doc_id: None,
-        page: None,
-        span: None,
-        confidence: Some(DEFAULT_CONFIDENCE),
-        extractor_version: Some(EXTRACTOR_VERSION.to_string()),
-    };
 
     let mut tx: Vec<(String, Vec<SqlValue>)> = Vec::new();
     let mut restored = 0usize;
@@ -6673,10 +6115,6 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                 ],
             ));
         }
-
-        // (e) Outbox: przywroc krawedz aliasu (upsert old).
-        let up_old = outbox_upsert_edge(osrc, orel, odst, &prov);
-        push_outbox(&mut tx, &up_old, now);
 
         if canonical_pre_existed {
             // Blocker 1+2: kanoniczny fakt ISTNIAL przed merge - cofamy DOKLADNIE wklad aliasu,
@@ -6793,9 +6231,7 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                     ],
                 ));
             }
-            // Usun kanoniczna krawedz/fakt, ale TYLKO gdy teraz niereferowana (po usunieciu wyzej).
-            let del_new = outbox_delete_edge_if_unreferenced(nsrc, nrel, ndst, now);
-            tx.push(del_new);
+            // Usun kanoniczny fakt, ale TYLKO gdy teraz niereferowany (po usunieciu wyzej).
             for stmt in delete_canonical_if_unreferenced_stmts(&new_fact_key, nsrc, nrel, ndst) {
                 tx.push(stmt);
             }
@@ -6830,17 +6266,6 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
         }
     }
 
-    // Przywroc WEZEL aliasu w grafie (upsert_node) ze snapshotu (label/name z edge_diff, Blocker 1).
-    // delete_node aliasu byl tombstone - re-upsert ozywia (R5: idempotentny).
-    let alias_label = diff.get("alias_label").and_then(|v| v.as_str()).unwrap_or(FALLBACK_ENTITY_TYPE);
-    let alias_name = diff.get("alias_name").and_then(|v| v.as_str()).unwrap_or(alias_id);
-    let up_alias_node = outbox_upsert_node(alias_id, alias_label, alias_name, &prov);
-    push_outbox(&mut tx, &up_alias_node, now);
-    // Gdy kanoniczny wezel nie mial ZADNEGO wlasnego dokumentu (wszystko wniosl alias) i po
-    // usunieciu wkladu aliasu nie zostaje zaden wiersz graph_artifacts node, tombstone go z grafu -
-    // inaczej zostalby jako stale wezel bez referencji (mirror logiki krawedzi).
-    tx.push(outbox_delete_node_if_unreferenced(&canonical_id, now));
-
     // (g) Oznacz alias 'reverted' i log reverted_at (audyt; rekordy zostaja).
     tx.push((
         "UPDATE entity_aliases SET status = 'reverted' WHERE alias_id = ? AND canonical_id = ?".to_string(),
@@ -6853,67 +6278,14 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
 
     let refs: Vec<(&str, &[SqlValue])> = tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
     sql_transaction(&refs).map_err(|e| format!("atomowy undo merge '{alias_id}': {e}"))?;
-
-    if let Err(e) = drain_graph_outbox() {
-        log::warn(&format!(
-            "rag: undo merge '{alias_id}' drain przywrocenia nie powiodl sie (domknie nastepny drain): {e}"
-        ));
-    }
     log::info(&format!(
         "rag: undo merge '{alias_id}' (canonical='{canonical_id}', przywrocono {restored} krawedzi) - odwrocony"
     ));
     Ok(restored)
 }
 
-/// Outbox delete_edge kanonicznej krawedzi WARUNKOWY: enqueue tylko gdy po usunieciu przekierowanych
-/// wierszy graph_artifacts kanoniczna nie ma juz ZADNEGO wiersza (refcount==0 => nie wspoldzielona).
-/// Inaczej kanoniczna ZOSTAJE w grafie (inny, niezalezny fakt ja trzyma) - undo nie psuje cudzych danych.
-fn outbox_delete_edge_if_unreferenced(src: &str, rel: &str, dst: &str, now: i64) -> (String, Vec<SqlValue>) {
-    let op = outbox_delete_edge(src, rel, dst);
-    let payload = serde_json::to_string(&op.payload).unwrap_or_else(|_| "{}".to_string());
-    (
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         SELECT ?, ?, ?, ?, 0, ? \
-         WHERE NOT EXISTS (SELECT 1 FROM graph_artifacts WHERE kind = 'edge' AND src = ? AND rel = ? AND dst = ?)"
-            .to_string(),
-        vec![
-            SqlValue::String(op.dedup_key),
-            SqlValue::String(op.op.to_string()),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload),
-            SqlValue::I64(now),
-            SqlValue::String(src.to_string()),
-            SqlValue::String(rel.to_string()),
-            SqlValue::String(dst.to_string()),
-        ],
-    )
-}
-
-/// Outbox delete_node WARUNKOWY (undo): tombstone kanonicznego wezla TYLKO gdy po cofnieciu wkladu
-/// aliasu nie zostaje zaden wiersz graph_artifacts node dla niego (refcount==0). Inaczej wezel
-/// ZOSTAJE (inny dokument go trzyma). Mirror outbox_delete_edge_if_unreferenced dla wezlow.
-fn outbox_delete_node_if_unreferenced(node_id: &str, now: i64) -> (String, Vec<SqlValue>) {
-    let op = outbox_delete_node(node_id);
-    let payload = serde_json::to_string(&op.payload).unwrap_or_else(|_| "{}".to_string());
-    (
-        "INSERT OR IGNORE INTO graph_outbox (dedup_key, op, collection, payload, applied, created_at) \
-         SELECT ?, ?, ?, ?, 0, ? \
-         WHERE NOT EXISTS (SELECT 1 FROM graph_artifacts WHERE kind = 'node' AND n_id = ?)"
-            .to_string(),
-        vec![
-            SqlValue::String(op.dedup_key),
-            SqlValue::String(op.op.to_string()),
-            SqlValue::String(KG_COLLECTION.to_string()),
-            SqlValue::String(payload),
-            SqlValue::I64(now),
-            SqlValue::String(node_id.to_string()),
-        ],
-    )
-}
-
 /// Usuwa kanoniczny fact_state/Phi/Psi GDY kanoniczna krawedz nie ma juz zadnego graph_artifacts
-/// (refcount==0 po undo). Gdy wspoldzielona (refcount>0) - zostawiamy (cudzy fakt). Mirror warunku
-/// outbox_delete_edge_if_unreferenced (spojnosc: ledger znika dokladnie wtedy, gdy graf znika).
+/// (refcount==0 po undo). Gdy wspoldzielona (refcount>0) - zostawiamy (cudzy fakt).
 fn delete_canonical_if_unreferenced_stmts(new_fact_key: &str, src: &str, rel: &str, dst: &str) -> Vec<(String, Vec<SqlValue>)> {
     let cond = "NOT EXISTS (SELECT 1 FROM graph_artifacts WHERE kind = 'edge' AND src = ? AND rel = ? AND dst = ?)";
     let p = || vec![
@@ -7148,15 +6520,215 @@ mod host_stubs {
     #[no_mangle]
     extern "C" fn sql_transaction_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
     #[no_mangle]
-    extern "C" fn graph_neighbors_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn graph_delete_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn graph_upsert_node_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn graph_upsert_edge_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
     extern "C" fn vector_delete_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
+    #[no_mangle]
+    extern "C" fn vector_search_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
+    #[no_mangle]
+    extern "C" fn state_get_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
+    #[no_mangle]
+    extern "C" fn state_set_v1(_a: i32, _b: i32) -> i32 { -1 }
+    #[no_mangle]
+    extern "C" fn llm_generate(
+        _a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32, _h: i32, _i: i32,
+    ) -> i32 {
+        -1
+    }
+}
+
+/// The knowledge graph read on a real addon database: every migration of the
+/// addon applied to an in-memory SQLite, the explorer's and the cleanup's own
+/// statements bound the way the host binds them.
+#[cfg(test)]
+mod graph_db_tests {
+    use super::*;
+
+    fn bind(v: &SqlValue) -> rusqlite::types::Value {
+        match v {
+            SqlValue::String(s) => rusqlite::types::Value::Text(s.clone()),
+            SqlValue::I64(i) => rusqlite::types::Value::Integer(*i),
+            SqlValue::Null => rusqlite::types::Value::Null,
+            other => panic!("unexpected SqlValue in graph params: {other:?}"),
+        }
+    }
+
+    fn migrated_db() -> rusqlite::Connection {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "the addon ships migrations");
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for file in files {
+            let sql = std::fs::read_to_string(&file).unwrap();
+            conn.execute_batch(&sql)
+                .unwrap_or_else(|e| panic!("migration {} failed: {e}", file.display()));
+        }
+        conn
+    }
+
+    fn add_edge(conn: &rusqlite::Connection, doc: &str, src: &str, rel: &str, dst: &str) {
+        // graph_artifacts references its document, and the document its collection.
+        conn.execute(
+            "INSERT OR IGNORE INTO collections (id, name, created_at) VALUES ('c1', 'c1', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO documents \
+                (id, collection_id, doc_id_blob, filename, mime, created_at) \
+             VALUES (?1, 'c1', ?1, ?1, 'text/plain', 0)",
+            rusqlite::params![doc],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO graph_artifacts (document_id, kind, src, rel, dst, created_at) \
+             VALUES (?1, 'edge', ?2, ?3, ?4, 0)",
+            rusqlite::params![doc, src, rel, dst],
+        )
+        .unwrap();
+    }
+
+    fn add_fact(conn: &rusqlite::Connection, src: &str, rel: &str, dst: &str, active: bool) {
+        conn.execute(
+            "INSERT INTO fact_state (fact_key, schema_id, head_id, rel, tail_id, active) \
+             VALUES (?1, 's', ?2, ?3, ?4, ?5)",
+            rusqlite::params![fact_key_for(src, rel, dst), src, rel, dst, i64::from(active)],
+        )
+        .unwrap();
+    }
+
+    fn neighbors(conn: &rusqlite::Connection, node: &str, limit: u32) -> Vec<(String, String, i64)> {
+        let (sql, params) = graph_neighbors_query(node, limit);
+        let bound: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(bound.iter()), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    }
+
+    /// einstein -knows-> bohr carried by two documents, curie -met-> einstein
+    /// (the center as the target) by one, an inactive fact and an edge between
+    /// two other entities that must not show up.
+    fn seeded() -> rusqlite::Connection {
+        let conn = migrated_db();
+        add_edge(&conn, "d1", "einstein", "knows", "bohr");
+        add_edge(&conn, "d2", "einstein", "knows", "bohr");
+        add_edge(&conn, "d1", "curie", "met", "einstein");
+        add_edge(&conn, "d2", "einstein", "born_in", "ulm");
+        add_edge(&conn, "d1", "bohr", "knows", "curie");
+        add_fact(&conn, "einstein", "knows", "bohr", true);
+        add_fact(&conn, "curie", "met", "einstein", true);
+        add_fact(&conn, "einstein", "born_in", "ulm", false);
+        add_fact(&conn, "bohr", "knows", "curie", true);
+        conn
+    }
+
+    #[test]
+    fn explorer_weighs_edges_by_documents_and_reads_both_directions() {
+        let conn = seeded();
+        assert_eq!(
+            neighbors(&conn, "einstein", 60),
+            vec![
+                ("bohr".to_string(), "knows".to_string(), 2),
+                ("curie".to_string(), "met".to_string(), 1),
+            ],
+            "an edge of two documents weighs 2, an incoming edge counts, an inactive fact does not"
+        );
+    }
+
+    #[test]
+    fn explorer_limit_cuts_after_the_strongest_edges() {
+        let conn = seeded();
+        assert_eq!(
+            neighbors(&conn, "einstein", 1),
+            vec![("bohr".to_string(), "knows".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn explorer_matches_the_fact_key_of_multibyte_and_separator_ids() {
+        // The SQL fact key counts bytes like `canonical_key`; an id with a
+        // multibyte letter or a '|' must still find its fact.
+        let conn = migrated_db();
+        add_edge(&conn, "d1", "łódź", "rel|x", "a|b");
+        add_fact(&conn, "łódź", "rel|x", "a|b", true);
+        assert_eq!(
+            neighbors(&conn, "łódź", 60),
+            vec![("a|b".to_string(), "rel|x".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn document_cleanup_keeps_edges_another_document_carries() {
+        let conn = seeded();
+        conn.execute(CLEANUP_DOCUMENT_GRAPH_SQL, rusqlite::params!["d1"]).unwrap();
+        assert_eq!(
+            neighbors(&conn, "einstein", 60),
+            vec![("bohr".to_string(), "knows".to_string(), 1)],
+            "d2 still carries einstein-knows-bohr; curie-met-einstein was d1's alone"
+        );
+    }
+
+    /// A fragment typed by the user matches literally: `%` and `_` are not
+    /// wildcards and a backslash is an ordinary character.
+    #[test]
+    fn explorer_fragment_search_treats_wildcards_literally() {
+        let conn = migrated_db();
+        conn.execute(
+            "INSERT INTO collections (id, name, created_at) VALUES ('c1', 'c1', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents (id, collection_id, doc_id_blob, filename, mime, created_at) \
+             VALUES ('d1', 'c1', 'd1', 'd1', 'text/plain', 0)",
+            [],
+        )
+        .unwrap();
+        for node in ["abc", "a_c", "100% rabatu", "c:\\dane", "axc"] {
+            conn.execute(
+                "INSERT INTO graph_artifacts (document_id, kind, n_id, created_at) \
+                 VALUES ('d1', 'node', ?1, 0)",
+                rusqlite::params![node],
+            )
+            .unwrap();
+        }
+        let find = |fragment: &str| -> Option<String> {
+            conn.query_row(
+                EXPLORE_NODE_BY_FRAGMENT_SQL,
+                rusqlite::params![like_contains_pattern(fragment)],
+                |r| r.get(0),
+            )
+            .ok()
+        };
+        assert_eq!(find("_").as_deref(), Some("a_c"), "'_' is not any character");
+        assert_eq!(find("%").as_deref(), Some("100% rabatu"), "'%' is not any text");
+        assert_eq!(find("\\").as_deref(), Some("c:\\dane"));
+        assert_eq!(find("x").as_deref(), Some("axc"));
+        assert_eq!(find("a%c"), None, "no node contains 'a%c' literally");
+        assert_eq!(like_contains_pattern("a_%\\"), "%a\\_\\%\\\\%");
+    }
+
+    #[test]
+    fn migrated_database_has_no_graph_outbox() {
+        // Ingest, conflicts and merges write the ledger and the registry only;
+        // with the outbox table gone a stray write to it would fail outright.
+        let conn = migrated_db();
+        let outboxes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%outbox%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(outboxes, 0);
+    }
 }
 
 #[cfg(test)]
@@ -7176,7 +6748,7 @@ mod tests {
     #[test]
     fn escalated_apply_uses_affected_not_reread() {
         // Mock kolejnych wynikow sql_transaction dla dwoch prob na tym samym rev0.
-        let winner_affected: u64 = 3; // deactivate + tombstone + finalize
+        let winner_affected: u64 = 2; // deactivate + finalize
         let loser_affected: u64 = 0; // guard EXISTS(status='escalated') odrzucil wszystko
 
         // Zwyciezca: applied => audyt WLASNEJ decyzji.
@@ -7436,114 +7008,11 @@ mod tests {
         assert!(ex.truncated, "pominiecie za-dlugiej relacji ustawia truncated (bug 6)");
     }
 
-    // --- Refcount cleanupu wspoldzielonych wezlow/krawedzi (bug 1+2) ---
-
-    // Predykat refcountu cleanupu (Blocker 4): kasuj z grafu TYLKO gdy ZADEN inny dokument
-    // nie referuje klucza. Odwzorowuje SQL `NOT EXISTS(... document_id<>:doc)` z
-    // outbox_delete_*_if_only_document (other_refs==0 => kasuj).
-    fn cleanup_deletes_from_graph(other_refs: i64) -> bool {
-        other_refs <= 0
-    }
-
-    #[test]
-    fn refcount_keeps_node_while_other_doc_references_it() {
-        // Dopoki INNY dokument referuje wezel/krawedz (other_refs > 0), NIE
-        // kasujemy z grafu - wspoldzielony przez multi-doc GraphRAG.
-        assert!(!cleanup_deletes_from_graph(1), "1 inny dokument trzyma wezel -> zostaw");
-        assert!(!cleanup_deletes_from_graph(3), "kilka innych dokumentow -> zostaw");
-    }
-
-    #[test]
-    fn refcount_deletes_node_when_no_other_doc_references_it() {
-        // other_refs==0 (zaden inny dokument) -> kasujemy z grafu.
-        assert!(cleanup_deletes_from_graph(0), "brak innych referencji -> kasuj");
-        // Wartosc ujemna (teoretycznie niemozliwa) tez traktujemy jak 0.
-        assert!(cleanup_deletes_from_graph(-1));
-    }
-
-    // Wiersz rejestru graph_artifacts (model in-memory do testu refcountu). Odwzorowuje
-    // schemat tabeli: per (document_id, obiekt). Edge-key = (src, rel, dst).
-    #[derive(Clone)]
-    struct Artifact {
-        document_id: &'static str,
-        key: &'static str,
-    }
-
-    // Mirror SQL `EXISTS(... WHERE key = ? AND document_id <> ?)` z outbox_delete_*_if_only_document:
-    // ile INNYCH dokumentow trzyma dany klucz. To dokladnie predykat refcountu.
-    fn other_refs(registry: &[Artifact], key: &str, exclude_doc: &str) -> i64 {
-        registry
-            .iter()
-            .filter(|a| a.key == key && a.document_id != exclude_doc)
-            .count() as i64
-    }
-
-    // Model cleanupu dokumentu z refcountem: zwraca klucze faktycznie kasowane z grafu
-    // (other_refs==0) i usuwa wiersze dokumentu z rejestru. Odwzorowuje cleanup_document_graph:
-    // decyzja per klucz = cleanup_deletes_from_graph(other_refs) (lustro SQL NOT EXISTS).
-    fn cleanup_doc_model(registry: &mut Vec<Artifact>, doc: &'static str) -> Vec<String> {
-        let mut deleted = Vec::new();
-        let mut own_keys: Vec<&str> =
-            registry.iter().filter(|a| a.document_id == doc).map(|a| a.key).collect();
-        own_keys.sort_unstable();
-        own_keys.dedup();
-        for key in own_keys {
-            if cleanup_deletes_from_graph(other_refs(registry, key, doc)) {
-                deleted.push(key.to_string());
-            }
-        }
-        registry.retain(|a| a.document_id != doc);
-        deleted
-    }
-
-    #[test]
-    fn refcount_cleanup_shared_entity_across_two_docs() {
-        // Doc A i doc B oba wnosza encje "einstein" i krawedz "einstein|knows|bohr".
-        let mut registry = vec![
-            Artifact { document_id: "A", key: "node:einstein" },
-            Artifact { document_id: "A", key: "edge:einstein|knows|bohr" },
-            Artifact { document_id: "B", key: "node:einstein" },
-            Artifact { document_id: "B", key: "edge:einstein|knows|bohr" },
-        ];
-
-        // Cleanup A: B nadal referuje oba -> NIC nie kasujemy z grafu (refcount > 0).
-        let deleted_a = cleanup_doc_model(&mut registry, "A");
-        assert!(
-            deleted_a.is_empty(),
-            "cleanup A nie moze usunac wezla/krawedzi wspoldzielonych z B: {deleted_a:?}"
-        );
-        // Wiersze A znikaja z rejestru, B zostaja.
-        assert_eq!(registry.iter().filter(|a| a.document_id == "B").count(), 2);
-        assert_eq!(registry.iter().filter(|a| a.document_id == "A").count(), 0);
-
-        // Cleanup B: teraz refcount obu kluczy = 0 -> kasujemy z grafu.
-        let mut deleted_b = cleanup_doc_model(&mut registry, "B");
-        deleted_b.sort();
-        assert_eq!(
-            deleted_b,
-            vec!["edge:einstein|knows|bohr".to_string(), "node:einstein".to_string()],
-            "po cleanup B (refcount 0) wezel i krawedz znikaja z grafu"
-        );
-        assert!(registry.is_empty(), "rejestr pusty po cleanupie obu dokumentow");
-    }
-
-    #[test]
-    fn refcount_cleanup_deletes_unshared_artifacts() {
-        // Encja unikalna dla A (zaden inny dokument) -> cleanup A kasuje ja od razu.
-        let mut registry = vec![
-            Artifact { document_id: "A", key: "node:solo" },
-            Artifact { document_id: "B", key: "node:other" },
-        ];
-        let deleted = cleanup_doc_model(&mut registry, "A");
-        assert_eq!(deleted, vec!["node:solo".to_string()], "wezel bez wspoldzielenia kasowany");
-        assert_eq!(registry.len(), 1, "wiersz B nietkniety");
-    }
-
     // --- Propagacja bledu rejestru graph_artifacts -> graph_partial (bug 4) ---
 
     #[test]
     fn registry_failure_marks_graph_partial() {
-        // Blad zapisu ledgera/outboxu (sql_transaction) wraca z extract_chunk_graph jako
+        // Blad zapisu ledgera (sql_transaction) wraca z extract_chunk_graph jako
         // Err i MUSI oznaczyc graf jako czesciowy - bez tego byl cichy rozjazd
         // "w grafie ale nie w rejestrze" i cleanup nie usunalby artefaktu.
         let err: Result<(usize, usize), String> = Err("zapis ledgera grafu: sql padl".into());
@@ -7588,17 +7057,7 @@ mod tests {
         assert_eq!(v["name"].as_str(), Some("a {b} c"));
     }
 
-    #[test]
-    fn build_provenance_has_mandatory_fields() {
-        // Provenance OBOWIAZKOWE: doc_id, chunk_id, extractor_version (wymog planu §8).
-        let p = build_provenance("doc42", 7);
-        assert_eq!(p.doc_id.as_deref(), Some("doc42"));
-        assert_eq!(p.chunk_id.as_deref(), Some("7"));
-        assert_eq!(p.extractor_version.as_deref(), Some(EXTRACTOR_VERSION));
-        assert!(p.confidence.is_some());
-    }
-
-    // --- MemGraphRAG D1: derywacja schema_id / fact_key / dedup_key, outbox, drain ---
+    // --- MemGraphRAG D1: derywacja schema_id / fact_key ---
 
     #[test]
     fn canonical_key_field_boundaries_are_unambiguous() {
@@ -7634,125 +7093,6 @@ mod tests {
         let a = fact_key_for("a", "b|c", "d");
         let b = fact_key_for("a|b", "c", "d");
         assert_ne!(a, b, "rozne fakty z '|' w segmentach musza miec rozne fact_key");
-    }
-
-    #[test]
-    fn dedup_key_is_deterministic_per_object() {
-        // Idempotencja outboxu: ten sam (op, collection, klucz) -> ten sam dedup_key.
-        let n1 = outbox_dedup_key("upsert_node", KG_COLLECTION, "ada");
-        let n2 = outbox_dedup_key("upsert_node", KG_COLLECTION, "ada");
-        assert_eq!(n1, n2);
-        // Rozny obiekt albo rozna operacja -> inny dedup_key.
-        assert_ne!(n1, outbox_dedup_key("upsert_node", KG_COLLECTION, "babbage"));
-        assert_ne!(n1, outbox_dedup_key("delete_node", KG_COLLECTION, "ada"));
-    }
-
-    #[test]
-    fn outbox_edge_op_keyed_by_fact_key() {
-        // dedup_key krawedzi liczony z kanonicznego fact_key -> stabilny dla tej samej krawedzi.
-        let prov = build_provenance("doc1", 0);
-        let op = outbox_upsert_edge("ada", "knows", "babbage", &prov);
-        assert_eq!(op.op, "upsert_edge");
-        assert_eq!(
-            op.dedup_key,
-            outbox_dedup_key("upsert_edge", KG_COLLECTION, &fact_key_for("ada", "knows", "babbage"))
-        );
-        assert_eq!(op.payload["src"].as_str(), Some("ada"));
-        assert_eq!(op.payload["dst"].as_str(), Some("babbage"));
-    }
-
-    #[test]
-    fn outbox_node_payload_carries_label_and_name() {
-        let prov = build_provenance("doc1", 3);
-        let op = outbox_upsert_node("ada", "Person", "Ada", &prov);
-        assert_eq!(op.op, "upsert_node");
-        assert_eq!(op.payload["id"].as_str(), Some("ada"));
-        assert_eq!(op.payload["label"].as_str(), Some("Person"));
-        assert_eq!(op.payload["name"].as_str(), Some("Ada"));
-    }
-
-    #[test]
-    fn provenance_json_round_trips_carried_fields() {
-        // doc_id/chunk_id/confidence/extractor_version przezywaja serializacje do payloadu.
-        // (Provenance ma tylko CBOR Encode/Decode, wiec drain odtwarza ja z plaskiego JSON.)
-        let p = build_provenance("docX", 9);
-        let json = provenance_to_json(&p);
-        let back = provenance_from_json(&json);
-        assert_eq!(back.doc_id, p.doc_id);
-        assert_eq!(back.chunk_id, p.chunk_id);
-        assert_eq!(back.extractor_version, p.extractor_version);
-        assert_eq!(back.confidence, p.confidence);
-        // page/span nie sa niesione w D1.
-        assert!(back.page.is_none() && back.span.is_none());
-    }
-
-    #[test]
-    fn outbox_delete_ops_keyed_and_payloaded() {
-        // Cleanup enqueue'uje delete (R1: graf mutowany WYLACZNIE przez outbox).
-        let dn = outbox_delete_node("ada");
-        assert_eq!(dn.op, "delete_node");
-        assert_eq!(dn.dedup_key, outbox_dedup_key("delete_node", KG_COLLECTION, "ada"));
-        assert_eq!(dn.payload["id"].as_str(), Some("ada"));
-
-        let de = outbox_delete_edge("ada", "knows", "babbage");
-        assert_eq!(de.op, "delete_edge");
-        assert_eq!(
-            de.dedup_key,
-            outbox_dedup_key("delete_edge", KG_COLLECTION, &fact_key_for("ada", "knows", "babbage"))
-        );
-        assert_eq!(de.payload["src"].as_str(), Some("ada"));
-        assert_eq!(de.payload["rel"].as_str(), Some("knows"));
-        assert_eq!(de.payload["dst"].as_str(), Some("babbage"));
-
-        // delete i upsert tego samego obiektu maja ROZNY dedup_key -> partial-unique nie
-        // myli ich: oba moga byc pending rownoczesnie i drain stosuje je FIFO (upsert, potem delete).
-        assert_ne!(de.dedup_key, outbox_upsert_edge("ada", "knows", "babbage", &build_provenance("d", 0)).dedup_key);
-    }
-
-    #[test]
-    fn outbox_dedup_key_across_documents() {
-        // Idempotencja miedzy dokumentami: ten sam fakt z dwoch dokumentow daje JEDEN
-        // dedup_key -> INSERT OR IGNORE nie tworzy duplikatu w graph_outbox.
-        let p1 = build_provenance("docA", 0);
-        let p2 = build_provenance("docB", 5);
-        let a = outbox_upsert_edge("x", "rel", "y", &p1);
-        let b = outbox_upsert_edge("x", "rel", "y", &p2);
-        assert_eq!(a.dedup_key, b.dedup_key, "ten sam fakt -> ten sam dedup_key niezaleznie od dokumentu");
-    }
-
-    // Blocker 3: dedup_key budowany czystym SQL w cleanup MUSI byc bit-w-bit zgodny z
-    // outbox_dedup_key (inaczej INSERT OR IGNORE po partial-unique nie zdedupowalby/zostawil duplikat
-    // pending). length-prefix w SQL uzywa length(CAST(x AS BLOB)) = BAJTY, wiec mirror liczy str::len.
-    fn eval_sql_lp(s: &str) -> String {
-        format!("{}:{}", s.len(), s)
-    }
-    fn eval_sql_delete_edge_dedup(src: &str, rel: &str, dst: &str) -> String {
-        let fact_key = format!("{}{}{}", eval_sql_lp(src), eval_sql_lp(rel), eval_sql_lp(dst));
-        format!(
-            "{}{}{}",
-            eval_sql_lp("delete_edge"),
-            eval_sql_lp(KG_COLLECTION),
-            eval_sql_lp(&fact_key),
-        )
-    }
-    fn eval_sql_delete_node_dedup(n_id: &str) -> String {
-        format!("{}{}{}", eval_sql_lp("delete_node"), eval_sql_lp(KG_COLLECTION), eval_sql_lp(n_id))
-    }
-
-    #[test]
-    fn sql_cleanup_dedup_key_matches_outbox_dedup_key() {
-        // ASCII + spacje + unicode (byte-length != char-length) - SQL CAST AS BLOB liczy bajty,
-        // wiec wynik musi sie zgadzac z canonical_key (Rust .len() = bajty) dla wszystkich.
-        for (s, r, d) in [
-            ("usa", "located in", "north america"),
-            ("łódź", "stolica", "świętokrzyskie"),
-            ("a|b", "rel|x", "c|d"),
-        ] {
-            let from_op = outbox_delete_edge(s, r, d).dedup_key;
-            assert_eq!(from_op, eval_sql_delete_edge_dedup(s, r, d), "delete_edge dedup ({s},{r},{d})");
-            let node_op = outbox_delete_node(s).dedup_key;
-            assert_eq!(node_op, eval_sql_delete_node_dedup(s), "delete_node dedup ({s})");
-        }
     }
 
     // --- MemGraphRAG D2: Thematic Denoising (prog tau, gate krawedzi, promocja) ---
@@ -7809,16 +7149,16 @@ mod tests {
     struct SchemaModel {
         // (fact_key, document_id) widziane w fact_schema - zrodlo freq (dystynktne pary).
         pairs: Vec<(String, String)>,
-        // fact_key -> active. Stan faktu (active=1 oznacza krawedz w kg_active). NIGDY nie
+        // fact_key -> active. Stan faktu (active=1 oznacza krawedz widoczna w grafie). NIGDY nie
         // cofamy na false (monotonicznosc active, MAX(active,0) przy re-ingescie).
         facts: std::collections::BTreeMap<String, bool>,
         status: String,
         // Ile razy schemat zostal promowany (musi byc dokladnie raz: WHERE status='candidate').
         promotions: u32,
-        // fact_key -> ile razy enqueue'owano upsert_edge tego faktu. EXACTLY-ONCE: aktywacja
-        // (active 0->1) MUSI enqueue'owac op dokladnie raz nawet przy wielu/rownoleglych
-        // reconcile. Lustro warunkowanego push_outbox_if_inactive (INSERT...WHERE EXISTS active=0).
-        enqueues: std::collections::BTreeMap<String, u32>,
+        // fact_key -> ile razy fakt aktywowano. EXACTLY-ONCE: flip active 0->1 (i numer
+        // activation_seq) MUSI zajsc dokladnie raz nawet przy wielu/rownoleglych reconcile.
+        // Lustro warunkowego `UPDATE fact_state ... WHERE active=0`.
+        activations: std::collections::BTreeMap<String, u32>,
     }
 
     impl SchemaModel {
@@ -7847,14 +7187,12 @@ mod tests {
                 self.promotions += 1;
             }
             if self.status == "stable" {
-                // Aktywacja partii: per fakt warunkowy enqueue PRZED warunkowym flipem, oba na
-                // active=0 (lustro reconcile_schemas). enqueue tylko gdy active jeszcze false
-                // (INSERT...WHERE EXISTS active=0); flip tylko gdy active false (UPDATE WHERE
-                // active=0). Ten porzadek czyni aktywacje exactly-once: w jednym przebiegu fakt
-                // dostaje DOKLADNIE jeden enqueue, a powtorny reconcile (active juz true) zero.
+                // Aktywacja partii: per fakt warunkowy flip tylko gdy active false (UPDATE WHERE
+                // active=0, lustro reconcile_schemas). To czyni aktywacje exactly-once: w jednym
+                // przebiegu fakt jest aktywowany DOKLADNIE raz, a powtorny reconcile zero razy.
                 for (k, v) in self.facts.iter_mut() {
                     if !*v {
-                        *self.enqueues.entry(k.clone()).or_insert(0) += 1;
+                        *self.activations.entry(k.clone()).or_insert(0) += 1;
                         *v = true;
                     }
                 }
@@ -7863,9 +7201,9 @@ mod tests {
         fn active_count(&self) -> usize {
             self.facts.values().filter(|v| **v).count()
         }
-        /// Laczna liczba enqueue'ow upsert_edge po wszystkich faktach (materializacje grafu).
-        fn total_enqueues(&self) -> u32 {
-            self.enqueues.values().sum()
+        /// Laczna liczba aktywacji po wszystkich faktach.
+        fn total_activations(&self) -> u32 {
+            self.activations.values().sum()
         }
         /// Inwariant reconcile: NIE istnieje active=0 gdy schemat 'stable'.
         fn invariant_no_inactive_when_stable(&self) -> bool {
@@ -7979,48 +7317,48 @@ mod tests {
     }
 
     #[test]
-    fn activation_enqueues_each_edge_exactly_once() {
-        // Aktywacja faktu enqueue'uje upsert_edge DOKLADNIE raz (warunkowany na active=0).
+    fn activation_flips_each_fact_exactly_once() {
+        // Fakt jest aktywowany DOKLADNIE raz (flip warunkowany na active=0).
         let mut m = SchemaModel::new();
         m.ingest_fact("f1", "docA");
         m.ingest_fact("f2", "docB");
         m.reconcile(2);
         assert_eq!(m.active_count(), 2);
-        assert_eq!(m.total_enqueues(), 2, "kazdy aktywowany fakt enqueue'uje sie raz");
+        assert_eq!(m.total_activations(), 2, "kazdy fakt aktywowany raz");
     }
 
     #[test]
-    fn second_reconcile_does_not_reenqueue_active_fact() {
-        // Drugi (rownolegly/powtorny) reconcile widzi active=1 -> warunkowany enqueue wstawia
-        // 0 op i warunkowany flip zmienia 0 wierszy. Zero podwojnej materializacji (blocker 1).
+    fn second_reconcile_does_not_reactivate_active_fact() {
+        // Drugi (rownolegly/powtorny) reconcile widzi active=1 -> warunkowany flip zmienia
+        // 0 wierszy. Zero podwojnej aktywacji (blocker 1).
         let mut m = SchemaModel::new();
         m.ingest_fact("f1", "docA");
         m.ingest_fact("f2", "docB");
         m.reconcile(2);
-        let after_first = m.total_enqueues();
+        let after_first = m.total_activations();
         m.reconcile(2); // drugi przebieg: nic juz nieaktywne
         m.reconcile(2); // i trzeci dla pewnosci
         assert_eq!(
-            m.total_enqueues(),
+            m.total_activations(),
             after_first,
-            "po aktywacji kolejne reconcile NIE enqueue'uja ponownie (exactly-once)"
+            "po aktywacji kolejne reconcile NIE aktywuja ponownie (exactly-once)"
         );
-        assert_eq!(m.total_enqueues(), 2, "lacznie dokladnie po jednym op na fakt");
+        assert_eq!(m.total_activations(), 2, "lacznie dokladnie jedna aktywacja na fakt");
     }
 
     #[test]
-    fn conditional_enqueue_skips_already_active_fact() {
-        // Bezposredni test warunku: gdy fakt JUZ active=1, druga proba aktywacji nie enqueue'uje
-        // (lustro INSERT...SELECT...WHERE EXISTS(active=0), ktory wstawia 0 wierszy).
+    fn conditional_flip_skips_already_active_fact() {
+        // Bezposredni test warunku: gdy fakt JUZ active=1, druga proba aktywacji nic nie zmienia
+        // (lustro UPDATE ... WHERE active=0, ktory zmienia 0 wierszy).
         let mut m = SchemaModel::new();
         m.ingest_fact("f1", "docA");
         m.ingest_fact("f2", "docB");
-        m.reconcile(2); // f1, f2 -> active, po 1 enqueue
+        m.reconcile(2); // f1, f2 -> active, po 1 aktywacji
         m.ingest_fact("f3", "docC"); // nowy nieaktywny fakt stabilnego schematu
         m.reconcile(2);
-        assert_eq!(m.total_enqueues(), 3, "tylko nowy f3 enqueue'uje sie przy drugim reconcile");
-        assert_eq!(*m.enqueues.get("f1").unwrap(), 1, "f1 enqueue'owany dokladnie raz");
-        assert_eq!(*m.enqueues.get("f3").unwrap(), 1, "f3 enqueue'owany dokladnie raz");
+        assert_eq!(m.total_activations(), 3, "tylko nowy f3 aktywowany przy drugim reconcile");
+        assert_eq!(*m.activations.get("f1").unwrap(), 1, "f1 aktywowany dokladnie raz");
+        assert_eq!(*m.activations.get("f3").unwrap(), 1, "f3 aktywowany dokladnie raz");
     }
 
     /// Lustro dedupe z migracji 004: zostaw MIN(id) per klucz naturalny. Wejscie: lista
@@ -8665,13 +8003,12 @@ mod tests {
     }
 
     // Model ZASTOSOWANIA decyzji bez hosta SQL: odwzorowuje apply_decision na poziomie efektow:
-    // keep_winner -> przegrani active=0 + tombstone (delete_edge) per przegrany; status
+    // keep_winner -> przegrani active=0; status
     // resolved_auto. temporal -> oba active, resolved_auto. merge -> resolved_merge_pending.
     // escalate -> wszyscy active, status escalated. decision JSON zawsze kompletny (odwracalnosc).
     #[derive(Default)]
     struct ApplyModel {
         active: std::collections::BTreeMap<String, bool>,
-        tombstones: Vec<String>, // fact_key krawedzi enqueue'owanych do delete_edge
         status: String,
         decision_members: Vec<String>,
         resolved_hash: Option<String>,
@@ -8684,7 +8021,7 @@ mod tests {
             }
             ApplyModel { active, ..Default::default() }
         }
-        // Lustro apply_decision (efekty na ledger+outbox). Zwraca etykiete outcome.
+        // Lustro apply_decision (efekty na ledger). Zwraca etykiete outcome.
         fn apply(&mut self, facts: &[ConflictFact], d: &ResolveDecision, hash: &str) -> &'static str {
             self.decision_members = facts.iter().map(|f| f.fact_key.clone()).collect();
             self.resolved_hash = Some(hash.to_string());
@@ -8694,7 +8031,6 @@ mod tests {
                     for f in facts {
                         if f.fact_key != winner {
                             self.active.insert(f.fact_key.clone(), false);
-                            self.tombstones.push(f.fact_key.clone());
                         }
                     }
                     self.status = "resolved_auto".into();
@@ -8717,8 +8053,8 @@ mod tests {
     }
 
     #[test]
-    fn apply_keep_winner_tombstones_losers_only() {
-        // keep_winner: TYLKO przegrani -> active=0 + tombstone; winner zostaje aktywny.
+    fn apply_keep_winner_deactivates_losers_only() {
+        // keep_winner: TYLKO przegrani -> active=0; winner zostaje aktywny.
         let facts = conflict_facts("Alice", "born_in", &["Paris", "London", "Berlin"]);
         let winner = facts[0].fact_key.clone();
         let hash = member_set_hash(&facts);
@@ -8731,8 +8067,6 @@ mod tests {
         assert_eq!(m.apply(&facts, &d, &hash), "resolved_auto");
         assert!(m.active[&winner], "winner pozostaje aktywny");
         assert_eq!(m.active.values().filter(|v| !**v).count(), 2, "dwaj przegrani deaktywowani");
-        assert_eq!(m.tombstones.len(), 2, "tombstone (delete_edge) per przegrany");
-        assert!(!m.tombstones.contains(&winner), "winner NIE tombstone'owany");
         // Odwracalnosc: decision niesie wszystkich czlonkow + hash zapisany (cache + undo).
         assert_eq!(m.decision_members.len(), 3, "decision JSON kompletny (wszyscy czlonkowie)");
         assert_eq!(m.resolved_hash.as_deref(), Some(hash.as_str()));
@@ -8740,24 +8074,22 @@ mod tests {
 
     #[test]
     fn apply_temporal_keeps_all_active() {
-        // temporal_split: WSZYSTKIE fakty zostaja aktywne (zero tombstone'ow), status auto.
+        // temporal_split: WSZYSTKIE fakty zostaja aktywne, status auto.
         let facts = conflict_facts("Acme", "ceo_of", &["X", "Y"]);
         let d = ResolveDecision { action: ResolveAction::TemporalSplit, winner_fact_key: None, reason: "lata".into() };
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "resolved_auto");
         assert!(m.active.values().all(|v| *v), "oba fakty aktywne");
-        assert!(m.tombstones.is_empty(), "temporal nie tombstone'uje");
     }
 
     #[test]
-    fn apply_merge_marks_pending_no_tombstone() {
-        // merge_entities: status resolved_merge_pending (D5), bez deaktywacji/tombstone tutaj.
+    fn apply_merge_marks_pending_without_deactivation() {
+        // merge_entities: status resolved_merge_pending (D5), bez deaktywacji tutaj.
         let facts = conflict_facts("Shanghai", "located_in", &["China", "Asia"]);
         let d = ResolveDecision { action: ResolveAction::MergeEntities, winner_fact_key: None, reason: "granular".into() };
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "resolved_merge_pending");
         assert!(m.active.values().all(|v| *v));
-        assert!(m.tombstones.is_empty());
     }
 
     #[test]
@@ -8768,7 +8100,6 @@ mod tests {
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "escalated");
         assert!(m.active.values().all(|v| *v));
-        assert!(m.tombstones.is_empty());
     }
 
     // Model CACHE R8: identyczny member_set_hash + istniejaca decyzja => brak ponownego LLM.
@@ -8898,41 +8229,39 @@ mod tests {
         assert_eq!(m.inserts, 2);
     }
 
-    // --- Blocker 3+4: atomowy apply (loser active=0 <=> tombstone) + ownership exactly-once ---
+    // --- Blocker 3+4: atomowy apply (deaktywacja + finalize) + ownership exactly-once ---
 
     /// Lustro apply_decision keep_winner jako JEDNA atomowa transakcja warunkowana na ownerze.
     /// Albo wszystkie writy ownera przechodza (apply), albo zaden (utracony ownership -> no-op).
-    /// Inwariant: liczba deaktywowanych przegranych == liczba enqueue'owanych tombstone'ow.
     struct OwnedApplyModel {
         // Aktualny wlasciciel konfliktu w DB (resolving + resolve_owner). None => nie resolving.
         db_owner: Option<String>,
     }
     impl OwnedApplyModel {
         // Lustro run_owned_apply: writy przechodza TYLKO gdy owner pasuje do db_owner.
-        // Zwraca (deaktywowani, enqueued_tombstones, finalized).
+        // Zwraca (deaktywowani, finalized).
         fn apply_keep_winner(
             &self,
             owner: &str,
             losers: usize,
-        ) -> (usize, usize, bool) {
+        ) -> (usize, bool) {
             let owns = self.db_owner.as_deref() == Some(owner);
             if owns {
-                // Atomowo: kazdy loser dostaje deaktywacje I tombstone (te same warunki ownera).
-                (losers, losers, true)
+                // Atomowo: kazdy loser dostaje deaktywacje razem z finalize (te same warunki ownera).
+                (losers, true)
             } else {
                 // Utracony ownership: cala transakcja to no-op (warunki EXISTS falszywe).
-                (0, 0, false)
+                (0, false)
             }
         }
     }
 
     #[test]
-    fn apply_atomic_loser_deactivation_implies_tombstone() {
-        // Blocker 3: nigdy "loser active=0 bez tombstone'a" - oba writy sa w jednej tx pod tym
-        // samym warunkiem ownera, wiec liczby zawsze rowne (crash nie rozjedzie stanu).
+    fn apply_atomic_loser_deactivation_with_finalize() {
+        // Blocker 3: deaktywacja przegranych i finalize sa w jednej tx pod tym samym warunkiem
+        // ownera (crash nie rozjedzie stanu).
         let m = OwnedApplyModel { db_owner: Some("res_1".into()) };
-        let (deact, tombs, fin) = m.apply_keep_winner("res_1", 2);
-        assert_eq!(deact, tombs, "deaktywacja przegranego <=> enqueue tombstone (inwariant)");
+        let (deact, fin) = m.apply_keep_winner("res_1", 2);
         assert_eq!(deact, 2);
         assert!(fin, "finalize w tej samej tx");
     }
@@ -8940,11 +8269,11 @@ mod tests {
     #[test]
     fn apply_noop_when_ownership_lost() {
         // Blocker 4: drugi resolver przejal konflikt po TTL (db_owner=res_2); spozniony apply
-        // pierwszego (owner=res_1) jest NO-OP: zero deaktywacji, zero tombstone'ow, brak
-        // finalize -> brak podwojnego apply i brak rozjazdu (split) stanu.
+        // pierwszego (owner=res_1) jest NO-OP: zero deaktywacji, brak finalize -> brak
+        // podwojnego apply i brak rozjazdu (split) stanu.
         let m = OwnedApplyModel { db_owner: Some("res_2".into()) };
-        let (deact, tombs, fin) = m.apply_keep_winner("res_1", 2);
-        assert_eq!((deact, tombs), (0, 0), "utracony owner -> zero zmian");
+        let (deact, fin) = m.apply_keep_winner("res_1", 2);
+        assert_eq!(deact, 0, "utracony owner -> zero zmian");
         assert!(!fin, "utracony owner -> brak finalize (no-op)");
     }
 
@@ -9097,7 +8426,7 @@ mod tests {
 
     #[test]
     fn delete_aborts_and_keeps_row_when_cleanup_fails() {
-        // Cleanup grafu/outboxu zawiodl -> delete przerwany, wiersz dokumentu ZOSTAJE,
+        // Cleanup grafu zawiodl -> delete przerwany, wiersz dokumentu ZOSTAJE,
         // wiec nie powstaja osierocone artefakty grafu nad skasowanym dokumentem.
         let mut m = DeleteModel::new(false);
         assert!(m.delete().is_err(), "blad cleanupu -> delete zwraca Err");
@@ -9106,7 +8435,7 @@ mod tests {
 
     #[test]
     fn delete_removes_row_when_cleanup_succeeds() {
-        // Cleanup spojny (graf przez outbox, refcount) -> wiersz dokumentu usuniety.
+        // Udany cleanup grafu -> wiersz dokumentu usuniety.
         let mut m = DeleteModel::new(true);
         assert!(m.delete().is_ok());
         assert!(m.row_deleted, "udany cleanup -> wiersz usuniety");
@@ -9134,16 +8463,15 @@ mod tests {
     // --- Blocker D: reczny resolve_escalated strazy members_rev (D4) ---
 
     /// Lustro recznego rozstrzygniecia eskalowanego konfliktu (handle_resolve_escalated).
-    /// Inaczej niz A_res: brak ownera, status='escalated', a writy (tombstone przegranych
-    /// + finalize) warunkowane sa na `status='escalated' AND members_rev=:rev0`. Gdy zbior
+    /// Inaczej niz A_res: brak ownera, status='escalated', a writy (deaktywacja przegranych
+    /// i finalize) warunkowane sa na `status='escalated' AND members_rev=:rev0`. Gdy zbior
     /// czlonkow zmieni sie miedzy odczytem (rev0) a apply, KAZDY write to no-op -> konflikt
-    /// ZOSTAJE 'escalated' (NIE revert-do-open jak A_res). ODWRACALNE: tombstone'y nie wchodza.
+    /// ZOSTAJE 'escalated' (NIE revert-do-open jak A_res).
     struct ManualEscalatedModel {
         status: String,
         members_rev: i64,
         members: std::collections::BTreeSet<String>,
         deactivated: usize,
-        tombstones: usize,
     }
     impl ManualEscalatedModel {
         fn escalated(members: &[&str]) -> Self {
@@ -9152,7 +8480,6 @@ mod tests {
                 members_rev: 0,
                 members: members.iter().map(|s| s.to_string()).collect(),
                 deactivated: 0,
-                tombstones: 0,
             }
         }
         // Lustro D3 dopisania czlonka do grupy (bump TYLKO przy realnie nowym).
@@ -9165,8 +8492,8 @@ mod tests {
         fn read_rev(&self) -> i64 {
             self.members_rev
         }
-        // Lustro apply keep_winner: deaktywacja przegranych + tombstone + finalize, KAZDY
-        // warunkowany na status='escalated' AND members_rev=:rev0. Inwariant: deact == tombstone.
+        // Lustro apply keep_winner: deaktywacja przegranych + finalize, KAZDY warunkowany na
+        // status='escalated' AND members_rev=:rev0.
         // Zwraca true gdy konflikt domkniety (finalize), false gdy no-op (zbior sie zmienil).
         fn apply_keep_winner(&mut self, rev0: i64, losers: usize) -> bool {
             let guard_ok = self.status == "escalated" && self.members_rev == rev0;
@@ -9174,7 +8501,6 @@ mod tests {
                 return false;
             }
             self.deactivated += losers;
-            self.tombstones += losers;
             self.status = "resolved_auto".into();
             true
         }
@@ -9182,14 +8508,13 @@ mod tests {
 
     #[test]
     fn manual_escalated_applies_when_set_unchanged() {
-        // Zbior bez zmian miedzy odczytem a apply -> rozstrzygniecie przechodzi, tombstone'y
-        // przegranych wchodza (deact == tombstone), konflikt domkniety.
+        // Zbior bez zmian miedzy odczytem a apply -> rozstrzygniecie przechodzi, przegrani
+        // zdezaktywowani, konflikt domkniety.
         let mut m = ManualEscalatedModel::escalated(&["fA", "fB", "fC"]);
         let rev0 = m.read_rev();
         let applied = m.apply_keep_winner(rev0, 2);
         assert!(applied, "stabilny zbior -> apply przechodzi");
         assert_eq!(m.status, "resolved_auto");
-        assert_eq!(m.deactivated, m.tombstones, "loser active=0 <=> tombstone (inwariant)");
         assert_eq!(m.deactivated, 2);
     }
 
@@ -9197,7 +8522,7 @@ mod tests {
     fn manual_escalated_noop_when_member_set_changed_and_stays_escalated() {
         // TOCTOU: po odczycie rev0 D3 dokleja nowego czlonka (bump). Apply MUSI byc no-op
         // (guard members_rev=:rev0 falszywy), konflikt ZOSTAJE 'escalated' do ponownego
-        // recznego rozstrzygniecia na pelnym zbiorze. ODWRACALNE: zero tombstone'ow.
+        // recznego rozstrzygniecia na pelnym zbiorze.
         let mut m = ManualEscalatedModel::escalated(&["fA", "fB"]);
         let rev0 = m.read_rev();
         m.add_member("fC"); // zbior urosl po odczycie
@@ -9205,7 +8530,6 @@ mod tests {
         assert!(!applied, "zmieniony zbior -> apply no-op");
         assert_eq!(m.status, "escalated", "konflikt zostaje eskalowany (NIE revert-do-open)");
         assert_eq!(m.deactivated, 0, "zaden przegrany nie zdeaktywowany");
-        assert_eq!(m.tombstones, 0, "zaden tombstone nie enqueued (odwracalnie)");
     }
 
     #[test]

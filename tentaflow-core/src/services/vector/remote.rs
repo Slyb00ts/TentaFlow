@@ -120,6 +120,17 @@ pub enum VectorOp {
         #[n(1)]
         desired: Vec<FieldSpec>,
     },
+    #[n(8)]
+    SparseSearch {
+        #[n(0)]
+        sparse: SparseVector,
+        #[n(1)]
+        k: u64,
+        #[n(2)]
+        filter: Option<Filter>,
+        #[n(3)]
+        output_fields: Vec<String>,
+    },
 }
 
 /// Everything the owner needs to open ITS local Milvus and run one op. The
@@ -301,6 +312,31 @@ impl VectorBackend for RemoteMeshVectorBackend {
             filter: filter.cloned(),
             output_fields: output_fields.to_vec(),
             fusion,
+        })? {
+            VectorOpResponse::Hits(hits) => Ok(hits
+                .into_iter()
+                .map(|h| SearchHit {
+                    ref_id: h.ref_id,
+                    score: h.score,
+                    fields: h.fields,
+                })
+                .collect()),
+            _ => Err(VectorError::Backend(UNEXPECTED.to_string())),
+        }
+    }
+
+    fn sparse_search(
+        &self,
+        sparse: &SparseVector,
+        k: usize,
+        filter: Option<&Filter>,
+        output_fields: &[String],
+    ) -> Result<Vec<SearchHit>> {
+        match self.call(VectorOp::SparseSearch {
+            sparse: sparse.clone(),
+            k: k as u64,
+            filter: filter.cloned(),
+            output_fields: output_fields.to_vec(),
         })? {
             VectorOpResponse::Hits(hits) => Ok(hits
                 .into_iter()
@@ -692,6 +728,16 @@ mod owner {
                     &output_fields,
                     fusion,
                 )?;
+                VectorOpResponse::Hits(into_remote_hits(hits))
+            }
+            VectorOp::SparseSearch {
+                sparse,
+                k,
+                filter,
+                output_fields,
+            } => {
+                let hits =
+                    be.sparse_search(&sparse, k as usize, filter.as_ref(), &output_fields)?;
                 VectorOpResponse::Hits(into_remote_hits(hits))
             }
             VectorOp::Delete { ref_id } => VectorOpResponse::Bool(be.delete(ref_id)?),

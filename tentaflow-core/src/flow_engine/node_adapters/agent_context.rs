@@ -680,12 +680,12 @@ impl NodeAdapter for AgentContextNodeAdapter {
             );
         }
 
-        // model: node override > agent definition > the caller's model (the
-        // meta entry named by `model_meta_key`) > `model_fallback` > platform
-        // default. The caller's model has its own entry because `meta["model"]`
-        // is not the caller's to give: routing seeds it with the published name
-        // of the flow that was asked, and an agent inheriting that would
-        // dispatch the flow to itself. The last
+        // model: node override > agent definition > the model the run's
+        // knowledge source names (`knowledge_model`) > `model_fallback` >
+        // platform default. The source's model comes from the scope Core bound
+        // to the run, not from `meta["model"]`: routing seeds that with the
+        // published name of the flow that was asked, and an agent inheriting
+        // it would dispatch the flow to itself. The last
         // step is what makes a fresh install work at all: the seeded agents
         // carry `model = NULL`, and without a default the first turn fails in
         // the llm block with a message about node config and envelope meta -
@@ -698,15 +698,7 @@ impl NodeAdapter for AgentContextNodeAdapter {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or_else(|| agent.model.clone().filter(|s| !s.is_empty()))
-            .or_else(|| {
-                let key = node.config.get("model_meta_key")?.as_str()?;
-                envelope
-                    .meta
-                    .get(key)?
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })
+            .or_else(|| super::knowledge_model(node, ctx).map(str::to_string))
             .or_else(|| {
                 node.config
                     .get("model_fallback")
@@ -1642,7 +1634,7 @@ mod tests {
             "66666666-0000-0000-0000-000000000002",
             "worker",
             "Looks things up in projects.",
-            r#"["core.project_list"]"#,
+            r#"["core.knowledge_list"]"#,
             "{}",
             0,
             None,
@@ -1652,7 +1644,7 @@ mod tests {
             BOSS,
             "boss",
             "Leads.",
-            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.project_list"]"#,
+            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.knowledge_list"]"#,
             r#"{"delegate_first":true}"#,
             2,
             Some(r#"["worker"]"#),
@@ -1682,7 +1674,7 @@ mod tests {
 
         let first = offered(Some("sess-1")).await;
         assert!(
-            !first.contains(&"core.project_list".to_owned()),
+            !first.contains(&"core.knowledge_list".to_owned()),
             "{first:?}"
         );
         assert!(first.contains(&"core.agent_spawn".to_owned()), "{first:?}");
@@ -1692,7 +1684,7 @@ mod tests {
         // nothing is withheld.
         let no_session = offered(None).await;
         assert!(
-            no_session.contains(&"core.project_list".to_owned()),
+            no_session.contains(&"core.knowledge_list".to_owned()),
             "{no_session:?}"
         );
 
@@ -1709,7 +1701,7 @@ mod tests {
         .expect("enqueue");
         let with_results = offered(Some("sess-1")).await;
         assert!(
-            with_results.contains(&"core.project_list".to_owned()),
+            with_results.contains(&"core.knowledge_list".to_owned()),
             "{with_results:?}"
         );
         assert!(
@@ -1732,7 +1724,7 @@ mod tests {
             "relay",
             "Relays a search.",
             r#"["core.skill_view"]"#,
-            r#"{"answer_with_tool":"flow.project_knowledge","unconfirmed_figures_notice":"Uwaga: {figures}"}"#,
+            r#"{"answer_with_tool":"flow.knowledge_ask","unconfirmed_figures_notice":"Uwaga: {figures}"}"#,
             0,
             None,
         );
@@ -1757,7 +1749,7 @@ mod tests {
         };
 
         let relay = primed(RELAY, Vec::new()).await;
-        assert_eq!(relay.meta[ANSWER_TOOL_META], json!("flow.project_knowledge"));
+        assert_eq!(relay.meta[ANSWER_TOOL_META], json!("flow.knowledge_ask"));
         assert_eq!(relay.meta[FIGURE_NOTICE_META], json!("Uwaga: {figures}"));
         assert!(!relay.meta.contains_key(RESULTS_DELIVERED_META));
 

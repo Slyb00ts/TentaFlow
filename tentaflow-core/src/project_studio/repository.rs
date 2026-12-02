@@ -2334,13 +2334,21 @@ pub fn set_source_status(pool: &DbPool, source_id: &str, status: &str, error: &s
 
 /// Removes the source row together with its files and jobs. Vector/blob
 /// cleanup happens in the dispatcher BEFORE this call.
-pub fn delete_source_rows(pool: &DbPool, source_id: &str) -> Result<bool> {
+pub fn delete_source_rows(
+    pool: &DbPool,
+    gate: &crate::services::tentagraf::WriteGate,
+    source_id: &str,
+) -> Result<bool> {
     let conn = pool.write().map_err(write_err)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "DELETE FROM source_files WHERE source_id = ?1",
         params![source_id],
     )?;
+    // The file rows took their graph documents with them (foreign key); what
+    // only those documents used - facts, entities, cached extractions of their
+    // text - goes in the same commit, by one sweep for the whole source.
+    super::tentagraf::forget_deleted_files(&tx, gate)?;
     super::summary::delete_summaries_for_source(&tx, source_id)?;
     tx.execute(
         "DELETE FROM ingest_jobs WHERE source_id = ?1",
@@ -2482,13 +2490,22 @@ pub fn files_for_ingest(
     }
 }
 
-pub fn delete_source_file_row(pool: &DbPool, file_id: &str) -> Result<bool> {
+/// Deletes one file row together with its summary and its TentaGraf
+/// contribution, in one commit.
+pub fn delete_source_file_row(
+    pool: &DbPool,
+    gate: &crate::services::tentagraf::WriteGate,
+    file_id: &str,
+) -> Result<bool> {
     let conn = pool.write().map_err(write_err)?;
-    super::summary::delete_summary_for_file(&conn, file_id)?;
-    let n = conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    super::summary::delete_summary_for_file(&tx, file_id)?;
+    super::tentagraf::forget_files(&tx, gate, &[file_id.to_string()])?;
+    let n = tx.execute(
         "DELETE FROM source_files WHERE file_id = ?1",
         params![file_id],
     )?;
+    tx.commit()?;
     Ok(n > 0)
 }
 
@@ -2990,6 +3007,7 @@ pub fn set_case_language(pool: &DbPool, case_id: &str, language: &str) -> Result
 /// transaction, so a crash never leaves the file list half-rewritten.
 pub fn sync_tree_files(
     pool: &DbPool,
+    gate: &crate::services::tentagraf::WriteGate,
     source_id: &str,
     files: &[super::ingest::CollectedFile],
     delta: &super::ingest::TreeDelta,
@@ -3007,6 +3025,7 @@ pub fn sync_tree_files(
             .optional()?;
         if let Some(file_id) = file_id {
             super::summary::delete_summary_for_file(&tx, &file_id)?;
+            super::tentagraf::forget_files(&tx, gate, std::slice::from_ref(&file_id))?;
             tx.execute(
                 "DELETE FROM source_files WHERE file_id = ?1",
                 params![file_id],
@@ -5876,6 +5895,7 @@ mod unit_tests {
     #[test]
     fn sync_tree_files_returns_only_the_delta() {
         let pool = pool();
+        let gate = futures::executor::block_on(crate::services::tentagraf::write_gate("p-sync"));
         create_source(&pool, "s1", "git", "repo", "{}", "u1").expect("source");
 
         let initial = vec![file("a.rs", "aaa"), file("b.rs", "bbb")];
@@ -5883,7 +5903,7 @@ mod unit_tests {
             added: vec!["a.rs".to_string(), "b.rs".to_string()],
             ..Default::default()
         };
-        let (work, removed) = sync_tree_files(&pool, "s1", &initial, &full).expect("initial sync");
+        let (work, removed) = sync_tree_files(&pool, &gate, "s1", &initial, &full).expect("initial sync");
         assert_eq!(work.len(), 2);
         assert!(removed.is_empty());
         let stored = super::super::git_source::stored_file_hashes(&pool, "s1").expect("hashes");
@@ -5909,7 +5929,7 @@ mod unit_tests {
             )
             .expect("a.rs id")
         };
-        let (work, removed) = sync_tree_files(&pool, "s1", &current, &delta).expect("delta sync");
+        let (work, removed) = sync_tree_files(&pool, &gate, "s1", &current, &delta).expect("delta sync");
         assert_eq!(
             work.len(),
             2,
@@ -5926,7 +5946,7 @@ mod unit_tests {
         let current = vec![file("a.rs", "aaa"), file("c.rs", "ccc")];
         let delta = super::super::ingest::diff_tree(&stored, &current);
         assert_eq!(delta.removed, vec!["b.rs".to_string()]);
-        let (work, removed) = sync_tree_files(&pool, "s1", &current, &delta).expect("removal sync");
+        let (work, removed) = sync_tree_files(&pool, &gate, "s1", &current, &delta).expect("removal sync");
         assert!(
             work.is_empty(),
             "nothing changed, so nothing is re-embedded"

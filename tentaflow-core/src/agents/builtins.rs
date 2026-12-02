@@ -42,27 +42,27 @@ pub enum CoreToolName {
     /// through the interaction registry, never the synchronous core path. Not in
     /// sub-agent allowlists by default - only top-level agents ask directly.
     AskUser,
-    /// `core.project_search(project_id, query, top_k?, source_ids?)` - semantic
-    /// search over a Project Studio knowledge base. Async (query embedding goes
-    /// through the platform executor); membership of the run's user principal
-    /// is enforced per call.
-    ProjectSearch,
-    /// `core.project_list_sources(project_id)` - the knowledge-source catalog
-    /// of a project. Async path (same membership gate as project_search).
-    ProjectListSources,
-    /// `core.project_list()` - the projects whose knowledge the run's user may
-    /// read. What lets an agent start from a question instead of a project id.
-    ProjectList,
-    /// `core.project_file_summaries(project_id, mode?, count?, offset?, limit?,
-    /// source_ids?, file_ids?)` - the stored per-file summaries of a project,
-    /// listed, sampled at random, or fetched for given files. Same membership
-    /// gate as project_search.
-    ProjectFileSummaries,
-    /// `core.project_digest(project_id, focus?, file_ids?, source_ids?,
+    /// `core.knowledge_search(source?, queries, top_k?, source_ids?)` - semantic
+    /// search over a knowledge source (a project). Async (query embedding goes
+    /// through the platform executor); access of the run's user principal is
+    /// enforced per call.
+    KnowledgeSearch,
+    /// `core.knowledge_sources(source?)` - the document collections of a
+    /// knowledge source. Async path (same access gate as knowledge_search).
+    KnowledgeSources,
+    /// `core.knowledge_list()` - the knowledge sources the run's user may read,
+    /// as handles. What lets an agent start from a question instead of a source.
+    KnowledgeList,
+    /// `core.knowledge_file_summaries(source?, mode?, count?, offset?, limit?,
+    /// source_ids?, file_ids?)` - the stored per-file summaries of a source,
+    /// listed, sampled at random, or fetched for given files. Same access gate
+    /// as knowledge_search.
+    KnowledgeFileSummaries,
+    /// `core.knowledge_digest(source?, focus?, file_ids?, source_ids?,
     /// random_count?, max_tokens?)` - one condensed text over the summaries of
     /// many files. The tool splits the work across model calls itself, so the
     /// result fits a reply however many files go in.
-    ProjectDigest,
+    KnowledgeDigest,
     /// `core.project_case_save(...)` - saves ONE generated manual test case
     /// into a Project Studio generation. The target project/generation is NOT
     /// a parameter: it binds server-side via `envelope.meta["ps_generation"]`
@@ -144,11 +144,11 @@ impl CoreToolName {
             CoreToolName::AgentList => "core.agent_list",
             CoreToolName::AgentCancel => "core.agent_cancel",
             CoreToolName::AskUser => "core.ask_user",
-            CoreToolName::ProjectSearch => "core.project_search",
-            CoreToolName::ProjectListSources => "core.project_list_sources",
-            CoreToolName::ProjectList => "core.project_list",
-            CoreToolName::ProjectFileSummaries => "core.project_file_summaries",
-            CoreToolName::ProjectDigest => "core.project_digest",
+            CoreToolName::KnowledgeSearch => "core.knowledge_search",
+            CoreToolName::KnowledgeSources => "core.knowledge_sources",
+            CoreToolName::KnowledgeList => "core.knowledge_list",
+            CoreToolName::KnowledgeFileSummaries => "core.knowledge_file_summaries",
+            CoreToolName::KnowledgeDigest => "core.knowledge_digest",
             CoreToolName::CaseSave => "core.project_case_save",
             CoreToolName::TaskComplete => "core.task_complete",
             CoreToolName::FsRead => "core.fs_read",
@@ -213,17 +213,17 @@ impl CoreToolName {
         matches!(self, CoreToolName::AskUser)
     }
 
-    /// True for the Project Studio knowledge builtins - async in tool_exec
-    /// (query embedding via the flow context's dispatcher), never routed
-    /// through `execute_core_tool`.
-    pub fn is_project_knowledge(self) -> bool {
+    /// True for the knowledge builtins - async in tool_exec (query embedding
+    /// via the flow context's dispatcher), never routed through
+    /// `execute_core_tool`.
+    pub fn is_knowledge(self) -> bool {
         matches!(
             self,
-            CoreToolName::ProjectSearch
-                | CoreToolName::ProjectListSources
-                | CoreToolName::ProjectList
-                | CoreToolName::ProjectFileSummaries
-                | CoreToolName::ProjectDigest
+            CoreToolName::KnowledgeSearch
+                | CoreToolName::KnowledgeSources
+                | CoreToolName::KnowledgeList
+                | CoreToolName::KnowledgeFileSummaries
+                | CoreToolName::KnowledgeDigest
         )
     }
 
@@ -295,11 +295,11 @@ impl CoreToolName {
             CoreToolName::AgentList,
             CoreToolName::AgentCancel,
             CoreToolName::AskUser,
-            CoreToolName::ProjectSearch,
-            CoreToolName::ProjectListSources,
-            CoreToolName::ProjectList,
-            CoreToolName::ProjectFileSummaries,
-            CoreToolName::ProjectDigest,
+            CoreToolName::KnowledgeSearch,
+            CoreToolName::KnowledgeSources,
+            CoreToolName::KnowledgeList,
+            CoreToolName::KnowledgeFileSummaries,
+            CoreToolName::KnowledgeDigest,
             CoreToolName::CaseSave,
             CoreToolName::TaskComplete,
             CoreToolName::FsRead,
@@ -470,21 +470,21 @@ impl CoreToolName {
                     "required": ["question"]
                 }),
             },
-            CoreToolName::ProjectSearch => LlmToolSpec {
+            CoreToolName::KnowledgeSearch => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "Search the knowledge base of Project Studio projects the \
-                              current user may read. Without project_id it searches the \
-                              project of the conversation, or all of the user's projects at \
-                              once when there is none (each hit then names its project). Returns the best-matching \
-                              passages with source name, file path, chunk index, score \
-                              and a text snippet."
+                description: "Search the knowledge sources (such as projects) the current \
+                              user may read. Without `source` it searches the source of the \
+                              conversation, or all of the user's sources at once when there \
+                              is none (each hit then names its source). Returns the \
+                              best-matching passages with source name, file path, chunk \
+                              index, score and a text snippet."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {
+                        "source": {
                             "type": "string",
-                            "description": "Id of one project to search, as returned by core.project_list - an id, never a project name. Omit it to search the project of the conversation, or every project the user may read when there is none."
+                            "description": "Handle of one knowledge source, as returned by core.knowledge_list - a handle, never a name. Omit it to use the source of the conversation, or every source the user may read when there is none."
                         },
                         "queries": {
                             "type": "array",
@@ -502,54 +502,54 @@ impl CoreToolName {
                         "source_ids": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Optional: restrict the search to these source ids."
+                            "description": "Optional: restrict the search to these document collections (ids from core.knowledge_sources)."
                         }
                     },
                     "required": ["queries"]
                 }),
             },
-            CoreToolName::ProjectListSources => LlmToolSpec {
+            CoreToolName::KnowledgeSources => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "List the knowledge sources of a Project Studio project the \
-                              current user is a member of (id, name, kind, status, file \
-                              and chunk counts)."
+                description: "List the document collections of a knowledge source the \
+                              current user may read (id, name, kind, status, file and chunk \
+                              counts)."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {
+                        "source": {
                             "type": "string",
-                            "description": "Id of the project whose sources to list. Omit it in a project chat: the project of the conversation is used."
+                            "description": "Handle of the knowledge source, as returned by core.knowledge_list. Omit it to use the source of the conversation."
                         }
                     }
                 }),
             },
-            CoreToolName::ProjectList => LlmToolSpec {
+            CoreToolName::KnowledgeList => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "List the Project Studio projects whose knowledge base the \
-                              current user may read (id, name, description). Call it \
-                              first when you do not know which project holds the answer, \
-                              then pass a project id to the other project tools."
+                description: "List the knowledge sources (such as projects) the current user \
+                              may read: a `source` handle, name and description each. Call it \
+                              first when you do not know which source holds the answer, then \
+                              pass a handle as `source` to the other knowledge tools."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {}
                 }),
             },
-            CoreToolName::ProjectFileSummaries => LlmToolSpec {
+            CoreToolName::KnowledgeFileSummaries => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "Read the stored summaries of the files in a Project Studio \
-                              project the current user is a member of. mode=list pages through \
-                              them by path, mode=random draws `count` files at random (a quick \
-                              look at an unfamiliar project), and `file_ids` fetches exactly \
-                              those files. Summaries that do not fit the reply are listed \
-                              under `omitted` with their size: fetch them one by one or pass \
-                              them to core.project_digest."
+                description: "Read the stored summaries of the files of a knowledge source \
+                              the current user may read. mode=list pages through them by \
+                              path, mode=random draws `count` files at random (a quick look at \
+                              an unfamiliar source), and `file_ids` fetches exactly those \
+                              files. Summaries that do not fit the reply are listed under \
+                              `omitted` with their size: fetch them one by one or pass them to \
+                              core.knowledge_digest."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {"type": "string", "description": "Id of the project. Omit it in a project chat: the project of the conversation is used."},
+                        "source": {"type": "string", "description": "Handle of the knowledge source, as returned by core.knowledge_list. Omit it to use the source of the conversation."},
                         "mode": {"type": "string", "enum": ["list", "random"],
                                  "description": "list (default) or random."},
                         "count": {"type": "integer",
@@ -558,25 +558,25 @@ impl CoreToolName {
                         "limit": {"type": "integer",
                                   "description": "List mode: rows to return (1-200, default 20)."},
                         "source_ids": {"type": "array", "items": {"type": "string"},
-                                       "description": "Optional: restrict to these sources."},
+                                       "description": "Optional: restrict to these document collections."},
                         "file_ids": {"type": "array", "items": {"type": "string"},
                                      "description": "Optional: fetch exactly these files."}
                     }
                 }),
             },
-            CoreToolName::ProjectDigest => LlmToolSpec {
+            CoreToolName::KnowledgeDigest => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "Condense the summaries of MANY project files into one text that \
-                              fits your reply, however many files that is: the tool divides the \
-                              work over model calls itself. Choose the files with `file_ids`, \
-                              `source_ids`, or `random_count`; with none of them it covers the \
-                              project (up to 500 files). `focus` says what to keep. Returns \
-                              `digest`, `files_used` and `files_total`."
+                description: "Condense the summaries of MANY files of a knowledge source into \
+                              one text that fits your reply, however many files that is: the \
+                              tool divides the work over model calls itself. Choose the files \
+                              with `file_ids`, `source_ids`, or `random_count`; with none of \
+                              them it covers the source (up to 500 files). `focus` says what \
+                              to keep. Returns `digest`, `files_used` and `files_total`."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "project_id": {"type": "string", "description": "Id of the project. Omit it in a project chat: the project of the conversation is used."},
+                        "source": {"type": "string", "description": "Handle of the knowledge source, as returned by core.knowledge_list. Omit it to use the source of the conversation."},
                         "focus": {"type": "string",
                                   "description": "What the digest should concentrate on."},
                         "file_ids": {"type": "array", "items": {"type": "string"}},
@@ -1530,7 +1530,7 @@ mod tests {
         for tool in CoreToolName::all().iter().filter(|t| t.is_code_studio()) {
             assert!(!tool.is_synchronous(), "{}", tool.public_name());
             assert!(!tool.is_subagent_control(), "{}", tool.public_name());
-            assert!(!tool.is_project_knowledge(), "{}", tool.public_name());
+            assert!(!tool.is_knowledge(), "{}", tool.public_name());
             assert!(!tool.is_case_save(), "{}", tool.public_name());
             assert!(!tool.is_ask_user(), "{}", tool.public_name());
         }
@@ -1539,7 +1539,7 @@ mod tests {
             CoreToolName::SkillView,
             CoreToolName::AgentSpawn,
             CoreToolName::AskUser,
-            CoreToolName::ProjectSearch,
+            CoreToolName::KnowledgeSearch,
             CoreToolName::CaseSave,
         ] {
             assert!(!other.is_code_studio(), "{}", other.public_name());

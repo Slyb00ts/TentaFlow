@@ -1,7 +1,7 @@
 [addon]
 id = "notes"
 name = "Notatki"
-version = "0.4.0"
+version = "0.4.1"
 description = "Notatki z lokalną analizą treści: lista, edytor z autozapisem, dyktowanie głosowe (STT przez alias notes-stt), granularne udostępnianie (osoby, grupy, organizacja), auto-graf powiązań (encje z LLM, podobieństwo semantyczne z embeddingów, sugestie scalania duplikatów encji), hybrydowe wyszukiwanie (wektory + graf, streamowana odpowiedź LLM) oraz bloki Flow Buildera i narzędzia LLM."
 category = "productivity"
 keywords = ["notes", "notatki", "graf", "encje", "wiedza", "dyktowanie"]
@@ -67,18 +67,6 @@ risk = "low"
 id = "vector.write"
 display_name = "Zapis wektorów"
 description = "Upsert/delete wektorów chunków notatek ('notes') i nazw encji ('entities')."
-risk = "medium"
-
-[[permission]]
-id = "graph.read"
-display_name = "Odczyt grafu powiązań"
-description = "Odczyt notatek i encji z kolekcji grafowej 'notes_kg'."
-risk = "low"
-
-[[permission]]
-id = "graph.write"
-display_name = "Zapis grafu powiązań"
-description = "Materializacja notatek, encji i krawędzi (mentions, similar_to) do 'notes_kg' przez outbox."
 risk = "medium"
 
 [[permission]]
@@ -207,12 +195,6 @@ indexed = true
 name = "entity_type"
 type = "str"
 indexed = true
-
-# --- Kolekcja grafowa: materializacja graph_outbox (SQLite = zrodlo prawdy) ---
-
-[[graph_collection]]
-name = "notes_kg"
-data_class = "C"
 
 [visibility]
 admin_only = false

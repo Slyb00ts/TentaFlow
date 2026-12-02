@@ -1,8 +1,9 @@
 // ===== File: agents/flow_tools.rs - flows offered to agents as tools. A flow
 // that declares `agent_tool` in its definition appears in the tool catalog as
 // `flow.<name>`; an agent whose allowlist names it may call it, and `tool_exec`
-// runs the flow for the calling user. What the flow works on (which project) is
-// bound by the server after an access check, never taken from the model. =====
+// runs the flow for the calling user. What the flow works on (which knowledge
+// source) is bound by the server after an access check, never taken from the
+// model. =====
 
 use anyhow::{anyhow, Result};
 use serde_json::json;
@@ -19,8 +20,8 @@ pub const FLOW_TOOL_HEAD: &str = "flow";
 /// keeps a damaged table from being read whole.
 const LISTED_FLOWS: i64 = 2000;
 
-/// How many projects one call may ask at once.
-pub const MAX_ASKED_PROJECTS: usize = 4;
+/// How many knowledge sources one call may ask at once.
+pub const MAX_ASKED_SOURCES: usize = 4;
 
 /// A flow an agent may call, with the declaration it was published under.
 #[derive(Debug, Clone)]
@@ -46,15 +47,15 @@ impl FlowTool {
                                 see the conversation."
             }),
         );
-        if self.tool.target == FlowToolTarget::Project {
+        if self.tool.target == FlowToolTarget::Knowledge {
             properties.insert(
-                "project_ids".into(),
+                "sources".into(),
                 json!({
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ids of the projects to ask, as returned by \
-                                    core.project_list - ids, never project names. Omit to ask \
-                                    the project of the conversation, or every project the user \
+                    "description": "Handles of the knowledge sources to ask, as returned by \
+                                    core.knowledge_list - handles, never names. Omit to ask \
+                                    the source of the conversation, or every source the user \
                                     may read when there is none."
                 }),
             );
@@ -176,38 +177,43 @@ mod tests {
             flow_id: "f1".into(),
             tool: FlowAgentTool {
                 name: name.into(),
-                description: "Answers from project files.".into(),
+                description: "Answers from the files of a knowledge source.".into(),
                 target,
             },
         }
     }
 
     #[test]
-    fn a_project_flow_takes_a_question_and_optional_project_ids() {
-        let spec = tool("project_knowledge", FlowToolTarget::Project).spec();
-        assert_eq!(spec.name, "flow.project_knowledge");
+    fn a_knowledge_flow_takes_a_question_and_optional_sources() {
+        let spec = tool("knowledge_ask", FlowToolTarget::Knowledge).spec();
+        assert_eq!(spec.name, "flow.knowledge_ask");
         assert_eq!(spec.parameters["required"], json!(["question"]));
-        assert!(spec.parameters["properties"]["project_ids"].is_object());
+        assert!(spec.parameters["properties"]["sources"].is_object());
+        assert!(spec.parameters["properties"]["project_ids"].is_null());
         let plain = tool("summarise", FlowToolTarget::None).spec();
-        assert!(plain.parameters["properties"]["project_ids"].is_null());
+        assert!(plain.parameters["properties"]["sources"].is_null());
     }
 
     #[test]
     fn a_name_the_model_could_not_type_is_refused() {
-        assert!(validate(&tool("project_knowledge", FlowToolTarget::None).tool).is_ok());
-        assert!(validate(&tool("Project Knowledge", FlowToolTarget::None).tool).is_err());
+        assert!(validate(&tool("knowledge_ask", FlowToolTarget::None).tool).is_ok());
+        assert!(validate(&tool("Knowledge Ask", FlowToolTarget::None).tool).is_err());
         assert!(validate(&tool("a.b", FlowToolTarget::None).tool).is_err());
         assert!(validate(&tool("", FlowToolTarget::None).tool).is_err());
     }
 
     #[test]
     fn a_declaration_is_read_from_the_flow_and_a_flow_without_one_has_none() {
-        let with = r#"{"nodes":[],"edges":[],"agent_tool":{"name":"ask","description":"Asks.","target":"project"}}"#;
+        let with = r#"{"nodes":[],"edges":[],"agent_tool":{"name":"ask","description":"Asks.","target":"knowledge"}}"#;
         let read = declaration(with).expect("declared");
         assert_eq!(read.name, "ask");
-        assert_eq!(read.target, FlowToolTarget::Project);
+        assert_eq!(read.target, FlowToolTarget::Knowledge);
         assert!(declaration(r#"{"nodes":[],"edges":[]}"#).is_none());
+        // The retired target is no declaration at all: migration 218 rewrote
+        // every stored flow, so a flow still naming it was not migrated.
+        let retired = r#"{"nodes":[],"edges":[],"agent_tool":{"name":"ask","description":"Asks.","target":"project"}}"#;
+        assert!(declaration(retired).is_none());
         assert!(is_flow_tool("flow.ask"));
-        assert!(!is_flow_tool("core.project_search"));
+        assert!(!is_flow_tool("core.knowledge_search"));
     }
 }

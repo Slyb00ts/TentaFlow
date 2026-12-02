@@ -36,10 +36,10 @@ inference-mlx-kokoro = ["dep:libloading"]
 # `ort` (load-dynamic) dlopens onnxruntime at run time. On Linux sherpa-onnx
 # links the same shared runtime and `ort` opens the object already mapped into
 # the process (inference/onnxruntime.rs): one ONNX Runtime per process.
-inference-supertonic = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:unicode-normalization", "dep:crossbeam-channel"]
+inference-supertonic = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:crossbeam-channel"]
 # ONNX Runtime dla głównej ścieżki wizji. Jest niezależny od Supertonic, żeby
 # AMD/Intel mogły używać Burn przez WGPU/Vulkan przy zachowaniu TTS przez ORT.
-vision-ort = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:unicode-normalization", "dep:crossbeam-channel", "dep:libloading"]
+vision-ort = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:crossbeam-channel", "dep:libloading"]
 # RF-DETR ADR detector (Burn). Gates the whole detector/state/OCR modules + the
 # per-camera always-on analysis loop. Pulls the wgpu backend as the universal
 # floor; add `vision-cuda`/`vision-metal` for a native backend.
@@ -78,25 +78,6 @@ gpu-metal = ["inference-llamacpp"]
 # The embedded zvec engine itself is NOT a feature - it is a mandatory dependency
 # on every platform (see below), so this only gates the optional Milvus client.
 vector-milvus = ["dep:milvus-sdk-rust"]
-# CozoDB embedded graph engine (services/graph). Opt-in - NOT in the default
-# set. Native (server/desktop/mobile) persistent backend is `sled` (pure-Rust
-# embedded KV, zero native deps and - crucially - no `links="sqlite3"` collision
-# with our bundled `rusqlite`; cozo's own sqlite backend can't coexist with
-# rusqlite, see services/graph/backend.rs). sled is marked *Experimental* in Cozo
-# and is NOT a wasm backend - on wasm32 the engine uses `mem` only (sled pulls
-# fs2/libc/mmap, which don't compile to wasm; browser persistence is deferred).
-# `mem` is always available (tests + wasm). `graph-rocksdb` adds the RocksDB
-# backend for large server graphs (pulls C++); its absence is NOT an error - the
-# engine falls back to sled on native, `mem` on wasm. NOTE: Cozo ignores the sled
-# `options` string, so sled's 1 GiB default cache per DB can't be tuned through
-# Cozo; GraphManager bounds memory by capping concurrently-open handles (LRU).
-# `graph` only activates the optional `cozo` dependency; the persistent backend
-# (`storage-sled`) is pulled per-TARGET below, NOT by this feature - wasm32 gets
-# cozo WITHOUT sled (mem-only), every other target gets sled. Forcing
-# `cozo/storage-sled` here would break wasm builds (sled pulls fs2/libc/mmap)
-# (runda 2 codex bug #1).
-graph = ["dep:cozo"]
-graph-rocksdb = ["graph", "cozo/storage-rocksdb"]
 
 [dependencies]
 # Protocol (zawsze)
@@ -220,6 +201,8 @@ smartcore = { workspace = true }
 # Crypto
 argon2 = { workspace = true }
 sha2 = { workspace = true }
+# NFKC for TentaGraf entity normalization (also used by the Supertonic text frontend).
+unicode-normalization = { workspace = true }
 sha1 = { workspace = true }
 hmac = { workspace = true }
 aes-gcm = { workspace = true }
@@ -358,7 +341,6 @@ burn = { workspace = true, optional = true }
 # which conflict with the rest of the tree (iroh's data-encoding lock).
 burn-store = { workspace = true, features = ["std", "burnpack"], optional = true }
 rand_distr = { workspace = true, optional = true }
-unicode-normalization = { workspace = true, optional = true }
 symphonia = { workspace = true, features = ["mp3", "ogg", "vorbis", "pcm", "wav"] }
 
 # Speaker diarization - pure Rust forward pass przez tentaflow-voice
@@ -450,26 +432,6 @@ wasmi = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 wasmi = { workspace = true }
-
-# Embedded graph database (services/graph) - only pulled in by the `graph`
-# feature (`optional = true` + `dep:cozo`). The persistent `sled` backend is
-# gated PER-TARGET (runda 2 codex bug #1): every non-wasm target gets
-# `storage-sled` (pure-Rust embedded KV, no `links="sqlite3"` collision with our
-# bundled rusqlite); wasm32 gets cozo WITHOUT sled (mem-only - sled pulls
-# fs2/libc/mmap which don't compile to wasm). RocksDB stays an additive opt-in via
-# the `graph-rocksdb` feature (server only, non-wasm).
-#
-# `graph-algo` (wbudowany PageRank Cozo) jest CELOWO wyłączone: rozwija się do
-# `["graph", "rayon"]`, gdzie feature `graph` ciągnie crate `graph_builder`, który
-# unifikuje rayon do wersji niezgodnej z resztą binarki (E0271/E0308 przy pełnym
-# buildzie). Włączamy więc TYLKO `rayon` (cozo używa go wewnętrznie w eval/lib i
-# bez niego sam się nie kompiluje), bez `graph`/`graph_builder`. PageRank liczymy
-# w Rust nad CSR (`services/graph/ppr.rs` z pustymi seedami = globalny PageRank).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cozo = { workspace = true, features = ["storage-sled", "rayon"], optional = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-cozo = { workspace = true, features = ["rayon"], optional = true }
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }

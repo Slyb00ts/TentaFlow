@@ -10,26 +10,28 @@ import assert from 'node:assert/strict';
 const { readDeclaration, sameDeclaration, withDeclaration, declarationOf, isToolNameClash } = await import('./agent-tool.js');
 
 test('a flow that is not offered carries no declaration', () => {
-  assert.deepEqual(readDeclaration({ enabled: false, name: 'x', description: 'y', target: 'project' }), { value: null });
+  assert.deepEqual(readDeclaration({ enabled: false, name: 'x', description: 'y', target: 'knowledge' }), { value: null });
 });
 
 test('an offered flow keeps its name, description and target', () => {
   assert.deepEqual(
-    readDeclaration({ enabled: true, name: ' project_knowledge ', description: ' Answers. ', target: 'project' }),
-    { value: { name: 'project_knowledge', description: 'Answers.', target: 'project' } },
+    readDeclaration({ enabled: true, name: ' knowledge_ask ', description: ' Answers. ', target: 'knowledge' }),
+    { value: { name: 'knowledge_ask', description: 'Answers.', target: 'knowledge' } },
   );
   assert.equal(readDeclaration({ enabled: true, name: 'ask', description: 'Asks.', target: 'else' }).value.target, 'none');
+  // The retired target is not offered any more: a form still holding it saves `none`.
+  assert.equal(readDeclaration({ enabled: true, name: 'ask', description: 'Asks.', target: 'project' }).value.target, 'none');
 });
 
 test('a name a model could not type, or a missing description, is refused', () => {
-  assert.equal(readDeclaration({ enabled: true, name: 'Project Knowledge', description: 'd', target: 'none' }).problem, 'name');
+  assert.equal(readDeclaration({ enabled: true, name: 'Knowledge Ask', description: 'd', target: 'none' }).problem, 'name');
   assert.equal(readDeclaration({ enabled: true, name: 'a.b', description: 'd', target: 'none' }).problem, 'name');
   assert.equal(readDeclaration({ enabled: true, name: 'ask', description: '  ', target: 'none' }).problem, 'description');
 });
 
 test('the declaration is written into the stored flow and read back from it', () => {
   const stored = '{"nodes":[{"id":"t"}],"edges":[]}';
-  const tool = { name: 'ask', description: 'Asks.', target: 'project' };
+  const tool = { name: 'ask', description: 'Asks.', target: 'knowledge' };
   const declared = withDeclaration(stored, tool);
   assert.deepEqual(declarationOf(declared), tool);
   assert.deepEqual(JSON.parse(declared).nodes, [{ id: 't' }]);

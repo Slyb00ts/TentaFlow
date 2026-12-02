@@ -1,8 +1,8 @@
 // ===== File: project_studio/knowledge.rs - shared knowledge-base access for flow nodes + agent tools =====
 //
 // One implementation of "search a project's knowledge base" reused by the
-// `project_knowledge` flow node and the `core.project_search` /
-// `core.project_list_sources` agent builtins (the dashboard's KbSearch handler
+// `knowledge_search` flow node and the `core.knowledge_search` /
+// `core.knowledge_sources` agent builtins (the dashboard's KbSearch handler
 // keeps its own wire mapping in `dispatch/project_studio.rs`). Membership is
 // always enforced here: a non-member gets the same error as a missing project,
 // so a project's existence never leaks through a flow or an agent tool.
@@ -11,6 +11,7 @@ use anyhow::{anyhow, Result};
 
 use super::models::ProjectRecord;
 use super::{ingest, project_db, repository};
+use crate::services::knowledge::{PROJECT_ID_KEY, PROJECT_NAME_KEY};
 use crate::services::vector::NamespaceManager;
 use tentaflow_sdk_spec::{FieldValue, Filter};
 
@@ -41,18 +42,21 @@ pub struct KnowledgeHit {
     /// Set when one search covered several projects, so the reader of a hit
     /// knows which one it came from.
     pub project_name: String,
+    /// The id of that project, set together with `project_name`: two
+    /// projects may hold the same file id, and only the id tells them apart.
+    pub project_id: String,
 }
 
-/// Uniform denial: the same message for "no such project" and "not a member",
-/// so a caller probing project ids learns nothing about which ones exist.
+/// Uniform denial: the same message for "no such source" and "not a member",
+/// so a caller probing handles learns nothing about which ones exist.
 ///
 /// The hint is there because the usual cause is not a probe but a model that
 /// passed the project's NAME: without it the model apologises to the user
-/// instead of looking the id up.
-fn access_denied() -> anyhow::Error {
+/// instead of looking the handle up.
+pub(crate) fn access_denied() -> anyhow::Error {
     anyhow!(
-        "project not found or access denied (project_id must be an id returned by \
-         core.project_list, not a project name)"
+        "knowledge source not found or access denied (source must be a handle returned by \
+         core.knowledge_list, not a name)"
     )
 }
 
@@ -70,40 +74,42 @@ pub fn require_member(org_id: &str, project_id: &str, user_id: &str) -> Result<P
     Ok(record)
 }
 
-/// How many projects one search may cover when the caller names none.
-pub const MAX_SEARCHED_PROJECTS: usize = 8;
+/// How many sources one search may cover when the caller names none.
+pub const MAX_SEARCHED_SOURCES: usize = 8;
 
-/// `(project_id, name)` of the projects `user_id` may read, for a search that
-/// names no project.
-pub fn readable_projects(org_id: &str, user_id: &str) -> Result<Vec<(String, String)>> {
-    let listed = readable_projects_json(org_id, user_id)?;
-    Ok(listed["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| Some((p["project_id"].as_str()?.to_string(), p["name"].as_str()?.to_string())))
-        .collect())
-}
-
-/// The active projects whose knowledge `user_id` may read, for an agent that
-/// starts from a question rather than a project. The same permission as
-/// `require_member`, so the list never names a project a search would refuse.
-pub fn readable_projects_json(org_id: &str, user_id: &str) -> Result<serde_json::Value> {
-    let mut projects = Vec::new();
+/// The active projects whose knowledge `user_id` may read. The same
+/// permission as `require_member`, so the list never names a project a
+/// search would refuse.
+pub fn readable_projects(org_id: &str, user_id: &str) -> Result<Vec<ProjectRecord>> {
+    let mut readable = Vec::new();
     for record in repository::list_projects(org_id, false)? {
         let access = repository::project_access(&record, user_id, false)?;
         if access.allows(
             tentaflow_protocol::project_studio::access::ProjectArea::Knowledge,
             tentaflow_protocol::project_studio::access::ProjectPermissionLevel::Read,
         ) {
-            projects.push(serde_json::json!({
-                "project_id": record.project_id,
-                "name": record.name,
-                "description": record.description,
-            }));
+            readable.push(record);
         }
     }
-    Ok(serde_json::json!({ "projects": projects }))
+    Ok(readable)
+}
+
+/// The knowledge sources `user_id` may read, for an agent that starts from a
+/// question rather than a source: each one as the handle the other knowledge
+/// tools take.
+pub fn readable_sources_json(org_id: &str, user_id: &str) -> Result<serde_json::Value> {
+    let sources: Vec<serde_json::Value> = readable_projects(org_id, user_id)?
+        .into_iter()
+        .map(|record| {
+            serde_json::json!({
+                "source": crate::services::knowledge::KnowledgeHandle::Project(record.project_id)
+                    .to_string(),
+                "name": record.name,
+                "description": record.description,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "sources": sources }))
 }
 
 /// Clamps a caller-supplied `top_k` into the supported range, defaulting when
@@ -127,7 +133,7 @@ pub fn search(
     source_ids: &[String],
     top_k: usize,
 ) -> Result<Vec<KnowledgeHit>> {
-    let scope = ingest::vector_scope(project_id);
+    let scope = crate::services::knowledge::project_vector_scope(project_id);
     let filter = if source_ids.is_empty() {
         None
     } else {
@@ -168,6 +174,7 @@ pub fn search(
             .filter(|_| by_words)
             .map(crate::services::vector::lexical::encode_query)
             .as_ref(),
+        &[],
         top_k,
         filter.as_ref(),
         &output_fields,
@@ -218,6 +225,7 @@ pub fn search(
                 text: fields.remove("text").unwrap_or_default(),
                 location: fields.remove("location").unwrap_or_default(),
                 project_name: String::new(),
+                project_id: String::new(),
             }
         })
         .collect())
@@ -228,8 +236,8 @@ fn snippet(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
-/// Serializes hits to the shared JSON contract of the `project_knowledge` node
-/// and the `core.project_search` tool.
+/// Serializes hits to the shared JSON contract of the `knowledge_search` node
+/// and the `core.knowledge_search` tool.
 pub fn hits_to_json(hits: &[KnowledgeHit], snippet_chars: usize) -> serde_json::Value {
     serde_json::json!({
         "hits": hits
@@ -246,7 +254,8 @@ pub fn hits_to_json(hits: &[KnowledgeHit], snippet_chars: usize) -> serde_json::
                     "location": h.location,
                 });
                 if !h.project_name.is_empty() {
-                    hit["project"] = serde_json::json!(h.project_name);
+                    hit[PROJECT_NAME_KEY] = serde_json::json!(h.project_name);
+                    hit[PROJECT_ID_KEY] = serde_json::json!(h.project_id);
                 }
                 hit
             })
@@ -293,7 +302,7 @@ pub fn interleave_hits(ranked: Vec<Vec<KnowledgeHit>>, limit: usize) -> Vec<Know
         for list in lists.iter_mut() {
             for hit in list.by_ref() {
                 advanced = true;
-                if seen.insert((hit.file_id.clone(), hit.chunk_index)) {
+                if seen.insert((hit.project_id.clone(), hit.file_id.clone(), hit.chunk_index)) {
                     out.push(hit);
                     break;
                 }
@@ -308,17 +317,24 @@ pub fn interleave_hits(ranked: Vec<Vec<KnowledgeHit>>, limit: usize) -> Vec<Know
     }
 }
 
-/// What a run learned about the project as a whole - a digest, file
-/// summaries, the source list - joins the run's source list as well, so the
-/// agent that writes the answer sees what the gathering agent read. Each kind
-/// has one entry per file (or one for the project), replaced on a repeat.
+/// What a run learned about the knowledge source as a whole - a digest, file
+/// summaries, the collection list - joins the run's source list as well, so
+/// the agent that writes the answer sees what the gathering agent read. Each
+/// kind has one entry per file (or one for the source), replaced on a repeat.
+/// A result that names its project (a run over several sources) keeps its
+/// entries apart from another project's: each project has its own overview.
 /// Returns whether anything entered.
 pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json::Value>) -> bool {
+    let project_id = result
+        .get(PROJECT_ID_KEY)
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty());
+    let project = result.get(PROJECT_NAME_KEY).and_then(|v| v.as_str());
     let mut entries: Vec<(String, String, String)> = Vec::new();
     if let Some(digest) = result.get("digest").and_then(|d| d.as_str()) {
         entries.push((
-            "project-overview".to_string(),
-            "project overview".to_string(),
+            "source-overview".to_string(),
+            "source overview".to_string(),
             digest.to_string(),
         ));
     }
@@ -345,15 +361,15 @@ pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json
             .collect();
         if !names.is_empty() {
             entries.push((
-                "project-sources".to_string(),
-                "project sources".to_string(),
+                "source-catalog".to_string(),
+                "source catalog".to_string(),
                 names.join("\n"),
             ));
         }
     }
     let entered = !entries.is_empty();
     for (doc_id, path, text) in entries {
-        let entry = serde_json::json!({
+        let mut entry = serde_json::json!({
             "doc_id": doc_id,
             "chunk_index": 0,
             "path": path,
@@ -361,7 +377,15 @@ pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json
             "text": text,
             "score": 1.0,
         });
-        match citations.iter().position(|c| c.get("doc_id") == entry.get("doc_id")) {
+        if let Some(project_id) = project_id {
+            entry[PROJECT_ID_KEY] = serde_json::json!(project_id);
+            entry[PROJECT_NAME_KEY] = serde_json::json!(project.unwrap_or_default());
+        }
+        let same = |c: &serde_json::Value| {
+            c.get("doc_id") == entry.get("doc_id")
+                && c.get(PROJECT_ID_KEY) == entry.get(PROJECT_ID_KEY)
+        };
+        match citations.iter().position(same) {
             Some(index) => citations[index] = entry,
             None => citations.push(entry),
         }
@@ -369,7 +393,7 @@ pub fn label_overview(result: &serde_json::Value, citations: &mut Vec<serde_json
     entered
 }
 
-/// Gives every hit of a `core.project_search` result its footnote label and
+/// Gives every hit of a `core.knowledge_search` result its footnote label and
 /// records the fragment in `citations` - the list `envelope.meta["rag_citations"]`
 /// carries, whose order IS the numbering. A fragment an earlier search of the
 /// same run returned keeps its label, so an agent that searches five times
@@ -380,8 +404,12 @@ pub fn label_hits(result: &mut serde_json::Value, citations: &mut Vec<serde_json
         return;
     };
     for hit in hits {
+        // A hit of a search over several sources is one fragment of one
+        // project; the same file id in another project is another fragment.
         let same = |c: &serde_json::Value| {
-            c.get("doc_id") == hit.get("file_id") && c.get("chunk_index") == hit.get("chunk_index")
+            c.get("doc_id") == hit.get("file_id")
+                && c.get("chunk_index") == hit.get("chunk_index")
+                && c.get(PROJECT_ID_KEY) == hit.get(PROJECT_ID_KEY)
         };
         let index = match citations.iter().position(same) {
             Some(index) => {
@@ -402,7 +430,7 @@ pub fn label_hits(result: &mut serde_json::Value, citations: &mut Vec<serde_json
                 index
             }
             None => {
-                citations.push(serde_json::json!({
+                let mut citation = serde_json::json!({
                     "doc_id": hit.get("file_id"),
                     "chunk_index": hit.get("chunk_index"),
                     "text": hit.get("snippet"),
@@ -412,7 +440,13 @@ pub fn label_hits(result: &mut serde_json::Value, citations: &mut Vec<serde_json
                     "file_path": hit.get("file_path"),
                     "path": hit.get("file_path"),
                     "location": hit.get("location"),
-                }));
+                });
+                for key in [PROJECT_ID_KEY, PROJECT_NAME_KEY] {
+                    if let Some(value) = hit.get(key) {
+                        citation[key] = value.clone();
+                    }
+                }
+                citations.push(citation);
                 citations.len() - 1
             }
         };
@@ -478,7 +512,7 @@ pub fn context_block(hits: &[KnowledgeHit], snippet_chars: usize) -> String {
 
 /// Lists the project's knowledge sources (id, name, kind, status, counters) as
 /// the shared JSON contract of the node's `list_sources` operation and the
-/// `core.project_list_sources` tool.
+/// `core.knowledge_sources` tool.
 pub fn list_sources_json(project_id: &str) -> Result<serde_json::Value> {
     let pool = project_db::open(project_id)?;
     let items = repository::list_sources(&pool)?;
@@ -513,6 +547,7 @@ mod tests {
             text: "x".repeat(text_len),
             location: String::new(),
             project_name: String::new(),
+            project_id: String::new(),
         }
     }
 
@@ -549,6 +584,37 @@ mod tests {
         // The repeated fragment goes back as its label alone, the list keeps its text.
         assert_ne!(second["hits"][1]["snippet"], first["hits"][1]["snippet"]);
         assert_eq!(citations[1]["text"], first["hits"][1]["snippet"]);
+    }
+
+    /// In a run over several projects the overview of each project is its own
+    /// entry, and one file id found in two projects is two fragments.
+    #[test]
+    fn overviews_and_fragments_of_two_projects_do_not_overwrite_each_other() {
+        let mut citations = Vec::new();
+        let digest = |id: &str, name: &str, text: &str| {
+            serde_json::json!({"digest": text, PROJECT_ID_KEY: id, PROJECT_NAME_KEY: name})
+        };
+        assert!(label_overview(&digest("pa", "Alfa", "skrót Alfy"), &mut citations));
+        assert!(label_overview(&digest("pb", "Beta", "skrót Bety"), &mut citations));
+        assert_eq!(citations.len(), 2);
+        assert!(label_overview(&digest("pa", "Alfa", "nowy skrót Alfy"), &mut citations));
+        assert_eq!(citations.len(), 2, "a repeat replaces its own project's entry");
+        assert_eq!(citations[0]["text"], "nowy skrót Alfy");
+        assert_eq!(citations[1]["text"], "skrót Bety");
+        assert_eq!(citations[1][PROJECT_NAME_KEY], "Beta");
+
+        let tagged = |id: &str, name: &str| KnowledgeHit {
+            project_id: id.into(),
+            project_name: name.into(),
+            ..hit(7, 10)
+        };
+        let mut found = hits_to_json(&[tagged("pa", "Alfa"), tagged("pb", "Beta")], 100);
+        label_hits(&mut found, &mut citations);
+        assert_eq!(found["hits"][0]["ref"], "F3");
+        assert_eq!(found["hits"][1]["ref"], "F4");
+        assert_eq!(citations[3][PROJECT_ID_KEY], "pb");
+        let ranked = interleave_hits(vec![vec![tagged("pa", "Alfa")], vec![tagged("pb", "Beta")]], 5);
+        assert_eq!(ranked.len(), 2);
     }
 
     #[test]

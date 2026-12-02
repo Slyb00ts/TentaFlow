@@ -92,24 +92,14 @@ pub fn settle(answer: &str, citations: Option<&Value>) -> Settled {
 
 /// The answer of a search flow as its reader keeps it. `streamed` is the text
 /// the flow produced and `meta` its final envelope: the fragments the model
-/// was given, the question, the notices of the finalize and verdict blocks.
-/// The project chat and a flow called as an agent tool both end here, so an
-/// answer reads the same whichever of them asked.
+/// was given, the question, the notice of the finalize block. The project chat
+/// and a flow called as an agent tool both end here, so an answer reads the
+/// same whichever of them asked.
 pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, Value>) -> Settled {
-    use crate::flow_engine::node_adapters::rag_multihop::{
-        META_ANSWER_REJECTED, META_ANSWER_REPAIRED, META_FILE_NOTES, META_ORIGINAL_QUESTION,
-    };
+    use crate::flow_engine::node_adapters::rag_multihop::{META_FILE_NOTES, META_ORIGINAL_QUESTION};
     let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default();
     let given = meta.get("rag_citations");
-    // After a rejected answer the flow wrote a second one from fresh
-    // fragments; that one is what the reader keeps, not the streamed text.
-    let repaired = text(META_ANSWER_REPAIRED);
-    let answer = if repaired.is_empty() {
-        streamed
-    } else {
-        repaired
-    };
-    let settled = settle(answer, given);
+    let settled = settle(streamed, given);
     // A figure may come from any fragment the model was given, from the line
     // describing a file (its date) or from the question itself; one that stands
     // in none of them was made up.
@@ -124,22 +114,7 @@ pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, V
         .unwrap_or_default();
     sources.push(text(META_ORIGINAL_QUESTION));
     sources.push(text(META_FILE_NOTES));
-    let settled = confirm_figures(settled, text(UNCONFIRMED_NOTICE_META), &sources);
-    // The flow's verifier read the answer against the fragments it cites and
-    // rejected it. The flow's notice decides what the reader gets: the answer
-    // under a warning (the notice quotes it, so its sources stay) or the
-    // reason alone.
-    const ANSWER_PLACEHOLDER: &str = "{answer}";
-    let rejected = text(META_ANSWER_REJECTED);
-    if rejected.is_empty() {
-        return settled;
-    }
-    Settled {
-        citations: settled
-            .citations
-            .filter(|_| rejected.contains(ANSWER_PLACEHOLDER)),
-        text: rejected.replace(ANSWER_PLACEHOLDER, &settled.text),
-    }
+    confirm_figures(settled, text(UNCONFIRMED_NOTICE_META), &sources)
 }
 
 /// Meta key under which the search flow carries the text that replaces an
@@ -324,6 +299,35 @@ fn resolve(inner: &str, given: &[Value]) -> Option<Vec<usize>> {
     if named.is_empty() {
         return None;
     }
+    // Two projects of one answer may each hold a file of that name. The
+    // reference counts only when it names the project too, or when the name
+    // leads to one project alone; a guess would put one project's fact under
+    // another's document, so an undecidable reference points at nothing.
+    let project_of = |position: &usize| {
+        given[*position]
+            .get(crate::services::knowledge::PROJECT_ID_KEY)
+            .and_then(|v| v.as_str())
+    };
+    let first_project = project_of(&named[0]);
+    let named: Vec<usize> = if named.iter().any(|p| project_of(p) != first_project) {
+        let narrowed: Vec<usize> = named
+            .iter()
+            .copied()
+            .filter(|position| {
+                given[*position]
+                    .get(crate::services::knowledge::PROJECT_NAME_KEY)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|project| !project.is_empty() && trimmed.contains(project))
+            })
+            .collect();
+        let first = narrowed.first().map(project_of);
+        if narrowed.is_empty() || narrowed.iter().any(|p| Some(project_of(p)) != first) {
+            return Some(Vec::new());
+        }
+        narrowed
+    } else {
+        named
+    };
     let index = trimmed
         .split_once("chunk=")
         .and_then(|(_, rest)| {
@@ -347,7 +351,7 @@ mod tests {
 
     fn given() -> Value {
         json!([
-            {"doc_id": "project-files", "chunk_index": 0, "path": "Pliki projektu", "text": "lista"},
+            {"doc_id": "source-overview", "chunk_index": 0, "path": "source overview", "text": "skrót"},
             {"doc_id": "d1", "chunk_index": 3, "path": "opis.docx", "text": "a"},
             {"doc_id": "d1", "chunk_index": 7, "path": "opis.docx", "text": "b"},
         ])
@@ -385,6 +389,25 @@ mod tests {
         );
     }
 
+    /// A file name two projects share resolves only with its project named;
+    /// otherwise the reference points at nothing rather than at the wrong one.
+    #[test]
+    fn a_file_name_two_projects_share_needs_its_project() {
+        let given = json!([
+            {"doc_id": "d1", "chunk_index": 0, "path": "umowa.pdf", "project_id": "pa", "project": "Alfa", "text": "a"},
+            {"doc_id": "d1", "chunk_index": 0, "path": "umowa.pdf", "project_id": "pb", "project": "Beta", "text": "b"},
+            {"doc_id": "d2", "chunk_index": 0, "path": "aneks.pdf", "project_id": "pb", "project": "Beta", "text": "c"},
+        ]);
+        let out = settle(
+            "Termin [umowa.pdf]. Kara [Beta: umowa.pdf]. Aneks [aneks.pdf].",
+            Some(&given),
+        );
+        assert_eq!(out.text, "Termin. Kara [2]. Aneks [3].");
+        let kept = out.citations.unwrap();
+        assert_eq!(kept[0]["project"], "Beta");
+        assert_eq!(kept.as_array().map(Vec::len), Some(2));
+    }
+
     #[test]
     fn an_answer_that_cites_nothing_has_no_sources() {
         let out = settle("Kontekst nie zawiera tej informacji.", Some(&given()));
@@ -420,6 +443,25 @@ mod tests {
         assert_eq!(kept.text, "Od 2022 r. stawka 12% minus 3600 zł [1].");
         let refused = finish_answer("Od 2023 r. stawka 12% [F1].", &meta);
         assert_eq!(refused.text, "Brak: „2023”");
+    }
+
+    /// The answer the search flow streamed is the one kept, with its cited
+    /// fragments, whatever keys an older flow's verifier blocks left in meta.
+    #[test]
+    fn the_streamed_answer_and_its_sources_are_kept() {
+        use crate::flow_engine::node_adapters::rag_multihop::META_ORIGINAL_QUESTION;
+        let mut meta = std::collections::BTreeMap::new();
+        meta.insert("rag_citations".to_string(), given());
+        meta.insert(META_ORIGINAL_QUESTION.to_string(), json!("Co opisuje dokument?"));
+        let plain = finish_answer("Opisuje robota [F2].", &meta);
+        assert_eq!(plain.text, "Opisuje robota [2].");
+        let cited = plain.citations.clone().expect("cited fragment");
+        assert_eq!(cited.as_array().map(Vec::len), Some(1));
+        assert_eq!(cited[0]["n"], json!(2));
+
+        meta.insert("rag_answer_rejected".to_string(), json!("Odrzucono: {answer}"));
+        meta.insert("rag_answer_repaired".to_string(), json!("Inna odpowiedź."));
+        assert_eq!(finish_answer("Opisuje robota [F2].", &meta), plain);
     }
 
     #[test]

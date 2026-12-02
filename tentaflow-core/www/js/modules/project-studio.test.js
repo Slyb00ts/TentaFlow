@@ -1296,6 +1296,22 @@ test('an own Empty node saves the exact empty module set and inherited modules r
   assert.equal(calls.some((call) => call.kind === 'projectStudioSettingsSaveRequest'), false);
 });
 
+test('the TentaGraf search switch is saved alone and shows the stored value', async () => {
+  const writer = access({ areas: [{ area: 'settings', enabled: true, level: 'write' }] });
+  const node = treeProject('graph-search', 'Graph search project', writer);
+  const settings = { modules: [], tags: [], agents: [], tentagrafSearch: false };
+  await mount(writer, treeFixtures([node], { projectStudioSettingsGetRequest: { settings }, agentsListRequest: { agentsJson: '[]' }, projectStudioSettingsSaveRequest: { ok: true } }), { projectId: node.projectId, tab: 'settings' });
+  const toggle = document.querySelector('#ps-set-graph-search');
+  assert.ok(toggle, 'the switch is on the settings screen');
+  assert.equal(toggle.hasAttribute('checked'), false, 'off by default');
+  toggle.setAttribute('checked', '');
+  settings.tentagrafSearch = true;
+  click(document.querySelector('#ps-set-graph-search-save')); await settle();
+  const saves = calls.filter((call) => call.kind === 'projectStudioSettingsSaveRequest');
+  assert.deepEqual(saves.map((call) => call.payload), [{ projectId: node.projectId, tentagrafSearch: true }]);
+  assert.ok(document.querySelector('#ps-set-graph-search').hasAttribute('checked'));
+});
+
 test('new-task project selection reloads the destination catalogue and preserves the actual draft', async () => {
   const root = treeProject('p0-project', 'Draft source', tasksAccess());
   const child = treeProject('child', 'Draft destination', tasksAccess(), { parentId: root.projectId, path: '/p0-project/child', depth: 2 });

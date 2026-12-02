@@ -3,8 +3,8 @@
 // Purpose: Graph view of the Notes addon (mockup n02). Three columns:
 //          filters (260px) | RelationGraph canvas (grows) | node detail
 //          (300px, Inspector slot). Nodes and edges are built from the
-//          addon's OWN SQLite through the read ACL (db::graph_*) - Cozo is
-//          the PPR/traversal store, never a bypass of note access control.
+//          addon's OWN SQLite through the read ACL (db::graph_*), so the
+//          view never bypasses note access control.
 //          Everything except the detail slot is state-driven: filter and
 //          selection changes go out as StatePatch, so the force layout in
 //          <tf-relation-graph> keeps its physics/selection across updates.

@@ -152,7 +152,7 @@ LLM -> filter PII -> output. The node palette spans **60+ block types**:
 
 - **Models**: `llm` · `vision_llm` · `stt` · `tts` · `embeddings` · `reranker` · `vision_classify` · `ocr`
 - **Documents & RAG**: `document_parse` · `text_extract` · `office_extract` · `pdf_rasterize` ·
-  `table_structure` · `chunk` / `embed_chunks` · `vector` · `graph_search` · `rag_graphrag` · `rag_multihop`
+  `table_structure` · `chunk` / `embed_chunks` · `vector` · `rag_graphrag` · `rag_multihop`
 - **Agents**: `agent_block` · `agent_router` · `spawn` / `await_subagents` · `tool_exec` · `ask_user`
 - **Control & context**: `trigger` · `interval` · `condition` · `loop` · `map` · `subflow` ·
   `conversation_history` · `compact_context` · `memory` · `pii_filter` · `sentence_buffer` · `combine` · `output`

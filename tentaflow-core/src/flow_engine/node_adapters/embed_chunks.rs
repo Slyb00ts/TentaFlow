@@ -178,6 +178,21 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
         if response.vectors.iter().any(|v| v.is_empty()) {
             return Err(anyhow!("embed_chunks: backend zwrócił pusty wektor"));
         }
+        // A non-finite component cannot travel as a JSON number; dropping it
+        // would hand `store` (and TentaGraf) a vector of a different width
+        // that still looks valid. One width per document, too: two would put
+        // the fragments of one file into two embedding spaces.
+        let dim = response.vectors[0].len();
+        if let Some(i) = response
+            .vectors
+            .iter()
+            .position(|v| v.len() != dim || v.iter().any(|f| !f.is_finite()))
+        {
+            return Err(anyhow!(
+                "embed_chunks: the backend returned an invalid vector for chunk {i} \
+                 (non-finite value or a width other than {dim})"
+            ));
+        }
 
         ctx.usage_sink.record(&node.id, response.usage);
 
@@ -187,11 +202,8 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
             .into_iter()
             .zip(response.vectors)
             .map(|(chunk, vector)| {
-                let embedding: Vec<serde_json::Value> = vector
-                    .into_iter()
-                    .filter_map(|f| serde_json::Number::from_f64(f as f64))
-                    .map(serde_json::Value::Number)
-                    .collect();
+                let embedding: Vec<serde_json::Value> =
+                    vector.into_iter().map(serde_json::Value::from).collect();
                 serde_json::json!({
                     "index": chunk.index,
                     "text": chunk.text,
@@ -326,5 +338,44 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("brak 'text'"), "{err}");
+    }
+
+    /// Returns one fixed vector per chunk, so a test can hand the block a
+    /// broken one.
+    struct FixedEmbeddings(Vec<Vec<f32>>);
+
+    #[async_trait]
+    impl EmbeddingsDispatcher for FixedEmbeddings {
+        async fn embed(&self, _req: EmbeddingsRequest) -> Result<EmbeddingsResponse> {
+            Ok(EmbeddingsResponse {
+                vectors: self.0.clone(),
+                usage: TokenUsage::default(),
+            })
+        }
+    }
+
+    /// A NaN used to be dropped from the JSON number list, leaving a vector
+    /// one component short that `store` then wrote as if it were whole.
+    #[tokio::test]
+    async fn a_non_finite_or_narrower_vector_fails_the_block() {
+        let payload = || {
+            FlowValue::Json(json!({"chunks": [
+                {"index": 0, "text": "pierwszy"},
+                {"index": 1, "text": "drugi"},
+            ]}))
+        };
+        for vectors in [
+            vec![vec![0.1, 0.2], vec![f32::NAN, 0.2]],
+            vec![vec![0.1, 0.2], vec![0.1, f32::INFINITY]],
+            vec![vec![0.1, 0.2], vec![0.3]],
+        ] {
+            let mut ctx = stub_ctx();
+            ctx.embeddings = Arc::new(FixedEmbeddings(vectors.clone()));
+            let err = EmbedChunksNodeAdapter::new()
+                .execute(&node(json!({"model": "m"})), &[input(payload())], &ctx)
+                .await
+                .expect_err("a broken vector must not reach store");
+            assert!(err.to_string().contains("invalid vector for chunk 1"), "{err}");
+        }
     }
 }

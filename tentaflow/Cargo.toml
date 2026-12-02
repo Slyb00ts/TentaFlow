@@ -38,7 +38,7 @@ gpu-metal = ["tentaflow-core/gpu-metal"]
 [dependencies]
 # Wspolna baza dla WSZYSTKICH platform i dla OBU edycji. Zostaje tu tylko to,
 # czego slim tez potrzebuje; reszta wchodzi przez feature `full` powyzej.
-tentaflow-core = { workspace = true, features = ["docker", "vector-milvus", "graph"] }
+tentaflow-core = { workspace = true, features = ["docker", "vector-milvus"] }
 tentaflow-protocol = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }

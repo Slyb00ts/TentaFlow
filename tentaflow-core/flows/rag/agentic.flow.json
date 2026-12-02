@@ -1,8 +1,8 @@
 {
   "id": "agentic",
   "name": "RAG - wyszukiwanie przez agenta",
-  "description": "Alternatywne flow wyszukiwania RAG dla czatu Projektów. Jedno zwykłe wyszukiwanie samym pytaniem (wektor pytania → baza wektorowa → ustawienie wyników przez reranker → zebranie kontekstu). Gdy najlepszy fragment ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach) agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w bazie projektu i sięga po streszczenia plików. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
-  "agent_tool": {"name": "project_knowledge", "description": "Answers a question from the files of the user's projects: searches the project knowledge base, reads the matching fragments and file summaries, and returns an answer with its sources, one per project asked. Ask one self-contained question per call.", "target": "project"},
+  "description": "Flow wyszukiwania RAG w źródle wiedzy (np. projekcie). Jedno zwykłe wyszukiwanie samym pytaniem (wektor pytania → baza wektorowa → ustawienie wyników przez reranker → zebranie kontekstu); gdy projekt ma włączone „Wyszukiwanie z TentaGrafem”, to wyszukiwanie dokłada fragmenty, do których prowadzą fakty grafu pasujące do pytania. Gdy najlepszy fragment ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach) agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w źródle wiedzy i sięga po streszczenia plików. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
+  "agent_tool": {"name": "knowledge_ask", "description": "Answers a question from the user's knowledge sources (such as projects): searches the knowledge base, reads the matching fragments and file summaries, and returns one answer with the files it came from. Several sources are searched together and the answer names the project of each fact. Ask one self-contained question per call.", "target": "knowledge"},
   "nodes": [
     {
       "id": "trigger",
@@ -50,7 +50,10 @@
           "path",
           "location"
         ],
-        "lookup_places": 2
+        "lookup_places": 2,
+        "tentagraf": true,
+        "tentagraf_filter_agent_id": "00000000-0000-4000-8000-00000000009d",
+        "tentagraf_weight": 0.5
       },
       "position": {
         "x": 1080,

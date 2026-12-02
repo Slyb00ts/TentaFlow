@@ -430,6 +430,49 @@ impl VectorBackend for MilvusBackend {
         hits.map_err(backend_err)
     }
 
+    fn sparse_search(
+        &self,
+        sparse: &SparseVector,
+        k: usize,
+        filter: Option<&Filter>,
+        output_fields: &[String],
+    ) -> Result<Vec<SearchHit>> {
+        if !self.sparse {
+            return Err(VectorError::Backend(
+                "namespace does not support word search (declare sparse = true)".into(),
+            ));
+        }
+        let filter_expr = match filter {
+            Some(f) => Some(filter::to_milvus(f)?),
+            None => None,
+        };
+        let client = self.client.clone();
+        let coll = self.collection.clone();
+        let sparse_arr = sparse_array(sparse);
+        let out_fields = output_fields.to_vec();
+        let hits: MilvusResult<Vec<SearchHit>> = self.block(async move {
+            let mut options = SearchOptions::new()
+                .limit(k)
+                .add_param("anns_field", SPARSE_FIELD)
+                .add_param("metric_type", "IP");
+            if let Some(expr) = filter_expr {
+                options = options.filter(expr);
+            }
+            if !out_fields.is_empty() {
+                options = options.output_fields(out_fields.clone());
+            }
+            let results = client
+                .search(
+                    coll,
+                    vec![Value::SparseFloat(Cow::Owned(sparse_arr))],
+                    Some(options),
+                )
+                .await?;
+            Ok(result_to_hits(results.into_iter().next(), &out_fields))
+        });
+        hits.map_err(backend_err)
+    }
+
     fn search(
         &self,
         query: &[f32],

@@ -361,7 +361,8 @@ payload (Text/Json/Audio/Image/Video/Embedding/Other) + named artifacts. Entry p
 `execute_blocking` (full DAG) and `execute_streaming` (LLM streaming). Node adapters under
 `node_adapters/`: trigger, llm, stt, tts (blocking + streaming, one node), tts_clean,
 sentence_buffer, combine, condition, pii_filter, memory, embeddings, conversation_history,
-project_knowledge, output, plus dynamic `addon.*` blocks. User-defined flows are validated
+knowledge_search, vector, store, tentagraf_openie, tentagraf_build, output, plus dynamic
+`addon.*` blocks. User-defined flows are validated
 (R1–R8) on save in `dispatch/handlers.rs`. `FlowDispatcher` resolves a flow per
 `{model}:{service_type}:{modality}` or falls back to a synthetic flow (`synthetic.rs`).
 
@@ -492,9 +493,9 @@ idempotent, and an `Err` from a hook reaches the wizard as `failed`. Step ids, f
 key shapes are validated at manifest load; `bundled.rs` tests check the hook and that every key exists in all five locales.
 
 Notable bundled addons: `eureka`, `company-lookup`, `contacts` (CRM source of truth), `memory`,
-`embeddings-chunker`, `notes` (SQLite source of truth + `graph_outbox` → Cozo `notes_kg` + zvec
-namespaces, hybrid RRF search), `deep-research` (thin facade over the web-research service).
-Protocol `SCHEMA_VERSION` 32 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
+`embeddings-chunker`, `notes` (note graph in its own SQLite + zvec namespaces, vector deletes
+through a durable `vector_outbox`, hybrid RRF search), `deep-research` (thin facade over the web-research service).
+Protocol `SCHEMA_VERSION` 33 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
 
 ### Web research
@@ -880,9 +881,9 @@ registries) saved via the binary protocol with `is_secret`; listing returns `<re
 non-empty secrets. The vLLM recommender uses the stored `hf_token` to fetch `config.json` from
 gated repos without persisting the token in the deployment config.
 
-## Projekty (Project Studio)
+## Projekty
 
-`tentaflow-core/src/project_studio/` - native core module (NOT a WASM addon). Registry
+`tentaflow-core/src/project_studio/` (directory name only; the module is "Projekty") - native core module (NOT a WASM addon). Registry
 (projects, members, creator grants, chats, notifications, `project_schedule_hints`) in
 `<data>/projects.db`; per-project content in `<data>/projects/<id>/{project.db, files/<sha256>,
 vectors/}` behind a bounded pool cache (`project_db.rs`: LRU max 16 open pools + idle sweeper,
@@ -906,80 +907,81 @@ roles owner/manager/editor/tester/viewer. Non-members get uniform NotFound (no e
 an archived project is read-only (`require_active`). Chats are private per user - every chat
 query is hard-filtered by `user_id`, with no admin bypass.
 
-**Knowledge.** Native ingest (`ingest.rs` - office/text/code via `services/document/extract`,
-PDF text layer via pdfium; scans/images are `skipped` until the vision pipeline is callable),
-`split_into_chunks`, embeddings through the `rag-embeddings` alias, vectors under scope
-`addon_id="ps-<project_id>"` namespace `passages` created AT the project directory
-(`NamespaceManager::get_or_create_at`). Deliberately does NOT use the flow `store` node. Jobs:
-cancel registry + `log_bus` progress + panic guard + semaphore of 2 concurrent ingests. Upload:
-the server takes chunks up to 4 MiB and caps neither file size nor file count; the dashboard sends
-512 KiB chunks because a 1 MiB chunk plus its CBOR envelope exceeds the 1 MiB binary-WS frame limit.
+**Knowledge scope** (`services/knowledge/`). A run that reads or writes a knowledge base (project
+chat turn, project ingest, a question an agent asks a source) carries ONE `KnowledgeScope` in
+`ctx.knowledge`. Only Core mints it, at the entry point and after the access check:
+`for_project` (read, as the user - a refused and a missing project fail alike) and
+`for_project_ingest` (write, used only by the job runner, which re-checks access before every
+file). Its fields are private and it has no `Deserialize`, so `envelope.meta`, a block config, a
+tool argument or an addon can neither forge nor widen it; the model never picks the bound
+source. The scope also carries the project's model hint (blocks opt in with
+`knowledge_model: true`; there is no `meta["project_model"]` any more) and the TentaGraf search
+switch. Knowledge tools are `core.knowledge_list` / `_sources` / `_search` /
+`_file_summaries` / `_digest` and the flow tool `flow.knowledge_ask`; a tool may name another
+source only by an opaque `KnowledgeHandle` (`project:<id>`), checked as the acting user like the
+bound one. Source metadata (files, summaries) is read through `KnowledgeCatalog`, never from the
+Projekty storage directly. Migration v218 renamed the old `core.project_*` tools, the
+`project_knowledge` block (now `knowledge_search`, config `source`) and the flow tool target
+(`knowledge`); `SCHEMA_VERSION` 33 keeps an un-migrated node out of the mesh, and the sync
+materializer runs the same v218 rewrite (`knowledge_agent_params` / `knowledge_agent_prompt` /
+flow rewrite) on every replicated flow, flow version and agent, because operations captured
+before the upgrade still carry the old names. A new rename of a replicated name needs the same
+materializer step.
+
+**Several sources in one question.** `flow.knowledge_ask` with more than one source runs the
+search flow ONCE with a `KnowledgeSet` (minted only from `KnowledgeScope::for_project` scopes) in
+`ctx.knowledge_set`, never beside `ctx.knowledge`. `storage_scope` refuses a run with a set
+bound, so a single-store block fails instead of reading one project as if it were all of them;
+only `vector` search, `rag_accumulate` / `rag_finalize` and the knowledge tools read a set. Every
+fragment of such a run carries `project_id` / `project` (dedup, file notes, footnote file names,
+`label_hits` / `label_overview` are keyed by project too), the projects' lists are merged by rank
+in turns (raw scores of two collections are not one scale), and access is rechecked for every
+source after the run - one withdrawn source fails the whole answer.
+
+**Knowledge.** Files the shared ingest flow can parse (prose, office, PDF, scans, images) go
+through the project's INGEST flow (`rag_ingest_flow`) with a write scope - one implementation of
+parsing, chunking, embedding and `store`, shared with the RAG addon. Only source code (chunked by
+lines, line range as `location`) and URL sources stay on the native path (`ingest.rs`), which
+writes their passages to TentaGraf itself (`project_studio/tentagraf.rs`: code as isolated
+passages, pages with full extraction). Vectors live under scope `ps-<project_id>`
+(`project_vector_scope`), namespace `passages` at `<project dir>/vectors`. Jobs: cancel registry +
+`log_bus` progress + panic guard + semaphore of 2 concurrent ingests. Upload: the server takes
+chunks up to 4 MiB and caps neither file size nor file count; the dashboard sends 512 KiB chunks
+because a 1 MiB chunk plus its CBOR envelope exceeds the 1 MiB binary-WS frame limit.
 
 **File summaries** (`summary.rs`, table `file_summaries`, migration 7). After a job every ready file
 gets ONE summary (≤ 8192 tokens, alias `rag-llm`) written in the background. Nothing larger than
 `MAP_INPUT_CHARS` (~16k tokens) goes to one model call, so a 32k-context model suffices: a long document
 is cut into windows, each is summarised, the partials are folded level by level, and a document needing
 more than 24 windows is covered by evenly spaced ones (`coverage_pct` says how much). A reply cut off by
-its token cap is retried shorter, never stored. Agent tools `core.project_file_summaries` (list / random /
-by id) and `core.project_digest` (folds many summaries into one text of a requested size); the chat judge
-may answer `{"overview": true}`, which makes `rag_overview` add a digest of up to 40 files to the context.
-Summaries are keyed by file sha256, so a re-ingest of unchanged content keeps them.
+its token cap is retried shorter, never stored. Agent tools `core.knowledge_file_summaries` (list /
+random / by id) and `core.knowledge_digest` (folds many summaries into one text of a requested size);
+a run that read a source as a whole sets `meta["rag_overview_done"]`. Summaries are keyed by file
+sha256, so a re-ingest of unchanged content keeps them.
 
 **Chat and RAG flows.** A project chat turn runs the project's SEARCH flow by id
 (`project_studio/rag_settings.rs`: settings `rag_search_flow` / `rag_ingest_flow` /
-`project_model`, each falling back to the factory flow or to the flow's alias). The two RAG
-flows (`flows/rag/{ingest,query}.flow.json`, seeded by `seed_platform_rag_flows`) are FACTORY
-flows, not system flows: editable, never overwritten once edited (a row still equal to its
-`<id>-factory` version row follows a new binary's graph), restorable through
-`factory_flow_json`. The search loop is an inline gated region inside the search flow (entry
-`rag_query_seed` carries `loop_max_iterations`, `rag_judge` sets `loop_should_exit`); a region
-that stands BEFORE the stream producer is driven by `executor::run_region_before_producer` -
-walking its members as plain nodes runs one round on the entry's output. Judge and answer are
-`agent` blocks (agents `rag-sedzia`, `rag-odpowiedz`) running the one-call harness flow
-"RAG - wywołanie agenta"; model order is agent model → `meta["project_model"]`
-(`PROJECT_MODEL_META`, stamped by the chat from the project setting, never `meta["model"]`,
-which routing fills with the flow's published name) → the flow's `model_fallback` alias.
-Passages reach the model as fenced DATA (prompt-injection guard); citations persist in
-`conversation_messages.citations_json`. `flows.is_system` (migration 118): system flows are
+`project_model`, each falling back to the factory flow or to the flow's alias), with the envelope
+from `search_envelope` and the scope minted by the handler. The two RAG flows
+(`flows/rag/{ingest,agentic}.flow.json`, seeded by `seed_platform_rag_flows`; the search flow is
+`core:rag-agentic`) are FACTORY flows, not system flows: editable, never overwritten once edited
+(a row still equal to its `<id>-factory` version row follows a new binary's graph), restorable
+through `factory_flow_json`. The search flow does ONE plain search with the question
+(`embeddings` → `vector` dense+BM25 [+TentaGraf] → `reranker` → `rag_accumulate`); a `condition`
+on `rerank_top_score` answers straight from those fragments when the best one is sure enough,
+otherwise agent `rag-badacz` (tool harness flow, `core.knowledge_*` tools) adds what is missing;
+then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The old
+agent-less search flow (`core:rag-query`: planner, judge, answer check, repair round, graph
+seed/facts blocks) was retired by v217: its row stays as an unpublished draft because
+`flow_executions.flow_id` has no cascade; a user flow still using one of its blocks fails
+validation by name. Passages reach the model as fenced DATA (prompt-injection guard); citations
+persist in `conversation_messages.citations_json`, and the chat and a `flow.knowledge_ask` call
+both end in `citations::finish_answer`. `flows.is_system` (migration 118): system flows are
 non-editable/non-deletable via the protocol, and sync NEVER trusts the wire `is_system` flag
 (coerced to 0) - the local seed is the source of truth.
 
-**Knowledge graph at ingest** (`flow_engine/node_adapters/graph_extract.rs`, block
-`graph_extract`). Two agent steps when `entity_agent_id` is set (`rag-ekstraktor-encji` lists
-entities, `rag-ekstraktor-grafu` relates them with that list in front of it); one step otherwise.
-In two steps a relation whose end the entity step did not name is dropped unless
-`adopt_unlisted_ends`. The block also writes passage nodes (`PASSAGE_LABEL`) and `MENTION_REL`
-edges passage→entity, so an entity without a fact still links a later document, and
-`rag_graph_facts` walks them back to passages. A relation name seen fewer than
-`min_fact_frequency` times in the collection is stored with `PENDING_PROPS` and stays invisible
-to `neighbors`/`export_edges`/the snapshot until `apply_frequency_gate` (run after every write)
-promotes it. The default is 1 (gate off): in a small collection the gate hid exactly the
-precisely named facts ("P2P - oparty jest na → iroh") and kept the generic ones; raise it for
-large corpora. Graph code and its tests compile only with `--features graph`, which a default
-`cargo test -p tentaflow-core --lib` does NOT enable.
-
-**Graph conflicts** (`graph_conflicts.rs`, block `graph_conflicts`, after `graph_extract`) is the
-MemGraphRAG curation step. Candidates are found without a model: facts in use that share source
-and relation but differ in target (`GraphManager::contested_facts`). One call of the detection
-agent (`rag-wykrywacz-konfliktow`) per group; only a conflict it calls hard, of kind
-mutual/temporal/granularity and at `min_confidence` or above goes to the resolution agent
-(`rag-arbiter-konfliktow`), which gets each fact with the fragments of its own documents and
-rules kept / discarded / modified (a new relation carrying time or granularity). A ruled fact
-carries `JUDGED_PROPS`, so a group is judged again only when a new fact joins it; the frequency
-gate leaves such props alone. A reply that discards every contested fact is treated as unresolved.
-
-**Parallel branches.** In the ingest flow the graph branch (`graph_extract` → `graph_conflicts`
-→ `graph_fact_vectors`) runs beside `embed` → `store`. A flow with several leaves names its
-answer with a `flow_result` block (`pick_final_envelope` prefers it over "the block that ran
-last", which depends on branch lengths); in the ingest flow it hangs on `store`
-(`rag_ingest_flow_answers_with_the_store_output`). In the search flow `embeddings` fans out to the
-vector branch and to `rag_graph_seed` → `rag_graph_facts`; `execute_subdag` runs members of a
-loop round as soon as their inputs exist, and `rag_accumulate` (exempt from R4) joins both:
-`rag_graph_facts` only reports its round under `META_GRAPH_ROUND`, `fuse_graph_round` keeps the
-totals across rounds and consumes that key.
-
 **Footnotes** (`project_studio/citations.rs`). The context numbers every fragment in one list -
-vector hits and the fragments the graph branch reached (`graph_round_citations`) alike - under a
+vector, BM25 and TentaGraf hits alike - under a
 header whose only bracketed text is the label (`=== Fragment [F2] - plik: … ===`); a model
 copies whatever else stands in brackets there as a "citation", and the label carries a letter
 because a bare number is also what a numbered list in the text looks like (a model cited `[6]`
@@ -992,62 +994,82 @@ each with its number under `n`, and the `citations` stream chunk carries the cor
 **Figures of an answer** (`citations::confirm_figures`). After the footnotes are settled the chat
 reads every figure of the answer (amounts with their thousands grouping, rates, years, article
 numbers; single digits, list markers and footnotes excepted) and looks for it in the fragments the
-model was given and in the question. One that stands in neither replaces the whole answer with
-the `unconfirmed_notice` of the search flow's `rag_finalize` block (carried in
+model was given, the file notes and the question. One that stands in none of them replaces the whole
+answer with the `unconfirmed_notice` of the search flow's `rag_finalize` block (carried in
 `meta["rag_unconfirmed_notice"]`; empty = no check). It needs no model, and it is what catches a
 model answering from memory with the right fragment in front of it.
 
-**Answer check** (blocks `rag_answer_check` → agent `rag-weryfikator-odpowiedzi` →
-`rag_answer_verdict`, hanging on the answer agent's `text` port). The verifier reads the finished
-answer beside only the fragments it cites and rejects a claim whose fragment says something else or
-comes from another document than the question names; a rejected answer is replaced by the check
-block's `rejected_notice` (`meta["rag_answer_rejected"]`, applied by the chat after the figure
-check), an unreadable verdict changes nothing. The factory notice quotes the answer (`{answer}`) under
-a warning: replacing it outright refused every overview and summary question, where one detail
-without a fragment behind it is normal. A notice without `{answer}` is the strict mode. On saved answers it caught every wrong one and also
-rejected two correct ones of fourteen - the price of "right or says it does not know". These blocks
-run AFTER the stream: `executor::run_post_producer_nodes` runs every blocking node behind the
-producer (not `output`, not the stream chain) for a region producer and for a plain one alike, and
-the plain path adds the `meta` of the last of them to the outcome's envelope.
-
-**Search plan** (agent `rag-planista` → block `rag_plan`, before the loop). The planner reads the
-question and returns `{"overview", "queries"}`; `rag_plan` restores the question from the flow's
-initial envelope (the agent replaced the payload) and queues the queries in
-`meta["rag_planned_queries"]`. `rag_judge` searches them, one per round, before its own verdict may
-end the loop. `overview: true` puts the file digest into round one and plans no extra search. A
-condition block cannot skip the judge on those rounds: `execute_subdag` does not route by active
-ports, so every block of a loop region runs every round.
-
-**Repair round** (the row of `repair_*` blocks behind `rag_answer_verdict`). A rejection of an
-answer no longer than the verdict block's `repair_max_answer_chars` leaves
-`meta["rag_rejected_reason"]` and a search query (the verifier's `query`, else the question); the
-`condition` behind it opens a second pass built from the SAME block types - seed, embeddings,
-vector, reranker, accumulate, finalize (its `retry_note` tells the model what was rejected),
-history, answer agent, check, verifier, verdict. The second `rag_answer_check` sees the earlier
-reason and stores its input as `meta["rag_answer_repaired"]`, which the chat settles and stores in
-place of the streamed text. A `condition` on `rag_overview_done` skips the whole check for an
-answer written from the file overview.
-
 **Flow runs on the Events log.** Every block reports start, end and input/output - members of a
 loop round too, once per round (`execute_subdag`); the region's entry is the exception, its id
-already spans the region. A model call a block makes by itself (`graph_extract::ask`, used by
-`graph_conflicts` as well) is a step of its own, id `<block>/<what>#<n>`. A top-level ingest is
+already spans the region. A model or embedding call a block makes by itself is a step of its own,
+id `<block>/<what>#<n>` (`tentagraf_openie/<step>#<fragment>`, `tentagraf_build/embeddings#<n>`,
+`<vector block>/tentagraf_filter`). A top-level ingest is
 recorded because `execute_ingest` gives it `flow_depth` 0 (`begin_run` skips depth > 0). The
 timeline pairs step rows by NODE ID, not by type, and a failed step keeps no duration.
+
+**TentaGraf** (`services/tentagraf/`, blocks `tentagraf_openie` → `tentagraf_build`). The
+knowledge graph of a source lives in `tg_*` tables INSIDE the source's own database
+(`project.db` migration V8, `schema.rs`), never in a file of its own, so deleting a file and its
+graph contribution is one transaction (`tg_documents.doc_id` → `source_files` ON DELETE CASCADE),
+coverage is one JOIN and the archive snapshot carries the graph. There is no graph engine in the
+build any more (Cozo, the `graph` feature, graph host functions and addon graph collections are
+gone; v219/v220 dropped the old project graphs and collection files after commit). Invariants:
+- A passage IS a stored fragment, under the same `ref_id` as its dense/BM25 vector, and its
+  vector is the fragment's dense vector from `embed` - one embedding space, one id set. A graph
+  naming a passage no search returns is a bug.
+- Both blocks stand BEHIND `store`, not beside it: the executor aborts every branch at the first
+  failing block, so a parallel graph branch could cut the vector write short. A failing
+  `tentagraf_*` block therefore leaves the file stored and searchable (dense/BM25 intact): the
+  file is ready, its graph is recorded failed (`mark_file_failed`, no partial graph), and the job
+  ends `failed` with "TentaGraf failed for N of M file(s)". A graph error caused by an
+  unavailable backend is retried like any outage.
+- When `store` rewrote a file without a graph (switch off, graph failed, run cancelled), the
+  file's old graph row is withdrawn (`withdraw_stale_graph`, also in `tentagraf_build` with the
+  switch off), so the graph never claims to cover text the index no longer holds.
+- OpenIE: one entity call, then one triple call conditioned on that list, per fragment (agents
+  `tentagraf-encje`, `tentagraf-trojki`); answers are cached by (sha256 of the fragment text,
+  extractor identity incl. `PARSER_VERSION`) BEFORE normalization, so a re-ingest of unchanged
+  text calls no model. An unreadable answer gets one repair call and is never cached.
+- Writes: every mutation of a store runs under its process-wide `write_gate`, taken BEFORE any
+  transaction; embeddings and the synonym KNN are computed under the gate but before
+  `BEGIN IMMEDIATE`, so SQLite's write lock (shared with every other write to `project.db`) is
+  held only for the inserts.
+- The ingest switch is the project setting `graph_extraction` (`meta["tentagraf_enabled"]`,
+  absent = ON); without a write scope (RAG addon ingest) both blocks are a free pass-through.
+- An archive imported under another embedding model marks the graph `stale_embeddings` and
+  starts a re-embed (`invalidate_foreign_vectors`); a stale graph is not searched.
 
 **Word search** (`services/vector/lexical.rs`). The `store` block writes a sparse BM25 vector
 beside every fragment's embedding and `vector` op `search` with `lexical: true` fuses both lists
 by RRF (`doc_vectors::search_namespace`, which turns the fusion score into the distance every
-reader of a hit list expects). Dense search alone did not put a tax-scale table among the first
+reader of a hit list expects). The fusion runs in Rust (`fuse_weighted_rrf`, rank from 1,
+`w / (60 + rank)`, ties by dense rank then `ref_id`), not inside zvec: zvec's RRF has no list
+weights and cannot take a list from outside the store. Dense and words at 1/1 order exactly as
+zvec RRF(60) did (`rust_fusion_orders_like_zvec_rrf`). zvec's C API takes a sparse query only in
+a multi-query of 2+ sub-queries, so `Collection::sparse_search` runs the same sparse query twice
+under RRF - identical lists keep the sparse order; do not "simplify" it to one sub-query.
+Dense search alone did not put a tax-scale table among the first
 50 of 388 fragments of two statutes. The backend keeps no corpus statistics, so IDF is taken
 over the fragments of ONE document and baked into the stored weights; a question carries plain
 term weights. A collection has the sparse field from its creation or never: `store` replaces a
 namespace created without it only once it holds nothing, so an older project gains word search
 when all of its sources are removed and added again, and until then is searched by meaning only.
-An ingest flow whose graph branch failed is a failed file (`flow_outcome_to_ingest_response`):
-the answer block sits on the vector branch and would otherwise report a complete document.
-`graph_extract`, `graph_conflicts` and `graph_fact_vectors` declare `timeout_secs`, because
-they call a model per batch and the 600 s block floor cut a 140-page document in half.
+
+**TentaGraf in search** (`services/tentagraf/retrieve.rs`, `csr.rs`, `ppr.rs`). The project
+switch "Wyszukiwanie z TentaGrafem" (`rag_settings::TENTAGRAF_SEARCH_SETTING`, default OFF) is
+read when Core mints the `KnowledgeScope` (`tentagraf_search()`); the `vector` block with
+`tentagraf: true` (agentic flow's `retrieve`) then adds the graph's passage list at
+`tentagraf_weight` (0.5). With the switch off not one `tg_*` row is read. Steps follow
+HippoRAG2: facts min-max scored against the question, top 5 to agent `tentagraf-filtr` (`…009d`),
+an empty filter = empty list, entity seeds `score / |P(x)|` averaged, top 5; passages hold a
+FIXED share of the reset mass (`passage_mass_share` 0.5), not 0.05 each, so a big corpus does not
+turn PPR into dense order; PPR damping 0.5 with dangling mass back to the reset. A kept fact maps
+to a candidate by normalized words or a unique pair of ends - an invented fact never seeds. A
+graph not `ready` (incomplete, failed file, stale vectors) or in another embedding space is
+skipped with `meta["tentagraf_skipped"]`; a question vector without the `embeddings` block's model
+stamp is skipped too - an equal dimension does not prove one embedding space. The graph is cached per (source, store_id,
+graph_version), 4 sources / 256 MiB LRU. Graph-only passages get their vector-index fields
+through `doc_vectors::fetch_fragments` (filtered search, the block's filter ANDed).
 
 **Fragments and their place** (`services/document/outline.rs`, block `chunk` with `context`).
 The outline is read from the text (title, chapter words, `Art. N` / `§ N`, numbered and lettered
@@ -1063,15 +1085,6 @@ headers/footers and lays glyph columns out as `| a | b | c |` rows; a flattened 
 The reranker block's `keep_top` keeps the first K hits of the search order whatever the model
 scores. The Qwen3 reranker bundle carries its own instruction: the model card's "web search"
 one scored 34 of 50 same-topic fragments at 0.9 or above.
-
-**Fact vectors** (`graph_fact_vectors.rs`). Every fact in use has one vector in the caller's
-namespace `facts` (the sentence "source relation target", id = `fact_ref_id`), written at
-ingest for facts that lack one (`has_ref`), so an upgrade backfills on the next document.
-`rag_graph_seed` takes the question's EMBEDDING as payload, searches that namespace and seeds
-the walk with the entities of the matched facts ahead of exact entity names from the question;
-`rag_graph_facts` puts the matched facts first after checking each with `fact_in_use`. The
-vector store cannot be listed, so nothing removes a vector when its fact is discarded or its
-document deleted - the read that meets a stale vector deletes it.
 
 **Gemma prompt format** (`routing/chat_template.rs`) writes `<bos>` itself - the MLX tokenizer
 does not add it to an already formatted prompt, and a 12B without it reads a fraction of the

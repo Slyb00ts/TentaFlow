@@ -599,7 +599,7 @@ pub fn read_file_text(
     project_id: &str,
     file_id: &str,
 ) -> Result<(String, usize)> {
-    let scope = ingest::vector_scope(project_id);
+    let scope = crate::services::knowledge::project_vector_scope(project_id);
     let backend = vectors
         .get(org_id, &scope, ingest::VECTOR_NAMESPACE)
         .map_err(|e| anyhow!("vector namespace open: {e}"))?;
@@ -879,7 +879,7 @@ pub async fn resume_pending(core_db: DbPool, router: Arc<Router>) {
     }
 }
 
-/// Serialized budget of one `core.project_file_summaries` result: headroom under
+/// Serialized budget of one `core.knowledge_file_summaries` result: headroom under
 /// the 16k-character cap `tool_exec` applies, which would otherwise cut the JSON
 /// in the middle.
 pub const TOOL_RESULT_BUDGET_CHARS: usize = 14_000;
@@ -952,7 +952,7 @@ pub fn gist_line(summary: &str, max_chars: usize) -> String {
 
 /// Rows as JSON, filled in order until the budget is spent. A summary that does
 /// not fit is listed under `omitted` with its size, so the agent can fetch it on
-/// its own or hand it to `core.project_digest` instead of receiving half a text.
+/// its own or hand it to `core.knowledge_digest` instead of receiving half a text.
 pub fn summaries_to_json_bounded(
     rows: &[StoredSummary],
     total: u32,

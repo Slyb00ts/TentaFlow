@@ -1756,7 +1756,7 @@ mod tests {
 
     #[test]
     fn gemma_native_call_with_quote_tokens_and_scalars_is_read() {
-        let text = "Sprawdzam.\n<|tool_call>call:core.project_search{query:<|\"|>stawka, próg {2022}<|\"|>,top_k:5,exact:true}<tool_call|>";
+        let text = "Sprawdzam.\n<|tool_call>call:core.knowledge_search{query:<|\"|>stawka, próg {2022}<|\"|>,top_k:5,exact:true}<tool_call|>";
         let (rest, calls) = parse_tool_calls(text, &[]);
         assert_eq!(rest, "Sprawdzam.");
         assert_eq!(

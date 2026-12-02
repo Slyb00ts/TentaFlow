@@ -104,6 +104,18 @@ pub trait VectorBackend: Send + Sync {
         output_fields: &[String],
     ) -> Result<Vec<SearchHit>>;
 
+    /// Top-k by the sparse (word) vector alone, best first. Only valid when the
+    /// namespace was created with sparse support. A hit's `score` orders the
+    /// list and is not a metric distance: the caller fuses this list by rank.
+    /// `filter` and `output_fields` behave as in `search`.
+    fn sparse_search(
+        &self,
+        sparse: &SparseVector,
+        k: usize,
+        filter: Option<&Filter>,
+        output_fields: &[String],
+    ) -> Result<Vec<SearchHit>>;
+
     /// Hybrid dense + sparse search fused with `fusion` (RRF or weighted). Only
     /// valid when the namespace was created with sparse support. `filter` and
     /// `output_fields` behave as in `search`.

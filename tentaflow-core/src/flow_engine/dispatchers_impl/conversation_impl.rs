@@ -40,6 +40,14 @@ impl ConversationHistoryStore for ConversationHistoryImpl {
         rows.iter().map(row_to_message).collect()
     }
 
+    async fn count(&self, session_id: &str) -> Result<u64> {
+        let db = self.db.clone();
+        let session = session_id.to_string();
+        tokio::task::spawn_blocking(move || repository::count_conversation_messages(&db, &session))
+            .await
+            .map_err(|e| anyhow!("conversation count join: {e}"))?
+    }
+
     async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()> {
         self.append_batch(session_id, std::slice::from_ref(&message))
             .await

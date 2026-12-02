@@ -25,7 +25,7 @@ VALUES
    'Tworzy przypadki testowe z wymagan i wiedzy projektu. Samodzielnie wyszukuje brakujace informacje.',
    'Jestes generatorem przypadkow testowych dla zespolu QA. Jezyk przypadkow: {{jezyk}}.',
    NULL,
-   '["core.project_search","core.project_case_save","core.ask_user","core.agent_spawn","core.agent_wait","deep-research.search_web","deep-research.fetch_url"]',
+   '["core.knowledge_search","core.project_case_save","core.ask_user","core.agent_spawn","core.agent_wait","deep-research.search_web","deep-research.fetch_url"]',
    '{"names":["pisanie-scenariuszy"],"tags":["qa"]}',
    '{"temperature":0.4}',
    12, 600, 4, 2, NULL, 1, 1, 'notify');

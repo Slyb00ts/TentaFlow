@@ -48,14 +48,13 @@ use crate::flow_engine::node_adapters::{
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
     DocumentMergeNodeAdapter, DocumentParseNodeAdapter, DocumentRouterNodeAdapter,
     EmbedChunksNodeAdapter, EmbeddingsNodeAdapter, ExcelExtractNodeAdapter, ExecCommandNodeAdapter,
-    GraphConflictsNodeAdapter, GraphExtractNodeAdapter, GraphFactVectorsNodeAdapter, GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
+    GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
     LoopNodeAdapter, MapNodeAdapter, MemoryNodeAdapter, OcrNodeAdapter, OcrPagesNodeAdapter,
     OnSubagentCompleteNodeAdapter, OutputNodeAdapter, PageDetectNodeAdapter,
     PageDetectPagesNodeAdapter, PatchReviewNodeAdapter, PdfRasterizeNodeAdapter,
     PersistTurnNodeAdapter, PiiFilterNodeAdapter, PlatformSwitchNodeAdapter,
-    PptxExtractNodeAdapter, ProjectKnowledgeNodeAdapter, RagAccumulateNodeAdapter,
-    RagAnswerCheckNodeAdapter, RagAnswerVerdictNodeAdapter, RagFinalizeNodeAdapter, RagPlanNodeAdapter, RagGraphFactsNodeAdapter, RagGraphSeedNodeAdapter, RagJudgeNodeAdapter,
-    RagOverviewNodeAdapter, RagQuerySeedNodeAdapter, RerankerNodeAdapter, SessionContextNodeAdapter, SpawnNodeAdapter,
+    PptxExtractNodeAdapter, KnowledgeSearchNodeAdapter, RagAccumulateNodeAdapter,
+    RagFinalizeNodeAdapter, RagQuerySeedNodeAdapter, RerankerNodeAdapter, SessionContextNodeAdapter, SpawnNodeAdapter,
     SpeakerContextNodeAdapter, StoreNodeAdapter, SttNodeAdapter, SubagentStatusNodeAdapter,
     SubflowNodeAdapter, TableStructureNodeAdapter, TaskGateNodeAdapter, TextExtractNodeAdapter,
     ToolExecNodeAdapter, TriggerNodeAdapter, TtsCleanNodeAdapter, TtsNodeAdapter,
@@ -524,18 +523,13 @@ pub struct FlowRequestMeta {
     /// RAG E1.0 - organizacja-właściciel (`CallerContext.org_id`). `None` =>
     /// domyślny tenant rozwiązywany przy użyciu. Kopiowane do `ExecutionContext.org_id`.
     pub org_id: Option<String>,
-    /// Katalog dla NOWEJ przestrzeni wektorowej tego wywolania - patrz
-    /// `ExecutionContext::vector_home`. Osobne pole, nie klucz w `options`/meta:
-    /// caller-addon nie moze sterowac miejscem zapisu indeksu.
-    pub vector_home: Option<std::path::PathBuf>,
-    /// Directory for a NEW graph collection of this call - see
-    /// `ExecutionContext::graph_home`. A separate field for the same reason as
-    /// `vector_home`: a caller addon must not steer where a graph file is
-    /// created on disk.
-    pub graph_home: Option<std::path::PathBuf>,
+    /// The knowledge source of this call - see `ExecutionContext::knowledge`.
+    /// Only the entry point that checked access sets it; it is a field, not a
+    /// key in `options`/meta, so neither a caller addon nor a node can name it.
+    pub knowledge: Option<Arc<crate::services::knowledge::KnowledgeScope>>,
     /// §2.5 - where this request entered the system. Minted by the entry point
     /// after authorization. A separate field, not a `meta` key, for the same
-    /// reason as `vector_home`: `envelope.meta` is writable by every node
+    /// reason as `knowledge`: `envelope.meta` is writable by every node
     /// (a WASM addon block included), so identity kept there would be
     /// derivable from model output.
     pub origin: FlowOrigin,
@@ -620,8 +614,7 @@ impl FlowRequestMeta {
             user_id: None,
             user_role: None,
             addon_id: None,
-            vector_home: None,
-            graph_home: None,
+            knowledge: None,
             org_id: None,
             origin,
             actor_kind: actor.kind,
@@ -734,8 +727,6 @@ struct ContextFactory {
     clock: Arc<dyn Clock>,
     blobs: Arc<dyn BlobStore>,
     vectors: Arc<crate::services::vector::NamespaceManager>,
-    #[cfg(feature = "graph")]
-    graph: Arc<crate::services::graph::GraphManager>,
     llm: Arc<dyn LlmDispatcher>,
     embeddings: Arc<dyn EmbeddingsDispatcher>,
     reranker: Arc<dyn RerankDispatcher>,
@@ -773,8 +764,10 @@ impl ContextFactory {
             user_role: meta.user_role.clone(),
             addon_id: meta.addon_id.clone(),
             org_id: meta.org_id.clone(),
-            vector_home: meta.vector_home.clone(),
-            graph_home: meta.graph_home.clone(),
+            knowledge: meta.knowledge.clone(),
+            // A set is bound only by an agent's knowledge tool to the flow it
+            // runs; no entry point starts a run over several sources.
+            knowledge_set: None,
             origin: meta.origin,
             actor_kind: meta.actor_kind,
             actor_id: meta.actor_id.clone(),
@@ -790,8 +783,6 @@ impl ContextFactory {
             clock: self.clock.clone(),
             blobs: self.blobs.clone(),
             vectors: self.vectors.clone(),
-            #[cfg(feature = "graph")]
-            graph: self.graph.clone(),
             llm: self.llm.clone(),
             embeddings: self.embeddings.clone(),
             reranker: self.reranker.clone(),
@@ -891,18 +882,10 @@ impl FlowDispatcher {
         // więc flow-node i ingest host-fn widzą tę samą przestrzeń instancji.
         let vectors = crate::services::vector_namespace_manager(&db).clone();
 
-        // RAG E1.1 - współdzielony proces-szeroki rejestr kolekcji grafowych.
-        // Te same backendy co host functions addona (jeden katalog w procesie),
-        // więc graph_search node i ingest host-fn widzą tę samą kolekcję instancji.
-        #[cfg(feature = "graph")]
-        let graph = crate::services::graph_manager(&db).clone();
-
         let ctx_factory = Arc::new(ContextFactory {
             clock,
             blobs: ctx_blobs,
             vectors,
-            #[cfg(feature = "graph")]
-            graph,
             llm,
             embeddings,
             reranker,
@@ -2618,26 +2601,16 @@ fn build_registry(
         Arc::new(SttNodeAdapter::new()),
         Arc::new(EmbeddingsNodeAdapter::new()),
         Arc::new(RerankerNodeAdapter::new()),
-        // RAG E2.2 - węzły pętli multi-hop: seed pod-pytania, akumulacja+dedup
-        // pasaży, parsowanie werdyktu sędziego LLM.
+        // RAG answer context: the question, the deduplicated passages and the
+        // answer's source list.
         Arc::new(RagQuerySeedNodeAdapter::new()),
         Arc::new(RagAccumulateNodeAdapter::new()),
-        Arc::new(RagJudgeNodeAdapter::new()),
-        Arc::new(RagOverviewNodeAdapter::new()),
         Arc::new(RagFinalizeNodeAdapter::new()),
-        Arc::new(RagAnswerCheckNodeAdapter::new()),
-        Arc::new(RagAnswerVerdictNodeAdapter::new()),
-        Arc::new(RagPlanNodeAdapter::new()),
-        // RAG E3.2 - hop grafowy (GraphRAG): identyfikacja encji zapytania ->
-        // seedy PPR, oraz PPR/neighbors -> fakty grafowe fuzowane z pasazami.
-        // Best-effort: bez feature `graph` / bez encji w grafie -> pass-through.
-        Arc::new(RagGraphSeedNodeAdapter::new()),
-        Arc::new(RagGraphFactsNodeAdapter::new()),
         // RAG E1.0 - węzeł retrievalu scoped do (org, addon_instance, namespace).
         Arc::new(VectorNodeAdapter::new()),
-        // Project Studio knowledge base as a flow block: per-member ACL search
-        // over a project's `passages` namespace + source catalog listing.
-        Arc::new(ProjectKnowledgeNodeAdapter::new()),
+        // A knowledge source as a flow block: per-member ACL search over its
+        // `passages` namespace + source catalog listing.
+        Arc::new(KnowledgeSearchNodeAdapter::new()),
         // PARTIA 1 (flow-ingest RAG) - czysto-rustowe węzły ingestu bez modeli:
         // klasyfikacja+routing pliku, rasteryzacja PDF, ekstrakcja office,
         // chunking, scalanie stron i zapis chunków do przestrzeni wektorowej.
@@ -2697,25 +2670,15 @@ fn build_registry(
         // The block that ends a review loop on a VERDICT rather than on the
         // absence of tool calls.
         Arc::new(CriticGateNodeAdapter::new()),
-        // Knowledge-graph write side of an ingest. Registered UNCONDITIONALLY,
-        // unlike `graph_search` below: a flow seeded with this node has to pass
-        // adapter validation on a default-features build too, and the node
-        // degrades to a passthrough there instead of failing to resolve.
-        Arc::new(GraphExtractNodeAdapter::new()),
-        // Same rule as `graph_extract`, which it follows in the ingest flow.
         Arc::new(crate::flow_engine::node_adapters::FlowResultNodeAdapter::new()),
-        Arc::new(GraphConflictsNodeAdapter::new()),
-        Arc::new(GraphFactVectorsNodeAdapter::new()),
+        // TentaGraf, the knowledge graph of an ingest. Plain SQLite in the
+        // knowledge source's database, so it resolves in every build.
+        Arc::new(crate::flow_engine::node_adapters::TentaGrafOpenIeNodeAdapter::new()),
+        Arc::new(crate::flow_engine::node_adapters::TentaGrafBuildNodeAdapter::new()),
     ];
     for a in arcs {
         r.register(a);
     }
-    // RAG E1.1 - węzeł graph-retrievalu scoped do (org, addon_instance, collection).
-    // Pod `feature = "graph"` (cozo opt-in), obok `vector`.
-    #[cfg(feature = "graph")]
-    r.register(Arc::new(
-        crate::flow_engine::node_adapters::GraphSearchNodeAdapter::new(),
-    ));
     // Harness §3.5: agent_context + tool_exec + agent_router + compact_context
     // share the late-bound AgentServiceSlot (filled by main.rs after the
     // AddonManager exists). agent_router/compact_context also issue audited LLM
@@ -2815,8 +2778,6 @@ fn stub_context_factory() -> ContextFactory {
         clock: Arc::new(SystemClock),
         blobs: Arc::new(crate::flow_engine::blob_store::InMemoryBlobStore::new()),
         vectors: stub_vectors(),
-        #[cfg(feature = "graph")]
-        graph: crate::flow_engine::node_adapter::test_support::stub_graph(),
         llm: Arc::new(StubLlm),
         embeddings: Arc::new(StubEmbeddings),
         reranker: Arc::new(StubReranker),
@@ -3332,11 +3293,9 @@ mod tests {
             "interval",
             "critic_gate",
             "task_gate",
-            // Registered without the `graph` feature as well - the seeded RAG
-            // ingest flow names it, so its adapter must resolve in every build.
-            "graph_extract",
-            "graph_conflicts",
-            "graph_fact_vectors",
+            // The seeded RAG ingest flow names them, so they resolve in every build.
+            "tentagraf_openie",
+            "tentagraf_build",
             "flow_result",
             // Code Studio (§16.4).
             "workspace_context",
@@ -3534,15 +3493,15 @@ mod tests {
         assert_eq!(flow_backstop(&plain).as_secs(), FLOW_BACKSTOP_SECS);
 
         let ingest = flow(serde_json::json!([
-            {"id": "g", "type": "graph_extract", "config": {"timeout_secs": 21600}},
-            {"id": "c", "type": "graph_conflicts", "config": {"timeout_secs": 7200}},
-            {"id": "v", "type": "graph_fact_vectors", "config": {"timeout_secs": 3600}},
+            {"id": "o", "type": "tentagraf_openie", "config": {"call_timeout_secs": 600}},
+            {"id": "b", "type": "tentagraf_build", "config": {"call_timeout_secs": 600}},
+            {"id": "x", "type": "exec_command", "config": {"timeout_secs": 3600}},
             {"id": "e", "type": "embeddings", "config": {}}
         ]));
         assert_eq!(
             flow_backstop(&ingest).as_secs(),
             2 * 86_400 + 3600,
-            "the graph blocks bound each model call, so only the ceiling counts for them"
+            "the TentaGraf blocks bound each model call, so only the ceiling counts for them"
         );
 
         let small = flow(serde_json::json!([

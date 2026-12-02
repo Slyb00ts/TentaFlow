@@ -249,8 +249,9 @@ pub enum FlowToolTarget {
     /// The flow needs nothing but the question.
     #[default]
     None,
-    /// The flow answers from the knowledge of one project, like its chat.
-    Project,
+    /// The flow answers from one knowledge source (a project), like its chat:
+    /// Core binds the source to each call after the access check.
+    Knowledge,
 }
 
 #[cfg(test)]

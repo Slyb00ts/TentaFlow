@@ -1891,15 +1891,18 @@ pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
 /// their wall clock is only the hard ceiling. A total budget failed work that
 /// was still moving.
 ///
-/// - `graph_extract` / `graph_conflicts` call a model once per batch of a
-///   document; how long they run follows the document's size and the model's
+/// - `tentagraf_openie` / `tentagraf_build` call a model once per fragment of
+///   a document; how long they run follows the document's size and the model's
 ///   speed, and a long document against a remote model hit the total budget.
 /// - `tool_exec` bounds each tool call (`tool_timeout_secs`), except a flow
 ///   tool, whose own blocks are bounded one by one, and the tools that wait
 ///   with a limit of their own. A search flow under a busy model outran 600 s
 ///   for the whole node and the agent lost an answer that was on its way.
 fn bounds_its_own_work(node_type: &str) -> bool {
-    matches!(node_type, "graph_extract" | "graph_conflicts" | "tool_exec")
+    matches!(
+        node_type,
+        "tentagraf_openie" | "tentagraf_build" | "tool_exec"
+    )
 }
 
 /// Node'y-kontenery, które ORKIESTRUJĄ wiele iteracji/podflow. Ich wewnętrzne
@@ -7151,7 +7154,7 @@ mod step_reasoning_record_tests {
         call.tool_calls = vec![ToolCallDelta {
             index: 0,
             id: Some("call-1".into()),
-            function_name: Some("core.project_search".into()),
+            function_name: Some("core.knowledge_search".into()),
             arguments_delta: Some("{\"query\": \"opłata\"}".into()),
         }];
         let capture = Arc::new(CapturingProgress::keeping_io());
@@ -7173,7 +7176,7 @@ mod step_reasoning_record_tests {
         assert!(outputs.len() >= 2, "one record per call: {outputs:?}");
         let first = turn(&outputs[0]);
         assert_eq!(first["reasoning_content"], "Muszę poszukać.");
-        assert_eq!(first["tool_calls"][0]["name"], "core.project_search");
+        assert_eq!(first["tool_calls"][0]["name"], "core.knowledge_search");
         let second = turn(&outputs[1]);
         assert_eq!(second["reasoning_content"], "Mam fragment.");
         assert_eq!(second["content"], "9,00 zł [F2].");

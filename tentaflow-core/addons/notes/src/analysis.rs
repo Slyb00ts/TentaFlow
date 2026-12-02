@@ -5,9 +5,9 @@
 //          analyze_pending tool, batch 5) chunks the content, embeds chunks
 //          into the 'notes' vector namespace, extracts entities with the
 //          notes-llm alias, links notes (semantic similarity + shared
-//          entities) and materializes the graph 'notes_kg' through the
-//          idempotent graph_outbox (SQLite = source of truth, rag pattern).
-//          Entity duplicates are merged via name-embedding kNN: >= 0.95 same
+//          entities) and keeps the graph in its own SQLite (notes, entities,
+//          note_entities, note_links). Vector deletes go through the durable
+//          vector_outbox. Entity duplicates are merged via name-embedding kNN: >= 0.95 same
 //          type auto-merges (reversible via entity_merge_log), [0.80, 0.95)
 //          becomes an open merge_suggestion for the user.
 // =============================================================================
@@ -15,9 +15,8 @@
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::{
-    alias_get, graph_delete_edge, graph_delete_node, graph_upsert_edge, graph_upsert_node, log,
-    sql_exec, sql_query, sql_query_one, sql_transaction, state_get, state_set, vector_delete,
-    vector_search, vector_upsert, GraphNode, GraphProp, SqlValue, StateTier, VectorField,
+    alias_get, log, sql_exec, sql_query, sql_query_one, sql_transaction, state_get, state_set,
+    vector_delete, vector_search, vector_upsert, SqlValue, StateTier, VectorField,
     VectorFieldValue, VectorFilter,
 };
 
@@ -41,10 +40,9 @@ extern "C" {
     ) -> i32;
 }
 
-// Vector namespaces / graph collection (must match manifest declarations).
+// Vector namespaces (must match manifest declarations).
 const NOTES_NS: &str = "notes";
 const ENTITIES_NS: &str = "entities";
-const KG_COLLECTION: &str = "notes_kg";
 
 // Model aliases consumed by the pipeline.
 const LLM_ALIAS: &str = "notes-llm";
@@ -108,7 +106,7 @@ const DEBOUNCE_SECS: i64 = 3;
 /// visible in the panel); a fresh save resets the counter.
 const MAX_ATTEMPTS: i64 = 5;
 
-// Outbox drain batching (rag pattern: batch + hard iteration cap = anti-DoS).
+// Vector outbox drain batching (batch + hard iteration cap = anti-DoS).
 const OUTBOX_DRAIN_BATCH: usize = 256;
 const OUTBOX_DRAIN_MAX_ITERS: usize = 4096;
 
@@ -417,7 +415,7 @@ fn split_sentences(paragraph: &str) -> Vec<String> {
     out
 }
 
-/// Canonical dedup key of one outbox intent - op + target key. Combined with
+/// Canonical dedup key of one vector-outbox intent - op + target key. Combined with
 /// the partial-unique index (WHERE applied = 0) the same pending intent is
 /// enqueued once; after applied = 1 the key frees up for re-materialization.
 pub fn outbox_dedup_key(op: &str, parts: &[&str]) -> String {
@@ -926,9 +924,6 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
         parse_entities_response(&call_extraction_llm(&extract_input)?, &extract_input)
     };
 
-    // Previous entity set (canonical ids) - for stale mentions-edge deletes.
-    let old_entity_ids = note_canonical_entities(note_id)?;
-
     // Which extracted entities are NEW rows (merge scan runs only for those).
     let mut new_entity_rows: Vec<(String, String, String)> = Vec::new();
     let mut note_entity_rows: Vec<(String, Option<String>, i64)> = Vec::new();
@@ -1001,14 +996,13 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
                 SqlValue::I64(now),
             ],
         ));
-        // Shrink: stale chunk vectors are deleted through the outbox. The
+        // Shrink: stale chunk vectors are deleted through the vector outbox. The
         // payload carries (note_id, chunk_index) so the drain can skip the
         // delete when a later grow re-registered the same ref_id (shrink→grow
         // race).
         for i in chunks_len..old_count {
-            push_outbox(
+            push_vector_delete(
                 &mut stmts,
-                "vector_delete",
                 &outbox_dedup_key("vector_delete", &[NOTES_NS, note_id, &i.to_string()]),
                 json!({
                     "ns": NOTES_NS,
@@ -1043,17 +1037,9 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
         Vec::new()
     };
     let entity_links = shared_entity_links(note_id)?;
-    persist_links_and_graph(
-        note_id,
-        &title,
-        &old_entity_ids,
-        &similar,
-        &entity_links,
-        do_vectors,
-        now,
-    )?;
+    persist_links(note_id, &similar, &entity_links, do_vectors, now)?;
 
-    drain_graph_outbox()
+    drain_vector_outbox()
 }
 
 /// Canonical entity ids + display names currently attached to a note.
@@ -1197,12 +1183,9 @@ fn shared_entity_links(note_id: &str) -> Result<Vec<(String, usize, String)>, St
 }
 
 /// Rewrites this note's auto links (both directions) preserving created_at of
-/// links that persist, and enqueues the graph delta (node + mentions +
-/// similar_to edges, deletes for links/mentions that disappeared).
-fn persist_links_and_graph(
+/// links that persist.
+fn persist_links(
     note_id: &str,
-    title: &str,
-    old_entities: &[(String, String, String)],
     similar: &[(String, f32)],
     entity_links: &[(String, usize, String)],
     rebuild_similar: bool,
@@ -1217,7 +1200,7 @@ fn persist_links_and_graph(
         .collect::<Vec<_>>()
         .join(", ");
 
-    // Old auto links touching this note (created_at preservation + edge deletes).
+    // Old auto links touching this note (created_at preservation).
     let old_rows = sql_query(
         &format!(
             "SELECT src_note_id, dst_note_id, kind, created_at FROM note_links \
@@ -1247,14 +1230,6 @@ fn persist_links_and_graph(
             .map(|(_, _, _, c)| *c)
             .unwrap_or(now)
     };
-
-    let display_title = if title.trim().is_empty() {
-        "(bez tytułu)"
-    } else {
-        title
-    };
-
-    let new_entities = note_canonical_entities(note_id)?;
 
     let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
     stmts.push((
@@ -1304,77 +1279,6 @@ fn persist_links_and_graph(
         insert_link(&mut stmts, other, note_id, "entity", weight, &reason);
     }
 
-    // Graph delta. FIFO drain order guarantees deletes land before re-upserts.
-    // Both stored directions of a dropped pair are deleted - the analysis of
-    // either endpoint owns the full pair (SQL rows and graph edges alike).
-    let note_node = format!("note:{note_id}");
-    for (src, dst, kind, _) in &old_links {
-        if kind == "similar" {
-            let still = similar.iter().any(|(o, _)| {
-                (src == note_id && o == dst) || (dst == note_id && o == src)
-            });
-            if !still {
-                push_outbox(
-                    &mut stmts,
-                    "delete_edge",
-                    &outbox_dedup_key("delete_edge", &["similar_to", src, dst]),
-                    json!({"src": format!("note:{src}"), "rel": "similar_to", "dst": format!("note:{dst}")}),
-                    now,
-                );
-            }
-        }
-    }
-    for (old_id, _, _) in old_entities {
-        if !new_entities.iter().any(|(id, _, _)| id == old_id) {
-            push_outbox(
-                &mut stmts,
-                "delete_edge",
-                &outbox_dedup_key("delete_edge", &["mentions", note_id, old_id]),
-                json!({"src": note_node, "rel": "mentions", "dst": format!("entity:{old_id}")}),
-                now,
-            );
-        }
-    }
-
-    push_outbox(
-        &mut stmts,
-        "upsert_node",
-        &outbox_dedup_key("upsert_node", &[&note_node]),
-        json!({"id": note_node, "label": "note", "name": display_title}),
-        now,
-    );
-    for (eid, name, etype) in &new_entities {
-        let entity_node = format!("entity:{eid}");
-        push_outbox(
-            &mut stmts,
-            "upsert_node",
-            &outbox_dedup_key("upsert_node", &[&entity_node]),
-            json!({"id": entity_node, "label": etype, "name": name}),
-            now,
-        );
-        push_outbox(
-            &mut stmts,
-            "upsert_edge",
-            &outbox_dedup_key("upsert_edge", &["mentions", note_id, eid]),
-            json!({"src": note_node, "rel": "mentions", "dst": entity_node}),
-            now,
-        );
-    }
-    for (other, sim) in similar {
-        push_outbox(
-            &mut stmts,
-            "upsert_edge",
-            &outbox_dedup_key("upsert_edge", &["similar_to", note_id, other]),
-            json!({
-                "src": note_node,
-                "rel": "similar_to",
-                "dst": format!("note:{other}"),
-                "weight": sim,
-            }),
-            now,
-        );
-    }
-
     run_transaction(&stmts).map_err(|e| format!("links persist: {e}"))
 }
 
@@ -1383,10 +1287,10 @@ fn persist_links_and_graph(
 // =============================================================================
 
 /// Removes all analysis artifacts of a soft-deleted note: link rows, entity
-/// attachments, chunk registry - and, through the outbox, its graph node
-/// (edges cascade) plus its chunk vectors. Entities orphaned by this note lose
-/// their graph node and name vector but keep their SQLite row (merge history
-/// stays intact; a future mention re-materializes them).
+/// attachments, chunk registry - and, through the vector outbox, its chunk
+/// vectors. Entities orphaned by this note lose their name vector but keep
+/// their SQLite row (merge history stays intact; a future mention re-embeds
+/// them).
 fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
     let now = now_unix();
     // Historical high-water mark, not the current count: a failed analysis
@@ -1417,17 +1321,9 @@ fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
         "DELETE FROM note_chunks WHERE note_id = ?".to_string(),
         vec![SqlValue::String(note_id.to_string())],
     ));
-    push_outbox(
-        &mut stmts,
-        "delete_node",
-        &outbox_dedup_key("delete_node", &[&format!("note:{note_id}")]),
-        json!({"id": format!("note:{note_id}")}),
-        now,
-    );
     for i in 0..chunk_count {
-        push_outbox(
+        push_vector_delete(
             &mut stmts,
-            "vector_delete",
             &outbox_dedup_key("vector_delete", &[NOTES_NS, note_id, &i.to_string()]),
             json!({
                 "ns": NOTES_NS,
@@ -1451,16 +1347,8 @@ fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
         .is_some();
         if !still_used {
             let mut orphan_stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
-            push_outbox(
+            push_vector_delete(
                 &mut orphan_stmts,
-                "delete_node",
-                &outbox_dedup_key("delete_node", &[&format!("entity:{eid}")]),
-                json!({"id": format!("entity:{eid}")}),
-                now,
-            );
-            push_outbox(
-                &mut orphan_stmts,
-                "vector_delete",
                 &outbox_dedup_key("vector_delete", &[ENTITIES_NS, eid]),
                 json!({"ns": ENTITIES_NS, "ref": entity_vector_ref(eid), "entity_id": eid}),
                 now,
@@ -1469,7 +1357,7 @@ fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
         }
     }
 
-    drain_graph_outbox()
+    drain_vector_outbox()
 }
 
 // =============================================================================
@@ -1607,10 +1495,10 @@ fn entity_pointer(id: &str) -> Result<Option<String>, String> {
 
 /// Merges `from` into the canonical ROOT of `into`: canonical_id pointer +
 /// path compression (aliases of `from` re-point to the root, so chains never
-/// grow past depth 1) + merge log (reversibility) + graph re-pointing through
-/// the outbox. note_entities rows keep their original entity_id - reads
-/// resolve through canonical_id, which is what makes the merge reversible
-/// without an edge diff. Cycle-safe: merging into a chain that leads back to
+/// grow past depth 1) + merge log (reversibility) + the alias' name vector
+/// deleted through the vector outbox. note_entities rows keep their original
+/// entity_id - reads resolve through canonical_id, which is what makes the
+/// merge reversible without an edge diff. Cycle-safe: merging into a chain that leads back to
 /// `from` is rejected.
 fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
     if from == into {
@@ -1625,9 +1513,6 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
     }
 
     let merge_id = new_id("merge");
-    // Notes referencing `from` (directly or via its aliases) - their mentions
-    // edges re-point to the root.
-    let notes = notes_mentioning(from)?;
 
     let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
     stmts.push((
@@ -1658,56 +1543,20 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
             SqlValue::I64(now),
         ],
     ));
-    push_outbox(
+    push_vector_delete(
         &mut stmts,
-        "delete_node",
-        &outbox_dedup_key("delete_node", &[&format!("entity:{from}")]),
-        json!({"id": format!("entity:{from}")}),
-        now,
-    );
-    for note in &notes {
-        push_outbox(
-            &mut stmts,
-            "upsert_edge",
-            &outbox_dedup_key("upsert_edge", &["mentions", note, &into_root]),
-            json!({
-                "src": format!("note:{note}"),
-                "rel": "mentions",
-                "dst": format!("entity:{into_root}"),
-            }),
-            now,
-        );
-    }
-    push_outbox(
-        &mut stmts,
-        "vector_delete",
         &outbox_dedup_key("vector_delete", &[ENTITIES_NS, from]),
         json!({"ns": ENTITIES_NS, "ref": entity_vector_ref(from), "entity_id": from}),
         now,
     );
     run_transaction(&stmts).map_err(|e| format!("merge persist: {e}"))?;
-    drain_graph_outbox()?;
+    // The merge is committed and its vector delete sits in the outbox, which
+    // the next drain applies; reporting the drain as a failed merge would
+    // invite a retry of a merge that already happened.
+    if let Err(e) = drain_vector_outbox() {
+        log::warn(&format!("notes: vector outbox drain after merge '{merge_id}' failed: {e}"));
+    }
     Ok(merge_id)
-}
-
-/// Note ids with a note_entities row resolving to `entity_id` (direct or via
-/// canonical alias).
-fn notes_mentioning(entity_id: &str) -> Result<Vec<String>, String> {
-    let rows = sql_query(
-        "SELECT DISTINCT ne.note_id FROM note_entities ne \
-         JOIN entities e ON e.id = ne.entity_id \
-         JOIN notes n ON n.id = ne.note_id AND n.deleted_at IS NULL \
-         WHERE COALESCE(e.canonical_id, e.id) = ? OR ne.entity_id = ?",
-        &[
-            SqlValue::String(entity_id.to_string()),
-            SqlValue::String(entity_id.to_string()),
-        ],
-    )
-    .map_err(|e| format!("mentions read: {e}"))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
-        .collect())
 }
 
 /// Loads an open suggestion and enforces the acting user's visibility of BOTH
@@ -1776,10 +1625,8 @@ fn decide_suggestion(
 /// Reverses an applied merge from entity_merge_log, restoring EXACTLY that
 /// transition: clears the alias' canonical pointer, re-points aliases that
 /// were path-compressed by this merge (entities merged into `from` earlier
-/// and still pointing at `into`) back to `from`, restores the alias graph
-/// node + mentions edges, removes mentions edges to the survivor for notes
-/// that only reached it through the restored subtree, and re-embeds the alias
-/// name vector (best-effort). Requires visibility of both entities for the
+/// and still pointing at `into`) back to `from`, and re-embeds the alias name
+/// vector (best-effort). Requires visibility of both entities for the
 /// acting user.
 pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String> {
     let row = sql_query_one(
@@ -1824,28 +1671,6 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
     .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
     .collect();
 
-    // Notes mentioning the restored subtree (from + its returning aliases):
-    // their edges move back to the alias.
-    let mut affected: Vec<String> = vec![from.clone()];
-    affected.extend(restored.iter().cloned());
-    let affected_ph = affected.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-    let affected_params: Vec<SqlValue> = affected
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    let from_notes: Vec<String> = sql_query(
-        &format!(
-            "SELECT DISTINCT ne.note_id FROM note_entities ne \
-             JOIN notes n ON n.id = ne.note_id AND n.deleted_at IS NULL \
-             WHERE ne.entity_id IN ({affected_ph})"
-        ),
-        &affected_params,
-    )
-    .map_err(|e| format!("alias mentions read: {e}"))?
-    .iter()
-    .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
-    .collect();
-
     let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
     if !restored.is_empty() {
         let mut params = vec![SqlValue::String(from.clone()), SqlValue::String(into.clone())];
@@ -1871,57 +1696,7 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
         "UPDATE entity_merge_log SET undone_at = ? WHERE id = ? AND undone_at IS NULL".to_string(),
         vec![SqlValue::I64(now), SqlValue::String(merge_id.to_string())],
     ));
-    push_outbox(
-        &mut stmts,
-        "upsert_node",
-        &outbox_dedup_key("upsert_node", &[&format!("entity:{from}")]),
-        json!({"id": format!("entity:{from}"), "label": from_type, "name": from_name}),
-        now,
-    );
-    for note in &from_notes {
-        push_outbox(
-            &mut stmts,
-            "upsert_edge",
-            &outbox_dedup_key("upsert_edge", &["mentions", note, &from]),
-            json!({
-                "src": format!("note:{note}"),
-                "rel": "mentions",
-                "dst": format!("entity:{from}"),
-            }),
-            now,
-        );
-        // The survivor's edge stays only when the note still resolves to it
-        // through some entity OUTSIDE the restored subtree (post-undo state,
-        // computed by excluding the affected ids).
-        let mut params = vec![SqlValue::String(note.clone())];
-        params.extend(affected_params.clone());
-        params.push(SqlValue::String(into.clone()));
-        let direct = sql_query_one(
-            &format!(
-                "SELECT 1 FROM note_entities ne JOIN entities e ON e.id = ne.entity_id \
-                 WHERE ne.note_id = ? AND ne.entity_id NOT IN ({affected_ph}) \
-                 AND COALESCE(e.canonical_id, e.id) = ? LIMIT 1"
-            ),
-            &params,
-        )
-        .map_err(|e| format!("survivor mention check: {e}"))?
-        .is_some();
-        if !direct {
-            push_outbox(
-                &mut stmts,
-                "delete_edge",
-                &outbox_dedup_key("delete_edge", &["mentions", note, &into]),
-                json!({
-                    "src": format!("note:{note}"),
-                    "rel": "mentions",
-                    "dst": format!("entity:{into}"),
-                }),
-                now,
-            );
-        }
-    }
     run_transaction(&stmts).map_err(|e| format!("undo persist: {e}"))?;
-    drain_graph_outbox()?;
 
     // Name vector restore is best-effort: it only affects future candidate
     // detection, and the next scan touching this name would re-add it anyway.
@@ -1947,45 +1722,42 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
 }
 
 // =============================================================================
-// Graph outbox - enqueue + idempotent drain (rag pattern)
+// Vector outbox - durable vector deletes + idempotent drain
 // =============================================================================
 
-/// Appends an outbox INSERT. The partial-unique pending index dedups the same
-/// intent while it waits; a re-enqueue of a pending key REFRESHES its payload
-/// (labels/weights change between analyses - the drain must apply the newest
-/// intent, not the stalest). After applied=1 the key frees up so re-analysis
-/// re-materializes (see migration 001).
-fn push_outbox(
+/// Appends a vector-delete INSERT to the caller's transaction, so the intent
+/// commits together with the SQLite change that made the vector stale. The
+/// partial-unique pending index dedups the same intent while it waits; a
+/// re-enqueue of a pending key REFRESHES its payload. After applied=1 the key
+/// frees up for a later delete of the same ref.
+fn push_vector_delete(
     stmts: &mut Vec<(String, Vec<SqlValue>)>,
-    op: &str,
     dedup_key: &str,
     payload: JsonValue,
     now: i64,
 ) {
     stmts.push((
-        "INSERT INTO graph_outbox (dedup_key, op, payload_json, applied, created_at) \
-         VALUES (?, ?, ?, 0, ?) \
+        "INSERT INTO vector_outbox (dedup_key, payload_json, applied, created_at) \
+         VALUES (?, ?, 0, ?) \
          ON CONFLICT(dedup_key) WHERE applied = 0 \
          DO UPDATE SET payload_json = excluded.payload_json"
             .to_string(),
         vec![
             SqlValue::String(dedup_key.to_string()),
-            SqlValue::String(op.to_string()),
             SqlValue::String(payload.to_string()),
             SqlValue::I64(now),
         ],
     ));
 }
 
-/// Materializes pending outbox intents (applied = 0) into 'notes_kg' / vector
-/// namespaces and marks them applied. Source is SQLite, not call memory - a
-/// crash between commit and drain is recovered by the NEXT drain (any analysis
-/// or panel action). First host-fn error aborts the drain leaving applied=0
-/// rows for the next pass.
-pub fn drain_graph_outbox() -> Result<(), String> {
+/// Applies pending vector deletes (applied = 0) and marks them applied. Source
+/// is SQLite, not call memory - a crash between commit and drain is recovered
+/// by the NEXT drain (any analysis or panel action). First host-fn error
+/// aborts the drain leaving applied=0 rows for the next pass.
+pub fn drain_vector_outbox() -> Result<(), String> {
     for _ in 0..OUTBOX_DRAIN_MAX_ITERS {
         let rows = sql_query(
-            "SELECT seq, op, payload_json FROM graph_outbox \
+            "SELECT seq, payload_json FROM vector_outbox \
              WHERE applied = 0 ORDER BY seq LIMIT ?",
             &[SqlValue::I64(OUTBOX_DRAIN_BATCH as i64)],
         )
@@ -1995,13 +1767,12 @@ pub fn drain_graph_outbox() -> Result<(), String> {
         }
         for row in &rows {
             let seq = row.first().and_then(|v| v.as_i64()).unwrap_or_default();
-            let op = row.get(1).and_then(|v| v.as_str()).unwrap_or_default();
             let payload: JsonValue =
-                serde_json::from_str(row.get(2).and_then(|v| v.as_str()).unwrap_or("{}"))
+                serde_json::from_str(row.get(1).and_then(|v| v.as_str()).unwrap_or("{}"))
                     .map_err(|e| format!("outbox payload seq={seq}: {e}"))?;
-            apply_outbox_op(op, &payload)?;
+            apply_vector_delete(&payload)?;
             sql_exec(
-                "UPDATE graph_outbox SET applied = 1 WHERE seq = ?",
+                "UPDATE vector_outbox SET applied = 1 WHERE seq = ?",
                 &[SqlValue::I64(seq)],
             )
             .map_err(|e| format!("outbox mark seq={seq}: {e}"))?;
@@ -2013,66 +1784,18 @@ pub fn drain_graph_outbox() -> Result<(), String> {
     Ok(())
 }
 
-fn apply_outbox_op(op: &str, payload: &JsonValue) -> Result<(), String> {
-    match op {
-        "upsert_node" => {
-            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-            let label = payload.get("label").and_then(|v| v.as_str()).unwrap_or("topic");
-            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or(id);
-            let node = GraphNode {
-                id: id.to_string(),
-                label: label.to_string(),
-                props: vec![GraphProp {
-                    name: "name".to_string(),
-                    value: VectorFieldValue::Str(name.to_string()),
-                }],
-                provenance: None,
-            };
-            graph_upsert_node(KG_COLLECTION, node)
-                .map(|_| ())
-                .map_err(|e| format!("node upsert '{id}': {e}"))
-        }
-        "upsert_edge" => {
-            let src = payload.get("src").and_then(|v| v.as_str()).unwrap_or_default();
-            let rel = payload.get("rel").and_then(|v| v.as_str()).unwrap_or_default();
-            let dst = payload.get("dst").and_then(|v| v.as_str()).unwrap_or_default();
-            let weight = payload.get("weight").and_then(|v| v.as_f64());
-            graph_upsert_edge(KG_COLLECTION, src, rel, dst, weight, Vec::new(), None)
-                .map(|_| ())
-                .map_err(|e| format!("edge upsert '{src}-{rel}-{dst}': {e}"))
-        }
-        // delete_* are idempotent (host delete of a missing target is a no-op
-        // tombstone), so re-drain after a crash is harmless.
-        "delete_node" => {
-            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-            graph_delete_node(KG_COLLECTION, id)
-                .map(|_| ())
-                .map_err(|e| format!("node delete '{id}': {e}"))
-        }
-        "delete_edge" => {
-            let src = payload.get("src").and_then(|v| v.as_str()).unwrap_or_default();
-            let rel = payload.get("rel").and_then(|v| v.as_str()).unwrap_or_default();
-            let dst = payload.get("dst").and_then(|v| v.as_str()).unwrap_or_default();
-            graph_delete_edge(KG_COLLECTION, src, rel, dst)
-                .map(|_| ())
-                .map_err(|e| format!("edge delete '{src}-{rel}-{dst}': {e}"))
-        }
-        "vector_delete" => {
-            let ns = payload.get("ns").and_then(|v| v.as_str()).unwrap_or(NOTES_NS);
-            let reference = payload.get("ref").and_then(|v| v.as_u64()).unwrap_or(0);
-            // Obsolescence is checked AT DRAIN TIME: a shrink→grow race
-            // re-registers the same ref_id before the pending delete runs -
-            // executing it would kill the fresh vector. An obsolete intent is
-            // simply marked applied.
-            if vector_delete_is_obsolete(payload)? {
-                return Ok(());
-            }
-            vector_delete(ns, reference)
-                .map(|_| ())
-                .map_err(|e| format!("vector delete {ns}/{reference}: {e}"))
-        }
-        other => Err(format!("unknown outbox op '{other}'")),
+fn apply_vector_delete(payload: &JsonValue) -> Result<(), String> {
+    let ns = payload.get("ns").and_then(|v| v.as_str()).unwrap_or(NOTES_NS);
+    let reference = payload.get("ref").and_then(|v| v.as_u64()).unwrap_or(0);
+    // Obsolescence is checked AT DRAIN TIME: a shrink→grow race re-registers
+    // the same ref_id before the pending delete runs - executing it would kill
+    // the fresh vector. An obsolete intent is simply marked applied.
+    if vector_delete_is_obsolete(payload)? {
+        return Ok(());
     }
+    vector_delete(ns, reference)
+        .map(|_| ())
+        .map_err(|e| format!("vector delete {ns}/{reference}: {e}"))
 }
 
 /// Pure classifier of a pending chunk-vector delete: obsolete when the chunk
@@ -2250,6 +1973,116 @@ pub fn recent_merges_for(
 // =============================================================================
 // Tests - pure helpers only (no host fns on the native target)
 // =============================================================================
+
+/// The vector outbox on a real Notes database: the addon's migrations applied
+/// to an in-memory SQLite and `push_vector_delete` bound the way the host binds.
+#[cfg(test)]
+mod vector_outbox_db_tests {
+    use super::*;
+
+    fn migrations() -> Vec<(String, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .map(|p| {
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                (name, std::fs::read_to_string(&p).unwrap())
+            })
+            .collect()
+    }
+
+    fn bind(v: &SqlValue) -> rusqlite::types::Value {
+        match v {
+            SqlValue::String(s) => rusqlite::types::Value::Text(s.clone()),
+            SqlValue::I64(i) => rusqlite::types::Value::Integer(*i),
+            SqlValue::Null => rusqlite::types::Value::Null,
+            other => panic!("unexpected SqlValue in outbox params: {other:?}"),
+        }
+    }
+
+    fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// A database that queued graph and vector work before the upgrade keeps
+    /// exactly its pending vector deletes; the graph outbox is gone.
+    #[test]
+    fn upgrade_moves_pending_vector_deletes_and_drops_the_graph_outbox() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let all = migrations();
+        let (before, after): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|(name, _)| name.as_str() < "004");
+        for (_, sql) in &before {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO graph_outbox (dedup_key, op, payload_json, applied, created_at) VALUES
+               ('vector_delete|notes|n1|3', 'vector_delete', '{\"ns\":\"notes\",\"ref\":7}', 0, 10),
+               ('vector_delete|notes|n1|2', 'vector_delete', '{\"ns\":\"notes\",\"ref\":6}', 1, 9),
+               ('upsert_node|note:n1', 'upsert_node', '{\"id\":\"note:n1\"}', 0, 11);",
+        )
+        .unwrap();
+        for (_, sql) in &after {
+            conn.execute_batch(sql).unwrap();
+        }
+        assert_eq!(
+            count(&conn, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%graph_outbox%'"),
+            0
+        );
+        let moved: Vec<(String, String, i64)> = conn
+            .prepare("SELECT dedup_key, payload_json, applied FROM vector_outbox ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            moved,
+            vec![(
+                "vector_delete|notes|n1|3".to_string(),
+                "{\"ns\":\"notes\",\"ref\":7}".to_string(),
+                0
+            )]
+        );
+    }
+
+    /// A re-enqueue of a pending key refreshes its payload instead of adding a
+    /// second intent; once applied, the same key may queue again.
+    #[test]
+    fn push_vector_delete_dedups_pending_and_frees_the_key_after_apply() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for (_, sql) in migrations() {
+            conn.execute_batch(&sql).unwrap();
+        }
+        let key = outbox_dedup_key("vector_delete", &[NOTES_NS, "n1", "0"]);
+        let enqueue = |payload: JsonValue| {
+            let mut stmts = Vec::new();
+            push_vector_delete(&mut stmts, &key, payload, 1);
+            for (sql, params) in &stmts {
+                let bound: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
+                conn.execute(sql, rusqlite::params_from_iter(bound.iter())).unwrap();
+            }
+        };
+        enqueue(json!({"ns": NOTES_NS, "ref": 1}));
+        enqueue(json!({"ns": NOTES_NS, "ref": 2}));
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vector_outbox"), 1);
+        let payload: String = conn
+            .query_row("SELECT payload_json FROM vector_outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(serde_json::from_str::<JsonValue>(&payload).unwrap()["ref"], 2);
+
+        conn.execute("UPDATE vector_outbox SET applied = 1", []).unwrap();
+        enqueue(json!({"ns": NOTES_NS, "ref": 3}));
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vector_outbox WHERE applied = 0"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM vector_outbox"), 2);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2603,10 +2436,10 @@ mod tests {
 
     #[test]
     fn outbox_dedup_key_is_canonical_per_op_and_target() {
-        let a = outbox_dedup_key("upsert_edge", &["mentions", "n1", "e1"]);
-        assert_eq!(a, "upsert_edge|mentions|n1|e1");
-        assert_ne!(a, outbox_dedup_key("delete_edge", &["mentions", "n1", "e1"]));
-        assert_ne!(a, outbox_dedup_key("upsert_edge", &["mentions", "n1", "e2"]));
+        let a = outbox_dedup_key("vector_delete", &["notes", "n1", "0"]);
+        assert_eq!(a, "vector_delete|notes|n1|0");
+        assert_ne!(a, outbox_dedup_key("vector_delete", &["entities", "n1", "0"]));
+        assert_ne!(a, outbox_dedup_key("vector_delete", &["notes", "n1", "1"]));
     }
 
     #[test]

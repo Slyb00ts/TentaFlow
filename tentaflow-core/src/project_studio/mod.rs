@@ -35,6 +35,7 @@ pub mod summary;
 pub mod task_index;
 pub mod task_transfer;
 pub mod tasks;
+pub mod tentagraf;
 pub mod tests;
 pub mod zip_source;
 
