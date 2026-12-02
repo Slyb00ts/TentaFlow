@@ -140,12 +140,12 @@ impl LlmNodeAdapter {
     /// `envelope.meta` (a JSON array of `{name, description, parameters}`); when
     /// present and the node is not on the final pass, the LLM request carries
     /// them so the model can call tools (§3.1, §3.4). Empty/absent = plain chat.
-    /// The grace-summary iteration (`loop_final_pass`) drops tools so the model
-    /// produces a final answer (§1.1).
+    /// The grace-summary iteration (`loop_final_pass`) keeps the tools but sets
+    /// `tool_choice: "none"`, so the model produces a final answer (§1.1).
+    /// Removing them instead changed the prompt right after the system prompt
+    /// (chat templates render the tool list there), so a model server
+    /// recomputed the whole loop instead of reusing every earlier round.
     fn pick_tools(envelope: &FlowEnvelope) -> (Vec<LlmToolSpec>, Option<String>) {
-        if Self::is_final_pass(envelope) {
-            return (Vec::new(), None);
-        }
         let tools = envelope
             .meta
             .get("harness_tools")
@@ -172,6 +172,8 @@ impl LlmNodeAdapter {
             .unwrap_or_default();
         let tool_choice = if tools.is_empty() {
             None
+        } else if Self::is_final_pass(envelope) {
+            Some("none".to_string())
         } else {
             envelope
                 .meta
@@ -929,7 +931,9 @@ impl NodeAdapter for LlmNodeAdapter {
         // A truncated generation yields half a JSON object; keeping it poisons
         // every later turn (`sanitize_tool_calls`).
         let (calls, note) = Self::sanitize_tool_calls(response.tool_calls, response.finish_reason);
-        if !calls.is_empty() {
+        // The final pass still lists the tools (`pick_tools`); a backend that
+        // ignores `tool_choice: "none"` must not get one more round of calls.
+        if !calls.is_empty() && !Self::is_final_pass(envelope) {
             // Tool calls ride on the assistant message so downstream nodes
             // (tool executor, converter) see them in conversation context.
             assistant.tool_calls = Some(calls);
@@ -1481,20 +1485,19 @@ mod tests {
     }
 
     #[test]
-    fn final_pass_drops_tools() {
+    fn final_pass_keeps_the_tools_but_forbids_calling_them() {
         let mut env = FlowEnvelope::empty();
         env.meta.insert("model".into(), json!("m"));
         env.meta.insert(
             "harness_tools".into(),
             json!([{"name": "core.skill_view", "description": "x", "parameters": {}}]),
         );
+        env.meta.insert("tool_choice".into(), json!("auto"));
         env.meta.insert("loop_final_pass".into(), json!(true));
         let req = LlmNodeAdapter::build_llm_request(&node(json!({})), &env, &stub_ctx()).unwrap();
-        assert!(
-            req.tools.is_empty(),
-            "final pass must drop tools (grace summary)"
-        );
-        assert!(req.tool_choice.is_none());
+        // The tool list stays so the prompt keeps the prefix of earlier rounds.
+        assert_eq!(req.tools.len(), 1);
+        assert_eq!(req.tool_choice.as_deref(), Some("none"));
     }
 
     /// The grace iteration tells the model the tools are gone, at the end of
