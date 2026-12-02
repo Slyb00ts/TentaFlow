@@ -20,8 +20,11 @@ pub const FLOW_TOOL_HEAD: &str = "flow";
 /// keeps a damaged table from being read whole.
 const LISTED_FLOWS: i64 = 2000;
 
-/// How many knowledge sources one call may ask at once.
-pub const MAX_ASKED_SOURCES: usize = 4;
+/// How many knowledge sources one call may ask at once. Several sources share
+/// one search pipeline and one answer, so a source adds only its own index
+/// search; at 4 a user with ten projects never had six of them searched by a
+/// question that named none.
+pub const MAX_ASKED_SOURCES: usize = 16;
 
 /// A flow an agent may call, with the declaration it was published under.
 #[derive(Debug, Clone)]
