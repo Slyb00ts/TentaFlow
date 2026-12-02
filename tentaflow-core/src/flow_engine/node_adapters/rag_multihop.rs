@@ -20,6 +20,7 @@ use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::output::{OUTPUT_MODE_CITATIONS, OUTPUT_MODE_META};
 use crate::flow_engine::node_adapters::setting_usize;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::services::knowledge::{KnowledgeHandle, PROJECT_ID_KEY, PROJECT_NAME_KEY};
 
 /// Default of the `max_passages` setting: how many accumulated passages a block
 /// keeps (the best by score), so the answer context cannot grow without bound.
@@ -120,11 +121,42 @@ impl ContextBudget {
 // =============================================================================
 
 /// Klucz dedup pasaża: `(doc_id, chunk_index)` w formie znormalizowanej do
-/// stringa (oba pola mogą być Null/Int/Str w cytatach z vector/reranker).
+/// stringa (oba pola mogą być Null/Int/Str w cytatach z vector/reranker). A
+/// passage of a search over several sources also carries its project: the
+/// same document id in two projects is two passages.
 fn dedup_key(passage: &Value) -> String {
     let doc = passage.get("doc_id").cloned().unwrap_or(Value::Null);
     let chunk = passage.get("chunk_index").cloned().unwrap_or(Value::Null);
-    format!("{doc}|{chunk}")
+    match passage_project_id(passage) {
+        Some(project) => format!("{project}|{doc}|{chunk}"),
+        None => format!("{doc}|{chunk}"),
+    }
+}
+
+/// The project a passage came from, set only by a search over several sources.
+fn passage_project_id(passage: &Value) -> Option<&str> {
+    passage
+        .get(PROJECT_ID_KEY)
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+}
+
+/// The name of the project a passage came from, beside `passage_project_id`.
+fn passage_project(passage: &Value) -> Option<&str> {
+    passage
+        .get(PROJECT_NAME_KEY)
+        .and_then(|v| v.as_str())
+        .filter(|name| !name.is_empty())
+}
+
+/// What the file notes are keyed by: the document id, prefixed with the
+/// project when the passage names one, since document ids of two projects are
+/// not one namespace.
+fn note_key(project_id: Option<&str>, doc: &str) -> String {
+    match project_id {
+        Some(project) => format!("{project}\u{1f}{doc}"),
+        None => doc.to_string(),
+    }
 }
 
 /// Score pasaża (malejąco = lepszy). Brak/nie-liczba → `f64::MIN`, żeby pasaże
@@ -230,11 +262,20 @@ fn files_section(rendered: &[Value], notes: &std::collections::HashMap<String, S
         if WHOLE_SOURCE_DOCS.contains(&doc) {
             continue;
         }
-        let source = passage_source(p);
-        if source.is_empty() || seen.contains(&source) {
+        let file = passage_source(p);
+        if file.is_empty() {
             continue;
         }
-        match notes.get(doc).filter(|note| !note.is_empty()) {
+        // Two projects may hold a file of the same name; each is its own line.
+        let source = match passage_project(p) {
+            Some(project) => format!("{project} / {file}"),
+            None => file,
+        };
+        if seen.contains(&source) {
+            continue;
+        }
+        let key = note_key(passage_project_id(p), doc);
+        match notes.get(&key).filter(|note| !note.is_empty()) {
             Some(note) => section.push_str(&format!("- {source} - {note}\n")),
             None => section.push_str(&format!("- {source}\n")),
         }
@@ -250,7 +291,7 @@ fn files_section(rendered: &[Value], notes: &std::collections::HashMap<String, S
 
 /// Buduje tekst kontekstu dla LLM (agenta badacza / finalnej odpowiedzi) z pytania i
 /// zakumulowanych pasaży. Format jawnie numerowany, żeby model mógł cytować.
-/// With `file_notes` (document id → one line about the file) the fragments are
+/// With `file_notes` (`note_key` → one line about the file) the fragments are
 /// preceded by the files section; the second value is that section.
 fn build_context_text(
     question: &str,
@@ -279,7 +320,13 @@ fn build_context_text(
         // a numbered list inside the text looks like: asked for "[n]", a model
         // cited "[6]" for item 6 of a list in a context of five fragments.
         let text = explicit_empty_cells(text);
-        let fragment = format!("=== Fragment [F{}] - plik: {source} ===\n{text}\n\n", i + 1);
+        // A fragment of a search over several sources names its project
+        // first: the answer must not take one project's fact for another's.
+        let place = match passage_project(p) {
+            Some(project) => format!("projekt: {project}, plik: {source}"),
+            None => format!("plik: {source}"),
+        };
+        let fragment = format!("=== Fragment [F{}] - {place} ===\n{text}\n\n", i + 1);
         used += fragment.chars().count();
         body.push_str(&fragment);
     }
@@ -413,41 +460,66 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
 }
 
 /// One line about each file the passages come from, read from the stored
-/// summaries of the run's knowledge source, keyed by document id. The source is
-/// the one Core bound to the run; without one, or without a summary, or with an
-/// unreadable catalog, a file simply gets no line: the description helps the
-/// answer, it is never a reason to fail it.
+/// summaries of the run's knowledge source, keyed by `note_key`. The source is
+/// the one Core bound to the run, or, in a run over several sources, the
+/// source of the set each passage names; without one, or without a summary,
+/// or with an unreadable catalog, a file simply gets no line: the description
+/// helps the answer, it is never a reason to fail it.
 fn file_notes(
     ctx: &ExecutionContext,
     passages: &[Value],
 ) -> std::collections::HashMap<String, String> {
     let mut notes = std::collections::HashMap::new();
-    let Some(scope) = ctx.knowledge.as_deref() else {
-        return notes;
-    };
-    let mut docs: Vec<String> = Vec::new();
-    for doc in passages
-        .iter()
-        .filter_map(|p| p.get("doc_id").and_then(|v| v.as_str()))
-        .filter(|doc| !WHOLE_SOURCE_DOCS.contains(doc))
-    {
-        if !docs.iter().any(|known| known == doc) {
-            docs.push(doc.to_string());
+    // The documents of each source, a passage's project naming its source in
+    // a set; `None` is the source a single-source run is bound to.
+    let mut wanted: Vec<(Option<&str>, Vec<String>)> = Vec::new();
+    for p in passages {
+        let Some(doc) = p
+            .get("doc_id")
+            .and_then(|v| v.as_str())
+            .filter(|doc| !WHOLE_SOURCE_DOCS.contains(doc))
+        else {
+            continue;
+        };
+        let project = passage_project_id(p);
+        let at = match wanted.iter().position(|(known, _)| *known == project) {
+            Some(at) => at,
+            None => {
+                wanted.push((project, Vec::new()));
+                wanted.len() - 1
+            }
+        };
+        if !wanted[at].1.iter().any(|known| known == doc) {
+            wanted[at].1.push(doc.to_string());
         }
     }
-    if docs.is_empty() {
-        return notes;
-    }
-    match scope.catalog().and_then(|catalog| catalog.summaries_for(&docs)) {
-        Ok(rows) => {
-            for row in rows {
-                let line = crate::project_studio::summary::gist_line(&row.summary, FILE_NOTE_CHARS);
-                if !line.is_empty() {
-                    notes.insert(row.file_id, line);
+    for (project, docs) in wanted {
+        let scope = match (project, ctx.knowledge_set.as_deref()) {
+            (Some(project), Some(set)) => {
+                set.get(&KnowledgeHandle::Project(project.to_string()))
+            }
+            (None, None) => ctx.knowledge.as_deref(),
+            // A passage naming a project outside the run's set, or a run over
+            // a set handed a passage without one: no source to read from.
+            _ => None,
+        };
+        let Some(scope) = scope else {
+            continue;
+        };
+        match scope.catalog().and_then(|catalog| catalog.summaries_for(&docs)) {
+            Ok(rows) => {
+                for row in rows {
+                    let line =
+                        crate::project_studio::summary::gist_line(&row.summary, FILE_NOTE_CHARS);
+                    if !line.is_empty() {
+                        notes.insert(note_key(project, &row.file_id), line);
+                    }
                 }
             }
+            Err(error) => {
+                tracing::debug!("rag_finalize: file descriptions unavailable: {error:#}")
+            }
         }
-        Err(error) => tracing::debug!("rag_finalize: file descriptions unavailable: {error:#}"),
     }
     notes
 }
@@ -966,6 +1038,37 @@ mod tests {
         );
         assert!(files.contains("- b.pdf\n"), "{files}");
         std::mem::forget(root);
+    }
+
+    /// Fragments of a run over several projects: one document id in two
+    /// projects is two passages, each header names its project before the
+    /// file, the label stays the header's only bracketed text, and the files
+    /// section lists each project's file on its own line with its own note.
+    #[test]
+    fn fragments_of_several_projects_stay_apart_and_name_their_project() {
+        let incoming = vec![
+            json!({"doc_id": "d1", "chunk_index": 0, "text": "alfa", "path": "umowa.pdf",
+                   "project_id": "pa", "project": "Alfa", "score": 0.9}),
+            json!({"doc_id": "d1", "chunk_index": 0, "text": "beta", "path": "umowa.pdf",
+                   "project_id": "pb", "project": "Beta", "score": 0.8}),
+        ];
+        let merged = merge_accumulated(&[], &incoming, DEFAULT_MAX_PASSAGES);
+        assert_eq!(merged.len(), 2);
+        let notes: std::collections::HashMap<String, String> = [
+            (note_key(Some("pa"), "d1"), "Umowa Alfy z 2021 r.".to_string()),
+            (note_key(Some("pb"), "d1"), "Umowa Bety z 2023 r.".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let (text, files) =
+            build_context_text("q", &merged, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        assert!(text.contains("=== Fragment [F1] - projekt: Alfa, plik: umowa.pdf ===\nalfa\n"));
+        assert!(text.contains("=== Fragment [F2] - projekt: Beta, plik: umowa.pdf ===\nbeta\n"));
+        assert!(files.contains("- Alfa / umowa.pdf - Umowa Alfy z 2021 r.\n"), "{files}");
+        assert!(files.contains("- Beta / umowa.pdf - Umowa Bety z 2023 r.\n"), "{files}");
+        for line in text.lines().filter(|l| l.starts_with("=== Fragment")) {
+            assert_eq!(line.matches('[').count(), 1, "{line}");
+        }
     }
 
     #[test]

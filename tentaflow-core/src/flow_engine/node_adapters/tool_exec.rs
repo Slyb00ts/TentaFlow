@@ -35,7 +35,7 @@ use crate::project_studio::{
     generation as project_generation, ingest as project_ingest, knowledge as project_knowledge,
     summary,
 };
-use crate::services::knowledge::{KnowledgeHandle, KnowledgeScope};
+use crate::services::knowledge::{KnowledgeHandle, KnowledgeScope, KnowledgeSet};
 use crate::services::org::DEFAULT_ORG_ID;
 
 const NODE_TYPE: &str = "tool_exec";
@@ -349,6 +349,168 @@ fn record_permission_decision(
     );
 }
 
+/// What a knowledge flow called as a tool is bound to: one source, or several
+/// asked at once.
+enum KnowledgeBinding {
+    One(KnowledgeScope),
+    Several(KnowledgeSet),
+}
+
+/// One question to the sources named by `sources` (raw handles), as `user_id`.
+/// `run` runs the search flow with the binding it is handed; it is called ONCE
+/// whatever the number of sources: one search pipeline over the whole set
+/// instead of one per source, each of which would run its own embeddings,
+/// reranker and answer model.
+///
+/// Each handle is checked alone, so a refused one is reported beside the
+/// answer of the others instead of failing them; a refused handle and a
+/// missing one read alike. `Err` carries the text of a call that asked no
+/// source at all.
+async fn ask_knowledge<F, Fut>(
+    org: &str,
+    user_id: &str,
+    sources: &[String],
+    run: F,
+) -> std::result::Result<String, String>
+where
+    F: Fn(KnowledgeBinding) -> Fut,
+    Fut: std::future::Future<Output = Result<FlowEnvelope>>,
+{
+    let mut scopes = Vec::with_capacity(sources.len());
+    let mut asked = Vec::with_capacity(sources.len());
+    let mut refused = Vec::new();
+    for raw in sources {
+        let minted = KnowledgeHandle::parse(raw)
+            .and_then(|handle| KnowledgeScope::for_project(org, handle.project_id(), user_id));
+        match minted {
+            Ok(scope) => {
+                asked.push(raw.as_str());
+                scopes.push(scope);
+            }
+            Err(e) => refused.push(format!("Source {raw}: not asked - {e}")),
+        }
+    }
+    let answer = match KnowledgeSet::from_scopes(scopes) {
+        // Every handle was refused: nothing to run.
+        Err(_) => None,
+        Ok(set) if set.sources().len() == 1 => {
+            Some(ask_one(set.sources()[0].clone(), org, user_id, &run).await)
+        }
+        Ok(set) => Some(ask_set(set, user_id, &run).await),
+    };
+    // Plain text: a small model reads an answer far better than the same
+    // answer escaped inside JSON.
+    let mut blocks: Vec<String> = Vec::with_capacity(refused.len() + 1);
+    let answered = match answer {
+        Some(Ok(text)) => {
+            blocks.push(text);
+            true
+        }
+        Some(Err(e)) => {
+            blocks.push(format!("Source {}: not asked - {e}", asked.join(", ")));
+            false
+        }
+        None => false,
+    };
+    blocks.extend(refused);
+    let output = blocks.join(ANSWER_OUTPUTS_SEPARATOR);
+    if answered {
+        Ok(output)
+    } else {
+        Err(output)
+    }
+}
+
+/// One source asked alone, bound and finished the way the source's chat does
+/// it: the answer leaves through `finish_answer`.
+async fn ask_one<F, Fut>(
+    scope: KnowledgeScope,
+    org: &str,
+    user_id: &str,
+    run: &F,
+) -> Result<String>
+where
+    F: Fn(KnowledgeBinding) -> Fut,
+    Fut: std::future::Future<Output = Result<FlowEnvelope>>,
+{
+    let label = scope.label().to_string();
+    let project_id = scope.source_id().to_string();
+    let answered = run(KnowledgeBinding::One(scope)).await?;
+    // Access is read again after the run: it may have been withdrawn while
+    // the flow worked.
+    project_knowledge::require_member(org, &project_id, user_id)?;
+    let settled = crate::project_studio::citations::finish_answer(
+        answered.payload.as_text().unwrap_or_default(),
+        &answered.meta,
+    );
+    // The caller gets the answer and the files it came from, not the
+    // fragments again: their text is what the answer was written from.
+    let mut files: Vec<&str> = Vec::new();
+    for citation in cited(&settled) {
+        if let Some(path) = citation.get("path").and_then(|v| v.as_str()) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+    }
+    let mut answer = format!("Source: {label}\n{}", settled.text.trim());
+    if !files.is_empty() {
+        answer.push_str(&format!("\nFiles: {}", files.join(", ")));
+    }
+    Ok(answer)
+}
+
+/// Several sources asked in one run of the search flow over the whole set.
+async fn ask_set<F, Fut>(set: KnowledgeSet, user_id: &str, run: &F) -> Result<String>
+where
+    F: Fn(KnowledgeBinding) -> Fut,
+    Fut: std::future::Future<Output = Result<FlowEnvelope>>,
+{
+    let labels = set.labels().join(", ");
+    let answered = run(KnowledgeBinding::Several(set.clone())).await?;
+    // The answer mixes fragments of every source and cannot be split back,
+    // so access withdrawn from any of them while the flow worked fails the
+    // whole answer.
+    set.recheck(user_id)?;
+    let settled = crate::project_studio::citations::finish_answer(
+        answered.payload.as_text().unwrap_or_default(),
+        &answered.meta,
+    );
+    // Each file with its project: two projects may hold a file of one name.
+    let mut files: Vec<String> = Vec::new();
+    for citation in cited(&settled) {
+        let Some(path) = citation.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let file = match citation
+            .get(crate::services::knowledge::PROJECT_NAME_KEY)
+            .and_then(|v| v.as_str())
+            .filter(|name| !name.is_empty())
+        {
+            Some(project) => format!("{project}: {path}"),
+            None => path.to_string(),
+        };
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    let mut answer = format!("Sources: {labels}\n{}", settled.text.trim());
+    if !files.is_empty() {
+        answer.push_str(&format!("\nFiles: {}", files.join(", ")));
+    }
+    Ok(answer)
+}
+
+/// The fragments a settled answer cites.
+fn cited(settled: &crate::project_studio::citations::Settled) -> impl Iterator<Item = &Value> {
+    settled
+        .citations
+        .as_ref()
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+}
+
 pub struct ToolExecNodeAdapter {
     service: AgentServiceSlot,
     /// Runs a flow an agent calls as a tool. Empty where no dispatcher wired
@@ -367,57 +529,6 @@ impl ToolExecNodeAdapter {
     pub fn with_flows(mut self, flows: SubflowRunnerSlot) -> Self {
         self.flows = flows;
         self
-    }
-
-    /// One question to one knowledge source through `flow_id`, bound and
-    /// finished the way the source's chat does it: the scope is minted here
-    /// after the access check, and the answer leaves through `finish_answer`.
-    async fn ask_source(
-        runner: &SubflowRunner,
-        ctx: &ExecutionContext,
-        flow_id: &str,
-        org: &str,
-        user_id: &str,
-        handle: &KnowledgeHandle,
-        question: &str,
-    ) -> Result<String> {
-        let scope = KnowledgeScope::for_project(org, handle.project_id(), user_id)?;
-        let label = scope.label().to_string();
-        let envelope =
-            crate::project_studio::rag_settings::search_envelope(question.to_string(), None);
-        let mut child = ctx.clone();
-        child.knowledge = Some(Arc::new(scope));
-        // The flow answers the question it was handed, not the caller's chat.
-        child.session_id = None;
-        let answered = runner.run(flow_id, envelope, &child, 1, false).await?;
-        // Access is read again after the run: it may have been withdrawn
-        // while the flow worked.
-        project_knowledge::require_member(org, handle.project_id(), user_id)?;
-        let settled = crate::project_studio::citations::finish_answer(
-            answered.payload.as_text().unwrap_or_default(),
-            &answered.meta,
-        );
-        // The caller gets the answer and the files it came from, not the
-        // fragments again: their text is what the answer was written from.
-        let mut files: Vec<&str> = Vec::new();
-        for citation in settled
-            .citations
-            .as_ref()
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(path) = citation.get("path").and_then(|v| v.as_str()) {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
-            }
-        }
-        let mut answer = format!("Source: {label}\n{}", settled.text.trim());
-        if !files.is_empty() {
-            answer.push_str(&format!("\nFiles: {}", files.join(", ")));
-        }
-        Ok(answer)
     }
 
     /// A flow called as a tool (`agents::flow_tools`). The model supplies the
@@ -486,13 +597,15 @@ impl ToolExecNodeAdapter {
                     .org_id
                     .clone()
                     .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
-                // The model's handles first; then the source Core bound to the
-                // run (a chat inside a project); then every source the user
-                // may read.
+                // The model's handles first; then the sources Core bound to the
+                // run (a chat inside a project, or a question already asked of
+                // several); then every source the user may read.
                 let mut sources = string_array(&args, "sources");
                 if sources.is_empty() {
                     if let Some(scope) = ctx.knowledge.as_deref() {
                         sources.push(scope.handle().to_string());
+                    } else if let Some(set) = ctx.knowledge_set.as_deref() {
+                        sources.extend(set.sources().iter().map(|s| s.handle().to_string()));
                     }
                 }
                 if sources.is_empty() {
@@ -509,29 +622,33 @@ impl ToolExecNodeAdapter {
                 }
                 let skipped = sources.len().saturating_sub(flow_tools::MAX_ASKED_SOURCES);
                 sources.truncate(flow_tools::MAX_ASKED_SOURCES);
-                let asked = futures::future::join_all(sources.iter().map(|raw| async {
-                    let handle = KnowledgeHandle::parse(raw)?;
-                    Self::ask_source(runner, ctx, &tool.flow_id, &org, user_id, &handle, question)
-                        .await
-                }))
-                .await;
-                // Plain text, one block per source: a small model reads an
-                // answer far better than the same answer escaped inside JSON.
-                let mut blocks = Vec::with_capacity(asked.len());
-                let mut answered = 0;
-                for (source, outcome) in sources.iter().zip(asked) {
-                    blocks.push(match outcome {
-                        Ok(answer) => {
-                            answered += 1;
-                            answer
+                let flow_id = tool.flow_id.as_str();
+                let asked = ask_knowledge(&org, user_id, &sources, |binding| {
+                    let mut child = ctx.clone();
+                    // The flow answers the question it was handed, not the
+                    // caller's chat.
+                    child.session_id = None;
+                    match binding {
+                        KnowledgeBinding::One(scope) => {
+                            child.knowledge = Some(Arc::new(scope));
+                            child.knowledge_set = None;
                         }
-                        Err(e) => format!("Source {source}: not asked - {e}"),
-                    });
-                }
-                let mut output = blocks.join("\n\n---\n\n");
-                if answered == 0 {
-                    return error_result(call, output);
-                }
+                        KnowledgeBinding::Several(set) => {
+                            child.knowledge = None;
+                            child.knowledge_set = Some(Arc::new(set));
+                        }
+                    }
+                    let envelope = crate::project_studio::rag_settings::search_envelope(
+                        question.to_string(),
+                        None,
+                    );
+                    async move { runner.run(flow_id, envelope, &child, 1, false).await }
+                })
+                .await;
+                let mut output = match asked {
+                    Ok(output) => output,
+                    Err(output) => return error_result(call, output),
+                };
                 if skipped > 0 {
                     output.push_str(&format!(
                         "\n\n{skipped} more sources were not asked; name them in sources to ask them."
@@ -966,7 +1083,10 @@ impl ToolExecNodeAdapter {
                     Ok(hits) => per_project.push(
                         hits.into_iter()
                             .map(|mut hit| {
-                                hit.project_name = project_name.clone();
+                                if !project_name.is_empty() {
+                                    hit.project_name = project_name.clone();
+                                    hit.project_id = project_id.clone();
+                                }
                                 hit
                             })
                             .collect(),
@@ -1008,7 +1128,10 @@ impl ToolExecNodeAdapter {
 
     /// Runs one knowledge tool call. The source is the call's `source` handle,
     /// else the one Core bound to the run (a chat inside a project), and only
-    /// a search may go on to every source the user may read. The principal's
+    /// a search may go on to every source the user may read. A run bound to
+    /// several sources keeps every call inside them: a search without a
+    /// `source` covers the whole set, the other calls need one of its sources
+    /// named, and their results say which project they read. The principal's
     /// user must be allowed to read the source; a refused source and a missing
     /// one answer identically, so an agent cannot probe which exist. Search
     /// shares the node-adapter pipeline: `rag-embeddings` query embedding + the
@@ -1058,7 +1181,32 @@ impl ToolExecNodeAdapter {
             None => ctx.knowledge.as_deref().map(|scope| scope.handle()),
         };
         let is_search = tool == Some(CoreToolName::KnowledgeSearch);
+        let set = ctx.knowledge_set.as_deref();
         let Some(handle) = named else {
+            if let Some(set) = set {
+                if !is_search {
+                    let named: Vec<String> = set
+                        .sources()
+                        .iter()
+                        .map(|source| format!("{} ({})", source.handle(), source.label()))
+                        .collect();
+                    return error_result(
+                        call,
+                        format!(
+                            "this run reads several knowledge sources; name one of them in \
+                             'source': {}",
+                            named.join(", ")
+                        ),
+                    );
+                }
+                let targets: Vec<(String, String)> = set
+                    .sources()
+                    .iter()
+                    .map(|source| (source.source_id().to_string(), source.label().to_string()))
+                    .collect();
+                return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets)
+                    .await;
+            }
             if !is_search {
                 return error_result(call, "missing required argument 'source'".to_string());
             }
@@ -1075,12 +1223,20 @@ impl ToolExecNodeAdapter {
             targets.truncate(project_knowledge::MAX_SEARCHED_SOURCES);
             return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
         };
+        // A source outside the run's set is refused like a missing one.
+        if set.is_some_and(|set| set.get(&handle).is_none()) {
+            return error_result(call, project_knowledge::access_denied().to_string());
+        }
         let scope = match KnowledgeScope::for_project(&org, handle.project_id(), user_id) {
             Ok(scope) => scope,
             Err(e) => return error_result(call, e.to_string()),
         };
+        // In a run over several sources every fragment names its project, so
+        // the context and the footnotes keep the projects apart.
+        let in_set = set.is_some();
         if is_search {
-            let targets = vec![(scope.source_id().to_string(), String::new())];
+            let label = if in_set { scope.label().to_string() } else { String::new() };
+            let targets = vec![(scope.source_id().to_string(), label)];
             return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
         }
 
@@ -1177,12 +1333,28 @@ impl ToolExecNodeAdapter {
             _ => Err(anyhow!("tool '{}' is not a knowledge call", call.name)),
         };
         match outcome {
-            Ok(output) => ToolCallResult {
-                tool_call_id: call.id.clone(),
-                name: call.name.clone(),
-                content: serde_json::to_string(&output).unwrap_or_default(),
-                success: true,
-            },
+            Ok(mut output) => {
+                // The overview of one project of a set enters the run's source
+                // list under that project (`label_overview`), beside the others.
+                if in_set {
+                    if let Some(fields) = output.as_object_mut() {
+                        fields.insert(
+                            crate::services::knowledge::PROJECT_ID_KEY.into(),
+                            Value::String(scope.source_id().to_string()),
+                        );
+                        fields.insert(
+                            crate::services::knowledge::PROJECT_NAME_KEY.into(),
+                            Value::String(scope.label().to_string()),
+                        );
+                    }
+                }
+                ToolCallResult {
+                    tool_call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    content: serde_json::to_string(&output).unwrap_or_default(),
+                    success: true,
+                }
+            }
             Err(e) => error_result(call, e.to_string()),
         }
     }
@@ -3057,6 +3229,137 @@ mod tests {
             );
             assert!(!denied.contains("PASSAGE-"), "{refused}: {denied}");
         }
+        std::mem::forget(root);
+    }
+
+    /// Projects `names` of `org` the reader is a member of, each with its
+    /// directory under `root`; returns their handles.
+    fn readable_projects(
+        root: &std::path::Path,
+        org: &str,
+        reader: &str,
+        names: &[&str],
+    ) -> Vec<String> {
+        use crate::project_studio::{models::MemberInput, repository as project_repository};
+        names
+            .iter()
+            .map(|name| {
+                let id = format!("ask-{}", uuid::Uuid::new_v4());
+                let dir = root.join(&id);
+                std::fs::create_dir_all(&dir).expect("project dir");
+                project_repository::create_project(
+                    &id, org, name, "", "custom", "[\"knowledge\"]", "owner",
+                    &dir.to_string_lossy(), "", None, false, false, false,
+                    &[MemberInput {
+                        user_id: reader.to_string(),
+                        functions: vec!["developer".into()],
+                        project_admin: false,
+                        expires_at: None,
+                    }],
+                )
+                .expect("project");
+                KnowledgeHandle::Project(id).to_string()
+            })
+            .collect()
+    }
+
+    /// The answer a search flow over the bound sources gives in these tests:
+    /// one fragment per source, cited.
+    fn answered_over(binding: &KnowledgeBinding) -> FlowEnvelope {
+        let scopes: Vec<&KnowledgeScope> = match binding {
+            KnowledgeBinding::One(scope) => vec![scope],
+            KnowledgeBinding::Several(set) => set.sources().iter().collect(),
+        };
+        let mut out = FlowEnvelope::empty();
+        let cited: Vec<String> = (1..=scopes.len()).map(|n| format!("[F{n}]")).collect();
+        out.payload = FlowValue::Text(format!("Odpowiedź {}.", cited.join(" ")));
+        let citations: Vec<Value> = scopes
+            .iter()
+            .map(|scope| {
+                json!({
+                    "doc_id": "d1",
+                    "chunk_index": 0,
+                    "text": "fragment",
+                    "path": "umowa.pdf",
+                    "project_id": scope.source_id(),
+                    "project": scope.label(),
+                })
+            })
+            .collect();
+        out.meta.insert(RAG_CITATIONS_META.into(), Value::Array(citations));
+        out
+    }
+
+    /// Several sources are asked in ONE run of the flow, bound to the whole
+    /// set; a refused handle is reported beside the answer, and one source
+    /// alone still runs on its own binding.
+    #[tokio::test]
+    async fn several_sources_are_asked_in_one_run_of_the_flow() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let _ = crate::project_studio::db::init(&root.path().join("projects.db"));
+        let org = "org-ask-set";
+        let reader = format!("reader-{}", uuid::Uuid::new_v4());
+        let handles = readable_projects(root.path(), org, &reader, &["Alfa", "Beta"]);
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let run = |binding: KnowledgeBinding| {
+            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let answered = answered_over(&binding);
+            if let KnowledgeBinding::Several(set) = &binding {
+                assert_eq!(set.labels(), ["Alfa", "Beta"]);
+            }
+            async move { Ok::<_, anyhow::Error>(answered) }
+        };
+
+        let mut asked = handles.clone();
+        asked.push("project:no-such-project".into());
+        let output = ask_knowledge(org, &reader, &asked, &run).await.expect("answered");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            output.starts_with("Sources: Alfa, Beta\nOdpowiedź [1] [2].\n"),
+            "{output}"
+        );
+        assert!(output.contains("Files: Alfa: umowa.pdf, Beta: umowa.pdf"), "{output}");
+        assert!(
+            output.contains("Source project:no-such-project: not asked - knowledge source not found"),
+            "{output}"
+        );
+
+        let single = ask_knowledge(org, &reader, &handles[..1], &run).await.expect("answered");
+        assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(single.starts_with("Source: Alfa\n"), "{single}");
+        assert!(single.ends_with("Files: umowa.pdf"), "{single}");
+        std::mem::forget(root);
+    }
+
+    /// Access to one source withdrawn while the flow worked fails the whole
+    /// answer: it mixes every source's fragments and cannot be split back.
+    #[tokio::test]
+    async fn access_withdrawn_during_a_run_over_a_set_fails_the_call() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let _ = crate::project_studio::db::init(&root.path().join("projects.db"));
+        let org = "org-ask-withdrawn";
+        let reader = format!("reader-{}", uuid::Uuid::new_v4());
+        let handles = readable_projects(root.path(), org, &reader, &["Alfa", "Beta"]);
+        let beta = KnowledgeHandle::parse(&handles[1]).expect("handle");
+        let run = |binding: KnowledgeBinding| {
+            crate::project_studio::db::pool()
+                .expect("registry")
+                .write()
+                .expect("write")
+                .execute(
+                    "UPDATE project_members SET expires_at='2000-01-01T00:00:00Z' \
+                     WHERE project_id=?1 AND user_id=?2",
+                    rusqlite::params![beta.project_id(), reader],
+                )
+                .expect("withdraw during the run");
+            let answered = answered_over(&binding);
+            async move { Ok::<_, anyhow::Error>(answered) }
+        };
+        let refused = ask_knowledge(org, &reader, &handles, &run)
+            .await
+            .expect_err("no answer leaves");
+        assert!(refused.contains("knowledge source not found or access denied"), "{refused}");
+        assert!(!refused.contains("Odpowiedź"), "{refused}");
         std::mem::forget(root);
     }
 

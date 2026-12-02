@@ -218,6 +218,14 @@ pub struct ExecutionContext {
     /// is created on disk.
     pub knowledge: Option<Arc<crate::services::knowledge::KnowledgeScope>>,
 
+    /// Several knowledge sources this run reads at once, when an agent asked
+    /// one question of more than one source; set instead of `knowledge`,
+    /// never beside it, and held here for the same reason. Only the blocks
+    /// that know how to read a set (vector search, the RAG context blocks,
+    /// the knowledge tools) use it; every other storage block refuses the run
+    /// through `storage_scope` rather than silently reading one source.
+    pub knowledge_set: Option<Arc<crate::services::knowledge::KnowledgeSet>>,
+
     /// §2.5 - server-minted provenance of this run: where the request entered
     /// and who is behind it. Copied verbatim from `FlowRequestMeta` by
     /// `ContextFactory::make_context` and inherited by every sub-flow / loop /
@@ -303,6 +311,15 @@ impl ExecutionContext {
     /// The storage owner of this run, see [`StorageScope`]. Without either a
     /// block cannot know whose data it touches, so it refuses.
     pub fn storage_scope(&self, block: &str) -> Result<StorageScope<'_>> {
+        // A run over several sources has no single store; a block that reads
+        // one would answer from whichever came first, or from the calling
+        // addon's tree, as if it were the whole set.
+        if self.knowledge_set.is_some() {
+            return Err(anyhow::anyhow!(
+                "{block}: the run reads several knowledge sources at once and this block \
+                 works on a single store"
+            ));
+        }
         if let Some(scope) = self.knowledge.as_deref() {
             return Ok(StorageScope {
                 org_id: scope.org_id().to_string(),
@@ -941,6 +958,7 @@ pub mod test_support {
             user_role: None,
             addon_id: None,
             knowledge: None,
+            knowledge_set: None,
             org_id: None,
             // Test contexts run as the system with no entry point behind them.
             origin: FlowOrigin::System,

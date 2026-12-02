@@ -928,6 +928,16 @@ flow rewrite) on every replicated flow, flow version and agent, because operatio
 before the upgrade still carry the old names. A new rename of a replicated name needs the same
 materializer step.
 
+**Several sources in one question.** `flow.knowledge_ask` with more than one source runs the
+search flow ONCE with a `KnowledgeSet` (minted only from `KnowledgeScope::for_project` scopes) in
+`ctx.knowledge_set`, never beside `ctx.knowledge`. `storage_scope` refuses a run with a set
+bound, so a single-store block fails instead of reading one project as if it were all of them;
+only `vector` search, `rag_accumulate` / `rag_finalize` and the knowledge tools read a set. Every
+fragment of such a run carries `project_id` / `project` (dedup, file notes, footnote file names,
+`label_hits` / `label_overview` are keyed by project too), the projects' lists are merged by rank
+in turns (raw scores of two collections are not one scale), and access is rechecked for every
+source after the run - one withdrawn source fails the whole answer.
+
 **Knowledge.** Files the shared ingest flow can parse (prose, office, PDF, scans, images) go
 through the project's INGEST flow (`rag_ingest_flow`) with a write scope - one implementation of
 parsing, chunking, embedding and `store`, shared with the RAG addon. Only source code (chunked by

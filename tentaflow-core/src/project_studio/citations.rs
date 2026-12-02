@@ -299,6 +299,35 @@ fn resolve(inner: &str, given: &[Value]) -> Option<Vec<usize>> {
     if named.is_empty() {
         return None;
     }
+    // Two projects of one answer may each hold a file of that name. The
+    // reference counts only when it names the project too, or when the name
+    // leads to one project alone; a guess would put one project's fact under
+    // another's document, so an undecidable reference points at nothing.
+    let project_of = |position: &usize| {
+        given[*position]
+            .get(crate::services::knowledge::PROJECT_ID_KEY)
+            .and_then(|v| v.as_str())
+    };
+    let first_project = project_of(&named[0]);
+    let named: Vec<usize> = if named.iter().any(|p| project_of(p) != first_project) {
+        let narrowed: Vec<usize> = named
+            .iter()
+            .copied()
+            .filter(|position| {
+                given[*position]
+                    .get(crate::services::knowledge::PROJECT_NAME_KEY)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|project| !project.is_empty() && trimmed.contains(project))
+            })
+            .collect();
+        let first = narrowed.first().map(project_of);
+        if narrowed.is_empty() || narrowed.iter().any(|p| Some(project_of(p)) != first) {
+            return Some(Vec::new());
+        }
+        narrowed
+    } else {
+        named
+    };
     let index = trimmed
         .split_once("chunk=")
         .and_then(|(_, rest)| {
@@ -358,6 +387,25 @@ mod tests {
             out.text,
             "Koperta bezpieczeństwa [3]. Link [opis](http://x) zostaje."
         );
+    }
+
+    /// A file name two projects share resolves only with its project named;
+    /// otherwise the reference points at nothing rather than at the wrong one.
+    #[test]
+    fn a_file_name_two_projects_share_needs_its_project() {
+        let given = json!([
+            {"doc_id": "d1", "chunk_index": 0, "path": "umowa.pdf", "project_id": "pa", "project": "Alfa", "text": "a"},
+            {"doc_id": "d1", "chunk_index": 0, "path": "umowa.pdf", "project_id": "pb", "project": "Beta", "text": "b"},
+            {"doc_id": "d2", "chunk_index": 0, "path": "aneks.pdf", "project_id": "pb", "project": "Beta", "text": "c"},
+        ]);
+        let out = settle(
+            "Termin [umowa.pdf]. Kara [Beta: umowa.pdf]. Aneks [aneks.pdf].",
+            Some(&given),
+        );
+        assert_eq!(out.text, "Termin. Kara [2]. Aneks [3].");
+        let kept = out.citations.unwrap();
+        assert_eq!(kept[0]["project"], "Beta");
+        assert_eq!(kept.as_array().map(Vec::len), Some(2));
     }
 
     #[test]

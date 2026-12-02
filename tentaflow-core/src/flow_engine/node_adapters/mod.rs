@@ -324,9 +324,11 @@ pub(crate) fn knowledge_model<'a>(
     if !setting_bool(node, KNOWLEDGE_MODEL_SETTING, false) {
         return None;
     }
+    // A run over several sources takes their model only when all name the same.
     ctx.knowledge
         .as_deref()
         .and_then(|scope| scope.model_hint())
+        .or_else(|| ctx.knowledge_set.as_deref().and_then(|set| set.model_hint()))
         .filter(|model| !model.is_empty())
 }
 

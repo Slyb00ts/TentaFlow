@@ -765,6 +765,9 @@ impl ContextFactory {
             addon_id: meta.addon_id.clone(),
             org_id: meta.org_id.clone(),
             knowledge: meta.knowledge.clone(),
+            // A set is bound only by an agent's knowledge tool to the flow it
+            // runs; no entry point starts a run over several sources.
+            knowledge_set: None,
             origin: meta.origin,
             actor_kind: meta.actor_kind,
             actor_id: meta.actor_id.clone(),

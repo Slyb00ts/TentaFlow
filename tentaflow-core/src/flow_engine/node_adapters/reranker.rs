@@ -36,8 +36,9 @@ struct Candidate {
     text: String,
     doc_id: serde_json::Value,
     chunk_index: serde_json::Value,
-    /// `path` / `location` of the hit, when its namespace stores them - kept so
-    /// the rewritten citations still name the file and the place in it.
+    /// `path` / `location` of the hit, when its namespace stores them, and its
+    /// project when it came from a search over several sources - kept so the
+    /// rewritten citations still name the file and the place in it.
     place: serde_json::Map<String, serde_json::Value>,
     vector_distance: f32,
 }
@@ -233,15 +234,22 @@ impl RerankerNodeAdapter {
                 .and_then(|f| f.get("chunk_index"))
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            let place: serde_json::Map<String, serde_json::Value> = ["path", "location"]
-                .into_iter()
-                .filter_map(|key| {
-                    let v = fields.and_then(|f| f.get(key))?;
-                    v.as_str()
-                        .filter(|s| !s.is_empty())
-                        .map(|_| (key.to_string(), v.clone()))
-                })
-                .collect();
+            // The project of a hit of a search over several sources travels
+            // with it, so the context still tells two projects' files apart.
+            let place: serde_json::Map<String, serde_json::Value> = [
+                "path",
+                "location",
+                crate::services::knowledge::PROJECT_ID_KEY,
+                crate::services::knowledge::PROJECT_NAME_KEY,
+            ]
+            .into_iter()
+            .filter_map(|key| {
+                let v = fields.and_then(|f| f.get(key))?;
+                v.as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(|_| (key.to_string(), v.clone()))
+            })
+            .collect();
             let vector_distance = hit.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             candidates.push(Candidate {
                 id,

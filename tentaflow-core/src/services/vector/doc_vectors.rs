@@ -19,7 +19,7 @@ use tentaflow_sdk_spec::{FieldValue, Filter};
 
 /// Rank constant of reciprocal rank fusion; 60 is the value the method was
 /// published with and every hybrid search engine defaults to.
-const RRF_RANK_CONSTANT: u32 = 60;
+pub(crate) const RRF_RANK_CONSTANT: u32 = 60;
 
 /// Cap on the cleanup query. One document never has more chunks than this, so a
 /// filtered search with this `k` returns all of them.
