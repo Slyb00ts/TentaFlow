@@ -20474,6 +20474,7 @@
       },
       "filters": "Filtres de topic",
       "filters_hint": "Un par ligne, jusqu'à 32. + et # sont autorisés ; $share ne l'est pas.",
+      "from_newest": "Les messages de ce topic commenceront à sortir à partir des plus récents, et non depuis le début du topic.",
       "header_list": "Noms des en-têtes",
       "header_list_hint": "Un par ligne.",
       "headers": "En-têtes des messages",

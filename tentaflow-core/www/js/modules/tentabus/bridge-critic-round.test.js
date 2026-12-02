@@ -187,3 +187,32 @@ test('the wizard moves the port with the encryption choice until a port is typed
   assert.equal(String(port().value), '1999', 'a typed port stays');
   closeWindows();
 });
+
+test('the enable and route windows say a new out route starts from the newest messages', () => {
+  closeWindows();
+  const sentence = /zaczną wychodzić na zewnątrz od najnowszych, a nie od początku topiku/;
+  const d = detail();
+  d.config.routes = [route({ direction: 'out' })];
+  let win = W.openEnableWindow({ api: {}, detail: d, describeError: String, onDone: () => {} });
+  assert.match(norm(win.textContent), /od miejsca, w którym stanęły/);
+  assert.match(norm(win.textContent), sentence);
+  closeWindows();
+  const inOnly = detail();
+  inOnly.config.routes = [route({ direction: 'in' })];
+  win = W.openEnableWindow({ api: {}, detail: inOnly, describeError: String, onDone: () => {} });
+  assert.doesNotMatch(norm(win.textContent), sentence);
+  closeWindows();
+  win = W.openRouteWindow({ api: {}, detail: d, topics: ['wyniki', 'inne'], describeError: String, onDone: () => {} });
+  win.querySelector('[data-role="topic"]').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'wyniki' } }));
+  typeInto(win.querySelector('[data-field="place"]'), 'x/y');
+  assert.match(norm(win.textContent), sentence);
+  closeWindows();
+  const stored = route({ direction: 'out' });
+  d.config.routes = [stored];
+  win = W.openRouteWindow({ api: {}, detail: d, route: stored, topics: ['wyniki', 'inne'], describeError: String, onDone: () => {} });
+  typeInto(win.querySelector('[data-field="place"]'), 'c/d');
+  assert.doesNotMatch(norm(win.textContent), sentence, 'a route that keeps its topic keeps no such note');
+  win.querySelector('[data-role="topic"]').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'inne' } }));
+  assert.match(norm(win.textContent), sentence, 'a route moved to another topic starts from the newest');
+  closeWindows();
+});

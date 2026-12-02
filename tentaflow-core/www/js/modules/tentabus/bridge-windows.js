@@ -275,7 +275,8 @@ export function openEnableWindow({ api, detail, describeError, onDone }) {
     icon: 'play',
     lead: `<div class="muted">${escapeHtml(TB('enable.lead'))}</div>`,
     impactTitle: TB('enable.impact_title'),
-    impact: [TB('enable.impact_1'), TB('enable.impact_2')],
+    // A route that sends out starts from the newest messages, not from the start of the topic.
+    impact: [TB('enable.impact_1'), TB('enable.impact_2'), ...((detail.config.routes || []).some((r) => r.direction === 'out') ? [TB('route.from_newest')] : [])],
     info: unencrypted ? TB('enable.plain') : null,
     audit: TB('enable.audit'),
     button: TB('enable.button'),
@@ -354,7 +355,11 @@ export function openRouteWindow({ api, detail, route = null, topics, describeErr
       if (M.routeLoop([...others, ...wireRoutes().map(M.asStored)], version()) || M.draftLoop(d, version())) return TB('route.lacks.loop');
       return null;
     },
-    impact: (d) => [TB(editing ? 'route.will_change' : 'route.will_add', { topic: d.topic, place: routeSummary(d) })],
+    impact: (d) => [
+      TB(editing ? 'route.will_change' : 'route.will_add', { topic: d.topic, place: routeSummary(d) }),
+      // A new route, or one moved to another topic, sends only what is published after it is saved.
+      ...((d.direction === 'out' || d.direction === 'both') && (!editing || d.topic !== initial.topic) ? [TB('route.from_newest')] : []),
+    ],
     saveLabel: TB(editing ? 'route.save_change' : 'route.save_add'),
     save: async () => setRoutesSequentially(api, detail, wireRoutes()),
     describeError,

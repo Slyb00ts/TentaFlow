@@ -20474,6 +20474,7 @@
       },
       "filters": "Filtry tematów",
       "filters_hint": "Jeden w linii, do 32. Wolno + i #; nie wolno $share.",
+      "from_newest": "Wiadomości z tego topiku zaczną wychodzić na zewnątrz od najnowszych, a nie od początku topiku.",
       "header_list": "Nazwy nagłówków",
       "header_list_hint": "Jedna w linii.",
       "headers": "Nagłówki wiadomości",

@@ -20474,6 +20474,7 @@
       },
       "filters": "Topic-Filter",
       "filters_hint": "Einer pro Zeile, bis zu 32. + und # sind erlaubt; $share nicht.",
+      "from_newest": "Nachrichten aus diesem Topic werden ab den neuesten nach außen gesendet, nicht ab dem Anfang des Topics.",
       "header_list": "Header-Namen",
       "header_list_hint": "Einer pro Zeile.",
       "headers": "Nachrichten-Header",

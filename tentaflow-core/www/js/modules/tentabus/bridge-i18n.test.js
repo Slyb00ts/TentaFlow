@@ -70,7 +70,7 @@ test('every refusal code, state, journal action and test word has text', () => {
   for (const r of ['lacks_bridge_support', 'not_answering', 'unchecked', 'membership_unknown', 'unknown']) need.push(`blocker.${r}`);
   for (const a of [...M.JOURNAL_ACTIONS, 'other']) need.push(`journal.${a}`);
   for (const k of M.JOURNAL_FACT_KEYS) need.push(`journal_key.${k}`);
-  need.push('journal_key.count_changes', 'journal_key.count_lost', 'state.starting', 'integ.consumers.stop_bridge_paused', 'integ.consumers.stop_key_disabled', 'route.remove_impact_consumer', 'delete.impact_consumers');
+  need.push('route.from_newest', 'journal_key.count_changes', 'journal_key.count_lost', 'state.starting', 'integ.consumers.stop_bridge_paused', 'integ.consumers.stop_key_disabled', 'route.remove_impact_consumer', 'delete.impact_consumers');
   for (const w of ['schema_violation', 'schema_check_too_complex', 'payload_too_large', 'invalid_json', 'field_policy', 'dedup_key_required', 'mapping']) need.push(`dlq_origin.why.${w}`);
   for (const v of ['yes', 'no', 'none', 'in', 'out', 'both', 'ok', 'skipped']) need.push(`journal_val.${v}`);
   for (const s of ['password', 'client_key_pem', 'client_key_password', 'sasl_password', 'other']) need.push(`secret.name_${s}`);

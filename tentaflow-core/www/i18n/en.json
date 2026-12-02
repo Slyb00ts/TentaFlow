@@ -20474,6 +20474,7 @@
       },
       "filters": "Topic filters",
       "filters_hint": "One per line, up to 32. + and # are allowed; $share is not.",
+      "from_newest": "Messages from this topic will start going out from the newest, not from the start of the topic.",
       "header_list": "Header names",
       "header_list_hint": "One per line.",
       "headers": "Message headers",

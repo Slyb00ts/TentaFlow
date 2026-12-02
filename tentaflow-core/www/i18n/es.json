@@ -20474,6 +20474,7 @@
       },
       "filters": "Filtros de tópico",
       "filters_hint": "Uno por línea, hasta 32. Se permiten + y #; $share no.",
+      "from_newest": "Los mensajes de este tópico empezarán a salir desde los más recientes, no desde el principio del tópico.",
       "header_list": "Nombres de cabeceras",
       "header_list_hint": "Uno por línea.",
       "headers": "Cabeceras del mensaje",
