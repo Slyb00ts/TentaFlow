@@ -393,3 +393,23 @@ test('data_gap is a journal code of its own and counts the messages lost to rete
   assert.equal(M.journalTitle({ code: 'data_gap' }), 'Utracono wiadomości (retencja topiku)');
   assert.equal(M.journalFacts([{ key: 'topic', value: 'wyniki' }, { key: 'count', value: '12' }], 'data_gap'), 'topik wyniki, utraconych: 12');
 });
+
+test('a topic page names a bridge consumer by bridge and route, not by its raw br- group name', async () => {
+  const { topicConsumers } = await import('./topic-state.js');
+  const { topicConsumers: receivers } = await import('./unprocessed.js');
+  const ROUTE = '47edc8df-f9c5-4441-ad13-dc48af93a190';
+  const bridges = [{ bridgeId: 'b1', name: 'mqtt-lab5', keyUid: 'K1', routesKnown: true, routes: [{ routeId: ROUTE, direction: 'out', topic: 'odczyty-urzadzen', externalJson: '{"topic":"lab/f5"}', external: { topic: 'lab/f5' } }] }];
+  const raw = [
+    { group: `k:K1.br-${ROUTE}`, topic: 'odczyty-urzadzen', keyName: 'Mostek: mqtt-lab5', lagTotal: 2 },
+    { group: 'k:K1.br-0badc0de-0000-4000-8000-000000000000', topic: 'odczyty-urzadzen', keyName: 'Mostek: mqtt-lab5', lagTotal: 0 },
+    { group: 'magazyn', topic: 'odczyty-urzadzen', lagTotal: 1 },
+  ];
+  const groups = M.groupsWithBridgeLabels(raw, bridges);
+  const rows = topicConsumers(groups);
+  assert.equal(rows.find((r) => r.group === raw[0].group).label, 'Mostek mqtt-lab5 · trasa odczyty-urzadzen → lab/f5');
+  assert.match(rows.find((r) => r.group === raw[1].group).label, /^Odbiorca usuniętej trasy 0badc0de$/);
+  assert.equal(rows.find((r) => r.group === 'magazyn').label, 'magazyn');
+  assert.ok(rows.every((r) => !/br-/.test(r.label)), 'no raw group name');
+  assert.equal(M.groupsWithBridgeLabels(raw, bridges, { dropOrphans: true }).length, 2);
+  assert.deepEqual(receivers({ groups }, 'odczyty-urzadzen'), ['Mostek mqtt-lab5 · trasa odczyty-urzadzen → lab/f5', 'Odbiorca usuniętej trasy 0badc0de', 'magazyn'].sort());
+});

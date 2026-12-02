@@ -1142,6 +1142,22 @@ export function bridgeConsumerStop(hit) {
   return null;
 }
 
+/**
+ * The consumer groups of a stats snapshot with their bridge names: a bridge's group (`k:<key uid>.br-<route id>`) carries its
+ * `displayLabel` ("Mostek x · trasa a → b"), a group of a deleted route says so, any other group is left as it is.
+ * `dropOrphans` leaves the groups of deleted routes out (the overview: they are no lagging consumer).
+ */
+export function groupsWithBridgeLabels(groups, bridges, { dropOrphans = false } = {}) {
+  return (groups || []).flatMap((g) => {
+    const orphan = orphanBridgeGroup(g.group, bridges);
+    if (orphan) return dropOrphans ? [] : [{ ...g, displayLabel: orphanConsumerLabel(orphan) }];
+    const hit = bridgeOfGroup(g.group, bridges);
+    if (hit) return [{ ...g, displayLabel: bridgeConsumerLabel(hit) }];
+    const raw = /^k:[^.]+\.br-(.+)$/.exec(String(g.group));
+    return [raw ? { ...g, displayLabel: TB('integ.consumers.bridge_generic', { route: raw[1].slice(0, 8) }) } : g];
+  });
+}
+
 /** The name of a consumer of a deleted route: "Odbiorca usuniętej trasy e01b9247". */
 export const orphanConsumerLabel = (orphan) => TB('integ.consumers.orphan_label', { route: String(orphan.routeId).slice(0, 8) });
 

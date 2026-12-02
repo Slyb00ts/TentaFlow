@@ -393,9 +393,9 @@ export function retryAllPlan({ total, records, hasMore }) {
   return { retryable, atWrite, batch, rest: retryable - batch, exact: !hasMore };
 }
 
-/** Consumers reading `topic` in the stats snapshot (the broker's own `tf-*` excluded). */
+/** Consumers reading `topic` in the stats snapshot (the broker's own `tf-*` excluded); a bridge's group by its bridge and route. */
 export function topicConsumers(stats, topic) {
-  return [...new Set((stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-')).map((g) => g.group))].sort();
+  return [...new Set((stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-')).map((g) => g.displayLabel || g.group))].sort();
 }
 
 const listFormat = (names) => new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(names);

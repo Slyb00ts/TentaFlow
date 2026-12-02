@@ -703,7 +703,7 @@ function paintCrumbs() {
     } else if (state.view?.kind === 'consumer-detail') {
       items.push({ label: tabLabel, act: 'groups', href: href({ tab: 'groups' }) });
       // The page's own title once loaded: a key's group by its key, not its raw `k:<id>` name.
-      items.push({ label: state.consumer?.detail ? consumerLabel(state.consumer.detail) : state.view.group });
+      items.push({ label: state.consumer?.detail ? consumerLabel(Bridge.groupsWithBridgeLabels([state.consumer.detail], bridgesWithRoutes())[0]) : (Bridge.groupsWithBridgeLabels([{ group: state.view.group }], bridgesWithRoutes())[0].displayLabel || state.view.group) });
     } else if (state.view?.kind === 'schema-detail') {
       items.push({ label: tabLabel, act: 'schemas', href: href({ tab: 'schemas' }) });
       items.push({ label: state.view.subject });
@@ -914,18 +914,14 @@ async function refreshAll() {
 // The snapshot as Przegląd reads it: a bridge's consumers by the bridge and route they carry, never by their raw `br-` name,
 // and the groups of deleted routes left out (the server sweeps them; they are no lagging consumer).
 function overviewStats() {
+  return labelledStats({ dropOrphans: true });
+}
+
+// The stats snapshot with its bridge consumers named by bridge and route (never by their raw `k:<uid>.br-<id>` group name).
+function labelledStats({ dropOrphans = false } = {}) {
   const stats = state.stats;
   if (!stats?.groups) return stats;
-  const bridges = bridgesWithRoutes();
-  const groups = [];
-  for (const g of stats.groups) {
-    if (Bridge.orphanBridgeGroup(g.group, bridges)) continue;
-    const hit = Bridge.bridgeOfGroup(g.group, bridges);
-    if (hit) { groups.push({ ...g, displayLabel: Bridge.bridgeConsumerLabel(hit) }); continue; }
-    const raw = /^k:[^.]+\.br-(.+)$/.exec(String(g.group));
-    groups.push(raw ? { ...g, displayLabel: I18n.t('tentabus_bridges.integ.consumers.bridge_generic', { route: raw[1].slice(0, 8) }) } : g);
-  }
-  return { ...stats, groups };
+  return { ...stats, groups: Bridge.groupsWithBridgeLabels(stats.groups, bridgesWithRoutes(), { dropOrphans }) };
 }
 
 const tabContext = {
@@ -1587,7 +1583,7 @@ const detailContext = {
       error: state.detailError,
       errorKind: state.detailError ? loadErrorKind(state.detailError) : null,
       section: state.view.section,
-      stats: state.stats,
+      stats: labelledStats(),
       subjects: sh.subjectsError ? null : sh.subjects,
       capabilities: state.capabilities,
       nodes: sh.nodes || [],
@@ -2109,7 +2105,7 @@ function toastBusy(text) {
 
 // The consumers that are paused, by name and topic: what a refused move of a topic names.
 function pausedConsumers() {
-  return consumerRows({ groups: state.groups, stats: state.stats, nowMs: Date.now() }).filter((r) => r.paused).map((r) => ({ label: r.label, topic: r.topic }));
+  return consumerRows({ groups: state.groups, stats: state.stats, nowMs: Date.now(), bridges: bridgesWithRoutes() }).filter((r) => r.paused).map((r) => ({ label: r.label, topic: r.topic }));
 }
 
 // "Rozłóż prowadzenie": the plan is asked for when the window opens and the
@@ -2443,7 +2439,7 @@ async function toggleConsumerPause(group, topic, pause) {
   // with copies, a change of leading node lets the consumer read again.
   const copies = (Number(topicByName(topic)?.replicationFactor) || 1) > 1;
   const text = [
-    T(pause ? 'consumer.paused_text' : 'consumer.resumed_text', { group, topic }),
+    T(pause ? 'consumer.paused_text' : 'consumer.resumed_text', { group: Bridge.groupsWithBridgeLabels([{ group }], bridgesWithRoutes())[0].displayLabel || group, topic }),
     pause && copies ? T('consumer.paused_copies') : '',
   ].filter(Boolean).join(' ');
   if (consumerSurface() === surface && surface !== 'other') {
@@ -2601,7 +2597,7 @@ const unprocessedContext = {
   view() {
     const sh = state.shell;
     return {
-      stats: state.stats,
+      stats: labelledStats(),
       byTopic: state.unprocessed.byTopic,
       access: state.unprocessed.access,
       shown: state.unprocessed.shown,
@@ -2702,7 +2698,7 @@ function openUnprocessedWindow(kind, topic, key) {
   const coords = { instanceId: requireInstanceId(instanceId), sourceTopic: topic, partition: rec.dlqPartition, offset: rec.dlqOffset };
   const what = messageName(rec, nowMs);
   if (kind === 'retry') {
-    const consumers = topicConsumers(state.stats, topic);
+    const consumers = topicConsumers(labelledStats(), topic);
     openRetryOne({
       rec,
       topic,
@@ -2736,7 +2732,7 @@ function openUnprocessedRetryAll(topic, from) {
   const total = Number(findTopicStats(state.stats?.topics, topic)?.dlqDepth) || 0;
   const plan = retryAllPlan({ total, records: entry.records, hasMore: entry.hasMore });
   if (plan.retryable === 0) return;
-  const consumers = topicConsumers(state.stats, topic);
+  const consumers = topicConsumers(labelledStats(), topic);
   openRetryAll({
     topic,
     plan,
