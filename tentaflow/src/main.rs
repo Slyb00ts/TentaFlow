@@ -517,7 +517,11 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
         noq_udp=error,\
         wgpu_hal=error,\
         wgpu_core=error,\
-        mainline=error";
+        mainline=error,\
+        rumqttc::v5::state=error";
+    // `rumqttc::v5::state` warns "UnsubAck ... NoSubscriptionExisted" for every
+    // wake-up UNSUBSCRIBE of the MQTT bridge (tf-wake/..., by design). Only
+    // that module is lowered; the rest of rumqttc keeps its warnings.
     // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED

@@ -26,7 +26,15 @@ use super::status::{BridgeSnapshot, BridgeState};
 pub const AUDIT_WINDOW_MS: i64 = 60_000;
 
 pub const ACTION_STATE: &str = "bus.bridge.state";
+/// A message an `out` route gave up on and set aside (`rejected` grew).
 pub const ACTION_DELIVERY_FAILED: &str = "bus.bridge.delivery_failed";
+/// An `out` route met an error and tries again (`errors` grew): a refused
+/// connection, a key that lost its right, a send that is retried. Nothing is
+/// lost by it.
+/// Messages the topic's retention removed before the route read them: lost
+/// (`gap_msgs` grew; `count` is the number of messages).
+pub const ACTION_DATA_GAP: &str = "bus.bridge.data_gap";
+pub const ACTION_DELIVERY_RETRY: &str = "bus.bridge.delivery_retry";
 pub const ACTION_LOOP_DROPPED: &str = "bus.bridge.loop_dropped";
 
 /// One row due to be written.
@@ -53,6 +61,8 @@ struct Bucket {
 struct Seen {
     state: Option<BridgeState>,
     errors: HashMap<String, u64>,
+    rejected: HashMap<String, u64>,
+    gaps: HashMap<String, u64>,
     loop_dropped: HashMap<String, u64>,
 }
 
@@ -183,6 +193,10 @@ impl BridgeAudit {
             // Failed deliveries of the `out` routes and dropped loops, as the
             // growth of the counters of each route since the last look. A
             // counter that went down belongs to a pump that restarted.
+            let mut gapped = 0u64;
+            let mut gapped_detail = String::new();
+            let mut retried = 0u64;
+            let mut retried_detail = String::new();
             let mut failed = 0u64;
             let mut failed_detail = String::new();
             let mut looped = 0u64;
@@ -194,19 +208,39 @@ impl BridgeAudit {
                 } else {
                     route.errors
                 };
+                let last = route
+                    .last_error
+                    .as_ref()
+                    .map_or("none", |e| e.code.as_str());
                 if route.direction == "out" && grown > 0 {
-                    failed += grown;
-                    failed_detail = format!(
-                        "route={} topic={} last={}",
-                        route.route_id,
-                        route.topic,
-                        route
-                            .last_error
-                            .as_ref()
-                            .map_or("none", |e| e.code.as_str())
-                    );
+                    retried += grown;
+                    retried_detail =
+                        format!("route={} topic={} last={last}", route.route_id, route.topic);
                 }
                 seen.errors.insert(route.route_id.clone(), route.errors);
+                let before = seen.rejected.get(&route.route_id).copied().unwrap_or(0);
+                let grown = if route.rejected >= before {
+                    route.rejected - before
+                } else {
+                    route.rejected
+                };
+                if route.direction == "out" && grown > 0 {
+                    failed += grown;
+                    failed_detail =
+                        format!("route={} topic={} last={last}", route.route_id, route.topic);
+                }
+                seen.rejected.insert(route.route_id.clone(), route.rejected);
+                let before = seen.gaps.get(&route.route_id).copied().unwrap_or(0);
+                let grown = if route.gap_msgs >= before {
+                    route.gap_msgs - before
+                } else {
+                    route.gap_msgs
+                };
+                if grown > 0 {
+                    gapped += grown;
+                    gapped_detail = format!("route={} topic={}", route.route_id, route.topic);
+                }
+                seen.gaps.insert(route.route_id.clone(), route.gap_msgs);
                 let before = seen.loop_dropped.get(&route.route_id).copied().unwrap_or(0);
                 let grown = if route.loop_dropped >= before {
                     route.loop_dropped - before
@@ -220,6 +254,15 @@ impl BridgeAudit {
                 seen.loop_dropped
                     .insert(route.route_id.clone(), route.loop_dropped);
             }
+            rows.extend(inner.note(org, bridge, ACTION_DATA_GAP, gapped, &gapped_detail, now_ms));
+            rows.extend(inner.note(
+                org,
+                bridge,
+                ACTION_DELIVERY_RETRY,
+                retried,
+                &retried_detail,
+                now_ms,
+            ));
             rows.extend(inner.note(
                 org,
                 bridge,
@@ -372,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_failures_and_dropped_loops_count_the_growth_of_the_route_counters() {
+    fn delivery_retries_and_dropped_loops_count_the_growth_of_the_route_counters() {
         let audit = BridgeAudit::default();
         audit.observe(
             &snapshot(
@@ -388,9 +431,9 @@ mod tests {
             ),
             1_000,
         );
-        let failed = by_action(&rows, ACTION_DELIVERY_FAILED);
+        let failed = by_action(&rows, ACTION_DELIVERY_RETRY);
         assert_eq!(failed.len(), 1);
-        // The errors of an `in` route are not delivery failures.
+        // The errors of an `in` route are not delivery retries.
         assert_eq!(failed[0].count, 3);
         assert!(failed[0].details.contains("route=r-out"));
         let looped = by_action(&rows, ACTION_LOOP_DROPPED);
@@ -401,14 +444,54 @@ mod tests {
             &snapshot(BridgeState::Running, vec![route("r-out", "out", 10, 2)]),
             2_000,
         );
-        assert!(by_action(&held, ACTION_DELIVERY_FAILED).is_empty());
+        assert!(by_action(&held, ACTION_DELIVERY_RETRY).is_empty());
         let rows = audit.observe(
             &snapshot(BridgeState::Running, vec![route("r-out", "out", 12, 2)]),
             1_000 + AUDIT_WINDOW_MS,
         );
-        let failed = by_action(&rows, ACTION_DELIVERY_FAILED);
+        let failed = by_action(&rows, ACTION_DELIVERY_RETRY);
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].count, 9);
+    }
+
+    #[test]
+    fn a_message_an_out_route_set_aside_is_a_delivery_failure_and_a_retry_is_not() {
+        let audit = BridgeAudit::default();
+        audit.observe(
+            &snapshot(BridgeState::Running, vec![route("r-out", "out", 0, 0)]),
+            0,
+        );
+        let mut grown = route("r-out", "out", 5, 0);
+        grown.rejected = 2;
+        let rows = audit.observe(&snapshot(BridgeState::Running, vec![grown]), 1_000);
+        let failed = by_action(&rows, ACTION_DELIVERY_FAILED);
+        assert_eq!((failed.len(), failed[0].count), (1, 2));
+        let retried = by_action(&rows, ACTION_DELIVERY_RETRY);
+        assert_eq!((retried.len(), retried[0].count), (1, 5));
+
+        let mut only_errors = route("r-out", "out", 9, 0);
+        only_errors.rejected = 2;
+        let rows = audit.observe(
+            &snapshot(BridgeState::Running, vec![only_errors]),
+            1_000 + AUDIT_WINDOW_MS,
+        );
+        assert!(by_action(&rows, ACTION_DELIVERY_FAILED).is_empty());
+    }
+
+    #[test]
+    fn messages_lost_to_retention_are_a_data_gap_not_a_retry() {
+        let audit = BridgeAudit::default();
+        audit.observe(
+            &snapshot(BridgeState::Running, vec![route("r-out", "out", 0, 0)]),
+            0,
+        );
+        let mut skipped = route("r-out", "out", 0, 0);
+        skipped.gap_msgs = 42;
+        let rows = audit.observe(&snapshot(BridgeState::Running, vec![skipped]), 1_000);
+        let gap = by_action(&rows, ACTION_DATA_GAP);
+        assert_eq!((gap.len(), gap[0].count), (1, 42));
+        assert!(gap[0].details.contains("topic=orders"));
+        assert!(by_action(&rows, ACTION_DELIVERY_RETRY).is_empty());
     }
 
     #[test]
@@ -445,7 +528,7 @@ mod tests {
             &snapshot(BridgeState::Reconnecting, vec![route("r", "out", 4, 1)]),
             1_000,
         );
-        assert_eq!(by_action(&first, ACTION_DELIVERY_FAILED).len(), 1);
+        assert_eq!(by_action(&first, ACTION_DELIVERY_RETRY).len(), 1);
         assert!(audit
             .observe(
                 &snapshot(BridgeState::Running, vec![route("r", "out", 9, 3)]),
@@ -458,7 +541,7 @@ mod tests {
         assert_eq!(
             actions,
             [
-                (ACTION_DELIVERY_FAILED, 5),
+                (ACTION_DELIVERY_RETRY, 5),
                 (ACTION_LOOP_DROPPED, 2),
                 (ACTION_STATE, 2)
             ]
@@ -477,7 +560,7 @@ mod tests {
             &snapshot(BridgeState::Running, vec![route("r", "out", 2, 0)]),
             AUDIT_WINDOW_MS + 1,
         );
-        let failed = by_action(&rows, ACTION_DELIVERY_FAILED);
+        let failed = by_action(&rows, ACTION_DELIVERY_RETRY);
         assert_eq!((failed.len(), failed[0].count), (1, 2));
     }
 

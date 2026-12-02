@@ -380,6 +380,15 @@ test('keys for a topic administrator who is not the server administrator: messag
   assert.equal(accessCount({ acl: ACL, keys: KEYS }, { instanceId: INSTANCE, orgId: ORG }), 8);
 });
 
+test('the counter leaves out a bridge key when the key list can tell it apart, and keeps the count when it cannot', () => {
+  const where = { instanceId: INSTANCE, orgId: ORG };
+  const locked = KEYS.map((k) => (k.keyId === 'k-portal' ? { ...k, bridgeLocked: true } : k));
+  const referenced = KEYS.map((k) => (k.keyId === 'k-lis' ? { ...k, bridge: { instanceId: INSTANCE, bridgeId: 'b1', name: 'LIS', kind: 'kafka' } } : k));
+  assert.equal(accessCount({ acl: ACL, keys: locked }, where), 7);
+  assert.equal(accessCount({ acl: ACL, keys: referenced }, where), 7);
+  assert.equal(accessCount({ acl: ACL, keys: null }, where), 7, 'without the key list nothing marks a bridge key');
+});
+
 test('a key\'s requests carry the exact scope ids: the topic of this instance and organisation, the patterns of this instance', () => {
   assert.deepEqual(buildKeyCreateRequest(where, { name: '  Portal wyników pacjenta ', rights: { readMessages: true, writeMessages: false, readSchemas: true, writeSchemas: false } }), {
     name: 'Portal wyników pacjenta',
@@ -429,11 +438,14 @@ test('the section for the server administrator: both cards, "Nadaj dostęp", "Wy
   assert.equal(norm(host.querySelector('[data-role="subjects-foot"]').textContent), '- nie ustawiono tutaj: decyduje rola w organizacji. „Zabroniono” wygrywa z „pozwolono” z grupy.');
   const keysTable = host.querySelector('[data-role="keys"]');
   assert.deepEqual([...keysTable.querySelectorAll('tf-column')].map((c) => c.getAttribute('label')), ['System', 'Prawa', 'Ostatnio użyty']);
-  assert.equal(keysTable.rows.length, 3);
-  const keyActions = keysTable.rowActions(keysTable.rows[2], 2);
+  assert.equal(keysTable.rows.length, 2, 'the key that only reaches the message patterns waits in its own group');
+  const schemaOnly = host.querySelector('[data-role="schema-keys-table"]');
+  assert.equal(schemaOnly.rows.length, 1);
+  assert.equal(host.querySelector('[data-role="schema-keys"]').hidden, false);
+  const keyActions = schemaOnly.rowActions(schemaOnly.rows[0], 0);
   assert.deepEqual([...keyActions.querySelectorAll('tf-button')].map((b) => b.textContent), ['Zmień', 'Unieważnij']);
   keyActions.querySelector('[data-act="key-revoke"]').click();
-  assert.deepEqual(moves.at(-1), { kind: 'key-revoke', keyId: 'k-lis' });
+  assert.deepEqual(moves.at(-1), { kind: 'key-revoke', keyId: 'k-schemas' });
   assert.ok(host.querySelector('[data-go="key-issue"]'));
   assert.ok(host.querySelector('[data-go="access-grant"]'));
   assert.equal(host.querySelector('[data-role="keys-who"]').hidden, true);

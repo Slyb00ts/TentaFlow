@@ -31,6 +31,7 @@ import { CONSUMER_SECTIONS } from '/js/modules/tentabus/routes.js';
 import { isLagging, isPausedWithBacklog, lagWording } from '/js/modules/tentabus/alerts.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import { valueRow, settingsCard } from '/js/modules/tentabus/topic-settings.js';
+import { TB as TBB, bridgeConsumerLabel, bridgeConsumerStop, orphanConsumerLabel } from '/js/modules/tentabus/bridge-model.js';
 import { commitModeLabel, commitModeHint } from '/js/modules/tentabus/consumers.js';
 import { partitionPlace, lastRead, lastMessage } from '/js/modules/tentabus/offset-move.js';
 import { headerText } from '/js/modules/tentabus/payload.js';
@@ -220,24 +221,29 @@ function act(ctx, el) {
 function paintPage(body, view, ctx) {
   const { detail, topicDetail } = view.data;
   const access = topicDetail?.access || { canRead: false, canWrite: false, canAdmin: false };
+  const bridgeLock = view.bridgeLock || null;
   const canAdmin = Boolean(access.canAdmin);
   const section = CONSUMER_SECTIONS.includes(view.section) ? view.section : CONSUMER_SECTIONS[0];
   const live = (view.stats?.groups || []).find((g) => g.group === view.group && g.topic === view.topic) || null;
   const paused = live ? Boolean(live.paused) : Boolean(detail.paused);
 
   const title = body.querySelector('.tb-title');
-  setText(title, consumerLabel(detail));
+  const orphan = !bridgeLock ? view.bridgeOrphan || null : null;
+  setText(title, bridgeLock ? bridgeConsumerLabel(bridgeLock) : orphan ? orphanConsumerLabel(orphan) : consumerLabel(detail));
   title.classList.toggle('mono', !isKeyGroup(detail));
-  setText(body.querySelector('[data-role="desc"]'), consumerSubline(view.topic));
+  setText(body.querySelector('[data-role="desc"]'), bridgeLock ? TBB('integ.consumers.subline', { topic: view.topic }) : orphan ? TBB('integ.consumers.orphan_sub') : consumerSubline(view.topic));
   const actions = body.querySelector('[data-role="actions"]');
+  const openBridge = bridgeLock ? `<tf-button variant="secondary" icon="network" data-go="bridge-open" data-role="bridge-open">${escapeHtml(TBB('integ.consumers.open_bridge'))}</tf-button>` : '';
   patchHtml(actions, canAdmin
-    ? `<tf-button variant="secondary" icon="${paused ? 'play' : 'pause'}" data-go="${paused ? 'resume' : 'pause'}" data-role="toggle">${escapeHtml(T(paused ? 'consumers.resume' : 'consumers.pause'))}</tf-button>`
-    : `<div class="tb-title-note">${escapeHtml(whoCanChangeConsumer(view.topic, topicDetail?.adminLabels))}</div>`);
+    ? `${openBridge}<tf-button variant="secondary" icon="${paused ? 'play' : 'pause'}" data-go="${paused ? 'resume' : 'pause'}" data-role="toggle">${escapeHtml(T(paused ? 'consumers.resume' : 'consumers.pause'))}</tf-button>`
+    : `${openBridge}<div class="tb-title-note">${escapeHtml(whoCanChangeConsumer(view.topic, topicDetail?.adminLabels))}</div>`);
   // Only the node that leads the topic keeps the pause and the reading places: elsewhere the controls wait, naming that node.
   const elsewhere = leaderElsewhere(view.topic, view.replicaTopics, view.nodes)?.node || '';
   const toggle = actions.querySelector('[data-role="toggle"]');
-  setAttr(toggle, 'disabled', view.busy === true || Boolean(elsewhere));
-  setAttr(toggle, 'title', elsewhere ? T('consumers.leader_elsewhere', { node: elsewhere }) : null);
+  // A consumer of a deleted route is swept by the server: it cannot be paused, only resumed when it already was.
+  const orphanLocked = Boolean(orphan) && !paused;
+  setAttr(toggle, 'disabled', view.busy === true || Boolean(elsewhere) || orphanLocked);
+  setAttr(toggle, 'title', elsewhere ? T('consumers.leader_elsewhere', { node: elsewhere }) : orphanLocked ? TBB('integ.consumers.orphan_sub') : null);
 
   const menu = body.querySelector('[data-role="menu"]');
   setAttr(menu.querySelector('tf-tab#position'), 'count', fmtCount((detail.partitions || []).length));
@@ -269,7 +275,7 @@ function noticeHtml(notice) {
 // Stan
 // ---------------------------------------------------------------------------
 
-function tiles(host, k, nowMs) {
+function tiles(host, k, nowMs, stop = null) {
   const rate = rateText(k.ratePerMin);
   let waitingDelta;
   let waitingTone = 'neutral';
@@ -316,9 +322,9 @@ function tiles(host, k, nowMs) {
       attrs: {
         label: T('consumer.kpi_state'),
         icon: 'check',
-        value: T(k.paused ? 'consumers.state_paused' : 'consumers.state_running'),
-        accent: k.paused ? 'warning' : 'success',
-        delta: k.paused ? T('consumer.kpi_state_paused') : T('consumer.kpi_state_running', { mode: commitModeLabel(k.commitMode) }),
+        value: !k.paused && stop ? TBB(`integ.consumers.stop_${stop}`) : T(k.paused ? 'consumers.state_paused' : 'consumers.state_running'),
+        accent: k.paused || stop ? 'warning' : 'success',
+        delta: k.paused ? T('consumer.kpi_state_paused') : stop ? '' : T('consumer.kpi_state_running', { mode: commitModeLabel(k.commitMode) }),
         'delta-position': 'under-value',
       },
     },
@@ -437,7 +443,7 @@ function paintStateSection(host, view) {
   patchHtml(replicaNote, replicaNoteHtml('values', noteShown));
   const topicStats = (stats?.topics || []).find((t) => t.topic === view.topic) || null;
   const k = consumerKpis({ live, detail: data.detail, topicStats, dlq: data.dlq, samples: data.samples, nowMs, sla: data.sla ?? null });
-  tiles(host.querySelector('[data-role="kpi"]'), k, nowMs);
+  tiles(host.querySelector('[data-role="kpi"]'), k, nowMs, bridgeConsumerStop(view.bridgeLock));
 
   const alerts = consumerAlerts({ live, kpis: k, nowMs });
   const list = host.querySelector('[data-role="alerts"]');

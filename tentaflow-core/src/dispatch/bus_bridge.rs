@@ -25,10 +25,10 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use tentaflow_protocol::{
     BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeErrorWire,
-    BusBridgeHistoryPointWire, BusBridgeJournalEntryWire, BusBridgeNodeStatusWire,
-    BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire, BusBridgeSecretInputWire,
-    BusBridgeSecretWire, BusBridgeSummaryWire, BusBridgeTestStepWire, BusPayload, ProtocolError,
-    ProtocolErrorCode,
+    BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
+    BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
+    BusBridgeSecretInputWire, BusBridgeSecretWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
+    BusPayload, ProtocolError, ProtocolErrorCode,
 };
 
 use super::{
@@ -143,6 +143,7 @@ fn route_from_wire(w: &BusBridgeRouteWire) -> Result<BridgeRoute, ProtocolError>
         mapping: parse_value("mapping_json", &w.mapping_json)?,
         loop_guard: parse_value("loop_guard_json", &w.loop_guard_json)?,
         on_reject: parse_value("on_reject_json", &w.on_reject_json)?,
+        created_at_ms: None,
     })
 }
 
@@ -636,6 +637,7 @@ fn node_status_wire(
 ) -> BusBridgeNodeStatusWire {
     let local = ctx.state.local_node_id.as_ref();
     let is_local = snapshot.node_id == local || snapshot.node_id == "local";
+    let (detail_code, detail) = status::split_detail(snapshot.detail.as_deref());
     BusBridgeNodeStatusWire {
         node_label: super::super::app_route::node_display_name_in(
             &ctx.state,
@@ -648,29 +650,34 @@ fn node_status_wire(
         generation: snapshot.generation,
         state: snapshot.state.as_str().to_string(),
         since_ms: snapshot.since_ms,
-        detail: snapshot.detail.clone(),
+        detail,
+        detail_code,
         cert_expires_ms: snapshot.cert_expires_ms,
         routes: snapshot
             .routes
             .iter()
-            .map(|r| BusBridgeRouteStatusWire {
-                route_id: r.route_id.clone(),
-                direction: r.direction.clone(),
-                topic: r.topic.clone(),
-                state: r.state.as_str().to_string(),
-                since_ms: r.since_ms,
-                detail: r.detail.clone(),
-                lag: r.lag,
-                msgs: r.msgs,
-                bytes: r.bytes,
-                errors: r.errors,
-                rejected: r.rejected,
-                dropped: r.dropped,
-                loop_dropped: r.loop_dropped,
-                gap_msgs: r.gap_msgs,
-                inflight_bytes: r.inflight_bytes,
-                last_ok_ms: r.last_ok_ms,
-                last_error: r.last_error.as_ref().map(|e| error_wire(e, &r.route_id)),
+            .map(|r| {
+                let (detail_code, detail) = status::split_detail(r.detail.as_deref());
+                BusBridgeRouteStatusWire {
+                    route_id: r.route_id.clone(),
+                    direction: r.direction.clone(),
+                    topic: r.topic.clone(),
+                    state: r.state.as_str().to_string(),
+                    since_ms: r.since_ms,
+                    detail,
+                    detail_code,
+                    lag: r.lag,
+                    msgs: r.msgs,
+                    bytes: r.bytes,
+                    errors: r.errors,
+                    rejected: r.rejected,
+                    dropped: r.dropped,
+                    loop_dropped: r.loop_dropped,
+                    gap_msgs: r.gap_msgs,
+                    inflight_bytes: r.inflight_bytes,
+                    last_ok_ms: r.last_ok_ms,
+                    last_error: r.last_error.as_ref().map(|e| error_wire(e, &r.route_id)),
+                }
             })
             .collect(),
         protocol: snapshot.protocol.clone(),
@@ -747,7 +754,7 @@ fn summary_of(
         .filter(|s| now.saturating_sub(s.ts_ms) <= STALE_AFTER_MS)
         .collect();
     let top = fresh.iter().max_by_key(|s| urgency(s.state));
-    let (state, state_since_ms, state_detail) = match top {
+    let (state, state_since_ms, raw_detail) = match top {
         Some(s) => (s.state.as_str().to_string(), s.since_ms, s.detail.clone()),
         None if !row.enabled => (
             BridgeState::BridgeDisabled.as_str().to_string(),
@@ -756,6 +763,7 @@ fn summary_of(
         ),
         None => ("no_report".to_string(), row.updated_at_ms, None),
     };
+    let (state_detail_code, state_detail) = status::split_detail(raw_detail.as_deref());
     let mut last_error: Option<BusBridgeErrorWire> = None;
     for snapshot in &fresh {
         for route in &snapshot.routes {
@@ -798,6 +806,7 @@ fn summary_of(
         created_at_ms: row.created_at_ms,
         updated_at_ms: row.updated_at_ms,
         created_by_label: row.created_by.as_deref().and_then(|a| labels.actor(a)),
+        state_detail_code,
     }
 }
 
@@ -1197,10 +1206,39 @@ pub(super) async fn bridge_route_remove_v1(
     if config.routes.len() == before {
         return Err(ProtocolError::not_found("bus.bridge_route_not_found"));
     }
+    let consumers = route_consumer_groups(&g.svc, &row.key_uid, Some(&route_id)).await?;
     apply_config(ctx, &g, &row, config, expected_updated_at_ms).await?;
     Ok(BusPayload::BridgeRouteRemoveResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
+        consumers_removed: consumers,
     })
+}
+
+/// How many consumer groups the out pumps of a bridge's key (of one route
+/// when `route_id` is given) hold on this node: the groups that go with the
+/// route (or the bridge). The supervisor of this node deletes them within a
+/// tick or two, as soon as its pumps have ended; a replica deletes its copy
+/// through the orphan sweep after the grace period. The handler does not
+/// delete them itself: a pump that still runs would commit into them again.
+async fn route_consumer_groups(
+    svc: &Arc<BusService>,
+    key_uid: &str,
+    route_id: Option<&str>,
+) -> Result<u32, ProtocolError> {
+    let prefix = match route_id {
+        Some(route) => crate::bus::bridge::pump::out_group(key_uid, route),
+        None => format!("k:{key_uid}.br-"),
+    };
+    let svc = svc.clone();
+    run_blocking(move || {
+        svc.group_ids_with_prefix(&prefix)
+            .map(|groups| {
+                let distinct: BTreeSet<_> = groups.into_iter().collect();
+                u32::try_from(distinct.len()).unwrap_or(u32::MAX)
+            })
+            .map_err(|e| db_err("bridge consumer groups", anyhow::anyhow!("{e}")))
+    })
+    .await
 }
 
 pub(super) async fn bridge_delete_v1(
@@ -1218,6 +1256,7 @@ pub(super) async fn bridge_delete_v1(
             "bus.bridge_confirm_name_mismatch",
         ));
     }
+    let consumers = route_consumer_groups(&g.svc, &row.key_uid, None).await?;
     let (ctx2, g2) = (ctx.clone(), g.clone());
     let removal = run_blocking(move || {
         store::delete_bridge(
@@ -1236,7 +1275,38 @@ pub(super) async fn bridge_delete_v1(
             rights_removed: u32::try_from(removal.rights_removed).unwrap_or(u32::MAX),
             policies_removed: u32::try_from(removal.policies_removed).unwrap_or(u32::MAX),
             key_kept: removal.key_kept,
+            consumers_removed: consumers,
         },
+    })
+}
+
+/// Switches the key of a bridge on or off. Off: the supervisor of every node
+/// stops the bridge within a tick and reports `key_disabled`; on: it comes
+/// back by itself. Rights, secrets and routes stay as they are.
+pub(super) async fn bridge_key_set_active_v1(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bridge_id: String,
+    active: bool,
+) -> Result<BusPayload, ProtocolError> {
+    let g = gate_bridge(ctx, instance_id)?;
+    let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
+    run_blocking(move || {
+        load_row(&ctx2, &g2, &id)?;
+        store::set_key_active(
+            &ctx2.state.db,
+            g2.instance.as_str(),
+            &g2.org_id,
+            &id,
+            active,
+            actor(&g2, &ctx2),
+        )
+        .map(|_| ())
+        .map_err(map_store_error)
+    })
+    .await?;
+    Ok(BusPayload::BridgeKeySetActiveResponse {
+        bridge: detail_response(ctx, &g, bridge_id).await?,
     })
 }
 
@@ -1413,13 +1483,95 @@ fn journal_of(
     let labels = SubjectLabels::resolve(&ctx.state.db, &g.org_id, &[], &actors)?;
     Ok(rows
         .into_iter()
-        .map(|(ts, user, action, details)| BusBridgeJournalEntryWire {
-            ts,
-            action,
-            actor_label: user.as_deref().and_then(|u| labels.actor(u)),
-            details: details.unwrap_or_default(),
+        .map(|(ts, user, action, details)| {
+            let details = details.unwrap_or_default();
+            BusBridgeJournalEntryWire {
+                ts_ms: parse_audit_time(&ts),
+                code: action
+                    .strip_prefix("bus.bridge.")
+                    .unwrap_or(&action)
+                    .to_string(),
+                facts: journal_facts(&details),
+                ts,
+                action,
+                actor_label: user.as_deref().and_then(|u| labels.actor(u)),
+                details,
+            }
         })
         .collect())
+}
+
+/// Unix milliseconds of the audit log's `YYYY-MM-DD HH:MM:SS` (UTC); 0 when
+/// the text is not in that shape.
+fn parse_audit_time(ts: &str) -> i64 {
+    chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S")
+        .map(|t| t.and_utc().timestamp_millis())
+        .unwrap_or(0)
+}
+
+/// The keys of an audit row's details that a client may show, and no others:
+/// no route id, no key uid, no generation, no mapping.
+const JOURNAL_FACT_KEYS: &[&str] = &[
+    "name",
+    "enabled",
+    "topic",
+    "direction",
+    "hosts_changed",
+    "options_changed",
+    "tls_changed",
+    "auth_changed",
+    "limits_changed",
+    "environment_changed",
+    "secret",
+    "reason",
+    "from",
+    "to",
+    "count",
+    "attempted",
+    "rights_removed",
+    "policies_removed",
+    "key_kept",
+    "ok",
+    "code",
+    "last",
+];
+
+/// A fact value is one short token: clipped, control characters dropped.
+fn fact_value(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
+/// The facts of an audit row's details: a JSON object (the newer rows) or
+/// `key=value` words (the older ones). A list value becomes its length, so
+/// `rights_removed` reads as a count.
+pub(super) fn journal_facts(details: &str) -> Vec<BusBridgeFactWire> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(details) {
+        for (key, value) in map {
+            let text = match value {
+                Value::String(s) => s,
+                Value::Bool(b) => if b { "yes" } else { "no" }.to_string(),
+                Value::Number(n) => n.to_string(),
+                Value::Array(items) => items.len().to_string(),
+                _ => continue,
+            };
+            pairs.push((key, text));
+        }
+    } else {
+        for word in details.split_whitespace() {
+            if let Some((key, value)) = word.split_once('=') {
+                pairs.push((key.to_string(), value.to_string()));
+            }
+        }
+    }
+    pairs
+        .into_iter()
+        .filter(|(key, _)| JOURNAL_FACT_KEYS.contains(&key.as_str()))
+        .map(|(key, value)| BusBridgeFactWire {
+            key,
+            value: fact_value(&value),
+        })
+        .collect()
 }
 
 pub(super) async fn bridge_status_v1(

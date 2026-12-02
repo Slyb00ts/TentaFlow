@@ -36,6 +36,14 @@ export function windowEl({ title, icon, width, cls }) {
 }
 
 /**
+ * The error a multi-step save throws when a later step failed after an earlier one succeeded: `saved` and `notSaved`
+ * name the steps (keys of `partial.what`), `result` is what the steps that went through returned.
+ */
+export function partialSave(result, saved, notSaved, cause) {
+  return Object.assign(new Error('partial save'), { partial: { result, saved, notSaved }, cause });
+}
+
+/**
  * One window with fields. `fields()` = the body's controls (markup), `wire(win,
  * sync)` attaches their handlers and calls `sync()` on every change,
  * `draft(win)` = the values the controls hold now (or `null` when one is not
@@ -73,6 +81,9 @@ export function openChangeWindow({
   document.body.appendChild(win);
   let busy = false;
   let refusedSig = null;
+  // Fields that hold no value in the draft (a password being typed, a file picked) still count as an edit: a refusal unlocks on any of them.
+  let edits = 0;
+  const sigOf = (d) => `${JSON.stringify(d)}#${edits}`;
   const saveBtn = win.querySelector('[data-act="save"]');
   const cancelBtn = win.querySelector('[data-act="cancel"]');
   const errEl = win.querySelector('[data-role="error"]');
@@ -91,7 +102,7 @@ export function openChangeWindow({
         : changed(d)
           ? `${sprite('info')}<div><b>${escapeHtml(willHappen)}</b> ${lines.map(escapeHtml).join(' ')}</div>`
           : `${sprite('info')}<div>${escapeHtml(T('settings.nothing_changed'))}</div>`);
-    if (refusedSig != null && JSON.stringify(d) !== refusedSig) {
+    if (refusedSig != null && sigOf(d) !== refusedSig) {
       refusedSig = null;
       errEl.hidden = true;
     }
@@ -107,8 +118,8 @@ export function openChangeWindow({
   // (the draft is then `null`); an untouched window is not.
   let touched = false;
   const body = win.querySelector('[slot="body"]');
-  body.addEventListener('input', () => { touched = true; }, true);
-  body.addEventListener('change', () => { touched = true; }, true);
+  body.addEventListener('input', () => { touched = true; edits += 1; }, true);
+  body.addEventListener('change', () => { touched = true; edits += 1; }, true);
   const dirty = () => {
     const d = draft(win);
     return touched && (d == null || changed(d));
@@ -135,6 +146,13 @@ export function openChangeWindow({
     try {
       result = await save(d);
     } catch (err) {
+      // A later step failed after an earlier one was stored: nothing is left to retry as it was, so the window closes
+      // and the page says what was saved and what was not.
+      if (err?.partial) {
+        win.close(true);
+        onSaved(d, { ...(err.partial.result || {}), partial: { saved: err.partial.saved, notSaved: err.partial.notSaved, reason: describeError(err.cause || err) } });
+        return;
+      }
       busy = false;
       sync();
       const text = errEl.querySelector('[data-role="error-text"]');
@@ -143,7 +161,7 @@ export function openChangeWindow({
       errEl.hidden = false;
       // A long form pushes the refusal below the fold of the window.
       errEl.scrollIntoView?.({ block: 'nearest' });
-      refusedSig = JSON.stringify(d);
+      refusedSig = sigOf(d);
       sync();
       return;
     }

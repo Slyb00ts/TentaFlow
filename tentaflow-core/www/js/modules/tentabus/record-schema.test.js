@@ -35,24 +35,27 @@ test('a record with a schema id shows it with "Pokaż wzór"; id 0 is withheld o
   assert.equal(hasSchemaRef({ schemaRefId: 0 }), false);
   assert.equal(hasSchemaRef({}), false);
   const block = document.createElement('div');
-  block.innerHTML = recordSchemaHtml({ schemaRefId: 4242 });
+  block.innerHTML = recordSchemaHtml({ schemaRefId: 4242 }, { binary: true });
   assert.equal(norm(block.querySelector('.tb-record-schema-head span').textContent), 'Wzór wiadomości: numer 4242');
   assert.equal(block.querySelector('[data-act="show-schema"]').textContent, 'Pokaż wzór');
   assert.match(block.textContent, /zakodowana pod-schematem, czyli wzorem bez ukrytych pól/);
-  block.innerHTML = recordSchemaHtml({ schemaRefId: 4242 }, { empty: true });
+  block.innerHTML = recordSchemaHtml({ schemaRefId: 4242 }, { empty: true, binary: true });
   assert.match(block.textContent, /Zasada nie pokazuje żadnego pola wiadomości/);
   block.innerHTML = recordSchemaHtml({ schemaRefId: 0 }, { empty: true, binary: true });
   assert.match(block.querySelector('[data-role="record-schema-withheld"]').textContent, /Treść wstrzymana/);
   assert.equal(recordSchemaHtml({ schemaRefId: 0 }, { empty: true }), '', 'an empty body of a text topic is just empty');
   assert.equal(recordSchemaHtml({ schemaRefId: 0 }, { empty: false, binary: true }), '', 'a body that is there is not withheld');
   assert.equal(recordSchemaHtml({}, { empty: true, binary: true }), '', 'a server that does not send the id says nothing');
+  // A JSON topic's record carries a hash in the same field and the server refuses the question for it: no block, no button.
+  assert.equal(recordSchemaHtml({ schemaRefId: 1831958856 }), '');
+  assert.equal(recordSchemaHtml({ schemaRefId: 1831958856 }, { empty: false, binary: false }), '');
 });
 
 test('"Pokaż wzór" asks for the id of the block, titles a sub-schema and the pattern differently, and folds away on the second click', async () => {
   const asked = [];
   const root = document.createElement('div');
   document.body.appendChild(root);
-  root.innerHTML = recordSchemaHtml({ schemaRefId: 4242 });
+  root.innerHTML = recordSchemaHtml({ schemaRefId: 4242 }, { binary: true });
   wireRecordSchema(root, { load: async (id) => { asked.push(id); return asked.length === 1 ? SUB : FULL; }, describeError: String });
   const button = () => root.querySelector('[data-act="show-schema"]');
   button().click();
@@ -74,7 +77,7 @@ test('"Pokaż wzór" asks for the id of the block, titles a sub-schema and the p
 test('a schema the server no longer serves is said in words; any other failure is worded by the screen', async () => {
   const root = document.createElement('div');
   document.body.appendChild(root);
-  root.innerHTML = recordSchemaHtml({ schemaRefId: 7 });
+  root.innerHTML = recordSchemaHtml({ schemaRefId: 7 }, { binary: true });
   let failure = new Error('protocol error BadRequest: bus.schema_not_found: schema not found');
   wireRecordSchema(root, { load: async () => { throw failure; }, describeError: () => 'Brak uprawnień do tej operacji.' });
   root.querySelector('[data-act="show-schema"]').click();
@@ -117,6 +120,20 @@ test('the message browser shows the schema of a binary record for a reader who m
   });
   await settle();
   assert.equal(old.querySelector('[data-role="record-schema"]'), null);
+});
+
+test('a JSON topic whose record carries a hash gets no "Pokaż wzór": the server refuses that question', async () => {
+  closeAll();
+  const win = openMessagePreview({
+    instanceId: 'tentabus-1', topic: 'wyniki-lab', partitionCount: 1, binaryTopic: false,
+    loadPartitions: async () => [{ partition: 0, earliestOffset: 0, highWatermark: 3 }],
+    loadRecordSchema: async () => { throw new Error('bus.invalid_argument'); },
+    browse: async () => ({ records: [{ partition: 0, offset: 2, timestampMs: Date.now(), key: enc('k'), payloadPreview: enc('{"a":1}'), headers: [], truncated: false, isBlobRef: false, schemaRefId: 1831958856 }], partitions: [{ partition: 0, earliestOffset: 0, highWatermark: 3, nextOffset: 3, hasMore: false }] }),
+  });
+  await settle();
+  assert.equal(win.querySelector('[data-act="show-schema"]'), null);
+  assert.doesNotMatch(win.textContent, /numer 1831958856/);
+  closeAll();
 });
 
 function dlqRecord({ payload, schemaRefId }) {

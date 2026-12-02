@@ -26,7 +26,7 @@ import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { setAttr, setText, patchHtml, setClass } from '/js/lib/dom-patch.js';
 import { fmtCount, fmtElapsed, loadErrorKind, consumerLabel } from '/js/modules/tentabus/format.js';
-import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
+import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
 import { shellCounts, instanceNodes, userTopics, userRate, busHealth } from '/js/modules/tentabus/model.js';
 import { laggingReplicas, isLagging, lagSeriesKey } from '/js/modules/tentabus/alerts.js';
@@ -58,6 +58,12 @@ import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { openOffsetMove, movedText } from '/js/modules/tentabus/offset-move.js';
 import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
 import { openUnprocessedView, openRetryOne, openDiscardOne, openRetryAll } from '/js/modules/tentabus/unprocessed-windows.js';
+import { drawBridges } from '/js/modules/tentabus/bridges.js';
+import { drawBridgeDetail } from '/js/modules/tentabus/bridge-detail.js';
+import { openBridgeWizard } from '/js/modules/tentabus/bridge-wizard.js';
+import { bridgeApi } from '/js/modules/tentabus/bridge-api.js';
+import * as Bridge from '/js/modules/tentabus/bridge-model.js';
+import { openConnectionWindow, openPasswordWindow, openCertificateWindow, openPauseWindow, openEnableWindow, openDeleteWindow, openTestWindow, openRouteWindow, openRouteRemoveWindow, openTopicDeleteBlocked, openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
 import '/js/components/tf-breadcrumb.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-tabs.js';
@@ -79,14 +85,15 @@ const REPLICA_POLL_MS = 10_000;
 // The consumer page carries the SLA tiles, which the other SLA cards refresh every 5 s.
 const CONSUMER_POLL_MS = 5000;
 const TABS = MAIN_TABS;
-const TAB_ICONS = { overview: 'gauge', topics: 'share', groups: 'users', dlq: 'inbox', schemas: 'file-code', replication: 'branch' };
+const TAB_ICONS = { overview: 'gauge', topics: 'share', groups: 'users', dlq: 'inbox', schemas: 'file-code', replication: 'branch', bridges: 'network' };
 // The mutually-exclusive views `#tb-panel` can show (six tabs, a topic's
 // page, a consumer's page, a message pattern's page) - each gets its OWN
 // persistent container (`ensureViewContainer`)
 // so switching between them shows/hides existing DOM instead of tearing it
 // down and rebuilding it, keeping scroll position, in-progress search text,
 // table sort and focus intact across a tab switch.
-const VIEW_SLOTS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'detail', 'consumer', 'schema', 'replication'];
+const VIEW_SLOTS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'detail', 'consumer', 'schema', 'replication', 'bridges', 'bridge'];
+const BRIDGE_POLL_MS = 5000;
 // "Ponów wszystkie" republishes up to 500 messages one by one on the server.
 const RETRY_ALL_TIMEOUT_MS = 120_000;
 // =============================================================================
@@ -339,6 +346,11 @@ const state = {
   // What the frame (header card, tab counters) and Przegląd read beside the
   // stats snapshot - see `freshShellState`.
   shell: freshShellState(),
+  // Mostki (TB-07): the list, the open bridge and the notice over them.
+  bridges: freshBridges(),
+  bridge: freshBridge(),
+  // The details of the bridges a topic's page names (their routes), by bridge id.
+  bridgeDetails: new Map(),
 };
 
 // The unprocessed messages the tab and a topic's section show: per topic its
@@ -378,6 +390,14 @@ function freshSchemaPage() {
 
 // `null` = that source has not answered yet (the figure is left out), never
 // a guessed zero.
+function freshBridges() {
+  return { list: null, blockers: [], error: null, denied: false, prev: new Map(), rates: new Map(), starting: new Map(), notice: null, loaded: false };
+}
+
+function freshBridge(name = null) {
+  return { name, id: null, detail: null, status: null, history: null, journal: null, policies: new Map(), error: null, notice: null, loading: false };
+}
+
 function freshShellState() {
   return {
     instances: [],
@@ -560,11 +580,12 @@ const TentaBusScreen = {
       if (route.corr || route.offset != null) openTopicPreview(route.topic, { correlation: route.corr, partition: route.partition, from: route.offset });
     } else if (route.group && route.groupTopic) openConsumer(route.group, route.groupTopic, route.section);
     else if (route.subject) openSchema(route.subject);
+    else if (route.bridge) openBridge(route.bridge, route.section);
     loadShellMeta();
     startStatsPolling();
     // Task 3: groups load together with topics so every counter reads the
     // same lists regardless of which tab is open first.
-    await Promise.all([loadTopics(), loadGroups()]);
+    await Promise.all([loadTopics(), loadGroups(), loadBridges()]);
   },
 
   unmount() {
@@ -600,6 +621,10 @@ const TentaBusScreen = {
     state.unprocessed = freshUnprocessed();
     unprocessedTurns.clear();
     unprocessedLoads.clear();
+    state.bridges = freshBridges();
+    state.bridge = freshBridge();
+    state.bridgeDetails = new Map();
+    bridgeTurn += 1;
     state.shell = freshShellState();
   },
 };
@@ -682,6 +707,9 @@ function paintCrumbs() {
     } else if (state.view?.kind === 'schema-detail') {
       items.push({ label: tabLabel, act: 'schemas', href: href({ tab: 'schemas' }) });
       items.push({ label: state.view.subject });
+    } else if (state.view?.kind === 'bridge-detail') {
+      items.push({ label: tabLabel, act: 'bridges', href: href({ tab: 'bridges' }) });
+      items.push({ label: state.view.name });
     } else {
       items.push({ label: tabLabel });
     }
@@ -717,6 +745,7 @@ function syncLocation() {
   let section = null;
   if (state.view?.kind === 'topic-detail') section = currentSection();
   else if (consumer) section = consumer.section;
+  else if (state.view?.kind === 'bridge-detail') section = state.view.section;
   Router.replaceParams(routeParams({
     instance: state.instanceId,
     tab: state.tab,
@@ -725,6 +754,7 @@ function syncLocation() {
     group: consumer?.group || null,
     groupTopic: consumer?.topic || null,
     subject: state.view?.kind === 'schema-detail' ? state.view.subject : null,
+    bridge: state.view?.kind === 'bridge-detail' ? state.view.name : null,
   }));
 }
 
@@ -798,7 +828,7 @@ function paintShell() {
   const tabs = byId('tb-tabs');
   if (tabs) {
     setClass(tabs, 'is-stale', stale);
-    const tabCount = { topics: counts.topics, groups: counts.groups, dlq: counts.dlq, schemas: counts.schemas, replication: counts.nodes };
+    const tabCount = { topics: counts.topics, groups: counts.groups, dlq: counts.dlq, schemas: counts.schemas, replication: counts.nodes, bridges: state.bridges.list ? state.bridges.list.length : null };
     for (const [id, value] of Object.entries(tabCount)) {
       setAttr(tabs.querySelector(`tf-tab#${id}`), 'count', value != null ? fmtCount(value) : null);
     }
@@ -863,7 +893,9 @@ async function refreshAll() {
   refreshStats();
   refreshReplicas();
   loadSubjects();
-  await Promise.all([loadTopics(), loadGroups()]);
+  state.bridges.denied = false;
+  await Promise.all([loadTopics(), loadGroups(), loadBridges()]);
+  if (state.view?.kind === 'bridge-detail') loadBridgeDetail({ force: true });
   if (state.view?.kind === 'topic-detail') {
     loadTopicDetail(state.view.name);
     if (state.detail?.access?.canAdmin) loadTopicAccess(state.view.name);
@@ -879,11 +911,28 @@ async function refreshAll() {
 }
 
 // What Przegląd and Wzory wiadomości read, and where their buttons lead.
+// The snapshot as Przegląd reads it: a bridge's consumers by the bridge and route they carry, never by their raw `br-` name,
+// and the groups of deleted routes left out (the server sweeps them; they are no lagging consumer).
+function overviewStats() {
+  const stats = state.stats;
+  if (!stats?.groups) return stats;
+  const bridges = bridgesWithRoutes();
+  const groups = [];
+  for (const g of stats.groups) {
+    if (Bridge.orphanBridgeGroup(g.group, bridges)) continue;
+    const hit = Bridge.bridgeOfGroup(g.group, bridges);
+    if (hit) { groups.push({ ...g, displayLabel: Bridge.bridgeConsumerLabel(hit) }); continue; }
+    const raw = /^k:[^.]+\.br-(.+)$/.exec(String(g.group));
+    groups.push(raw ? { ...g, displayLabel: I18n.t('tentabus_bridges.integ.consumers.bridge_generic', { route: raw[1].slice(0, 8) }) } : g);
+  }
+  return { ...stats, groups };
+}
+
 const tabContext = {
   view() {
     const sh = state.shell;
     return {
-      stats: state.stats,
+      stats: overviewStats(),
       error: sh.statsError,
       errorKind: sh.statsError ? loadErrorKind(sh.statsError) : null,
       topicList: state.topics,
@@ -894,11 +943,13 @@ const tabContext = {
       instanceLabel: state.instanceLabel,
       stale: Boolean(state.stats && sh.statsError),
       ratePoints: sh.ratePoints,
+      bridges: state.bridges.denied ? null : state.bridges.list,
       nowMs: Date.now(),
     };
   },
   go(action) {
-    if (action.kind === 'tab' && TABS.includes(action.tab)) setTab(action.tab);
+    if (action.kind === 'bridge') { setTab('bridges'); openBridge(action.name); }
+    else if (action.kind === 'tab' && TABS.includes(action.tab)) setTab(action.tab);
     else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(action.topic, DEFAULT_SECTION); }
     else if (action.kind === 'group') openConsumer(action.group, action.topic);
     else if (action.kind === 'dlq') {
@@ -913,6 +964,8 @@ function setTab(id) {
   if (state.view?.kind === 'topic-detail') closeTopicDetail();
   else if (state.view?.kind === 'consumer-detail') closeConsumer();
   else if (state.view?.kind === 'schema-detail') closeSchema();
+  else if (state.view?.kind === 'bridge-detail') closeBridge();
+  if (id !== 'bridges') state.bridges.notice = null;
   if (id !== 'topics') state.topicsNotice = null;
   if (id !== 'schemas') state.schemasNotice = null;
   if (id !== 'replication') { state.replicationNotice = null; state.justMoved = new Set(); }
@@ -920,7 +973,8 @@ function setTab(id) {
   state.tab = id;
   renderPanel();
   if (id === 'replication') refreshLeaderReturn(state.instanceId).then(() => { if (state.tab === 'replication' && !state.view) renderPanel(); });
-  if (id === 'groups' && state.groups == null) loadGroups();
+  // The list is asked again on every entry: a consumer that was swept since (a deleted route's group) must not stay on screen.
+  if (id === 'groups') { loadGroups(); ensureBridgeDetails(); }
   if (id === 'dlq') ensureUnprocessed();
 }
 
@@ -948,6 +1002,7 @@ function renderPanel() {
   if (state.view?.kind === 'topic-detail') activeKey = 'detail';
   else if (state.view?.kind === 'consumer-detail') activeKey = 'consumer';
   else if (state.view?.kind === 'schema-detail') activeKey = 'schema';
+  else if (state.view?.kind === 'bridge-detail') activeKey = 'bridge';
   let activeEl = null;
   for (const key of VIEW_SLOTS) {
     const el = ensureViewContainer(panel, key);
@@ -959,12 +1014,14 @@ function renderPanel() {
   if (activeKey === 'overview') { drawOverview(activeEl, tabContext); return; }
   if (activeKey === 'schemas') { drawSchemas(activeEl, schemasContext); return; }
   if (activeKey === 'schema') { drawSchemaDetail(activeEl, schemaContext); return; }
-  if (activeKey === 'detail') { drawTopicDetail(activeEl, detailContext); return; }
+  if (activeKey === 'detail') { drawTopicDetail(activeEl, detailContext); runPendingPreview(); return; }
   if (activeKey === 'topics') { drawTopics(activeEl, topicsContext); return; }
   if (activeKey === 'groups') { drawConsumers(activeEl, consumersContext); return; }
   if (activeKey === 'consumer') { drawConsumerDetail(activeEl, consumerContext); return; }
   if (activeKey === 'dlq') { drawUnprocessed(activeEl, unprocessedContext); return; }
   if (activeKey === 'replication') { drawReplication(activeEl, replicationContext); return; }
+  if (activeKey === 'bridges') { drawBridges(activeEl, bridgesContext); return; }
+  if (activeKey === 'bridge') { drawBridgeDetail(activeEl, bridgeContext); return; }
 }
 
 // Rebuilds `panel`'s skeleton only when switching CONTEXT within a view
@@ -1019,9 +1076,36 @@ function startStatsPolling() {
     }, CONSUMER_POLL_MS);
   };
   nextConsumer();
+  // The bridges (list and the open page) are read less often and not at all
+  // for a reader who may not manage them.
+  const bridgePoll = { timer: null };
+  state.shell.bridgePoll = bridgePoll;
+  const nextBridge = () => {
+    clearTimeout(bridgePoll.timer);
+    const fast = [...state.bridges.starting.values()].some((at) => Bridge.startingOpen(at));
+    bridgePoll.timer = setTimeout(async () => {
+      try {
+        if (!state.bridges.denied) {
+          await loadBridges();
+          if (state.view?.kind === 'bridge-detail') await loadBridgeDetail();
+        }
+      } finally {
+        if (state.shell.bridgePoll === bridgePoll) nextBridge();
+      }
+    }, fast ? Bridge.STARTING_FAST_POLL_MS : BRIDGE_POLL_MS);
+  };
+  bridgePoll.next = nextBridge;
+  nextBridge();
+}
+
+// A start has just been asked for: read the status every second for a while instead of every few seconds.
+function pollBridgesFast() {
+  state.shell.bridgePoll?.next?.();
 }
 
 function stopStatsPolling() {
+  if (state.shell.bridgePoll) clearTimeout(state.shell.bridgePoll.timer);
+  state.shell.bridgePoll = null;
   if (state.statsTimer) clearInterval(state.statsTimer);
   state.statsTimer = null;
   if (state.shell.replicaPoll) clearTimeout(state.shell.replicaPoll.timer);
@@ -1276,7 +1360,7 @@ const topicsContext = {
 };
 
 const describeBusDetail = (err) => busRefusalDetail(err?.message);
-const describeBusError = (err) => schemaKindMismatchText(err?.message) || busRefusalText(err?.message) || mapBusErrorMessage(err?.message, T, hintNodeName);
+const describeBusError = (err) => Bridge.bridgeErrorText(err?.message, hintNodeName) || schemaKindMismatchText(err?.message) || busRefusalText(err?.message) || mapBusErrorMessage(err?.message, T, hintNodeName);
 
 function topicByName(name) {
   return state.topics.find((t) => t.name === name) || null;
@@ -1348,9 +1432,20 @@ function openTopicPreview(name, initial = null) {
   });
 }
 
-function openTopicDeleteWindow(name) {
-  if (!canAdmin()) return;
+let topicDeleteOpening = false;
+async function openTopicDeleteWindow(name) {
+  if (!canAdmin() || topicDeleteOpening) return;
+  topicDeleteOpening = true;
+  try { await openTopicDeleteWindowNow(name); } finally { topicDeleteOpening = false; }
+}
+
+async function openTopicDeleteWindowNow(name) {
   const instanceId = state.instanceId;
+  // A topic with a bridge route is refused before anything is typed; a bridge whose config is not loaded yet is read first.
+  await ensureBridgeDetails();
+  if (state.instanceId !== instanceId) return;
+  const users = Bridge.bridgesUsingTopic(state.bridges.list, state.bridgeDetails, name);
+  if (users.length) { openTopicDeleteBlocked({ topic: name, users }); return; }
   const topic = topicByName(name) || state.detail?.topic || { name, partitions: 0 };
   const consumers = (state.stats?.groups || []).filter((g) => g.topic === name && !isInternalGroupId(g.group)).map((g) => g.group);
   openTopicDelete({
@@ -1403,10 +1498,12 @@ function openTopicDetail(name, section = DEFAULT_SECTION) {
   state.view = { kind: 'topic-detail', name, section: TOPIC_SECTIONS.includes(section) ? section : DEFAULT_SECTION };
   renderPanel();
   loadTopicDetail(name);
+  ensureBridgeDetails();
   ensureUnprocessed();
 }
 
 function closeTopicDetail() {
+  pendingPreview = null;
   state.view = null;
   state.detail = null;
   state.detailError = null;
@@ -1502,6 +1599,8 @@ const detailContext = {
       unprocessed: state.unprocessed.byTopic.get(state.view.name) ?? null,
       unprocessedShown: state.unprocessed.sectionShown,
       accessData: state.access.topic === state.view.name ? state.access : null,
+      bridges: state.bridges.denied ? null : state.bridges.list,
+      bridgeDetails: state.bridgeDetails,
       hidingData: state.hiding.topic === state.view.name ? state.hiding : null,
       schemaProblem: state.schemaCheck.topic === state.view.name ? state.schemaCheck.problem : null,
       instanceId: state.instanceId,
@@ -1514,6 +1613,7 @@ const detailContext = {
     if (!name) return;
     if (action.kind === 'back') { setTab('topics'); return; }
     if (action.kind === 'schema') { openSchema(action.subject); return; }
+    if (action.kind === 'bridge-open') { setTab('bridges'); openBridge(action.name); return; }
     if (action.kind === 'section' || action.kind === 'dlq') {
       const section = action.kind === 'dlq' ? 'dlq' : action.section;
       if (!TOPIC_SECTIONS.includes(section) || section === state.view.section) return;
@@ -1668,7 +1768,7 @@ async function openAccessWindow(name, action, button) {
     });
     return;
   }
-  const keys = keyRows({ aclEntries: state.access.acl, keys: state.access.keys, instanceId: where.instanceId, orgId: where.orgId });
+  const keys = keyRows({ aclEntries: state.access.acl, keys: state.access.keys, instanceId: where.instanceId, orgId: where.orgId, bridges: state.bridges.list });
   if (action.kind === 'key-clear') {
     const gone = keys.find((k) => k.keyId === action.keyId && k.gone);
     if (gone) openGoneKeyClear(gone, { ...keyCtx, aclEntries: state.access.acl, setAcl: subjectCtx.setAcl });
@@ -1803,6 +1903,17 @@ async function loadTopicHiding(name) {
   renderPanel();
 }
 
+// A preview asked for from outside the topic's page (a bridge's "Podgląd jak widzi mostek"), opened when its data is in.
+let pendingPreview = null;
+
+function runPendingPreview() {
+  const pending = pendingPreview;
+  if (!pending || state.view?.kind !== 'topic-detail' || state.view.name !== pending.topic) return;
+  if (state.detail?.access?.canAdmin !== true || state.hiding.topic !== pending.topic || !state.hiding.policies) return;
+  pendingPreview = null;
+  openHidingWindow(pending.topic, { kind: 'hiding-preview', subject: pending.subject });
+}
+
 function openHidingWindow(name, action) {
   const detail = state.detail;
   const hiding = state.hiding;
@@ -1832,6 +1943,7 @@ function openHidingWindow(name, action) {
       loadRecordSchema,
       format,
       describeError: describeBusError,
+      initialSubject: action.subject || null,
     });
     return;
   }
@@ -2121,6 +2233,7 @@ const consumersContext = {
       error: state.groupsError,
       errorKind: state.groupsError ? loadErrorKind(state.groupsError) : null,
       stats: state.stats,
+      bridges: bridgesWithRoutes(),
       instanceLabel: state.instanceLabel,
       notice: null,
       nodes: state.shell.nodes || [],
@@ -2264,6 +2377,8 @@ const consumerContext = {
       nodes: state.shell.nodes || [],
       replicaTopics: state.shell.replicaTopics,
       busy: state.consumerBusy,
+      bridgeLock: Bridge.orphanBridgeGroup(v.group, bridgesWithRoutes()) ? null : Bridge.bridgeOfGroup(v.group, bridgesWithRoutes()),
+      bridgeOrphan: Bridge.orphanBridgeGroup(v.group, bridgesWithRoutes()),
       instanceLabel: state.instanceLabel,
       nowMs: Date.now(),
     };
@@ -2281,6 +2396,10 @@ const consumerContext = {
     else if (action.kind === 'move') openConsumerMove(action.partition);
     else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(v.topic, DEFAULT_SECTION); }
     else if (action.kind === 'topic-settings') { setTab('topics'); openTopicDetail(v.topic, 'settings'); }
+    else if (action.kind === 'bridge-open') {
+      const hit = Bridge.bridgeOfGroup(v.group, state.bridges.list);
+      if (hit) { setTab('bridges'); openBridge(hit.bridge.name); }
+    }
     else if (action.kind === 'dlq') tabContext.go({ kind: 'dlq', topic: v.topic });
     else if (action.kind === 'sla-policies') Router.navigate('flows', { tab: 'sla' });
     else if (action.kind === 'retry') { state.consumerError = null; renderPanel(); loadConsumer(consumerKey(v.group, v.topic)); }
@@ -2776,8 +2895,342 @@ const schemaContext = {
   },
 };
 
+
+// =============================================================================
+// Mostki (TB-07 M5-UI-1): bridges to outside systems. Reading and changing
+// them both need `bus.bridge` and the organisation Admin role, so a refused
+// list means the reader sees the explanation and nothing else.
+// =============================================================================
+
+let bridgeTurn = 0;
+let bridgeListTurn = 0;
+let bridgePolicyKey = '';
+
+const bridgeCall = bridgeApi({ call: busCall, instanceId: () => requireInstanceId(state.instanceId) });
+const bridgeNodeName = (id) => nodeNamer(state.shell.nodes || [])(id);
+
+function describeBridgeError(err) {
+  if (/\bbus\.bridge_changed\b/.test(String(err?.message))) loadBridgeDetail({ force: true });
+  return Bridge.bridgeErrorText(err?.message, bridgeNodeName) || describeBusError(err);
+}
+
+async function loadBridges() {
+  const instanceId = state.instanceId;
+  if (!instanceId) return;
+  const turn = ++bridgeListTurn;
+  const bridges = state.bridges;
+  try {
+    const answer = await bridgeCall.list();
+    if (state.instanceId !== instanceId || turn !== bridgeListTurn) return;
+    const list = answer.bridges || [];
+    for (const b of list) {
+      const rate = Bridge.rateBetween(bridges.prev.get(b.bridgeId), b);
+      if (rate != null) bridges.rates.set(b.bridgeId, rate);
+      const before = bridges.prev.get(b.bridgeId);
+      if (!before || Number(b.reportedAtMs) > Number(before.reportedAtMs)) bridges.prev.set(b.bridgeId, { reportedAtMs: b.reportedAtMs, msgsTotal: b.msgsTotal });
+    }
+    for (const id of [...bridges.rates.keys()]) if (!list.some((b) => b.bridgeId === id)) { bridges.rates.delete(id); bridges.prev.delete(id); }
+    bridges.list = list.map((b) => Bridge.rowWhileStarting(b, bridges.starting.get(b.bridgeId)));
+    bridges.blockers = answer.blockers || [];
+    bridges.error = null;
+    bridges.denied = false;
+  } catch (err) {
+    if (state.instanceId !== instanceId || turn !== bridgeListTurn) return;
+    if (loadErrorKind(err) === 'denied') {
+      bridges.denied = true;
+      bridges.list = null;
+    } else bridges.error = err;
+  }
+  bridges.loaded = true;
+  paintShell();
+  if (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || state.tab === 'groups' || state.tab === 'overview') ensureBridgeDetails();
+  if (state.view?.kind === 'bridge-detail' && !state.bridge.detail) loadBridgeDetail();
+  else if ((state.tab === 'bridges' && !state.view) || state.tab === 'overview') renderPanel();
+}
+
+// A topic's Dostęp names its bridges with their routes on it: each bridge's detail is read once and again when it changed.
+async function ensureBridgeDetails() {
+  const instanceId = state.instanceId;
+  const stale = (state.bridges.list || []).filter((b) => state.bridgeDetails.get(b.bridgeId)?.updatedAtMs !== b.updatedAtMs);
+  if (!stale.length) return;
+  await Promise.all(stale.map(async (b) => {
+    try {
+      const detail = await bridgeCall.get(b.bridgeId);
+      if (state.instanceId === instanceId) state.bridgeDetails.set(b.bridgeId, detail);
+    } catch { /* the row shows no routes until the next poll */ }
+  }));
+  if (state.instanceId === instanceId && (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || ((state.tab === 'groups' || state.tab === 'overview') && !state.view))) renderPanel();
+}
+
+// The list's bridges with the routes of their stored configs (known once the detail has been read): a bridge's consumer is named by its route.
+// `null` until the list is loaded: a group is not called an orphan before the bridges are known.
+const bridgesWithRoutes = () => (state.bridges.list ? state.bridges.list.map((b) => ({ ...b, routes: state.bridgeDetails.get(b.bridgeId)?.config?.routes || [], routesKnown: state.bridgeDetails.has(b.bridgeId) })) : null);
+
+const bridgeRow = (name) => (state.bridges.list || []).find((b) => b.name === name) || null;
+
+const bridgesContext = {
+  view() {
+    const b = state.bridges;
+    return {
+      bridges: b.denied ? null : b.error && !b.list ? null : b.list,
+      blockers: b.blockers,
+      kinds: state.capabilities.bridgeKinds || [],
+      error: b.error,
+      errorKind: b.error ? loadErrorKind(b.error) : null,
+      denied: b.denied,
+      rates: b.rates,
+      notice: b.notice,
+      nodeName: bridgeNodeName,
+      instanceLabel: state.instanceLabel,
+      nowMs: Date.now(),
+    };
+  },
+  go(action) {
+    if (action.kind === 'open') openBridge(action.name);
+    else if (action.kind === 'add') openBridgeCreator();
+    else if (action.kind === 'retry') { state.bridges.error = null; state.bridges.denied = false; state.bridges.list = null; renderPanel(); loadBridges(); }
+  },
+};
+
+function openBridgeCreator() {
+  openBridgeWizard({
+    instanceLabel: state.instanceLabel,
+    api: bridgeCall,
+    kinds: state.capabilities.bridgeKinds || [],
+    topics: userTopics(state.topics).map((t) => t.name).sort(),
+    existingNames: (state.bridges.list || []).map((b) => b.name),
+    blockers: state.bridges.blockers,
+    nodeName: bridgeNodeName,
+    describeError: describeBridgeError,
+    onCreated: () => loadBridges(),
+    onOpen: (created) => { setTab('bridges'); openBridge(created.config.name); },
+    onHiding: (topic) => { setTab('topics'); openTopicDetail(topic, 'hiding'); },
+  });
+}
+
+function openBridge(name, section = BRIDGE_SECTIONS[0]) {
+  if (state.view?.kind === 'topic-detail') closeTopicDetail();
+  else if (state.view?.kind === 'consumer-detail') closeConsumer();
+  else if (state.view?.kind === 'schema-detail') closeSchema();
+  if (state.view?.kind !== 'bridge-detail' || state.view.name !== name) {
+    state.bridge = freshBridge(name);
+    bridgePolicyKey = '';
+  }
+  state.tab = 'bridges';
+  state.view = { kind: 'bridge-detail', name, section: BRIDGE_SECTIONS.includes(section) ? section : BRIDGE_SECTIONS[0] };
+  renderPanel();
+  loadBridgeDetail({ force: true });
+}
+
+function closeBridge() {
+  if (state.view?.kind === 'bridge-detail') state.view = null;
+  state.bridge = freshBridge();
+  bridgeTurn += 1;
+}
+
+// The page asks the detail only when the list says it changed (or on demand), and the status on every poll.
+async function loadBridgeDetail({ force = false } = {}) {
+  const view = state.view;
+  if (view?.kind !== 'bridge-detail') return;
+  const instanceId = state.instanceId;
+  const turn = ++bridgeTurn;
+  const live = () => bridgeTurn === turn && state.instanceId === instanceId && state.view?.kind === 'bridge-detail' && state.view.name === view.name;
+  const bridge = state.bridge;
+  const row = bridgeRow(view.name);
+  if (!row) {
+    // The list no longer has the bridge (somebody deleted it): the page says it is gone instead of showing stale data.
+    if (state.bridges.list) {
+      bridge.detail = null;
+      bridge.error = new Error('bus.bridge_not_found');
+      renderPanel();
+    }
+    return;
+  }
+  bridge.id = row.bridgeId;
+  const section = view.section;
+  try {
+    const needDetail = force || !bridge.detail || bridge.detail.updatedAtMs !== row.updatedAtMs;
+    const [detail, status] = await Promise.all([
+      needDetail ? bridgeCall.get(row.bridgeId) : Promise.resolve(bridge.detail),
+      bridgeCall.status(row.bridgeId, { history: section === 'state', journal: section === 'log' }),
+    ]);
+    if (!live()) return;
+    bridge.detail = detail;
+    // The consumers' names read the routes from this cache: the page's own read keeps it current.
+    state.bridgeDetails.set(detail.bridgeId, detail);
+    bridge.status = Bridge.statusWhileStarting(status, state.bridges.starting.get(row.bridgeId));
+    // "It will connect shortly" is true only until it has connected.
+    if (bridge.notice?.key === 'enabled' && Bridge.stateTone(row.state) === 'ok') bridge.notice = null;
+    if (section === 'state') bridge.history = status.history || [];
+    if (section === 'log') bridge.journal = status.journal || [];
+    bridge.error = null;
+    bridge.lastOkMs = Date.now();
+    bridge.staleSinceMs = 0;
+  } catch (err) {
+    if (!live()) return;
+    if (!bridge.detail) bridge.error = err;
+    else bridge.staleSinceMs = bridge.lastOkMs || Date.now();
+  }
+  renderPanel();
+  if (section === 'access') loadBridgePolicies();
+}
+
+// The rules of the bridge's key on the topics of its routes (the rows of Dane i dostęp mark the unused ones).
+async function loadBridgePolicies() {
+  const bridge = state.bridge;
+  const detail = bridge.detail;
+  if (!detail?.keyUid) return;
+  const topics = [...new Set(detail.config.routes.map((r) => r.topic))].sort();
+  const sig = `${detail.bridgeId}:${detail.updatedAtMs}:${topics.join(',')}`;
+  if (sig === bridgePolicyKey) return;
+  bridgePolicyKey = sig;
+  const iid = requireInstanceId(state.instanceId);
+  const loaded = new Map();
+  await Promise.all(topics.map(async (topic) => {
+    try {
+      const answer = await busCall('busFieldPolicyListRequest', { instanceId: iid, topic });
+      loaded.set(topic, (answer.policies || []).filter((p) => (p.subjectType === 'api_key' && p.subjectId === detail.keyUid) || p.subjectType === 'any'));
+    } catch { /* the rows say "see the rules" instead */ }
+  }));
+  if (state.bridge !== bridge) return;
+  bridge.policies = loaded;
+  renderPanel();
+}
+
+function bridgeFigures() {
+  return Bridge.routeFigures(state.bridge.status?.status);
+}
+
+const bridgeContext = {
+  view() {
+    const b = state.bridge;
+    const nodes = Bridge.nodeRows(b.status?.status, bridgeNodeName);
+    const figures = bridgeFigures();
+    const topics = b.detail ? [...new Set(b.detail.config.routes.map((r) => r.topic))] : [];
+    const depths = topics.map((t) => findTopicStats(state.stats?.topics, t)?.dlqDepth);
+    const row = bridgeRow(state.view?.name);
+    const protocol = nodes.find((n) => !n.stale && n.protocol)?.protocol;
+    return {
+      detail: b.detail,
+      staleSinceMs: b.staleSinceMs || 0,
+      summary: row,
+      nodes,
+      figures,
+      statusComplete: b.status?.statusComplete,
+      history: b.history,
+      journal: b.journal,
+      policies: b.policies,
+      section: state.view?.section || BRIDGE_SECTIONS[0],
+      canWrite: !state.bridges.denied,
+      rate: row ? state.bridges.rates.get(row.bridgeId) ?? null : null,
+      protocolText: Bridge.protocolLabel(protocol),
+      unprocessedTotal: state.stats && depths.every((n) => n != null) ? depths.reduce((a, n) => a + Number(n), 0) : null,
+      dlqDepth: (t) => findTopicStats(state.stats?.topics, t)?.dlqDepth ?? null,
+      error: b.error,
+      errorKind: b.error ? (/bridge_not_found/.test(String(b.error.message)) ? 'gone' : loadErrorKind(b.error)) : null,
+      notice: b.notice,
+      nodeName: bridgeNodeName,
+      instanceLabel: state.instanceLabel,
+      nowMs: Date.now(),
+    };
+  },
+  go(action) {
+    const detail = state.bridge.detail;
+    const kind = action.kind;
+    if (kind === 'back') { setTab('bridges'); return; }
+    if (kind === 'retry') { state.bridge.error = null; renderPanel(); loadBridgeDetail({ force: true }); return; }
+    if (kind === 'section' || kind === 'goto-routes' || kind === 'goto-dlq') {
+      const section = kind === 'goto-routes' ? 'routes' : kind === 'goto-dlq' ? 'dlq' : action.section;
+      if (!BRIDGE_SECTIONS.includes(section) || section === state.view.section) return;
+      state.view.section = section;
+      state.bridge.notice = null;
+      renderPanel();
+      loadBridgeDetail();
+      return;
+    }
+    if (kind === 'open_consumers') { setTab('groups'); return; }
+    if (kind === 'open-dlq' || kind === 'preview' || kind === 'open-hiding') {
+      setTab('topics');
+      if (kind === 'preview' && detail?.keyUid) {
+        // The preview opens by itself on the bridge's key once the topic's rules have loaded.
+        pendingPreview = { topic: action.topic, subject: { subjectType: 'api_key', subjectId: detail.keyUid, label: detail.config.name, bridgeName: detail.config.name } };
+      }
+      openTopicDetail(action.topic, kind === 'open-dlq' ? 'dlq' : 'hiding');
+      return;
+    }
+    if (!detail) return;
+    const common = { api: bridgeCall, detail, describeError: describeBridgeError };
+    const done = (key) => (result) => afterBridgeChange(result, key);
+    if (kind === 'test') openTestWindow(common);
+    else if (kind === 'pause') openPauseWindow({ ...common, onDone: done('paused') });
+    else if (kind === 'enable') openEnableWindow({ ...common, onDone: done('enabled') });
+    else if (kind === 'key-disable') {
+      openBridgeKeyDisableWindow({
+        bridgeName: detail.config.name,
+        disable: () => bridgeCall.keySetActive(detail.bridgeId, false),
+        describeError: describeBridgeError,
+        onDone: (bridge) => done('key_disabled')({ bridge }),
+      });
+    } else if (kind === 'key-enable') {
+      if (keyEnableBusy) return;
+      keyEnableBusy = true;
+      bridgeCall.keySetActive(detail.bridgeId, true)
+        .then((bridge) => done('key_enabled')({ bridge }))
+        .catch((err) => toast(describeBridgeError(err), 'error'))
+        .finally(() => { keyEnableBusy = false; });
+    } else if (kind === 'connection') openConnectionWindow({ ...common, onDone: done('connection') });
+    else if (kind === 'password') openPasswordWindow({ ...common, onDone: done('password') });
+    else if (kind === 'certificate') openCertificateWindow({ ...common, onDone: done('certificate') });
+    else if (kind === 'route-add') openRouteWindow({ ...common, topics: bridgeTopicNames(), onDone: done('route_added') });
+    else if (kind === 'route-edit') {
+      const route = detail.config.routes.find((r) => r.routeId === action.routeId);
+      if (route) openRouteWindow({ ...common, route, topics: bridgeTopicNames(), onDone: done('route_changed') });
+    } else if (kind === 'route-remove') {
+      const route = detail.config.routes.find((r) => r.routeId === action.routeId);
+      if (route) openRouteRemoveWindow({ ...common, route, onDone: done('route_removed') });
+    } else if (kind === 'delete') {
+      openDeleteWindow({
+        ...common,
+        onDone: (removal) => {
+          const name = detail.config.name;
+          setTab('bridges');
+          state.bridges.notice = { tone: 'success', title: I18n.t('tentabus_bridges.notice.deleted', { name }), text: [I18n.t('tentabus_bridges.notice.deleted_text', { rights: removal?.rightsRemoved ?? 0, r: removal?.rightsRemoved ?? 0, policies: removal?.policiesRemoved ?? 0, p: removal?.policiesRemoved ?? 0 }), Bridge.consumersRemovedText(removal?.consumersRemoved)].filter(Boolean).join(' ') };
+          loadBridges();
+        },
+      });
+    }
+  },
+};
+
+let keyEnableBusy = false;
+const bridgeTopicNames = () => userTopics(state.topics).map((t) => t.name).sort();
+
+// After a change: the note over the page, the list and the page asked again.
+async function afterBridgeChange(result, key) {
+  // An address change clears the stored secrets: the notice says they are gone only for the ones that were not typed again.
+  const lostSecrets = key === 'connection' && result?.secretsCleared && (result.secretsLost?.length ?? 1) > 0;
+  const replaced = key === 'connection' && result?.secretsCleared && !lostSecrets;
+  const base = lostSecrets ? I18n.t('tentabus_bridges.notice.connection_cleared') : replaced ? I18n.t('tentabus_bridges.notice.connection_replaced') : I18n.t(`tentabus_bridges.notice.${key}_text`);
+  const text = [base, Bridge.consumersRemovedText(result?.consumersRemoved)].filter(Boolean).join(' ');
+  if (state.view?.kind === 'bridge-detail') {
+    // A multi-step save that stopped half way says exactly what was stored and what was not.
+    state.bridge.notice = result?.partial
+      ? { key, tone: 'warning', title: I18n.t('tentabus_bridges.notice.partial'), text: Bridge.partialText(result.partial) }
+      : { key, tone: lostSecrets ? 'warning' : 'success', title: I18n.t(`tentabus_bridges.notice.${key}`), text };
+    if (result?.bridge) state.bridge.detail = result.bridge;
+  }
+  if (result?.bridge?.bridgeId && result.bridge.config) state.bridgeDetails.set(result.bridge.bridgeId, result.bridge);
+  if (key === 'enabled' || key === 'key_enabled') {
+    const id = result?.bridge?.bridgeId || state.bridge.detail?.bridgeId;
+    if (id) state.bridges.starting.set(id, Date.now());
+    pollBridgesFast();
+  }
+  await loadBridges();
+  await loadBridgeDetail({ force: true });
+}
+
 // Every context's `go` is a move the user made from a card, alert, link or row.
-for (const context of [tabContext, topicsContext, detailContext, replicationContext, consumersContext, consumerContext, unprocessedContext, schemasContext, schemaContext]) {
+for (const context of [tabContext, topicsContext, detailContext, replicationContext, consumersContext, consumerContext, unprocessedContext, schemasContext, schemaContext, bridgesContext, bridgeContext]) {
   context.go = intoView(context.go, Router);
 }
 

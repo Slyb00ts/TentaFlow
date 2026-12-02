@@ -151,6 +151,19 @@ impl GroupOffsetStore {
         }
     }
 
+    /// Whether the group has ever committed on this partition (a commit of
+    /// `0` counts): `committed_offset` alone cannot tell it from "never".
+    pub fn has_committed(
+        &self,
+        org_id: &str,
+        group: &str,
+        topic: &str,
+        partition: u32,
+    ) -> Result<bool, BusServiceError> {
+        let key = Self::key(org_id, group, topic, partition);
+        Ok(self.load(&key)?.is_some())
+    }
+
     /// Committed offset for (group, topic, partition); `0` (earliest) if the
     /// group has never committed here.
     pub fn committed_offset(
@@ -530,6 +543,31 @@ impl GroupOffsetStore {
                 let _group = parts.next();
                 matches!(parts.next(), Some(t) if t == topic_bytes)
             })
+            .map(|k| k.to_vec())
+            .collect();
+        let n = keys.len();
+        for k in keys {
+            self.keyspace.remove(k)?;
+        }
+        if n > 0 {
+            self.db.persist(PersistMode::SyncData)?;
+        }
+        Ok(n)
+    }
+
+    /// Deletes every key of one group - the commit records of all its topics
+    /// and partitions and their attempt counters. A group name cannot hold
+    /// `SEP`, so the `org SEP group SEP` prefix names exactly this group.
+    /// Returns the number of keys removed.
+    pub fn purge_group(&self, org_id: &str, group: &str) -> Result<usize, BusServiceError> {
+        let mut prefix = org_id.as_bytes().to_vec();
+        prefix.push(SEP);
+        prefix.extend_from_slice(group.as_bytes());
+        prefix.push(SEP);
+        let keys: Vec<Vec<u8>> = self
+            .keyspace
+            .prefix(&prefix)
+            .filter_map(|guard| guard.key().ok())
             .map(|k| k.to_vec())
             .collect();
         let n = keys.len();

@@ -339,7 +339,7 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                     i += 1;
                     continue;
                 }
-                match quarantine(env, topic, reason, stripped.clone()).await {
+                match quarantine(env, topic, "payload_too_large", reason, stripped.clone()).await {
                     Some(Ok(())) => {
                         env.stats.rejected.fetch_add(1, Ordering::Relaxed);
                         env.stats
@@ -355,9 +355,9 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                 }
             }
             Planned::Unreadable(raw, reason) => {
-                match quarantine(env, topic, reason, raw.clone()).await {
+                match quarantine(env, topic, "mapping", reason, raw.clone()).await {
                     Some(Ok(())) => {
-                        env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                        env.stats.note_rejection("mapping", reason, env.now_ms());
                         resolved.push(Resolved::Reject);
                         i += 1;
                     }
@@ -383,7 +383,13 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                 let bytes: u64 = records.iter().map(|r| r.payload.len() as u64).sum();
                 let fates = env
                     .svc
-                    .publish_each_quarantining(&env.ctx, topic, records, mode)
+                    .publish_each_quarantining(
+                        &env.ctx,
+                        topic,
+                        records,
+                        mode,
+                        &env.dlq_origin("in"),
+                    )
                     .await;
                 let mut written = 0u64;
                 let mut stopped = false;
@@ -398,7 +404,11 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                             resolved.push(Resolved::Ack);
                         }
                         RecordFate::Quarantined => {
-                            env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                            env.stats.note_rejection(
+                                "bridge_rejected",
+                                "the topic refused the message; it is in the unprocessed ones",
+                                env.now_ms(),
+                            );
                             resolved.push(Resolved::Reject);
                         }
                         RecordFate::Failed(error) => {
@@ -431,15 +441,19 @@ fn note_publish_error(env: &PumpEnv, error: &BusServiceError) {
 async fn quarantine(
     env: &PumpEnv,
     topic: &str,
+    underlying: &str,
     reason: &str,
     record: PublishRecord,
 ) -> Option<Result<(), BusServiceError>> {
     // On this thread, like the publish: a task that is aborted while the write
     // is under way must not give up the route's lock before the write ends
     // (a spawned blocking task would go on after its waiter was dropped).
+    let origin = env.dlq_origin("in");
     Some(tokio::task::block_in_place(|| {
-        env.svc
-            .quarantine_rejected(&env.ctx, topic, reason, &record)
+        crate::bus::dlq::with_bridge_origin(&origin, || {
+            env.svc
+                .quarantine_rejected(&env.ctx, topic, underlying, reason, &record)
+        })
     }))
 }
 

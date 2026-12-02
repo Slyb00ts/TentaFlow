@@ -24,6 +24,24 @@ use super::{pump_in, pump_out};
 
 const WAIT: Duration = Duration::from_secs(10);
 
+fn origin() -> crate::bus::dlq::BridgeDlqOrigin {
+    crate::bus::dlq::BridgeDlqOrigin {
+        bridge_id: "b-1".to_string(),
+        bridge: "mqtt-szpital".to_string(),
+        route_id: "r-1".to_string(),
+        direction: "in",
+        external: "lab/odczyty/#".to_string(),
+    }
+}
+
+fn header(record: &(u32, u64, String, Vec<(String, String)>), name: &str) -> Option<String> {
+    record
+        .3
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.clone())
+}
+
 fn payloads(sent: &[super::driver::OutMessage]) -> Vec<String> {
     sent.iter()
         .map(|m| String::from_utf8_lossy(&m.payload).into_owned())
@@ -142,6 +160,7 @@ async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
     fx.publish("t.poison", Some(0), &["ok0", "poison", "ok2"]);
     let env = fx.pump_env(0, fx.connection());
     let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
     let task = tokio::spawn(pump_out::run(env));
 
     assert!(eventually(WAIT, || fx.committed(0, "t.poison", 0) == 3).await);
@@ -153,6 +172,23 @@ async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
         .iter()
         .any(|(k, v)| k.contains("reason") && v == "bridge_delivery_failed"));
     assert!(payloads(&fx.driver.sent()).contains(&"ok2".to_string()));
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge").as_deref(),
+        Some(fx.row.name.as_str())
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_route").as_deref(),
+        Some(fx.routes[0].route_id.as_str())
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_direction").as_deref(),
+        Some("out")
+    );
+    assert_eq!(stats.rejected.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        stats.last_error().expect("last error").code,
+        "bridge_delivery_failed"
+    );
 
     cancel.cancel();
     task.await.expect("pump ends");
@@ -578,6 +614,7 @@ async fn in_pump_quarantines_a_message_the_field_policy_refuses_and_keeps_the_re
     ]);
     let env = fx.pump_env(0, fx.connection());
     let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
     let task = tokio::spawn(pump_in::run(env));
 
     assert!(
@@ -588,6 +625,11 @@ async fn in_pump_quarantines_a_message_the_field_policy_refuses_and_keeps_the_re
     );
     assert_eq!(fx.driver.rejected(), vec![AckToken(2)]);
     assert_eq!(fx.driver.acked(), vec![AckToken(1), AckToken(3)]);
+    // The route says it refused one: counted, and the last error names it.
+    assert_eq!(stats.rejected.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
+    let last = stats.last_error().expect("a rejection is the last error");
+    assert_eq!(last.code, "bridge_rejected");
     let stored = fx.read_all("t.in6");
     assert_eq!(
         stored.iter().map(|r| r.2.as_str()).collect::<Vec<_>>(),
@@ -599,6 +641,27 @@ async fn in_pump_quarantines_a_message_the_field_policy_refuses_and_keeps_the_re
         .3
         .iter()
         .any(|(k, v)| k.contains("reason") && v == "bridge_rejected"));
+    // From outside, from this bridge and route, and why.
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_reason").as_deref(),
+        Some("field_policy")
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge").as_deref(),
+        Some(fx.row.name.as_str())
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_id").as_deref(),
+        Some(fx.row.bridge_id.as_str())
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_route").as_deref(),
+        Some(fx.routes[0].route_id.as_str())
+    );
+    assert_eq!(
+        header(&dlq[0], "dlq.bridge_direction").as_deref(),
+        Some("in")
+    );
 
     cancel.cancel();
     task.await.expect("pump ends");
@@ -1125,6 +1188,7 @@ async fn a_clean_batch_is_one_publish_and_every_record_is_accepted() {
             "t.q1",
             vec![plain(r#"{"id":1}"#), plain(r#"{"id":2}"#)],
             RejectMode::Quarantine,
+            &origin(),
         )
         .await;
     assert!(fates.iter().all(|f| matches!(f, RecordFate::Accepted)));
@@ -1151,6 +1215,7 @@ async fn a_violation_mid_batch_is_quarantined_and_the_others_keep_their_order() 
                 plain(r#"{"id":3}"#),
             ],
             RejectMode::Quarantine,
+            &origin(),
         )
         .await;
     assert!(matches!(fates[0], RecordFate::Accepted));
@@ -1158,7 +1223,25 @@ async fn a_violation_mid_batch_is_quarantined_and_the_others_keep_their_order() 
     assert!(matches!(fates[2], RecordFate::Accepted));
     let stored: Vec<String> = fx.read_all("t.q2").into_iter().map(|r| r.2).collect();
     assert_eq!(stored, [r#"{"id":1}"#, r#"{"id":3}"#]);
-    assert_eq!(fx.read_all(&dlq_topic_name("t.q2")).len(), 1);
+    let dead = fx.read_all(&dlq_topic_name("t.q2"));
+    assert_eq!(dead.len(), 1);
+    assert_eq!(
+        header(&dead[0], "dlq.reason").as_deref(),
+        Some("bridge_rejected")
+    );
+    assert_eq!(
+        header(&dead[0], "dlq.bridge_reason").as_deref(),
+        Some("field_policy")
+    );
+    assert_eq!(
+        header(&dead[0], "dlq.bridge").as_deref(),
+        Some("mqtt-szpital")
+    );
+    assert_eq!(header(&dead[0], "dlq.bridge_route").as_deref(), Some("r-1"));
+    assert_eq!(
+        header(&dead[0], "dlq.bridge_direction").as_deref(),
+        Some("in")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1172,6 +1255,7 @@ async fn drop_mode_discards_the_violating_record_without_a_dead_letter() {
             "t.q3",
             vec![plain(r#"{"id":1,"extra":1}"#), plain(r#"{"id":2}"#)],
             RejectMode::Drop,
+            &origin(),
         )
         .await;
     assert!(matches!(fates[0], RecordFate::Dropped));
@@ -1189,6 +1273,7 @@ async fn a_topic_that_does_not_exist_fails_the_whole_batch_without_a_dead_letter
             "t.missing",
             vec![plain("a"), plain("b")],
             RejectMode::Quarantine,
+            &origin(),
         )
         .await;
     assert!(matches!(fates[0], RecordFate::Failed(_)));
@@ -1326,12 +1411,14 @@ async fn pumps_wait_for_replication_when_a_mesh_is_expected() {
     sup.close(Duration::from_secs(2)).await;
 }
 
+/// A restart builds a new connection (the pumps' counters are carried over,
+/// so their identity no longer tells).
 fn restarted(
     sup: &std::sync::Arc<super::supervisor::BridgeSupervisor>,
-    route_id: &str,
-    before: &std::sync::Arc<super::status::PumpStats>,
+    bridge_id: &str,
+    before: &std::sync::Arc<super::driver::SharedConnection>,
 ) -> bool {
-    sup.stats_of(route_id)
+    sup.connection_of(bridge_id)
         .is_some_and(|now| !std::sync::Arc::ptr_eq(&now, before))
 }
 
@@ -1339,9 +1426,9 @@ fn restarted(
 async fn a_changed_row_or_secret_restarts_the_pumps_and_an_unchanged_one_does_not() {
     let fx = Fixture::new(&[("t.restart", 1)], vec![RouteSpec::out("t.restart")], true);
     let sup = fx.supervisor();
-    let route = fx.routes[0].route_id.clone();
+    let route = fx.row.bridge_id.clone();
     sup.reconcile_once().await;
-    let first = sup.stats_of(&route).expect("pump");
+    let first = sup.connection_of(&route).expect("connection");
     sup.reconcile_once().await;
     assert!(!restarted(&sup, &route, &first), "nothing changed");
 
@@ -1349,14 +1436,14 @@ async fn a_changed_row_or_secret_restarts_the_pumps_and_an_unchanged_one_does_no
     set_secret(&fx, "first-value");
     sup.reconcile_once().await;
     assert!(restarted(&sup, &route, &first), "a secret was set");
-    let second = sup.stats_of(&route).expect("pump");
+    let second = sup.connection_of(&route).expect("connection");
     set_secret(&fx, "first-value");
     sup.reconcile_once().await;
     assert!(
         restarted(&sup, &route, &second),
         "the same text, written again"
     );
-    let third = sup.stats_of(&route).expect("pump");
+    let third = sup.connection_of(&route).expect("connection");
 
     // The row edited: its generation moves.
     let mut config = super::model::BridgeConfig::from_row(&fx.row).expect("config");
@@ -1389,9 +1476,9 @@ async fn a_changed_row_or_secret_restarts_the_pumps_and_an_unchanged_one_does_no
 async fn a_secret_that_cannot_be_read_skips_the_tick_instead_of_restarting_or_blocking() {
     let fx = Fixture::new(&[("t.skip", 1)], vec![RouteSpec::out("t.skip")], true);
     let sup = fx.supervisor();
-    let route = fx.routes[0].route_id.clone();
+    let route = fx.row.bridge_id.clone();
     sup.reconcile_once().await;
-    let before = sup.stats_of(&route).expect("pump");
+    let before = sup.connection_of(&route).expect("connection");
     {
         let conn = fx.db.write().unwrap();
         conn.execute_batch("ALTER TABLE bus_bridge_secrets RENAME TO bus_bridge_secrets_off")
@@ -1853,4 +1940,670 @@ async fn an_in_route_removed_by_an_edit_is_discarded_at_the_source_but_a_switche
     expected.sort();
     assert_eq!(discarded, expected);
     sup.close(Duration::from_secs(1)).await;
+}
+
+// ---------------------------------------------------------------------------
+// TB-07 review: orphan consumer groups, environment fence, missing secret,
+// counters that survive an edit
+// ---------------------------------------------------------------------------
+
+fn current_config(fx: &Fixture) -> (super::model::BridgeConfig, i64) {
+    let row = super::store::get(&fx.db, INSTANCE, ORG, &fx.row.bridge_id)
+        .expect("read bridge")
+        .expect("bridge exists");
+    (
+        super::model::BridgeConfig::from_row(&row).expect("config"),
+        row.updated_at_ms,
+    )
+}
+
+fn save_config(fx: &Fixture, config: &super::model::BridgeConfig, expected: i64) {
+    super::store::update_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        config,
+        expected,
+        super::store::Actor::default(),
+    )
+    .expect("save config");
+}
+
+fn group_count(fx: &Fixture) -> usize {
+    fx.svc.group_ids_with_prefix("k:").expect("groups").len()
+}
+
+fn committed_in_group(fx: &Fixture, route_index: usize, topic: &str) -> u64 {
+    let group = super::pump::out_group(fx.key_uid(), &fx.routes[route_index].route_id);
+    fx.svc
+        .group_committed_offset(ORG, &group, topic, 0)
+        .expect("committed offset")
+}
+
+/// Ticks the supervisor until `done` holds (a tick sweeps; no fixed sleeps).
+async fn tick_until(
+    sup: &std::sync::Arc<super::supervisor::BridgeSupervisor>,
+    done: impl Fn() -> bool,
+) -> bool {
+    for _ in 0..200 {
+        sup.reconcile_once().await;
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    false
+}
+
+/// A supervisor whose orphan sweep would not act for an hour: what it deletes
+/// is deleted by the removal itself.
+fn supervisor_without_sweep(fx: &Fixture) -> std::sync::Arc<super::supervisor::BridgeSupervisor> {
+    let mut config = super::test_support::fast_supervisor_config();
+    config.orphan_grace = Duration::from_secs(3600);
+    fx.supervisor_with(config)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_a_route_deletes_its_consumer_group_and_offsets_and_keeps_the_others() {
+    let fx = Fixture::new(
+        &[("t.gone", 1), ("t.keep", 1)],
+        vec![RouteSpec::out("t.gone"), RouteSpec::out("t.keep")],
+        true,
+    );
+    fx.publish("t.gone", Some(0), &["a", "b"]);
+    fx.publish("t.keep", Some(0), &["c"]);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(
+        tick_until(&sup, || committed_in_group(&fx, 0, "t.gone") == 2
+            && committed_in_group(&fx, 1, "t.keep") == 1)
+        .await
+    );
+    assert_eq!(group_count(&fx), 2);
+
+    let (mut config, expected) = current_config(&fx);
+    let gone_route = fx.routes[0].route_id.clone();
+    config.routes.retain(|r| r.route_id != gone_route);
+    save_config(&fx, &config, expected);
+
+    assert!(tick_until(&sup, || group_count(&fx) == 1).await);
+    assert_eq!(
+        committed_in_group(&fx, 0, "t.gone"),
+        0,
+        "offsets went with it"
+    );
+    assert_eq!(
+        committed_in_group(&fx, 1, "t.keep"),
+        1,
+        "the other route keeps its place"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_bridge_deletes_every_consumer_group_of_its_routes() {
+    let fx = Fixture::new(
+        &[("t.d1", 1), ("t.d2", 1)],
+        vec![RouteSpec::out("t.d1"), RouteSpec::out("t.d2")],
+        true,
+    );
+    fx.publish("t.d1", Some(0), &["a"]);
+    fx.publish("t.d2", Some(0), &["b"]);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(
+        tick_until(&sup, || committed_in_group(&fx, 0, "t.d1") == 1
+            && committed_in_group(&fx, 1, "t.d2") == 1)
+        .await
+    );
+    assert_eq!(group_count(&fx), 2);
+
+    super::store::delete_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        super::store::Actor::default(),
+    )
+    .expect("delete bridge");
+    assert!(tick_until(&sup, || group_count(&fx) == 0).await);
+    assert_eq!(committed_in_group(&fx, 0, "t.d1"), 0);
+    assert_eq!(committed_in_group(&fx, 1, "t.d2"), 0);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_groups_of_a_gone_key_or_route_are_swept() {
+    let fx = Fixture::new(&[("t.own", 1)], vec![RouteSpec::out("t.own")], true);
+    fx.publish("t.own", Some(0), &["a"]);
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.own") == 1).await);
+    let open = |group: &str| {
+        let handle = super::test_support::sync(|| {
+            fx.svc.open_consumer(
+                &admin_ctx(),
+                group,
+                &["t.own".to_string()],
+                crate::bus::ConsumerConfig {
+                    commit_mode: crate::bus::groups::CommitMode::Explicit,
+                },
+            )
+        })
+        .expect("open consumer");
+        drop(handle);
+    };
+    // A key that exists but has no bridge row on this node (its row may only be
+    // late): its group is not touched.
+    let (_, other_key) = crate::db::repository::create_api_key(
+        &fx.db,
+        &"cd".repeat(32),
+        "sk-...o",
+        "other",
+        "general",
+        None,
+        60,
+    )
+    .expect("key");
+    let kept = format!("k:{other_key}.br-00000000-0000-4000-8000-000000000001");
+    // A key that is gone: an orphan.
+    let orphan = "k:00000000-0000-4000-8000-0000000000ff.br-00000000-0000-4000-8000-000000000002";
+    // A general key's own groups that merely look like an out group.
+    let decoys = [
+        format!("k:{other_key}.x.br-y"),
+        format!("k:{other_key}.orders.br-00000000-0000-4000-8000-000000000003"),
+        format!("k:{other_key}.br-not-a-route"),
+    ];
+    open(&kept);
+    open(orphan);
+    for decoy in &decoys {
+        open(decoy);
+    }
+    assert_eq!(group_count(&fx), 3 + decoys.len());
+
+    assert!(tick_until(&sup, || group_count(&fx) == 2 + decoys.len()).await);
+    let left: Vec<String> = fx
+        .svc
+        .group_ids_with_prefix("k:")
+        .expect("groups")
+        .into_iter()
+        .map(|(_, g)| g)
+        .collect();
+    assert!(left.contains(&kept), "{left:?}");
+    for decoy in &decoys {
+        assert!(left.contains(decoy), "{decoy} must survive: {left:?}");
+    }
+    assert!(!left.iter().any(|g| g == orphan), "{left:?}");
+    assert_eq!(committed_in_group(&fx, 0, "t.own"), 1);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_orphan_group_goes_only_after_it_has_been_one_for_the_grace_period() {
+    let fx = Fixture::new(&[("t.own", 1)], vec![RouteSpec::out("t.own")], true);
+    let mut config = super::test_support::fast_supervisor_config();
+    config.orphan_grace = Duration::from_millis(600);
+    let sup = fx.supervisor_with(config);
+    let orphan = "k:00000000-0000-4000-8000-0000000000ff.br-00000000-0000-4000-8000-000000000002";
+    let handle = super::test_support::sync(|| {
+        fx.svc.open_consumer(
+            &admin_ctx(),
+            orphan,
+            &["t.own".to_string()],
+            crate::bus::ConsumerConfig {
+                commit_mode: crate::bus::groups::CommitMode::Explicit,
+            },
+        )
+    })
+    .expect("open consumer");
+    drop(handle);
+    let present = || {
+        fx.svc
+            .group_ids_with_prefix("k:")
+            .expect("groups")
+            .iter()
+            .any(|(_, g)| g == orphan)
+    };
+    assert!(present());
+
+    sup.reconcile_once().await;
+    sup.reconcile_once().await;
+    assert!(present(), "a fresh orphan is kept");
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    sup.reconcile_once().await;
+    assert!(!present(), "an aged orphan goes");
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_without_a_pump_shows_the_backlog_of_its_group_and_keeps_its_counters() {
+    let fx = Fixture::new(&[("t.idle", 1)], vec![RouteSpec::out("t.idle")], true);
+    fx.publish("t.idle", Some(0), &["a", "b"]);
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.idle") == 2).await);
+    let route_of =
+        |sup: &super::supervisor::BridgeSupervisor| sup.snapshots().remove(0).1.routes.remove(0);
+
+    // The key goes off: nothing sends, and what is published piles up in the
+    // group - the number the consumers tab shows, not 0.
+    crate::db::repository::set_api_key_active(&fx.db, fx.key_uid(), false).expect("disable key");
+    fx.publish("t.idle", Some(0), &["c", "d", "e"]);
+    assert!(tick_until(&sup, || route_of(&sup).lag == 3).await);
+    let idle = route_of(&sup);
+    assert_eq!(idle.state, BridgeState::KeyDisabled);
+    assert_eq!(idle.msgs, 2, "the counters stay while the route is stopped");
+    assert_eq!(sup.snapshots()[0].1.routes.len(), 1);
+
+    // A paused bridge reads the same way, and the counters go on afterwards.
+    crate::db::repository::set_api_key_active(&fx.db, fx.key_uid(), true).expect("enable key");
+    assert!(
+        tick_until(&sup, || {
+            sup.stats_of(&fx.routes[0].route_id)
+                .is_some_and(|s| s.msgs.load(Ordering::Relaxed) == 5)
+        })
+        .await,
+        "totals continue from 2, they do not start again"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// A route added now on a topic that already has history: the history stays
+/// where it is, what is published after the route exists goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_out_route_sends_what_is_published_after_it_was_added_not_the_history() {
+    let fx = Fixture::new(&[("t.hist", 1)], vec![RouteSpec::out("t.hist")], true);
+    let t0 = crate::bus::now_ms();
+    fx.publish_at("t.hist", Some(0), &["old-1", "old-2"], t0 - 60_000);
+    fx.publish_at("t.hist", Some(0), &["new-1"], t0 + 1);
+    set_route_time(&fx, t0);
+
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || fx.driver.sent().len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(payloads(&fx.driver.sent()), vec!["new-1".to_string()]);
+    assert_eq!(committed_in_group(&fx, 0, "t.hist"), 3);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// The clocks of the node that took the request and of a publisher differ: a
+/// record a few seconds older than the route is read (a duplicate at worst),
+/// never lost; one far older is history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_out_route_starts_a_skew_margin_before_its_time() {
+    let fx = Fixture::new(&[("t.skew", 1)], vec![RouteSpec::out("t.skew")], true);
+    let t0 = crate::bus::now_ms();
+    fx.publish_at("t.skew", Some(0), &["far"], t0 - 10_000);
+    fx.publish_at("t.skew", Some(0), &["near"], t0 - 3_000);
+    fx.publish_at("t.skew", Some(0), &["new"], t0 + 1);
+    set_route_time(&fx, t0);
+
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || fx.driver.sent().len() == 2).await);
+    assert_eq!(
+        payloads(&fx.driver.sent()),
+        vec!["near".to_string(), "new".to_string()]
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_published_while_the_bridge_is_paused_goes_out_when_it_runs_and_is_the_only_backlog(
+) {
+    let fx = Fixture::new(&[("t.pause", 1)], vec![RouteSpec::out("t.pause")], true);
+    super::store::set_enabled(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        false,
+        super::store::Actor::default(),
+    )
+    .expect("pause");
+    let t0 = crate::bus::now_ms();
+    fx.publish_at(
+        "t.pause",
+        Some(0),
+        &["old-1", "old-2", "old-3"],
+        t0 - 60_000,
+    );
+    set_route_time(&fx, t0);
+    fx.publish_at("t.pause", Some(0), &["after-1"], t0 + 1);
+
+    let sup = fx.supervisor();
+    let route_lag = |sup: &super::supervisor::BridgeSupervisor| {
+        sup.snapshots().remove(0).1.routes.remove(0).lag
+    };
+    assert!(
+        tick_until(&sup, || route_lag(&sup) == 1).await,
+        "the backlog counts what the route will send, not the history"
+    );
+    assert!(fx.driver.sent().is_empty());
+
+    super::store::set_enabled(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        true,
+        super::store::Actor::default(),
+    )
+    .expect("enable");
+    assert!(tick_until(&sup, || fx.driver.sent().len() == 1).await);
+    assert_eq!(payloads(&fx.driver.sent()), vec!["after-1".to_string()]);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// Every node adds up the status of the partitions it leads; a partition this
+/// node only follows is its leader's to count (and a node that holds no copy
+/// of it must not report 0 for the whole route).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_idle_backlog_counts_only_the_partitions_this_node_leads() {
+    let fx = Fixture::new(&[("t.led", 2)], vec![RouteSpec::out("t.led")], true);
+    super::store::set_enabled(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        false,
+        super::store::Actor::default(),
+    )
+    .expect("pause");
+    let t0 = crate::bus::now_ms();
+    set_route_time(&fx, t0);
+    fx.publish_at("t.led", Some(0), &["a", "b"], t0 + 1);
+    fx.publish_at("t.led", Some(1), &["c", "d", "e"], t0 + 1);
+    fx.roles
+        .as_ref()
+        .expect("roles")
+        .set("t.led", 1, Roles::follower(2));
+
+    let sup = fx.supervisor();
+    let route_lag = |sup: &super::supervisor::BridgeSupervisor| {
+        sup.snapshots().remove(0).1.routes.remove(0).lag
+    };
+    assert!(tick_until(&sup, || route_lag(&sup) == 2).await);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_with_committed_offsets_resumes_from_them_whatever_its_creation_time() {
+    let fx = Fixture::new(&[("t.resume", 1)], vec![RouteSpec::out("t.resume")], true);
+    fx.publish("t.resume", Some(0), &["a", "b"]);
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.resume") == 2).await);
+    sup.close(Duration::from_secs(2)).await;
+
+    // The route's time is now far ahead of every record: a new group would
+    // start at the end, but this one has a place.
+    set_route_time(&fx, i64::MAX / 2);
+    fx.publish("t.resume", Some(0), &["c"]);
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.resume") == 3).await);
+    assert_eq!(
+        payloads(&fx.driver.sent()),
+        vec!["a".to_string(), "b".to_string(), "c".to_string()]
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// A route stored before routes had a time starts when its bridge was
+/// created: never at the earliest offset, and not at the end of a topic that
+/// may hold what the route was retrying.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_stored_without_a_creation_time_starts_when_its_bridge_was_created() {
+    let fx = Fixture::new(&[("t.legacy", 1)], vec![RouteSpec::out("t.legacy")], true);
+    let t0 = crate::bus::now_ms();
+    fx.publish_at("t.legacy", Some(0), &["old-1", "old-2"], t0 - 60_000);
+    fx.publish_at("t.legacy", Some(0), &["new-1"], t0 + 1);
+    clear_route_time(&fx);
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute(
+            "UPDATE bus_bridges SET created_at_ms = ?1 WHERE bridge_id = ?2",
+            rusqlite::params![t0, fx.row.bridge_id],
+        )
+        .expect("bridge time");
+    }
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || fx.driver.sent().len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(payloads(&fx.driver.sent()), vec!["new-1".to_string()]);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// The same route id with another topic is another stream: its group and
+/// counters start over, from the moment of the change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changing_the_topic_of_a_route_resets_its_group_and_starts_at_the_change() {
+    let fx = Fixture::new(
+        &[("t.old", 1), ("t.new", 1)],
+        vec![RouteSpec::out("t.old")],
+        true,
+    );
+    fx.publish("t.old", Some(0), &["a"]);
+    let t_hist = crate::bus::now_ms() - 60_000;
+    fx.publish_at("t.new", Some(0), &["history"], t_hist);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.old") == 1).await);
+
+    let (mut config, expected) = current_config(&fx);
+    config.routes[0].topic = "t.new".to_string();
+    save_config(&fx, &config, expected);
+    let restamped = {
+        let (config, _) = current_config(&fx);
+        config.routes[0].created_at_ms.expect("a time")
+    };
+    assert!(
+        restamped >= t_hist + 60_000,
+        "the topic change is a new route"
+    );
+
+    fx.publish("t.new", Some(0), &["fresh"]);
+    assert!(tick_until(&sup, || fx.driver.sent().len() == 2).await);
+    assert_eq!(
+        payloads(&fx.driver.sent()),
+        vec!["a".to_string(), "fresh".to_string()],
+        "the history of the new topic is not sent"
+    );
+    assert_eq!(
+        committed_in_group(&fx, 0, "t.old"),
+        0,
+        "the old topic's place went"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// An offset a pump wrote while it was being dropped does not outlive the
+/// group: the removal deletes the group again on the next ticks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_recreated_by_a_late_commit_is_deleted_again() {
+    let fx = Fixture::new(&[("t.late", 1)], vec![RouteSpec::out("t.late")], true);
+    fx.publish("t.late", Some(0), &["a"]);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(tick_until(&sup, || committed_in_group(&fx, 0, "t.late") == 1).await);
+    let group = super::pump::out_group(fx.key_uid(), &fx.routes[0].route_id);
+
+    let (mut config, expected) = current_config(&fx);
+    config.routes.clear();
+    save_config(&fx, &config, expected);
+    assert!(tick_until(&sup, || group_count(&fx) == 0).await);
+
+    // A late write: the group's offsets are back.
+    super::test_support::sync(|| {
+        fx.svc
+            .open_consumer(
+                &admin_ctx(),
+                &group,
+                &["t.late".to_string()],
+                crate::bus::ConsumerConfig {
+                    commit_mode: crate::bus::groups::CommitMode::Explicit,
+                },
+            )
+            .map(drop)
+    })
+    .expect("late consumer");
+    assert_eq!(group_count(&fx), 1);
+    assert!(tick_until(&sup, || group_count(&fx) == 0).await);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+/// Removes the creation time of the routes of the fixture's bridge, as a route
+/// stored before the field existed has none.
+fn clear_route_time(fx: &Fixture) {
+    let conn = fx.db.write().expect("db");
+    let routes: String = conn
+        .query_row(
+            "SELECT routes_json FROM bus_bridges WHERE bridge_id = ?1",
+            [&fx.row.bridge_id],
+            |r| r.get(0),
+        )
+        .expect("routes");
+    let mut routes: Vec<serde_json::Value> = serde_json::from_str(&routes).expect("json");
+    for route in &mut routes {
+        route
+            .as_object_mut()
+            .expect("route")
+            .remove("created_at_ms");
+    }
+    conn.execute(
+        "UPDATE bus_bridges SET routes_json = ?1 WHERE bridge_id = ?2",
+        rusqlite::params![serde_json::to_string(&routes).unwrap(), fx.row.bridge_id],
+    )
+    .expect("update");
+}
+
+/// Sets the creation time of the only route of the fixture's bridge.
+fn set_route_time(fx: &Fixture, ms: i64) {
+    let conn = fx.db.write().expect("db");
+    let routes: String = conn
+        .query_row(
+            "SELECT routes_json FROM bus_bridges WHERE bridge_id = ?1",
+            [&fx.row.bridge_id],
+            |r| r.get(0),
+        )
+        .expect("routes");
+    let mut routes: Vec<serde_json::Value> = serde_json::from_str(&routes).expect("json");
+    for route in &mut routes {
+        route["created_at_ms"] = serde_json::json!(ms);
+    }
+    conn.execute(
+        "UPDATE bus_bridges SET routes_json = ?1 WHERE bridge_id = ?2",
+        rusqlite::params![serde_json::to_string(&routes).unwrap(), fx.row.bridge_id],
+    )
+    .expect("update");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_topic_of_another_environment_says_so_instead_of_idling() {
+    let fx = Fixture::new(&[("t.fence", 1)], vec![RouteSpec::out("t.fence")], true);
+    let node = fx.svc.node_environment();
+    let other = if node == tentaflow_protocol::environment::NodeEnvironment::Prod {
+        tentaflow_protocol::environment::NodeEnvironment::Dev
+    } else {
+        tentaflow_protocol::environment::NodeEnvironment::Prod
+    };
+    // The node moves to another environment and the bridge follows it; the
+    // topic stays where it was made.
+    crate::services::environment::set_node_environment(&fx.db, other).expect("node env");
+    fx.svc.invalidate_environment_cache();
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute("UPDATE bus_bridges SET environment = ?1", [other.as_str()])
+            .expect("bridge env");
+    }
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    let snapshots = sup.snapshots();
+    assert_eq!(snapshots[0].1.state, BridgeState::EnvironmentMismatch);
+    let route = &snapshots[0].1.routes[0];
+    assert_eq!(route.state, BridgeState::EnvironmentMismatch);
+    let (code, facts) = super::status::split_detail(route.detail.as_deref());
+    assert_eq!(code.as_deref(), Some("topic_environment_mismatch"));
+    assert_eq!(
+        facts.as_deref(),
+        Some(format!("topic={} node={}", node.as_str(), other.as_str()).as_str())
+    );
+    let (bridge_code, _) = super::status::split_detail(snapshots[0].1.detail.as_deref());
+    assert_eq!(bridge_code.as_deref(), Some("topic_environment_mismatch"));
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bridge_of_another_environment_gives_a_coded_reason() {
+    let fx = Fixture::new(&[("t.envc", 1)], vec![RouteSpec::out("t.envc")], true);
+    let other =
+        if fx.svc.node_environment() == tentaflow_protocol::environment::NodeEnvironment::Prod {
+            "dev"
+        } else {
+            "prod"
+        };
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute("UPDATE bus_bridges SET environment = ?1", [other])
+            .expect("set environment");
+    }
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let (code, facts) = super::status::split_detail(sup.snapshots()[0].1.detail.as_deref());
+    assert_eq!(code.as_deref(), Some("bridge_environment_mismatch"));
+    assert!(facts
+        .expect("facts")
+        .starts_with(&format!("bridge={other} node=")));
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_without_its_password_says_the_secret_is_missing_before_connecting() {
+    let fx = Fixture::new(&[("t.nopw", 1)], vec![RouteSpec::out("t.nopw")], true);
+    let (mut config, expected) = current_config(&fx);
+    config.auth = serde_json::json!({"mechanism": "plain", "username": "svc"})
+        .as_object()
+        .expect("object")
+        .clone();
+    save_config(&fx, &config, expected);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let snapshot = &sup.snapshots()[0].1;
+    assert_eq!(snapshot.state, BridgeState::AccessRefused);
+    let (code, facts) = super::status::split_detail(snapshot.detail.as_deref());
+    assert_eq!(code.as_deref(), Some("secret_missing"));
+    assert_eq!(facts.as_deref(), Some("secret=password"));
+    assert!(sup.running_pumps().is_empty());
+    assert_eq!(fx.factory.connects(), 0, "nothing was dialled");
+
+    // With the password set, it runs.
+    set_secret(&fx, "hunter2");
+    assert!(tick_until(&sup, || sup.running_pumps().len() == 1).await);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_counters_of_a_route_survive_an_edit_of_the_bridge() {
+    let fx = Fixture::new(&[("t.cnt", 1)], vec![RouteSpec::out("t.cnt")], true);
+    fx.publish("t.cnt", Some(0), &["a", "b", "c"]);
+    let sup = fx.supervisor();
+    assert!(
+        tick_until(&sup, || {
+            sup.stats_of(&fx.routes[0].route_id)
+                .is_some_and(|s| s.msgs.load(Ordering::Relaxed) == 3)
+        })
+        .await
+    );
+
+    // An edit that restarts the bridge (a generation change).
+    let (mut config, expected) = current_config(&fx);
+    config.environment = fx.row.environment.clone();
+    config
+        .endpoint
+        .insert("keepalive_s".to_string(), serde_json::json!(30));
+    save_config(&fx, &config, expected);
+    fx.publish("t.cnt", Some(0), &["d"]);
+    assert!(
+        tick_until(&sup, || {
+            sup.stats_of(&fx.routes[0].route_id)
+                .is_some_and(|s| s.msgs.load(Ordering::Relaxed) == 4)
+        })
+        .await
+    );
+    sup.close(Duration::from_secs(2)).await;
 }

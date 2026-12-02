@@ -17,12 +17,14 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { Router } from '/js/router.js';
 import { revokeConfirmMessage } from '/js/lib/service-account-usage.js';
 import { modelBundleScopeResources } from '/js/modules/catalog/camera-cv-bundles.js';
 import {
   BUS_SCHEMA_REGISTRY,
   BUS_SCHEMA_ACTIONS,
   busSchemaScopeId,
+  topicScopeId,
   busSchemaScopeNames,
   scopeKey,
 } from '/js/modules/access-keys-scopes.js';
@@ -33,7 +35,9 @@ import '/js/components/tf-input.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-searchbox.js';
 import '/js/components/tf-checkbox.js';
+import { TB as TBB, scopeTopicsText, bridgeErrorText } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-chip.js';
+import { openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
 
 let host = null;
 let activeTab = 'keys';
@@ -48,6 +52,8 @@ let resources = { model: [], flow: [], alias: [], model_bundle: [], ml_studio_ex
 // a schema-registry grant can be scoped to.
 let busInstances = [];
 let orgs = [];
+// The topics of every TentaBus instance a topic right can be scoped to: `{ id, name }` by scope id.
+let busTopics = [];
 
 const TENTABUS_PACKAGE_ID = 'tentabus';
 
@@ -197,7 +203,8 @@ function allResourceColumns() {
 // ---------------------------------------------------------------------------
 // Tab: Klucze
 // ---------------------------------------------------------------------------
-function typeChip(keyType) {
+function typeChip(keyType, bridge = false) {
+  if (bridge) return `<span class="tf-chip ak-type-bridge"><svg class="icon icon-xs"><use href="#i-network"/></svg>${escapeHtml(TBB('integ.keys.type_bridge'))}</span>`;
   const map = {
     user: ['user', I18n.t('access_keys.chip_user')],
     group: ['users', I18n.t('access_keys.chip_group')],
@@ -205,6 +212,14 @@ function typeChip(keyType) {
   };
   const [icon, label] = map[keyType] || ['key', keyType];
   return `<span class="tf-chip ak-type-${escapeAttr(keyType)}"><svg class="icon icon-xs"><use href="#i-${icon}"/></svg>${escapeHtml(label)}</span>`;
+}
+
+/** The topic rights of a general key in the scope column: up to three topics a side, then "+N". */
+function topicRightsHtml(k) {
+  const t = scopeTopicsText(k.topicRights);
+  if (!t.all) return '';
+  const parts = [t.reads ? TBB('integ.keys.reads', { list: t.reads }) : '', t.writes ? TBB('integ.keys.writes', { list: t.writes }) : ''].filter(Boolean);
+  return `<div class="cell-sub">${escapeHtml(parts.join(' · '))}</div>`;
 }
 
 function renderKeysTab(body) {
@@ -216,23 +231,30 @@ function renderKeysTab(body) {
         const scope = k.keyType === 'general'
           ? escapeHtml(I18n.t('access_keys.resources_count', { count: Number(k.scopeCount || 0) }))
           : escapeHtml(I18n.t('access_keys.inherits'));
+        // A bridge's key is never revoked by hand, so an inactive one is switched off, not revoked.
         const status = k.isActive === false
-          ? `<span class="tf-chip danger">${escapeHtml(I18n.t('access_keys.revoked'))}</span>`
+          ? `<span class="tf-chip danger">${escapeHtml(k.bridgeLocked === true ? TBB('integ.keys.disabled_chip') : I18n.t('access_keys.revoked'))}</span>`
           : `<span class="tf-chip success">${escapeHtml(I18n.t('access_keys.active'))}</span>`;
         const last = k.lastUsedAtEpoch ? new Date(Number(k.lastUsedAtEpoch) * 1000).toLocaleString() : '-';
-        const scopeBtn = k.keyType === 'general'
+        const locked = k.bridgeLocked === true;
+        const topicsLine = k.keyType === 'general' ? topicRightsHtml(k) : '';
+        const bridgeChip = locked ? ` <span class="tf-chip">${escapeHtml(TBB('integ.keys.bridge_chip', { name: k.bridge?.name || '' }))}</span>` : '';
+        const scopeBtn = k.keyType === 'general' && !locked
           ? `<tf-button size="sm" variant="ghost" icon="shield" data-scope="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.scope'))}</tf-button>`
           : '';
         return `<tr>
-          <td><div class="strong">${escapeHtml(k.name)}</div><div class="cell-sub mono">${escapeHtml(k.keyId)}</div></td>
-          <td>${typeChip(k.keyType)}</td>
-          <td>${escapeHtml(subject)}<div class="cell-sub">${scope}</div></td>
+          <td><div class="strong">${escapeHtml(k.name)}${bridgeChip}</div><div class="cell-sub mono">${escapeHtml(k.keyId)}</div>${locked ? `<div class="cell-sub">${escapeHtml(TBB('integ.keys.locked_note'))}</div>` : ''}</td>
+          <td>${typeChip(k.keyType, locked)}</td>
+          <td>${escapeHtml(subject)}<div class="cell-sub">${scope}</div>${topicsLine}</td>
           <td>${status}</td>
-          <td>${escapeHtml(last)}</td>
+          <td>${locked ? `<span title="${escapeAttr(TBB('integ.keys.no_usage'))}">-</span>` : escapeHtml(last)}</td>
           <td style="text-align:right;white-space:nowrap">
             ${scopeBtn}
-            <tf-button size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.rotate'))}</tf-button>
-            <tf-button size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}" title="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}"></tf-button>
+            ${locked
+              ? `<tf-button size="sm" variant="ghost" icon="network" data-open-bridge="${escapeAttr(k.keyId)}"${k.bridge ? '' : ' disabled'}>${escapeHtml(TBB('integ.keys.open_bridge'))}</tf-button>
+            <tf-button size="sm" variant="secondary" icon="${k.isActive === false ? 'play' : 'pause'}" data-bridge-key-toggle="${escapeAttr(k.keyId)}"${k.bridge ? '' : ` disabled title="${escapeAttr(TBB('integ.keys.no_bridge_here'))}"`}>${escapeHtml(TBB(k.isActive === false ? 'integ.keys.enable' : 'integ.keys.disable'))}</tf-button>`
+              : `<tf-button size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.rotate'))}</tf-button>
+            <tf-button size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}" title="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}"></tf-button>`}
           </td>
         </tr>`;
       }).join('');
@@ -262,6 +284,11 @@ function renderKeysTab(body) {
   body.querySelectorAll('[data-revoke]').forEach((b) => b.addEventListener('click', () => revokeKey(b.getAttribute('data-revoke'), body)));
   body.querySelectorAll('[data-rotate]').forEach((b) => b.addEventListener('click', () => rotateKey(b.getAttribute('data-rotate'))));
   body.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => openScopeEditor(b.getAttribute('data-scope'))));
+  body.querySelectorAll('[data-bridge-key-toggle]').forEach((b) => b.addEventListener('click', () => toggleBridgeKey(b.getAttribute('data-bridge-key-toggle'), body)));
+  body.querySelectorAll('[data-open-bridge]').forEach((b) => b.addEventListener('click', () => {
+    const key = keys.find((k) => k.keyId === b.getAttribute('data-open-bridge'));
+    if (key?.bridge) Router.navigate('tentabus', { instance: key.bridge.instanceId, bridge: key.bridge.name });
+  }));
 }
 
 // Keys whose service-account lookup is in flight: a second click on the same
@@ -292,7 +319,34 @@ async function revokeKey(keyId, body) {
     toast(I18n.t('access_keys.revoked_ok'), 'success');
     await loadKeys();
     renderKeysTab(body);
-  } catch (e) { toast(e.message || I18n.t('common.error'), 'error'); }
+  } catch (e) { toast(bridgeErrorText(e.message) || e.message || I18n.t('common.error'), 'error'); }
+}
+
+const bridgeKeyBusy = new Set();
+
+// A bridge's key is switched off and on through the bridge's own request (the generic revoke is refused for it).
+async function toggleBridgeKey(keyId, body) {
+  const key = keys.find((k) => k.keyId === keyId);
+  if (!key?.bridge) return;
+  if (bridgeKeyBusy.has(keyId)) return;
+  const { instanceId, bridgeId, name } = key.bridge;
+  const setActive = (active) => ApiBinary.action('busBridgeKeySetActiveRequest', { instanceId, bridgeId, active });
+  const refresh = async () => { await loadKeys(); if (body.isConnected) renderKeysTab(body); };
+  if (key.isActive === false) {
+    bridgeKeyBusy.add(keyId);
+    try {
+      await setActive(true);
+      toast(TBB('key_enable.done', { name }), 'success');
+      await refresh();
+    } catch (e) { toast(bridgeErrorText(e.message) || e.message || I18n.t('common.error'), 'error'); } finally { bridgeKeyBusy.delete(keyId); }
+    return;
+  }
+  openBridgeKeyDisableWindow({
+    bridgeName: name,
+    disable: () => setActive(false),
+    describeError: (e) => bridgeErrorText(e?.message) || e?.message || I18n.t('common.error'),
+    onDone: async () => { toast(TBB('key_disable.done', { name }), 'success'); await refresh(); },
+  });
 }
 
 async function rotateKey(keyUid) {
@@ -300,7 +354,7 @@ async function rotateKey(keyUid) {
   try {
     const resp = await ApiBinary.action('apiKeyRotateRequest', { keyUid });
     showToken(resp.token);
-  } catch (e) { toast(e.message || I18n.t('common.error'), 'error'); }
+  } catch (e) { toast(bridgeErrorText(e.message) || e.message || I18n.t('common.error'), 'error'); }
 }
 
 // ---------------------------------------------------------------------------
@@ -714,7 +768,7 @@ function legend() {
 async function subjectRows() {
   if (matrixSubtab === 'group') return groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: `${g.memberCount ?? 0}` }));
   if (matrixSubtab === 'user') return users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.displayName || u.id, meta: u.role || '' }));
-  if (matrixSubtab === 'api_key') return keys.filter((k) => k.keyType === 'general').map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: I18n.t('access_keys.meta_general_key') }));
+  if (matrixSubtab === 'api_key') return keys.filter((k) => k.keyType === 'general').map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, locked: k.bridgeLocked === true, meta: k.bridgeLocked === true ? TBB('integ.keys.locked_note') : I18n.t('access_keys.meta_general_key') }));
   return [];
 }
 
@@ -794,7 +848,7 @@ async function renderMatrixGrid(grid) {
     const lv = levels[i];
     const cells = allCols.map((c) => {
       const mode = lv[scopeKey(c.type, c.id, c.action)] || 'inherit';
-      return `<td class="func">${cellBtn(mode, s, c)}</td>`;
+      return `<td class="func">${cellBtn(mode, s, c, s.locked === true)}</td>`;
     }).join('');
     return `<tr><td class="ak-subject-col"><div class="group-name">${escapeHtml(s.label)}</div><div class="group-meta">${escapeHtml(s.meta)}</div></td>${cells}</tr>`;
   }).join('');
@@ -824,23 +878,28 @@ function cellLabel(subject, col, mode) {
   });
 }
 
-function cellBtn(mode, subject, col) {
+function cellBtn(mode, subject, col, locked = false) {
   const m = ['allow', 'deny', 'inherit'].includes(mode) ? mode : 'inherit';
   const inner = m === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : m === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '-';
   const action = col.action ? ` data-action="${escapeAttr(col.action)}"` : '';
   const label = escapeAttr(cellLabel(subject, col, m));
-  return `<button class="perm-btn ${m}" type="button" aria-label="${label}" title="${label}" data-subject-type="${escapeAttr(subject.subjectType)}" data-subject-id="${escapeAttr(subject.subjectId)}" data-subject-label="${escapeAttr(subject.label)}" data-col-label="${escapeAttr(col.title || col.name)}" data-rtype="${escapeAttr(col.type)}" data-rid="${escapeAttr(col.id)}"${action} data-mode="${m}">${inner}</button>`;
+  const lockText = escapeAttr(TBB('integ.keys.cell_locked'));
+  const lockAttr = locked ? ` disabled title="${lockText}"` : ` title="${label}"`;
+  return `<button class="perm-btn ${m}" type="button" aria-label="${locked ? `${label}. ${lockText}` : label}"${lockAttr} data-subject-type="${escapeAttr(subject.subjectType)}" data-subject-id="${escapeAttr(subject.subjectId)}" data-subject-label="${escapeAttr(subject.label)}" data-col-label="${escapeAttr(col.title || col.name)}" data-rtype="${escapeAttr(col.type)}" data-rid="${escapeAttr(col.id)}"${action} data-mode="${m}"${locked ? ' data-locked="1"' : ''}>${inner}</button>`;
 }
 
 function paintCell(btn, mode) {
   btn.classList.remove('allow', 'deny', 'inherit'); btn.classList.add(mode); btn.dataset.mode = mode;
   btn.innerHTML = mode === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : mode === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '-';
   const label = cellLabel({ label: btn.dataset.subjectLabel }, { name: btn.dataset.colLabel }, mode);
-  btn.setAttribute('aria-label', label);
-  btn.title = label;
+  const lockText = btn.dataset.locked ? TBB('integ.keys.cell_locked') : '';
+  btn.setAttribute('aria-label', lockText ? `${label}. ${lockText}` : label);
+  btn.title = lockText || label;
 }
 
 async function cycleCell(btn, grid) {
+  // A bridge key's cell is read-only: a forced click sends nothing and the cell stays as it was.
+  if (btn.hasAttribute('disabled') || btn.dataset.locked) return;
   const cur = btn.dataset.mode;
   const next = NEXT_MODE[cur] || 'allow';
   const subjectType = btn.dataset.subjectType;
@@ -861,7 +920,7 @@ async function cycleCell(btn, grid) {
     toast(I18n.t('access_keys.saved'), 'success');
   } catch (e) {
     paintCell(btn, cur);
-    toast(e.message || I18n.t('common.error'), 'error');
+    toast(bridgeErrorText(e.message) || e.message || I18n.t('common.error'), 'error');
   }
 }
 
@@ -885,11 +944,29 @@ function busSchemaResourceOptions() {
   return ids.map((id) => ({ id, name: `${names.get(id).instance} · ${names.get(id).org}` }));
 }
 
+// Every TentaBus instance's topics, each under the scope id its rights are stored by (the reader's organisation).
+async function loadBusTopics() {
+  const found = await Promise.all(busInstances.map(async (instance) => {
+    try {
+      const caps = await ApiBinary.action('busCapabilitiesRequest', { instanceId: instance.addonId });
+      const orgId = caps?.payload?.CapabilitiesResponse?.capabilities?.orgId ?? caps?.payload?.capabilities?.orgId ?? '';
+      if (!orgId) return [];
+      const list = await ApiBinary.action('busTopicListRequest', { instanceId: instance.addonId });
+      const topics = list?.payload?.TopicListResponse?.topics ?? [];
+      return topics.filter((t) => !t.isDlq && !String(t.name).startsWith('__'))
+        .map((t) => ({ id: topicScopeId(instance.addonId, orgId, t.name), name: `${instance.title} · ${t.name}` }));
+    } catch { return []; }
+  }));
+  busTopics = found.flat().sort((a, b) => a.name.localeCompare(b.name));
+}
+
 async function renderByResourceTab(body) {
   body.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
   await loadSubjectsAndResources();
   if (activeTab !== 'byresource' || !body.isConnected) return; // tab switch or navigation during the load
-  const cols = resourceView === BUS_SCHEMA_REGISTRY ? busSchemaResourceOptions() : (resources[resourceView] || []);
+  if (resourceView === 'topic') await loadBusTopics();
+  if (activeTab !== 'byresource' || !body.isConnected) return;
+  const cols = resourceView === BUS_SCHEMA_REGISTRY ? busSchemaResourceOptions() : resourceView === 'topic' ? busTopics : (resources[resourceView] || []);
   const opts = cols.map((r) => `<option value="${escapeAttr(r.id)}">${escapeHtml(r.name)}</option>`).join('');
   const sub = (view, label) => `<div class="subtab ${resourceView === view ? 'active' : ''}" data-rv="${view}">${escapeHtml(label)}</div>`;
   body.innerHTML = `
@@ -901,8 +978,9 @@ async function renderByResourceTab(body) {
         ${sub('model_bundle', I18n.t('access_keys.model_bundles'))}
         ${sub('ml_studio_export', I18n.t('access_keys.ml_studio_projects'))}
         ${sub(BUS_SCHEMA_REGISTRY, I18n.t('access_keys.bus_schema_title'))}
+        ${sub('topic', TBB('integ.keys.topics_tab'))}
       </div>
-      <div class="ak-form-row"><label>${escapeHtml(I18n.t('access_keys.resource'))}</label><tf-select id="ak-resource"><option value="">-</option>${opts}</tf-select></div>
+      <div class="ak-form-row"><label>${escapeHtml(I18n.t('access_keys.resource'))}</label><tf-select id="ak-resource" ${resourceView === 'topic' ? 'searchable' : ''}><option value="">-</option>${opts}</tf-select></div>
       <div id="ak-rmatrix"></div>
       ${legend()}
     </div>`;
@@ -920,19 +998,21 @@ async function renderResourceMatrix(grid, rtype, rid, resourceName) {
     .map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: I18n.t('access_keys.meta_key') }));
   // Only general keys can hold a schema-registry grant; users and groups
   // never reach that REST surface.
-  const subjects = rtype === BUS_SCHEMA_REGISTRY ? generalKeys : [
+  const subjects = rtype === BUS_SCHEMA_REGISTRY || rtype === 'topic' ? generalKeys : [
     ...groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: I18n.t('access_keys.meta_group') })),
     ...users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.id, meta: I18n.t('access_keys.meta_user') })),
     ...generalKeys,
   ];
-  const cols = rtype === BUS_SCHEMA_REGISTRY
+  const cols = rtype === BUS_SCHEMA_REGISTRY || rtype === 'topic'
     ? BUS_SCHEMA_ACTIONS.map((action) => ({ type: rtype, id: rid, action, name: busSchemaActionLabel(action), title: `${resourceName} · ${busSchemaActionLabel(action)}` }))
     : [{ type: rtype, id: rid, name: resourceName, title: resourceName }];
   const levels = await Promise.all(subjects.map((s) => loadSubjectLevels(s.subjectType, s.subjectId)));
   if (!grid.isConnected) return;
   const rows = subjects.map((s, i) => {
-    const cells = cols.map((c) => `<td class="func">${cellBtn(levels[i][scopeKey(c.type, c.id, c.action)] || 'inherit', s, c)}</td>`).join('');
-    return `<tr><td class="ak-subject-col"><div class="group-name">${escapeHtml(s.label)}</div><div class="group-meta">${escapeHtml(s.meta)}</div></td>${cells}</tr>`;
+    // A bridge's key has the rights its routes need and nothing else: the server refuses to change them here.
+    const lockedKey = s.subjectType === 'api_key' && keys.some((k) => k.keyId === s.subjectId && k.bridgeLocked === true);
+    const cells = cols.map((c) => `<td class="func">${cellBtn(levels[i][scopeKey(c.type, c.id, c.action)] || 'inherit', s, c, lockedKey)}</td>`).join('');
+    return `<tr><td class="ak-subject-col"><div class="group-name">${escapeHtml(s.label)}</div><div class="group-meta">${escapeHtml(lockedKey ? TBB('integ.keys.locked_note') : s.meta)}</div></td>${cells}</tr>`;
   }).join('');
   const heads = cols.map((c) => `<th class="func" title="${escapeAttr(c.title)}">${escapeHtml(c.name)}</th>`).join('');
   const defaults = cols.map(() => '<td class="func"><button class="perm-btn deny" type="button" disabled><svg class="icon"><use href="#i-x"/></svg></button></td>').join('');

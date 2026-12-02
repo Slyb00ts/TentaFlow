@@ -1169,6 +1169,10 @@ fn budget_exhausted(path: &str) -> SchemaError {
     )
 }
 
+/// The violation detail of a payload that is not JSON at all; a bridge's dead
+/// letter tells it apart (`dlq.bridge_reason = invalid_json`) by this value.
+pub(crate) const PAYLOAD_NOT_JSON: &str = "<root>: payload is not valid JSON";
+
 fn validate_node(
     node: &SchemaNode,
     value: &Value,
@@ -1982,7 +1986,7 @@ impl SchemaKindOps for JsonSchemaOps {
             ));
         };
         let value: Value = serde_json::from_slice(payload)
-            .map_err(|_| SchemaError::Violation("<root>: payload is not valid JSON".to_string()))?;
+            .map_err(|_| SchemaError::Violation(PAYLOAD_NOT_JSON.to_string()))?;
         let mut path = String::new();
         let mut steps: u32 = 0;
         validate_node(&c.schema, &value, &mut path, &mut steps)

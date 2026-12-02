@@ -1897,6 +1897,10 @@ pub enum BusPayload {
     },
     BridgeRouteRemoveResponse {
         bridge: BusBridgeDetailWire,
+        /// Consumer groups of the route (its out pump's offsets) that go
+        /// with it; they are gone from the Consumers tab within seconds.
+        #[serde(default)]
+        consumers_removed: u32,
     },
     /// The latest snapshot of every node for one bridge, plus what this node
     /// kept locally (`include_history`: the last 24 hours in 15-minute
@@ -1934,6 +1938,17 @@ pub enum BusPayload {
         node_id: String,
         node_label: String,
         steps: Vec<BusBridgeTestStepWire>,
+    },
+    /// Switches the key of a bridge on or off (`active`) without touching
+    /// its rights or its bridge. Off: the bridge reports `key_disabled` and
+    /// stops; on: it starts again by itself. Audited as
+    /// `bus.bridge.key_disable` / `bus.bridge.key_enable`.
+    BridgeKeySetActiveRequest {
+        bridge_id: String,
+        active: bool,
+    },
+    BridgeKeySetActiveResponse {
+        bridge: BusBridgeDetailWire,
     },
 }
 
@@ -2056,6 +2071,9 @@ pub struct BusBridgeRouteStatusWire {
     pub last_ok_ms: i64,
     #[serde(default)]
     pub last_error: Option<BusBridgeErrorWire>,
+    /// Stable token of `detail`, like `BusBridgeNodeStatusWire::detail_code`.
+    #[serde(default)]
+    pub detail_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -2083,6 +2101,12 @@ pub struct BusBridgeNodeStatusWire {
     /// ones before it.
     #[serde(default)]
     pub protocol: Option<String>,
+    /// Stable token of `detail` when the runtime knows the reason
+    /// (`topic_environment_mismatch`, `bridge_environment_mismatch`,
+    /// `secret_missing`, ...); `detail` then holds `key=value` facts. `None`
+    /// for a free-text detail.
+    #[serde(default)]
+    pub detail_code: Option<String>,
 }
 
 /// A secret that is set. Never its value.
@@ -2154,6 +2178,9 @@ pub struct BusBridgeSummaryWire {
     pub updated_at_ms: i64,
     #[serde(default)]
     pub created_by_label: Option<String>,
+    /// Stable token of `state_detail`, like `BusBridgeNodeStatusWire::detail_code`.
+    #[serde(default)]
+    pub state_detail_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -2187,6 +2214,9 @@ pub struct BusBridgeRemovalWire {
     pub policies_removed: u32,
     /// The key was not a bridge key any more and was left alone.
     pub key_kept: bool,
+    /// Consumer groups of the bridge's routes that go with it.
+    #[serde(default)]
+    pub consumers_removed: u32,
 }
 
 /// One point of the 24-hour chart, from this node's own samples, summed over
@@ -2203,13 +2233,35 @@ pub struct BusBridgeHistoryPointWire {
 /// One audit entry of a bridge, newest first. Never a payload or a secret.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusBridgeJournalEntryWire {
+    /// `YYYY-MM-DD HH:MM:SS` in UTC, as the audit log stores it. Prefer `ts_ms`.
     pub ts: String,
     /// `bus.bridge.*` action.
     pub action: String,
     #[serde(default)]
     pub actor_label: Option<String>,
+    /// The raw audit text; for display use `code` and `facts`.
     #[serde(default)]
     pub details: String,
+    /// When it happened, in Unix milliseconds (0 when `ts` does not parse).
+    #[serde(default)]
+    pub ts_ms: i64,
+    /// The action without its `bus.bridge.` prefix: `create`, `update`,
+    /// `route_add`, `route_change`, `route_remove`, `connection_change`,
+    /// `enable`, `disable`, `key_disable`, `key_enable`, `secret_set`,
+    /// `secret_clear`, `delete`, `state`, `delivery_failed`, `loop_dropped`, ...
+    #[serde(default)]
+    pub code: String,
+    /// The safe details, as facts a client translates (see the plan, 15.9).
+    #[serde(default)]
+    pub facts: Vec<BusBridgeFactWire>,
+}
+
+/// One `key=value` fact of a journal entry. Only whitelisted keys appear and
+/// values are short plain tokens; never a secret, a route id or a mapping.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeFactWire {
+    pub key: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -3457,7 +3509,10 @@ mod tests {
         let decoded: BusReplicaNodeWire =
             crate::cbor::decode(&crate::cbor::encode(&node).expect("encode")).expect("decode");
         assert!(!decoded.forward_capable);
-        assert_eq!(decoded.forwarding, None, "an old peer names no forwarding state");
+        assert_eq!(
+            decoded.forwarding, None,
+            "an old peer names no forwarding state"
+        );
         let partition = OldPartition {
             partition: 0,
             leader_node_id: Some("n".into()),
@@ -3912,7 +3967,11 @@ mod tests {
             .into_iter()
             .filter(|(k, _)| !fields.iter().any(|f| k.as_text() == Some(*f)))
             .collect();
-        assert_eq!(before - kept.len(), fields.len(), "every field must be present to drop");
+        assert_eq!(
+            before - kept.len(),
+            fields.len(),
+            "every field must be present to drop"
+        );
         let bytes = crate::cbor::encode(&ciborium::Value::Map(kept)).expect("re-encode");
         crate::cbor::decode(&bytes).expect("decode the older shape")
     }
@@ -3981,7 +4040,10 @@ mod tests {
             truncated: false,
             schema_ref_id: 99,
         };
-        assert_eq!(decode_without(&preview, &["schema_ref_id"]).schema_ref_id, 0);
+        assert_eq!(
+            decode_without(&preview, &["schema_ref_id"]).schema_ref_id,
+            0
+        );
         let dlq = BusDlqRecordWire {
             partition: 1,
             offset: 2,
@@ -4650,6 +4712,7 @@ mod tests {
                 ms: 1_700_000_050_000,
                 route_id: String::new(),
             }),
+            detail_code: Some("secret_missing".to_string()),
         }
     }
 
@@ -4684,6 +4747,7 @@ mod tests {
                 cert_expires_ms: Some(1_800_000_000_000),
                 routes: vec![sample_route_status()],
                 protocol: Some("mqtt 5".to_string()),
+                detail_code: None,
             }],
             status_complete: true,
         }
@@ -4716,6 +4780,7 @@ mod tests {
                 created_at_ms: 1,
                 updated_at_ms: 2,
                 created_by_label: None,
+                state_detail_code: Some("topic_environment_mismatch".to_string()),
             }],
             blockers: vec![BusBridgeBlockerWire {
                 node_id: "node-b".to_string(),
@@ -4757,6 +4822,7 @@ mod tests {
                 rights_removed: 3,
                 policies_removed: 1,
                 key_kept: false,
+                consumers_removed: 2,
             },
         });
         round_trip(BusPayload::BridgeSetEnabledRequest {
@@ -4795,6 +4861,14 @@ mod tests {
         });
         round_trip(BusPayload::BridgeRouteRemoveResponse {
             bridge: sample_bridge_detail(),
+            consumers_removed: 1,
+        });
+        round_trip(BusPayload::BridgeKeySetActiveRequest {
+            bridge_id: "b".to_string(),
+            active: false,
+        });
+        round_trip(BusPayload::BridgeKeySetActiveResponse {
+            bridge: sample_bridge_detail(),
         });
         round_trip(BusPayload::BridgeStatusRequest {
             bridge_id: "b".to_string(),
@@ -4817,6 +4891,12 @@ mod tests {
                 action: "bus.bridge.enable".to_string(),
                 actor_label: Some("Tomasz Nowak".to_string()),
                 details: "name=mqtt-szpital".to_string(),
+                ts_ms: 1_764_669_600_000,
+                code: "enable".to_string(),
+                facts: vec![BusBridgeFactWire {
+                    key: "name".to_string(),
+                    value: "mqtt-szpital".to_string(),
+                }],
             }],
         });
         round_trip(BusPayload::BridgeTestRequest {
@@ -4864,17 +4944,18 @@ mod tests {
             BridgeTestRequest {},
         }
         let encode = |payload: LegacyBusPayload| crate::cbor::encode(&payload).expect("encode");
-        let decoded: BusPayload = crate::cbor::decode(&encode(LegacyBusPayload::BridgeCreateRequest {
-            config: LegacyConfig {
-                name: "b".to_string(),
-                kind: "mqtt".to_string(),
-                routes: vec![LegacyRoute {
-                    direction: "in".to_string(),
-                    topic: "t".to_string(),
-                }],
-            },
-        }))
-        .expect("decode");
+        let decoded: BusPayload =
+            crate::cbor::decode(&encode(LegacyBusPayload::BridgeCreateRequest {
+                config: LegacyConfig {
+                    name: "b".to_string(),
+                    kind: "mqtt".to_string(),
+                    routes: vec![LegacyRoute {
+                        direction: "in".to_string(),
+                        topic: "t".to_string(),
+                    }],
+                },
+            }))
+            .expect("decode");
         let BusPayload::BridgeCreateRequest {
             config,
             confirm_unencrypted,
@@ -4887,10 +4968,11 @@ mod tests {
         assert_eq!(config.endpoint_json, "");
         assert!(config.routes[0].enabled && config.routes[0].route_id.is_empty());
 
-        let decoded: BusPayload = crate::cbor::decode(&encode(LegacyBusPayload::BridgeStatusRequest {
-            bridge_id: "b".to_string(),
-        }))
-        .expect("decode");
+        let decoded: BusPayload =
+            crate::cbor::decode(&encode(LegacyBusPayload::BridgeStatusRequest {
+                bridge_id: "b".to_string(),
+            }))
+            .expect("decode");
         assert_eq!(
             decoded,
             BusPayload::BridgeStatusRequest {
@@ -5093,6 +5175,8 @@ mod tests {
             "BridgeStatusResponse",
             "BridgeTestRequest",
             "BridgeTestResponse",
+            "BridgeKeySetActiveRequest",
+            "BridgeKeySetActiveResponse",
         ];
         assert_eq!(
             live, pinned,

@@ -113,7 +113,7 @@ pub mod retention;
 pub mod schema_registry;
 pub mod topics;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -1908,6 +1908,54 @@ fn served_by_of(replica: bool) -> ReadServedBy {
     }
 }
 
+/// How far before a route's creation time a new group looks for its first
+/// record. The time comes from the node that took the request and the record
+/// times from the nodes that published, so a publisher whose clock is behind
+/// would otherwise lose its first seconds for good; a few seconds of records
+/// read twice (a duplicate) is the better mistake.
+pub const NEW_ROUTE_SKEW_MS: i64 = 5_000;
+
+/// Start offsets already looked up for groups that never committed, by
+/// `(org, topic, partition, from_ms)`. Only a found offset is kept (it does
+/// not move once found); "nothing at or after" is asked again.
+pub type NewGroupStarts = HashMap<(String, String, u32, i64), u64>;
+
+/// Where a group that has never committed on a partition starts reading: the
+/// first batch whose base timestamp is at or after `created_at_ms` minus
+/// `NEW_ROUTE_SKEW_MS`, or the end of the log when the route has no time or
+/// no batch qualifies. Never the earliest offset. The time is the batch's, so
+/// a batch that began before the moment but holds newer records is read only
+/// if it began within the skew margin.
+fn first_offset_of_new_group(
+    reader: &tentaflow_bus::PartitionReader,
+    created_at_ms: Option<i64>,
+    org_id: &str,
+    topic: &str,
+    partition: u32,
+    cache: Option<&mut NewGroupStarts>,
+) -> Result<u64, BusServiceError> {
+    let Some(created_ms) = created_at_ms else {
+        return Ok(reader.high_watermark());
+    };
+    let from_ms = created_ms.saturating_sub(NEW_ROUTE_SKEW_MS);
+    let key = (org_id.to_string(), topic.to_string(), partition, from_ms);
+    if let Some(found) = cache.as_ref().and_then(|c| c.get(&key)) {
+        return Ok(*found);
+    }
+    match reader
+        .offset_for_timestamp(from_ms)
+        .map_err(|e| map_engine_error(e, topic, partition))?
+    {
+        Some(offset) => {
+            if let Some(cache) = cache {
+                cache.insert(key, offset);
+            }
+            Ok(offset)
+        }
+        None => Ok(reader.high_watermark()),
+    }
+}
+
 fn read_bound(
     part: &tentaflow_bus::Partition,
     reader: &tentaflow_bus::PartitionReader,
@@ -2229,6 +2277,18 @@ impl RecordFate {
 pub enum RejectMode {
     Quarantine,
     Drop,
+}
+
+/// The stable code of a refusal `is_record_refusal` accepts.
+fn refusal_code(error: &BusServiceError) -> &'static str {
+    match error {
+        BusServiceError::FieldNotAllowed { .. }
+        | BusServiceError::RequiredFieldMissing { .. }
+        | BusServiceError::FieldPolicyPayloadMalformed { .. } => "field_policy",
+        BusServiceError::PayloadTooLarge { .. } => "payload_too_large",
+        BusServiceError::DedupKeyRequired { .. } => "dedup_key_required",
+        _ => "rejected",
+    }
 }
 
 /// The refusals that belong to one record rather than to the batch or the
@@ -4701,6 +4761,12 @@ impl BusService {
         self.topic_config(org_id, topic).map(|c| c.max_inline_bytes)
     }
 
+    /// The environment `topic` was created for; `None` when it cannot be read
+    /// (no such topic, or the database is not answering).
+    pub fn topic_environment(&self, org_id: &str, topic: &str) -> Option<NodeEnvironment> {
+        self.topic_config(org_id, topic).ok().map(|c| c.environment)
+    }
+
     fn topic_config(
         &self,
         org_id: &str,
@@ -6997,6 +7063,9 @@ impl BusService {
         let coordinator = self.replication();
         let mut tags: Option<Vec<u32>> = preassigned;
         let mut foreign: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
+        // Where each record kept here sat in the batch as it arrived (a split
+        // for forwarding shrinks the batch; fates are told per original record).
+        let mut kept_index: Option<Vec<usize>> = None;
         if tags.is_none() {
             if let Some(coordinator) = &coordinator {
                 if source.may_forward() && coordinator.can_forward_publish() {
@@ -7005,8 +7074,11 @@ impl BusService {
                         std::collections::HashMap::new();
                     let mut kept_records = Vec::with_capacity(batch.records.len());
                     let mut kept_tags = Vec::with_capacity(batch.records.len());
-                    for (record, partition) in
-                        std::mem::take(&mut batch.records).into_iter().zip(assigned)
+                    let mut kept_at = Vec::with_capacity(batch.records.len());
+                    for (original, (record, partition)) in std::mem::take(&mut batch.records)
+                        .into_iter()
+                        .zip(assigned)
+                        .enumerate()
                     {
                         let here = *led_here.entry(partition).or_insert_with(|| {
                             matches!(
@@ -7017,6 +7089,7 @@ impl BusService {
                         if here {
                             kept_records.push(record);
                             kept_tags.push(partition);
+                            kept_at.push(original);
                         } else {
                             match foreign.iter_mut().find(|(p, _)| *p == partition) {
                                 Some((_, recs)) => recs.push(record),
@@ -7026,6 +7099,7 @@ impl BusService {
                     }
                     batch.records = kept_records;
                     tags = Some(kept_tags);
+                    kept_index = Some(kept_at);
                     replication::forward::ensure_forwardable(&foreign)?;
                 }
             }
@@ -7138,13 +7212,25 @@ impl BusService {
                                     version = resolved.version, detail = %detail,
                                     "schema violation (dlq mode): record diverted to DLQ"
                                 );
-                                violations.push(dlq::build_publish_violation_record(
+                                let mut copy = dlq::build_publish_violation_record(
                                     topic,
                                     reason.as_str(),
                                     &detail,
                                     ctx,
                                     &r,
-                                ));
+                                );
+                                if ctx.origin == bridge::BRIDGE_ORIGIN {
+                                    let bridge_reason = if detail == schema_registry::PAYLOAD_NOT_JSON {
+                                        "invalid_json"
+                                    } else {
+                                        reason.as_str()
+                                    };
+                                    dlq::mark_bridge_rejected(&mut copy, bridge_reason);
+                                    dlq::note_bridge_rejection(
+                                        kept_index.as_ref().map_or(index, |at| at[index]),
+                                    );
+                                }
+                                violations.push(copy);
                             }
                             topics::ValidationMode::Off => {
                                 unreachable!("guarded by the `cfg.validation != Off` check above")
@@ -7710,14 +7796,26 @@ impl BusService {
     /// at that record with `Failed`: the records after it are `NotAttempted`
     /// and nothing is acknowledged to the source for them. A quarantine copy
     /// that cannot be written is `Failed` too, never a silent loss.
+    ///
+    /// `origin` names the bridge route: the dead letters of the walk carry it
+    /// (`dlq.bridge`, `dlq.bridge_id`, `dlq.bridge_route`,
+    /// `dlq.bridge_direction`) next to `dlq.reason = bridge_rejected` and the
+    /// underlying reason in `dlq.bridge_reason`. A record that schema
+    /// validation (`validation = dlq`) diverted is `Quarantined` too, not
+    /// `Accepted`.
     pub async fn publish_each_quarantining(
         &self,
         ctx: &BusCallContext,
         topic: &str,
         records: Vec<PublishRecord>,
         on_reject: RejectMode,
+        origin: &dlq::BridgeDlqOrigin,
     ) -> Vec<RecordFate> {
-        tokio::task::block_in_place(|| self.publish_each_quarantining_blocking(ctx, topic, records, on_reject))
+        tokio::task::block_in_place(|| {
+            dlq::with_bridge_origin(origin, || {
+                self.publish_each_quarantining_blocking(ctx, topic, records, on_reject)
+            })
+        })
     }
 
     fn publish_each_quarantining_blocking(
@@ -7754,12 +7852,22 @@ impl BusService {
                     },
                 );
             }
-            Ok(_) => return vec![RecordFate::Accepted; total],
+            Ok(_) => {
+                let mut fates = vec![RecordFate::Accepted; total];
+                for index in dlq::take_bridge_rejections() {
+                    if let Some(fate) = fates.get_mut(index) {
+                        *fate = RecordFate::Quarantined;
+                    }
+                }
+                return fates;
+            }
             Err(e) if !is_record_refusal(&e) => return fail_at(Vec::new(), e),
             Err(_) => {}
         }
+        let _ = dlq::take_bridge_rejections();
         let mut fates = Vec::with_capacity(total);
         for record in records {
+            let _ = dlq::take_bridge_rejections();
             match self.publish(
                 ctx,
                 topic,
@@ -7777,10 +7885,19 @@ impl BusService {
                         },
                     );
                 }
+                Ok(_) if !dlq::take_bridge_rejections().is_empty() => {
+                    fates.push(RecordFate::Quarantined)
+                }
                 Ok(_) => fates.push(RecordFate::Accepted),
                 Err(e) if is_record_refusal(&e) => match on_reject {
                     RejectMode::Drop => fates.push(RecordFate::Dropped),
-                    RejectMode::Quarantine => match self.quarantine_rejected(ctx, topic, &e.to_string(), &record) {
+                    RejectMode::Quarantine => match self.quarantine_rejected(
+                        ctx,
+                        topic,
+                        refusal_code(&e),
+                        &e.to_string(),
+                        &record,
+                    ) {
                         Ok(()) => fates.push(RecordFate::Quarantined),
                         Err(write_error) => return fail_at(fates, write_error),
                     },
@@ -7795,10 +7912,15 @@ impl BusService {
     /// cannot be written to `topic`, written like every other broker-made
     /// dead letter (`quarantine_violations`). `reason` is kept in
     /// `dlq.error_message`: a short sentence, never a secret.
+    ///
+    /// `underlying` is the stable code of why (`schema_violation`,
+    /// `payload_too_large`, `field_policy`, `dedup_key`, `mapping`), kept in
+    /// `dlq.bridge_reason`.
     pub fn quarantine_rejected(
         &self,
         ctx: &BusCallContext,
         topic: &str,
+        underlying: &str,
         reason: &str,
         record: &PublishRecord,
     ) -> Result<(), BusServiceError> {
@@ -7811,13 +7933,14 @@ impl BusService {
             actor_kind: ActorKind::System,
             ..ctx.clone()
         };
-        let copy = dlq::build_publish_violation_record(
+        let mut copy = dlq::build_publish_violation_record(
             topic,
             dlq::DlqReason::BridgeRejected.as_str(),
             reason,
             ctx,
             record,
         );
+        dlq::mark_bridge_rejected(&mut copy, underlying);
         self.publish_dead_letter(
             &quarantine_ctx,
             &dlq::dlq_topic_name(topic),
@@ -7972,6 +8095,52 @@ impl BusService {
             .map(|p| check_readable_role(&coordinator, &ctx.org_id, topic, p))
             .collect::<Result<Vec<_>, _>>()?;
         self.read_group_lag(&ctx.org_id, group, topic, &cfg, &served_by)
+    }
+
+    /// Messages the group of an out route has not yet committed on the
+    /// partitions of `topic` this node leads (a replica's copy counts nothing:
+    /// the status of every node is summed, so each partition is counted once,
+    /// by its leader), for a status read of this node: no actor is judged
+    /// (the consumers tab shows the same number). The route may not have
+    /// started yet: on a partition where the group has never committed, what
+    /// counts is what the route would read once it starts (from
+    /// `created_at_ms`), not the history of the topic.
+    pub fn route_group_backlog(
+        &self,
+        org_id: &str,
+        group: &str,
+        topic: &str,
+        created_at_ms: Option<i64>,
+        starts: &mut NewGroupStarts,
+    ) -> Result<u64, BusServiceError> {
+        let cfg = self.topic_config(org_id, topic)?;
+        let mut total = 0u64;
+        for partition in self.led_partitions(org_id, topic)? {
+            let part = self.partition_handle(org_id, topic, partition, &cfg)?;
+            let reader = part.open_reader();
+            if reader.is_detached() {
+                return Err(BusServiceError::TopicNotFound {
+                    name: topic.to_string(),
+                });
+            }
+            let high_watermark = reader.high_watermark();
+            let from = if self.offsets.has_committed(org_id, group, topic, partition)? {
+                self.offsets
+                    .committed_offset(org_id, group, topic, partition)?
+            } else {
+                first_offset_of_new_group(
+                    &reader,
+                    created_at_ms,
+                    org_id,
+                    topic,
+                    partition,
+                    Some(starts),
+                )?
+                .min(high_watermark)
+            };
+            total = total.saturating_add(high_watermark.saturating_sub(from));
+        }
+        Ok(total)
     }
 
     fn read_group_lag(
@@ -9842,7 +10011,7 @@ impl BusService {
                 schema_id: record.schema_id,
             },
         };
-        let dlq_record = dlq::build_dlq_record(
+        let mut dlq_record = dlq::build_dlq_record(
             topic,
             partition,
             offset,
@@ -9854,6 +10023,9 @@ impl BusService {
             error_message,
             &original,
         );
+        if ctx.origin == bridge::BRIDGE_ORIGIN {
+            dlq::mark_bridge_delivery(&mut dlq_record);
+        }
         let dlq_topic_name = dlq::dlq_topic_name(topic);
         // The caller's Consume right on the source topic was verified above.
         // A general API key holds no right on a reserved `__dlq.*` topic
@@ -10509,6 +10681,58 @@ impl BusService {
             None,
         );
         Ok(())
+    }
+
+    /// Deletes one consumer group of `org_id` for good: its `bus_groups` rows,
+    /// committed offsets and attempt counters, cached state and lag history.
+    /// For a group nobody consumes under any more (a removed bridge route); a
+    /// live consumer would simply start again from the earliest offset.
+    /// Returns how many `bus_groups` rows went.
+    pub fn delete_group(&self, org_id: &str, group: &str) -> Result<usize, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        validate_group_name(group)?;
+        self.offsets.purge_group(org_id, group)?;
+        let rows =
+            crate::db::repository::bus_groups_delete_by_org_group(&self.local_db, org_id, group)?;
+        self.group_state
+            .cache
+            .retain(|(o, g, _), _| !(o == org_id && g == group));
+        self.offset_resets
+            .seqs
+            .retain(|(o, g, _, _), _| !(o == org_id && g == group));
+        self.lag_trends
+            .retain(|(o, g, _), _| !(o == org_id && g == group));
+        {
+            let _history = self.lag_history_lock.lock();
+            if let Err(e) = lag_history::delete_group(&self.local_db, org_id, group) {
+                tracing::warn!(group = %group, error = %e, "lag history: delete for group failed");
+            }
+        }
+        Ok(rows)
+    }
+
+    /// `(org_id, group_id, updated_at_ms)` of the groups on this node whose id
+    /// starts with `prefix` (a literal prefix).
+    pub fn group_rows_with_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(String, String, i64)>, BusServiceError> {
+        Ok(crate::db::repository::bus_group_rows_with_prefix(
+            &self.local_db,
+            prefix,
+        )?)
+    }
+
+    /// `(org_id, group_id)` of the groups on this node whose id starts with
+    /// `prefix` (a literal prefix).
+    pub fn group_ids_with_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(String, String)>, BusServiceError> {
+        Ok(crate::db::repository::bus_group_ids_with_prefix(
+            &self.local_db,
+            prefix,
+        )?)
     }
 
     pub fn pause_group(
@@ -11879,6 +12103,68 @@ impl ConsumerHandle {
         let coordinator = self.replication.read().clone();
         for cp in &self.partitions {
             check_leader_role(&coordinator, &self.org_id, &cp.topic, cp.partition)?;
+        }
+        Ok(())
+    }
+
+    /// For a group that has never committed on a subscribed partition, sets
+    /// where it starts (`first_offset_of_new_group`) and commits that, so
+    /// the first fetch does not begin at the earliest offset of the log. A
+    /// partition the group has a commit on is left exactly as it is.
+    pub fn start_new_partitions_at(
+        &self,
+        created_at_ms: Option<i64>,
+    ) -> Result<(), BusServiceError> {
+        self.revalidate()?;
+        let coordinator = self.replication.read().clone();
+        // The same lock, leadership check and replication note as a commit: a
+        // start that is not replicated would leave followers showing the whole
+        // history as lag, and a failover before the first real commit would
+        // start the new leader somewhere else.
+        let lock = self.commit_lock();
+        let _guard = lock.lock();
+        for cp in &self.partitions {
+            if self
+                .offsets
+                .has_committed(&self.org_id, &self.group, &cp.topic, cp.partition)?
+            {
+                continue;
+            }
+            self.check_not_purged(&cp.topic)?;
+            self.check_environment(cp)?;
+            check_leader_role(&coordinator, &self.org_id, &cp.topic, cp.partition)?;
+            if cp.reader.is_detached() {
+                return Err(BusServiceError::TopicNotFound {
+                    name: cp.topic.clone(),
+                });
+            }
+            let start = first_offset_of_new_group(
+                &cp.reader,
+                created_at_ms,
+                &self.org_id,
+                &cp.topic,
+                cp.partition,
+                None,
+            )?;
+            self.offsets.commit(
+                &self.org_id,
+                &self.group,
+                &cp.topic,
+                cp.partition,
+                start,
+                now_ms(),
+            )?;
+            if let Some(coordinator) = &coordinator {
+                coordinator.note_offset_commit(
+                    &self.org_id,
+                    &self.group,
+                    &cp.topic,
+                    cp.partition,
+                    start,
+                    0,
+                );
+            }
+            cp.cursor.lock().next = start;
         }
         Ok(())
     }
@@ -25520,6 +25806,247 @@ mod tests {
             0,
             "the valid record is not published either: the caller retries the whole batch"
         );
+    }
+
+    /// A bridge's batch with a schema violation: the violating record is
+    /// `Quarantined` (not `Accepted`), and its dead letter says it came from
+    /// outside - `bridge_rejected`, the schema reason underneath, the bridge
+    /// and the route. A record of a plain producer keeps its own reason.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bridge_batch_with_a_schema_violation_is_quarantined_with_the_bridge_on_the_dead_letter(
+    ) {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        register_schema(&svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(&ctx, "orders.events", topics::TopicOptions::default())
+            .unwrap();
+        svc.update_topic(
+            &ctx,
+            "orders.events",
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bridge_ctx = BusCallContext {
+            origin: "bridge".to_string(),
+            ..ctx.clone()
+        };
+        let origin = dlq::BridgeDlqOrigin {
+            bridge_id: "b-1".to_string(),
+            bridge: "mqtt-szpital".to_string(),
+            route_id: "r-1".to_string(),
+            direction: "in",
+            external: "lab/odczyty/#".to_string(),
+        };
+        let fates = svc
+            .publish_each_quarantining(
+                &bridge_ctx,
+                "orders.events",
+                vec![
+                    record(r#"{"id":"ok-1"}"#),
+                    record(r#"{"status":"missing-required-id"}"#),
+                    record(r#"{"id":"ok-2"}"#),
+                ],
+                RejectMode::Quarantine,
+                &origin,
+            )
+            .await;
+        assert!(matches!(fates[0], RecordFate::Accepted), "{fates:?}");
+        assert!(matches!(fates[1], RecordFate::Quarantined), "{fates:?}");
+        assert!(matches!(fates[2], RecordFate::Accepted), "{fates:?}");
+
+        // Reading the log back blocks, so it leaves the async worker.
+        tokio::task::block_in_place(|| {
+            let handle = svc
+                .open_consumer(
+                    &ctx,
+                    "dlq-inspector",
+                    &["__dlq.orders.events".to_string()],
+                    ConsumerConfig {
+                        commit_mode: groups::CommitMode::Explicit,
+                    },
+                )
+                .unwrap();
+            let batch = handle.fetch(1024, 20).unwrap();
+            assert_eq!(batch.records.len(), 1);
+            let header = |name: &str| {
+                batch.records[0]
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.as_ref() == name.as_bytes())
+                    .map(|(_, v)| String::from_utf8_lossy(v).into_owned())
+            };
+            assert_eq!(header("dlq.reason").as_deref(), Some("bridge_rejected"));
+            assert_eq!(header("dlq.bridge_reason").as_deref(), Some("schema_violation"));
+            assert_eq!(header("dlq.bridge").as_deref(), Some("mqtt-szpital"));
+            assert_eq!(header("dlq.bridge_route").as_deref(), Some("r-1"));
+            assert_eq!(header("dlq.bridge_direction").as_deref(), Some("in"));
+            assert_eq!(
+                header("dlq.bridge_external").as_deref(),
+                Some("lab/odczyty/#"),
+                "a route has no name: the dead letter says where it points"
+            );
+            assert!(header("dlq.error_message").is_some(), "the schema detail stays");
+
+            // Not a bridge: the same violation keeps the plain reason and no bridge.
+            let result = svc
+                .publish(
+                    &ctx,
+                    "orders.events",
+                    PublishBatch {
+                        partition: None,
+                        producer: None,
+                        records: vec![record(r#"{"status":"missing-required-id"}"#)],
+                    },
+                )
+                .unwrap();
+            assert_eq!(result.schema_rejected, 1);
+            let reader = svc
+                .open_consumer(
+                    &ctx,
+                    "dlq-inspector-2",
+                    &["__dlq.orders.events".to_string()],
+                    ConsumerConfig {
+                        commit_mode: groups::CommitMode::Explicit,
+                    },
+                )
+                .unwrap();
+            let both = reader.fetch(1024, 20).unwrap();
+            assert_eq!(both.records.len(), 2);
+            let plain = &both.records[1];
+            let reason = plain
+                .headers
+                .iter()
+                .find(|(k, _)| k.as_ref() == b"dlq.reason")
+                .map(|(_, v)| String::from_utf8_lossy(v).into_owned());
+            assert_eq!(reason.as_deref(), Some("schema_violation"));
+            assert!(!plain
+                .headers
+                .iter()
+                .any(|(k, _)| k.starts_with(b"dlq.bridge")));
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_quarantined_record_is_told_by_its_place_in_the_batch_when_part_of_it_is_forwarded() {
+        let topic = "orders.fwd-quarantine";
+        let (_tmp, svc) = forwarding_service(topic, 2);
+        let ctx = test_ctx("org-1");
+        register_schema(&svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.update_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let source_cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", topic)
+            .unwrap()
+            .unwrap();
+        svc.ensure_dlq_topic(&ctx, topic, &source_cfg).unwrap();
+        let system_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: crate::auth::actor::ActorKind::System,
+            ..ctx.clone()
+        };
+        open_leader_writes(&svc, &system_ctx, &dlq::dlq_topic_name(topic), 0);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 2));
+        coord.script_forwarding(vec![landed(1, 5, 1)]);
+        svc.set_replication(coord.clone());
+        open_leader_writes(&svc, &ctx, topic, 0);
+        let origin = dlq::BridgeDlqOrigin {
+            bridge_id: "b-1".to_string(),
+            bridge: "mqtt".to_string(),
+            route_id: "r-1".to_string(),
+            direction: "in",
+            external: String::new(),
+        };
+
+        // [0] is valid and led elsewhere, [1] is invalid and led here: the
+        // batch shrinks to one record, which must still be told as record 1.
+        let fates = svc
+            .publish_each_quarantining(
+                &BusCallContext {
+                    origin: "bridge".to_string(),
+                    ..ctx.clone()
+                },
+                topic,
+                vec![
+                    record_with_key(r#"{"id":"ok"}"#, &key_for_partition(1, 2)),
+                    record_with_key(r#"{"status":"bad"}"#, &key_for_partition(0, 2)),
+                ],
+                RejectMode::Quarantine,
+                &origin,
+            )
+            .await;
+        assert!(matches!(fates[0], RecordFate::Accepted), "{fates:?}");
+        assert!(matches!(fates[1], RecordFate::Quarantined), "{fates:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bridge_payload_that_is_not_json_says_invalid_json_not_a_schema_violation() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        register_schema(&svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(&ctx, "orders.events", topics::TopicOptions::default())
+            .unwrap();
+        svc.update_topic(
+            &ctx,
+            "orders.events",
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bridge_ctx = BusCallContext {
+            origin: "bridge".to_string(),
+            ..ctx.clone()
+        };
+        let origin = dlq::BridgeDlqOrigin {
+            bridge_id: "b-1".to_string(),
+            bridge: "mqtt".to_string(),
+            route_id: "r-1".to_string(),
+            direction: "in",
+            external: String::new(),
+        };
+        let fates = svc
+            .publish_each_quarantining(
+                &bridge_ctx,
+                "orders.events",
+                vec![record("this is not json")],
+                RejectMode::Quarantine,
+                &origin,
+            )
+            .await;
+        assert!(matches!(fates[0], RecordFate::Quarantined), "{fates:?}");
+        tokio::task::block_in_place(|| {
+            let handle = svc
+                .open_consumer(
+                    &ctx,
+                    "dlq-inspector",
+                    &["__dlq.orders.events".to_string()],
+                    ConsumerConfig {
+                        commit_mode: groups::CommitMode::Explicit,
+                    },
+                )
+                .unwrap();
+            let batch = handle.fetch(1024, 20).unwrap();
+            let reason = batch.records[0]
+                .headers
+                .iter()
+                .find(|(k, _)| k.as_ref() == b"dlq.bridge_reason")
+                .map(|(_, v)| String::from_utf8_lossy(v).into_owned());
+            assert_eq!(reason.as_deref(), Some("invalid_json"));
+        });
     }
 
     #[test]

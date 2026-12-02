@@ -130,6 +130,10 @@ test('the route, delete, enable and secret requests name exactly their fields', 
     { BridgeSetEnabledRequest: { bridge_id: 'b1', enabled: false } },
   );
   assert.deepEqual(
+    sent('busBridgeKeySetActiveRequest', { instanceId: INSTANCE, bridgeId: 'b1', active: false }).payload,
+    { BridgeKeySetActiveRequest: { bridge_id: 'b1', active: false } },
+  );
+  assert.deepEqual(
     sent('busBridgeSecretSetRequest', { instanceId: INSTANCE, bridgeId: 'b1', name: 'password', value: 'hunter2' }).payload,
     { BridgeSecretSetRequest: { bridge_id: 'b1', name: 'password', value: { value: 'hunter2' } } },
   );

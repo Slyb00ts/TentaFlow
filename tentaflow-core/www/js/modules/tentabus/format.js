@@ -121,6 +121,7 @@ export function fmtDuration(ms) {
  */
 export function consumerLabel(g) {
   const id = String(g?.group ?? '');
+  if (g?.displayLabel) return g.displayLabel;
   if (g?.keyGone) return T('consumers.key_gone');
   if (!g?.keyName) return id;
   const dot = id.indexOf('.');

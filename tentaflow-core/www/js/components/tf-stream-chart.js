@@ -18,6 +18,11 @@
 //   liczby ticków, więc krok podziałki nigdy nie jest ułamkiem.
 // Property `xAxis`: { format: ((secondsAgo: number) => string) | null }
 //   - etykiety osi X są względne (-300 … 0 s), domyślnie "-4m" / "-30s" / "0".
+//   Opt-in, both default off (the window then follows the newest sample, ticks are evenly spaced):
+//   `xAxis.endMs` (epoch ms) fixes the right edge of the window, so a point stands at its own
+//   timestamp and the window does not move with the newest sample (no slide on `push`);
+//   `xAxis.roundHours: true` puts the ticks on whole local hours (every 1, 2, 3, 4, 6, 12 or 24 h,
+//   the smallest step that fits `xAxis.ticks`); `format` still gets the seconds back from the right edge.
 // Property `fill`: boolean - wypełnienie pod linią (domyślnie true).
 // Property `tooltip`/`legend`/`height`/`locale`/`animate`: jak w bazie.
 //
@@ -55,6 +60,21 @@ function formatRelative(secs) {
   const abs = Math.abs(secs);
   if (abs >= 60 && abs % 60 === 0) return `-${abs / 60}m`;
   return `-${abs}s`;
+}
+
+/// Whole local hours inside the window as seconds back from its right edge: the smallest step of
+/// 1, 2, 3, 4, 6, 12 or 24 hours that keeps the count within `maxTicks`.
+function roundHourTicks(xs, maxTicks) {
+  const HOUR = 3600000;
+  const first = new Date(xs.min);
+  first.setMinutes(0, 0, 0);
+  const hours = [];
+  for (let t = first.getTime(); t <= xs.max; t += HOUR) {
+    if (t >= xs.min) hours.push(t);
+  }
+  const cap = Math.max(2, maxTicks);
+  const step = [1, 2, 3, 4, 6, 12, 24].find((s) => hours.filter((t) => new Date(t).getHours() % s === 0).length <= cap) || 24;
+  return hours.filter((t) => new Date(t).getHours() % step === 0).map((t) => (t - xs.max) / 1000);
 }
 
 /// The highest "nice" tick covering `max` - the top of the auto Y domain.
@@ -135,7 +155,8 @@ class TfStreamChart extends TfCartesianChart {
   /// Right edge = newest sample (or "now" before any sample), left edge =
   /// right edge minus the window.
   _xDomain() {
-    const max = this._lastX == null ? Date.now() : this._lastX;
+    const fixed = Number(this._xAxis.endMs);
+    const max = Number.isFinite(fixed) ? fixed : this._lastX == null ? Date.now() : this._lastX;
     return { min: max - this._windowSecs * 1000, max };
   }
 
@@ -175,6 +196,7 @@ class TfStreamChart extends TfCartesianChart {
       scale: 'linear', min: -this._windowSecs, max: 0, ticks: this._xAxis.ticks || 6,
       format: typeof this._xAxis.format === 'function' ? this._xAxis.format : formatRelative,
     };
+    if (this._xAxis.roundHours === true) relAxis.tickValues = roundHourTicks(xs, this._xAxis.ticks || 6);
     renderGridlinesY(svg, this._yAxis, ys, x0, x1, y0, y1);
     renderXAxis(svg, relAxis, { min: -this._windowSecs, max: 0 }, null, x0, x1, y1, this._locale);
     renderYAxis(svg, this._yAxis, ys, x0, y0, y1, this._locale);
@@ -314,7 +336,8 @@ class TfStreamChart extends TfCartesianChart {
     // Ahead of EVERY decision below, including the early returns.
     this._cancelSlide();
     const layer = this._layer;
-    if (!layer || this._prevX == null || !this._motionAllowed()) return;
+    // A fixed window does not move with a new sample: nothing to slide.
+    if (!layer || this._prevX == null || !this._motionAllowed() || Number.isFinite(Number(this._xAxis.endMs))) return;
     const deltaMs = this._lastX - this._prevX;
     if (!(deltaMs > 0)) return;
     const spanMs = xs.max - xs.min;

@@ -55,7 +55,7 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 
 export const DIRECTIONS = ['read', 'write'];
 /** Who a rule can name, in the order of the window. */
-export const SUBJECT_KINDS = ['group', 'user', 'addon', 'any'];
+export const SUBJECT_KINDS = ['group', 'user', 'addon', 'api_key', 'any'];
 /** The id the server stores for the rule that covers everyone. */
 export const ANY_ID = '*';
 /** A table cell names this many fields before it counts the rest. */
@@ -63,7 +63,7 @@ const CELL_FIELDS = 3;
 /** What a reading rule can do to a field besides showing it, widest first; the server says which it offers (`fieldActions`). */
 const READ_HIDING_ACTIONS = ['hide', 'mask', 'hash'];
 
-const KIND_ORDER = { any: 0, group: 1, user: 2, addon: 3 };
+const KIND_ORDER = { any: 0, group: 1, user: 2, addon: 3, api_key: 4 };
 const listFormat = (items) => new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(items);
 
 // ---------------------------------------------------------------------------

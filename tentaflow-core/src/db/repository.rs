@@ -33005,6 +33005,50 @@ pub fn bus_groups_delete_by_topic(pool: &DbPool, org_id: &str, topic: &str) -> R
     Ok(count)
 }
 
+/// Deletes the `bus_groups` rows of one consumer group of one org (every
+/// topic it reads), returning how many rows were removed.
+pub fn bus_groups_delete_by_org_group(pool: &DbPool, org_id: &str, group_id: &str) -> Result<usize> {
+    let conn = acquire(pool)?;
+    Ok(conn.execute(
+        "DELETE FROM bus_groups WHERE org_id = ?1 AND group_id = ?2",
+        rusqlite::params![org_id, group_id],
+    )?)
+}
+
+/// `(org_id, group_id, updated_at_ms)` of every group whose id starts with
+/// `prefix`; the time is the newest of its rows.
+pub fn bus_group_rows_with_prefix(
+    pool: &DbPool,
+    prefix: &str,
+) -> Result<Vec<(String, String, i64)>> {
+    let conn = acquire(pool)?;
+    let mut stmt = conn.prepare(
+        "SELECT org_id, group_id, MAX(updated_at_ms) FROM bus_groups \
+         WHERE substr(group_id, 1, length(?1)) = ?1 GROUP BY org_id, group_id \
+         ORDER BY org_id, group_id",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![prefix], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// `(org_id, group_id)` of every distinct group whose id starts with `prefix`
+/// (a literal prefix, not a pattern).
+pub fn bus_group_ids_with_prefix(pool: &DbPool, prefix: &str) -> Result<Vec<(String, String)>> {
+    let conn = acquire(pool)?;
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT org_id, group_id FROM bus_groups \
+         WHERE substr(group_id, 1, length(?1)) = ?1 ORDER BY org_id, group_id",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Deletes every `bus_groups` row with this exact `group_id`, across EVERY
 /// org - used by `BusService::new` at startup to purge a leftover row for a
 /// retired ephemeral/internal group name (e.g. `tf-system-probe`,

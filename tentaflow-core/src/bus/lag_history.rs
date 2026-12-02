@@ -182,6 +182,15 @@ pub fn delete_topic(db: &DbPool, org_id: &str, topic: &str) -> Result<usize> {
     Ok(lag + dlq)
 }
 
+/// Removes the lag history of one consumer group (`BusService::delete_group`).
+pub fn delete_group(db: &DbPool, org_id: &str, group: &str) -> Result<usize> {
+    let conn = db.write()?;
+    Ok(conn.execute(
+        "DELETE FROM bus_lag_samples WHERE org_id = ?1 AND group_id = ?2",
+        rusqlite::params![org_id, group],
+    )?)
+}
+
 /// Group series of `org_id` since `since_ms`, optionally narrowed to one
 /// topic and/or one group. Points are oldest first.
 pub fn group_series(

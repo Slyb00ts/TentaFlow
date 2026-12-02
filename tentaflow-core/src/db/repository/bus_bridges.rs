@@ -445,7 +445,7 @@ fn bridge_in_tx(
 fn commit_bridge_change_tx(
     tx: &rusqlite::Transaction<'_>,
     row: &mut DbBusBridge,
-    audit_action: &str,
+    audits: &[(String, String)],
     actor_user_id: Option<&str>,
     node_id: Option<&str>,
 ) -> Result<()> {
@@ -472,20 +472,110 @@ fn commit_bridge_change_tx(
         ],
     )?;
     record_bridge_capture_tx(tx, row, crate::sync::runtime::SqlWriteAction::Update)?;
-    log_audit_tx(
-        tx,
-        actor_user_id,
-        None,
-        audit_action,
-        Some(&format!("bridge:{}", row.bridge_id)),
-        Some(&format!(
-            "name={} generation={} enabled={}",
-            row.name, row.generation, row.enabled
-        )),
-        None,
-        node_id,
-    )?;
+    for (action, details) in audits {
+        log_audit_tx(
+            tx,
+            actor_user_id,
+            None,
+            action,
+            Some(&format!("bridge:{}", row.bridge_id)),
+            Some(details),
+            None,
+            node_id,
+        )?;
+    }
     Ok(())
+}
+
+/// The plain `name=.. enabled=..` details of a lifecycle audit row.
+fn plain_details(row: &DbBusBridge) -> String {
+    format!("name={} enabled={}", row.name, row.enabled)
+}
+
+fn route_objects(routes_json: &str) -> BTreeMap<String, serde_json::Value> {
+    serde_json::from_str::<Vec<serde_json::Value>>(routes_json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| {
+            let id = r.get("route_id")?.as_str()?.to_string();
+            Some((id, r))
+        })
+        .collect()
+}
+
+/// What a configuration write changed, as one audit row per kind of change:
+/// `route_add`, `route_change` and `route_remove` (one per route; the details
+/// carry the topic and direction, never the route id or the mapping) and one
+/// `connection_change` (which parts moved, as yes/no flags). A write that
+/// changes none of these is a plain `update`.
+fn update_audits(old: &DbBusBridge, new: &DbBusBridge) -> Vec<(String, String)> {
+    let host_part = |endpoint_json: &str| -> (String, String) {
+        let value: serde_json::Value =
+            serde_json::from_str(endpoint_json).unwrap_or(serde_json::Value::Null);
+        let hosts = format!(
+            "{}|{}",
+            value.get("hosts").unwrap_or(&serde_json::Value::Null),
+            value.get("port").unwrap_or(&serde_json::Value::Null)
+        );
+        let mut rest = value;
+        if let Some(map) = rest.as_object_mut() {
+            map.remove("hosts");
+            map.remove("port");
+        }
+        (hosts, rest.to_string())
+    };
+    let (old_hosts, old_options) = host_part(&old.endpoint_json);
+    let (new_hosts, new_options) = host_part(&new.endpoint_json);
+    let flags = [
+        ("hosts_changed", old_hosts != new_hosts),
+        ("options_changed", old_options != new_options),
+        ("tls_changed", old.tls_json != new.tls_json),
+        ("auth_changed", old.auth_json != new.auth_json),
+        ("limits_changed", old.limits_json != new.limits_json),
+        ("environment_changed", old.environment != new.environment),
+    ];
+    let mut audits = Vec::new();
+    let (before, after) = (
+        route_objects(&old.routes_json),
+        route_objects(&new.routes_json),
+    );
+    let describe = |route: &serde_json::Value| {
+        serde_json::json!({
+            "name": new.name,
+            "topic": route.get("topic").and_then(|v| v.as_str()).unwrap_or(""),
+            "direction": route.get("direction").and_then(|v| v.as_str()).unwrap_or(""),
+        })
+        .to_string()
+    };
+    for (id, route) in &after {
+        match before.get(id) {
+            None => audits.push(("bus.bridge.route_add".to_string(), describe(route))),
+            Some(was) if was != route => {
+                audits.push(("bus.bridge.route_change".to_string(), describe(route)))
+            }
+            Some(_) => {}
+        }
+    }
+    for (id, route) in &before {
+        if !after.contains_key(id) {
+            audits.push(("bus.bridge.route_remove".to_string(), describe(route)));
+        }
+    }
+    if flags.iter().any(|(_, changed)| *changed) {
+        let mut details = serde_json::Map::new();
+        details.insert("name".to_string(), new.name.clone().into());
+        for (name, changed) in flags {
+            details.insert(name.to_string(), if changed { "yes" } else { "no" }.into());
+        }
+        audits.push((
+            "bus.bridge.connection_change".to_string(),
+            serde_json::Value::Object(details).to_string(),
+        ));
+    }
+    if audits.is_empty() {
+        audits.push(("bus.bridge.update".to_string(), plain_details(new)));
+    }
+    audits
 }
 
 /// Replaces the mutable configuration, only while the stored row still carries
@@ -511,13 +601,15 @@ pub fn bus_bridge_update(
         if row.updated_at_ms != expected_updated_at_ms {
             return Err(BridgeRepoError::Changed.into());
         }
+        let before = row.clone();
         row.environment = change.environment.clone();
         row.endpoint_json = change.endpoint_json.clone();
         row.tls_json = change.tls_json.clone();
         row.auth_json = change.auth_json.clone();
         row.limits_json = change.limits_json.clone();
         row.routes_json = change.routes_json.clone();
-        commit_bridge_change_tx(tx, &mut row, "bus.bridge.update", actor_user_id, node_id)?;
+        let audits = update_audits(&before, &row);
+        commit_bridge_change_tx(tx, &mut row, &audits, actor_user_id, node_id)?;
         Ok(row)
     })
 }
@@ -538,18 +630,71 @@ pub fn bus_bridge_set_enabled(
             return Err(BridgeRepoError::NotFound.into());
         };
         row.enabled = enabled;
-        commit_bridge_change_tx(
-            tx,
-            &mut row,
+        let audits = [(
             if enabled {
                 "bus.bridge.enable"
             } else {
                 "bus.bridge.disable"
-            },
+            }
+            .to_string(),
+            plain_details(&row),
+        )];
+        commit_bridge_change_tx(tx, &mut row, &audits, actor_user_id, node_id)?;
+        Ok(row)
+    })
+}
+
+/// Switches the key of a bridge on or off: the bridge stops with
+/// `key_disabled` and starts again when the key is back. Only a bridge key
+/// is touched; any other key under a corrupted `key_uid` is refused. Audited
+/// in the same transaction as `bus.bridge.key_disable` / `key_enable`, and
+/// nothing is written (or audited) when the key already is in that state.
+/// Returns whether the state changed.
+pub fn bus_bridge_set_key_active(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    active: bool,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<bool> {
+    with_writer_tx(pool, |tx| {
+        let Some(bridge) = bridge_in_tx(tx, instance_id, org_id, bridge_id)? else {
+            return Err(BridgeRepoError::NotFound.into());
+        };
+        if !key_is_bridge_key_tx(tx, &bridge.key_uid)? {
+            return Err(BridgeRepoError::KeyProtected.into());
+        }
+        let current: bool = tx.query_row(
+            "SELECT is_active FROM api_keys WHERE uid = ?1",
+            rusqlite::params![bridge.key_uid],
+            |r| r.get(0),
+        )?;
+        if current == active {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE api_keys SET is_active = ?2 WHERE uid = ?1",
+            rusqlite::params![bridge.key_uid, active as i64],
+        )?;
+        record_api_key_full_row_capture_tx(tx, &bridge.key_uid)?;
+        log_audit_tx(
+            tx,
             actor_user_id,
+            None,
+            if active {
+                "bus.bridge.key_enable"
+            } else {
+                "bus.bridge.key_disable"
+            },
+            Some(&format!("bridge:{bridge_id}")),
+            // The name only: `enabled` describes the bridge, not the key.
+            Some(&format!("name={}", bridge.name)),
+            None,
             node_id,
         )?;
-        Ok(row)
+        Ok(true)
     })
 }
 

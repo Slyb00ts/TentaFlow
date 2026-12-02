@@ -19,7 +19,8 @@ import { T, fmtCount, fmtBytes, fmtWhen } from '/js/modules/tentabus/format.js';
 import { parseBlobRefJson } from '/js/modules/tentabus/payload.js';
 import { payloadHtml } from '/js/modules/tentabus/payload-view.js';
 import { recordSchemaHtml, wireRecordSchema } from '/js/modules/tentabus/record-schema.js';
-import { reasonLabel, sourceText, attemptsText, receiversText, plainCheckError, RETRY_ALL_MAX } from '/js/modules/tentabus/unprocessed.js';
+import { TB } from '/js/modules/tentabus/bridge-model.js';
+import { reasonLabel, bridgeOriginText, bridgeWhyText, sourceText, attemptsText, receiversText, plainCheckError, RETRY_ALL_MAX } from '/js/modules/tentabus/unprocessed.js';
 import { windowEl, openConfirmWindow } from '/js/modules/tentabus/windows.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -30,7 +31,7 @@ const PAYLOAD_PREVIEW_BYTES = 4096;
 const kv = (pairs) => `<div class="tb-kv-grid">${pairs.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${v}</div>`).join('')}</div>`;
 
 function reasonHtml(rec) {
-  return escapeHtml(reasonLabel(rec.reason));
+  return escapeHtml(bridgeWhyText(rec.bridge) || reasonLabel(rec.reason));
 }
 
 function consumerHtml(rec) {
@@ -54,6 +55,7 @@ export function recordFacts(rec, maxAttempts, nowMs = Date.now()) {
     [T('unprocessed.view.k_consumer'), consumerHtml(rec)],
     [T('unprocessed.view.k_reason'), reasonHtml(rec)],
   ];
+  if (rec.bridge) facts.push([TB('dlq_origin.k_bridge'), escapeHtml(bridgeOriginText(rec.bridge) || '-')]);
   // What the pattern check reports is the validator's own technical text.
   const errorKey = rec.atWrite ? 'unprocessed.view.k_error_at_write' : 'unprocessed.view.k_error';
   if (rec.errorHidden) facts.push([T(errorKey), escapeHtml(T('unprocessed.view.error_hidden'))]);

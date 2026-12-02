@@ -18,6 +18,7 @@ import { setAttr, patchHtml } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtDayTime, consumerLabel, isKeyGroup } from '/js/modules/tentabus/format.js';
 import { isLagging, isPausedWithBacklog } from '/js/modules/tentabus/alerts.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
+import { bridgeOfGroup, bridgeConsumerStop, bridgeConsumerLabel, orphanBridgeGroup, orphanConsumerLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { fromReplica, replicaNoteHtml } from '/js/modules/tentabus/replica-note.js';
 import { leaderElsewhere } from '/js/modules/tentabus/leader-balance.js';
 import '/js/components/tf-table.js';
@@ -56,16 +57,18 @@ const measured = (v) => v != null && Number.isFinite(Number(v));
  * newer waiting count and paused state when the snapshot already lists it.
  * A waiting count the node cannot measure stays `null` - never a zero.
  */
-export function consumerRows({ groups, stats, nowMs = Date.now() }) {
+export function consumerRows({ groups, stats, nowMs = Date.now(), bridges = null }) {
   const live = new Map((stats?.groups || []).map((g) => [consumerKey(g.group, g.topic), g]));
   return (groups || []).map((g) => {
     const s = live.get(consumerKey(g.group, g.topic));
     const paused = Boolean(s ? s.paused : g.paused);
     const lagTotal = s ? s.lagTotal : g.lagTotal;
     const merged = { ...g, ...(s || {}), paused, lagTotal };
+    const orphan = orphanBridgeGroup(g.group, bridges);
+    const bridge = orphan ? null : bridgeOfGroup(g.group, bridges);
     return {
       group: g.group,
-      label: consumerLabel(g),
+      label: bridge ? bridgeConsumerLabel(bridge) : orphan ? orphanConsumerLabel(orphan) : consumerLabel(g),
       keyGroup: isKeyGroup(g),
       keyGone: Boolean(g.keyGone),
       topic: g.topic,
@@ -74,6 +77,9 @@ export function consumerRows({ groups, stats, nowMs = Date.now() }) {
       waiting: measured(lagTotal) ? Number(lagTotal) : null,
       lagging: isLagging(merged, nowMs) || isPausedWithBacklog(merged),
       updatedAtMs: Number(g.updatedAtMs) || null,
+      // A bridge's consumer is its route's: it may be paused here (the bridge then says "pausowany przez administratora").
+      bridge,
+      orphan,
       canAdmin: g.canAdmin === true,
     };
   });
@@ -111,12 +117,14 @@ export function consumersFooter(rows) {
 function tableRow(r, maxWaiting, nowMs, elsewhere = '') {
   const share = maxWaiting > 0 && r.waiting != null ? Math.round((r.waiting / maxWaiting) * 100) : 0;
   const tone = r.lagging ? 'warning' : 'accent';
+  const stop = bridgeConsumerStop(r.bridge);
   const state = r.paused
     ? `<span class="tf-chip tf-chip--outline warn">${escapeHtml(T('consumers.state_paused'))}</span>`
+    : stop ? `<span class="tf-chip tf-chip--outline warn">${escapeHtml(TBB(`integ.consumers.stop_${stop}`))}</span>`
     : `<span class="tf-chip tf-chip--outline ok">${escapeHtml(T('consumers.state_running'))}</span>`;
   return {
-    group: r.keyGroup
-      ? `<span class="tf-table__cell-title">${escapeHtml(r.label)}</span><div class="tf-table__cell-sub">${escapeHtml(T(r.keyGone ? 'consumers.key_gone_sub' : 'consumers.key_sub'))}</div>`
+    group: r.keyGroup || r.orphan
+      ? `<span class="tf-table__cell-title">${escapeHtml(r.label)}</span>${r.bridge ? ` <span class="tf-chip tf-chip--outline neutral">${escapeHtml(TBB('integ.consumers.chip'))}</span>` : r.orphan ? ` <span class="tf-chip tf-chip--outline warn">${escapeHtml(TBB('integ.consumers.orphan_chip'))}</span>` : ''}<div class="tf-table__cell-sub">${escapeHtml(r.bridge ? TBB('integ.consumers.managed_short', { bridge: r.bridge.bridge.name }) : r.orphan ? TBB('integ.consumers.orphan_sub') : T(r.keyGone ? 'consumers.key_gone_sub' : 'consumers.key_sub'))}</div>`
       : `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(r.group)}</span></span>`,
     topic: `<span class="tf-table__cell--mono">${escapeHtml(r.topic)}</span>`,
     commit: commitModeLabel(r.commitMode),
@@ -131,6 +139,7 @@ function tableRow(r, maxWaiting, nowMs, elsewhere = '') {
     _paused: r.paused,
     _canAdmin: r.canAdmin,
     _elsewhere: elsewhere,
+    _orphan: Boolean(r.orphan),
   };
 }
 
@@ -205,11 +214,14 @@ function rowActions(ctx) {
       if (row._elsewhere) {
         b.setAttribute('disabled', '');
         b.title = T('consumers.leader_elsewhere', { node: row._elsewhere });
+      } else if (row._orphan && !row._paused) {
+        b.setAttribute('disabled', '');
+        b.title = TBB('integ.consumers.orphan_sub');
       }
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         const r = live();
-        if (r._elsewhere) return;
+        if (r._elsewhere || (r._orphan && !r._paused)) return;
         ctx.go({ kind: r._paused ? 'resume' : 'pause', group: r._group, topic: r._topic });
       });
       wrap.appendChild(b);
@@ -250,7 +262,7 @@ export function drawConsumers(body, ctx) {
       body.__tbQuery = body.__tbQuery || '';
       const table = body.querySelector('[data-role="table"]');
       table.rowActions = rowActions(ctx);
-      table.rowActionsKey = (row) => `${row._key}|${row._paused}|${row._canAdmin}|${row._elsewhere}`;
+      table.rowActionsKey = (row) => `${row._key}|${row._paused}|${row._canAdmin}|${row._elsewhere}|${row._orphan}`;
       table.addEventListener('row-click', (e) => ctx.go({ kind: 'open', group: e.detail.row._group, topic: e.detail.row._topic }));
       body.querySelector('[data-role="filter"]').addEventListener('change', (e) => { body.__tbFilter = e.detail?.value || 'all'; paintList(body, ctx.view()); });
       const search = body.querySelector('[data-role="search"]');
@@ -277,9 +289,10 @@ function paintNotice(body, notice) {
 }
 
 function paintList(body, view) {
-  const all = consumerRows({ groups: view.groups, stats: view.stats, nowMs: view.nowMs });
+  const all = consumerRows({ groups: view.groups, stats: view.stats, nowMs: view.nowMs, bridges: view.bridges });
   const { rows, counts } = filterConsumerRows(all, { filter: body.__tbFilter, query: body.__tbQuery });
-  const toolbarUseful = all.length > 1;
+  // A typed query or a chosen filter keeps its controls, whatever the list shrank to (they are the only way to clear it).
+  const toolbarUseful = all.length > 1 || Boolean(body.__tbQuery) || (body.__tbFilter || 'all') !== 'all';
   body.querySelector('[data-role="search"]').hidden = !toolbarUseful;
   const seg = body.querySelector('[data-role="filter"]');
   seg.hidden = !toolbarUseful;

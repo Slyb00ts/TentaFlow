@@ -3447,6 +3447,18 @@ impl PartitionReader {
         from_ts_ms: i64,
         max_bytes: usize,
     ) -> Result<Vec<BatchView>> {
+        match self.offset_for_timestamp(from_ts_ms)? {
+            Some(offset) => self.fetch_from_offset(offset, max_bytes),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The base offset of the first batch whose `base_timestamp_ms >=
+    /// from_ts_ms`, or `None` when no batch qualifies. Reads batch headers
+    /// only (no payload), so it is cheap enough to ask repeatedly. A batch
+    /// that starts before `from_ts_ms` is not found even if later records in
+    /// it are newer: the time is the batch's, not the record's.
+    pub fn offset_for_timestamp(&self, from_ts_ms: i64) -> Result<Option<u64>> {
         if self.state.detached.load(Ordering::Acquire) {
             return Err(BusError::PartitionDetached);
         }
@@ -3488,10 +3500,7 @@ impl PartitionReader {
             found
         };
 
-        match found_offset {
-            Some(offset) => self.fetch_from_offset(offset, max_bytes),
-            None => Ok(Vec::new()),
-        }
+        Ok(found_offset)
     }
 }
 
@@ -3575,6 +3584,11 @@ mod tests {
 
         let from_future = reader.fetch_from_timestamp(999_999, 1024 * 1024).unwrap();
         assert!(from_future.is_empty());
+
+        // The header-only lookup finds the same batch.
+        assert_eq!(reader.offset_for_timestamp(1_500).unwrap(), Some(1));
+        assert_eq!(reader.offset_for_timestamp(0).unwrap(), Some(0));
+        assert_eq!(reader.offset_for_timestamp(999_999).unwrap(), None);
     }
 
     #[test]

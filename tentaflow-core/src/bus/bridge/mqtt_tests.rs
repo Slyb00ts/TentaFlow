@@ -38,6 +38,7 @@ fn route(direction: RouteDirection, topic: &str, external: Value) -> BridgeRoute
         mapping: Value::Null,
         loop_guard: Value::Null,
         on_reject: Value::Null,
+        created_at_ms: None,
     }
 }
 

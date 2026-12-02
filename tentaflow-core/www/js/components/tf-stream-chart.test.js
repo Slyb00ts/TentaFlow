@@ -204,3 +204,54 @@ test('yAxis.integer keeps every tick a whole number, even for a signal of 0–1'
   chart.yAxis = { min: 0, ticks: 4 };
   assert.ok(chart._yDomain(chart._series, chart._xDomain()).max < 4, 'without it the domain stays tight');
 });
+
+// ---- opt-in fixed window + round hours --------------------------------------
+
+const DAY_END = new Date(2026, 0, 15, 10, 15).getTime();
+
+function makeFixed(extra = {}) {
+  const el = document.createElement('tf-stream-chart');
+  el.animate = false;
+  el.window = 86_400;
+  el.xAxis = { ticks: 6, endMs: DAY_END, roundHours: true, format: (secs) => String(new Date(DAY_END + secs * 1000).getHours()), ...extra };
+  el.series = [{ id: 'msgs', name: 'M', tone: 'primary', style: 'solid', showInLegend: false,
+    points: [{ x: DAY_END - 5_400_000, y: 4 }, { x: DAY_END - 900_000, y: 8 }] }];
+  document.body.appendChild(el);
+  return el;
+}
+
+test('fixed window: the newest point does not sit at the right edge and the window does not move on push', () => {
+  const el = makeFixed();
+  const axisLine = el.querySelector('.tf-chart__axis--x .tf-chart__axis-line');
+  const x2 = Number(axisLine.getAttribute('x2'));
+  const x1 = Number(axisLine.getAttribute('x1'));
+  const line = el.querySelector('polyline[data-series-id="msgs"]');
+  const pts = () => line.getAttribute('points').trim().split(' ').map((p) => Number(p.split(',')[0]));
+  const before = pts();
+  // 15 minutes of 24 h before the edge.
+  assert.ok(Math.abs(before[1] - (x2 - (x2 - x1) * (900 / 86_400))) < 0.01);
+  el.push(DAY_END - 100_000, { msgs: 9 });
+  assert.strictEqual(el.querySelector('polyline[data-series-id="msgs"]'), line, 'node reused');
+  assert.deepEqual(pts().slice(0, 2), before, 'earlier points did not move');
+  el.remove();
+});
+
+test('round hours: ticks stand on whole hours, at most the requested count', () => {
+  const el = makeFixed();
+  const labels = [...el.querySelectorAll('.tf-chart__axis--x text')].map((t) => t.textContent);
+  assert.ok(labels.length >= 2 && labels.length <= 6, labels.join(','));
+  assert.ok(labels.every((l) => Number(l) % 6 === 0 || Number(l) % 4 === 0 || Number(l) % 3 === 0), labels.join(','));
+  const narrow = makeFixed({ ticks: 3 });
+  assert.ok(narrow.querySelectorAll('.tf-chart__axis--x text').length <= 3);
+  el.remove();
+  narrow.remove();
+});
+
+test('default x axis is untouched: right edge follows the newest sample', () => {
+  const el = makeChart();
+  el.push(T0 + 5_000, { read: 1, write: 1 });
+  const line = el.querySelector('polyline[data-series-id="read"]');
+  const last = Number(line.getAttribute('points').trim().split(' ').pop().split(',')[0]);
+  assert.ok(Math.abs(last - Number(el.querySelector('.tf-chart__axis--x .tf-chart__axis-line').getAttribute('x2'))) < 0.01);
+  el.remove();
+});

@@ -57,6 +57,8 @@ use super::{pump_in, pump_out, BRIDGE_ORIGIN};
 const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
 /// How long the sources get to drop what they keep for a route that is gone.
 const DISCARD_BUDGET: Duration = Duration::from_secs(3);
+/// Ticks on which a group deleted by a removal is deleted once more.
+const RECHECK_TICKS: u8 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SupervisorConfig {
@@ -72,6 +74,9 @@ pub struct SupervisorConfig {
     /// How long a bridge may wait for replication before it says so loudly
     /// (one `warn!` per bridge and a plain detail in the status).
     pub wait_warn_after: Duration,
+    /// How long a consumer group must be seen as an orphan, tick after tick,
+    /// before it is deleted.
+    pub orphan_grace: Duration,
 }
 
 impl Default for SupervisorConfig {
@@ -84,6 +89,7 @@ impl Default for SupervisorConfig {
             timings: PumpTimings::default(),
             replication_required: None,
             wait_warn_after: Duration::from_secs(5 * 60),
+            orphan_grace: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -113,6 +119,8 @@ struct RouteMeta {
 }
 
 struct Entry {
+    /// The bridge's key: its out groups are `k:<key_uid>.br-<route>`.
+    key_uid: String,
     signature: String,
     generation: i64,
     conn: Option<Arc<SharedConnection>>,
@@ -131,6 +139,10 @@ struct Entry {
     stored: HashMap<String, (i64, i64)>,
     /// The long wait for replication was already logged for this entry.
     waiting_warned: bool,
+    /// The counters of the pumps of the entry this one replaced, by route: a
+    /// route that is still there goes on counting where it was, so an edit of
+    /// the bridge does not zero the totals of its routes.
+    carried: HashMap<String, Arc<PumpStats>>,
 }
 
 impl Entry {
@@ -142,6 +154,7 @@ impl Entry {
         detail: Option<String>,
     ) -> Self {
         Self {
+            key_uid: String::new(),
             signature: String::new(),
             generation,
             conn: None,
@@ -155,6 +168,7 @@ impl Entry {
             sampled: HashMap::new(),
             stored: HashMap::new(),
             waiting_warned: false,
+            carried: HashMap::new(),
         }
     }
 }
@@ -169,6 +183,21 @@ struct State {
     last_status: Option<Instant>,
     last_sample: Option<Instant>,
     closed: bool,
+    /// Since when each `(org, group)` has been seen as an orphan, without a
+    /// break (`sweep_orphan_groups`).
+    orphan_since: HashMap<(String, String), Instant>,
+    /// Backlog of the out routes that have no pump, by `(org, bridge, route)`:
+    /// what the group has not committed, read each tick, so a stopped route
+    /// shows the same number as the consumers tab.
+    idle_backlog: HashMap<(String, String, String), u64>,
+    /// When the idle backlog was last read (every `status_every`).
+    idle_read_at: Option<Instant>,
+    /// Start offsets of groups that never committed, found once and kept.
+    new_group_starts: crate::bus::NewGroupStarts,
+    /// Groups deleted a moment ago with the ticks left to delete them once
+    /// more: a commit or dead letter that was in flight when the pump was
+    /// dropped can write its offsets after the first delete.
+    recheck: Vec<(String, String, u8)>,
 }
 
 enum Evaluated {
@@ -196,6 +225,31 @@ pub struct BridgeSupervisor {
     /// What the windowed audit rows (`bus.bridge.state`, `delivery_failed`,
     /// `loop_dropped`) have already reported.
     audit: BridgeAudit,
+}
+
+/// Whether the login of `auth` is a user name and a password: a connection
+/// without the password then can only be refused, so it says so up front.
+fn login_needs_password(auth: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let has_user = auth
+        .get("username")
+        .and_then(|v| v.as_str())
+        .is_some_and(|u| !u.is_empty());
+    match auth.get("mechanism").and_then(|v| v.as_str()) {
+        Some("plain") => true,
+        None => has_user,
+        Some(_) => false,
+    }
+}
+
+/// Every out pump's group starts with this (`pump::out_group`).
+pub(crate) const OUT_GROUP_PREFIX: &str = "k:";
+
+/// `(key uid, route id)` of an out pump's group `k:<key uid>.br-<route id>`.
+pub(crate) fn split_out_group(group: &str) -> Option<(&str, &str)> {
+    let (key, route) = group.strip_prefix(OUT_GROUP_PREFIX)?.split_once(".br-")?;
+    let canonical =
+        |text: &str| uuid::Uuid::parse_str(text).is_ok_and(|u| u.hyphenated().to_string() == text);
+    (canonical(key) && canonical(route)).then_some((key, route))
 }
 
 fn now_ms() -> i64 {
@@ -313,6 +367,102 @@ impl BridgeSupervisor {
     // -- one reconcile ------------------------------------------------------
 
     pub async fn reconcile_once(self: &Arc<Self>) {
+        self.reconcile_rows().await;
+        self.refresh_idle_backlog().await;
+        self.recheck_deleted_groups().await;
+        self.sweep_orphan_groups().await;
+    }
+
+    /// Reads the backlog of every out route that has no pump (a disabled key,
+    /// a paused or blocked bridge): the group keeps filling while nothing
+    /// sends.
+    async fn refresh_idle_backlog(self: &Arc<Self>) {
+        let targets: Vec<(String, String, String, String)> = {
+            let mut st = self.state.lock();
+            if st.closed {
+                return;
+            }
+            let due = st
+                .idle_read_at
+                .is_none_or(|at| at.elapsed() >= self.config.status_every);
+            if !due {
+                return;
+            }
+            st.idle_read_at = Some(Instant::now());
+            st.bridges
+                .iter()
+                .flat_map(|((org, bridge), entry)| {
+                    entry
+                        .routes
+                        .iter()
+                        .filter(|r| {
+                            r.direction == RouteDirection::Out
+                                && !entry.pumps.contains_key(&r.route_id)
+                        })
+                        .map(move |r| {
+                            (
+                                org.clone(),
+                                bridge.clone(),
+                                r.route_id.clone(),
+                                r.topic.clone(),
+                            )
+                        })
+                })
+                .collect()
+        };
+        if targets.is_empty() {
+            self.state.lock().idle_backlog.clear();
+            return;
+        }
+        let mut starts = std::mem::take(&mut self.state.lock().new_group_starts);
+        let this = self.clone();
+        let read = blocking(move || {
+            let rows = store::list_instance(this.svc.db(), this.svc.instance_id()).ok()?;
+            // Each row is read once: its key and the time of each of its routes.
+            let mut by_bridge: HashMap<(String, String), (String, HashMap<String, Option<i64>>)> =
+                HashMap::new();
+            for row in &rows {
+                let times = BridgeConfig::from_row(row)
+                    .map(|c| {
+                        c.routes
+                            .into_iter()
+                            .map(|r| (r.route_id, r.created_at_ms.or(Some(row.created_at_ms))))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                by_bridge.insert(
+                    (row.org_id.clone(), row.bridge_id.clone()),
+                    (row.key_uid.clone(), times),
+                );
+            }
+            let mut found: HashMap<(String, String, String), u64> = HashMap::new();
+            for (org, bridge, route, topic) in targets {
+                let Some((key_uid, times)) = by_bridge.get(&(org.clone(), bridge.clone())) else {
+                    continue;
+                };
+                let group = super::pump::out_group(key_uid, &route);
+                let created_at = times.get(&route).copied().flatten();
+                if let Ok(lag) =
+                    this.svc
+                        .route_group_backlog(&org, &group, &topic, created_at, &mut starts)
+                {
+                    found.insert((org, bridge, route), lag);
+                }
+            }
+            Some((found, starts))
+        })
+        .await
+        .flatten();
+        if let Some((found, starts)) = read {
+            let mut st = self.state.lock();
+            if !st.closed {
+                st.idle_backlog = found;
+                st.new_group_starts = starts;
+            }
+        }
+    }
+
+    async fn reconcile_rows(self: &Arc<Self>) {
         if self.state.lock().closed {
             return;
         }
@@ -360,6 +510,10 @@ impl BridgeSupervisor {
         }
         let local = self.svc.local_db().clone();
         let ids: Vec<String> = gone.iter().map(|((_, id), _)| id.clone()).collect();
+        let groups: Vec<(String, String)> = gone
+            .iter()
+            .flat_map(|((org, _), e)| Self::out_groups_to_drop(e, org, &[]))
+            .collect();
         futures::future::join_all(gone.into_iter().map(|((_, bridge_id), e)| {
             Self::retire_with(
                 e,
@@ -371,6 +525,7 @@ impl BridgeSupervisor {
             )
         }))
         .await;
+        self.delete_groups(groups).await;
         // A deleted bridge leaves nothing behind on this node.
         let _ = blocking(move || {
             for id in ids {
@@ -378,6 +533,232 @@ impl BridgeSupervisor {
             }
         })
         .await;
+    }
+
+    /// The `(org, group)` of every out route of `entry` that the new routes
+    /// do not carry on: gone, or under the same id with another topic or
+    /// direction (a different stream: its group starts again from the route's
+    /// new time).
+    fn out_groups_to_drop(
+        entry: &Entry,
+        org: &str,
+        new_routes: &[(String, String, RouteDirection)],
+    ) -> Vec<(String, String)> {
+        if entry.key_uid.is_empty() {
+            return Vec::new();
+        }
+        let carried_on = |id: &str, topic: Option<&str>| {
+            new_routes.iter().any(|(nid, ntopic, ndir)| {
+                nid == id && *ndir == RouteDirection::Out && topic.is_none_or(|t| t == ntopic)
+            })
+        };
+        let mut ids: Vec<&str> = entry
+            .routes
+            .iter()
+            .filter(|r| r.direction == RouteDirection::Out)
+            .filter(|r| !carried_on(&r.route_id, Some(&r.topic)))
+            .map(|r| r.route_id.as_str())
+            .chain(
+                entry
+                    .pumps
+                    .iter()
+                    .filter(|(id, p)| p.direction == RouteDirection::Out && !carried_on(id, None))
+                    .map(|(id, _)| id.as_str()),
+            )
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .map(|id| (org.to_string(), super::pump::out_group(&entry.key_uid, id)))
+            .collect()
+    }
+
+    /// The routes of `old` whose counters carry on under `new_routes`: the
+    /// same id, topic and direction. Anything else starts again at zero.
+    fn unchanged_route_ids(
+        old: &Entry,
+        new_routes: &[(String, String, RouteDirection)],
+    ) -> HashSet<String> {
+        new_routes
+            .iter()
+            .filter(|(id, topic, dir)| {
+                old.routes.is_empty()
+                    || old
+                        .routes
+                        .iter()
+                        .any(|m| &m.route_id == id && &m.topic == topic && m.direction == *dir)
+            })
+            .map(|(id, ..)| id.clone())
+            .collect()
+    }
+
+    /// Deletes consumer groups of routes that were removed or changed here,
+    /// once their pumps have ended (so nothing new can commit into them).
+    /// Every node does it for itself: the supervisor of each node sees the
+    /// removal in its own copy of the bridge row and retires its own pumps,
+    /// so no replica waits for the sweep. A pump of a node that has not seen
+    /// the removal yet may still commit; the sweep and its grace catch that.
+    /// A commit or dead letter that was in flight when the pump was dropped
+    /// can still land after this delete (the pump is only aborted at its next
+    /// await point), so the groups are deleted once more on the next ticks.
+    async fn delete_groups(self: &Arc<Self>, groups: Vec<(String, String)>) {
+        if groups.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        let again = groups.clone();
+        let _ = blocking(move || this.delete_groups_now(groups)).await;
+        let mut st = self.state.lock();
+        for (org, group) in again {
+            st.recheck.push((org, group, RECHECK_TICKS));
+        }
+    }
+
+    fn delete_groups_now(&self, groups: Vec<(String, String)>) {
+        for (org, group) in groups {
+            match self.svc.delete_group(&org, &group) {
+                Ok(_) => {
+                    self.state.lock().orphan_since.remove(&(org, group));
+                }
+                Err(e) => {
+                    tracing::warn!(group = %group, error = %e, "bridges: cannot remove the consumer group of a removed route")
+                }
+            }
+        }
+    }
+
+    /// Deletes once more the groups removed in the last ticks (offsets
+    /// included: offsets left without a group row are invisible to the sweep).
+    async fn recheck_deleted_groups(self: &Arc<Self>) {
+        let due: Vec<(String, String)> = {
+            let mut st = self.state.lock();
+            if st.closed || st.recheck.is_empty() {
+                return;
+            }
+            let due = st
+                .recheck
+                .iter()
+                .map(|(org, group, _)| (org.clone(), group.clone()))
+                .collect();
+            st.recheck.retain_mut(|(_, _, left)| {
+                *left -= 1;
+                *left > 0
+            });
+            due
+        };
+        let this = self.clone();
+        let _ = blocking(move || this.delete_groups_now(due)).await;
+    }
+
+    /// Deletes the consumer groups an out route left behind: `k:<key>.br-<route>`
+    /// groups (both parts canonical uuids, nothing else: a general key's own
+    /// group never matches) in two cases only - the key is a bridge key whose
+    /// bridge row no longer has the route, and the bridge row changed after
+    /// the group did; or the key no longer exists at all. A group whose pump
+    /// runs or drains here, and a group of a key that is not a bridge key, are
+    /// never touched. Group rows and offsets replicate through the bus while
+    /// bridge rows and keys arrive through the ledger, unordered, so an orphan
+    /// must be seen as one on every tick for `orphan_grace` before it goes; a
+    /// group that stops being one starts over.
+    pub(crate) async fn sweep_orphan_groups(self: &Arc<Self>) -> usize {
+        if self.state.lock().closed || self.waiting_for_replication() {
+            return 0;
+        }
+        let this = self.clone();
+        let busy: HashSet<String> = {
+            let st = self.state.lock();
+            st.bridges
+                .values()
+                .flat_map(|e| e.pumps.keys().chain(e.draining.keys()).cloned())
+                .collect()
+        };
+        let found = blocking(move || {
+            let rows = store::list_instance(this.svc.db(), this.svc.instance_id()).ok()?;
+            // The out routes of each bridge: a route that is now an in route
+            // has no out group any more.
+            let mut live: HashMap<String, (Option<HashSet<String>>, i64)> = HashMap::new();
+            for row in &rows {
+                let routes = BridgeConfig::from_row(row).ok().map(|c| {
+                    c.routes
+                        .iter()
+                        .filter(|r| r.direction == RouteDirection::Out)
+                        .map(|r| r.route_id.clone())
+                        .collect()
+                });
+                live.insert(row.key_uid.clone(), (routes, row.updated_at_ms));
+            }
+            let groups = this.svc.group_rows_with_prefix(OUT_GROUP_PREFIX).ok()?;
+            let mut orphans: Vec<(String, String)> = Vec::new();
+            for (org, group, group_ms) in groups {
+                let Some((key_uid, route_id)) = split_out_group(&group) else {
+                    continue;
+                };
+                if busy.contains(route_id) {
+                    continue;
+                }
+                let orphan = match live.get(key_uid) {
+                    // A bridge row whose routes cannot be read: do not guess.
+                    Some((None, _)) => false,
+                    Some((Some(routes), row_ms)) => {
+                        !routes.contains(route_id)
+                            && *row_ms > group_ms
+                            && matches!(
+                                crate::db::repository::bus_bridges::key_is_bridge_key(
+                                    this.svc.db(),
+                                    key_uid
+                                ),
+                                Ok(true)
+                            )
+                    }
+                    None => matches!(
+                        crate::db::repository::get_api_key_by_uid(this.svc.db(), key_uid),
+                        Ok(None)
+                    ),
+                };
+                if orphan {
+                    orphans.push((org, group));
+                }
+            }
+            Some(orphans)
+        })
+        .await
+        .flatten()
+        .unwrap_or_default();
+
+        let now = Instant::now();
+        let due: Vec<(String, String)> = {
+            let mut st = self.state.lock();
+            st.orphan_since.retain(|k, _| found.contains(k));
+            found
+                .into_iter()
+                .filter(|k| {
+                    let since = *st.orphan_since.entry(k.clone()).or_insert(now);
+                    now.duration_since(since) >= self.config.orphan_grace
+                })
+                .collect()
+        };
+        if due.is_empty() {
+            return 0;
+        }
+        let this = self.clone();
+        let removed = blocking(move || {
+            let mut removed = 0;
+            for (org, group) in due {
+                match this.svc.delete_group(&org, &group) {
+                    Ok(_) => {
+                        removed += 1;
+                        this.state.lock().orphan_since.remove(&(org, group.clone()));
+                        tracing::info!(group = %group, "bridges: removed the consumer group of a route that is gone");
+                    }
+                    Err(e) => {
+                        tracing::warn!(group = %group, error = %e, "bridges: cannot remove an orphan consumer group")
+                    }
+                }
+            }
+            removed
+        })
+        .await;
+        removed.unwrap_or(0)
     }
 
     /// Whether pumps must wait: a mesh is configured and no coordinator is up.
@@ -401,10 +782,13 @@ impl BridgeSupervisor {
         if NodeEnvironment::parse(&row.environment) != Some(self.svc.node_environment()) {
             return Evaluated::Blocked(
                 BridgeState::EnvironmentMismatch,
-                Some(format!(
-                    "the bridge belongs to '{}', this node is '{}'",
-                    row.environment,
-                    self.svc.node_environment().as_str()
+                Some(status::coded_detail(
+                    "bridge_environment_mismatch",
+                    &format!(
+                        "bridge={} node={}",
+                        row.environment,
+                        self.svc.node_environment().as_str()
+                    ),
                 )),
             );
         }
@@ -464,7 +848,7 @@ impl BridgeSupervisor {
 
     /// Stops everything of the bridge and records why.
     async fn block(
-        &self,
+        self: &Arc<Self>,
         key: &(String, String),
         row: &DbBusBridge,
         state: BridgeState,
@@ -502,8 +886,13 @@ impl BridgeSupervisor {
                 "bridges: still waiting for replication; the bridge is not pumping"
             );
         }
-        let routes = serde_json::from_str::<Vec<BridgeRoute>>(&row.routes_json)
-            .unwrap_or_default()
+        let row_routes =
+            serde_json::from_str::<Vec<BridgeRoute>>(&row.routes_json).unwrap_or_default();
+        let new_routes: Vec<(String, String, RouteDirection)> = row_routes
+            .iter()
+            .map(|r| (r.route_id.clone(), r.topic.clone(), r.direction))
+            .collect();
+        let routes = row_routes
             .into_iter()
             .map(|r| RouteMeta {
                 route_id: r.route_id,
@@ -521,12 +910,43 @@ impl BridgeSupervisor {
             }
             let old = st.bridges.remove(key);
             let mut entry = Entry::blocked(row.generation, routes, state, since, detail);
+            entry.key_uid = row.key_uid.clone();
             entry.waiting_warned = was_warned || long_wait;
+            // Counters go on across a pause or a disabled key, for the routes
+            // that are still the same route (id, topic, direction).
+            if let Some(old) = &old {
+                let same = Self::unchanged_route_ids(old, &new_routes);
+                entry.carried = old
+                    .carried
+                    .iter()
+                    .map(|(id, stats)| (id.clone(), stats.clone()))
+                    .chain(
+                        old.pumps
+                            .iter()
+                            .map(|(id, p)| (id.clone(), p.stats.clone())),
+                    )
+                    .filter(|(id, _)| same.contains(id))
+                    .collect();
+                entry.sampled = old
+                    .sampled
+                    .iter()
+                    .filter(|(id, _)| same.contains(*id))
+                    .map(|(id, v)| (id.clone(), *v))
+                    .collect();
+                entry.stored = old
+                    .stored
+                    .iter()
+                    .filter(|(id, _)| same.contains(*id))
+                    .map(|(id, v)| (id.clone(), *v))
+                    .collect();
+            }
             st.bridges.insert(key.clone(), entry);
             old
         };
         if let Some(old) = old {
+            let groups = Self::out_groups_to_drop(&old, &row.org_id, &new_routes);
             Self::retire(old, PUMP_STOP_BUDGET).await;
+            self.delete_groups(groups).await;
         }
     }
 
@@ -556,6 +976,12 @@ impl BridgeSupervisor {
                     Err(e) => return Err(format!("secret '{name}' cannot be read: {e}")),
                 }
             }
+        }
+        if self.cipher.is_some()
+            && login_needs_password(&cfg.auth)
+            && !secrets.contains_key("password")
+        {
+            return Err(status::coded_detail("secret_missing", "secret=password"));
         }
         let settings = TlsSettings::from_json(&cfg.tls).map_err(|e| e.to_string())?;
         let built = tls::build_client_config(&settings, secrets.get("client_key_pem"))
@@ -608,8 +1034,12 @@ impl BridgeSupervisor {
             let (conn, cert_expires_ms) = match built {
                 Ok(built) => built,
                 Err(detail) => {
-                    self.block(key, row, BridgeState::ConfigInvalid, Some(detail))
-                        .await;
+                    let state = if detail.starts_with("~secret_missing") {
+                        BridgeState::AccessRefused
+                    } else {
+                        BridgeState::ConfigInvalid
+                    };
+                    self.block(key, row, state, Some(detail)).await;
                     return;
                 }
             };
@@ -617,12 +1047,50 @@ impl BridgeSupervisor {
             // the edit removed loses its session at the source, through the
             // old connection (the new entry has no pumps to diff against).
             let old = self.state.lock().bridges.remove(key);
+            let mut kept_totals: Option<(
+                HashMap<String, Arc<PumpStats>>,
+                HashMap<String, (u64, u64)>,
+                HashMap<String, (i64, i64)>,
+            )> = None;
             if let Some(old) = old {
+                // The counters of a route carry on only while it is the same
+                // route (id, topic, direction); a removed one drops its own.
+                let new_routes: Vec<(String, String, RouteDirection)> = cfg
+                    .routes
+                    .iter()
+                    .map(|r| (r.route_id.clone(), r.topic.clone(), r.direction))
+                    .collect();
+                let same = Self::unchanged_route_ids(&old, &new_routes);
+                kept_totals = Some((
+                    old.carried
+                        .iter()
+                        .map(|(id, stats)| (id.clone(), stats.clone()))
+                        .chain(
+                            old.pumps
+                                .iter()
+                                .map(|(id, pump)| (id.clone(), pump.stats.clone())),
+                        )
+                        .filter(|(id, _)| same.contains(id))
+                        .collect(),
+                    old.sampled
+                        .iter()
+                        .filter(|(id, _)| same.contains(*id))
+                        .map(|(id, v)| (id.clone(), *v))
+                        .collect(),
+                    old.stored
+                        .iter()
+                        .filter(|(id, _)| same.contains(*id))
+                        .map(|(id, v)| (id.clone(), *v))
+                        .collect(),
+                ));
+                let kept: HashSet<String> = cfg.routes.iter().map(|r| r.route_id.clone()).collect();
+                let groups = Self::out_groups_to_drop(&old, &row.org_id, &new_routes);
                 let discard = Discard {
                     bridge_id: row.bridge_id.clone(),
-                    kept: cfg.routes.iter().map(|r| r.route_id.clone()).collect(),
+                    kept,
                 };
                 Self::retire_with(old, PUMP_STOP_BUDGET, Some(discard)).await;
+                self.delete_groups(groups).await;
             }
             let now = now_ms();
             let refused = {
@@ -633,6 +1101,12 @@ impl BridgeSupervisor {
                     let mut entry =
                         Entry::blocked(row.generation, Vec::new(), BridgeState::Idle, now, None);
                     entry.signature = signature;
+                    entry.key_uid = row.key_uid.clone();
+                    if let Some((carried, sampled, stored)) = kept_totals.take() {
+                        entry.carried = carried;
+                        entry.sampled = sampled;
+                        entry.stored = stored;
+                    }
                     entry.conn = Some(conn);
                     entry.cert_expires_ms = cert_expires_ms;
                     st.bridges.insert(key.clone(), entry);
@@ -686,7 +1160,7 @@ impl BridgeSupervisor {
             if !route.enabled {
                 meta.state = BridgeState::BridgeDisabled;
                 meta.detail = Some("the route is switched off".to_string());
-                self.stop_pump(key, &route.route_id);
+                self.stop_pump(key, &route.route_id, true);
                 metas.push(meta);
                 continue;
             }
@@ -696,12 +1170,27 @@ impl BridgeSupervisor {
                     Err(e) => {
                         meta.state = BridgeState::ConfigInvalid;
                         meta.detail = Some(e.to_string());
-                        self.stop_pump(key, &route.route_id);
+                        self.stop_pump(key, &route.route_id, true);
                         metas.push(meta);
                         continue;
                     }
                 };
             let org = &row.org_id;
+            // A topic made for another environment is fenced by the engine for
+            // every publish and fetch: say so instead of idling.
+            let node_env = self.svc.node_environment();
+            if let Some(topic_env) = self.svc.topic_environment(org, &route.topic) {
+                if topic_env != node_env {
+                    meta.state = BridgeState::EnvironmentMismatch;
+                    meta.detail = Some(status::coded_detail(
+                        "topic_environment_mismatch",
+                        &format!("topic={} node={}", topic_env.as_str(), node_env.as_str()),
+                    ));
+                    self.stop_pump(key, &route.route_id, true);
+                    metas.push(meta);
+                    continue;
+                }
+            }
             let start = match route.direction {
                 RouteDirection::Out => true,
                 RouteDirection::In => {
@@ -712,7 +1201,7 @@ impl BridgeSupervisor {
                             .leadership_stable(org, &route.topic, 0, self.config.stable_role);
                     let leader = self.svc.is_partition_leader(org, &route.topic, 0);
                     if !leader {
-                        self.stop_pump(key, &route.route_id);
+                        self.stop_pump(key, &route.route_id, true);
                         meta.detail =
                             Some("this node does not lead partition 0 of the topic".to_string());
                     }
@@ -728,12 +1217,17 @@ impl BridgeSupervisor {
                         ctx: ctx.clone(),
                         identity: identity.clone(),
                         bridge_id: row.bridge_id.clone(),
+                        bridge_name: row.name.clone(),
                         limits,
                         route: RouteRuntime {
                             route_id: route.route_id.clone(),
                             topic: route.topic.clone(),
                             external: route.external.clone(),
                             mapping,
+                            // A route stored before it had a time starts at
+                            // the creation of its bridge, not at the end of
+                            // a topic that may hold what it was retrying.
+                            created_at_ms: route.created_at_ms.or(Some(row.created_at_ms)),
                         },
                         direction: route.direction,
                     },
@@ -756,10 +1250,15 @@ impl BridgeSupervisor {
             })
             .unwrap_or_default();
         for route_id in stale {
-            self.stop_pump(key, &route_id);
+            self.stop_pump(key, &route_id, false);
         }
         let mut st = self.state.lock();
         if let Some(entry) = st.bridges.get_mut(key) {
+            // The totals of a route the row no longer has go with it.
+            let current: HashSet<&str> = metas.iter().map(|m| m.route_id.as_str()).collect();
+            entry.carried.retain(|id, _| current.contains(id.as_str()));
+            entry.sampled.retain(|id, _| current.contains(id.as_str()));
+            entry.stored.retain(|id, _| current.contains(id.as_str()));
             entry.routes = metas;
             entry.generation = row.generation;
             entry
@@ -793,8 +1292,24 @@ impl BridgeSupervisor {
             }
         }
         let cancel = self.cancel.child_token();
-        let stats = PumpStats::new(now_ms());
         let route_id = parts.route.route_id.clone();
+        let carried = self.state.lock().bridges.get_mut(key).and_then(|entry| {
+            let carried = entry.carried.remove(&route_id);
+            if carried.is_none() {
+                // Fresh counters start at zero: a baseline from earlier counters
+                // would hide the first messages from the chart.
+                entry.sampled.remove(&route_id);
+                entry.stored.remove(&route_id);
+            }
+            carried
+        });
+        let stats = match carried {
+            Some(stats) => {
+                stats.restart(now_ms());
+                stats
+            }
+            None => PumpStats::new(now_ms()),
+        };
         let direction = parts.direction;
         let env = PumpEnv {
             svc: self.svc.clone(),
@@ -806,6 +1321,7 @@ impl BridgeSupervisor {
             ctx: parts.ctx,
             identity: parts.identity,
             bridge_id: parts.bridge_id,
+            bridge_name: parts.bridge_name,
             route: parts.route,
             limits: parts.limits,
         };
@@ -836,7 +1352,7 @@ impl BridgeSupervisor {
 
     /// Tells the pump of a route to stop and keeps its handle: the route gets
     /// no new pump until this one has ended.
-    fn stop_pump(&self, key: &(String, String), route_id: &str) {
+    fn stop_pump(&self, key: &(String, String), route_id: &str, keep_totals: bool) {
         let mut st = self.state.lock();
         let Some(entry) = st.bridges.get_mut(key) else {
             return;
@@ -844,6 +1360,11 @@ impl BridgeSupervisor {
         if let Some(pump) = entry.pumps.remove(route_id) {
             pump.cancel.cancel();
             entry.draining.insert(route_id.to_string(), pump.join);
+            // The next pump of the route goes on counting where this one was,
+            // unless the route is gone.
+            if keep_totals {
+                entry.carried.insert(route_id.to_string(), pump.stats);
+            }
         }
     }
 
@@ -930,7 +1451,7 @@ impl BridgeSupervisor {
         let rank = |s: BridgeState| match s {
             BridgeState::AccessRefused => 6,
             BridgeState::DriverUnavailable => 5,
-            BridgeState::ConfigInvalid => 4,
+            BridgeState::ConfigInvalid | BridgeState::EnvironmentMismatch => 4,
             BridgeState::Reconnecting => 3,
             BridgeState::PausedByAdmin => 2,
             BridgeState::Running => 1,
@@ -944,10 +1465,12 @@ impl BridgeSupervisor {
             }
         }
         for meta in &entry.routes {
-            if meta.state == BridgeState::ConfigInvalid
-                && best
-                    .as_ref()
-                    .is_none_or(|(b, ..)| rank(meta.state) > rank(*b))
+            if matches!(
+                meta.state,
+                BridgeState::ConfigInvalid | BridgeState::EnvironmentMismatch
+            ) && best
+                .as_ref()
+                .is_none_or(|(b, ..)| rank(meta.state) > rank(*b))
             {
                 best = Some((meta.state, meta.since_ms, meta.detail.clone()));
             }
@@ -984,15 +1507,24 @@ impl BridgeSupervisor {
                                     Some(&pump.stats),
                                 )
                             }
-                            None => status::route_snapshot(
-                                &meta.route_id,
-                                direction,
-                                &meta.topic,
-                                meta.state,
-                                meta.since_ms,
-                                meta.detail.clone(),
-                                None,
-                            ),
+                            None => {
+                                let mut snapshot = status::route_snapshot(
+                                    &meta.route_id,
+                                    direction,
+                                    &meta.topic,
+                                    meta.state,
+                                    meta.since_ms,
+                                    meta.detail.clone(),
+                                    entry.carried.get(&meta.route_id).map(|s| s.as_ref()),
+                                );
+                                // No pump: what the group holds is the backlog.
+                                snapshot.lag = st
+                                    .idle_backlog
+                                    .get(&(org.clone(), bridge_id.clone(), meta.route_id.clone()))
+                                    .copied()
+                                    .unwrap_or(0);
+                                snapshot
+                            }
                         }
                     })
                     .collect();
@@ -1297,6 +1829,7 @@ struct PumpEnvParts {
     ctx: BusCallContext,
     identity: WireIdentity,
     bridge_id: String,
+    bridge_name: String,
     limits: PumpLimits,
     route: RouteRuntime,
     direction: RouteDirection,

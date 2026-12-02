@@ -1,41 +1,48 @@
 // ===== File: modules/tentabus/routes.js - the TentaBus address: which instance, tab and object the screen shows =====
 //
-// `#/tentabus?instance=…&tab=…&topic=…&section=…&group=…&gtopic=…&subject=…` is written with the router's
+// `#/tentabus?instance=…&tab=…&topic=…&section=…&group=…&gtopic=…&subject=…&bridge=…` is written with the router's
 // own `replaceParams` (no history entry per click, no second router) and read
 // back by `mount(params)`, so a reload or a pasted link reopens the same view.
 // `&corr=…&partition=…&offset=…` under a topic is a one-way link from the Events
 // screen: it opens that topic's message preview on a record, and is not written back.
 // Pure functions: the screen owns the state, this file only translates it.
 
-export const MAIN_TABS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'replication'];
+export const MAIN_TABS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'replication', 'bridges'];
 export const DEFAULT_TAB = 'overview';
 /** The sections of a topic's page, in the order of its menu. */
 export const TOPIC_SECTIONS = ['state', 'settings', 'access', 'hiding', 'dlq', 'partitions'];
 export const DEFAULT_SECTION = 'state';
 /** The sections of a consumer's page, in the order of its menu; it opens on the first. */
 export const CONSUMER_SECTIONS = ['state', 'position', 'settings'];
+/** The sections of a bridge's page, in the order of its menu; it opens on the first. */
+export const BRIDGE_SECTIONS = ['state', 'connection', 'routes', 'access', 'dlq', 'log', 'advanced'];
 
 /**
  * The view a hash names. An unknown tab falls back to the overview; a topic
  * belongs to the Topiki tab, a consumer to Odbiorcy and a message pattern
- * (`subject`) to Wzory wiadomości, whatever `tab` says,
- * so a hand-edited link cannot open a topic under the wrong tab. A section
- * belongs to the open topic or consumer; an unknown one opens its first section.
+ * (`subject`) to Wzory wiadomości and a bridge (`bridge`, its name) to Mostki,
+ * whatever `tab` says, so a hand-edited link cannot open a topic under the
+ * wrong tab. A section belongs to the open topic, consumer or bridge; an
+ * unknown one opens its first section. `bridge` is in the result only when
+ * the address names one.
  */
 export function parseRoute(params = {}) {
   const topic = params.topic ? String(params.topic) : null;
   const group = params.group ? String(params.group) : null;
   const subject = !topic && !group && params.subject ? String(params.subject) : null;
+  const bridge = !topic && !group && !subject && params.bridge ? String(params.bridge) : null;
   let tab = MAIN_TABS.includes(params.tab) ? params.tab : DEFAULT_TAB;
   if (topic) tab = 'topics';
   else if (group) tab = 'groups';
   else if (subject) tab = 'schemas';
+  else if (bridge) tab = 'bridges';
   return {
+    ...(bridge ? { bridge } : {}),
     ...previewOf(topic, params),
     instance: params.instance ? String(params.instance) : null,
     tab,
     topic,
-    section: sectionOf(topic ? TOPIC_SECTIONS : group ? CONSUMER_SECTIONS : null, params.section),
+    section: sectionOf(topic ? TOPIC_SECTIONS : group ? CONSUMER_SECTIONS : bridge ? BRIDGE_SECTIONS : null, params.section),
     group: topic ? null : group,
     groupTopic: !topic && group && params.gtopic ? String(params.gtopic) : null,
     subject,
@@ -79,7 +86,7 @@ function sectionOf(sections, asked) {
 }
 
 /** Router params for a view; defaults are left out so the address stays short. */
-export function routeParams({ instance, tab, topic = null, section = null, group = null, groupTopic = null, subject = null }) {
+export function routeParams({ instance, tab, topic = null, section = null, group = null, groupTopic = null, subject = null, bridge = null }) {
   const out = {};
   if (instance) out.instance = instance;
   if (topic) {
@@ -98,6 +105,12 @@ export function routeParams({ instance, tab, topic = null, section = null, group
   if (subject) {
     out.tab = 'schemas';
     out.subject = subject;
+    return out;
+  }
+  if (bridge) {
+    out.tab = 'bridges';
+    out.bridge = bridge;
+    if (section && section !== BRIDGE_SECTIONS[0]) out.section = section;
     return out;
   }
   if (tab && tab !== DEFAULT_TAB) out.tab = tab;

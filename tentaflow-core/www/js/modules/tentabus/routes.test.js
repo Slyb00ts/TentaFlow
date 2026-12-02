@@ -8,10 +8,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoute, routeParams, carriedParams, MAIN_TABS, DEFAULT_TAB, TOPIC_SECTIONS, DEFAULT_SECTION, CONSUMER_SECTIONS } from './routes.js';
+import { parseRoute, routeParams, carriedParams, MAIN_TABS, DEFAULT_TAB, TOPIC_SECTIONS, DEFAULT_SECTION, CONSUMER_SECTIONS, BRIDGE_SECTIONS } from './routes.js';
 
-test('the six main tabs, overview first and default', () => {
-  assert.deepEqual(MAIN_TABS, ['overview', 'topics', 'groups', 'dlq', 'schemas', 'replication']);
+test('the seven main tabs, overview first and default', () => {
+  assert.deepEqual(MAIN_TABS, ['overview', 'topics', 'groups', 'dlq', 'schemas', 'replication', 'bridges']);
   assert.equal(DEFAULT_TAB, 'overview');
 });
 
@@ -99,4 +99,19 @@ test('choosing an instance keeps the topic and the preview deep link', () => {
   const route = parseRoute({ topic: 't', corr: 'c', partition: '1', offset: '7', section: 'settings' });
   assert.deepEqual(carriedParams(route), { topic: 't', corr: 'c', partition: 1, offset: 7 });
   assert.deepEqual(carriedParams(parseRoute({ tab: 'dlq' })), {});
+});
+
+test('a bridge opens under Mostki; a topic, consumer or pattern wins over it, and its sections travel in the address', () => {
+  assert.deepEqual(BRIDGE_SECTIONS, ['state', 'connection', 'routes', 'access', 'dlq', 'log', 'advanced']);
+  assert.deepEqual(parseRoute({ tab: 'overview', bridge: 'mqtt-szpital' }), { bridge: 'mqtt-szpital', instance: null, tab: 'bridges', topic: null, section: 'state', group: null, groupTopic: null, subject: null });
+  assert.equal(parseRoute({ bridge: 'mqtt-szpital', section: 'nonsense' }).section, 'state');
+  assert.equal(parseRoute({ bridge: 'mqtt-szpital', section: 'routes' }).section, 'routes');
+  assert.equal('bridge' in parseRoute({ tab: 'bridges' }), false, 'the list names no bridge');
+  assert.equal(parseRoute({ topic: 'wizyty', bridge: 'mqtt-szpital' }).tab, 'topics');
+  assert.equal(parseRoute({ subject: 'wizyta', bridge: 'mqtt-szpital' }).tab, 'schemas');
+  assert.deepEqual(routeParams({ instance: 'i', bridge: 'mqtt-szpital', section: 'state' }), { instance: 'i', tab: 'bridges', bridge: 'mqtt-szpital' });
+  assert.deepEqual(routeParams({ instance: 'i', bridge: 'mqtt-szpital', section: 'log' }), { instance: 'i', tab: 'bridges', bridge: 'mqtt-szpital', section: 'log' });
+  assert.deepEqual(routeParams({ instance: 'i', tab: 'bridges' }), { instance: 'i', tab: 'bridges' });
+  const view = { bridge: 'mqtt-szpital', instance: 'i', tab: 'bridges', topic: null, section: 'access', group: null, groupTopic: null, subject: null };
+  assert.deepEqual(parseRoute(routeParams(view)), view);
 });

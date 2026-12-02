@@ -20,6 +20,7 @@ import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, patchKeyedList, setAttr, setText, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtDayTime, readablePath } from '/js/modules/tentabus/format.js';
+import { TB } from '/js/modules/tentabus/bridge-model.js';
 import { headerText } from '/js/modules/tentabus/payload.js';
 import { isInternalTopic } from '/js/modules/tentabus/model.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
@@ -39,7 +40,44 @@ export const LIST_STEP = 10;
 /** What one "Ponów wszystkie" republishes at most (`DLQ_RETRY_ALL_MAX` on the server). */
 export const RETRY_ALL_MAX = 500;
 
-export const REASONS = ['schema_violation', 'schema_check_too_complex', 'consumer_error', 'consumer_timeout', 'permission_denied', 'payload_too_large', 'blob_missing'];
+export const REASONS = ['schema_violation', 'schema_check_too_complex', 'consumer_error', 'consumer_timeout', 'permission_denied', 'payload_too_large', 'blob_missing', 'bridge_delivery_failed', 'bridge_rejected'];
+
+const BRIDGE_REASONS = ['invalid_json', 'schema_violation', 'schema_check_too_complex', 'field_policy', 'payload_too_large', 'dedup_key_required', 'mapping'];
+
+/**
+ * Where a message of a bridge came from: the headers the bridge's own write carries. A violation found on another
+ * node after a forward has no names, so every part is optional; `null` for a message that is not a bridge's.
+ */
+function bridgeOrigin(h) {
+  const reason = h('dlq.reason');
+  const name = h('dlq.bridge');
+  if (reason !== 'bridge_rejected' && reason !== 'bridge_delivery_failed' && !name) return null;
+  const direction = h('dlq.bridge_direction');
+  const why = h('dlq.bridge_reason');
+  return {
+    name: name || null,
+    id: h('dlq.bridge_id') || null,
+    route: h('dlq.bridge_route') || null,
+    external: h('dlq.bridge_external') || null,
+    direction: direction === 'in' || direction === 'out' ? direction : null,
+    why: BRIDGE_REASONS.includes(why) ? why : null,
+  };
+}
+
+/** The reason a bridge gave for refusing a message ("niezgodna ze wzorem"), or an empty text. */
+export const bridgeWhyText = (origin) => (origin?.why ? TB(`dlq_origin.why.${origin.why}`) : '');
+
+/** "z mostka x (odczyty/#, z zewnątrz)": the route by where it points outside (`dlq.bridge_external`), else by its short id. */
+export function bridgeFromText(origin) {
+  if (!origin?.name) return '';
+  const where = [origin.external || (origin.route ? TB('dlq_origin.route', { route: origin.route.slice(0, 8) }) : ''), origin.direction ? TB(`dlq_origin.dir_${origin.direction}`) : ''].filter(Boolean).join(', ');
+  return where ? TB('dlq_origin.from_bridge_where', { name: origin.name, where }) : TB('dlq_origin.from_bridge', { name: origin.name });
+}
+
+/** Both together: "z mostka x (trasa a1b2c3d4, z zewnątrz) - niezgodna ze wzorem"; just the reason when the headers named no bridge. */
+export function bridgeOriginText(origin) {
+  return [bridgeFromText(origin), bridgeWhyText(origin)].filter(Boolean).join(' - ');
+}
 
 const asNumber = (text) => (text != null && /^\d+$/.test(text) ? Number(text) : null);
 
@@ -62,6 +100,7 @@ export function unprocessedRecord(topic, r) {
     sourcePartition: asNumber(h('dlq.source_partition')),
     sourceOffset: asNumber(h('dlq.source_offset')),
     group: h('dlq.group_id') || null,
+    bridge: bridgeOrigin(h),
     reason: REASONS.includes(reason) ? reason : 'unknown',
     atWrite: rejectedMs != null,
     attempts: asNumber(h('dlq.attempts')),
@@ -284,7 +323,7 @@ export const reasonLabel = (reason) => T(`unprocessed.reason.${REASONS.includes(
 
 /** "partycja 2 · numer 72 373 099", or that it never reached the topic. */
 export function sourceText(rec) {
-  if (rec.sourcePartition == null || rec.sourceOffset == null) return T('unprocessed.source_at_write');
+  if (rec.sourcePartition == null || rec.sourceOffset == null) return rec.bridge ? TB('dlq_origin.source_in') : T('unprocessed.source_at_write');
   return T('unprocessed.source', { partition: fmtCount(rec.sourcePartition), number: fmtCount(rec.sourceOffset) });
 }
 
@@ -409,7 +448,8 @@ function whenCell(rec, nowMs) {
 
 function reasonCell(rec) {
   // A message refused on write says so in the "Skąd" column already.
-  return escapeHtml(reasonLabel(rec.reason));
+  const from = bridgeFromText(rec.bridge);
+  return escapeHtml(bridgeWhyText(rec.bridge) || reasonLabel(rec.reason)) + (from ? `<div class="tf-table__cell-sub">${escapeHtml(from)}</div>` : '');
 }
 
 function consumerCell(rec) {

@@ -188,7 +188,8 @@ export function renderXAxis(parent, axis, domain, categories, x0, x1, y, locale)
   } else if (axis.scale === 'log') {
     tickValues = generateLogTicks(domain.min, domain.max);
   } else {
-    tickValues = generateLinearTicks(domain.min, domain.max, axis.ticks || 6);
+    // `axis.tickValues` (an opt-in list in the axis' own units) replaces the evenly spaced ticks.
+    tickValues = Array.isArray(axis.tickValues) ? axis.tickValues : generateLinearTicks(domain.min, domain.max, axis.ticks || 6);
   }
   for (const t of tickValues) {
     let px;

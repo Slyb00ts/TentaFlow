@@ -1822,6 +1822,9 @@ pub async fn bus_dispatch(
         BusPayload::BridgeSetEnabledRequest { bridge_id, enabled } => {
             bridge::bridge_set_enabled_v1(ctx, instance_id, bridge_id.clone(), *enabled).await?
         }
+        BusPayload::BridgeKeySetActiveRequest { bridge_id, active } => {
+            bridge::bridge_key_set_active_v1(ctx, instance_id, bridge_id.clone(), *active).await?
+        }
         BusPayload::BridgeSecretSetRequest {
             bridge_id,
             name,
@@ -1974,7 +1977,8 @@ pub async fn bus_dispatch(
         | BusPayload::BridgeRouteSetResponse { .. }
         | BusPayload::BridgeRouteRemoveResponse { .. }
         | BusPayload::BridgeStatusResponse { .. }
-        | BusPayload::BridgeTestResponse { .. } => {
+        | BusPayload::BridgeTestResponse { .. }
+        | BusPayload::BridgeKeySetActiveResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "variant is not routed through bus_dispatch (UserSession tier)",
             ))
@@ -2165,6 +2169,10 @@ register_bus_variant!(
 register_bus_variant!(
     "BusBridgeTestRequest",
     "tentaflow_ws_handler_bus_bridge_test"
+);
+register_bus_variant!(
+    "BusBridgeKeySetActiveRequest",
+    "tentaflow_ws_handler_bus_bridge_key_set_active"
 );
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
@@ -15365,8 +15373,9 @@ mod tests {
             | BusPayload::BridgeUpdateResponse { bridge, .. }
             | BusPayload::BridgeGetResponse { bridge }
             | BusPayload::BridgeSetEnabledResponse { bridge }
+            | BusPayload::BridgeKeySetActiveResponse { bridge }
             | BusPayload::BridgeRouteSetResponse { bridge, .. }
-            | BusPayload::BridgeRouteRemoveResponse { bridge } => bridge,
+            | BusPayload::BridgeRouteRemoveResponse { bridge, .. } => bridge,
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -15407,6 +15416,7 @@ mod tests {
                 bridge::bridge_update_v1(ctx, inst, id(), bridge_wire("x", "t"), 1, false).await,
                 bridge::bridge_delete_v1(ctx, inst, id(), "x".to_string()).await,
                 bridge::bridge_set_enabled_v1(ctx, inst, id(), true).await,
+                bridge::bridge_key_set_active_v1(ctx, inst, id(), false).await,
                 bridge::bridge_secret_set_v1(
                     ctx,
                     inst,
@@ -15432,6 +15442,330 @@ mod tests {
                 let err = result.expect_err("refused");
                 assert_eq!(err.code, ProtocolErrorCode::PolicyDenied, "handler {n}");
             }
+        }
+    }
+
+    /// Old rows are `key=value` words, new ones JSON; only whitelisted keys come
+    /// out, a list is its length, and ids, generations and unknown keys stay in.
+    #[test]
+    fn journal_facts_keep_only_safe_keys_from_both_audit_formats() {
+        let old = bridge::journal_facts(
+            "name=plant generation=4 enabled=true secret=password reason=hosts_changed \
+             from=idle to=access_refused key_uid=abc",
+        );
+        let pairs: Vec<(&str, &str)> = old
+            .iter()
+            .map(|f| (f.key.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("name", "plant"),
+                ("enabled", "true"),
+                ("secret", "password"),
+                ("reason", "hosts_changed"),
+                ("from", "idle"),
+                ("to", "access_refused"),
+            ]
+        );
+        let new = bridge::journal_facts(
+            r#"{"name":"plant","key_uid":"abc","rights_removed":["a","b"],"key_kept":false,"hosts_changed":"yes","route_id":"r-1"}"#,
+        );
+        let pairs: Vec<(&str, &str)> = new
+            .iter()
+            .map(|f| (f.key.as_str(), f.value.as_str()))
+            .collect();
+        assert!(pairs.contains(&("rights_removed", "2")));
+        assert!(pairs.contains(&("key_kept", "no")));
+        assert!(pairs.contains(&("hosts_changed", "yes")));
+        assert!(!pairs
+            .iter()
+            .any(|(k, _)| *k == "key_uid" || *k == "route_id"));
+        assert!(bridge::journal_facts("not facts at all").is_empty());
+    }
+
+    /// A consumer group row on this node, as an out pump leaves behind.
+    fn seed_group_row(svc: &bus::BusService, org: &str, group: &str, topic: &str) {
+        svc.local_db()
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO bus_groups (org_id, group_id, topic, commit_mode, paused, \
+                 created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, 'explicit', 0, 1, 1)",
+                rusqlite::params![org, group, topic],
+            )
+            .unwrap();
+    }
+
+    /// The key of a bridge is switched off and on by its own request: the
+    /// detail says so, each change is one audit row, the journal names it, and
+    /// another organisation cannot reach it.
+    #[tokio::test]
+    async fn a_bridge_key_is_switched_off_and_on_by_its_own_request() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let created = bridge::bridge_create_v1(
+            &ctx,
+            inst,
+            bridge_wire(&format!("key-{}", &tag[..8]), &topic),
+            false,
+        )
+        .await
+        .expect("create");
+        let detail = detail_of_response(created);
+        assert!(detail.key_active);
+        let resource = format!("bridge:{}", detail.bridge_id);
+
+        let off = bridge::bridge_key_set_active_v1(&ctx, inst, detail.bridge_id.clone(), false)
+            .await
+            .expect("switch off");
+        assert!(!detail_of_response(off).key_active);
+        assert_eq!(
+            crate::bus::bridge::store::check_key(&db, &detail.key_uid),
+            Err(crate::bus::bridge::store::BridgeKeyError::Disabled)
+        );
+        // Asking again changes nothing and adds no row.
+        bridge::bridge_key_set_active_v1(&ctx, inst, detail.bridge_id.clone(), false)
+            .await
+            .expect("again");
+        assert_eq!(
+            audit_rows(&db, "bus.bridge.key_disable", &resource).len(),
+            1
+        );
+
+        let on = bridge::bridge_key_set_active_v1(&ctx, inst, detail.bridge_id.clone(), true)
+            .await
+            .expect("switch on");
+        assert!(detail_of_response(on).key_active);
+        assert_eq!(audit_rows(&db, "bus.bridge.key_enable", &resource).len(), 1);
+
+        // The journal tells them apart, with a time and the bridge's name.
+        let status = bridge::bridge_status_v1(&ctx, inst, detail.bridge_id.clone(), false, true)
+            .await
+            .expect("status");
+        match status {
+            BusPayload::BridgeStatusResponse { journal, .. } => {
+                for code in ["key_disable", "key_enable"] {
+                    let entry = journal.iter().find(|j| j.code == code).expect(code);
+                    assert!(entry.ts_ms > 1_700_000_000_000, "{}", entry.ts);
+                    assert_eq!(entry.action, format!("bus.bridge.{code}"));
+                    assert!(entry.facts.iter().any(|f| f.key == "name"));
+                }
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // Another organisation does not find the bridge, and its key stays on.
+        let (other_ctx, _, _) = bridge_session(&db);
+        let err =
+            bridge::bridge_key_set_active_v1(&other_ctx, inst, detail.bridge_id.clone(), false)
+                .await
+                .expect_err("another org");
+        assert_eq!(err.code, ProtocolErrorCode::NotFound);
+        assert_eq!(
+            crate::bus::bridge::store::check_key(&db, &detail.key_uid),
+            Ok(())
+        );
+    }
+
+    /// The journal reads as codes and safe facts: a route added, changed and
+    /// removed and a connection change are four different entries, none of
+    /// them carries a route id or a secret.
+    #[tokio::test]
+    async fn the_journal_tells_route_and_connection_changes_apart() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        let second = format!("t2.{tag}");
+        make_topic(&ctx, &topic).await;
+        make_topic(&ctx, &second).await;
+        let detail = detail_of_response(
+            bridge::bridge_create_v1(
+                &ctx,
+                inst,
+                bridge_wire(&format!("jr-{}", &tag[..8]), &topic),
+                false,
+            )
+            .await
+            .expect("create"),
+        );
+
+        let added = detail_of_response(
+            bridge::bridge_route_set_v1(
+                &ctx,
+                inst,
+                detail.bridge_id.clone(),
+                bridge_wire("x", &second).routes.remove(0),
+                detail.updated_at_ms,
+            )
+            .await
+            .expect("route add"),
+        );
+        let mut route = added
+            .config
+            .routes
+            .iter()
+            .find(|r| r.topic == second)
+            .cloned()
+            .expect("added route");
+        route.enabled = false;
+        let changed = detail_of_response(
+            bridge::bridge_route_set_v1(
+                &ctx,
+                inst,
+                detail.bridge_id.clone(),
+                route.clone(),
+                added.updated_at_ms,
+            )
+            .await
+            .expect("route change"),
+        );
+        let removed = bridge::bridge_route_remove_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            route.route_id.clone(),
+            changed.updated_at_ms,
+        )
+        .await
+        .expect("route remove");
+        let after_remove = detail_of_response(removed);
+        let mut wire = after_remove.config.clone();
+        wire.endpoint_json = r#"{"hosts":["other.example"],"port":1883}"#.to_string();
+        bridge::bridge_update_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            wire,
+            after_remove.updated_at_ms,
+            false,
+        )
+        .await
+        .expect("connection change");
+
+        let status = bridge::bridge_status_v1(&ctx, inst, detail.bridge_id.clone(), false, true)
+            .await
+            .expect("status");
+        let journal = match status {
+            BusPayload::BridgeStatusResponse { journal, .. } => journal,
+            other => panic!("unexpected {other:?}"),
+        };
+        let codes: Vec<&str> = journal.iter().map(|j| j.code.as_str()).collect();
+        for code in [
+            "route_add",
+            "route_change",
+            "route_remove",
+            "connection_change",
+        ] {
+            assert!(codes.contains(&code), "{code} in {codes:?}");
+        }
+        let added_entry = journal.iter().find(|j| j.code == "route_add").unwrap();
+        assert!(added_entry
+            .facts
+            .iter()
+            .any(|f| f.key == "topic" && f.value == second));
+        assert!(added_entry
+            .facts
+            .iter()
+            .any(|f| f.key == "direction" && f.value == "out"));
+        let connection = journal
+            .iter()
+            .find(|j| j.code == "connection_change")
+            .unwrap();
+        assert!(connection
+            .facts
+            .iter()
+            .any(|f| f.key == "hosts_changed" && f.value == "yes"));
+        let everything =
+            serde_json::to_string(&journal.iter().map(|j| &j.facts).collect::<Vec<_>>()).unwrap();
+        assert!(
+            !everything.contains(&route.route_id),
+            "no route id in the facts"
+        );
+        assert!(!everything.contains("other.example"));
+        assert!(!everything.contains("generation"));
+        assert!(journal.iter().all(|j| j.ts_ms > 0));
+    }
+
+    /// A route that goes takes its consumer group with it, and the answers say
+    /// how many; so does the whole bridge.
+    #[tokio::test]
+    async fn removing_a_route_or_a_bridge_reports_the_consumer_groups_that_go() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let svc = bus::instance(&inst).expect("engine");
+        let inst = inst.as_str();
+        let (ctx, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (first, second) = (format!("t.{tag}"), format!("t2.{tag}"));
+        make_topic(&ctx, &first).await;
+        make_topic(&ctx, &second).await;
+        let name = format!("cg-{}", &tag[..8]);
+        let detail = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&name, &first), false)
+                .await
+                .expect("create"),
+        );
+        let added = detail_of_response(
+            bridge::bridge_route_set_v1(
+                &ctx,
+                inst,
+                detail.bridge_id.clone(),
+                bridge_wire("x", &second).routes.remove(0),
+                detail.updated_at_ms,
+            )
+            .await
+            .expect("second route"),
+        );
+        for route in &added.config.routes {
+            seed_group_row(
+                &svc,
+                &org,
+                &crate::bus::bridge::pump::out_group(&detail.key_uid, &route.route_id),
+                &route.topic,
+            );
+        }
+        let removable = added
+            .config
+            .routes
+            .iter()
+            .find(|r| r.topic == second)
+            .expect("route")
+            .route_id
+            .clone();
+        let removed = bridge::bridge_route_remove_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            removable,
+            added.updated_at_ms,
+        )
+        .await
+        .expect("route remove");
+        match removed {
+            BusPayload::BridgeRouteRemoveResponse {
+                consumers_removed, ..
+            } => {
+                assert_eq!(consumers_removed, 1)
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let gone = bridge::bridge_delete_v1(&ctx, inst, detail.bridge_id.clone(), name)
+            .await
+            .expect("delete");
+        match gone {
+            BusPayload::BridgeDeleteResponse { removal } => {
+                assert_eq!(removal.consumers_removed, 2)
+            }
+            other => panic!("unexpected {other:?}"),
         }
     }
 
@@ -15666,7 +16000,8 @@ mod tests {
                 for action in [
                     "bus.bridge.create",
                     "bus.bridge.secret_set",
-                    "bus.bridge.update",
+                    "bus.bridge.route_add",
+                    "bus.bridge.route_remove",
                     "bus.bridge.disable",
                 ] {
                     assert!(actions.contains(&action), "{action} in {actions:?}");
@@ -15715,7 +16050,8 @@ mod tests {
         let resource_name = format!("bridge:{}", detail.bridge_id);
         for action in [
             "bus.bridge.create",
-            "bus.bridge.update",
+            "bus.bridge.route_add",
+            "bus.bridge.route_remove",
             "bus.bridge.disable",
             "bus.bridge.secret_set",
             "bus.bridge.secret_clear",

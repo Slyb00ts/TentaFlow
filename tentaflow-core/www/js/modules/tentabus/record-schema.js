@@ -11,6 +11,7 @@
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { T, fmtCount } from '/js/modules/tentabus/format.js';
+import { TB } from '/js/modules/tentabus/bridge-model.js';
 import { schemaFormatLabel } from '/js/modules/tentabus/schemas.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-spinner.js';
@@ -26,7 +27,9 @@ export const hasSchemaRef = (record) => Number(record?.schemaRefId) > 0;
  */
 export function recordSchemaHtml(record, { empty = false, binary = false } = {}) {
   if (record?.schemaRefId === undefined || record?.schemaRefId === null) return '';
-  if (hasSchemaRef(record)) {
+  // Only a binary topic has a schema to show: a JSON, XML or HL7 record carries a hash in the same field, and the
+  // server refuses the question for such a topic ("Nieprawidłowy parametr żądania").
+  if (hasSchemaRef(record) && binary) {
     const id = Number(record.schemaRefId);
     return `
       <div class="tb-record-schema" data-role="record-schema" data-ref="${escapeAttr(String(id))}">
@@ -72,6 +75,9 @@ export function wireRecordSchema(root, { load, describeError }) {
       const schema = await load(Number(block.dataset.ref));
       if (!block.isConnected) return;
       body.innerHTML = schemaBodyHtml(schema);
+      // The record carries only the registry's number; once the schema is read the line can name it.
+      const head = block.querySelector('.tb-record-schema-head span');
+      if (head && schema.subject) head.textContent = TB('schema_ref.line_named', { name: schema.subject, version: fmtCount(schema.version) });
       block.dataset.open = '1';
       button.textContent = T('schemaref.hide');
     } catch (err) {

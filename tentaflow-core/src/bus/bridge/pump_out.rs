@@ -150,8 +150,25 @@ pub async fn run(env: PumpEnv) {
             .await;
             match opened {
                 Some(Ok(handle)) => {
+                    // A group that has never committed starts where the route
+                    // was added, not at the first record the topic ever had.
+                    let created_at = env.route.created_at_ms;
+                    let starting = Arc::new(handle);
+                    let begin = starting.clone();
+                    match blocking(move || begin.start_new_partitions_at(created_at)).await {
+                        Some(Ok(())) => {}
+                        Some(Err(e)) => {
+                            note_open_error(&env, &e);
+                            let wait = env.backoff_delay(&mut backoff);
+                            if env.sleep(wait).await {
+                                break;
+                            }
+                            continue;
+                        }
+                        None => continue,
+                    }
                     open = Some(Open {
-                        handle: Arc::new(handle),
+                        handle: starting,
                         led: led.clone(),
                     });
                 }
@@ -200,11 +217,8 @@ pub async fn run(env: PumpEnv) {
                 ..
             })) => {
                 // Retention overtook the pump: skip the gap, count it.
-                env.stats
-                    .gap_msgs
-                    .fetch_add(earliest.saturating_sub(requested), Ordering::Relaxed);
-                env.stats.record_error(
-                    "offset_gap",
+                env.stats.note_data_gap(
+                    earliest.saturating_sub(requested),
                     &format!("records of '{topic}'/{partition} were removed by retention"),
                     env.now_ms(),
                 );
@@ -456,7 +470,11 @@ async fn settle(
                     }
                     match report_failure(env, group, record, message).await {
                         Some(DlqOutcome::SentToDlq { .. }) => {
-                            env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                            env.stats.note_rejection(
+                                "bridge_delivery_failed",
+                                message,
+                                env.now_ms(),
+                            );
                         }
                         Some(DlqOutcome::Retry { backoff_ms, .. }) => {
                             env.stats.record_error("delivery", message, env.now_ms());
@@ -510,17 +528,20 @@ async fn report_failure(
         record.clone(),
         message.to_string(),
     );
+    let origin = env.dlq_origin("out");
     let outcome = blocking(move || {
-        svc.note_delivery_failure(
-            &ctx,
-            &group,
-            &topic,
-            record.partition,
-            record.offset,
-            &record,
-            DlqReason::BridgeDeliveryFailed,
-            &message,
-        )
+        crate::bus::dlq::with_bridge_origin(&origin, || {
+            svc.note_delivery_failure(
+                &ctx,
+                &group,
+                &topic,
+                record.partition,
+                record.offset,
+                &record,
+                DlqReason::BridgeDeliveryFailed,
+                &message,
+            )
+        })
     })
     .await?;
     match outcome {

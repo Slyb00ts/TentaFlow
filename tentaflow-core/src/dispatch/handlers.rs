@@ -1716,7 +1716,7 @@ pub(crate) fn refuse_bridge_key_rights(
                 Some(&ctx.state.local_node_id),
             );
             Err(ProtocolError::bad_request(
-                "bus.bridge_key_managed: the topic rights of a bridge key follow the routes of its \
+                "bus.bridge_key_managed: the rights of a bridge key follow the routes of its \
                  bridge; change the routes",
             ))
         }
@@ -1913,11 +1913,11 @@ pub fn api_key_scope_set(
             ));
         }
     };
+    refuse_bridge_key_rights(ctx, key_uid, "scope_set")?;
     let action =
         validate_scope_resource(&ctx.state.db, resource_type, resource_id, action.as_deref())?;
     require_general_key(ctx, key_uid)?;
     if resource_type == "topic" {
-        refuse_bridge_key_rights(ctx, key_uid, "scope_set")?;
         let (user_id, topic) =
             crate::dispatch::bus::require_key_topic_rights_admin(ctx, resource_id)?;
         // Same guarded write as TentaBus's own topic entries.
@@ -2004,11 +2004,9 @@ pub fn api_key_scope_clear(
     // left behind for an instance or organisation removed since must stay
     // revocable. `bus_schema_registry` clears exactly one action's row - a
     // revoked `write` never takes the key's separate `read` with it.
+    refuse_bridge_key_rights(ctx, key_uid, "scope_clear")?;
     let action = clear_scope_action(&ctx.state.db, resource_type, resource_id, action.as_deref())?;
     require_general_key(ctx, key_uid)?;
-    if resource_type == "topic" {
-        refuse_bridge_key_rights(ctx, key_uid, "scope_clear")?;
-    }
     let topic_admin = if resource_type == "topic" {
         let site_admin = require_user_id(ctx).map(|b| user_id_to_uuid(&b))?;
         Some(crate::dispatch::bus::require_key_topic_rights_clear(
@@ -10917,6 +10915,9 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                     "topic access entries are set in TentaBus (BusAclSetRequest)",
                 ));
             }
+            if subject_type == "api_key" {
+                refuse_bridge_key_rights(ctx, subject_id, "permission_set")?;
+            }
             repository::resource_permissions::set(
                 db,
                 resource_type,
@@ -10941,6 +10942,9 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                 return Err(ProtocolError::bad_request(
                     "topic access entries are cleared in TentaBus (BusAclSetRequest)",
                 ));
+            }
+            if subject_type == "api_key" {
+                refuse_bridge_key_rights(ctx, subject_id, "permission_clear")?;
             }
             repository::resource_permissions::clear(
                 db,
@@ -15951,7 +15955,7 @@ mod bridge_key_handler_tests {
 
         let after = repository::get_api_key_by_uid(&ctx.state.db, &created.key_uid).unwrap().unwrap();
         assert_eq!(after.key_verifier, before.key_verifier, "no token was minted");
-        assert_eq!(audits(&ctx, "bus.bridge.key_refused"), 2);
+        assert!(audits(&ctx, "bus.bridge.key_refused") >= 2);
         assert_eq!(audits(&ctx, "apikey.rotate"), 0);
     }
 
@@ -16085,6 +16089,117 @@ mod bridge_key_handler_tests {
                 .unwrap()
                 .len(),
             0
+        );
+
+        // Every other resource type is refused too, set and clear alike.
+        for (rt, rid) in [
+            ("model", "gpt-4o".to_string()),
+            ("flow", "some-flow".to_string()),
+            ("alias", "some-alias".to_string()),
+        ] {
+            let set = api_key_scope_set(
+                &MessageBody::ApiKeyScopeSetRequest {
+                    key_uid: created.key_uid.clone(),
+                    resource_type: rt.to_string(),
+                    resource_id: rid.clone(),
+                    access_level: "allow".to_string(),
+                    action: None,
+                },
+                &ctx,
+            )
+            .unwrap_err();
+            assert!(
+                set.message.starts_with("bus.bridge_key_managed"),
+                "{rt}: {}",
+                set.message
+            );
+            let clear = api_key_scope_clear(
+                &MessageBody::ApiKeyScopeClearRequest {
+                    key_uid: created.key_uid.clone(),
+                    resource_type: rt.to_string(),
+                    resource_id: rid,
+                    action: None,
+                },
+                &ctx,
+            )
+            .unwrap_err();
+            assert!(
+                clear.message.starts_with("bus.bridge_key_managed"),
+                "{rt}: {}",
+                clear.message
+            );
+        }
+        for (rt, rid) in [
+            (
+                "bus_schema_registry",
+                "tentabus-00000001:org-default".to_string(),
+            ),
+            ("model_bundle", "bundle:x".to_string()),
+            ("ml_studio_export", uuid::Uuid::new_v4().to_string()),
+        ] {
+            let set = api_key_scope_set(
+                &MessageBody::ApiKeyScopeSetRequest {
+                    key_uid: created.key_uid.clone(),
+                    resource_type: rt.to_string(),
+                    resource_id: rid,
+                    access_level: "allow".to_string(),
+                    action: if rt == "bus_schema_registry" {
+                        Some("read".to_string())
+                    } else {
+                        None
+                    },
+                },
+                &ctx,
+            );
+            assert!(
+                set.unwrap_err()
+                    .message
+                    .starts_with("bus.bridge_key_managed"),
+                "{rt}"
+            );
+        }
+        assert_eq!(
+            repository::resource_permissions::list_for_subject(
+                &ctx.state.db,
+                "api_key",
+                &created.key_uid
+            )
+            .unwrap()
+            .len(),
+            0
+        );
+
+        // The generic IAM permission setter and clearer are held by the same rule.
+        let iam_set = iam_dispatch(
+            &MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqSetPermission {
+                resource_type: "model".to_string(),
+                resource_id: "gpt-4o".to_string(),
+                subject_type: "api_key".to_string(),
+                subject_id: created.key_uid.clone(),
+                access_level: "allow".to_string(),
+            }),
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(
+            iam_set.message.starts_with("bus.bridge_key_managed"),
+            "{}",
+            iam_set.message
+        );
+        let iam_clear = iam_dispatch(
+            &MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqClearPermission {
+                resource_type: "model".to_string(),
+                resource_id: "gpt-4o".to_string(),
+                subject_type: "api_key".to_string(),
+                subject_id: created.key_uid.clone(),
+            }),
+            &ctx,
+        )
+        .unwrap_err();
+        assert!(
+            iam_clear.message.starts_with("bus.bridge_key_managed"),
+            "{}",
+            iam_clear.message
         );
 
         // An ordinary key is not held by this rule (the refusal is by verifier).

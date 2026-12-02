@@ -13,6 +13,7 @@
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, setClass } from '/js/lib/dom-patch.js';
+import { overviewTile, problemBridges, stateLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { T, fmtCount, fmtBytes, fmtSince, fmtLagSeconds, contentTypeLabel, consumerLabel } from '/js/modules/tentabus/format.js';
 import { computeAlerts, delayedGroups } from '/js/modules/tentabus/alerts.js';
 import { overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
@@ -83,6 +84,7 @@ function fullHtml() {
           <div class="title">${sprite('alert')} ${escapeHtml(T('overview.alerts_title'))} <span data-role="alerts-count"></span></div>
         </div>
         <div data-role="alerts" class="tb-alert-list"></div>
+        <div data-role="bridge-alerts" class="tb-alert-list"></div>
         <div data-role="alerts-none" class="muted" hidden>${escapeHtml(T('overview.alerts_none'))}</div>
       </div>
     </div>
@@ -126,6 +128,7 @@ export function drawOverview(body, ctx) {
       else if (d.go === 'group') ctx.go({ kind: 'group', group: d.group, topic: d.topic });
       else if (d.go === 'dlq') ctx.go({ kind: 'dlq', topic: d.topic });
       else if (d.go === 'retry') ctx.go({ kind: 'retry' });
+      else if (d.go === 'bridge') ctx.go({ kind: 'bridge', name: d.bridge });
     };
     body.addEventListener('click', (e) => {
       const el = e.target.closest('[data-go]');
@@ -146,7 +149,7 @@ export function drawOverview(body, ctx) {
 
 /** Everything a poll can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -162,10 +165,11 @@ export function paintOverview(body, ctx) {
   setClass(body, 'is-stale', Boolean(stale));
   if (mode === 'loading' || mode === 'error') return;
   const kpi = overviewKpis({ stats, topicList });
-  paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode);
+  paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode, bridges);
   if (mode === 'empty') return;
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
-  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, nowMs }), nowMs);
+  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, nowMs }), nowMs, problemBridges(bridges).length);
+  paintBridgeAlerts(body, bridges);
   paintNodes(body, nodes, replicaTopics);
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));
 }
@@ -190,12 +194,12 @@ function setupChart(chart, points = []) {
   chart.series = [{ id: 'write', name: T('overview.chart_series'), tone: 'primary', style: 'solid', showInLegend: false, points: points.map((p) => ({ x: p.x, y: p.y })) }];
 }
 
-function paintKpis(host, k, stats, mode) {
+function paintKpis(host, k, stats, mode, bridges) {
   const n = (v) => Number(v) || 0;
   // The descriptions are sentences: they follow the value, as in the mockup.
   // Each tile leads to the tab with its details (T01: "każdy kafel prowadzi do
   // szczegółów"), keyboard included.
-  const TILE_TAB = { rate: 'topics', topics: 'topics', groups: 'groups', dlq: 'dlq' };
+  const TILE_TAB = { rate: 'topics', topics: 'topics', groups: 'groups', dlq: 'dlq', bridges: 'bridges' };
   const tiles = (specs) => paintStatCards(host, specs.map((sp) => ({
     ...sp,
     className: 'clickable',
@@ -264,7 +268,46 @@ function paintKpis(host, k, stats, mode) {
         delta: n(k.dlq) > 0 ? T('overview.kpi_dlq_delta') : T('overview.kpi_dlq_none'),
       },
     },
+    ...bridgeTile(bridges),
   ]);
+}
+
+// The fifth tile: only for a reader who may see bridges at all.
+function bridgeTile(bridges) {
+  if (!bridges) return [];
+  const t = overviewTile(bridges);
+  const delta = !t.total ? TBB('integ.overview.tile_none')
+    : t.problems ? TBB('integ.overview.tile_problems', { count: t.problems, n: t.problems })
+      : t.paused ? TBB('integ.overview.tile_paused', { count: t.paused, n: t.paused }) : TBB('integ.overview.tile_ok');
+  return [{
+    key: 'bridges',
+    attrs: {
+      label: TBB('integ.overview.tile_label'),
+      icon: 'network',
+      value: fmtCount(t.running),
+      suffix: t.total ? TBB('integ.overview.tile_suffix', { total: fmtCount(t.total) }) : null,
+      accent: t.problems ? 'warning' : null,
+      'delta-type': t.problems ? 'warn' : 'neutral',
+      delta,
+    },
+  }];
+}
+
+// A bridge that needs a person is an alert like a lagging consumer: the title, the state and where to look.
+function paintBridgeAlerts(body, bridges) {
+  const host = body.querySelector('[data-role="bridge-alerts"]');
+  if (!host) return;
+  const bad = problemBridges(bridges);
+  patchHtml(host, bad.map((b) => `
+    <div class="tb-alert warn" data-alert="bridge:${escapeAttr(b.bridgeId)}">
+      <div class="tb-alert-main">
+        <div class="tb-alert-title">${escapeHtml(TBB('integ.overview.alert_title', { name: b.name, state: stateLabel(b.state) }))}</div>
+        <div class="tb-alert-meta"><span>${sprite('network')}<span>${escapeHtml(TBB('integ.overview.alert_meta'))}</span></span></div>
+      </div>
+      <tf-button variant="secondary" size="sm" data-go="bridge" data-bridge="${escapeAttr(b.name)}">${escapeHtml(TBB('integ.overview.alert_action'))}</tf-button>
+    </div>`).join(''));
+  const none = body.querySelector('[data-role="alerts-none"]');
+  if (none && bad.length) none.hidden = true;
 }
 
 function topicRowSkeleton(name) {
@@ -355,7 +398,7 @@ function alertTexts(a, nowMs) {
   }
 }
 
-function paintAlerts(body, alerts, nowMs) {
+function paintAlerts(body, alerts, nowMs, bridgeAlerts = 0) {
   const host = body.querySelector('[data-role="alerts"]');
   patchKeyedList(host, alerts.map((a) => ({ key: a.key, html: alertSkeleton(a) })));
   alerts.forEach((a, i) => {
@@ -367,9 +410,11 @@ function paintAlerts(body, alerts, nowMs) {
     setText(card.querySelector('[data-role="m2"]'), t.m2 || '');
   });
   const count = body.querySelector('[data-role="alerts-count"]');
-  patchHtml(count, alerts.length ? '<tf-chip size="sm" variant="outline" status="err"></tf-chip>' : '');
-  setAttr(count.firstElementChild, 'label', fmtCount(alerts.length));
-  body.querySelector('[data-role="alerts-none"]').hidden = alerts.length > 0;
+  // The bridges that need a person are alerts of the same card: they count too.
+  const total = alerts.length + bridgeAlerts;
+  patchHtml(count, total ? '<tf-chip size="sm" variant="outline" status="err"></tf-chip>' : '');
+  setAttr(count.firstElementChild, 'label', fmtCount(total));
+  body.querySelector('[data-role="alerts-none"]').hidden = total > 0;
 }
 
 function nodeRowSkeleton(nodeId, label, title) {

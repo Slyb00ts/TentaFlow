@@ -39,6 +39,7 @@ import { patchHtml, setAttr, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtDayTime } from '/js/modules/tentabus/format.js';
 import { busSchemaScopeId, topicScopeId, BUS_SCHEMA_REGISTRY } from '/js/modules/access-keys-scopes.js';
 import { windowEl, openChangeWindow, openConfirmWindow } from '/js/modules/tentabus/windows.js';
+import { TB as TBB, stateTone, stateLabel, routeLine } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-table.js';
@@ -259,7 +260,8 @@ export function removeFacts(row) {
  * nothing and `entries` lists the actions to clear. Each row: `{ keyId, name,
  * known, gone, rights, entries, lastUsedMs, otherScopes }`; gone rows last.
  */
-export function keyRows({ aclEntries, keys, instanceId, orgId }) {
+export function keyRows({ aclEntries, keys, instanceId, orgId, bridges = null }) {
+  const bridgeByKey = new Map((bridges || []).map((b) => [b.keyUid, b]));
   const rows = new Map();
   const rowFor = (keyId, name) => {
     if (!rows.has(keyId)) rows.set(keyId, { keyId, name: name || null, known: false, gone: false, rights: { readMessages: false, writeMessages: false, readSchemas: false, writeSchemas: false }, entries: [], lastUsedMs: undefined, otherScopes: 0 });
@@ -296,6 +298,11 @@ export function keyRows({ aclEntries, keys, instanceId, orgId }) {
       const shown = Object.values(row.rights).filter(Boolean).length;
       row.otherScopes = Math.max(0, scopes.filter((s) => s.accessLevel === 'allow').length - shown);
     }
+  }
+  for (const row of rows.values()) {
+    // A bridge's key is listed with the other systems, marked: its rights are the bridge's and are changed there.
+    row.bridge = bridgeByKey.get(row.keyId) || null;
+    row.schemaOnly = !row.bridge && row.known && !row.rights.readMessages && !row.rights.writeMessages;
   }
   return [...rows.values()].sort((a, b) => Number(a.gone) - Number(b.gone)
     || String(a.name ?? '').localeCompare(String(b.name ?? ''), I18n.getLanguage()));
@@ -425,6 +432,8 @@ export function pickLabel(entry) {
   if (entry.subjectType === 'group' && entry.memberCount != null) {
     return T('access.grant.group_option', { name: entry.label, count: fmtCount(entry.memberCount), n: Number(entry.memberCount) });
   }
+  // A bridge's own key says whose it is: its rules are the bridge's.
+  if (entry.subjectType === 'api_key' && entry.bridgeName) return TBB('integ.hiding.bridge_option', { name: entry.bridgeName });
   return entry.label;
 }
 
@@ -432,10 +441,47 @@ export function pickLabel(entry) {
 // The section
 // ---------------------------------------------------------------------------
 
-/** Entries shown in the menu's counter: people, groups and addons plus keys. */
+/**
+ * Entries shown in the menu's counter: people, groups and addons plus keys. A bridge's key is not counted (the bridges
+ * have their own place); it is told apart by the key list (`bridge` / `bridgeLocked`), so without the list - a person
+ * who cannot see the keys - it cannot be, and the count stays as it was.
+ */
 export function accessCount(data, where) {
   if (!data?.acl) return null;
-  return subjectRows(data.acl).length + keyRows({ aclEntries: data.acl, keys: data.keys, ...where }).filter((k) => !k.gone).length;
+  const bridgeKeys = new Set((data.keys || []).filter((k) => k.bridgeLocked === true || k.bridge).map((k) => k.keyId));
+  return subjectRows(data.acl).length + keyRows({ aclEntries: data.acl, keys: data.keys, ...where }).filter((k) => !k.gone && !bridgeKeys.has(k.keyId)).length;
+}
+
+/**
+ * The bridges whose key has a right on `topic`: `{ bridge, read, write, routes }`
+ * (`routes` = the bridge's routes on the topic, empty until its detail is
+ * known). A bridge key's entries carry no bridge reference: the bridge is found
+ * by the key id the list gives (`keyUid`). Read-only: the rights follow the routes.
+ */
+export function bridgeRows({ aclEntries, bridges, details, topic }) {
+  const out = [];
+  for (const b of bridges || []) {
+    const mine = (aclEntries || []).filter((e) => e.subjectType === 'api_key' && e.subjectId === b.keyUid && e.accessLevel === 'allow');
+    const read = mine.some((e) => e.action === 'read');
+    const write = mine.some((e) => e.action === 'write');
+    if (!read && !write) continue;
+    const routes = (details?.get(b.bridgeId)?.config?.routes || []).filter((r) => r.topic === topic);
+    out.push({ bridge: b, read, write, routes });
+  }
+  return out.sort((a, b) => a.bridge.name.localeCompare(b.bridge.name, I18n.getLanguage()));
+}
+
+/** A table row of "Połączone mostki": the bridge with a lock (its rights are managed by the bridge), what it does here and its state. */
+export function bridgeTableRow(row) {
+  const rights = [row.read ? TBB('integ.access.reads') : '', row.write ? TBB('integ.access.writes') : ''].filter(Boolean);
+  return {
+    who: `<span class="tf-table__cell-title">${escapeHtml(row.bridge.name)}</span> <span class="tf-chip tf-chip--outline neutral">${escapeHtml(TBB('integ.access.locked'))}</span><div class="tf-table__cell-sub">${escapeHtml(TBB('integ.access.managed'))}</div>`,
+    rights: rights.map((n) => `<span class="tf-chip tf-chip--outline ok">${escapeHtml(n)}</span>`).join(' '),
+    routes: row.routes.length ? row.routes.map((r) => `<div class="mono">${escapeHtml(routeLine(r))}</div>`).join('') : '<span class="muted">-</span>',
+    state: `<span class="tf-chip tf-chip--outline ${stateTone(row.bridge.state)}">${escapeHtml(stateLabel(row.bridge.state))}</span>`,
+    _key: row.bridge.bridgeId,
+    _name: row.bridge.name,
+  };
 }
 
 function skeleton(siteAdmin) {
@@ -456,6 +502,18 @@ function skeleton(siteAdmin) {
       </tf-table>
       <div class="tb-table-footer" data-role="subjects-foot"><span>${escapeHtml(T('access.legend'))}</span></div>
     </div>
+    <div class="section-card" data-role="bridges-card" hidden>
+      <div class="section-card-head">
+        <div class="title">${sprite('network')} ${escapeHtml(TBB('integ.access.title'))} <span data-role="bridges-count"></span></div>
+      </div>
+      <div class="section-sub">${escapeHtml(TBB('integ.access.sub'))}</div>
+      <tf-table data-role="bridges">
+        <tf-column key="who" label="${escapeAttr(TBB('integ.access.col_bridge'))}" renderer="html" fill></tf-column>
+        <tf-column key="rights" label="${escapeAttr(TBB('integ.access.col_rights'))}" renderer="html"></tf-column>
+        <tf-column key="routes" label="${escapeAttr(TBB('integ.access.col_routes'))}" renderer="html"></tf-column>
+        <tf-column key="state" label="${escapeAttr(TBB('integ.access.col_state'))}" renderer="html"></tf-column>
+      </tf-table>
+    </div>
     <div class="section-card" data-role="keys-card">
       <div class="section-card-head">
         <div class="title">${sprite('key')} ${escapeHtml(T('access.keys.title'))} <span data-role="keys-count"></span></div>
@@ -468,6 +526,14 @@ function skeleton(siteAdmin) {
         <tf-column key="rights" label="${escapeAttr(T('access.keys.col_rights'))}" renderer="html"></tf-column>
         ${siteAdmin ? `<tf-column key="used" label="${escapeAttr(T('access.keys.col_used'))}" renderer="html"></tf-column>` : ''}
       </tf-table>
+      <tf-disclosure data-role="schema-keys" label="" hidden>
+        <div class="section-sub">${escapeHtml(TBB('integ.access.schema_only_sub'))}</div>
+        <tf-table data-role="schema-keys-table">
+          <tf-column key="who" label="${escapeAttr(T('access.keys.col_system'))}" renderer="html" fill></tf-column>
+          <tf-column key="rights" label="${escapeAttr(T('access.keys.col_rights'))}" renderer="html"></tf-column>
+          ${siteAdmin ? `<tf-column key="used" label="${escapeAttr(T('access.keys.col_used'))}" renderer="html"></tf-column>` : ''}
+        </tf-table>
+      </tf-disclosure>
       <div class="tb-who-can" data-role="keys-who" hidden>${sprite('lock')}<span>${escapeHtml(T('access.keys.site_admin_only'))}</span></div>
     </div>`;
 }
@@ -544,7 +610,26 @@ export function paintAccessSection(host, view, ctx) {
   }
   setRowsIfChanged(subjectsTable, rows.map(subjectTableRow));
 
-  const keys = data.acl ? keyRows({ aclEntries: data.acl, keys: siteAdmin ? data.keys : null, ...where }) : [];
+  const bridgeList = view.bridges || null;
+  const connected = data.acl ? bridgeRows({ aclEntries: data.acl, bridges: bridgeList, details: view.bridgeDetails, topic: view.topic.name }) : [];
+  const bridgesCard = host.querySelector('[data-role="bridges-card"]');
+  bridgesCard.hidden = connected.length === 0;
+  chipCount(host.querySelector('[data-role="bridges-count"]'), connected.length || null);
+  const bridgesTable = host.querySelector('[data-role="bridges"]');
+  if (!bridgesTable.__tbWired) {
+    bridgesTable.__tbWired = true;
+    bridgesTable.addEventListener('row-click', (e) => ctx.go({ kind: 'bridge-open', name: e.detail.row._name }));
+  }
+  setRowsIfChanged(bridgesTable, connected.map(bridgeTableRow));
+
+  const allKeys = data.acl ? keyRows({ aclEntries: data.acl, keys: siteAdmin ? data.keys : null, bridges: bridgeList, ...where }) : [];
+  // Keys that only reach the message patterns have no say on the topic's messages: they wait in their own group.
+  // A bridge's key is listed with "Połączone mostki" above, not again as a plain key.
+  const keys = allKeys.filter((k) => !k.schemaOnly && !k.bridge);
+  const schemaOnly = allKeys.filter((k) => k.schemaOnly);
+  const schemaFold = host.querySelector('[data-role="schema-keys"]');
+  schemaFold.hidden = schemaOnly.length === 0;
+  setAttr(schemaFold, 'label', TBB('integ.access.schema_only', { count: schemaOnly.length, n: schemaOnly.length }));
   const keysLoading = !data.acl || (siteAdmin && !data.keys && !data.keysError);
   const keysError = data.aclError && !data.acl ? null : (siteAdmin ? data.keysError : null);
   const keysTable = host.querySelector('[data-role="keys"]');
@@ -552,7 +637,7 @@ export function paintAccessSection(host, view, ctx) {
   if (!keysLoading && !keysError && !keys.length) keysState = `<div class="tb-state">${escapeHtml(T('access.keys.empty'))}</div>`;
   patchHtml(host.querySelector('[data-role="keys-state"]'), keysState);
   keysTable.hidden = keys.length === 0 || keysLoading;
-  chipCount(host.querySelector('[data-role="keys-count"]'), keysLoading ? null : keys.filter((k) => !k.gone).length);
+  chipCount(host.querySelector('[data-role="keys-count"]'), keysLoading ? null : allKeys.filter((k) => !k.gone && !k.bridge).length);
   patchHtml(host.querySelector('[data-role="keys-actions"]'), siteAdmin
     ? `<tf-button variant="secondary" size="sm" icon="key" data-go="key-issue" ${where.orgId ? '' : 'disabled'}>${escapeHtml(T('access.keys.issue.button'))}</tf-button>`
     : '');
@@ -563,10 +648,11 @@ export function paintAccessSection(host, view, ctx) {
     : T('access.keys.sub_reader', { instance: view.instanceLabel, org });
   if (sub.textContent !== subText) sub.textContent = subText;
   host.querySelector('[data-role="keys-who"]').hidden = siteAdmin;
-  if (!keysTable.__tbWired) {
-    keysTable.__tbWired = true;
-    keysTable.rowActionsKey = (row) => `${row._key}|${row._known}|${row._gone}`;
-    keysTable.rowActions = siteAdmin ? (row, idx, currentRow) => {
+  const wireKeysTable = (table) => {
+    if (table.__tbWired) return;
+    table.__tbWired = true;
+    table.rowActionsKey = (row) => `${row._key}|${row._known}|${row._gone}`;
+    table.rowActions = siteAdmin ? (row, idx, currentRow) => {
       const live = () => currentRow?.() ?? row;
       if (row._gone) return rowButtons([['key-clear', T('access.keys.clear.button'), () => ctx.go({ kind: 'key-clear', keyId: live()._key })]]);
       if (!row._known) return null;
@@ -575,9 +661,13 @@ export function paintAccessSection(host, view, ctx) {
         ['key-revoke', T('access.keys.revoke.button'), (button) => ctx.go({ kind: 'key-revoke', keyId: live()._key }, button)],
       ]);
     } : null;
-  }
+  };
+  wireKeysTable(keysTable);
+  const schemaTable = host.querySelector('[data-role="schema-keys-table"]');
+  wireKeysTable(schemaTable);
   const nowMs = view.nowMs ?? Date.now();
-  setRowsIfChanged(keysTable, keys.map((k) => ({ ...keyTableRow(k, nowMs), _known: k.known, _gone: k.gone })));
+  setRowsIfChanged(keysTable, keys.map((k) => ({ ...keyTableRow(k, nowMs), _known: k.known && !k.bridge, _gone: k.gone })));
+  setRowsIfChanged(schemaTable, schemaOnly.map((k) => ({ ...keyTableRow(k, nowMs), _known: k.known && !k.bridge, _gone: k.gone })));
 }
 
 // ---------------------------------------------------------------------------

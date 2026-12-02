@@ -1,0 +1,370 @@
+// ===== File: modules/tentabus/bridge-wizard.js - "Nowy mostek" (mockups x02-krok1..6) =====
+//
+// The same window, header, progress rail and footer as "Nowy topik". Six
+// steps: kind and name, connection, routes, data and access, summary,
+// created. Nothing is sent until the summary's "Utwórz mostek": then the
+// config goes in one `BridgeCreate`, and the secrets (password, client key)
+// follow as `BridgeSecretSet` calls - they are never part of the config. The
+// bridge is created paused; "Włącz mostek" on the last page switches it on.
+
+import { escapeHtml, escapeAttr } from '/js/utils.js';
+import { I18n } from '/js/i18n.js';
+import { T } from '/js/modules/tentabus/format.js';
+import * as M from '/js/modules/tentabus/bridge-model.js';
+import { kindCardsHtml, connectionFieldsHtml, wireConnectionFields, routeFieldsHtml, wireRouteFields, labelCells } from '/js/modules/tentabus/bridge-forms.js';
+import { renderTestResult } from '/js/modules/tentabus/bridge-windows.js';
+import '/js/components/tf-window.js';
+import '/js/components/tf-button.js';
+import '/js/components/tf-input.js';
+import '/js/components/tf-alert.js';
+
+const { TB } = M;
+const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const STEPS = ['kind', 'connection', 'routes', 'access', 'summary', 'created'];
+
+/**
+ * Opens the wizard. `api` = `bridge-api.js`; `kinds` = `bridge_kinds` of the
+ * capabilities; `topics` = names of the user topics a route can name;
+ * `existingNames` = bridges that exist; `blockers` = the list's blockers (a
+ * node that cannot run a bridge). `onCreated(detail)` runs when the bridge
+ * exists (the list reloads); `onOpen(detail)` opens its page.
+ */
+export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding }) {
+  const draft = {
+    kind: (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt',
+    name: '',
+    connection: M.newConnectionDraft('mqtt'),
+    routes: [],
+    routeDraft: M.newRouteDraft('out'),
+    visibility: 'everyone',
+  };
+  const st = { step: 0, editing: null, busy: false, error: '', nameTouched: false, test: null, created: null, secretFault: false, discard: false };
+  const blocked = M.blockingBlockers(blockers);
+
+  const win = document.createElement('tf-window');
+  win.className = 'tb-window tb-creator';
+  win.setAttribute('title', TB('wizard.title'));
+  win.setAttribute('icon', 'network');
+  win.setAttribute('buttons', 'close');
+  win.setAttribute('modal', '');
+  win.setAttribute('draggable', '');
+  win.setAttribute('width', '820');
+  win.setAttribute('min-width', '360');
+  win.setAttribute('initial-x', 'center');
+  win.setAttribute('initial-y', 'center');
+
+  const nameProblem = () => M.bridgeNameProblem(draft.name, existingNames);
+  const wireRoutes = () => draft.routes.flatMap((r) => r.wire);
+  const loop = () => M.routeLoop(wireRoutes().map(M.asStored), draft.connection.version);
+  const connProblems = () => M.connectionProblems(draft.connection);
+  const hasProblems = () => Object.keys(connProblems()).length > 0;
+
+  const canNext = () => {
+    if (st.busy) return false;
+    if (st.step === 0) return !nameProblem() && (kinds || []).includes(draft.kind) && !blocked.length;
+    if (st.step === 1) return !hasProblems() && (draft.connection.security !== 'off' || draft.connection.confirmPlain);
+    if (st.step === 2) return draft.routes.length > 0 && !loop() && !st.editing;
+    return true;
+  };
+
+  const header = () => `
+    <div class="install-header">
+      <div class="big-ico">${sprite('network')}</div>
+      <div class="install-header-meta">
+        <h1><span class="mono">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</span> <span class="version">${escapeHtml(TB('wizard.instance_tag', { name: instanceLabel }))}</span></h1>
+        <div class="sub">${escapeHtml(TB('wizard.sub'))}</div>
+      </div>
+    </div>
+    <div class="install-progress">${STEPS.map((s, i) => `<div class="install-step ${i === st.step ? 'active' : i < st.step ? 'done' : ''}"><span class="num">${i < st.step ? sprite('check') : i + 1}</span><span class="label">${escapeHtml(TB(`wizard.step_${s}`))}</span></div>`).join('')}</div>`;
+
+  const title = (key) => `<h2 class="wizard-section-title">${escapeHtml(TB(`wizard.${key}_title`))}</h2><p class="wizard-section-sub">${escapeHtml(TB(`wizard.${key}_sub`))}</p>`;
+
+  const blockerAlert = () => (blocked.length
+    ? `<tf-alert tone="warning" title="${escapeAttr(TB('list.blocked_title'))}" message="${escapeAttr(`${blocked.map((b) => M.blockerLine(b, nodeName)).join(' ')} ${TB('list.blocked_text')}`)}"></tf-alert>`
+    : '');
+
+  const stepKind = () => `
+    ${title('kind')}
+    ${blockerAlert()}
+    ${kindCardsHtml(draft.kind, kinds)}
+    <div class="tb-name-field"><tf-input data-role="name" label="${escapeAttr(TB('wizard.name'))}" hint="${escapeAttr(TB('wizard.name_hint'))}" value="${escapeAttr(draft.name)}" maxlength="${M.BRIDGE_NAME_MAX}" autocomplete="off" spellcheck="false"></tf-input></div>
+    <div class="tb-will-happen">${sprite('key')}<div>${escapeHtml(TB('wizard.key_info_a'))}<b class="mono" data-role="key-name">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</b>${escapeHtml(TB('wizard.key_info_b'))}</div></div>`;
+
+  const stepConnection = () => `
+    ${title('connection')}
+    ${connectionFieldsHtml(draft.connection)}
+    <div class="tb-test-row"><tf-button variant="secondary" icon="refresh" data-act="test">${escapeHtml(TB('wizard.test'))}</tf-button> <span class="muted">${escapeHtml(TB('wizard.test_hint'))}</span></div>
+    <div data-role="test-result"></div>`;
+
+  const arrowOf = (d) => (d === 'in' ? '←' : d === 'out' ? '→' : '↔');
+  const placeOf = (r) => (r.draft.direction === 'in' ? M.filtersOf(r.draft.filters).join(', ') : r.draft.direction === 'out' ? r.draft.place : `${r.draft.place} / ${M.filtersOf(r.draft.filters).join(', ')}`);
+  const routeListHtml = () => (draft.routes.length
+    ? `<table class="tb-rights tb-table--cards"><thead><tr><th>${escapeHtml(TB('list.col_direction'))}</th><th>${escapeHtml(TB('route.topic'))}</th><th>${escapeHtml(TB('route.place'))}</th><th></th></tr></thead>
+      <tbody>${draft.routes.map((r, i) => `<tr><td>${escapeHtml(TB(`route.dir_${r.draft.direction}`))}</td><td class="mono">${escapeHtml(r.draft.topic)}</td><td class="mono">${escapeHtml(placeOf(r))}</td>
+        <td class="tb-row-actions"><tf-button variant="secondary" size="sm" data-edit="${i}" ${st.editing ? 'disabled' : ''}>${escapeHtml(TB('routes.edit'))}</tf-button> <tf-button variant="ghost" size="sm" data-remove="${i}" aria-label="${escapeAttr(TB('wizard.route_remove'))}">${escapeHtml(TB('routes.remove'))}</tf-button></td></tr>`).join('')}</tbody></table>`
+    : `<div class="muted">${escapeHtml(TB('wizard.routes_none'))}</div>`);
+
+  const stepRoutes = () => `
+    ${title('routes')}
+    <div data-role="route-list">${routeListHtml()}</div>
+    <div data-role="loop-error">${loop() ? `<tf-alert tone="danger" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_text'))}"></tf-alert>` : ''}</div>
+    <div class="section-card"><div class="section-card-head"><div class="title">${escapeHtml(TB(st.editing ? 'wizard.route_change_title' : 'wizard.route_add_title'))}</div></div>
+      <div class="stack" data-role="route-form">${routeFieldsHtml(draft.routeDraft)}</div>
+      <div data-role="route-lack" aria-live="polite"></div>
+      <div class="tb-form-actions">${st.editing ? `<tf-button variant="ghost" data-act="route-cancel">${escapeHtml(TB('wizard.route_cancel_edit'))}</tf-button> ` : ''}<tf-button variant="secondary" icon="${st.editing ? 'check' : 'plus'}" data-act="route-add" disabled>${escapeHtml(TB(st.editing ? 'wizard.route_save' : 'wizard.route_add'))}</tf-button></div>
+    </div>`;
+
+  const visibilityHtml = () => `
+    <div class="wizard-section-sub">${escapeHtml(TB('wizard.vis_title'))}</div>
+    <tf-radio-group cards data-role="visibility" name="tb-br-visibility" value="${escapeAttr(draft.visibility)}" aria-label="${escapeAttr(TB('wizard.vis_title'))}">
+      ${['everyone', 'own'].map((v) => `<tf-radio card value="${v}"><div><div class="tb-rc-name">${escapeHtml(TB(`wizard.vis.${v}`))}</div><div class="tb-rc-sub">${escapeHtml(TB(`wizard.vis.${v}_desc`))}</div></div></tf-radio>`).join('')}
+    </tf-radio-group>`;
+
+  const rightsText = (r) => [r.read ? TB('integ.access.reads') : '', r.write ? TB('integ.access.writes') : ''].filter(Boolean).join(' + ');
+
+  const stepAccess = () => {
+    const rights = M.rightsOf(wireRoutes());
+    const outs = M.outTopics(wireRoutes());
+    return `
+    ${title('access')}
+    ${outs.length ? visibilityHtml() : ''}
+    <div class="section-card"><table class="tb-rights tb-table--cards"><thead><tr><th>${escapeHtml(TB('access.col_topic'))}</th><th>${escapeHtml(TB('access.col_read'))}</th><th>${escapeHtml(TB('access.col_write'))}</th><th>${escapeHtml(TB('access.col_sees'))}</th></tr></thead>
+      <tbody>${rights.map((r) => `<tr><td class="mono">${escapeHtml(r.topic)}</td><td>${r.read ? '✓' : '-'}</td><td>${r.write ? '✓' : '-'}</td><td>${escapeHtml(TB(r.read ? (draft.visibility === 'own' ? 'wizard.vis_sees_own' : 'access.sees_policy') : 'access.sees_none'))}</td></tr>`).join('')}</tbody></table></div>
+    <tf-alert tone="info" title="${escapeAttr(TB('access.key_title'))}" message="${escapeAttr(TB('access.key_text'))}"></tf-alert>
+    ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('access.hiding_title'))}" message="${escapeAttr(TB('access.hiding_text', { topics: outs.join(', ') }))}"></tf-alert>` : ''}`;
+  };
+
+  const stepSummary = () => {
+    const c = draft.connection;
+    const rights = M.rightsOf(wireRoutes());
+    const outs = M.outTopics(wireRoutes());
+    const rows = [
+      [TB('summary.name'), draft.name],
+      [TB('summary.kind'), M.kindLabel(draft.kind)],
+      [TB('summary.address'), `${M.hostPort(c.host, c.port)} · ${TB(`form.version_${c.version}`)} · ${TB(`form.security_${c.security}`)}`],
+      [TB('summary.login'), c.login === 'plain' ? TB('summary.login_plain', { user: c.username }) : TB(`form.login_${c.login}`)],
+      [TB('summary.routes'), draft.routes.map((r) => `${r.draft.direction === 'in' ? '↓' : r.draft.direction === 'out' ? '↑' : '↕'} ${r.draft.topic} ${arrowOf(r.draft.direction)} ${placeOf(r)}`).join('\n')],
+      [TB('summary.key'), TB('summary.key_value', { name: draft.name })],
+      [TB('summary.rights'), rights.map((r) => `${r.topic}: ${rightsText(r)}`).join('\n')],
+      [TB('summary.visibility'), outs.length ? TB(`summary.visibility_${draft.visibility}`) : TB('summary.visibility_none')],
+      [TB('summary.state'), TB('summary.state_paused')],
+    ];
+    return `
+    ${title('summary')}
+    <div class="tb-will-happen">${sprite('info')}<div><b>${escapeHtml(TB('summary.will_happen'))}</b> ${escapeHtml(TB('summary.will_text'))}</div></div>
+    <div class="tb-kv-grid">${rows.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>`).join('')}</div>
+    ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('summary.leaves_title'))}" message="${escapeAttr(TB('summary.leaves_text', { topics: outs.join(', '), host: c.host }))}"></tf-alert>` : ''}
+    <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
+  };
+
+  const stepCreated = () => `
+    <div class="tb-created">
+      <div class="big-ico ok">${sprite('check')}</div>
+      <h2 class="wizard-section-title">${escapeHtml(TB('created.title', { name: draft.name }))}</h2>
+      <p class="wizard-section-sub">${escapeHtml(TB('created.sub'))}</p>
+      ${st.secretFault ? `<tf-alert tone="warning" title="${escapeAttr(TB('created.secret_fault_title'))}" message="${escapeAttr(TB('created.secret_fault_text'))}"></tf-alert>` : ''}
+      <div class="tb-will-happen">${sprite('info')}<div>${escapeHtml(TB('created.paused'))}</div></div>
+      ${draft.visibility === 'own' && M.outTopics(wireRoutes()).length ? `<div class="tb-will-happen">${sprite('shield')}<div>${escapeHtml(TB('created.hiding_text'))} <tf-button variant="secondary" size="sm" data-act="hiding">${escapeHtml(TB('created.hiding'))}</tf-button></div></div>` : ''}
+    </div>`;
+
+  const bodies = [stepKind, stepConnection, stepRoutes, stepAccess, stepSummary, stepCreated];
+
+  const footer = () => {
+    if (st.step === 5) {
+      return `
+      <tf-button variant="ghost" data-act="close">${escapeHtml(TB('created.close'))}</tf-button>
+      <tf-button variant="secondary" data-act="open" ${st.busy ? 'disabled' : ''}>${escapeHtml(TB('created.open'))}</tf-button>
+      <tf-button variant="primary" icon="play" data-act="enable" ${st.busy ? 'disabled' : ''}>${escapeHtml(TB('created.enable'))}</tf-button>`;
+    }
+    const last = st.step === 4;
+    return `
+      ${st.step === 1 ? `<span class="tb-foot-note tb-warn-text" role="status" data-role="test-warn" ${testFailed() ? '' : 'hidden'}>${sprite('alert')}${escapeHtml(TB('wizard.test_failed_warn'))}</span>` : ''}
+      <tf-button variant="ghost" data-act="cancel" ${st.busy ? 'disabled' : ''}>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="ghost" icon="chevron-left" data-act="back" ${st.step === 0 || st.busy ? 'disabled' : ''}>${escapeHtml(I18n.t('common.back'))}</tf-button>
+      <tf-button variant="primary" ${last ? 'icon="check"' : 'trailing-icon="chevron-right"'} data-act="next" ${canNext() ? '' : 'disabled'}>${escapeHtml(last ? TB('wizard.create') : I18n.t('common.next'))}</tf-button>`;
+  };
+
+  // The bridge is created paused, so a failed test does not stop "Dalej"; the line next to it says the test did not pass.
+  const testFailed = () => Boolean(st.test) && st.test.ok === false;
+  const syncTestWarn = () => {
+    const warn = win.querySelector('[data-role="test-warn"]');
+    if (warn) warn.hidden = !testFailed();
+  };
+
+  const syncNext = () => {
+    syncTestWarn();
+    const btn = win.querySelector('[data-act="next"]');
+    if (!btn) return;
+    btn.toggleAttribute('disabled', !canNext());
+    win.querySelector('[data-role="discard"]').hidden = true;
+    st.discard = false;
+  };
+
+  const draw = () => {
+    win.innerHTML = `
+      <div slot="body">
+        ${header()}
+        <div class="install-step-body">${bodies[st.step]()}</div>
+        <div class="tb-window-error" role="alert" data-role="error" ${st.error ? '' : 'hidden'}>${sprite('alert')}<span>${escapeHtml(st.error)}</span></div>
+        <div class="tb-window-error" role="alert" data-role="discard" ${st.discard ? '' : 'hidden'}>${sprite('alert')}<span>${escapeHtml(T('settings.discard_confirm'))}</span></div>
+      </div>
+      <div slot="footer">${footer()}</div>`;
+    labelCells(win);
+    wire();
+  };
+
+  function wire() {
+    if (st.step === 0) {
+      win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { draft.kind = e.detail.value; syncNext(); });
+      const name = win.querySelector('[data-role="name"]');
+      const read = () => {
+        draft.name = name.value.trim();
+        st.nameTouched = true;
+        const problem = nameProblem();
+        if (problem && problem !== 'empty') name.setAttribute('error', TB(`wizard.name_${problem}`));
+        else name.removeAttribute('error');
+        const h = win.querySelector('.install-header .mono');
+        if (h) h.textContent = draft.name || TB('wizard.heading_placeholder');
+        const k = win.querySelector('[data-role="key-name"]');
+        if (k) k.textContent = draft.name || TB('wizard.heading_placeholder');
+        syncNext();
+      };
+      name.addEventListener('input', read);
+      name.addEventListener('change', read);
+      name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && canNext()) advance(); });
+    } else if (st.step === 1) {
+      const form = win.querySelector('.install-step-body');
+      wireConnectionFields(form, draft.connection, { portFollowsSecurity: true, onChange: () => { st.test = null; syncNext(); } });
+    } else if (st.step === 3) {
+      win.querySelector('[data-role="visibility"]')?.addEventListener('change', (e) => { draft.visibility = e.detail.value; draw(); });
+    } else if (st.step === 2) {
+      const formRoot = win.querySelector('[data-role="route-form"]');
+      const addBtn = win.querySelector('[data-act="route-add"]');
+      const lackEl = win.querySelector('[data-role="route-lack"]');
+      // Why "Dodaj trasę" waits: a loop with a route already added, or the first thing the form still lacks.
+      const lack = () => {
+        const version = draft.connection.version;
+        if (!M.draftLoop(draft.routeDraft, version) && M.routeLoop([...wireRoutes(), ...M.routesFromDraft(draft.routeDraft)].map(M.asStored), version)) return { kind: 'loop' };
+        const started = draft.routeDraft.topic || draft.routeDraft.place || draft.routeDraft.filters;
+        const first = ['topic', 'place', 'filters', 'headerList', 'contentFixed', 'hopsMax'].find((name) => fields.problems()[name]);
+        return first && started ? { kind: 'field', name: first } : null;
+      };
+      const paintLack = () => {
+        const why = lack();
+        const html = !why ? '' : why.kind === 'loop'
+          ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_cross_text'))}"></tf-alert>`
+          : `<div class="muted">${sprite('info')} ${escapeHtml(TB(`route.lacks.${why.name}`))}</div>`;
+        if (lackEl.__html !== html) { lackEl.__html = html; lackEl.innerHTML = html; }
+      };
+      const routeAddable = () => Object.keys(fields.problems()).length === 0 && lack()?.kind !== 'loop' && !M.draftLoop(draft.routeDraft, draft.connection.version);
+      const fields = wireRouteFields(formRoot, draft.routeDraft, {
+        topics,
+        version: () => draft.connection.version,
+        onChange: () => { addBtn.toggleAttribute('disabled', !routeAddable()); paintLack(); },
+      });
+      addBtn.toggleAttribute('disabled', !routeAddable());
+      paintLack();
+      addBtn.addEventListener('click', () => {
+        if (!routeAddable()) { fields.touch(); paintLack(); return; }
+        const entry = { draft: { ...draft.routeDraft }, wire: M.routesFromDraft(draft.routeDraft) };
+        draft.routes.splice(st.editing ? st.editing.index : draft.routes.length, 0, entry);
+        st.editing = null;
+        draft.routeDraft = M.newRouteDraft(entry.draft.direction);
+        draw();
+      });
+      win.querySelector('[data-act="route-cancel"]')?.addEventListener('click', () => {
+        if (st.editing) draft.routes.splice(st.editing.index, 0, st.editing.route);
+        st.editing = null;
+        draft.routeDraft = M.newRouteDraft('out');
+        draw();
+      });
+      win.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => { draft.routes.splice(Number(b.dataset.remove), 1); draw(); }));
+      // "Zmień" takes the route out of the list into the form; "Anuluj zmianę" puts it back where it was.
+      win.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+        const at = Number(b.dataset.edit);
+        const [route] = draft.routes.splice(at, 1);
+        st.editing = { index: at, route };
+        draft.routeDraft = { ...route.draft };
+        draw();
+      }));
+    }
+  }
+
+  const advance = async () => {
+    if (!canNext()) return;
+    st.error = '';
+    if (st.step < 4) { st.step += 1; draw(); return; }
+    await create();
+  };
+
+  async function create() {
+    st.busy = true;
+    draw();
+    const c = draft.connection;
+    try {
+      const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: wireRoutes() });
+      const bridge = await api.create(config, M.isUnencrypted(c) && c.confirmPlain);
+      st.created = bridge;
+      for (const secret of M.draftSecrets(c)) {
+        try { await api.secretSet(bridge.bridgeId, secret.name, secret.value); } catch { st.secretFault = true; }
+      }
+      c.secrets = { password: '', clientKeyPem: '', clientKeyPassword: '' };
+      st.step = 5;
+      onCreated?.(bridge);
+    } catch (err) {
+      st.error = describeError(err);
+    }
+    st.busy = false;
+    draw();
+  }
+
+  const runTest = async () => {
+    const out = win.querySelector('[data-role="test-result"]');
+    const c = draft.connection;
+    if (hasProblems()) { out.textContent = TB('wizard.test_incomplete'); return; }
+    out.textContent = TB('wizard.testing');
+    const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: [] });
+    try {
+      const result = await api.test({ draft: config, secrets: M.draftSecrets(c) });
+      st.test = result;
+      out.innerHTML = renderTestResult(result);
+      labelCells(out);
+      syncTestWarn();
+    } catch (err) {
+      out.textContent = describeError(err);
+    }
+  };
+
+  const dirty = () => st.step > 0 && st.step < 5;
+  const requestClose = () => {
+    if (st.busy) return;
+    if (dirty() && !st.discard) { st.discard = true; draw(); return; }
+    win.close(true);
+  };
+
+  win.addEventListener('close-request', (e) => {
+    if (st.busy) { e.preventDefault(); return; }
+    if (dirty() && !st.discard) { e.preventDefault(); st.discard = true; draw(); }
+  });
+  win.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || btn.hasAttribute('disabled')) return;
+    switch (btn.dataset.act) {
+      case 'cancel': requestClose(); break;
+      case 'close': win.close(true); break;
+      case 'back': st.error = ''; st.step -= 1; draw(); break;
+      case 'next': await advance(); break;
+      case 'test': await runTest(); break;
+      case 'open': win.close(true); onOpen?.(st.created); break;
+      case 'hiding': win.close(true); onHiding?.(M.outTopics(wireRoutes())[0], st.created); break;
+      case 'enable':
+        st.busy = true; draw();
+        try { st.created = await api.setEnabled(st.created.bridgeId, true); win.close(true); onCreated?.(st.created); onOpen?.(st.created); } catch (err) { st.error = describeError(err); st.busy = false; draw(); }
+        break;
+      default: break;
+    }
+  });
+  document.body.appendChild(win);
+  draw();
+  return win;
+}

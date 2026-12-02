@@ -13285,6 +13285,19 @@ export const encode = {
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+
+  /**
+   * BusPayload::BridgeKeySetActiveRequest (bus.bridge + org Admin) - switches the key of a bridge off or on (the "Wyłącz klucz" / "Włącz klucz" action). payload: { instanceId, bridgeId, active }. Off: the bridge reports key_disabled and stops; on: it starts again by itself. Answers BusBridgeKeySetActiveResponse { bridge } (the detail, key_active included).
+   */
+  busBridgeKeySetActiveRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusBridgeKeySetActiveRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      Boolean(payload.active),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
 };
 
 // =============================================================================

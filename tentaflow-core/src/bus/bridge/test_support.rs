@@ -194,6 +194,9 @@ pub struct RouteSpec {
     pub topic: &'static str,
     pub mapping: Value,
     pub on_reject: Value,
+    /// `Some(0)` by default: the group starts at the beginning of the topic,
+    /// as the older tests expect. A test of the start of a new route sets it.
+    pub created_at_ms: Option<i64>,
 }
 
 impl RouteSpec {
@@ -203,6 +206,7 @@ impl RouteSpec {
             topic,
             mapping: Value::Null,
             on_reject: Value::Null,
+            created_at_ms: Some(0),
         }
     }
     pub fn inbound(topic: &'static str) -> Self {
@@ -211,10 +215,15 @@ impl RouteSpec {
             topic,
             mapping: Value::Null,
             on_reject: Value::Null,
+            created_at_ms: Some(0),
         }
     }
     pub fn mapping(mut self, mapping: Value) -> Self {
         self.mapping = mapping;
+        self
+    }
+    pub fn created_at(mut self, created_at_ms: Option<i64>) -> Self {
+        self.created_at_ms = created_at_ms;
         self
     }
     pub fn on_reject(mut self, on_reject: Value) -> Self {
@@ -256,6 +265,7 @@ pub fn fast_supervisor_config() -> SupervisorConfig {
         timings: fast_timings(),
         replication_required: Some(false),
         wait_warn_after: Duration::from_secs(300),
+        orphan_grace: Duration::from_millis(150),
     }
 }
 
@@ -335,6 +345,7 @@ impl Fixture {
                 mapping: r.mapping,
                 loop_guard: Value::Null,
                 on_reject: r.on_reject,
+                created_at_ms: r.created_at_ms,
             })
             .collect();
         let config = BridgeConfig {
@@ -420,7 +431,9 @@ impl Fixture {
             ctx: self.bridge_ctx(),
             identity: WireIdentity::new(INSTANCE, &self.row.bridge_id),
             bridge_id: self.row.bridge_id.clone(),
+            bridge_name: self.row.name.clone(),
             route: RouteRuntime {
+                created_at_ms: Some(0),
                 route_id: route.route_id.clone(),
                 topic: route.topic.clone(),
                 external: route.external.clone(),
@@ -448,13 +461,25 @@ impl Fixture {
     /// Writes `n` records `m0..` to `topic` as an ordinary user. A key keeps a
     /// record on one partition; `partition` pins it.
     pub fn publish(&self, topic: &str, partition: Option<u32>, payloads: &[&str]) {
+        self.publish_at(topic, partition, payloads, crate::bus::now_ms());
+    }
+
+    /// `publish` with the records stamped `timestamp_ms`: a test of where a
+    /// new route starts places its records in time without waiting.
+    pub fn publish_at(
+        &self,
+        topic: &str,
+        partition: Option<u32>,
+        payloads: &[&str],
+        timestamp_ms: i64,
+    ) {
         let records = payloads
             .iter()
             .map(|p| PublishRecord {
                 key: None,
                 headers: Vec::new(),
                 payload: Bytes::from(p.to_string()),
-                timestamp_ms: crate::bus::now_ms(),
+                timestamp_ms,
                 schema_id: 0,
             })
             .collect();

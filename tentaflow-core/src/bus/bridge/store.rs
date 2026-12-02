@@ -97,6 +97,22 @@ pub fn key_name(bridge_name: &str) -> String {
     format!("{KEY_NAME_PREFIX}{bridge_name}")
 }
 
+/// Gives every route its time of creation: a route the stored configuration
+/// already has, with the same topic and direction, keeps what it had (a client
+/// cannot set or move it); a new one, or one whose topic or direction changed
+/// under its id (a different stream, whose history is not the route's to
+/// send), gets `now`. A stored route without a time stays without one.
+fn stamp_new_routes(config: &mut BridgeConfig, held: &[model::BridgeRoute], now: i64) {
+    for route in &mut config.routes {
+        route.created_at_ms = match held.iter().find(|h| h.route_id == route.route_id) {
+            Some(old) if old.topic == route.topic && old.direction == route.direction => {
+                old.created_at_ms
+            }
+            _ => Some(now),
+        };
+    }
+}
+
 /// Creates a paused bridge and its key (no token, no rights) in one
 /// transaction.
 pub fn create_bridge(
@@ -107,8 +123,11 @@ pub fn create_bridge(
     actor: Actor<'_>,
 ) -> Result<BridgeCreated, BridgeStoreError> {
     config.validate()?;
-    let parts = config.to_json_parts()?;
     let now = crate::bus::now_ms();
+    let mut config = config.clone();
+    stamp_new_routes(&mut config, &[], now);
+    let config = &config;
+    let parts = config.to_json_parts()?;
     let row = DbBusBridge {
         instance_id: instance_id.to_string(),
         org_id: org_id.to_string(),
@@ -158,6 +177,12 @@ pub fn update_bridge(
     if stored.name != config.name || stored.kind != config.kind.as_str() {
         return Err(BridgeStoreError::Immutable);
     }
+    // Unreadable stored routes would make every route look new: refuse.
+    let held: Vec<model::BridgeRoute> = serde_json::from_str(&stored.routes_json)
+        .map_err(|e| BridgeStoreError::Db(format!("the stored routes cannot be read: {e}")))?;
+    let mut config = config.clone();
+    stamp_new_routes(&mut config, &held, crate::bus::now_ms());
+    let config = &config;
     let parts = config.to_json_parts()?;
     let change = BridgeConfigUpdate {
         environment: config.environment.clone(),
@@ -194,6 +219,27 @@ pub fn set_enabled(
         org_id,
         bridge_id,
         enabled,
+        actor.user_id,
+        actor.node_id,
+    )?)
+}
+
+/// Switches the key of the bridge on or off (audited as `key_enable` /
+/// `key_disable`). `false` when the key already was in that state.
+pub fn set_key_active(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    active: bool,
+    actor: Actor<'_>,
+) -> Result<bool, BridgeStoreError> {
+    Ok(repo::bus_bridge_set_key_active(
+        pool,
+        instance_id,
+        org_id,
+        bridge_id,
+        active,
         actor.user_id,
         actor.node_id,
     )?)
@@ -503,6 +549,58 @@ mod tests {
 
     const INSTANCE: &str = "tentabus-00000001";
     const ORG: &str = "org-default";
+    fn timed_route(
+        id: &str,
+        topic: &str,
+        direction: RouteDirection,
+        at: Option<i64>,
+    ) -> BridgeRoute {
+        BridgeRoute {
+            route_id: id.to_string(),
+            direction,
+            topic: topic.to_string(),
+            enabled: true,
+            external: json!({}),
+            mapping: serde_json::Value::Null,
+            loop_guard: serde_json::Value::Null,
+            on_reject: serde_json::Value::Null,
+            created_at_ms: at,
+        }
+    }
+
+    #[test]
+    fn a_route_keeps_its_time_unless_its_topic_or_direction_changed() {
+        let held = vec![
+            timed_route("same", "a", RouteDirection::Out, Some(100)),
+            timed_route("moved", "a", RouteDirection::Out, Some(100)),
+            timed_route("flipped", "a", RouteDirection::Out, Some(100)),
+            timed_route("legacy", "a", RouteDirection::Out, None),
+        ];
+        let mut config = BridgeConfig {
+            name: "b".to_string(),
+            kind: BridgeKind::Mqtt,
+            environment: "dev".to_string(),
+            endpoint: serde_json::Map::new(),
+            tls: serde_json::Map::new(),
+            auth: serde_json::Map::new(),
+            limits: None,
+            routes: vec![
+                timed_route("same", "a", RouteDirection::Out, Some(7)),
+                timed_route("moved", "b", RouteDirection::Out, Some(7)),
+                timed_route("flipped", "a", RouteDirection::In, Some(7)),
+                timed_route("legacy", "a", RouteDirection::Out, Some(7)),
+                timed_route("added", "a", RouteDirection::Out, Some(7)),
+            ],
+        };
+        stamp_new_routes(&mut config, &held, 500);
+        let times: Vec<_> = config.routes.iter().map(|r| r.created_at_ms).collect();
+        assert_eq!(
+            times,
+            vec![Some(100), Some(500), Some(500), None, Some(500)],
+            "a client's own value never counts"
+        );
+    }
+
     const SECRET: &str = "hunter2-very-secret-value";
 
     fn db() -> DbPool {
@@ -537,6 +635,7 @@ mod tests {
                 mapping: serde_json::Value::Null,
                 loop_guard: serde_json::Value::Null,
                 on_reject: serde_json::Value::Null,
+                created_at_ms: None,
             }],
         }
     }
@@ -1228,6 +1327,148 @@ mod tests {
         assert_eq!(count(&db, "SELECT COUNT(*) FROM bus_field_policies"), 0);
     }
 
+    /// Details of the audit rows of one action of a bridge, oldest first.
+    fn audit_details(db: &DbPool, action: &str) -> Vec<String> {
+        let conn = db.read().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT COALESCE(details, '') FROM audit_log WHERE action = ?1 ORDER BY id")
+            .unwrap();
+        stmt.query_map([action], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    fn config_of(db: &DbPool, id: &str) -> BridgeConfig {
+        let row = get(db, INSTANCE, ORG, id).unwrap().unwrap();
+        BridgeConfig::from_row(&row).unwrap()
+    }
+
+    fn write_config(db: &DbPool, id: &str, config: &BridgeConfig) {
+        let row = get(db, INSTANCE, ORG, id).unwrap().unwrap();
+        update_bridge(db, INSTANCE, ORG, id, config, row.updated_at_ms, actor()).unwrap();
+    }
+
+    #[test]
+    fn route_and_connection_edits_write_distinct_audit_actions_without_ids_or_secrets() {
+        let db = db();
+        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let id = created.bridge_id;
+        let mut cfg = config_of(&db, &id);
+
+        // A new route.
+        let first_route = cfg.routes[0].route_id.clone();
+        let added = BridgeRoute {
+            route_id: uuid::Uuid::new_v4().to_string(),
+            direction: RouteDirection::In,
+            topic: "orders.created".to_string(),
+            enabled: true,
+            external: json!({"subscribe": "plant/orders"}),
+            mapping: serde_json::Value::Null,
+            loop_guard: serde_json::Value::Null,
+            on_reject: serde_json::Value::Null,
+            created_at_ms: None,
+        };
+        cfg.routes.push(added.clone());
+        write_config(&db, &id, &cfg);
+        let add_rows = audit_details(&db, "bus.bridge.route_add");
+        assert_eq!(add_rows.len(), 1);
+        let add: serde_json::Value = serde_json::from_str(&add_rows[0]).unwrap();
+        assert_eq!(add["topic"], "orders.created");
+        assert_eq!(add["direction"], "in");
+        assert!(
+            !add_rows[0].contains(&added.route_id),
+            "no route id in the journal"
+        );
+
+        // A changed route.
+        cfg.routes[1].enabled = false;
+        write_config(&db, &id, &cfg);
+        assert_eq!(audit_details(&db, "bus.bridge.route_change").len(), 1);
+
+        // A removed route.
+        cfg.routes.retain(|r| r.route_id != first_route);
+        write_config(&db, &id, &cfg);
+        let removed = audit_details(&db, "bus.bridge.route_remove");
+        assert_eq!(removed.len(), 1);
+        assert!(
+            removed[0].contains("\"direction\":\"out\""),
+            "{}",
+            removed[0]
+        );
+
+        // The connection: other hosts, and nothing else.
+        cfg.endpoint = json!({"hosts": ["other.example"]})
+            .as_object()
+            .unwrap()
+            .clone();
+        write_config(&db, &id, &cfg);
+        let changes = audit_details(&db, "bus.bridge.connection_change");
+        assert_eq!(changes.len(), 1);
+        let change: serde_json::Value = serde_json::from_str(&changes[0]).unwrap();
+        assert_eq!(change["hosts_changed"], "yes");
+        assert_eq!(change["tls_changed"], "no");
+        assert_eq!(change["auth_changed"], "no");
+        assert!(
+            !changes[0].contains("other.example"),
+            "the hosts themselves stay out"
+        );
+
+        // Nothing moved: a plain update.
+        write_config(&db, &id, &cfg);
+        assert_eq!(audit_details(&db, "bus.bridge.update").len(), 1);
+        // Each edit above wrote exactly the rows named, no more.
+        assert_eq!(audit_details(&db, "bus.bridge.route_add").len(), 1);
+    }
+
+    #[test]
+    fn a_key_can_be_switched_off_and_on_and_each_change_is_audited_once() {
+        let db = db();
+        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let id = created.bridge_id;
+        assert_eq!(check_key(&db, &created.key_uid), Ok(()));
+
+        assert!(set_key_active(&db, INSTANCE, ORG, &id, false, actor()).unwrap());
+        assert_eq!(
+            check_key(&db, &created.key_uid),
+            Err(BridgeKeyError::Disabled)
+        );
+        // Already off: nothing changes and nothing is audited again.
+        assert!(!set_key_active(&db, INSTANCE, ORG, &id, false, actor()).unwrap());
+        assert_eq!(audit_details(&db, "bus.bridge.key_disable").len(), 1);
+
+        assert!(set_key_active(&db, INSTANCE, ORG, &id, true, actor()).unwrap());
+        assert_eq!(check_key(&db, &created.key_uid), Ok(()));
+        assert_eq!(audit_details(&db, "bus.bridge.key_enable").len(), 1);
+
+        // Another org cannot reach it.
+        assert!(matches!(
+            set_key_active(&db, INSTANCE, "org-other", &id, false, actor()),
+            Err(BridgeStoreError::NotFound)
+        ));
+        assert_eq!(check_key(&db, &created.key_uid), Ok(()));
+    }
+
+    #[test]
+    fn a_key_that_is_not_a_bridge_key_is_never_switched() {
+        let db = db();
+        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        {
+            let conn = db.write().unwrap();
+            conn.execute(
+                "UPDATE api_keys SET key_verifier = 'a-real-token-verifier' WHERE uid = ?1",
+                [&created.key_uid],
+            )
+            .unwrap();
+        }
+        assert!(set_key_active(&db, INSTANCE, ORG, &created.bridge_id, false, actor()).is_err());
+        let key = repository::get_api_key_by_uid(&db, &created.key_uid)
+            .unwrap()
+            .unwrap();
+        assert!(key.is_active);
+        assert!(audit_details(&db, "bus.bridge.key_disable").is_empty());
+    }
+
     #[test]
     fn update_is_compare_and_set_and_keeps_name_kind_and_key() {
         let db = db();
@@ -1295,7 +1536,7 @@ mod tests {
         assert_eq!(on.generation, 3);
         set_enabled(&db, INSTANCE, ORG, &created.bridge_id, false, actor()).unwrap();
         for action in [
-            "bus.bridge.update",
+            "bus.bridge.connection_change",
             "bus.bridge.enable",
             "bus.bridge.disable",
         ] {

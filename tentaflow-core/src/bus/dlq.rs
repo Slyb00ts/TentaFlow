@@ -295,6 +295,121 @@ pub fn build_dlq_record(
     }
 }
 
+/// Which bridge route a record of the current publish belongs to: stamped on
+/// its dead letters, so the Unprocessed screen can say "from outside" and name
+/// the bridge, never just "rejected at write".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgeDlqOrigin {
+    pub bridge_id: String,
+    /// The bridge's name.
+    pub bridge: String,
+    pub route_id: String,
+    /// 'in' (from the external system) or 'out' (towards it).
+    pub direction: &'static str,
+    /// Where the route points in the external system (an MQTT filter or
+    /// topic): a route has no name of its own, so this is what a person
+    /// recognises it by after the route is gone. Empty when unknown.
+    pub external: String,
+}
+
+struct BridgeScope {
+    origin: BridgeDlqOrigin,
+    /// Indices (in the batch handed to `publish`) of records diverted to the
+    /// DLQ by schema validation during the current call.
+    rejected: Vec<usize>,
+}
+
+thread_local! {
+    static BRIDGE_SCOPE: std::cell::RefCell<Option<BridgeScope>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `work` with `origin` as the bridge route every dead letter written by
+/// this thread belongs to. The publish of a bridge runs on one thread from end
+/// to end, so a thread-local is enough; it is restored afterwards.
+pub fn with_bridge_origin<T>(origin: &BridgeDlqOrigin, work: impl FnOnce() -> T) -> T {
+    /// Puts the previous scope back whatever `work` does, a panic included:
+    /// worker threads are reused.
+    struct Restore(Option<BridgeScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            BRIDGE_SCOPE.with(|s| *s.borrow_mut() = previous);
+        }
+    }
+    let previous = BRIDGE_SCOPE.with(|s| {
+        s.borrow_mut().replace(BridgeScope {
+            origin: origin.clone(),
+            rejected: Vec::new(),
+        })
+    });
+    let _restore = Restore(previous);
+    work()
+}
+
+/// Notes that the record at `index` of the batch being published was diverted
+/// to the DLQ (no-op outside `with_bridge_origin`).
+pub(crate) fn note_bridge_rejection(index: usize) {
+    BRIDGE_SCOPE.with(|s| {
+        if let Some(scope) = s.borrow_mut().as_mut() {
+            scope.rejected.push(index);
+        }
+    });
+}
+
+/// The indices noted since the last call.
+pub(crate) fn take_bridge_rejections() -> Vec<usize> {
+    BRIDGE_SCOPE.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .map(|scope| std::mem::take(&mut scope.rejected))
+            .unwrap_or_default()
+    })
+}
+
+fn stamp_bridge_origin(record: &mut PublishRecord) {
+    BRIDGE_SCOPE.with(|s| {
+        if let Some(scope) = s.borrow().as_ref() {
+            let o = &scope.origin;
+            for (name, value) in [
+                ("dlq.bridge", o.bridge.as_str()),
+                ("dlq.bridge_id", o.bridge_id.as_str()),
+                ("dlq.bridge_route", o.route_id.as_str()),
+                ("dlq.bridge_direction", o.direction),
+                ("dlq.bridge_external", o.external.as_str()),
+            ] {
+                if value.is_empty() {
+                    continue;
+                }
+                record
+                    .headers
+                    .push((name.to_string(), Bytes::from(value.to_string())));
+            }
+        }
+    });
+}
+
+/// Turns the dead letter of a record a bridge could not write into a
+/// `bridge_rejected` one: `underlying` (`schema_violation`,
+/// `payload_too_large`, `field_policy`, `mapping`, ...) moves to
+/// `dlq.bridge_reason`, and the bridge and route are stamped when known.
+pub fn mark_bridge_rejected(record: &mut PublishRecord, underlying: &str) {
+    record.headers.retain(|(k, _)| k != "dlq.reason");
+    record.headers.push((
+        "dlq.reason".to_string(),
+        Bytes::from(DlqReason::BridgeRejected.as_str()),
+    ));
+    record.headers.push((
+        "dlq.bridge_reason".to_string(),
+        Bytes::from(underlying.to_string()),
+    ));
+    stamp_bridge_origin(record);
+}
+
+/// Stamps the bridge and route on the dead letter of a failed delivery.
+pub fn mark_bridge_delivery(record: &mut PublishRecord) {
+    stamp_bridge_origin(record);
+}
+
 /// PLAN-F3 §4.4: publish-time schema-violation quarantine envelope for
 /// `validation = dlq`. Unlike `build_dlq_record` (a CONSUME-time delivery
 /// failure, with a real source offset/partition/group to record), this

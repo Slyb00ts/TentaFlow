@@ -41,6 +41,7 @@ use crate::bus::payload_format::PayloadFormat;
 mod avro;
 mod hl7v2_profile;
 mod json_schema;
+pub(crate) use json_schema::PAYLOAD_NOT_JSON;
 mod protobuf;
 pub mod registry;
 mod text_guard;

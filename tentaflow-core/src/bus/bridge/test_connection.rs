@@ -276,13 +276,25 @@ async fn run_within(
                 steps.extend(skipped_after(&steps));
                 return steps;
             }
-            Ok(Err(_)) => {
+            Ok(Err(refused)) => {
+                // Loopback (an address or `localhost`) is the one refusal that
+                // is only about the environment: the screen says "Dev only".
+                let loopback = match &refused {
+                    addr_guard::AddrError::Forbidden(ip) => ip.is_loopback(),
+                    addr_guard::AddrError::ForbiddenName => true,
+                    addr_guard::AddrError::Unresolved => false,
+                };
+                let detail = if loopback && env != NodeEnvironment::Dev {
+                    format!("hosts={} reason=loopback_dev_only", hosts.len())
+                } else {
+                    format!("hosts={}", hosts.len())
+                };
                 steps.push(TestStep::failed(
                     STEP_ADDRESS,
                     started,
                     "address_not_allowed",
                     "check_address",
-                    format!("hosts={}", hosts.len()),
+                    detail,
                 ));
                 steps.extend(skipped_after(&steps));
                 return steps;
@@ -600,6 +612,39 @@ mod tests {
         assert!(factory.saw_password.lock().is_none());
     }
 
+    #[tokio::test]
+    async fn a_loopback_address_outside_dev_says_it_is_allowed_only_in_dev() {
+        let factory = Factory::new(vec![BridgeKind::Mqtt], Ok(()));
+        for host in ["127.0.0.1", "localhost"] {
+            let steps = run(
+                factory.clone(),
+                NodeEnvironment::Prod,
+                "b1",
+                &config(host),
+                BTreeMap::new(),
+            )
+            .await;
+            let address = steps.iter().find(|s| s.step == "address").unwrap();
+            assert_eq!(address.message_code, "address_not_allowed", "{host}");
+            assert!(
+                address.detail.contains("reason=loopback_dev_only"),
+                "{host}: {}",
+                address.detail
+            );
+        }
+        // Another refusal keeps no such reason.
+        let steps = run(
+            factory,
+            NodeEnvironment::Prod,
+            "b1",
+            &config("169.254.169.254"),
+            BTreeMap::new(),
+        )
+        .await;
+        let address = steps.iter().find(|s| s.step == "address").unwrap();
+        assert!(!address.detail.contains("loopback"));
+    }
+
     struct Hanging;
 
     #[async_trait]
@@ -653,6 +698,7 @@ mod tests {
                 mapping: json!("not an object"),
                 loop_guard: serde_json::Value::Null,
                 on_reject: serde_json::Value::Null,
+                created_at_ms: None,
             });
         assert_eq!(check_semantics(&bad_mapping), Err(ConfigFault::Mapping));
         assert_eq!(ConfigFault::Mapping.code(), "bus.bridge_mapping_invalid");

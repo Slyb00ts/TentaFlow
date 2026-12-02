@@ -107,6 +107,12 @@ pub struct BridgeRoute {
     pub loop_guard: Value,
     #[serde(default)]
     pub on_reject: Value,
+    /// When the route was added (Unix ms, set by the store, never by a
+    /// client). An out route's group with no committed offset starts at the
+    /// first record from this moment on; a route without it (stored before
+    /// the field existed) starts at the end of the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_ms: Option<i64>,
 }
 
 /// The configuration of a bridge, without identity, key or stamps.
@@ -387,6 +393,7 @@ mod tests {
             mapping: Value::Null,
             loop_guard: Value::Null,
             on_reject: Value::Null,
+            created_at_ms: None,
         }
     }
 

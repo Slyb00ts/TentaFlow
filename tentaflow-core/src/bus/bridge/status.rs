@@ -128,6 +128,18 @@ impl PumpStats {
         })
     }
 
+    /// A new pump takes the counters over: the totals stay, what describes
+    /// the old pump (its backlog, what it had in flight, its last state)
+    /// does not.
+    pub fn restart(&self, now_ms: i64) {
+        self.lag.store(0, Ordering::Relaxed);
+        self.inflight_bytes.store(0, Ordering::Relaxed);
+        let mut cell = self.cell.lock();
+        cell.state = BridgeState::Idle;
+        cell.since_ms = now_ms;
+        cell.detail = None;
+    }
+
     /// Moves to `state`; `since` restarts only when the state changes.
     pub fn set_state(&self, state: BridgeState, detail: Option<&str>, now_ms: i64) {
         let mut cell = self.cell.lock();
@@ -155,6 +167,30 @@ impl PumpStats {
         self.errors.fetch_add(1, Ordering::Relaxed);
         self.cell.lock().last_error = Some(LastError {
             code: code.to_string(),
+            text: clip(text),
+            ms: now_ms,
+        });
+    }
+
+    /// A message the topic refused (it went to the unprocessed ones): counted
+    /// as rejected and shown as the last error, without being an `errors`
+    /// event of the connection.
+    pub fn note_rejection(&self, code: &str, text: &str, now_ms: i64) {
+        self.rejected.fetch_add(1, Ordering::Relaxed);
+        self.cell.lock().last_error = Some(LastError {
+            code: code.to_string(),
+            text: clip(text),
+            ms: now_ms,
+        });
+    }
+
+    /// Messages the topic's retention removed before the pump read them: lost
+    /// for good. Counted in `gap_msgs` (never in `errors`, which are retried)
+    /// and shown as the last error `offset_gap`.
+    pub fn note_data_gap(&self, skipped: u64, text: &str, now_ms: i64) {
+        self.gap_msgs.fetch_add(skipped, Ordering::Relaxed);
+        self.cell.lock().last_error = Some(LastError {
+            code: "offset_gap".to_string(),
             text: clip(text),
             ms: now_ms,
         });
@@ -192,6 +228,36 @@ pub struct RouteSnapshot {
     pub last_ok_ms: i64,
     #[serde(default)]
     pub last_error: Option<LastError>,
+}
+
+/// A detail the UI translates: a stable `code` and the `key=value` facts it
+/// needs. Stored in the free-text `detail` slot as `~code facts`, so no
+/// snapshot or status shape changes; `split_detail` takes it apart on the
+/// way to the wire.
+pub fn coded_detail(code: &str, facts: &str) -> String {
+    if facts.is_empty() {
+        format!("~{code}")
+    } else {
+        format!("~{code} {facts}")
+    }
+}
+
+/// `(code, text)` of a detail: the code and the facts of a `coded_detail`, or
+/// no code and the text as written.
+pub fn split_detail(detail: Option<&str>) -> (Option<String>, Option<String>) {
+    match detail {
+        Some(text) => match text.strip_prefix('~') {
+            Some(coded) => {
+                let (code, facts) = coded.split_once(' ').unwrap_or((coded, ""));
+                (
+                    Some(code.to_string()),
+                    (!facts.is_empty()).then(|| facts.to_string()),
+                )
+            }
+            None => (None, Some(text.to_string())),
+        },
+        None => (None, None),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -413,6 +479,48 @@ pub fn read_samples(db: &DbPool, bridge_id: &str, route_id: &str) -> Result<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coded_detail_splits_into_its_code_and_facts() {
+        assert_eq!(
+            split_detail(Some(&coded_detail(
+                "topic_environment_mismatch",
+                "topic=prod node=dev"
+            ))),
+            (
+                Some("topic_environment_mismatch".to_string()),
+                Some("topic=prod node=dev".to_string())
+            )
+        );
+        assert_eq!(
+            split_detail(Some(&coded_detail("secret_missing", ""))),
+            (Some("secret_missing".to_string()), None)
+        );
+        // A free-text detail has no code and is kept as written.
+        assert_eq!(
+            split_detail(Some("the route is switched off")),
+            (None, Some("the route is switched off".to_string()))
+        );
+        assert_eq!(split_detail(None), (None, None));
+    }
+
+    #[test]
+    fn a_rejection_counts_and_names_the_last_error_without_an_error_event() {
+        let stats = PumpStats::new(1);
+        stats.note_rejection("bridge_rejected", "the topic refused the message", 5);
+        assert_eq!(stats.rejected.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
+        assert_eq!(stats.last_error().unwrap().code, "bridge_rejected");
+        stats.msgs.store(7, Ordering::Relaxed);
+        stats.lag.store(3, Ordering::Relaxed);
+        stats.restart(9);
+        assert_eq!(stats.msgs.load(Ordering::Relaxed), 7, "totals stay");
+        assert_eq!(
+            stats.lag.load(Ordering::Relaxed),
+            0,
+            "the backlog is the new pump's own"
+        );
+    }
 
     fn local_db() -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

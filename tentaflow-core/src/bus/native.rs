@@ -1291,6 +1291,7 @@ mod tests {
                 mapping: serde_json::Value::Null,
                 loop_guard: serde_json::Value::Null,
                 on_reject: serde_json::Value::Null,
+                created_at_ms: None,
             }],
         };
         let cipher = crate::crypto::SettingsCipher::new(&[7u8; 32]);

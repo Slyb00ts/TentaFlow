@@ -108,6 +108,8 @@ pub struct RouteRuntime {
     pub topic: String,
     pub external: Value,
     pub mapping: RouteMapping,
+    /// When the route was added; see `BridgeRoute::created_at_ms`.
+    pub created_at_ms: Option<i64>,
 }
 
 /// Everything a pump runs on.
@@ -122,6 +124,8 @@ pub struct PumpEnv {
     pub ctx: BusCallContext,
     pub identity: WireIdentity,
     pub bridge_id: String,
+    /// The bridge's name, for the dead letters of its routes.
+    pub bridge_name: String,
     pub route: RouteRuntime,
     pub limits: PumpLimits,
 }
@@ -132,7 +136,37 @@ pub fn out_group(key_uid: &str, route_id: &str) -> String {
     format!("k:{key_uid}.br-{route_id}")
 }
 
+/// A short text for where a route points in the external system: the filters
+/// of an in route or the topic of an out route. Empty when there is none.
+fn external_label(external: &serde_json::Value) -> String {
+    let text = if let Some(filters) = external.get("filters").and_then(|v| v.as_array()) {
+        filters
+            .iter()
+            .filter_map(|f| f.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        ["filter", "topic", "topic_template"]
+            .iter()
+            .find_map(|k| external.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or_default()
+            .to_string()
+    };
+    text.chars().filter(|c| !c.is_control()).take(120).collect()
+}
+
 impl PumpEnv {
+    /// Where the dead letters of this route say they came from.
+    pub fn dlq_origin(&self, direction: &'static str) -> crate::bus::dlq::BridgeDlqOrigin {
+        crate::bus::dlq::BridgeDlqOrigin {
+            bridge_id: self.bridge_id.clone(),
+            bridge: self.bridge_name.clone(),
+            route_id: self.route.route_id.clone(),
+            direction,
+            external: external_label(&self.route.external),
+        }
+    }
+
     pub fn now_ms(&self) -> i64 {
         crate::bus::now_ms()
     }

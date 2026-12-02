@@ -189,7 +189,9 @@ export function previewResultHtml({ resp, subject, source, format = 'json', with
  */
 export function openHidingPreview(ctx) {
   const { topic, source } = ctx;
-  const state = { kind: 'group', query: '', found: { entries: null, truncated: false, error: null }, partitions: new Map(), partition: 0, offset: '', chosen: false, turn: 0 };
+  // `ctx.initialSubject` ({ subjectType, subjectId, label }) opens the window on that subject, e.g. a bridge's key.
+  const pinned = ctx.initialSubject || null;
+  const state = { kind: pinned ? pinned.subjectType : 'group', pinned, query: '', found: { entries: null, truncated: false, error: null }, partitions: new Map(), partition: 0, offset: '', chosen: false, turn: 0 };
   const win = windowEl({ title: T('hiding.preview.window_title', { topic }), icon: 'eye', width: 760, cls: 'tb-hiding-preview tb-access-window' });
   win.innerHTML = `
     <div slot="body" class="stack">
@@ -233,7 +235,7 @@ export function openHidingPreview(ctx) {
   const subjectOf = () => {
     if (state.kind === 'any') return { subjectType: 'any', subjectId: ANY_ID, label: T('hiding.everyone') };
     const value = select.value;
-    const e = (state.found.entries || []).find((x) => `${x.subjectType}:${x.subjectId}` === value);
+    const e = [...(state.found.entries || []), ...(state.pinned ? [state.pinned] : [])].find((x) => `${x.subjectType}:${x.subjectId}` === value);
     return e ? { subjectType: e.subjectType, subjectId: e.subjectId, label: e.label } : null;
   };
   const offsetValue = () => {
@@ -257,12 +259,14 @@ export function openHidingPreview(ctx) {
       return;
     }
     const options = state.found.entries || [];
+    const pin = state.pinned && state.pinned.subjectType === state.kind ? state.pinned : null;
+    const listed = pin && !options.some((e) => e.subjectType === pin.subjectType && e.subjectId === pin.subjectId) ? [pin, ...options] : options;
     select.setAttribute('label', T(`access.grant.pick.${state.kind}`));
-    select.setOptions([{ value: '', label: T('hiding.add.choose') }, ...options.map((e) => ({ value: `${e.subjectType}:${e.subjectId}`, label: pickLabel(e) }))], '');
-    select.toggleAttribute('disabled', options.length === 0);
+    select.setOptions([{ value: '', label: T('hiding.add.choose') }, ...listed.map((e) => ({ value: `${e.subjectType}:${e.subjectId}`, label: pickLabel(e) }))], pin ? `${pin.subjectType}:${pin.subjectId}` : '');
+    select.toggleAttribute('disabled', listed.length === 0);
     if (state.found.error) note.textContent = ctx.describeError(state.found.error);
-    else if (!state.found.entries) note.textContent = T('shell.loading');
-    else if (!options.length) note.textContent = T(state.query ? 'access.grant.none_found' : `hiding.preview.none.${state.kind}`);
+    else if (!state.found.entries && !pin) note.textContent = T('shell.loading');
+    else if (!listed.length) note.textContent = T(state.query ? 'access.grant.none_found' : `hiding.preview.none.${state.kind}`);
     else note.textContent = state.found.truncated ? T('access.grant.truncated') : '';
     syncButton();
   };
@@ -281,8 +285,8 @@ export function openHidingPreview(ctx) {
   };
 
   kindSeg.setOptions(SUBJECT_KINDS.map((k) => ({ value: k, label: T(k === 'any' ? 'hiding.everyone' : `access.kind.${k}`) })), state.kind);
-  kindSeg.addEventListener('change', () => { state.kind = kindSeg.value; dropResult(); ask(); });
-  $('query').addEventListener('search', (e) => { state.query = String(e.detail?.value ?? '').trim(); dropResult(); ask(); });
+  kindSeg.addEventListener('change', () => { state.kind = kindSeg.value; state.pinned = null; dropResult(); ask(); });
+  $('query').addEventListener('search', (e) => { state.query = String(e.detail?.value ?? '').trim(); state.pinned = null; dropResult(); ask(); });
   select.addEventListener('change', () => { dropResult(); syncButton(); });
 
   const count = Math.max(1, Number(ctx.partitionCount) || 1);
