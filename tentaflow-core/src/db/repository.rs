@@ -27026,6 +27026,17 @@ pub fn recent_conversation_messages(
     Ok(rows)
 }
 
+/// Number of messages stored for a session.
+pub fn count_conversation_messages(pool: &DbPool, session_id: &str) -> Result<u64> {
+    let conn = acquire_read(pool)?;
+    let n: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM conversation_messages WHERE session_id = ?1",
+        rusqlite::params![session_id],
+        |r| r.get(0),
+    )?;
+    Ok(n as u64)
+}
+
 /// Appends ONE project-chat (ps-chat) message to a session and returns its row
 /// id - the wire `message_id` of `ChatHistoryResponse`/`ChatStreamEnd`.
 /// Separate from `insert_conversation_messages` because ps-chat needs the id

@@ -840,6 +840,9 @@ pub mod test_support {
         async fn recent(&self, _s: &str, _n: u32) -> Result<Vec<ChatMessage>> {
             panic!("stub ConversationHistoryStore: recent called");
         }
+        async fn count(&self, _s: &str) -> Result<u64> {
+            panic!("stub ConversationHistoryStore: count called");
+        }
         async fn append(&self, _s: &str, _m: ChatMessage) -> Result<()> {
             panic!("stub ConversationHistoryStore: append called");
         }
