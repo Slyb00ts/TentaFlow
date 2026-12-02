@@ -342,7 +342,8 @@ fn min_max(scores: Vec<f32>) -> Vec<f32> {
     let lo = scores.iter().copied().fold(f32::INFINITY, f32::min);
     let hi = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let range = hi - lo;
-    if !(range > 0.0) {
+    // NaN (a NaN score) and a flat list both leave nothing to scale.
+    if range.is_nan() || range <= 0.0 {
         return vec![1.0; scores.len()];
     }
     scores.into_iter().map(|s| (s - lo) / range).collect()
@@ -650,7 +651,8 @@ fn graph_for_search(
 
 fn unit(vector: &[f32]) -> Option<Vec<f32>> {
     let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if !(norm > 0.0) || !norm.is_finite() {
+    // `is_finite` also rejects NaN.
+    if !norm.is_finite() || norm <= 0.0 {
         return None;
     }
     Some(vector.iter().map(|x| x / norm).collect())

@@ -5314,7 +5314,7 @@ mod provenance_tests {
         // The hostile options are only data in meta; nothing reads a source,
         // a directory or a model from there.
         assert_eq!(env.meta.get("project_id"), Some(&serde_json::json!("p-b")));
-        assert!(env.meta.get("knowledge").is_some());
+        assert!(env.meta.contains_key("knowledge"));
         // The toggle, by contrast, IS a meta key - it is a behaviour switch, not
         // a decision about where anything is written.
         assert_eq!(

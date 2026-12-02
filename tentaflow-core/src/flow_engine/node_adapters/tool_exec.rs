@@ -1686,7 +1686,7 @@ impl ToolExecNodeAdapter {
         } else if crate::agents::flow_tools::is_flow_tool(&call.name) {
             Self::run_flow_tool_call(service, flows, ctx, principal, call).await
         } else if Self::is_knowledge(&call.name) {
-            Self::run_knowledge_call(ctx, &principal, envelope, call).await
+            Self::run_knowledge_call(ctx, principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
             Self::run_case_save_call(ctx, &principal, envelope, call).await
         } else if Self::is_code_studio(&call.name) {
@@ -2940,7 +2940,7 @@ mod tests {
             .await
             .expect("a refusal is a tool result");
         assert!(
-            out.meta.get(SEARCH_QUERIES_META).is_none(),
+            !out.meta.contains_key(SEARCH_QUERIES_META),
             "{:?}",
             out.meta
         );

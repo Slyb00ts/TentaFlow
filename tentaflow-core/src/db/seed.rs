@@ -4711,8 +4711,8 @@ mod tests {
     /// the remaining seeds with is_default=0: "Agent Run" (harness §3.8),
     /// "CLI Agent Run" (harness of a `kind = "cli"` agent), "Camera Analysis"
     /// (ADR PoC), the Code Harness (`dispatch/code_studio.rs` pins its sessions
-    /// to it) and two RAG flows. There is NO separate "Project Chat" any more
-    /// - the project chat runs the `core:rag-agentic` search flow - and the
+    /// to it) and two RAG flows. There is NO separate "Project Chat" any more -
+    /// the project chat runs the `core:rag-agentic` search flow - and the
     /// retired search flow without an agent is not seeded at all.
     #[test]
     fn fresh_db_has_expected_default_flows() {

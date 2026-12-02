@@ -1052,7 +1052,7 @@ mod tests {
         let off = search(false).await.expect("search without the graph");
         assert_eq!(model.calls(), calls + 1, "no filter call with the switch off");
         for key in ["tentagraf_skipped", "tentagraf_facts", "tentagraf_passages", "tentagraf_candidates"] {
-            assert!(off.meta.get(key).is_none(), "{key} without the graph");
+            assert!(!off.meta.contains_key(key), "{key} without the graph");
         }
         assert_ne!(
             off.payload, on.payload,

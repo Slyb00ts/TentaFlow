@@ -624,7 +624,7 @@ mod tests {
                 fragments: vec![FragmentInput {
                     chunk_index: 0,
                     ref_id: crate::services::vector::doc_vectors::ref_id_for(file, 0),
-                    embedding: WordEmbedder.embed(&[text.clone()]).await.unwrap().remove(0),
+                    embedding: WordEmbedder.embed(std::slice::from_ref(&text)).await.unwrap().remove(0),
                     text,
                     openie: FragmentOpenIe::Extracted {
                         extractor_id: "x".into(),
