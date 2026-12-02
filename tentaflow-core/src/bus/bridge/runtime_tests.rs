@@ -604,6 +604,140 @@ async fn in_pump_quarantines_a_message_the_field_policy_refuses_and_keeps_the_re
     task.await.expect("pump ends");
 }
 
+/// A message larger than the route's limit never reaches the topic and is
+/// never copied whole into the dead letters (which inherit the topic's limit,
+/// so a copy with the payload would fail and stop the walk for ever).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_oversize_message_is_dead_lettered_without_its_payload_and_the_walk_goes_on() {
+    let fx = Fixture::new(&[("t.big", 1)], vec![RouteSpec::inbound("t.big")], true);
+    fx.driver.push_inbound(vec![
+        inbound(1, "small-1"),
+        inbound(2, &"x".repeat(100)),
+        inbound(3, "small-3"),
+    ]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_msg_bytes = 10;
+    let (cancel, stats) = (env.cancel.clone(), env.stats.clone());
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(
+        eventually(WAIT, || {
+            fx.driver.acked().len() + fx.driver.rejected().len() == 3
+        })
+        .await
+    );
+    assert_eq!(fx.driver.acked(), vec![AckToken(1), AckToken(3)]);
+    assert_eq!(fx.driver.rejected(), vec![AckToken(2)]);
+    let stored = fx.read_all("t.big");
+    assert_eq!(
+        stored.iter().map(|r| r.2.as_str()).collect::<Vec<_>>(),
+        ["small-1", "small-3"]
+    );
+    let dlq = fx.read_all(&dlq_topic_name("t.big"));
+    assert_eq!(dlq.len(), 1);
+    assert_eq!(dlq[0].2, "", "the dead letter carries no payload");
+    assert!(dlq[0]
+        .3
+        .iter()
+        .any(|(k, v)| k.contains("error_message") && v.contains("payload_too_large")));
+    assert!(dlq[0]
+        .3
+        .iter()
+        .any(|(k, v)| k.ends_with("payload_size") && v == "100"));
+    assert_eq!(stats.rejected.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        stats.last_error().map(|e| e.code).as_deref(),
+        Some("payload_too_large")
+    );
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_above_the_topics_limit_is_dead_lettered_too_whatever_the_routes_limit() {
+    let fx = Fixture::new(&[("t.big2", 1)], vec![RouteSpec::inbound("t.big2")], true);
+    let topic_max = fx
+        .svc
+        .topic_max_inline_bytes(ORG, "t.big2")
+        .expect("topic limit");
+    fx.driver.push_inbound(vec![
+        inbound(1, &"y".repeat(topic_max + 1)),
+        inbound(2, "after"),
+    ]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_msg_bytes = topic_max * 4;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(
+        eventually(WAIT, || {
+            fx.driver.acked().len() + fx.driver.rejected().len() == 2
+        })
+        .await
+    );
+    assert_eq!(fx.driver.rejected(), vec![AckToken(1)]);
+    assert_eq!(fx.driver.acked(), vec![AckToken(2)]);
+    let dlq = fx.read_all(&dlq_topic_name("t.big2"));
+    assert_eq!(dlq.len(), 1);
+    assert!(dlq[0].2.is_empty());
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_drop_mode_an_oversize_message_is_acknowledged_and_counted_as_a_drop() {
+    let fx = Fixture::new(
+        &[("t.big3", 1)],
+        vec![RouteSpec::inbound("t.big3").on_reject(serde_json::json!("drop"))],
+        true,
+    );
+    fx.driver
+        .push_inbound(vec![inbound(1, &"z".repeat(50)), inbound(2, "ok")]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_msg_bytes = 10;
+    let (cancel, stats) = (env.cancel.clone(), env.stats.clone());
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 2).await);
+    assert!(fx.driver.rejected().is_empty());
+    assert!(fx.read_all(&dlq_topic_name("t.big3")).is_empty());
+    assert_eq!(stats.dropped.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        stats.last_error().map(|e| e.code).as_deref(),
+        Some("payload_too_large")
+    );
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// A transport failure of an in route reaches the shared connection (which
+/// resolves its addresses anew); a failure of the route's own subscription
+/// leaves it alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transport_error_of_an_in_route_reconnects_but_a_subscription_error_does_not() {
+    let fx = Fixture::new(&[("t.scope", 1)], vec![RouteSpec::inbound("t.scope")], true);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    fx.driver
+        .fail_next_receive(DriverError::transient("network", "the connection failed"));
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.factory.connects() >= 2).await);
+
+    let connects = fx.factory.connects();
+    let calls = fx.driver.receive_calls();
+    fx.driver
+        .fail_next_receive(DriverError::config("subscribe_refused", "refused").for_route());
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= calls + 3).await);
+    assert_eq!(
+        fx.factory.connects(),
+        connects,
+        "no reconnect for a route fault"
+    );
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
 // ---------------------------------------------------------------------------
 // supervisor
 // ---------------------------------------------------------------------------
@@ -1389,6 +1523,7 @@ async fn no_secret_reaches_a_snapshot_the_status_topic_or_a_driver_spec_debug() 
     assert!(!topic.is_empty() && !topic.contains(SECRET));
     let spec = super::driver::DriverSpec {
         kind: super::model::BridgeKind::Mqtt,
+        instance_id: fx.row.instance_id.clone(),
         bridge_id: fx.row.bridge_id.clone(),
         endpoint: Default::default(),
         auth: Default::default(),
@@ -1634,5 +1769,88 @@ async fn a_failed_purge_lets_the_orgs_bridges_run_again() {
     // The purge stopped the pumps; its failure puts the bridge back to work.
     sup.reconcile_once().await;
     assert_eq!(sup.running_pumps().len(), 1);
+    sup.close(Duration::from_secs(1)).await;
+}
+
+// ---------------------------------------------------------------------------
+// sessions of removed routes
+// ---------------------------------------------------------------------------
+
+fn edit_config(fx: &Fixture, edit: impl FnOnce(&mut super::model::BridgeConfig)) {
+    let current = super::store::get(&fx.db, INSTANCE, ORG, &fx.row.bridge_id)
+        .unwrap()
+        .expect("row");
+    let mut config = super::model::BridgeConfig::from_row(&current).expect("config");
+    edit(&mut config);
+    super::store::update_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        &config,
+        current.updated_at_ms,
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("update");
+}
+
+/// An edit retires the whole entry and builds a new one with no pumps, so the
+/// routes that left are found by comparing the old entry with the new
+/// configuration, and the source is told through the old connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_in_route_removed_by_an_edit_is_discarded_at_the_source_but_a_switched_off_one_is_not() {
+    let fx = Fixture::new(
+        &[("t.d1", 1), ("t.d2", 1), ("t.d3", 1), ("t.d4", 1)],
+        vec![
+            RouteSpec::inbound("t.d1"),
+            RouteSpec::inbound("t.d2"),
+            RouteSpec::inbound("t.d3"),
+            RouteSpec::out("t.d4"),
+        ],
+        true,
+    );
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let (removed, off, kept) = (
+        fx.routes[0].route_id.clone(),
+        fx.routes[1].route_id.clone(),
+        fx.routes[2].route_id.clone(),
+    );
+    assert!(fx.driver.discarded().is_empty());
+
+    edit_config(&fx, |config| {
+        config.routes.retain(|r| r.route_id != removed);
+        for route in &mut config.routes {
+            if route.route_id == off {
+                route.enabled = false;
+            }
+        }
+        // The out route is removed as well: nothing to forget for it.
+        config.routes.retain(|r| r.direction == RouteDirection::In);
+    });
+    sup.reconcile_once().await;
+    assert_eq!(fx.driver.discarded(), vec![removed.clone()]);
+
+    // Deleting the bridge forgets what is left of its in routes.
+    super::store::delete_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("delete");
+    sup.reconcile_once().await;
+    let mut discarded = fx.driver.discarded();
+    discarded.sort();
+    let mut expected = vec![removed, off, kept];
+    expected.sort();
+    assert_eq!(discarded, expected);
     sup.close(Duration::from_secs(1)).await;
 }

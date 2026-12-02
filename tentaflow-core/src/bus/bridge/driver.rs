@@ -46,12 +46,25 @@ pub enum ErrorClass {
     Unsupported,
 }
 
+/// How far a failure reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorScope {
+    /// The connection is unusable: the pumps drop it and reconnect.
+    #[default]
+    Connection,
+    /// Only the route it was reported for is affected (a refused
+    /// subscription, a route setting the driver cannot use): the connection
+    /// and the other routes are left alone.
+    Route,
+}
+
 /// A driver (or connection) failure. `code` is a short stable token for the
 /// status and the logs; `message` never contains a secret.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct DriverError {
     pub class: ErrorClass,
+    pub scope: ErrorScope,
     pub code: String,
     pub message: String,
 }
@@ -60,10 +73,18 @@ impl DriverError {
     fn new(class: ErrorClass, code: &str, message: impl Into<String>) -> Self {
         Self {
             class,
+            scope: ErrorScope::Connection,
             code: code.to_string(),
             message: message.into(),
         }
     }
+
+    /// Marks the failure as reaching only the route it was reported for.
+    pub fn for_route(mut self) -> Self {
+        self.scope = ErrorScope::Route;
+        self
+    }
+
     pub fn transient(code: &str, message: impl Into<String>) -> Self {
         Self::new(ErrorClass::Transient, code, message)
     }
@@ -107,6 +128,10 @@ pub enum SendOutcome {
     /// It was not delivered and trying again may work (connection lost
     /// before the acknowledgement, throttling).
     Transient(String),
+    /// The broker did not take this message now (a quota, a busy moment) but
+    /// the connection is fine: it is tried again later, in order, without
+    /// the connection being dropped.
+    Retry(String),
     /// It can never be delivered as it is (too large, invalid destination,
     /// refused by the broker): trying again is pointless.
     Permanent(String),
@@ -185,13 +210,33 @@ pub trait BridgeDriver: Send + Sync {
     /// the bridge are left alone: only `close` ends the connection.
     async fn release(&self, route: &DriverRoute);
 
+    /// The route is gone from the configuration for good (not just stopped
+    /// or switched off): whatever the source keeps for it (a durable session,
+    /// a queue binding) may be dropped. Default: nothing to drop.
+    async fn discard(&self, _route: &DriverRoute) {}
+
+    /// How many received messages of `route` the driver had to drop since the
+    /// last call because the pump did not keep up (only sources that cannot
+    /// hold them back, like MQTT QoS 0). Default: none.
+    fn take_dropped(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
     /// Ends the connection (the bridge is retired or the node stops).
     async fn close(&self);
+
+    /// The protocol and version the connection runs, for the status ("mqtt 5").
+    fn protocol(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Everything a factory needs to open a connection.
 pub struct DriverSpec {
     pub kind: BridgeKind,
+    /// The TentaBus instance the bridge belongs to (with `bridge_id`, what
+    /// makes the names a driver gives its sessions unique).
+    pub instance_id: String,
     pub bridge_id: String,
     pub endpoint: Map<String, Value>,
     pub auth: Map<String, Value>,
@@ -226,6 +271,13 @@ pub struct ResolvedHost {
 #[async_trait]
 pub trait DriverFactory: Send + Sync {
     async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError>;
+
+    /// The kinds this factory can open a connection for; what
+    /// `BusCapabilitiesWire::bridge_kinds` reports. Empty for a factory that
+    /// opens none.
+    fn kinds(&self) -> Vec<BridgeKind> {
+        Vec::new()
+    }
 }
 
 /// The factory of a build that has no driver (until M5-M registers one): every
@@ -396,6 +448,22 @@ impl SharedConnection {
             driver.close().await;
         }
     }
+
+    /// Tells the connection that `route` is gone for good, so the source can
+    /// drop what it keeps for it. Connects when there is no live connection
+    /// (an invalidated one would leave the session behind), within the
+    /// caller's budget; a connection that cannot be had is not an error here.
+    pub async fn discard(&self, route: &DriverRoute) {
+        if let Ok(driver) = self.get().await {
+            driver.discard(route).await;
+        }
+    }
+
+    /// What the live connection says about its protocol; `None` without one
+    /// (or while a connect is in progress).
+    pub fn protocol(&self) -> Option<String> {
+        self.slot.try_lock().ok()?.as_ref()?.protocol()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -433,6 +501,7 @@ pub(crate) mod mock {
         receive_fail: VecDeque<DriverError>,
         received_calls: usize,
         closed: bool,
+        discarded: Vec<String>,
     }
 
     /// A scripted driver: records what it was asked and answers from a script.
@@ -482,6 +551,10 @@ pub(crate) mod mock {
         }
         pub fn closed(&self) -> bool {
             self.state.lock().closed
+        }
+        /// The routes the source was told are gone for good, in order.
+        pub fn discarded(&self) -> Vec<String> {
+            self.state.lock().discarded.clone()
         }
     }
 
@@ -569,6 +642,10 @@ pub(crate) mod mock {
             self.state.lock().released += 1;
         }
 
+        async fn discard(&self, route: &DriverRoute) {
+            self.state.lock().discarded.push(route.route_id.clone());
+        }
+
         async fn close(&self) {
             self.state.lock().closed = true;
         }
@@ -648,6 +725,9 @@ pub(crate) mod mock {
         async fn release(&self, route: &DriverRoute) {
             self.0.release(route).await
         }
+        async fn discard(&self, route: &DriverRoute) {
+            self.0.discard(route).await
+        }
         async fn close(&self) {
             self.0.close().await
         }
@@ -663,6 +743,7 @@ mod tests {
     fn spec() -> DriverSpec {
         DriverSpec {
             kind: BridgeKind::Mqtt,
+            instance_id: "i".to_string(),
             bridge_id: "b".to_string(),
             endpoint: Map::new(),
             auth: Map::new(),

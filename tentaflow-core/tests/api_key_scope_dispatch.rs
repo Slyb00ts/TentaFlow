@@ -139,7 +139,7 @@ async fn create_general_persists_scope_resources() {
     .await;
     assert!(!is_err);
     match resp {
-        MessageBody::ApiKeyScopeListResponse { entries } => assert_eq!(entries.len(), 2),
+        MessageBody::ApiKeyScopeListResponse { entries, .. } => assert_eq!(entries.len(), 2),
         other => panic!("expected ApiKeyScopeListResponse, got {:?}", other),
     }
 }

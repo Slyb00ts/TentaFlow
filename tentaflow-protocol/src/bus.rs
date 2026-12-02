@@ -587,7 +587,7 @@ pub struct BusAclEntryWire {
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusFieldPolicyWire {
-    /// 'user' | 'group' | 'addon' | 'any'.
+    /// 'user' | 'group' | 'addon' | 'api_key' | 'any'.
     pub subject_type: String,
     /// The wildcard sentinel is `"*"` when `subject_type == "any"`.
     pub subject_id: String,
@@ -639,7 +639,8 @@ pub struct BusRecordSchemaWire {
 /// address: the same rule as `BusAclEntryWire::subject_label`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusSubjectWire {
-    /// 'user' | 'group' | 'addon'.
+    /// 'user' | 'group' | 'addon' | 'api_key' (a general key: a bridge's or a
+    /// system's).
     pub subject_type: String,
     pub subject_id: String,
     pub label: String,
@@ -647,6 +648,10 @@ pub struct BusSubjectWire {
     /// every other type.
     #[serde(default)]
     pub member_count: Option<u32>,
+    /// For an `api_key` subject that is the key of a bridge (found by its
+    /// no-token verifier, never by its name): the name of that bridge.
+    #[serde(default)]
+    pub bridge_name: Option<String>,
 }
 
 /// What one subject's read rule does to one field of a previewed record
@@ -944,6 +949,12 @@ pub struct BusCapabilitiesWire {
     /// That organisation's display name; `None` when unknown to this node.
     #[serde(default)]
     pub org_name: Option<String>,
+    /// The bridge kinds ('kafka' | 'mqtt' | 'amqp') this build has a driver
+    /// for: a bridge of another kind can be configured but not run. Empty
+    /// until the first driver is registered, and on a peer built before this
+    /// field existed.
+    #[serde(default)]
+    pub bridge_kinds: Vec<String>,
 }
 
 /// The calling session's effective rights on ONE topic
@@ -1653,9 +1664,10 @@ pub enum BusPayload {
 
     // ===== B3 (PLAN-UI-20260923) - subject picker and "how does … see it".
     // Both are admin tier (`bus.admin` + org Admin). =====
-    /// Users, groups or addons an administrator can name in a topic's access
-    /// list or data-hiding rules, from the caller's organization only.
-    /// `kind` is 'user' | 'group' | 'addon'; `query` narrows by a
+    /// Users, groups, addons or general API keys an administrator can name in
+    /// a topic's access list or data-hiding rules, from the caller's
+    /// organization only. `kind` is 'user' | 'group' | 'addon' | 'api_key';
+    /// `query` narrows by a
     /// case-insensitive substring of the label (empty = everything). At most
     /// 50 entries, ordered by label; `truncated` says more matched.
     SubjectDirectoryRequest {
@@ -1678,7 +1690,7 @@ pub enum BusPayload {
         topic: String,
         partition: u32,
         offset: u64,
-        /// 'user' | 'group' | 'addon' | 'any' (`subject_id` = "*").
+        /// 'user' | 'group' | 'addon' | 'api_key' | 'any' (`subject_id` = "*").
         subject_type: String,
         subject_id: String,
     },
@@ -1777,6 +1789,446 @@ pub enum BusPayload {
     LeaderBalanceApplyResponse {
         results: Vec<BusLeaderMoveResultWire>,
     },
+
+    // ===== M5-0e - bridges to external systems (`bus_dispatch`, each one
+    // gated by `bus.bridge` AND the organisation Admin role). Appended at the
+    // end, every field `serde(default)`; `SCHEMA_VERSION` is not bumped. The
+    // opaque configuration sections travel as JSON text (`*_json`, "" = none)
+    // so the type stays `Eq` and the drivers own the shape. No variant ever
+    // carries a secret back: a secret is written by `BridgeSecretSetRequest`
+    // and from then on only its name, time and author are readable. =====
+    /// Every bridge of the caller's organisation in this instance, with the
+    /// state its nodes reported last. `blockers` names the nodes that stop a
+    /// bridge from being created (see `BridgeCreateRequest`).
+    BridgeListRequest {},
+    BridgeListResponse {
+        bridges: Vec<BusBridgeSummaryWire>,
+        #[serde(default)]
+        blockers: Vec<BusBridgeBlockerWire>,
+        /// `false` when the status of the other nodes could not be read now:
+        /// the list then shows what this node knows.
+        #[serde(default)]
+        status_complete: bool,
+    },
+    BridgeGetRequest {
+        bridge_id: String,
+    },
+    BridgeGetResponse {
+        bridge: BusBridgeDetailWire,
+    },
+    /// Creates a PAUSED bridge, its key (no token) and the key's rights on
+    /// the topics of its routes (`out` reads, `in` writes). Refused until every
+    /// node of the instance advertises bridge support
+    /// (`bus.bridge_nodes_not_ready`). `confirm_unencrypted` must be `true`
+    /// for a connection without TLS (`bus.bridge_unencrypted_unconfirmed`);
+    /// the confirmation is audited.
+    BridgeCreateRequest {
+        config: BusBridgeConfigWire,
+        #[serde(default)]
+        confirm_unencrypted: bool,
+    },
+    BridgeCreateResponse {
+        bridge: BusBridgeDetailWire,
+    },
+    /// Replaces the configuration (name and kind stay) while the stored copy
+    /// still has `expected_updated_at_ms` (`bus.bridge_changed` otherwise).
+    BridgeUpdateRequest {
+        bridge_id: String,
+        config: BusBridgeConfigWire,
+        expected_updated_at_ms: i64,
+        #[serde(default)]
+        confirm_unencrypted: bool,
+    },
+    BridgeUpdateResponse {
+        bridge: BusBridgeDetailWire,
+        /// The connection hosts changed, so the stored secrets were cleared
+        /// (they must never follow a redirected endpoint): the UI asks for them again.
+        #[serde(default)]
+        secrets_cleared: bool,
+    },
+    /// Deletes the bridge, its key, the key's rights and rules and its
+    /// secrets. `confirm_name` must be the bridge's own name.
+    BridgeDeleteRequest {
+        bridge_id: String,
+        confirm_name: String,
+    },
+    BridgeDeleteResponse {
+        removal: BusBridgeRemovalWire,
+    },
+    /// Pauses or starts a bridge; touches nothing else.
+    BridgeSetEnabledRequest {
+        bridge_id: String,
+        enabled: bool,
+    },
+    BridgeSetEnabledResponse {
+        bridge: BusBridgeDetailWire,
+    },
+    /// Write-only. The answer lists which secrets are set, never a value.
+    BridgeSecretSetRequest {
+        bridge_id: String,
+        name: String,
+        value: BusBridgeSecretValue,
+    },
+    BridgeSecretSetResponse {
+        secrets: Vec<BusBridgeSecretWire>,
+    },
+    BridgeSecretClearRequest {
+        bridge_id: String,
+        name: String,
+    },
+    BridgeSecretClearResponse {
+        secrets: Vec<BusBridgeSecretWire>,
+    },
+    /// Adds a route (`route.route_id` empty) or replaces one (its id), with
+    /// the same compare-and-set and rights handling as an update.
+    BridgeRouteSetRequest {
+        bridge_id: String,
+        route: BusBridgeRouteWire,
+        expected_updated_at_ms: i64,
+    },
+    BridgeRouteSetResponse {
+        bridge: BusBridgeDetailWire,
+        route_id: String,
+    },
+    BridgeRouteRemoveRequest {
+        bridge_id: String,
+        route_id: String,
+        expected_updated_at_ms: i64,
+    },
+    BridgeRouteRemoveResponse {
+        bridge: BusBridgeDetailWire,
+    },
+    /// The latest snapshot of every node for one bridge, plus what this node
+    /// kept locally (`include_history`: the last 24 hours in 15-minute
+    /// points; `include_journal`: the last 50 audit entries of the bridge).
+    BridgeStatusRequest {
+        bridge_id: String,
+        #[serde(default)]
+        include_history: bool,
+        #[serde(default)]
+        include_journal: bool,
+    },
+    BridgeStatusResponse {
+        bridge_id: String,
+        status: Vec<BusBridgeNodeStatusWire>,
+        #[serde(default)]
+        status_complete: bool,
+        #[serde(default)]
+        history: Vec<BusBridgeHistoryPointWire>,
+        #[serde(default)]
+        journal: Vec<BusBridgeJournalEntryWire>,
+    },
+    /// Tries the connection from THIS node, step by step; changes nothing.
+    /// Name a stored bridge (`bridge_id`) or a `draft` (the wizard), with
+    /// the secrets typed so far in `secrets` (used for this call only).
+    BridgeTestRequest {
+        #[serde(default)]
+        bridge_id: Option<String>,
+        #[serde(default)]
+        draft: Option<BusBridgeConfigWire>,
+        #[serde(default)]
+        secrets: Vec<BusBridgeSecretInputWire>,
+    },
+    BridgeTestResponse {
+        ok: bool,
+        node_id: String,
+        node_label: String,
+        steps: Vec<BusBridgeTestStepWire>,
+    },
+}
+
+// =============================================================================
+// Bridges (PLAN-M5-MOSTKI.md section 15). JSON sections are text so the types
+// stay `Eq` and the drivers own their shape.
+// =============================================================================
+
+fn bridge_default_true() -> bool {
+    true
+}
+
+/// A secret on its way in. `Debug` never shows it, so a logged request or a
+/// failed assertion cannot leak it; there is no way to read one back.
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSecretValue {
+    pub value: String,
+}
+
+impl BusBridgeSecretValue {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+        }
+    }
+
+    /// The text, for the code that is about to store or use it.
+    pub fn expose(&self) -> &str {
+        &self.value
+    }
+}
+
+impl std::fmt::Debug for BusBridgeSecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BusBridgeSecretValue(<redacted>)")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSecretInputWire {
+    pub name: String,
+    pub value: BusBridgeSecretValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeRouteWire {
+    /// Empty on a new route: the server mints it.
+    #[serde(default)]
+    pub route_id: String,
+    /// 'out' (TentaBus to the external system) | 'in'.
+    pub direction: String,
+    pub topic: String,
+    #[serde(default = "bridge_default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub external_json: String,
+    #[serde(default)]
+    pub mapping_json: String,
+    #[serde(default)]
+    pub loop_guard_json: String,
+    #[serde(default)]
+    pub on_reject_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeConfigWire {
+    pub name: String,
+    /// 'kafka' | 'mqtt' | 'amqp'.
+    pub kind: String,
+    /// 'dev' | 'test' | 'prod'; empty = the environment of this node.
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub endpoint_json: String,
+    #[serde(default)]
+    pub tls_json: String,
+    #[serde(default)]
+    pub auth_json: String,
+    #[serde(default)]
+    pub limits_json: String,
+    #[serde(default)]
+    pub routes: Vec<BusBridgeRouteWire>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeErrorWire {
+    /// A short stable token (`auth_refused`, `connect_failed`, ...).
+    pub code: String,
+    /// One clipped line written by the runtime; never a secret.
+    pub text: String,
+    pub ms: i64,
+    #[serde(default)]
+    pub route_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeRouteStatusWire {
+    pub route_id: String,
+    pub direction: String,
+    pub topic: String,
+    /// The `BridgeState` token (`running`, `idle`, `reconnecting`,
+    /// `access_refused`, `key_disabled`, `key_missing`, `paused_by_admin`,
+    /// `bridge_disabled`, `environment_mismatch`, `config_invalid`,
+    /// `driver_unavailable`, `waiting_for_replication`).
+    pub state: String,
+    pub since_ms: i64,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Records waiting to be sent (`out`); 0 for `in`.
+    pub lag: u64,
+    /// Counters since the pump started on that node.
+    pub msgs: u64,
+    pub bytes: u64,
+    pub errors: u64,
+    pub rejected: u64,
+    pub dropped: u64,
+    pub loop_dropped: u64,
+    pub gap_msgs: u64,
+    pub inflight_bytes: u64,
+    pub last_ok_ms: i64,
+    #[serde(default)]
+    pub last_error: Option<BusBridgeErrorWire>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeNodeStatusWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+    pub is_local: bool,
+    /// When the node made the snapshot.
+    pub ts_ms: i64,
+    /// The snapshot is older than a minute: the node stopped reporting.
+    pub stale: bool,
+    /// The `generation` of the configuration the snapshot ran; differs from
+    /// the stored one while the node has not picked up a change yet.
+    pub generation: i64,
+    pub state: String,
+    pub since_ms: i64,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub cert_expires_ms: Option<i64>,
+    pub routes: Vec<BusBridgeRouteStatusWire>,
+    /// The protocol and version the node's connection runs ("mqtt 5").
+    /// Last in the struct: a later field with a default never shifts the
+    /// ones before it.
+    #[serde(default)]
+    pub protocol: Option<String>,
+}
+
+/// A secret that is set. Never its value.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSecretWire {
+    pub name: String,
+    pub set_at_ms: i64,
+    #[serde(default)]
+    pub set_by: Option<String>,
+    #[serde(default)]
+    pub set_by_label: Option<String>,
+}
+
+/// A node that stops a bridge from being created.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeBlockerWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+    /// 'lacks_bridge_support' (an older build) | 'not_answering' (asked, no answer) |
+    /// 'unchecked' (not asked: a list never probes) | 'membership_unknown'.
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSummaryWire {
+    pub bridge_id: String,
+    pub name: String,
+    pub kind: String,
+    pub environment: String,
+    pub enabled: bool,
+    pub key_uid: String,
+    /// The first configured host and port, "" when none.
+    #[serde(default)]
+    pub address: String,
+    /// Hosts beyond the first.
+    #[serde(default)]
+    pub extra_hosts: u32,
+    /// `tls.mode` of the configuration ('off' | 'server' | 'mutual').
+    #[serde(default)]
+    pub tls_mode: String,
+    #[serde(default)]
+    pub routes_out: u32,
+    #[serde(default)]
+    pub routes_in: u32,
+    /// The most telling state across the nodes (a `BridgeState` token),
+    /// `bridge_disabled` for a paused bridge nobody reported on, `no_report`
+    /// when it should run and no node has said anything yet.
+    pub state: String,
+    pub state_since_ms: i64,
+    #[serde(default)]
+    pub state_detail: Option<String>,
+    /// Nodes whose latest snapshot is fresh and not `idle`.
+    #[serde(default)]
+    pub hosting_nodes: u32,
+    /// Sum of the route lags of the fresh snapshots.
+    #[serde(default)]
+    pub lag_total: u64,
+    /// Sum of the message counters of the fresh snapshots; a client derives a
+    /// rate from two reads.
+    #[serde(default)]
+    pub msgs_total: u64,
+    /// When the newest snapshot counted above was made.
+    #[serde(default)]
+    pub reported_at_ms: i64,
+    #[serde(default)]
+    pub last_error: Option<BusBridgeErrorWire>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub created_by_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeDetailWire {
+    pub bridge_id: String,
+    pub enabled: bool,
+    pub config: BusBridgeConfigWire,
+    pub key_uid: String,
+    /// `false` when the key of the bridge is deactivated or gone.
+    pub key_active: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub generation: i64,
+    #[serde(default)]
+    pub created_by_label: Option<String>,
+    /// Every name a secret can have; `secrets` holds the ones that are set.
+    #[serde(default)]
+    pub secret_names: Vec<String>,
+    #[serde(default)]
+    pub secrets: Vec<BusBridgeSecretWire>,
+    #[serde(default)]
+    pub status: Vec<BusBridgeNodeStatusWire>,
+    #[serde(default)]
+    pub status_complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeRemovalWire {
+    pub key_uid: String,
+    pub rights_removed: u32,
+    pub policies_removed: u32,
+    /// The key was not a bridge key any more and was left alone.
+    pub key_kept: bool,
+}
+
+/// One point of the 24-hour chart, from this node's own samples, summed over
+/// the routes of the bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeHistoryPointWire {
+    pub ts_ms: i64,
+    pub lag: u64,
+    pub out_msgs: u64,
+    pub in_msgs: u64,
+    pub errors: u64,
+}
+
+/// One audit entry of a bridge, newest first. Never a payload or a secret.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeJournalEntryWire {
+    pub ts: String,
+    /// `bus.bridge.*` action.
+    pub action: String,
+    #[serde(default)]
+    pub actor_label: Option<String>,
+    #[serde(default)]
+    pub details: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeTestStepWire {
+    /// 'config' | 'driver' | 'address' | 'tls' | 'connect'.
+    pub step: String,
+    pub ok: bool,
+    pub ms: u32,
+    /// Stable token of the outcome (`ok`, `config_invalid`,
+    /// `driver_unavailable`, `address_not_allowed`, `tls_invalid`,
+    /// `auth_refused`, `connect_failed`, `skipped`).
+    pub message_code: String,
+    /// Stable token of what to do about a failure ("" when none).
+    #[serde(default)]
+    pub hint_code: String,
+    /// `key=value` facts that are safe to show (a count, a date); never a
+    /// secret, never text a server sent.
+    #[serde(default)]
+    pub detail: String,
 }
 
 #[cfg(test)]
@@ -2622,6 +3074,7 @@ mod tests {
                 binary_field_actions: vec!["hide".to_string()],
                 org_id: "org-default".to_string(),
                 org_name: Some("Przychodnia Zdrowie".to_string()),
+                bridge_kinds: vec!["mqtt".to_string()],
             },
         });
     }
@@ -3682,12 +4135,21 @@ mod tests {
                     subject_id: "g-1".to_string(),
                     label: "Lekarze".to_string(),
                     member_count: Some(12),
+                    bridge_name: None,
                 },
                 BusSubjectWire {
                     subject_type: "addon".to_string(),
                     subject_id: "asystent-lekarza".to_string(),
                     label: "Asystent lekarza".to_string(),
                     member_count: None,
+                    bridge_name: None,
+                },
+                BusSubjectWire {
+                    subject_type: "api_key".to_string(),
+                    subject_id: "915d69e7-0000-4000-8000-000000000001".to_string(),
+                    label: "Mostek: mqtt-szpital".to_string(),
+                    member_count: None,
+                    bridge_name: Some("mqtt-szpital".to_string()),
                 },
             ],
             truncated: true,
@@ -3833,6 +4295,7 @@ mod tests {
                     binary_field_actions: vec![],
                     org_id: String::new(),
                     org_name: None,
+                    bridge_kinds: vec![],
                 },
             }
         );
@@ -4137,6 +4600,359 @@ mod tests {
         );
     }
 
+    // =========================================================================
+    // M5-0e bridges
+    // =========================================================================
+
+    fn sample_bridge_config() -> BusBridgeConfigWire {
+        BusBridgeConfigWire {
+            name: "mqtt-szpital".to_string(),
+            kind: "mqtt".to_string(),
+            environment: "prod".to_string(),
+            endpoint_json: r#"{"hosts":["mqtt.szpital.local"],"port":8883}"#.to_string(),
+            tls_json: r#"{"mode":"server"}"#.to_string(),
+            auth_json: r#"{"mechanism":"plain","username":"tentaflow"}"#.to_string(),
+            limits_json: String::new(),
+            routes: vec![BusBridgeRouteWire {
+                route_id: String::new(),
+                direction: "out".to_string(),
+                topic: "wyniki-badan".to_string(),
+                enabled: true,
+                external_json: r#"{"topic":"szpital/wyniki"}"#.to_string(),
+                mapping_json: String::new(),
+                loop_guard_json: String::new(),
+                on_reject_json: String::new(),
+            }],
+        }
+    }
+
+    fn sample_route_status() -> BusBridgeRouteStatusWire {
+        BusBridgeRouteStatusWire {
+            route_id: "a41e90b2-0000-4000-8000-000000000001".to_string(),
+            direction: "out".to_string(),
+            topic: "wyniki-badan".to_string(),
+            state: "running".to_string(),
+            since_ms: 1_700_000_000_000,
+            detail: None,
+            lag: 12,
+            msgs: 4_120,
+            bytes: 1_000_000,
+            errors: 1,
+            rejected: 0,
+            dropped: 0,
+            loop_dropped: 0,
+            gap_msgs: 0,
+            inflight_bytes: 0,
+            last_ok_ms: 1_700_000_100_000,
+            last_error: Some(BusBridgeErrorWire {
+                code: "auth_refused".to_string(),
+                text: "access was refused".to_string(),
+                ms: 1_700_000_050_000,
+                route_id: String::new(),
+            }),
+        }
+    }
+
+    fn sample_bridge_detail() -> BusBridgeDetailWire {
+        BusBridgeDetailWire {
+            bridge_id: "b0b0b0b0-0000-4000-8000-000000000001".to_string(),
+            enabled: false,
+            config: sample_bridge_config(),
+            key_uid: "915d69e7-0000-4000-8000-000000000001".to_string(),
+            key_active: true,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            generation: 3,
+            created_by_label: Some("Anna Kowalska".to_string()),
+            secret_names: vec!["password".to_string()],
+            secrets: vec![BusBridgeSecretWire {
+                name: "password".to_string(),
+                set_at_ms: 1_700_000_000_000,
+                set_by: Some("u-1".to_string()),
+                set_by_label: Some("Anna Kowalska".to_string()),
+            }],
+            status: vec![BusBridgeNodeStatusWire {
+                node_id: "node-a".to_string(),
+                node_label: "Serwer A".to_string(),
+                is_local: true,
+                ts_ms: 1_700_000_100_000,
+                stale: false,
+                generation: 3,
+                state: "running".to_string(),
+                since_ms: 1_700_000_000_000,
+                detail: None,
+                cert_expires_ms: Some(1_800_000_000_000),
+                routes: vec![sample_route_status()],
+                protocol: Some("mqtt 5".to_string()),
+            }],
+            status_complete: true,
+        }
+    }
+
+    #[test]
+    fn bridge_requests_and_responses_round_trip() {
+        round_trip(BusPayload::BridgeListRequest {});
+        round_trip(BusPayload::BridgeListResponse {
+            bridges: vec![BusBridgeSummaryWire {
+                bridge_id: "b0b0b0b0-0000-4000-8000-000000000001".to_string(),
+                name: "mqtt-szpital".to_string(),
+                kind: "mqtt".to_string(),
+                environment: "prod".to_string(),
+                enabled: true,
+                key_uid: "915d69e7-0000-4000-8000-000000000001".to_string(),
+                address: "mqtt.szpital.local:8883".to_string(),
+                extra_hosts: 2,
+                tls_mode: "server".to_string(),
+                routes_out: 2,
+                routes_in: 1,
+                state: "running".to_string(),
+                state_since_ms: 5,
+                state_detail: None,
+                hosting_nodes: 1,
+                lag_total: 31_880,
+                msgs_total: 99,
+                reported_at_ms: 7,
+                last_error: None,
+                created_at_ms: 1,
+                updated_at_ms: 2,
+                created_by_label: None,
+            }],
+            blockers: vec![BusBridgeBlockerWire {
+                node_id: "node-b".to_string(),
+                node_label: "Serwer B".to_string(),
+                reason: "lacks_bridge_support".to_string(),
+            }],
+            status_complete: true,
+        });
+        round_trip(BusPayload::BridgeGetRequest {
+            bridge_id: "b".to_string(),
+        });
+        round_trip(BusPayload::BridgeGetResponse {
+            bridge: sample_bridge_detail(),
+        });
+        round_trip(BusPayload::BridgeCreateRequest {
+            config: sample_bridge_config(),
+            confirm_unencrypted: true,
+        });
+        round_trip(BusPayload::BridgeCreateResponse {
+            bridge: sample_bridge_detail(),
+        });
+        round_trip(BusPayload::BridgeUpdateRequest {
+            bridge_id: "b".to_string(),
+            config: sample_bridge_config(),
+            expected_updated_at_ms: 2,
+            confirm_unencrypted: false,
+        });
+        round_trip(BusPayload::BridgeUpdateResponse {
+            bridge: sample_bridge_detail(),
+            secrets_cleared: true,
+        });
+        round_trip(BusPayload::BridgeDeleteRequest {
+            bridge_id: "b".to_string(),
+            confirm_name: "mqtt-szpital".to_string(),
+        });
+        round_trip(BusPayload::BridgeDeleteResponse {
+            removal: BusBridgeRemovalWire {
+                key_uid: "k".to_string(),
+                rights_removed: 3,
+                policies_removed: 1,
+                key_kept: false,
+            },
+        });
+        round_trip(BusPayload::BridgeSetEnabledRequest {
+            bridge_id: "b".to_string(),
+            enabled: true,
+        });
+        round_trip(BusPayload::BridgeSetEnabledResponse {
+            bridge: sample_bridge_detail(),
+        });
+        round_trip(BusPayload::BridgeSecretSetRequest {
+            bridge_id: "b".to_string(),
+            name: "password".to_string(),
+            value: BusBridgeSecretValue::new("hunter2"),
+        });
+        round_trip(BusPayload::BridgeSecretSetResponse {
+            secrets: sample_bridge_detail().secrets,
+        });
+        round_trip(BusPayload::BridgeSecretClearRequest {
+            bridge_id: "b".to_string(),
+            name: "password".to_string(),
+        });
+        round_trip(BusPayload::BridgeSecretClearResponse { secrets: vec![] });
+        round_trip(BusPayload::BridgeRouteSetRequest {
+            bridge_id: "b".to_string(),
+            route: sample_bridge_config().routes.remove(0),
+            expected_updated_at_ms: 2,
+        });
+        round_trip(BusPayload::BridgeRouteSetResponse {
+            bridge: sample_bridge_detail(),
+            route_id: "r".to_string(),
+        });
+        round_trip(BusPayload::BridgeRouteRemoveRequest {
+            bridge_id: "b".to_string(),
+            route_id: "r".to_string(),
+            expected_updated_at_ms: 2,
+        });
+        round_trip(BusPayload::BridgeRouteRemoveResponse {
+            bridge: sample_bridge_detail(),
+        });
+        round_trip(BusPayload::BridgeStatusRequest {
+            bridge_id: "b".to_string(),
+            include_history: true,
+            include_journal: true,
+        });
+        round_trip(BusPayload::BridgeStatusResponse {
+            bridge_id: "b".to_string(),
+            status: sample_bridge_detail().status,
+            status_complete: true,
+            history: vec![BusBridgeHistoryPointWire {
+                ts_ms: 1,
+                lag: 2,
+                out_msgs: 3,
+                in_msgs: 4,
+                errors: 5,
+            }],
+            journal: vec![BusBridgeJournalEntryWire {
+                ts: "2026-12-02 10:00:00".to_string(),
+                action: "bus.bridge.enable".to_string(),
+                actor_label: Some("Tomasz Nowak".to_string()),
+                details: "name=mqtt-szpital".to_string(),
+            }],
+        });
+        round_trip(BusPayload::BridgeTestRequest {
+            bridge_id: None,
+            draft: Some(sample_bridge_config()),
+            secrets: vec![BusBridgeSecretInputWire {
+                name: "password".to_string(),
+                value: BusBridgeSecretValue::new("hunter2"),
+            }],
+        });
+        round_trip(BusPayload::BridgeTestResponse {
+            ok: false,
+            node_id: "node-a".to_string(),
+            node_label: "Serwer A".to_string(),
+            steps: vec![BusBridgeTestStepWire {
+                step: "driver".to_string(),
+                ok: false,
+                ms: 0,
+                message_code: "driver_unavailable".to_string(),
+                hint_code: "driver_unavailable".to_string(),
+                detail: "kind=mqtt".to_string(),
+            }],
+        });
+    }
+
+    /// Optional fields of a request from a client that predates them decode
+    /// to their defaults, and a route that says nothing about `enabled` is on.
+    #[test]
+    fn bridge_fields_default_when_absent() {
+        #[derive(SerdeSerialize)]
+        struct LegacyRoute {
+            direction: String,
+            topic: String,
+        }
+        #[derive(SerdeSerialize)]
+        struct LegacyConfig {
+            name: String,
+            kind: String,
+            routes: Vec<LegacyRoute>,
+        }
+        #[derive(SerdeSerialize)]
+        enum LegacyBusPayload {
+            BridgeCreateRequest { config: LegacyConfig },
+            BridgeStatusRequest { bridge_id: String },
+            BridgeTestRequest {},
+        }
+        let encode = |payload: LegacyBusPayload| crate::cbor::encode(&payload).expect("encode");
+        let decoded: BusPayload = crate::cbor::decode(&encode(LegacyBusPayload::BridgeCreateRequest {
+            config: LegacyConfig {
+                name: "b".to_string(),
+                kind: "mqtt".to_string(),
+                routes: vec![LegacyRoute {
+                    direction: "in".to_string(),
+                    topic: "t".to_string(),
+                }],
+            },
+        }))
+        .expect("decode");
+        let BusPayload::BridgeCreateRequest {
+            config,
+            confirm_unencrypted,
+        } = decoded
+        else {
+            panic!("expected a create request");
+        };
+        assert!(!confirm_unencrypted);
+        assert_eq!(config.environment, "");
+        assert_eq!(config.endpoint_json, "");
+        assert!(config.routes[0].enabled && config.routes[0].route_id.is_empty());
+
+        let decoded: BusPayload = crate::cbor::decode(&encode(LegacyBusPayload::BridgeStatusRequest {
+            bridge_id: "b".to_string(),
+        }))
+        .expect("decode");
+        assert_eq!(
+            decoded,
+            BusPayload::BridgeStatusRequest {
+                bridge_id: "b".to_string(),
+                include_history: false,
+                include_journal: false,
+            }
+        );
+        let decoded: BusPayload =
+            crate::cbor::decode(&encode(LegacyBusPayload::BridgeTestRequest {})).expect("decode");
+        assert_eq!(
+            decoded,
+            BusPayload::BridgeTestRequest {
+                bridge_id: None,
+                draft: None,
+                secrets: vec![],
+            }
+        );
+    }
+
+    /// A secret never shows in `Debug`, which is what a log line or a failed
+    /// assertion prints, and no response type has a field that could hold one.
+    #[test]
+    fn a_bridge_secret_is_redacted_in_debug_output() {
+        let request = BusPayload::BridgeSecretSetRequest {
+            bridge_id: "b".to_string(),
+            name: "password".to_string(),
+            value: BusBridgeSecretValue::new("hunter2-very-secret"),
+        };
+        assert!(!format!("{request:?}").contains("hunter2"));
+        let test = BusPayload::BridgeTestRequest {
+            bridge_id: None,
+            draft: None,
+            secrets: vec![BusBridgeSecretInputWire {
+                name: "password".to_string(),
+                value: BusBridgeSecretValue::new("hunter2-very-secret"),
+            }],
+        };
+        assert!(!format!("{test:?}").contains("hunter2"));
+    }
+
+    /// A subject entry from a peer built before `bridge_name` decodes to "no
+    /// bridge".
+    #[test]
+    fn subject_wire_without_bridge_name_decodes() {
+        #[derive(SerdeSerialize)]
+        struct LegacySubject {
+            subject_type: String,
+            subject_id: String,
+            label: String,
+        }
+        let bytes = crate::cbor::encode(&LegacySubject {
+            subject_type: "user".to_string(),
+            subject_id: "u".to_string(),
+            label: "L".to_string(),
+        })
+        .expect("encode");
+        let decoded: BusSubjectWire = crate::cbor::decode(&bytes).expect("decode");
+        assert_eq!(decoded.bridge_name, None);
+        assert_eq!(decoded.member_count, None);
+    }
+
     /// ciborium tags `BusPayload` by variant NAME, so a rename breaks every
     /// deployed dashboard while each round trip above stays green (it
     /// re-encodes with the new name). The full list, in declaration order,
@@ -4253,6 +5069,30 @@ mod tests {
             "LeaderBalancePlanResponse",
             "LeaderBalanceApplyRequest",
             "LeaderBalanceApplyResponse",
+            "BridgeListRequest",
+            "BridgeListResponse",
+            "BridgeGetRequest",
+            "BridgeGetResponse",
+            "BridgeCreateRequest",
+            "BridgeCreateResponse",
+            "BridgeUpdateRequest",
+            "BridgeUpdateResponse",
+            "BridgeDeleteRequest",
+            "BridgeDeleteResponse",
+            "BridgeSetEnabledRequest",
+            "BridgeSetEnabledResponse",
+            "BridgeSecretSetRequest",
+            "BridgeSecretSetResponse",
+            "BridgeSecretClearRequest",
+            "BridgeSecretClearResponse",
+            "BridgeRouteSetRequest",
+            "BridgeRouteSetResponse",
+            "BridgeRouteRemoveRequest",
+            "BridgeRouteRemoveResponse",
+            "BridgeStatusRequest",
+            "BridgeStatusResponse",
+            "BridgeTestRequest",
+            "BridgeTestResponse",
         ];
         assert_eq!(
             live, pinned,

@@ -637,6 +637,42 @@ pub struct ApiKeySummary {
     /// Count of `resource_permissions` rows scoped to this key (general keys).
     pub scope_count: u32,
     pub is_active: bool,
+    /// The key's rights on TentaBus topics (`resource_type = 'topic'`), for the
+    /// "Zakres" column and the by-resource view. Empty on a peer built before
+    /// this field existed.
+    #[serde(default)]
+    pub topic_rights: Vec<ApiKeyTopicRight>,
+    /// The key belongs to a bridge: its verifier is the bridge's no-token
+    /// placeholder (never decided by the key's name). Such a key can be
+    /// deactivated but is never rotated or deleted by hand.
+    #[serde(default)]
+    pub bridge_locked: bool,
+    /// The bridge the key acts for, when this node holds its row.
+    #[serde(default)]
+    pub bridge: Option<ApiKeyBridgeRef>,
+}
+
+/// One topic right of a general key, decoded from its resource id.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ApiKeyTopicRight {
+    /// The TentaBus instance the topic belongs to.
+    pub instance_id: String,
+    pub org_id: String,
+    pub topic: String,
+    /// 'read' | 'write' | 'admin' | '*'.
+    pub action: String,
+    /// 'allow' | 'deny'.
+    pub access_level: String,
+}
+
+/// The bridge a bridge key acts for.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ApiKeyBridgeRef {
+    pub instance_id: String,
+    pub bridge_id: String,
+    pub name: String,
+    /// 'kafka' | 'mqtt' | 'amqp'.
+    pub kind: String,
 }
 
 /// One resource entry on a general key's explicit allowlist at creation time.
@@ -8675,6 +8711,11 @@ pub enum MessageBody {
     },
     ApiKeyScopeListResponse {
         entries: Vec<PermissionEntry>,
+        /// As `ApiKeySummary::bridge_locked` / `bridge`.
+        #[serde(default)]
+        bridge_locked: bool,
+        #[serde(default)]
+        bridge: Option<ApiKeyBridgeRef>,
     },
     /// Sets one allow/deny scope entry for a general key. `action` is required
     /// ('read' | 'write') for `bus_schema_registry` and absent otherwise.
@@ -9485,6 +9526,20 @@ mod tests {
                 subject_label: None,
                 scope_count: 2,
                 is_active: true,
+                topic_rights: vec![ApiKeyTopicRight {
+                    instance_id: "tentabus-00000001".to_string(),
+                    org_id: "org-1".to_string(),
+                    topic: "wyniki-badan".to_string(),
+                    action: "read".to_string(),
+                    access_level: "allow".to_string(),
+                }],
+                bridge_locked: true,
+                bridge: Some(ApiKeyBridgeRef {
+                    instance_id: "tentabus-00000001".to_string(),
+                    bridge_id: "b".to_string(),
+                    name: "mqtt-szpital".to_string(),
+                    kind: "mqtt".to_string(),
+                }),
             }],
         };
         assert_eq!(round_trip(list.clone()), list);
@@ -9580,6 +9635,8 @@ mod tests {
                 access_level: "allow".to_string(),
                 action: "read".to_string(),
             }],
+            bridge_locked: false,
+            bridge: None,
         };
         assert_eq!(round_trip(listed.clone()), listed);
     }

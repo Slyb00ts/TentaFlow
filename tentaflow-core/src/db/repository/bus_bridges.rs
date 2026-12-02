@@ -772,6 +772,8 @@ pub struct LocalSecretAudit<'a> {
     pub action: &'a str,
     pub actor_user_id: Option<&'a str>,
     pub node_id: Option<&'a str>,
+    /// Why, as a stable token (`hosts_changed`); `None` for an operator's own write.
+    pub reason: Option<&'a str>,
 }
 
 fn held_secret_hlc_tx(
@@ -879,7 +881,10 @@ pub fn bus_bridge_secret_put_local(
             None,
             audit.action,
             Some(&format!("bridge:{}", secret.bridge_id)),
-            Some(&format!("secret={}", secret.name)),
+            Some(&match audit.reason {
+                Some(reason) => format!("secret={} reason={reason}", secret.name),
+                None => format!("secret={}", secret.name),
+            }),
             None,
             audit.node_id,
         )?;
@@ -1051,6 +1056,7 @@ mod tests {
             action: "bus.bridge.secret_set",
             actor_user_id: None,
             node_id: None,
+            reason: None,
         };
         assert_eq!(
             bus_bridge_secret_put_local(&db, &secret, &audit).unwrap(),

@@ -3656,7 +3656,7 @@ mod tests {
         )
         .expect("scope list")
         {
-            MessageBody::ApiKeyScopeListResponse { entries } => {
+            MessageBody::ApiKeyScopeListResponse { entries, .. } => {
                 let mut rows: Vec<_> = entries
                     .into_iter()
                     .map(|e| (e.resource_type, e.action))

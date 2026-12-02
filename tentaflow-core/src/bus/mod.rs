@@ -2371,6 +2371,23 @@ impl ScanBudget {
 /// of its own (unlike `publish`, which has `QuotaManager`) to fall back on.
 pub const PEEK_MAX_RECORDS: usize = 100;
 
+/// How many of the newest records of the bridge status topic a status read
+/// looks at: a few rounds of every bridge of every node, with room to spare.
+const BRIDGE_STATUS_READ_RECORDS: usize = 300;
+/// Largest window a status read takes, whatever the number of reporters.
+const BRIDGE_STATUS_READ_RECORDS_MAX: usize = 50_000;
+/// A node publishes one record per bridge about every 5 s; the window holds
+/// the last few rounds of every `(bridge, node)` pair, so a status read never
+/// sees only the busy ones and shows a quiet bridge as unreported.
+const BRIDGE_STATUS_ROUNDS: usize = 6;
+
+/// Records to read back for `expected_reporters` `(bridge, node)` pairs.
+fn bridge_status_window(expected_reporters: usize) -> usize {
+    expected_reporters
+        .saturating_mul(BRIDGE_STATUS_ROUNDS)
+        .clamp(BRIDGE_STATUS_READ_RECORDS, BRIDGE_STATUS_READ_RECORDS_MAX)
+}
+
 /// `peek`'s hard ceiling on total payload bytes per call - see
 /// `PEEK_MAX_RECORDS`'s doc.
 pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
@@ -2894,6 +2911,17 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// coordinator with no view of its peers keeps every topic on the node
     /// that creates it.
     fn node_forwarding(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        let _ = probe_within;
+        vec![NodeForwarding::Unknown; nodes.len()]
+    }
+    /// Whether each of `nodes` advertises bridge support
+    /// (`frames::BUS_FEATURE_BRIDGES`): `Capable` when it does (this node
+    /// always does), `Lacking` when it answered and does not (an older build),
+    /// `NotAMember` when it hosts no such instance and `Unknown` when it did
+    /// not answer in time. A node never heard from is asked for at most
+    /// `probe_within` in all. Defaulted to `Unknown` for everything, so a
+    /// coordinator with no view of its peers vouches for none of them.
+    fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
         let _ = probe_within;
         vec![NodeForwarding::Unknown; nodes.len()]
     }
@@ -4662,6 +4690,17 @@ impl BusService {
     /// possible. Returns an owned `TopicConfig` (cloned from the
     /// cached `Arc` on a hit) rather than the `Arc` itself, so every
     /// existing call site's `&TopicConfig` usage keeps working unchanged.
+    /// The largest payload `publish` takes for `topic` (its `max_inline_bytes`),
+    /// for callers that must not hand the engine, or the dead letters of the
+    /// topic (which inherit the limit), what they would refuse.
+    pub fn topic_max_inline_bytes(
+        &self,
+        org_id: &str,
+        topic: &str,
+    ) -> Result<usize, BusServiceError> {
+        self.topic_config(org_id, topic).map(|c| c.max_inline_bytes)
+    }
+
     fn topic_config(
         &self,
         org_id: &str,
@@ -9549,6 +9588,76 @@ impl BusService {
             },
         )?;
         Ok(())
+    }
+
+    /// The newest records of `__bus.bridge-status` of `org_id` as this node
+    /// holds them: `(key, payload)` per record, oldest first, from the last
+    /// `bridge_status_window` records (scaled by the expected reporters) of the
+    /// topic's one partition. The
+    /// topic is read as the broker itself (like the publish), straight from
+    /// the local log or replica, so a status poll writes no browse audit row,
+    /// and a node with no replica of the topic reads nothing. An org with no
+    /// status topic yet reads as empty.
+    pub fn read_bridge_status(
+        &self,
+        org_id: &str,
+        expected_reporters: usize,
+    ) -> Result<Vec<(String, Vec<u8>)>, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        if topics::get_topic(
+            &self.db,
+            self.instance_id(),
+            org_id,
+            topics::BRIDGE_STATUS_TOPIC_NAME,
+        )?
+        .is_none()
+        {
+            return Ok(Vec::new());
+        }
+        let ctx = BusCallContext {
+            instance_id: self.typed_instance_id(),
+            org_id: org_id.to_string(),
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: ActorKind::System,
+            correlation_id: None,
+            origin: "bus.bridge.status".to_string(),
+        };
+        let topic = topics::BRIDGE_STATUS_TOPIC_NAME;
+        let (_, part, served_by) = self.peek_partition(&ctx, topic, 0)?;
+        let mut out = Vec::new();
+        let mut from = read_stable(&part, served_by, || {
+            let reader = part.open_reader();
+            let high = read_bound(&part, &reader, served_by);
+            Ok(high
+                .saturating_sub(bridge_status_window(expected_reporters) as u64)
+                .max(reader.earliest_offset()))
+        })?;
+        loop {
+            let page = read_stable(&part, served_by, || {
+                Self::peek_page(
+                    &part,
+                    served_by,
+                    topic,
+                    0,
+                    from,
+                    PEEK_MAX_RECORDS,
+                    PEEK_MAX_BYTES,
+                    None,
+                    &mut ScanBudget::default(),
+                )
+            })?;
+            let Some(last) = page.records.last().map(|r| r.offset) else {
+                break;
+            };
+            for record in page.records {
+                if let Some(key) = record.key.as_deref().and_then(|k| std::str::from_utf8(k).ok())
+                {
+                    out.push((key.to_string(), record.payload.to_vec()));
+                }
+            }
+            from = last + 1;
+        }
+        Ok(out)
     }
 
     /// Whether `handle` still matches this engine and its topics: the engine
@@ -30071,5 +30180,14 @@ mod tests {
             let _ = peek_one(&svc, &ctx, "bytes.topic", 0);
             assert!(svc.binary_projector.is_untouched());
         }
+    }
+
+    /// The status read window grows with the pairs that report, inside bounds.
+    #[test]
+    fn the_bridge_status_window_scales_with_the_reporters() {
+        assert_eq!(bridge_status_window(0), BRIDGE_STATUS_READ_RECORDS);
+        assert_eq!(bridge_status_window(10), BRIDGE_STATUS_READ_RECORDS);
+        assert_eq!(bridge_status_window(100), 100 * BRIDGE_STATUS_ROUNDS);
+        assert_eq!(bridge_status_window(usize::MAX), BRIDGE_STATUS_READ_RECORDS_MAX);
     }
 }

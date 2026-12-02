@@ -1262,4 +1262,46 @@ export const requests = {
   encodeSlaBreachListRequest: (flowId, openOnly, offset, limit, orgId) => encode('SlaBody', 'BreachListRequest', {
     flow_id: flowId ?? null, open_only: Boolean(openOnly), offset: offset ?? 0, limit: limit ?? 0, org_id: orgId ?? null,
   }),
+  // ----- TentaBus bridges (M5-0e): the open sections of a bridge travel as JSON text -----
+  encodeBusBridgeListRequest: (instanceId) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeListRequest: {} } }),
+  encodeBusBridgeGetRequest: (instanceId, bridgeId) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeGetRequest: { bridge_id: bridgeId } } }),
+  encodeBusBridgeCreateRequest: (instanceId, config, confirmUnencrypted) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeCreateRequest: { config: bridgeConfig(config), confirm_unencrypted: Boolean(confirmUnencrypted) } } }),
+  encodeBusBridgeUpdateRequest: (instanceId, bridgeId, config, expectedUpdatedAtMs, confirmUnencrypted) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeUpdateRequest: { bridge_id: bridgeId, config: bridgeConfig(config), expected_updated_at_ms: expectedUpdatedAtMs, confirm_unencrypted: Boolean(confirmUnencrypted) } } }),
+  encodeBusBridgeDeleteRequest: (instanceId, bridgeId, confirmName) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeDeleteRequest: { bridge_id: bridgeId, confirm_name: confirmName } } }),
+  encodeBusBridgeSetEnabledRequest: (instanceId, bridgeId, enabled) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeSetEnabledRequest: { bridge_id: bridgeId, enabled: Boolean(enabled) } } }),
+  encodeBusBridgeSecretSetRequest: (instanceId, bridgeId, name, value) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeSecretSetRequest: { bridge_id: bridgeId, name, value: { value: need(value, 'value') } } } }),
+  encodeBusBridgeSecretClearRequest: (instanceId, bridgeId, name) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeSecretClearRequest: { bridge_id: bridgeId, name } } }),
+  encodeBusBridgeRouteSetRequest: (instanceId, bridgeId, route, expectedUpdatedAtMs) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeRouteSetRequest: { bridge_id: bridgeId, route: bridgeRoute(route), expected_updated_at_ms: expectedUpdatedAtMs } } }),
+  encodeBusBridgeRouteRemoveRequest: (instanceId, bridgeId, routeId, expectedUpdatedAtMs) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeRouteRemoveRequest: { bridge_id: bridgeId, route_id: routeId, expected_updated_at_ms: expectedUpdatedAtMs } } }),
+  encodeBusBridgeStatusRequest: (instanceId, bridgeId, includeHistory, includeJournal) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeStatusRequest: { bridge_id: bridgeId, include_history: Boolean(includeHistory), include_journal: Boolean(includeJournal) } } }),
+  encodeBusBridgeTestRequest: (instanceId, bridgeId, draft, secrets) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeTestRequest: { bridge_id: bridgeId ?? null, draft: draft == null ? null : bridgeConfig(draft), secrets: (secrets ?? []).map((s) => ({ name: need(s.name, 'secret name'), value: { value: need(s.value, 'secret value') } })) } } }),
 };
+
+// ----- TentaBus bridges (M5-0e) -------------------------------------------------
+// The sections a bridge keeps open (endpoint, tls, auth, limits; a route's external, mapping, loop guard and on-reject) travel as JSON text: an object
+// becomes text here, text and "" (none) pass through.
+const need = (value, label) => {
+  if (value == null || value === '') throw new Error(`bus bridge request requires a non-empty ${label}`);
+  return value;
+};
+const jsonText = (value) => (value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value));
+const bridgeRoute = (route) => ({
+  route_id: route.routeId ?? route.route_id ?? '',
+  direction: route.direction,
+  topic: route.topic,
+  enabled: route.enabled ?? true,
+  external_json: jsonText(route.external ?? route.externalJson ?? route.external_json),
+  mapping_json: jsonText(route.mapping ?? route.mappingJson ?? route.mapping_json),
+  loop_guard_json: jsonText(route.loopGuard ?? route.loopGuardJson ?? route.loop_guard_json),
+  on_reject_json: jsonText(route.onReject ?? route.onRejectJson ?? route.on_reject_json),
+});
+const bridgeConfig = (config) => ({
+  name: config.name,
+  kind: config.kind,
+  environment: config.environment ?? '',
+  endpoint_json: jsonText(config.endpoint ?? config.endpointJson ?? config.endpoint_json),
+  tls_json: jsonText(config.tls ?? config.tlsJson ?? config.tls_json),
+  auth_json: jsonText(config.auth ?? config.authJson ?? config.auth_json),
+  limits_json: jsonText(config.limits ?? config.limitsJson ?? config.limits_json),
+  routes: (config.routes ?? []).map(bridgeRoute),
+});

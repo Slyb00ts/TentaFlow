@@ -85,6 +85,15 @@ pub const BUS_FEATURE_TRANSFER_FORWARD: u32 = 1 << 2;
 /// lead a topic of a spread, and a build before this bit still does that.
 pub const BUS_FEATURE_COMMIT_FORWARD: u32 = 1 << 3;
 
+/// `bus_features` bit: this build knows bridges to external systems: the
+/// `core.bus_bridge` ledger resource and the protected bridge key (its key
+/// screens never rotate or delete a key whose verifier is the bridge
+/// placeholder, and its materializer keeps the bridge rows). Not part of
+/// `BUS_FEATURES_FORWARDING`: it says nothing about forwarding. A bridge is
+/// created only when every node of the instance advertises it
+/// (`ReplicationCoordinator::node_bridge_support`).
+pub const BUS_FEATURE_BRIDGES: u32 = 1 << 4;
+
 /// What a node must advertise to lead a topic of a spread (`BusService::
 /// create_topic`) and to take part in moving leaders: the nodes that do not
 /// lead a topic hand it their writes, stateless reads and leadership
@@ -94,7 +103,8 @@ pub const BUS_FEATURES_FORWARDING: u32 =
     BUS_FEATURE_PRODUCE_FORWARD | BUS_FEATURE_CONSUME_FORWARD | BUS_FEATURE_TRANSFER_FORWARD;
 
 /// Every feature bit this build advertises.
-pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD;
+pub const LOCAL_BUS_FEATURES: u32 =
+    BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD | BUS_FEATURE_BRIDGES;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -1696,8 +1706,9 @@ mod tests {
         );
         assert_eq!(
             LOCAL_BUS_FEATURES,
-            BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD
+            BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD | BUS_FEATURE_BRIDGES
         );
+        assert_eq!(BUS_FEATURE_BRIDGES, 1 << 4);
     }
 
     /// The commit bit is advertised, but a leader without it can still lead a

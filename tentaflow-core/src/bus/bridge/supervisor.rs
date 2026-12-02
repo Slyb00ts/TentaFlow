@@ -41,6 +41,7 @@ use crate::bus::{BusCallContext, BusService};
 use crate::crypto::SettingsCipher;
 use crate::db::repository::bus_bridges::DbBusBridge;
 
+use super::audit::{self, BridgeAudit};
 use super::backoff::{Clock, SystemClock};
 use super::driver::{DriverFactory, DriverSpec, SharedConnection, UnavailableDriverFactory};
 use super::mapping::{RouteMapping, WireIdentity};
@@ -54,6 +55,8 @@ use super::{pump_in, pump_out, BRIDGE_ORIGIN};
 /// How long one pump gets to end after it was told to stop, before it is
 /// dropped at its next await point.
 const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
+/// How long the sources get to drop what they keep for a route that is gone.
+const DISCARD_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy)]
 pub struct SupervisorConfig {
@@ -90,6 +93,13 @@ struct PumpHandle {
     cancel: CancellationToken,
     join: JoinHandle<()>,
     stats: Arc<PumpStats>,
+}
+
+/// Which in routes of a retired entry the source is to forget.
+struct Discard {
+    bridge_id: String,
+    /// The routes that stay (even switched off): everything else is gone.
+    kept: HashSet<String>,
 }
 
 /// A route as the snapshot shows it when no pump speaks for it.
@@ -183,6 +193,9 @@ pub struct BridgeSupervisor {
     /// Held by the tick loop for as long as it lives: a supervisor started for
     /// an instance that is being re-enabled waits here for the one before it.
     instance_lock: Arc<tokio::sync::Mutex<()>>,
+    /// What the windowed audit rows (`bus.bridge.state`, `delivery_failed`,
+    /// `loop_dropped`) have already reported.
+    audit: BridgeAudit,
 }
 
 fn now_ms() -> i64 {
@@ -263,6 +276,7 @@ impl BridgeSupervisor {
             cancel: CancellationToken::new(),
             task: parking_lot::Mutex::new(None),
             instance_lock,
+            audit: BridgeAudit::default(),
         })
     }
 
@@ -346,10 +360,16 @@ impl BridgeSupervisor {
         }
         let local = self.svc.local_db().clone();
         let ids: Vec<String> = gone.iter().map(|((_, id), _)| id.clone()).collect();
-        futures::future::join_all(
-            gone.into_iter()
-                .map(|(_, e)| Self::retire(e, PUMP_STOP_BUDGET)),
-        )
+        futures::future::join_all(gone.into_iter().map(|((_, bridge_id), e)| {
+            Self::retire_with(
+                e,
+                PUMP_STOP_BUDGET,
+                Some(Discard {
+                    bridge_id,
+                    kept: HashSet::new(),
+                }),
+            )
+        }))
         .await;
         // A deleted bridge leaves nothing behind on this node.
         let _ = blocking(move || {
@@ -543,6 +563,7 @@ impl BridgeSupervisor {
         let cert_expires = built.as_ref().and_then(|b| b.earliest_not_after_ms);
         let spec = DriverSpec {
             kind: cfg.kind,
+            instance_id: row.instance_id.clone(),
             bridge_id: row.bridge_id.clone(),
             endpoint: cfg.endpoint.clone(),
             auth: cfg.auth.clone(),
@@ -592,10 +613,16 @@ impl BridgeSupervisor {
                     return;
                 }
             };
-            // The old pumps are gone before the new ones can start.
+            // The old pumps are gone before the new ones can start. An in route
+            // the edit removed loses its session at the source, through the
+            // old connection (the new entry has no pumps to diff against).
             let old = self.state.lock().bridges.remove(key);
             if let Some(old) = old {
-                Self::retire(old, PUMP_STOP_BUDGET).await;
+                let discard = Discard {
+                    bridge_id: row.bridge_id.clone(),
+                    kept: cfg.routes.iter().map(|r| r.route_id.clone()).collect(),
+                };
+                Self::retire_with(old, PUMP_STOP_BUDGET, Some(discard)).await;
             }
             let now = now_ms();
             let refused = {
@@ -822,7 +849,39 @@ impl BridgeSupervisor {
 
     /// Cancels the pumps of `entry` (and waits for them, in parallel, up to
     /// `budget` each, then drops what is left) and closes its connection.
-    async fn retire(mut entry: Entry, budget: Duration) {
+    async fn retire(entry: Entry, budget: Duration) {
+        Self::retire_with(entry, budget, None).await;
+    }
+
+    /// `retire`. With `discard` (the bridge is deleted, or one of its routes
+    /// is gone from an edited configuration) the source is told, once the pumps
+    /// have ended and before the connection is closed, that the in routes of
+    /// the entry that are not in `discard.kept` are gone for good, so it can
+    /// drop what it keeps for them (an MQTT session). A route that is only
+    /// switched off is in `kept`: it keeps its session.
+    async fn retire_with(mut entry: Entry, budget: Duration, discard: Option<Discard>) {
+        let gone_routes: Vec<String> = match &discard {
+            Some(discard) => {
+                let mut ids: Vec<String> = entry
+                    .pumps
+                    .iter()
+                    .filter(|(_, p)| p.direction == RouteDirection::In)
+                    .map(|(id, _)| id.clone())
+                    .chain(
+                        entry
+                            .routes
+                            .iter()
+                            .filter(|r| r.direction == RouteDirection::In)
+                            .map(|r| r.route_id.clone()),
+                    )
+                    .filter(|id| !discard.kept.contains(id))
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                ids
+            }
+            None => Vec::new(),
+        };
         let mut joins: Vec<JoinHandle<()>> = Vec::new();
         for (_, pump) in entry.pumps.drain() {
             pump.cancel.cancel();
@@ -837,6 +896,25 @@ impl BridgeSupervisor {
         }))
         .await;
         if let Some(conn) = entry.conn.take() {
+            if !gone_routes.is_empty() {
+                let routes: Vec<super::driver::DriverRoute> = gone_routes
+                    .iter()
+                    .map(|id| super::driver::DriverRoute {
+                        route_id: id.clone(),
+                        external: serde_json::Value::Null,
+                    })
+                    .collect();
+                let _ = tokio::time::timeout(
+                    DISCARD_BUDGET,
+                    futures::future::join_all(routes.iter().map(|route| conn.discard(route))),
+                )
+                .await;
+                if let Some(discard) = &discard {
+                    for id in &gone_routes {
+                        pump_in::forget_route_lock(&discard.bridge_id, id);
+                    }
+                }
+            }
             let _ = tokio::time::timeout(budget, conn.close()).await;
         }
     }
@@ -930,6 +1008,7 @@ impl BridgeSupervisor {
                         since_ms,
                         detail,
                         cert_expires_ms: entry.cert_expires_ms,
+                        protocol: entry.conn.as_ref().and_then(|conn| conn.protocol()),
                         routes,
                     },
                 )
@@ -1035,6 +1114,26 @@ impl BridgeSupervisor {
         .await;
     }
 
+    /// The windowed audit rows of this node's bridges (see `audit`).
+    async fn record_audit(&self) {
+        let rows = self.audit.observe(&self.snapshots(), now_ms());
+        self.write_audit(rows).await;
+    }
+
+    async fn write_audit(&self, rows: Vec<audit::AuditRow>) {
+        if rows.is_empty() {
+            return;
+        }
+        let db = self.svc.db().clone();
+        let node_id = self.node_id();
+        let _ = blocking(move || {
+            for row in rows {
+                audit::write_row(&db, &node_id, &row);
+            }
+        })
+        .await;
+    }
+
     pub(crate) async fn housekeeping(&self) {
         let (publish, sample) = {
             let mut st = self.state.lock();
@@ -1051,6 +1150,7 @@ impl BridgeSupervisor {
             )
         };
         self.record_local(sample).await;
+        self.record_audit().await;
         // While replication is awaited, nothing is written to the bus: with no
         // coordinator a publish takes the local single-node path and could even
         // create the status topic without a placement. The local rows above are
@@ -1130,6 +1230,8 @@ impl BridgeSupervisor {
             .saturating_duration_since(tokio::time::Instant::now())
             .max(Duration::from_millis(1));
         futures::future::join_all(entries.into_iter().map(|e| Self::retire(e, left))).await;
+        // What is still folded is written now: nothing observes it later.
+        self.write_audit(self.audit.flush_all()).await;
     }
 
     pub fn is_closed(&self) -> bool {
@@ -1218,6 +1320,32 @@ fn factory_slot() -> &'static parking_lot::RwLock<Arc<dyn DriverFactory>> {
 /// bridge shows `driver_unavailable`.
 pub fn set_driver_factory(factory: Arc<dyn DriverFactory>) {
     *factory_slot().write() = factory;
+}
+
+/// The factory bridges connect through now (the connection test uses the same).
+pub fn driver_factory() -> Arc<dyn DriverFactory> {
+    factory_slot().read().clone()
+}
+
+/// The kinds the registered factory can connect, as the tokens of
+/// `BridgeKind::as_str`; empty while no driver is registered.
+pub fn registered_kinds() -> Vec<String> {
+    driver_factory()
+        .kinds()
+        .into_iter()
+        .map(|kind| kind.as_str().to_string())
+        .collect()
+}
+
+/// What the bridges running on this node say about themselves right now, for
+/// the engine of `instance_id`: `(org_id, snapshot)` per bridge. Fresher than
+/// the record this node published to the status topic a few seconds ago.
+/// Empty when no supervisor runs for the instance.
+pub fn local_snapshots(instance_id: &str) -> Vec<(String, BridgeSnapshot)> {
+    registry()
+        .get(instance_id)
+        .map(|supervisor| supervisor.snapshots())
+        .unwrap_or_default()
 }
 
 /// Starts the supervisor of an engine (a no-op when there already is one or

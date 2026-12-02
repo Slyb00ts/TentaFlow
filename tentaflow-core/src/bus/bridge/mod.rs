@@ -13,18 +13,24 @@
 // =============================================================================
 
 pub mod addr_guard;
+pub mod audit;
 pub mod backoff;
 pub mod driver;
 pub mod mapping;
 pub mod model;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod mqtt;
 pub mod pump;
 pub mod pump_in;
 pub mod pump_out;
 pub mod status;
 pub mod store;
 pub mod supervisor;
+pub mod test_connection;
 pub mod tls;
 
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod mqtt_tests;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(test)]
@@ -37,3 +43,13 @@ pub const KEY_NAME_PREFIX: &str = "Mostek: ";
 pub const BRIDGE_ORIGIN: &str = "bridge";
 
 pub use crate::db::repository::bus_bridges::{BridgeRepoError, NO_TOKEN_VERIFIER_PREFIX};
+
+/// Registers the drivers this build has with the runtime. Called once at
+/// start, before the engines (and with them the bridges) come up, so that
+/// `bridge_kinds` of the capabilities and the connection test are right from
+/// the first request. A kind added later (AMQP, Kafka) needs a factory that
+/// routes by kind, as `set_driver_factory` takes one.
+pub fn register_drivers() {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    supervisor::set_driver_factory(std::sync::Arc::new(mqtt::MqttDriverFactory::new()));
+}

@@ -209,6 +209,10 @@ pub struct BridgeSnapshot {
     /// uses any (the UI warns below 14 days).
     #[serde(default)]
     pub cert_expires_ms: Option<i64>,
+    /// The protocol the driver speaks on the live connection ("mqtt 5",
+    /// "mqtt 3.1.1"), when it has one.
+    #[serde(default)]
+    pub protocol: Option<String>,
     pub routes: Vec<RouteSnapshot>,
 }
 
@@ -476,6 +480,7 @@ mod tests {
             since_ms: 2,
             detail: None,
             cert_expires_ms: Some(77),
+            protocol: None,
             routes: vec![route_snapshot(
                 "r1",
                 "out",

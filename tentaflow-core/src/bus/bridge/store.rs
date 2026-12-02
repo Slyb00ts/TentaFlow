@@ -340,6 +340,7 @@ pub fn secret_set(
         Some(encrypted),
         actor,
         "bus.bridge.secret_set",
+        None,
     )
 }
 
@@ -351,6 +352,20 @@ pub fn secret_clear(
     name: &str,
     actor: Actor<'_>,
 ) -> Result<(), BridgeStoreError> {
+    secret_clear_because(pool, instance_id, org_id, bridge_id, name, actor, None)
+}
+
+/// `secret_clear` that records why (a stable token such as `hosts_changed`) in
+/// the audit row it writes.
+pub fn secret_clear_because(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    name: &str,
+    actor: Actor<'_>,
+    reason: Option<&str>,
+) -> Result<(), BridgeStoreError> {
     model::validate_secret_name(name)?;
     put(
         pool,
@@ -361,6 +376,7 @@ pub fn secret_clear(
         None,
         actor,
         "bus.bridge.secret_clear",
+        reason,
     )
 }
 
@@ -374,6 +390,7 @@ fn put(
     encrypted_value: Option<String>,
     actor: Actor<'_>,
     audit_action: &str,
+    reason: Option<&str>,
 ) -> Result<(), BridgeStoreError> {
     let secret = DbBusBridgeSecret {
         instance_id: instance_id.to_string(),
@@ -390,6 +407,7 @@ fn put(
         action: audit_action,
         actor_user_id: actor.user_id,
         node_id: actor.node_id,
+        reason,
     };
     match repo::bus_bridge_secret_put_local(pool, &secret, &audit)? {
         SecretPut::Written => Ok(()),

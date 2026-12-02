@@ -65,10 +65,14 @@ struct Settled {
     delivered_bytes: u64,
 }
 
+/// The longest pause between two looks at an idle topic.
+const IDLE_POLL_CAP: Duration = Duration::from_secs(1);
+
 pub async fn run(env: PumpEnv) {
     let mut backoff = Backoff::new();
     let mut open: Option<Open> = None;
     let mut lag_at = std::time::Instant::now();
+    let mut empty_rounds = 0u32;
     let org = env.ctx.org_id.clone();
     let topic = env.route.topic.clone();
     let group = env.group();
@@ -247,14 +251,24 @@ pub async fn run(env: PumpEnv) {
         }
         if batch.records.is_empty() {
             // Nothing to read: wait on the runtime, not in a blocking thread.
-            if env.sleep(env.timings.fetch_poll).await {
+            // The wait doubles with every empty round (up to 16 times the
+            // poll, at most a second), so an idle route costs next to nothing;
+            // the first record after a pause is picked up within that time.
+            let wait = env
+                .timings
+                .fetch_poll
+                .saturating_mul(1 << empty_rounds.min(4))
+                .min(IDLE_POLL_CAP.max(env.timings.fetch_poll));
+            empty_rounds = empty_rounds.saturating_add(1);
+            if env.sleep(wait).await {
                 break;
             }
             continue;
         }
+        empty_rounds = 0;
 
-        let fates = send_batch(&env, &driver_route, &driver, &batch).await;
-        if fates.iter().any(|f| matches!(f, Fate::Transient(_))) {
+        let (fates, connection_suspect) = send_batch(&env, &driver_route, &driver, &batch).await;
+        if connection_suspect {
             env.conn.invalidate(&driver).await;
         }
         let settled = settle(&env, &handle, &group, &batch, &fates).await;
@@ -307,8 +321,12 @@ async fn send_batch(
     route: &super::driver::DriverRoute,
     driver: &Arc<dyn super::driver::BridgeDriver>,
     batch: &FetchedBatch,
-) -> Vec<Fate> {
+) -> (Vec<Fate>, bool) {
     let mut fates: Vec<Option<Fate>> = vec![None; batch.records.len()];
+    // Whether the connection is to be dropped: the driver said it is unusable
+    // or left a message undelivered for a reason that may be the connection.
+    // A broker's verdict on one message, or a failure of one route, is not.
+    let mut suspect = false;
     let mut to_send = Vec::new();
     let mut inflight = 0u64;
     for (i, record) in batch.records.iter().enumerate() {
@@ -349,7 +367,11 @@ async fn send_batch(
                 for (i, outcome) in indices.into_iter().zip(outcomes) {
                     fates[i] = Some(match outcome {
                         SendOutcome::Delivered => Fate::Delivered,
-                        SendOutcome::Transient(m) => Fate::Transient(m),
+                        SendOutcome::Transient(m) => {
+                            suspect = true;
+                            Fate::Transient(m)
+                        }
+                        SendOutcome::Retry(m) => Fate::Transient(m),
                         SendOutcome::Permanent(m) => Fate::Permanent(m),
                     });
                 }
@@ -363,12 +385,14 @@ async fn send_batch(
                     "protocol",
                     "the driver answered for another number of messages",
                 );
+                suspect = true;
                 env.note_driver_error(&e);
                 for i in indices {
                     fates[i] = Some(Fate::Transient(e.message.clone()));
                 }
             }
             Err(e) => {
+                suspect = e.scope == super::driver::ErrorScope::Connection;
                 env.note_driver_error(&e);
                 for i in indices {
                     fates[i] = Some(Fate::Transient(e.message.clone()));
@@ -376,10 +400,11 @@ async fn send_batch(
             }
         }
     }
-    fates
+    let fates = fates
         .into_iter()
         .map(|f| f.unwrap_or_else(|| Fate::Transient("not sent".to_string())))
-        .collect()
+        .collect();
+    (fates, suspect)
 }
 
 fn indices_first_transient(fates: &[Option<Fate>]) -> Option<Fate> {

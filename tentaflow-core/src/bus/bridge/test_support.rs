@@ -392,6 +392,7 @@ impl Fixture {
             self.factory.clone(),
             DriverSpec {
                 kind: BridgeKind::Mqtt,
+                instance_id: self.row.instance_id.clone(),
                 bridge_id: self.row.bridge_id.clone(),
                 endpoint: Default::default(),
                 auth: Default::default(),

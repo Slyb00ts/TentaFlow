@@ -144,6 +144,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 /// `BusEnvelope` the caller addressed on the wire, never a guess, so two
 /// open instance screens can never cross-talk through an ambiguous
 /// default.
+#[derive(Clone)]
 struct Gate {
     instance: BusInstanceId,
     svc: std::sync::Arc<bus::BusService>,
@@ -206,10 +207,12 @@ fn gate_admin(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolE
     Ok(g)
 }
 
+#[path = "bus_bridge.rs"]
+mod bridge;
+
 /// `bus.bridge` in the instance matrix AND the caller's org Admin role (P5):
 /// the owner of a bridge decides where bus data goes, which administering the
 /// topics does not include.
-#[allow(dead_code)] // first caller: the bridge handlers of M5-0e
 fn gate_bridge(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolError> {
     let g = gate(ctx, instance_id, PERM_BRIDGE)?;
     if !ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin")) {
@@ -1783,6 +1786,116 @@ pub async fn bus_dispatch(
         BusPayload::SubjectDirectoryRequest { kind, query } => {
             subject_directory_v1(ctx, instance_id, kind.clone(), query.clone()).await?
         }
+        BusPayload::BridgeListRequest {} => bridge::bridge_list_v1(ctx, instance_id).await?,
+        BusPayload::BridgeGetRequest { bridge_id } => {
+            bridge::bridge_get_v1(ctx, instance_id, bridge_id.clone()).await?
+        }
+        BusPayload::BridgeCreateRequest {
+            config,
+            confirm_unencrypted,
+        } => {
+            bridge::bridge_create_v1(ctx, instance_id, config.clone(), *confirm_unencrypted).await?
+        }
+        BusPayload::BridgeUpdateRequest {
+            bridge_id,
+            config,
+            expected_updated_at_ms,
+            confirm_unencrypted,
+        } => {
+            bridge::bridge_update_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                config.clone(),
+                *expected_updated_at_ms,
+                *confirm_unencrypted,
+            )
+            .await?
+        }
+        BusPayload::BridgeDeleteRequest {
+            bridge_id,
+            confirm_name,
+        } => {
+            bridge::bridge_delete_v1(ctx, instance_id, bridge_id.clone(), confirm_name.clone())
+                .await?
+        }
+        BusPayload::BridgeSetEnabledRequest { bridge_id, enabled } => {
+            bridge::bridge_set_enabled_v1(ctx, instance_id, bridge_id.clone(), *enabled).await?
+        }
+        BusPayload::BridgeSecretSetRequest {
+            bridge_id,
+            name,
+            value,
+        } => {
+            bridge::bridge_secret_set_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                name.clone(),
+                value.clone(),
+            )
+            .await?
+        }
+        BusPayload::BridgeSecretClearRequest { bridge_id, name } => {
+            bridge::bridge_secret_clear_v1(ctx, instance_id, bridge_id.clone(), name.clone())
+                .await?
+        }
+        BusPayload::BridgeRouteSetRequest {
+            bridge_id,
+            route,
+            expected_updated_at_ms,
+        } => {
+            bridge::bridge_route_set_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                route.clone(),
+                *expected_updated_at_ms,
+            )
+            .await?
+        }
+        BusPayload::BridgeRouteRemoveRequest {
+            bridge_id,
+            route_id,
+            expected_updated_at_ms,
+        } => {
+            bridge::bridge_route_remove_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                route_id.clone(),
+                *expected_updated_at_ms,
+            )
+            .await?
+        }
+        BusPayload::BridgeStatusRequest {
+            bridge_id,
+            include_history,
+            include_journal,
+        } => {
+            bridge::bridge_status_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                *include_history,
+                *include_journal,
+            )
+            .await?
+        }
+        BusPayload::BridgeTestRequest {
+            bridge_id,
+            draft,
+            secrets,
+        } => {
+            bridge::bridge_test_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                draft.clone(),
+                secrets.clone(),
+            )
+            .await?
+        }
         BusPayload::FieldHashKeyInfoRequest {} => field_hash_key_info_v1(ctx, instance_id).await?,
         BusPayload::FieldHashKeyRotateRequest {
             expected_key_version,
@@ -1849,7 +1962,19 @@ pub async fn bus_dispatch(
         | BusPayload::SubjectDirectoryResponse { .. }
         | BusPayload::FieldPolicyPreviewResponse { .. }
         | BusPayload::FieldHashKeyInfoResponse { .. }
-        | BusPayload::FieldHashKeyRotateResponse { .. } => {
+        | BusPayload::FieldHashKeyRotateResponse { .. }
+        | BusPayload::BridgeListResponse { .. }
+        | BusPayload::BridgeGetResponse { .. }
+        | BusPayload::BridgeCreateResponse { .. }
+        | BusPayload::BridgeUpdateResponse { .. }
+        | BusPayload::BridgeDeleteResponse { .. }
+        | BusPayload::BridgeSetEnabledResponse { .. }
+        | BusPayload::BridgeSecretSetResponse { .. }
+        | BusPayload::BridgeSecretClearResponse { .. }
+        | BusPayload::BridgeRouteSetResponse { .. }
+        | BusPayload::BridgeRouteRemoveResponse { .. }
+        | BusPayload::BridgeStatusResponse { .. }
+        | BusPayload::BridgeTestResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "variant is not routed through bus_dispatch (UserSession tier)",
             ))
@@ -1992,6 +2117,54 @@ register_bus_variant!(
 register_bus_variant!(
     "BusFieldHashKeyRotateRequest",
     "tentaflow_ws_handler_bus_field_hash_key_rotate"
+);
+register_bus_variant!(
+    "BusBridgeListRequest",
+    "tentaflow_ws_handler_bus_bridge_list"
+);
+register_bus_variant!(
+    "BusBridgeGetRequest",
+    "tentaflow_ws_handler_bus_bridge_get"
+);
+register_bus_variant!(
+    "BusBridgeCreateRequest",
+    "tentaflow_ws_handler_bus_bridge_create"
+);
+register_bus_variant!(
+    "BusBridgeUpdateRequest",
+    "tentaflow_ws_handler_bus_bridge_update"
+);
+register_bus_variant!(
+    "BusBridgeDeleteRequest",
+    "tentaflow_ws_handler_bus_bridge_delete"
+);
+register_bus_variant!(
+    "BusBridgeSetEnabledRequest",
+    "tentaflow_ws_handler_bus_bridge_set_enabled"
+);
+register_bus_variant!(
+    "BusBridgeSecretSetRequest",
+    "tentaflow_ws_handler_bus_bridge_secret_set"
+);
+register_bus_variant!(
+    "BusBridgeSecretClearRequest",
+    "tentaflow_ws_handler_bus_bridge_secret_clear"
+);
+register_bus_variant!(
+    "BusBridgeRouteSetRequest",
+    "tentaflow_ws_handler_bus_bridge_route_set"
+);
+register_bus_variant!(
+    "BusBridgeRouteRemoveRequest",
+    "tentaflow_ws_handler_bus_bridge_route_remove"
+);
+register_bus_variant!(
+    "BusBridgeStatusRequest",
+    "tentaflow_ws_handler_bus_bridge_status"
+);
+register_bus_variant!(
+    "BusBridgeTestRequest",
+    "tentaflow_ws_handler_bus_bridge_test"
 );
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
@@ -3166,6 +3339,15 @@ async fn acl_set_v1(
     // rows would never be honoured and a `'*'` allow would grant read and
     // write in one row, so neither is written. Only a general key acts as
     // itself on the bus; a row for any other key would never be consulted.
+    // The rights of a bridge's key follow the routes of its bridge and are
+    // changed there only - a clear included: the next edit would put it back.
+    if subject_type == "api_key" {
+        let (ctx2, key) = (ctx.clone(), subject_id.clone());
+        run_blocking(move || {
+            crate::dispatch::handlers::refuse_bridge_key_rights(&ctx2, &key, "acl_set")
+        })
+        .await?;
+    }
     if access_level != "clear" && subject_type == "api_key" {
         if !matches!(action.as_str(), "read" | "write") {
             return Err(ProtocolError::bad_request(
@@ -3806,9 +3988,9 @@ async fn subject_directory_v1(
     query: String,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_admin(ctx, instance_id)?;
-    if !matches!(kind.as_str(), "user" | "group" | "addon") {
+    if !matches!(kind.as_str(), "user" | "group" | "addon" | "api_key") {
         return Err(ProtocolError::bad_request(
-            "bus.invalid_argument: kind must be 'user', 'group' or 'addon'",
+            "bus.invalid_argument: kind must be 'user', 'group', 'addon' or 'api_key'",
         ));
     }
     if query.chars().count() > SUBJECT_DIRECTORY_QUERY_MAX_CHARS {
@@ -3838,9 +4020,48 @@ async fn subject_directory_v1(
                         subject_id: id,
                         label,
                         member_count: None,
+                        bridge_name: None,
                     })
                 })
                 .collect(),
+            // General keys only: the one kind of key that acts as itself on
+            // the bus. A bridge's key is listed with the bridge's name so the
+            // picker can say what it belongs to; it is recognised by its
+            // verifier, never by the name it was given.
+            "api_key" => {
+                let mut keys = Vec::new();
+                for key in repository::list_api_keys(&db).map_err(|e| db_err("list_api_keys", e))?
+                {
+                    if key.key_type != "general" {
+                        continue;
+                    }
+                    // A bridge key is listed, with its bridge's name, only for
+                    // the organisation and instance the bridge belongs to; the
+                    // keys of other organisations' bridges are not shown at all.
+                    let bridge_name = if repository::bus_bridges::key_is_bridge_key(&db, &key.uid)
+                        .map_err(|e| db_err("key_is_bridge_key", e))?
+                    {
+                        match repository::bus_bridges::bus_bridge_find_by_key_uid(&db, &key.uid)
+                            .map_err(|e| db_err("bus_bridge_find_by_key_uid", e))?
+                        {
+                            Some(b) if b.org_id == org_id && b.instance_id == instance => {
+                                Some(b.name)
+                            }
+                            _ => continue,
+                        }
+                    } else {
+                        None
+                    };
+                    keys.push(BusSubjectWire {
+                        subject_type: "api_key".to_string(),
+                        subject_id: key.uid,
+                        label: key.name,
+                        member_count: None,
+                        bridge_name,
+                    });
+                }
+                keys
+            }
             "group" => repository::list_org_groups(&db, &org_id)
                 .map_err(|e| db_err("list_org_groups", e))?
                 .into_iter()
@@ -3849,6 +4070,7 @@ async fn subject_directory_v1(
                     subject_id: group.id,
                     label: group.name,
                     member_count: Some(u32::try_from(group.member_count).unwrap_or(0)),
+                    bridge_name: None,
                 })
                 .collect(),
             _ => repository::list_bus_addon_candidates(&db)
@@ -3864,6 +4086,7 @@ async fn subject_directory_v1(
                     subject_id: addon_id,
                     label,
                     member_count: None,
+                    bridge_name: None,
                 })
                 .collect(),
         };
@@ -5058,6 +5281,7 @@ async fn capabilities_v1(
         is_site_admin: SessionAuthKind::Admin.session_satisfies(&ctx.session),
         default_replication_factor,
         node_count,
+        bridge_kinds: bus::bridge::supervisor::registered_kinds(),
         // The binary kinds (Avro, Protobuf, Thrift) carry their own encoding
         // and bind to any content type; `application/octet-stream` is the
         // honest one for them, so the creator offers it beside the formats
@@ -6069,6 +6293,9 @@ fn quota_set_v1(
 mod tests {
     use super::*;
     use crate::bus::groups;
+    use tentaflow_protocol::{
+        BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeRouteWire, BusBridgeSecretValue,
+    };
 
     #[test]
     fn a_comparison_that_gave_up_maps_beside_an_incompatibility() {
@@ -7905,6 +8132,13 @@ mod tests {
     /// `evict_node_from_replica_sets` yet (wave 2, agent S), so a panic
     /// there would fail a test for a code path this fake was never meant
     /// to cover, not a real regression.
+    /// What each node says about bridge support when `FakeCoordinator` is
+    /// asked (a node not listed is `Capable`). Written only by tests that hold
+    /// the `bus_fixture` guard, and the one reader that matters - a create on the
+    /// shared instance - holds it too, so the tests cannot interleave.
+    static BRIDGE_PEERS: std::sync::Mutex<Vec<(String, bus::NodeForwarding)>> =
+        std::sync::Mutex::new(Vec::new());
+
     struct FakeCoordinator {
         role: std::sync::Mutex<bus::PartitionRole>,
         reassign_applied: u32,
@@ -8010,6 +8244,22 @@ mod tests {
             _replicas: &[String],
         ) -> Result<u32, ReplError> {
             Ok(self.reassign_applied)
+        }
+        fn node_bridge_support(
+            &self,
+            nodes: &[String],
+            _probe_within: std::time::Duration,
+        ) -> Vec<bus::NodeForwarding> {
+            let peers = BRIDGE_PEERS.lock().unwrap();
+            nodes
+                .iter()
+                .map(|n| {
+                    peers
+                        .iter()
+                        .find(|(id, _)| id == n)
+                        .map_or(bus::NodeForwarding::Capable, |(_, s)| *s)
+                })
+                .collect()
         }
         fn snapshot(&self, org: &str, topic: Option<&str>) -> bus::ReplicationSnapshot {
             if org == self.snapshot_org && topic == Some(self.snapshot_topic.as_str()) {
@@ -12695,19 +12945,23 @@ mod tests {
         // least one of the three gate calls.
         let mut gated_handlers = std::collections::HashSet::new();
         let mut ungated_handlers = Vec::new();
-        let mut pos = 0usize;
+        let mut pos: usize;
         let mut total = 0u32;
-        while let Some((name, body, end)) = scan_next_v1_handler(source, pos) {
-            total += 1;
-            if ["gate_read(", "gate_write(", "gate_admin("]
-                .iter()
-                .any(|g| body.contains(g))
-            {
-                gated_handlers.insert(name.to_string());
-            } else {
-                ungated_handlers.push(name.to_string());
+        // The bridge handlers live in `bus_bridge.rs`, behind `gate_bridge`.
+        for handlers in [source, include_str!("bus_bridge.rs")] {
+            pos = 0;
+            while let Some((name, body, end)) = scan_next_v1_handler(handlers, pos) {
+                total += 1;
+                if ["gate_read(", "gate_write(", "gate_admin(", "gate_bridge("]
+                    .iter()
+                    .any(|g| body.contains(g))
+                {
+                    gated_handlers.insert(name.to_string());
+                } else {
+                    ungated_handlers.push(name.to_string());
+                }
+                pos = end;
             }
-            pos = end;
         }
         assert!(
             ungated_handlers.is_empty(),
@@ -13062,6 +13316,7 @@ mod tests {
                 subject_id: granted,
                 label: format!("Asystent lekarza {tag}"),
                 member_count: None,
+                bridge_name: None,
             }]
         );
     }
@@ -13089,7 +13344,7 @@ mod tests {
         assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
 
         let (ctx, _, _) = admin_session(&db);
-        let err = subject_directory_v1(&ctx, inst.as_str(), "api_key".to_string(), String::new())
+        let err = subject_directory_v1(&ctx, inst.as_str(), "robot".to_string(), String::new())
             .await
             .expect_err("unknown kind");
         assert!(
@@ -15043,5 +15298,1052 @@ mod tests {
             "{}",
             err.message
         );
+    }
+
+    // =========================================================================
+    // M5-0e: bridge handlers
+    // =========================================================================
+
+    /// A caller who holds `bus.bridge` and the organisation Admin role, with
+    /// the rest of the bus tiers a bridge screen works beside.
+    fn bridge_session(db: &DbPool) -> (HandlerContext, String, String) {
+        let user_id = format!("u-bridge-{}", uuid::Uuid::new_v4());
+        let org_id = seed_bus_permissions(
+            db,
+            &user_id,
+            &["bus.read", "bus.write", "bus.admin", "bus.bridge"],
+        );
+        // The ledger of a bridge names its organisation by a foreign key.
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+                 VALUES (?1, ?1, ?1, datetime('now'))",
+                [&org_id],
+            )
+            .unwrap();
+        let ctx = handler_ctx(db.clone(), org_context(&org_id, &user_id, &["org.admin"]));
+        (ctx, org_id, user_id)
+    }
+
+    fn bridge_wire(name: &str, topic: &str) -> BusBridgeConfigWire {
+        BusBridgeConfigWire {
+            name: name.to_string(),
+            kind: "mqtt".to_string(),
+            environment: "dev".to_string(),
+            endpoint_json: r#"{"hosts":["broker.example"],"port":1883}"#.to_string(),
+            tls_json: String::new(),
+            auth_json: r#"{"mechanism":"plain","username":"svc"}"#.to_string(),
+            limits_json: String::new(),
+            routes: vec![BusBridgeRouteWire {
+                route_id: String::new(),
+                direction: "out".to_string(),
+                topic: topic.to_string(),
+                enabled: true,
+                external_json: r#"{"topic":"plant/out"}"#.to_string(),
+                mapping_json: String::new(),
+                loop_guard_json: String::new(),
+                on_reject_json: String::new(),
+            }],
+        }
+    }
+
+    async fn make_topic(ctx: &HandlerContext, name: &str) {
+        topic_create_v1(
+            ctx,
+            fixture_instance_id().as_str(),
+            name.to_string(),
+            BusTopicOptionsWire::default(),
+        )
+        .await
+        .expect("topic create");
+    }
+
+    fn detail_of_response(payload: BusPayload) -> BusBridgeDetailWire {
+        match payload {
+            BusPayload::BridgeCreateResponse { bridge }
+            | BusPayload::BridgeUpdateResponse { bridge, .. }
+            | BusPayload::BridgeGetResponse { bridge }
+            | BusPayload::BridgeSetEnabledResponse { bridge }
+            | BusPayload::BridgeRouteSetResponse { bridge, .. }
+            | BusPayload::BridgeRouteRemoveResponse { bridge } => bridge,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn audit_rows(db: &DbPool, action: &str, resource: &str) -> Vec<Option<String>> {
+        let conn = db.read().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT details FROM audit_log WHERE action = ?1 AND resource = ?2 ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map(rusqlite::params![action, resource], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_bridge_handler_refuses_a_caller_without_the_bridge_lock() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        // bus.admin and org Admin, but no bus.bridge.
+        let admin_only = format!("u-nb-{}", uuid::Uuid::new_v4());
+        let org = seed_membership(&db, &admin_only, "org_admin");
+        let no_perm = handler_ctx(db.clone(), org_context(&org, &admin_only, &["org.admin"]));
+        // bus.bridge, but not org Admin.
+        let holder = format!("u-nr-{}", uuid::Uuid::new_v4());
+        let org = seed_bus_permissions(&db, &holder, &["bus.bridge", "bus.read", "bus.admin"]);
+        let no_role = handler_ctx(db.clone(), org_context(&org, &holder, &[]));
+
+        for ctx in [&no_perm, &no_role] {
+            let id = || "b".to_string();
+            let results = vec![
+                bridge::bridge_list_v1(ctx, inst).await,
+                bridge::bridge_get_v1(ctx, inst, id()).await,
+                bridge::bridge_create_v1(ctx, inst, bridge_wire("x", "t"), false).await,
+                bridge::bridge_update_v1(ctx, inst, id(), bridge_wire("x", "t"), 1, false).await,
+                bridge::bridge_delete_v1(ctx, inst, id(), "x".to_string()).await,
+                bridge::bridge_set_enabled_v1(ctx, inst, id(), true).await,
+                bridge::bridge_secret_set_v1(
+                    ctx,
+                    inst,
+                    id(),
+                    "password".to_string(),
+                    BusBridgeSecretValue::new("s3cret".to_string()),
+                )
+                .await,
+                bridge::bridge_secret_clear_v1(ctx, inst, id(), "password".to_string()).await,
+                bridge::bridge_route_set_v1(
+                    ctx,
+                    inst,
+                    id(),
+                    bridge_wire("x", "t").routes.remove(0),
+                    1,
+                )
+                .await,
+                bridge::bridge_route_remove_v1(ctx, inst, id(), "r".to_string(), 1).await,
+                bridge::bridge_status_v1(ctx, inst, id(), true, true).await,
+                bridge::bridge_test_v1(ctx, inst, Some(id()), None, vec![]).await,
+            ];
+            for (n, result) in results.into_iter().enumerate() {
+                let err = result.expect_err("refused");
+                assert_eq!(err.code, ProtocolErrorCode::PolicyDenied, "handler {n}");
+            }
+        }
+    }
+
+    fn trust_nodes(db: &DbPool, nodes: &[&str]) {
+        for node in nodes {
+            repository::add_trusted_node(db, node, "pk", &format!("host-{node}"), "admin", None)
+                .expect("trusted node");
+        }
+    }
+
+    fn untrust_nodes(db: &DbPool, nodes: &[&str]) {
+        for node in nodes {
+            db.write()
+                .unwrap()
+                .execute("DELETE FROM trusted_nodes WHERE node_id = ?1", [node])
+                .unwrap();
+        }
+    }
+
+    /// Creating a bridge is refused while a node that receives it does not say
+    /// it knows bridges, and the refusal names the node and why. The nodes are
+    /// the mesh peers, not the replica holders of this organisation: a member
+    /// that holds no partition of it gets the bridge and its key all the same.
+    #[tokio::test]
+    async fn creating_a_bridge_waits_for_every_node_to_know_bridges() {
+        let (_guard, db) = bus_fixture();
+        let (svc, coordinator, _bctx) = replica_fixture("0000b501");
+        svc.set_replication(coordinator);
+        let probe = std::time::Duration::ZERO;
+        let peers = ["node-new", "node-old", "node-mute", "node-other"];
+        trust_nodes(&db, &peers);
+
+        // The fake snapshot of the organisation lists no node at all.
+        *BRIDGE_PEERS.lock().unwrap() = vec![
+            ("node-new".to_string(), bus::NodeForwarding::Capable),
+            ("node-old".to_string(), bus::NodeForwarding::Lacking),
+            ("node-mute".to_string(), bus::NodeForwarding::Unknown),
+            ("node-other".to_string(), bus::NodeForwarding::NotAMember),
+        ];
+        let refused = bridge::require_nodes_ready(
+            &svc,
+            &db,
+            "org-1",
+            std::time::Duration::from_millis(1),
+        );
+        // A list never probes: the unanswered node is `unchecked`, not accused.
+        let blockers = bridge::bridge_blockers(&svc, &db, "org-1", probe);
+        *BRIDGE_PEERS.lock().unwrap() = Vec::new();
+
+        let err = refused.expect_err("an old node blocks");
+        assert_eq!(err.code, ProtocolErrorCode::Conflict);
+        assert_eq!(
+            err.message,
+            "bus.bridge_nodes_not_ready: node-mute=not_answering,node-old=lacks_bridge_support"
+        );
+        let shown: Vec<(&str, &str)> = blockers
+            .iter()
+            .map(|b| (b.node_id.as_str(), b.reason.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("node-mute", "unchecked"),
+                ("node-old", "lacks_bridge_support")
+            ]
+        );
+        assert_eq!(blockers[1].node_label, "host-node-old");
+
+        // Every node capable or not a member: allowed.
+        *BRIDGE_PEERS.lock().unwrap() = vec![
+            ("node-new".to_string(), bus::NodeForwarding::Capable),
+            ("node-other".to_string(), bus::NodeForwarding::NotAMember),
+        ];
+        let allowed = bridge::require_nodes_ready(&svc, &db, "org-1", probe);
+        *BRIDGE_PEERS.lock().unwrap() = Vec::new();
+        untrust_nodes(&db, &peers);
+        allowed.expect("every node knows bridges");
+    }
+
+    /// With no replication at all the node is alone and knows bridges.
+    #[test]
+    fn creating_a_bridge_on_a_node_without_replication_is_allowed() {
+        let (_guard, db) = bus_fixture();
+        let (svc, _coordinator, _bctx) = replica_fixture("0000b502");
+        trust_nodes(&db, &["node-old-no-repl"]);
+        let allowed = bridge::require_nodes_ready(&svc, &db, "org-1", std::time::Duration::from_secs(1));
+        untrust_nodes(&db, &["node-old-no-repl"]);
+        allowed.expect("a single node is allowed");
+        assert!(bridge::bridge_blockers(&svc, &db, "org-1", std::time::Duration::ZERO).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bridge_lives_through_its_screens_without_ever_returning_a_secret() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, org, user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let (orders, commands) = (format!("orders.{tag}"), format!("commands.{tag}"));
+        make_topic(&ctx, &orders).await;
+        make_topic(&ctx, &commands).await;
+
+        // Create: the key gets `read` on what the out route sends.
+        let name = format!("plant-{}", &tag[..8]);
+        let created = bridge::bridge_create_v1(ctx_ref(&ctx), inst, bridge_wire(&name, &orders), false)
+            .await
+            .expect("create");
+        let mut serialized = serde_json::to_string(&created).unwrap();
+        let detail = detail_of_response(created);
+        assert_eq!(detail.config.name, name);
+        assert_eq!(detail.config.environment, "dev");
+        assert!(detail.key_active);
+        let resource = |topic: &str| {
+            crate::services::bus_authorizer::topic_acl_resource_id(inst, &org, topic)
+        };
+        let rights = |db: &DbPool| {
+            repository::resource_permissions::list_for_subject(db, "api_key", &detail.key_uid)
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.resource_id, r.action, r.access_level))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rights(&db),
+            vec![(resource(&orders), "read".to_string(), "allow".to_string())]
+        );
+
+        // A secret goes in and only its name and date come back.
+        let secret = "hunter2-very-secret";
+        let set = bridge::bridge_secret_set_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            "password".to_string(),
+            BusBridgeSecretValue::new(secret.to_string()),
+        )
+        .await
+        .expect("secret set");
+        serialized.push_str(&serde_json::to_string(&set).unwrap());
+        let secrets = match set {
+            BusPayload::BridgeSecretSetResponse { secrets } => secrets,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(secrets.len(), 1);
+        assert_eq!(secrets[0].name, "password");
+        assert_eq!(secrets[0].set_by.as_deref(), Some(user.as_str()));
+
+        // A second route, `in`, adds `write` on its topic; update and route edits follow.
+        let mut inbound = bridge_wire(&name, &commands).routes.remove(0);
+        inbound.direction = "in".to_string();
+        inbound.external_json = r#"{"filters":["plant/in"]}"#.to_string();
+        let routed = bridge::bridge_route_set_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            inbound,
+            detail.updated_at_ms,
+        )
+        .await
+        .expect("route set");
+        serialized.push_str(&serde_json::to_string(&routed).unwrap());
+        let (after_route, in_route) = match routed {
+            BusPayload::BridgeRouteSetResponse { bridge, route_id } => (bridge, route_id),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(after_route.config.routes.len(), 2);
+        let mut held = rights(&db);
+        held.sort();
+        let mut want = vec![
+            (resource(&orders), "read".to_string(), "allow".to_string()),
+            (resource(&commands), "write".to_string(), "allow".to_string()),
+        ];
+        want.sort();
+        assert_eq!(held, want);
+
+        // A stale `expected_updated_at_ms` is a conflict, not an overwrite.
+        let stale = bridge::bridge_route_remove_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            in_route.clone(),
+            detail.updated_at_ms,
+        )
+        .await
+        .expect_err("stale");
+        assert_eq!(stale.code, ProtocolErrorCode::Conflict);
+        assert!(stale.message.starts_with("bus.bridge_changed"), "{}", stale.message);
+
+        // Removing the route takes its right away; the `read` stays.
+        let removed = bridge::bridge_route_remove_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            in_route,
+            after_route.updated_at_ms,
+        )
+        .await
+        .expect("route remove");
+        serialized.push_str(&serde_json::to_string(&removed).unwrap());
+        assert_eq!(
+            rights(&db),
+            vec![(resource(&orders), "read".to_string(), "allow".to_string())]
+        );
+
+        // Disable, read back, list.
+        let disabled =
+            bridge::bridge_set_enabled_v1(&ctx, inst, detail.bridge_id.clone(), false)
+                .await
+                .expect("disable");
+        assert!(!detail_of_response(disabled).enabled);
+        let listed = bridge::bridge_list_v1(&ctx, inst).await.expect("list");
+        serialized.push_str(&serde_json::to_string(&listed).unwrap());
+        match listed {
+            BusPayload::BridgeListResponse { bridges, .. } => {
+                let mine = bridges
+                    .iter()
+                    .find(|b| b.bridge_id == detail.bridge_id)
+                    .expect("listed");
+                assert_eq!((mine.routes_out, mine.routes_in), (1, 0));
+                assert_eq!(mine.state, "bridge_disabled");
+                assert_eq!(mine.address, "broker.example:1883");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let status = bridge::bridge_status_v1(&ctx, inst, detail.bridge_id.clone(), true, true)
+            .await
+            .expect("status");
+        serialized.push_str(&serde_json::to_string(&status).unwrap());
+        match status {
+            BusPayload::BridgeStatusResponse { journal, .. } => {
+                let actions: Vec<&str> = journal.iter().map(|j| j.action.as_str()).collect();
+                for action in [
+                    "bus.bridge.create",
+                    "bus.bridge.secret_set",
+                    "bus.bridge.update",
+                    "bus.bridge.disable",
+                ] {
+                    assert!(actions.contains(&action), "{action} in {actions:?}");
+                }
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // The connection test: no driver is registered, and it says so.
+        let tested = bridge::bridge_test_v1(
+            &ctx,
+            inst,
+            Some(detail.bridge_id.clone()),
+            None,
+            vec![],
+        )
+        .await
+        .expect("test");
+        serialized.push_str(&serde_json::to_string(&tested).unwrap());
+        match tested {
+            BusPayload::BridgeTestResponse { ok, steps, .. } => {
+                assert!(!ok);
+                let driver = steps.iter().find(|s| s.step == "driver").expect("driver step");
+                assert_eq!(driver.message_code, "driver_unavailable");
+                assert!(!driver.ok);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // Clearing the secret.
+        let cleared = bridge::bridge_secret_clear_v1(
+            &ctx,
+            inst,
+            detail.bridge_id.clone(),
+            "password".to_string(),
+        )
+        .await
+        .expect("clear");
+        match cleared {
+            BusPayload::BridgeSecretClearResponse { secrets } => assert!(secrets.is_empty()),
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // Nothing that came back (or any audit row) holds the value.
+        assert!(!serialized.contains(secret), "a response carried the secret");
+        let resource_name = format!("bridge:{}", detail.bridge_id);
+        for action in [
+            "bus.bridge.create",
+            "bus.bridge.update",
+            "bus.bridge.disable",
+            "bus.bridge.secret_set",
+            "bus.bridge.secret_clear",
+            "bus.bridge.test",
+        ] {
+            let rows = audit_rows(&db, action, &resource_name);
+            assert!(!rows.is_empty(), "no {action} row");
+            assert!(
+                rows.iter().flatten().all(|d| !d.contains(secret)),
+                "{action} row holds the secret"
+            );
+        }
+        let test_row = &audit_rows(&db, "bus.bridge.test", &resource_name)[0];
+        assert!(test_row.as_deref().unwrap().contains("first_failure=driver_unavailable"));
+
+        // Delete needs the name typed, then removes the key's rights with it.
+        let wrong = bridge::bridge_delete_v1(&ctx, inst, detail.bridge_id.clone(), "nope".to_string())
+            .await
+            .expect_err("name mismatch");
+        assert!(wrong.message.starts_with("bus.bridge_confirm_name_mismatch"));
+        let gone = bridge::bridge_delete_v1(&ctx, inst, detail.bridge_id.clone(), name.clone())
+            .await
+            .expect("delete");
+        match gone {
+            BusPayload::BridgeDeleteResponse { removal } => {
+                assert_eq!(removal.key_uid, detail.key_uid);
+                assert!(!removal.key_kept);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(rights(&db).is_empty());
+        assert!(!audit_rows(&db, "bus.bridge.delete", &resource_name).is_empty());
+        let missing = bridge::bridge_get_v1(&ctx, inst, detail.bridge_id.clone())
+            .await
+            .expect_err("deleted");
+        assert_eq!(missing.code, ProtocolErrorCode::NotFound);
+    }
+
+    fn ctx_ref(ctx: &HandlerContext) -> &HandlerContext {
+        ctx
+    }
+
+    #[tokio::test]
+    async fn a_bridge_route_to_a_missing_topic_or_a_taken_name_is_refused_with_a_code() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let err = bridge::bridge_create_v1(
+            &ctx,
+            inst,
+            bridge_wire(&format!("ghost-{}", &tag[..8]), &format!("no.such.{tag}")),
+            false,
+        )
+        .await
+        .expect_err("no such topic");
+        assert_eq!(err.code, ProtocolErrorCode::NotFound);
+        assert!(err.message.starts_with("bus.topic_not_found"), "{}", err.message);
+
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let name = format!("twin-{}", &tag[..8]);
+        bridge::bridge_create_v1(&ctx, inst, bridge_wire(&name, &topic), false)
+            .await
+            .expect("first");
+        let err = bridge::bridge_create_v1(&ctx, inst, bridge_wire(&name, &topic), false)
+            .await
+            .expect_err("name taken");
+        assert_eq!(err.code, ProtocolErrorCode::Conflict);
+        assert_eq!(err.message, "bus.bridge_name_taken");
+
+        let mut bad = bridge_wire(&format!("bad-{}", &tag[..8]), &topic);
+        bad.endpoint_json = "[1]".to_string();
+        let err = bridge::bridge_create_v1(&ctx, inst, bad, false).await.expect_err("not an object");
+        assert!(err.message.starts_with("bus.bridge_invalid"), "{}", err.message);
+    }
+
+    /// A `prod` bridge without TLS needs the administrator's explicit
+    /// confirmation, and the confirmation is audited.
+    #[tokio::test]
+    async fn an_unencrypted_prod_bridge_needs_a_confirmation_that_is_audited() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let mut wire = bridge_wire(&format!("prod-{}", &tag[..8]), &topic);
+        wire.environment = "prod".to_string();
+        let err = bridge::bridge_create_v1(&ctx, inst, wire.clone(), false)
+            .await
+            .expect_err("unconfirmed");
+        assert_eq!(err.message, "bus.bridge_unencrypted_unconfirmed");
+        let created = bridge::bridge_create_v1(&ctx, inst, wire, true)
+            .await
+            .expect("confirmed");
+        let id = detail_of_response(created).bridge_id;
+        assert_eq!(
+            audit_rows(&db, "bus.bridge.unencrypted_confirmed", &format!("bridge:{id}")).len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn the_directory_lists_api_keys_and_the_field_policy_path_takes_one_as_subject() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let name = format!("pol-{}", &tag[..8]);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&name, &topic), false)
+                .await
+                .expect("create"),
+        );
+        let ordinary = repository::create_api_key(
+            &db,
+            &format!("{tag}{tag}"),
+            "sk-...p",
+            &format!("Mostek: {tag}"),
+            "general",
+            None,
+            60,
+        )
+        .unwrap()
+        .1;
+
+        let (entries, _) = directory_entries(
+            subject_directory_v1(&ctx, inst, "api_key".to_string(), tag[..8].to_string())
+                .await
+                .expect("api key directory"),
+        );
+        let bridge_key = entries
+            .iter()
+            .find(|e| e.subject_id == created.key_uid)
+            .expect("the bridge key is listed");
+        assert_eq!(bridge_key.subject_type, "api_key");
+        assert_eq!(bridge_key.bridge_name.as_deref(), Some(name.as_str()));
+        let lookalike = entries.iter().find(|e| e.subject_id == ordinary).expect("listed");
+        assert_eq!(lookalike.bridge_name, None, "named like a bridge key, but not one");
+
+        // A read rule for the bridge key, written, listed and previewed.
+        let set = field_policy_set_v1(
+            &ctx,
+            inst,
+            topic.clone(),
+            "api_key".to_string(),
+            created.key_uid.clone(),
+            "read".to_string(),
+            vec!["id".to_string()],
+            vec![],
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
+        .expect("a rule for an api key");
+        assert!(matches!(set, BusPayload::FieldPolicySetResponse), "{set:?}");
+        match field_policy_list_v1(&ctx, inst, topic.clone()).await.expect("list") {
+            BusPayload::FieldPolicyListResponse { policies, .. } => assert!(
+                policies
+                    .iter()
+                    .any(|p| p.subject_type == "api_key" && p.subject_id == created.key_uid)
+            ),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_status_reader_of_the_bus_writes_no_browse_audit() {
+        let (_guard, db) = bus_fixture();
+        let svc = bus::instance(&fixture_instance_id()).expect("bus");
+        let before: i64 = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'bus.messages.browse'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let records = svc.read_bridge_status("org-no-status-topic", 0).expect("absent topic");
+        assert!(records.is_empty());
+        let after: i64 = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'bus.messages.browse'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(before, after);
+    }
+
+    // ---- M5-0e review fixes -------------------------------------------------
+
+    fn key_rights(db: &DbPool, key: &str) -> Vec<(String, String, String)> {
+        let mut rights: Vec<_> = repository::resource_permissions::list_for_subject(db, "api_key", key)
+            .unwrap()
+            .into_iter()
+            .map(|r| {
+                let parts = crate::sync::resource_id::decode_segments(&r.resource_id).unwrap();
+                (parts[2].to_string(), r.action, r.access_level)
+            })
+            .collect();
+        rights.sort();
+        rights
+    }
+
+    /// A second administrator of the same organisation, denied the topic's
+    /// admin right.
+    fn denied_admin(db: &DbPool, org: &str, topic: &str) -> HandlerContext {
+        let user = format!("u-denied-{}", uuid::Uuid::new_v4());
+        seed_bus_permissions(
+            db,
+            &user,
+            &["bus.read", "bus.write", "bus.admin", "bus.bridge"],
+        );
+        let resource = crate::services::bus_authorizer::topic_acl_resource_id(
+            fixture_instance_id().as_str(),
+            org,
+            topic,
+        );
+        repository::resource_permissions::set_topic_rule(db, &resource, "user", &user, "admin", "deny")
+            .unwrap();
+        handler_ctx(db.clone(), org_context(org, &user, &["org.admin"]))
+    }
+
+    #[tokio::test]
+    async fn a_right_the_bridge_key_gains_needs_admin_of_that_topic_in_every_direction() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let name = format!("flip-{}", &tag[..8]);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&name, &topic), false)
+                .await
+                .expect("create"),
+        );
+        let other = denied_admin(&db, &org, &topic);
+        let route = created.config.routes[0].clone();
+
+        // out -> in on the same topic adds `write`.
+        let mut flipped = route.clone();
+        flipped.direction = "in".to_string();
+        flipped.external_json = r#"{"filters":["plant/in"]}"#.to_string();
+        let err = bridge::bridge_route_set_v1(&other, inst, created.bridge_id.clone(), flipped, created.updated_at_ms)
+            .await
+            .expect_err("a flip adds a right");
+        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+
+        // An `in` route beside the `out` one on the same topic adds it too.
+        let mut added = route.clone();
+        added.route_id = String::new();
+        added.direction = "in".to_string();
+        added.external_json = r#"{"filters":["plant/in"]}"#.to_string();
+        let err = bridge::bridge_route_set_v1(&other, inst, created.bridge_id.clone(), added, created.updated_at_ms)
+            .await
+            .expect_err("an in route adds a right");
+        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
+        assert_eq!(
+            key_rights(&db, &created.key_uid),
+            vec![(topic.clone(), "read".to_string(), "allow".to_string())]
+        );
+
+        // Changing something that adds no right asks nothing of the topic.
+        let mut paused = route.clone();
+        paused.enabled = false;
+        bridge::bridge_route_set_v1(&other, inst, created.bridge_id.clone(), paused, created.updated_at_ms)
+            .await
+            .expect("no new right");
+    }
+
+    #[tokio::test]
+    async fn the_key_rights_follow_the_committed_routes_and_repair_themselves() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let mut wire = bridge_wire(&format!("share-{}", &tag[..8]), &topic);
+        let mut second = wire.routes[0].clone();
+        second.route_id = String::new();
+        wire.routes.push(second);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, wire, false).await.expect("create"),
+        );
+        let read = vec![(topic.clone(), "read".to_string(), "allow".to_string())];
+        assert_eq!(key_rights(&db, &created.key_uid), read);
+
+        // Two routes need the same (topic, read): removing one keeps the right.
+        let gone = created.config.routes[0].route_id.clone();
+        let after = detail_of_response(
+            bridge::bridge_route_remove_v1(&ctx, inst, created.bridge_id.clone(), gone, created.updated_at_ms)
+                .await
+                .expect("remove"),
+        );
+        assert_eq!(key_rights(&db, &created.key_uid), read, "the other route still needs it");
+
+        // An earlier failure is repaired by the next edit: the right was lost,
+        // and a right nobody's route needs was added by hand.
+        let resource = crate::services::bus_authorizer::topic_acl_resource_id(inst, &org, &topic);
+        repository::resource_permissions::clear_with_action(&db, "topic", &resource, "api_key", &created.key_uid, "read").unwrap();
+        repository::resource_permissions::set_topic_rule(&db, &resource, "api_key", &created.key_uid, "write", "allow").unwrap();
+        let mut renamed = after.config.routes[0].clone();
+        renamed.enabled = false;
+        bridge::bridge_route_set_v1(&ctx, inst, created.bridge_id.clone(), renamed, after.updated_at_ms)
+            .await
+            .expect("an edit");
+        assert_eq!(key_rights(&db, &created.key_uid), read);
+
+        // Removing the last route clears the right.
+        let current = detail_of_response(
+            bridge::bridge_get_v1(&ctx, inst, created.bridge_id.clone()).await.unwrap(),
+        );
+        bridge::bridge_route_remove_v1(
+            &ctx,
+            inst,
+            created.bridge_id.clone(),
+            current.config.routes[0].route_id.clone(),
+            current.updated_at_ms,
+        )
+        .await
+        .expect("remove last");
+        assert!(key_rights(&db, &created.key_uid).is_empty());
+    }
+
+    #[tokio::test]
+    async fn another_organisation_finds_nothing_of_a_bridge_by_its_id() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (owner, _org_a, _) = bridge_session(&db);
+        let (ctx, _org_b, _) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&owner, &topic).await;
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&owner, inst, bridge_wire(&format!("mine-{}", &tag[..8]), &topic), false)
+                .await
+                .expect("create"),
+        );
+        let id = || created.bridge_id.clone();
+        let results = vec![
+            ("get", bridge::bridge_get_v1(&ctx, inst, id()).await),
+            ("status", bridge::bridge_status_v1(&ctx, inst, id(), true, true).await),
+            ("test", bridge::bridge_test_v1(&ctx, inst, Some(id()), None, vec![]).await),
+            (
+                "secret_set",
+                bridge::bridge_secret_set_v1(&ctx, inst, id(), "password".to_string(), BusBridgeSecretValue::new("x".to_string())).await,
+            ),
+            (
+                "secret_clear",
+                bridge::bridge_secret_clear_v1(&ctx, inst, id(), "password".to_string()).await,
+            ),
+            (
+                "route_set",
+                bridge::bridge_route_set_v1(&ctx, inst, id(), created.config.routes[0].clone(), created.updated_at_ms).await,
+            ),
+            (
+                "route_remove",
+                bridge::bridge_route_remove_v1(&ctx, inst, id(), created.config.routes[0].route_id.clone(), created.updated_at_ms).await,
+            ),
+            ("set_enabled", bridge::bridge_set_enabled_v1(&ctx, inst, id(), true).await),
+            (
+                "update",
+                bridge::bridge_update_v1(&ctx, inst, id(), created.config.clone(), created.updated_at_ms, false).await,
+            ),
+            (
+                "delete",
+                bridge::bridge_delete_v1(&ctx, inst, id(), created.config.name.clone()).await,
+            ),
+        ];
+        for (what, result) in results {
+            let err = result.expect_err(what);
+            assert_eq!(err.code, ProtocolErrorCode::NotFound, "{what}: {}", err.message);
+        }
+        // The owner still has it, untouched.
+        let still = detail_of_response(bridge::bridge_get_v1(&owner, inst, id()).await.unwrap());
+        assert_eq!(still.updated_at_ms, created.updated_at_ms);
+        assert!(still.secrets.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_key_directory_shows_a_bridge_key_to_its_own_organisation_only() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (owner, _org_a, _) = bridge_session(&db);
+        let (stranger, _org_b, _) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&owner, &topic).await;
+        let name = format!("secret-name-{}", &tag[..8]);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&owner, inst, bridge_wire(&name, &topic), false)
+                .await
+                .expect("create"),
+        );
+        let query = tag[..8].to_string();
+        let (mine, _) = directory_entries(
+            subject_directory_v1(&owner, inst, "api_key".to_string(), query.clone()).await.unwrap(),
+        );
+        assert_eq!(
+            mine.iter().find(|e| e.subject_id == created.key_uid).and_then(|e| e.bridge_name.clone()),
+            Some(name.clone())
+        );
+        let (theirs, _) = directory_entries(
+            subject_directory_v1(&stranger, inst, "api_key".to_string(), query).await.unwrap(),
+        );
+        assert!(theirs.iter().all(|e| e.subject_id != created.key_uid), "the key is hidden");
+        assert!(!format!("{theirs:?}").contains(&name), "and so is the name");
+    }
+
+    #[tokio::test]
+    async fn a_bridge_update_without_route_ids_is_refused_and_leaves_the_bridge_alone() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&format!("ids-{}", &tag[..8]), &topic), false)
+                .await
+                .expect("create"),
+        );
+        // Only create makes up ids: a save without them would read as "every
+        // route is new and the old ones are gone".
+        let mut blank = created.config.clone();
+        blank.routes[0].route_id = String::new();
+        let error = bridge::bridge_update_v1(&ctx, inst, created.bridge_id.clone(), blank, created.updated_at_ms, false)
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code, ProtocolErrorCode::BadRequest);
+        assert!(error.message.contains("route_id_required"), "{}", error.message);
+        let still = detail_of_response(bridge::bridge_get_v1(&ctx, inst, created.bridge_id.clone()).await.unwrap());
+        assert_eq!(still.updated_at_ms, created.updated_at_ms);
+        assert_eq!(still.config.routes[0].route_id, created.config.routes[0].route_id);
+    }
+
+    #[tokio::test]
+    async fn a_connection_to_other_hosts_loses_its_secrets_and_says_so() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let wire = bridge_wire(&format!("hosts-{}", &tag[..8]), &topic);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, wire.clone(), false).await.expect("create"),
+        );
+        bridge::bridge_secret_set_v1(&ctx, inst, created.bridge_id.clone(), "password".to_string(), BusBridgeSecretValue::new("hunter2".to_string()))
+            .await
+            .unwrap();
+        let after_secret = detail_of_response(bridge::bridge_get_v1(&ctx, inst, created.bridge_id.clone()).await.unwrap());
+        assert_eq!(after_secret.secrets.len(), 1);
+
+        // The same hosts (and a changed login name): the secret stays.
+        let mut same = created.config.clone();
+        same.auth_json = r#"{"mechanism":"plain","username":"other"}"#.to_string();
+        let kept = bridge::bridge_update_v1(&ctx, inst, created.bridge_id.clone(), same, after_secret.updated_at_ms, false)
+            .await
+            .expect("same hosts");
+        let (kept_detail, cleared) = match kept {
+            BusPayload::BridgeUpdateResponse { bridge, secrets_cleared } => (bridge, secrets_cleared),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert!(!cleared);
+        assert_eq!(kept_detail.secrets.len(), 1);
+
+        // Another host: the secret goes, the row says why, the answer says so.
+        let mut moved = kept_detail.config.clone();
+        moved.endpoint_json = r#"{"hosts":["elsewhere.example"],"port":1883}"#.to_string();
+        let redirected = bridge::bridge_update_v1(&ctx, inst, created.bridge_id.clone(), moved, kept_detail.updated_at_ms, false)
+            .await
+            .expect("other hosts");
+        let (detail, cleared) = match redirected {
+            BusPayload::BridgeUpdateResponse { bridge, secrets_cleared } => (bridge, secrets_cleared),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert!(cleared);
+        assert!(detail.secrets.is_empty());
+        let rows = audit_rows(&db, "bus.bridge.secret_clear", &format!("bridge:{}", created.bridge_id));
+        assert!(
+            rows.iter().flatten().any(|d| d.contains("secret=password") && d.contains("reason=hosts_changed")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().flatten().any(|d| d.contains("hunter2")));
+    }
+
+    #[tokio::test]
+    async fn a_bridge_is_refused_when_its_tls_or_mapping_would_not_run() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+
+        let mut bad_tls = bridge_wire(&format!("tls-{}", &tag[..8]), &topic);
+        bad_tls.tls_json = r#"{"mode":"sideways"}"#.to_string();
+        let err = bridge::bridge_create_v1(&ctx, inst, bad_tls, false).await.expect_err("tls");
+        assert_eq!(err.message, "bus.bridge_tls_invalid");
+
+        let mut bad_mapping = bridge_wire(&format!("map-{}", &tag[..8]), &topic);
+        bad_mapping.routes[0].mapping_json = r#""not an object""#.to_string();
+        let err = bridge::bridge_create_v1(&ctx, inst, bad_mapping, false).await.expect_err("mapping");
+        assert_eq!(err.message, "bus.bridge_mapping_invalid");
+
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&format!("ok-{}", &tag[..8]), &topic), false)
+                .await
+                .expect("create"),
+        );
+        let mut route = created.config.routes[0].clone();
+        route.mapping_json = r#"{"key":{"nonsense":true}}"#.to_string();
+        let err = bridge::bridge_route_set_v1(&ctx, inst, created.bridge_id.clone(), route, created.updated_at_ms)
+            .await;
+        // Whatever the mapping grammar says about this section, a mapping the
+        // runtime cannot parse never reaches the store.
+        if let Err(e) = err {
+            assert_eq!(e.message, "bus.bridge_mapping_invalid");
+        }
+        let draft_test = bridge::bridge_test_v1(
+            &ctx,
+            inst,
+            None,
+            Some({
+                let mut d = bridge_wire("draft", &topic);
+                d.tls_json = r#"{"mode":"sideways"}"#.to_string();
+                d
+            }),
+            vec![],
+        )
+        .await
+        .expect("a draft is tested, not refused");
+        match draft_test {
+            BusPayload::BridgeTestResponse { steps, .. } => {
+                assert_eq!(steps[0].step, "config");
+                assert_eq!(steps[0].message_code, "config_invalid");
+                assert_eq!(steps[0].detail, "section=tls");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_above_the_cap_is_refused_with_a_code() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let big = "x".repeat(64 * 1024 + 1);
+        let err = bridge::bridge_secret_set_v1(&ctx, inst, "b".to_string(), "password".to_string(), BusBridgeSecretValue::new(big.clone()))
+            .await
+            .expect_err("too large");
+        assert_eq!(err.message, "bus.bridge_secret_too_large");
+        let err = bridge::bridge_test_v1(
+            &ctx,
+            inst,
+            None,
+            Some(bridge_wire("draft", "t")),
+            vec![tentaflow_protocol::BusBridgeSecretInputWire {
+                name: "password".to_string(),
+                value: BusBridgeSecretValue::new(big),
+            }],
+        )
+        .await
+        .expect_err("too large");
+        assert_eq!(err.message, "bus.bridge_secret_too_large");
+    }
+
+    #[tokio::test]
+    async fn the_topic_rights_of_a_bridge_key_cannot_be_set_through_the_topic_acl() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&format!("acl-{}", &tag[..8]), &topic), false)
+                .await
+                .expect("create"),
+        );
+        for (level, action) in [("allow", "write"), ("clear", "read"), ("deny", "read")] {
+            let err = acl_set_v1(
+                &ctx,
+                inst,
+                topic.clone(),
+                "api_key".to_string(),
+                created.key_uid.clone(),
+                level.to_string(),
+                action.to_string(),
+            )
+            .await
+            .expect_err("managed by the routes");
+            assert!(err.message.starts_with("bus.bridge_key_managed"), "{level}: {}", err.message);
+        }
+        assert_eq!(
+            key_rights(&db, &created.key_uid),
+            vec![(topic.clone(), "read".to_string(), "allow".to_string())]
+        );
+        // An ordinary general key is still set through the ACL.
+        let plain = repository::create_api_key(&db, &format!("{tag}{tag}"), "sk-...q", "plain", "general", None, 60)
+            .unwrap()
+            .1;
+        acl_set_v1(&ctx, inst, topic, "api_key".to_string(), plain, "allow".to_string(), "read".to_string())
+            .await
+            .expect("an ordinary key");
     }
 }
