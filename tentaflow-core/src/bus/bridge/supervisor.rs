@@ -55,6 +55,8 @@ use super::{pump_in, pump_out, BRIDGE_ORIGIN};
 /// How long one pump gets to end after it was told to stop, before it is
 /// dropped at its next await point.
 const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
+/// How long the sources get to drop what they keep for a route that is gone.
+const DISCARD_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy)]
 pub struct SupervisorConfig {
@@ -91,6 +93,13 @@ struct PumpHandle {
     cancel: CancellationToken,
     join: JoinHandle<()>,
     stats: Arc<PumpStats>,
+}
+
+/// Which in routes of a retired entry the source is to forget.
+struct Discard {
+    bridge_id: String,
+    /// The routes that stay (even switched off): everything else is gone.
+    kept: HashSet<String>,
 }
 
 /// A route as the snapshot shows it when no pump speaks for it.
@@ -351,10 +360,16 @@ impl BridgeSupervisor {
         }
         let local = self.svc.local_db().clone();
         let ids: Vec<String> = gone.iter().map(|((_, id), _)| id.clone()).collect();
-        futures::future::join_all(
-            gone.into_iter()
-                .map(|(_, e)| Self::retire(e, PUMP_STOP_BUDGET)),
-        )
+        futures::future::join_all(gone.into_iter().map(|((_, bridge_id), e)| {
+            Self::retire_with(
+                e,
+                PUMP_STOP_BUDGET,
+                Some(Discard {
+                    bridge_id,
+                    kept: HashSet::new(),
+                }),
+            )
+        }))
         .await;
         // A deleted bridge leaves nothing behind on this node.
         let _ = blocking(move || {
@@ -548,6 +563,7 @@ impl BridgeSupervisor {
         let cert_expires = built.as_ref().and_then(|b| b.earliest_not_after_ms);
         let spec = DriverSpec {
             kind: cfg.kind,
+            instance_id: row.instance_id.clone(),
             bridge_id: row.bridge_id.clone(),
             endpoint: cfg.endpoint.clone(),
             auth: cfg.auth.clone(),
@@ -597,10 +613,16 @@ impl BridgeSupervisor {
                     return;
                 }
             };
-            // The old pumps are gone before the new ones can start.
+            // The old pumps are gone before the new ones can start. An in route
+            // the edit removed loses its session at the source, through the
+            // old connection (the new entry has no pumps to diff against).
             let old = self.state.lock().bridges.remove(key);
             if let Some(old) = old {
-                Self::retire(old, PUMP_STOP_BUDGET).await;
+                let discard = Discard {
+                    bridge_id: row.bridge_id.clone(),
+                    kept: cfg.routes.iter().map(|r| r.route_id.clone()).collect(),
+                };
+                Self::retire_with(old, PUMP_STOP_BUDGET, Some(discard)).await;
             }
             let now = now_ms();
             let refused = {
@@ -827,7 +849,39 @@ impl BridgeSupervisor {
 
     /// Cancels the pumps of `entry` (and waits for them, in parallel, up to
     /// `budget` each, then drops what is left) and closes its connection.
-    async fn retire(mut entry: Entry, budget: Duration) {
+    async fn retire(entry: Entry, budget: Duration) {
+        Self::retire_with(entry, budget, None).await;
+    }
+
+    /// `retire`. With `discard` (the bridge is deleted, or one of its routes
+    /// is gone from an edited configuration) the source is told, once the pumps
+    /// have ended and before the connection is closed, that the in routes of
+    /// the entry that are not in `discard.kept` are gone for good, so it can
+    /// drop what it keeps for them (an MQTT session). A route that is only
+    /// switched off is in `kept`: it keeps its session.
+    async fn retire_with(mut entry: Entry, budget: Duration, discard: Option<Discard>) {
+        let gone_routes: Vec<String> = match &discard {
+            Some(discard) => {
+                let mut ids: Vec<String> = entry
+                    .pumps
+                    .iter()
+                    .filter(|(_, p)| p.direction == RouteDirection::In)
+                    .map(|(id, _)| id.clone())
+                    .chain(
+                        entry
+                            .routes
+                            .iter()
+                            .filter(|r| r.direction == RouteDirection::In)
+                            .map(|r| r.route_id.clone()),
+                    )
+                    .filter(|id| !discard.kept.contains(id))
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                ids
+            }
+            None => Vec::new(),
+        };
         let mut joins: Vec<JoinHandle<()>> = Vec::new();
         for (_, pump) in entry.pumps.drain() {
             pump.cancel.cancel();
@@ -842,6 +896,25 @@ impl BridgeSupervisor {
         }))
         .await;
         if let Some(conn) = entry.conn.take() {
+            if !gone_routes.is_empty() {
+                let routes: Vec<super::driver::DriverRoute> = gone_routes
+                    .iter()
+                    .map(|id| super::driver::DriverRoute {
+                        route_id: id.clone(),
+                        external: serde_json::Value::Null,
+                    })
+                    .collect();
+                let _ = tokio::time::timeout(
+                    DISCARD_BUDGET,
+                    futures::future::join_all(routes.iter().map(|route| conn.discard(route))),
+                )
+                .await;
+                if let Some(discard) = &discard {
+                    for id in &gone_routes {
+                        pump_in::forget_route_lock(&discard.bridge_id, id);
+                    }
+                }
+            }
             let _ = tokio::time::timeout(budget, conn.close()).await;
         }
     }
@@ -935,6 +1008,7 @@ impl BridgeSupervisor {
                         since_ms,
                         detail,
                         cert_expires_ms: entry.cert_expires_ms,
+                        protocol: entry.conn.as_ref().and_then(|conn| conn.protocol()),
                         routes,
                     },
                 )

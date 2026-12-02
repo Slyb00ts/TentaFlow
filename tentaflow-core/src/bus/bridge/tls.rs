@@ -7,13 +7,14 @@
 // and there is NO "do not verify" option: instead of switching verification
 // off a bridge can pin the SPKI of the server certificate.
 //
-// Trust anchors: the custom CA of the bridge, and/or the SPKI pin. System
-// roots need `rustls-native-certs`, which this crate does not depend on yet
-// (the first real driver adds it), so a `server` mode with neither is refused
-// rather than silently trusting nothing.
+// Trust anchors: the custom CA of the bridge, and/or the SPKI pin. A `server`
+// mode with neither trusts the system roots (`rustls-native-certs`, read once
+// and kept for ten minutes); a system store that holds no usable root is
+// refused rather than silently trusting nothing.
 // =============================================================================
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
@@ -32,7 +33,7 @@ pub const EXPIRY_WARNING_MS: i64 = 14 * 24 * 3_600_000;
 pub enum TlsError {
     #[error("tls: {0}")]
     Invalid(String),
-    #[error("tls: no trust anchor: set a CA certificate or a SPKI pin (system roots are not available in this build)")]
+    #[error("tls: no trust anchor: the system store holds no usable root; set a CA certificate or a SPKI pin")]
     NoTrustAnchor,
 }
 
@@ -139,6 +140,70 @@ pub struct TlsBuilt {
     pub server_name: Option<String>,
     /// Earliest `notAfter` of the client certificate and the custom CAs.
     pub earliest_not_after_ms: Option<i64>,
+    verifier: Arc<dyn ServerCertVerifier>,
+}
+
+impl TlsBuilt {
+    /// The configuration for a connection that is made to a resolved address
+    /// but must prove the identity of `verify_name`: the transport is told an
+    /// IP address (the one `addr_guard` approved), the certificate is checked
+    /// against the name of the host (or the bridge's `server_name`) instead.
+    pub fn config_for_name(&self, verify_name: &str) -> Result<Arc<ClientConfig>, TlsError> {
+        let name = ServerName::try_from(verify_name.to_string())
+            .map_err(|_| invalid("the server name is not a valid DNS name or address"))?;
+        let mut config = (*self.config).clone();
+        config
+            .dangerous()
+            .set_certificate_verifier(Arc::new(FixedName {
+                inner: self.verifier.clone(),
+                name,
+            }));
+        Ok(Arc::new(config))
+    }
+}
+
+/// Verifies the certificate against a fixed name whatever name the transport
+/// presents (see `TlsBuilt::config_for_name`).
+#[derive(Debug)]
+struct FixedName {
+    inner: Arc<dyn ServerCertVerifier>,
+    name: ServerName<'static>,
+}
+
+impl ServerCertVerifier for FixedName {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _presented_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.inner
+            .verify_server_cert(end_entity, intermediates, &self.name, ocsp_response, now)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
 }
 
 impl std::fmt::Debug for TlsBuilt {
@@ -234,11 +299,62 @@ impl ServerCertVerifier for BridgeVerifier {
     }
 }
 
+/// How long the system trust store is reused before it is read again.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+const SYSTEM_ROOTS_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// The roots of the operating system (corporate CAs included). Reading them
+/// can take a while (the macOS keychain), so the result is kept for a few
+/// minutes; certificates that do not parse are skipped. The cache lock is not
+/// held while the store is read (two callers at the same moment may both read
+/// it; the later result replaces the earlier). Callers are on the blocking
+/// pool (`supervisor::build_connection`, the connection test).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn system_roots() -> Arc<RootCertStore> {
+    static CACHE: parking_lot::Mutex<Option<(Instant, Arc<RootCertStore>)>> =
+        parking_lot::Mutex::new(None);
+    if let Some((at, roots)) = CACHE.lock().as_ref() {
+        if at.elapsed() < SYSTEM_ROOTS_TTL {
+            return roots.clone();
+        }
+    }
+    let loaded = rustls_native_certs::load_native_certs();
+    let mut roots = RootCertStore::empty();
+    let (added, ignored) = roots.add_parsable_certificates(loaded.certs);
+    if ignored > 0 || !loaded.errors.is_empty() {
+        tracing::debug!(
+            added,
+            ignored,
+            errors = loaded.errors.len(),
+            "bridges: some system root certificates were skipped"
+        );
+    }
+    let roots = Arc::new(roots);
+    *CACHE.lock() = Some((Instant::now(), roots.clone()));
+    roots
+}
+
+/// Mobile builds have no bridges to external brokers (and no
+/// `rustls-native-certs`): the store is empty, so a bridge that relies on
+/// system roots is refused with `NoTrustAnchor`.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn system_roots() -> Arc<RootCertStore> {
+    Arc::new(RootCertStore::empty())
+}
+
 /// Builds the client configuration, or `None` for `mode = off`.
 /// `client_key` is the private key of the client certificate (a secret).
 pub fn build_client_config(
     settings: &TlsSettings,
     client_key: Option<&BridgeSecret>,
+) -> Result<Option<TlsBuilt>, TlsError> {
+    build_with_system_roots(settings, client_key, system_roots)
+}
+
+fn build_with_system_roots(
+    settings: &TlsSettings,
+    client_key: Option<&BridgeSecret>,
+    system: impl FnOnce() -> Arc<RootCertStore>,
 ) -> Result<Option<TlsBuilt>, TlsError> {
     if settings.mode == TlsMode::Off {
         return Ok(None);
@@ -266,12 +382,22 @@ pub fn build_client_config(
                     .map_err(|e| invalid(format!("ca_pem: {e}")))?,
             )
         }
+        // Neither a CA nor a pin: the server must hold a certificate of a
+        // public (or system-trusted) authority.
+        None if settings.pin_sha256.is_none() => {
+            let roots = system();
+            if roots.is_empty() {
+                return Err(TlsError::NoTrustAnchor);
+            }
+            Some(
+                WebPkiServerVerifier::builder_with_provider(roots, provider.clone())
+                    .build()
+                    .map_err(|e| invalid(format!("system roots: {e}")))?,
+            )
+        }
         None => None,
     };
-    if chain.is_none() && settings.pin_sha256.is_none() {
-        return Err(TlsError::NoTrustAnchor);
-    }
-    let verifier = Arc::new(BridgeVerifier {
+    let verifier: Arc<dyn ServerCertVerifier> = Arc::new(BridgeVerifier {
         chain,
         pin: settings.pin_sha256,
         provider: provider.clone(),
@@ -286,7 +412,7 @@ pub fn build_client_config(
         .with_protocol_versions(versions)
         .map_err(|e| invalid(format!("protocol versions: {e}")))?
         .dangerous()
-        .with_custom_certificate_verifier(verifier);
+        .with_custom_certificate_verifier(verifier.clone());
 
     let config = if settings.mode == TlsMode::Mutual {
         let cert_pem = settings
@@ -300,6 +426,12 @@ pub fn build_client_config(
             if let Ok(not_after) = not_after_ms(leaf) {
                 note_expiry(not_after);
             }
+        }
+        if key.expose().contains("BEGIN ENCRYPTED PRIVATE KEY") {
+            return Err(invalid(
+                "the client key is encrypted; encrypted keys are not supported, \
+                 store it decrypted (openssl pkcs8 -topk8 -nocrypt)",
+            ));
         }
         let key = rustls_pemfile::private_key(&mut key.expose().as_bytes())
             .map_err(|_| invalid("the client key is not valid PEM"))?
@@ -315,6 +447,7 @@ pub fn build_client_config(
         config: Arc::new(config),
         server_name: settings.server_name.clone(),
         earliest_not_after_ms: earliest,
+        verifier,
     }))
 }
 
@@ -411,11 +544,89 @@ mod tests {
     }
 
     #[test]
-    fn server_mode_without_a_trust_anchor_is_refused() {
+    fn server_mode_without_a_ca_or_pin_trusts_the_system_roots_and_needs_some() {
+        let empty = || Arc::new(RootCertStore::empty());
         assert_eq!(
-            build_client_config(&settings("server", Value::Null), None).unwrap_err(),
+            build_with_system_roots(&settings("server", Value::Null), None, empty).unwrap_err(),
             TlsError::NoTrustAnchor
         );
+        let one = || {
+            let mut roots = RootCertStore::empty();
+            roots.add(pki("root.example").cert_der).unwrap();
+            Arc::new(roots)
+        };
+        assert!(
+            build_with_system_roots(&settings("server", Value::Null), None, one)
+                .unwrap()
+                .is_some()
+        );
+        // A CA or a pin of the bridge never consults the system store.
+        let never = || -> Arc<RootCertStore> { unreachable!("the system store is not read") };
+        let server = pki("localhost");
+        build_with_system_roots(
+            &settings("server", serde_json::json!({ "ca_pem": server.cert_pem })),
+            None,
+            never,
+        )
+        .unwrap();
+        build_with_system_roots(
+            &settings(
+                "server",
+                serde_json::json!({ "pin_sha256": "00".repeat(32) }),
+            ),
+            None,
+            never,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_to_an_address_is_verified_against_the_host_name() {
+        let server = pki("localhost");
+        let built = build_client_config(
+            &settings("server", serde_json::json!({ "ca_pem": server.cert_pem })),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        // The transport names the IP address; the certificate must still be
+        // the one of the host.
+        let for_host = built.config_for_name("localhost").unwrap();
+        let ok = TlsBuilt {
+            config: for_host,
+            ..built.clone()
+        };
+        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
+        assert_eq!(handshake(&ok, port, "127.0.0.1").await.unwrap(), "pong");
+
+        let wrong = TlsBuilt {
+            config: built.config_for_name("other.example").unwrap(),
+            ..built.clone()
+        };
+        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
+        assert!(handshake(&wrong, port, "127.0.0.1").await.is_err());
+        // Without the override the IP address is not in the certificate.
+        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
+        assert!(handshake(&built, port, "127.0.0.1").await.is_err());
+    }
+
+    #[test]
+    fn an_encrypted_client_key_is_refused_with_a_plain_message() {
+        let server = pki("localhost");
+        let client = pki("client");
+        let key = BridgeSecret::new(
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"
+                .to_string(),
+        );
+        let err = build_client_config(
+            &settings(
+                "mutual",
+                serde_json::json!({ "ca_pem": server.cert_pem, "client_cert_pem": client.cert_pem }),
+            ),
+            Some(&key),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("encrypted"), "{err}");
     }
 
     #[test]

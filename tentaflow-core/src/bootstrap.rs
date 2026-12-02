@@ -509,6 +509,9 @@ impl CoreNode {
         // this pass a restart would hide every addon tool from agents until a
         // reinstall or a sync reconcile.
         addon_manager.register_installed_runtimes();
+        // The drivers of the bridges (MQTT) before any engine starts, so the
+        // capabilities and the connection test know them from the first request.
+        crate::bus::bridge::register_drivers();
         // Said BEFORE the engines start: the mesh (and with it replication)
         // comes up after them, and a bridge must not pump in between as if
         // this were a single node.

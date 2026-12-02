@@ -32,20 +32,43 @@ const TOTAL_DEADLINE: Duration = Duration::from_secs(30);
 
 /// A part of a configuration that does not parse, found before anything
 /// connects (and when a bridge is saved).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigFault {
     Tls,
     /// A route's mapping, loop guard or on-reject section.
     Mapping,
+    /// What the driver of the kind refuses: the setting and why.
+    Driver {
+        field: String,
+        code: &'static str,
+        message: String,
+    },
 }
 
 impl ConfigFault {
     /// The stable code a save is refused with.
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::Tls => "bus.bridge_tls_invalid",
             Self::Mapping => "bus.bridge_mapping_invalid",
+            Self::Driver { .. } => "bus.bridge_invalid",
         }
+    }
+}
+
+/// The checks only the driver of a kind can make (the shape of its endpoint,
+/// auth and routes). Kinds without a driver in this build have none.
+fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
+    match config.kind {
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        super::model::BridgeKind::Mqtt => {
+            super::mqtt::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
+        _ => Ok(()),
     }
 }
 
@@ -57,7 +80,7 @@ pub fn check_semantics(config: &BridgeConfig) -> Result<(), ConfigFault> {
         RouteMapping::parse(&route.mapping, &route.loop_guard, &route.on_reject)
             .map_err(|_| ConfigFault::Mapping)?;
     }
-    Ok(())
+    check_driver(config)
 }
 
 pub const STEP_CONFIG: &str = "config";
@@ -173,10 +196,11 @@ async fn run_within(
     let budget = || step_timeout.min(deadline.saturating_duration_since(Instant::now()));
 
     let started = Instant::now();
-    let checked = config.validate().map_err(|_| "").and_then(|()| {
+    let checked = config.validate().map_err(|_| String::new()).and_then(|()| {
         check_semantics(config).map_err(|fault| match fault {
-            ConfigFault::Tls => "section=tls",
-            ConfigFault::Mapping => "section=mapping",
+            ConfigFault::Tls => "section=tls".to_string(),
+            ConfigFault::Mapping => "section=mapping".to_string(),
+            ConfigFault::Driver { field, .. } => format!("section=driver field={field}"),
         })
     });
     match checked {
@@ -187,7 +211,7 @@ async fn run_within(
                 started,
                 "config_invalid",
                 "fix_configuration",
-                section.to_string(),
+                section,
             ));
             steps.extend(skipped_after(&steps));
             return steps;
@@ -283,8 +307,21 @@ async fn run_within(
     ));
 
     let started = Instant::now();
-    let built = TlsSettings::from_json(&config.tls)
-        .and_then(|settings| tls::build_client_config(&settings, secrets.get("client_key_pem")));
+    // Reading the system trust store can take a while: not on a worker.
+    let tls_json = config.tls.clone();
+    let client_key = secrets
+        .get("client_key_pem")
+        .map(|key| BridgeSecret::new(key.expose().to_string()));
+    let built = tokio::task::spawn_blocking(move || {
+        TlsSettings::from_json(&tls_json)
+            .and_then(|settings| tls::build_client_config(&settings, client_key.as_ref()))
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(tls::TlsError::Invalid(
+            "the TLS setup did not finish".to_string(),
+        ))
+    });
     let built = match built {
         Ok(built) => built,
         Err(_) => {
@@ -310,6 +347,7 @@ async fn run_within(
     let started = Instant::now();
     let spec = DriverSpec {
         kind: config.kind,
+        instance_id: String::new(),
         bridge_id: bridge_id.to_string(),
         endpoint: config.endpoint.clone(),
         auth: config.auth.clone(),
@@ -324,19 +362,21 @@ async fn run_within(
             steps.push(TestStep::ok(STEP_CONNECT, started, String::new()));
         }
         Ok(Err(e)) => {
-            let (code, hint) = match e.class {
-                ErrorClass::Auth => ("auth_refused", "check_login"),
-                ErrorClass::Config => ("config_invalid", "fix_configuration"),
-                ErrorClass::Unsupported => ("driver_unavailable", "driver_unavailable"),
-                ErrorClass::Transient => ("connect_failed", "check_server"),
+            let (code, hint) = match (e.class, e.code.as_str()) {
+                (_, "tls_certificate" | "tls_handshake") => ("tls_invalid", "check_certificates"),
+                (ErrorClass::Auth, _) => ("auth_refused", "check_login"),
+                (ErrorClass::Config, _) => ("config_invalid", "fix_configuration"),
+                (ErrorClass::Unsupported, _) => ("driver_unavailable", "driver_unavailable"),
+                (ErrorClass::Transient, _) => ("connect_failed", "check_server"),
             };
-            steps.push(TestStep::failed(
-                STEP_CONNECT,
-                started,
-                code,
-                hint,
-                String::new(),
-            ));
+            // The handshake goes to an address: no server name is sent. A
+            // failure that may be that is flagged so the screen can say so.
+            let detail = if e.code == "tls_handshake" {
+                "sni=none".to_string()
+            } else {
+                String::new()
+            };
+            steps.push(TestStep::failed(STEP_CONNECT, started, code, hint, detail));
         }
         Err(_) => steps.push(TestStep::failed(
             STEP_CONNECT,

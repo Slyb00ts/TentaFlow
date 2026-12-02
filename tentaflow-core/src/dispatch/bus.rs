@@ -15340,7 +15340,7 @@ mod tests {
                 direction: "out".to_string(),
                 topic: topic.to_string(),
                 enabled: true,
-                external_json: String::new(),
+                external_json: r#"{"topic":"plant/out"}"#.to_string(),
                 mapping_json: String::new(),
                 loop_guard_json: String::new(),
                 on_reject_json: String::new(),
@@ -15582,6 +15582,7 @@ mod tests {
         // A second route, `in`, adds `write` on its topic; update and route edits follow.
         let mut inbound = bridge_wire(&name, &commands).routes.remove(0);
         inbound.direction = "in".to_string();
+        inbound.external_json = r#"{"filters":["plant/in"]}"#.to_string();
         let routed = bridge::bridge_route_set_v1(
             &ctx,
             inst,
@@ -15971,6 +15972,7 @@ mod tests {
         // out -> in on the same topic adds `write`.
         let mut flipped = route.clone();
         flipped.direction = "in".to_string();
+        flipped.external_json = r#"{"filters":["plant/in"]}"#.to_string();
         let err = bridge::bridge_route_set_v1(&other, inst, created.bridge_id.clone(), flipped, created.updated_at_ms)
             .await
             .expect_err("a flip adds a right");
@@ -15980,6 +15982,7 @@ mod tests {
         let mut added = route.clone();
         added.route_id = String::new();
         added.direction = "in".to_string();
+        added.external_json = r#"{"filters":["plant/in"]}"#.to_string();
         let err = bridge::bridge_route_set_v1(&other, inst, created.bridge_id.clone(), added, created.updated_at_ms)
             .await
             .expect_err("an in route adds a right");
@@ -16138,6 +16141,34 @@ mod tests {
         );
         assert!(theirs.iter().all(|e| e.subject_id != created.key_uid), "the key is hidden");
         assert!(!format!("{theirs:?}").contains(&name), "and so is the name");
+    }
+
+    #[tokio::test]
+    async fn a_bridge_update_without_route_ids_is_refused_and_leaves_the_bridge_alone() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let created = detail_of_response(
+            bridge::bridge_create_v1(&ctx, inst, bridge_wire(&format!("ids-{}", &tag[..8]), &topic), false)
+                .await
+                .expect("create"),
+        );
+        // Only create makes up ids: a save without them would read as "every
+        // route is new and the old ones are gone".
+        let mut blank = created.config.clone();
+        blank.routes[0].route_id = String::new();
+        let error = bridge::bridge_update_v1(&ctx, inst, created.bridge_id.clone(), blank, created.updated_at_ms, false)
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code, ProtocolErrorCode::BadRequest);
+        assert!(error.message.contains("route_id_required"), "{}", error.message);
+        let still = detail_of_response(bridge::bridge_get_v1(&ctx, inst, created.bridge_id.clone()).await.unwrap());
+        assert_eq!(still.updated_at_ms, created.updated_at_ms);
+        assert_eq!(still.config.routes[0].route_id, created.config.routes[0].route_id);
     }
 
     #[tokio::test]

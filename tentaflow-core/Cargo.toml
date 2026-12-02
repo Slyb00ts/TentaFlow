@@ -437,6 +437,11 @@ mach2 = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 wgpu = { workspace = true, default-features = true }
+# TentaBus MQTT bridge driver (bus/bridge/mqtt.rs). `use-rustls-no-provider`: every
+# TLS config is built by bus/bridge/tls.rs with the `ring` provider, never aws-lc.
+rumqttc = { version = "=0.25.1", default-features = false, features = ["use-rustls-no-provider"] }
+# System trust roots for bridge TLS (`tls.mode = server` without a custom CA).
+rustls-native-certs = "0.8.3"
 # Off by default. Enabled only by the `wasmi-runtime-test` feature so a Desktop
 # test can instantiate a .NET `wasm32-wasip1` module through the real mobile
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop

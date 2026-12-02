@@ -306,6 +306,7 @@ mod tests {
                 since_ms: 0,
                 detail: None,
                 cert_expires_ms: None,
+                protocol: None,
                 routes,
             },
         )]

@@ -4690,6 +4690,17 @@ impl BusService {
     /// possible. Returns an owned `TopicConfig` (cloned from the
     /// cached `Arc` on a hit) rather than the `Arc` itself, so every
     /// existing call site's `&TopicConfig` usage keeps working unchanged.
+    /// The largest payload `publish` takes for `topic` (its `max_inline_bytes`),
+    /// for callers that must not hand the engine, or the dead letters of the
+    /// topic (which inherit the limit), what they would refuse.
+    pub fn topic_max_inline_bytes(
+        &self,
+        org_id: &str,
+        topic: &str,
+    ) -> Result<usize, BusServiceError> {
+        self.topic_config(org_id, topic).map(|c| c.max_inline_bytes)
+    }
+
     fn topic_config(
         &self,
         org_id: &str,

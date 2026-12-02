@@ -40,6 +40,30 @@ use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
 use super::pump::PumpEnv;
 use super::status::BridgeState;
 
+/// One lock per route, held while a batch is written to the topic and
+/// acknowledged. A pump that is retired while it is inside the (synchronous,
+/// not cancellable) publish cannot be stopped, and its successor may start
+/// before it has ended: the successor waits here for the retired one to
+/// finish its batch, so the two never write one route at the same time.
+fn route_locks() -> &'static dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>> {
+    static LOCKS: std::sync::OnceLock<dashmap::DashMap<String, Arc<tokio::sync::Mutex<()>>>> =
+        std::sync::OnceLock::new();
+    LOCKS.get_or_init(dashmap::DashMap::new)
+}
+
+fn route_lock(env: &PumpEnv) -> Arc<tokio::sync::Mutex<()>> {
+    route_locks()
+        .entry(format!("{}/{}", env.bridge_id, env.route.route_id))
+        .or_default()
+        .clone()
+}
+
+/// The route is gone for good (removed from the bridge, or the bridge is):
+/// its lock is not needed again.
+pub fn forget_route_lock(bridge_id: &str, route_id: &str) {
+    route_locks().remove(&format!("{bridge_id}/{route_id}"));
+}
+
 /// What became of one message of the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Resolved {
@@ -119,6 +143,17 @@ pub async fn run(env: PumpEnv) {
                     // empty or not: it is given back when the lead goes or the
                     // pump ends.
                     holding = Some(driver.clone());
+                    let dropped = driver.take_dropped(&route);
+                    if dropped > 0 {
+                        env.stats.record_error(
+                            "source_dropped",
+                            &format!(
+                                "{dropped} messages were dropped at the source: the topic did \
+                                 not keep up, or they no longer match the route's filters"
+                            ),
+                            env.now_ms(),
+                        );
+                    }
                     if messages.is_empty() {
                         continue;
                     }
@@ -128,7 +163,11 @@ pub async fn run(env: PumpEnv) {
                     });
                 }
                 Err(e) => {
-                    env.conn.invalidate(&driver).await;
+                    // A failure of this route alone (a refused subscription)
+                    // leaves the connection and the other routes running.
+                    if e.scope == super::driver::ErrorScope::Connection {
+                        env.conn.invalidate(&driver).await;
+                    }
                     holding = None;
                     env.note_driver_error(&e);
                     let wait = env.backoff_delay(&mut backoff);
@@ -147,6 +186,11 @@ pub async fn run(env: PumpEnv) {
         let Some(epoch) = leader_epoch(&env) else {
             give_back(&mut holding, &route).await;
             continue;
+        };
+        let lock = route_lock(&env);
+        let route_guard = tokio::select! {
+            guard = lock.lock() => guard,
+            _ = env.cancel.cancelled() => break,
         };
         let inflight: usize = batch.messages.iter().map(|m| m.payload.len()).sum();
         env.stats
@@ -172,13 +216,16 @@ pub async fn run(env: PumpEnv) {
                 // Written but not acknowledged: the source redelivers and the
                 // topic sees a duplicate (at-least-once). The tokens of this
                 // connection are void with it.
-                env.conn.invalidate(&driver).await;
+                if e.scope == super::driver::ErrorScope::Connection {
+                    env.conn.invalidate(&driver).await;
+                }
                 holding = None;
                 env.note_driver_error(&e);
                 ack_failed = true;
                 break;
             }
         }
+        drop(route_guard);
         if ack_failed {
             let wait = env.backoff_delay(&mut backoff);
             if env.sleep(wait).await {
@@ -234,6 +281,9 @@ struct Walk {
 enum Planned {
     Publish(PublishRecord),
     Loop,
+    /// The payload is above what the route (or the topic, and so its dead
+    /// letters) takes. The record is the message WITHOUT its payload.
+    Oversize(PublishRecord, String),
     /// The route's mapping cannot read this message.
     Unreadable(PublishRecord, String),
 }
@@ -242,15 +292,29 @@ enum Planned {
 async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
     let topic = env.route.topic.as_str();
     let now = env.now_ms();
+    // The dead letters of a topic inherit its payload limit, so a message the
+    // topic refuses cannot be quarantined with its payload either.
+    let max = env
+        .svc
+        .topic_max_inline_bytes(&env.ctx.org_id, topic)
+        .map_or(env.limits.max_msg_bytes, |topic_max| {
+            topic_max.min(env.limits.max_msg_bytes)
+        });
     let plan: Vec<Planned> = messages
         .iter()
-        .map(
-            |message| match map_in(message, topic, &env.identity, &env.route.mapping, now) {
+        .map(|message| {
+            if message.payload.len() > max {
+                return oversize(message, now, max);
+            }
+            match map_in(message, topic, &env.identity, &env.route.mapping, now) {
+                Ok(InMapped::Publish(record)) if record.payload.len() > max => {
+                    oversize(message, now, max)
+                }
                 Ok(InMapped::Publish(record)) => Planned::Publish(record),
                 Ok(InMapped::Loop(_)) => Planned::Loop,
                 Err(e) => Planned::Unreadable(raw_record(message, now), e.to_string()),
-            },
-        )
+            }
+        })
         .collect();
 
     let mode = match env.route.mapping.on_reject {
@@ -265,6 +329,30 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                 env.stats.loop_dropped.fetch_add(1, Ordering::Relaxed);
                 resolved.push(Resolved::Ack);
                 i += 1;
+            }
+            Planned::Oversize(stripped, reason) => {
+                if mode == RejectMode::Drop {
+                    env.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                    env.stats
+                        .record_error("payload_too_large", reason, env.now_ms());
+                    resolved.push(Resolved::Ack);
+                    i += 1;
+                    continue;
+                }
+                match quarantine(env, topic, reason, stripped.clone()).await {
+                    Some(Ok(())) => {
+                        env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                        env.stats
+                            .record_error("payload_too_large", reason, env.now_ms());
+                        resolved.push(Resolved::Reject);
+                        i += 1;
+                    }
+                    _ => {
+                        env.stats
+                            .record_error("payload_too_large", reason, env.now_ms());
+                        break;
+                    }
+                }
             }
             Planned::Unreadable(raw, reason) => {
                 match quarantine(env, topic, reason, raw.clone()).await {
@@ -346,10 +434,29 @@ async fn quarantine(
     reason: &str,
     record: PublishRecord,
 ) -> Option<Result<(), BusServiceError>> {
-    let svc = env.svc.clone();
-    let ctx = env.ctx.clone();
-    let (topic, reason) = (topic.to_string(), reason.to_string());
-    super::pump::blocking(move || svc.quarantine_rejected(&ctx, &topic, &reason, &record)).await
+    // On this thread, like the publish: a task that is aborted while the write
+    // is under way must not give up the route's lock before the write ends
+    // (a spawned blocking task would go on after its waiter was dropped).
+    Some(tokio::task::block_in_place(|| {
+        env.svc
+            .quarantine_rejected(&env.ctx, topic, reason, &record)
+    }))
+}
+
+/// The dead letter of a message too large to keep: its headers and size, not
+/// its payload (the dead letters of a topic take no more than the topic).
+fn oversize(message: &InMessage, now_ms: i64, max: usize) -> Planned {
+    let size = message.payload.len();
+    let mut record = raw_record(message, now_ms);
+    record.payload = Bytes::new();
+    record.headers.push((
+        format!("{EXTERNAL_PREFIX}payload_size"),
+        Bytes::from(size.to_string()),
+    ));
+    Planned::Oversize(
+        record,
+        format!("payload_too_large: {size} bytes, the limit is {max}"),
+    )
 }
 
 /// The message as it came, for the dead letter of one the mapping cannot

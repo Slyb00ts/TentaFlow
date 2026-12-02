@@ -194,8 +194,14 @@ fn config_from_wire(
 /// every route's mapping, loop guard and on-reject).
 fn check_config(config: &BridgeConfig) -> Result<(), ProtocolError> {
     config.validate().map_err(|e| invalid(e.0))?;
-    test_connection::check_semantics(config)
-        .map_err(|fault| refusal(ProtocolErrorCode::BadRequest, fault.code()))
+    test_connection::check_semantics(config).map_err(|fault| match fault {
+        test_connection::ConfigFault::Driver {
+            field,
+            code,
+            message,
+        } => invalid(format!("{field}: {message} ({code})")),
+        other => refusal(ProtocolErrorCode::BadRequest, other.code()),
+    })
 }
 
 fn json_text(map: &Map<String, Value>) -> String {
@@ -667,6 +673,7 @@ fn node_status_wire(
                 last_error: r.last_error.as_ref().map(|e| error_wire(e, &r.route_id)),
             })
             .collect(),
+        protocol: snapshot.protocol.clone(),
     }
 }
 
@@ -1126,6 +1133,15 @@ pub(super) async fn bridge_update_v1(
     let g = gate_bridge(ctx, instance_id)?;
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
     let row = run_blocking(move || load_row(&ctx2, &g2, &id)).await?;
+    // Only create makes up route ids. A save without them would read as "every
+    // route is new and every old one is gone", and the sources would drop what
+    // they keep for all of them (an MQTT session each).
+    if let Some(index) = wire.routes.iter().position(|r| r.route_id.is_empty()) {
+        return Err(invalid(format!(
+            "routes[{index}].route_id: the route id is required when a bridge is updated \
+             (route_id_required); add a route with bridge_route_set"
+        )));
+    }
     let config = config_from_wire(&wire, &row.environment)?;
     let confirmed =
         check_unencrypted_confirmed(&config, Some(&config_of_row(&row)?), confirm_unencrypted)?;

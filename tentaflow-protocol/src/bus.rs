@@ -2078,6 +2078,11 @@ pub struct BusBridgeNodeStatusWire {
     #[serde(default)]
     pub cert_expires_ms: Option<i64>,
     pub routes: Vec<BusBridgeRouteStatusWire>,
+    /// The protocol and version the node's connection runs ("mqtt 5").
+    /// Last in the struct: a later field with a default never shifts the
+    /// ones before it.
+    #[serde(default)]
+    pub protocol: Option<String>,
 }
 
 /// A secret that is set. Never its value.
@@ -4678,6 +4683,7 @@ mod tests {
                 detail: None,
                 cert_expires_ms: Some(1_800_000_000_000),
                 routes: vec![sample_route_status()],
+                protocol: Some("mqtt 5".to_string()),
             }],
             status_complete: true,
         }
