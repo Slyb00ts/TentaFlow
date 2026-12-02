@@ -32,6 +32,22 @@ fn message_chars(m: &ChatMessage) -> usize {
     }
 }
 
+/// How many of the `total` stored messages to replay under a cap of `max`.
+/// The window's first message moves in steps of half the cap instead of with
+/// every new message: a model server reuses a prompt only up to the first token
+/// that differs, and a window sliding by one turn changed the prompt right after
+/// the system prompt, so every turn of a long conversation was computed from
+/// scratch. The window holds between `max - step + 1` and `max` messages.
+fn stable_window(total: u64, max: u32) -> u32 {
+    let max = u64::from(max.max(1));
+    if total <= max {
+        return max as u32;
+    }
+    let step = (max / 2).max(1);
+    let start = (total - max).div_ceil(step) * step;
+    (total - start) as u32
+}
+
 /// Fits the replayed window into a character budget: a single message above
 /// `per_message` keeps only its head, then the OLDEST messages are dropped until
 /// the sum fits `total`. The count cap alone lets a few long answers (a runaway
@@ -161,7 +177,10 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
             .unwrap_or(DEFAULT_MAX_MESSAGES);
 
         let mut history = match session {
-            Some(ref s) => ctx.history.recent(s, max).await?,
+            Some(ref s) => {
+                let total = ctx.history.count(s).await?;
+                ctx.history.recent(s, stable_window(total, max)).await?
+            }
             None => Vec::new(),
         };
         // The window is cut by count, so it can open on tool results whose
@@ -243,8 +262,12 @@ mod tests {
 
     #[async_trait]
     impl ConversationHistoryStore for FakeHistory {
-        async fn recent(&self, _: &str, _: u32) -> Result<Vec<ChatMessage>> {
-            Ok(self.messages.clone())
+        async fn recent(&self, _: &str, n: u32) -> Result<Vec<ChatMessage>> {
+            let skip = self.messages.len().saturating_sub(n as usize);
+            Ok(self.messages[skip..].to_vec())
+        }
+        async fn count(&self, _: &str) -> Result<u64> {
+            Ok(self.messages.len() as u64)
         }
         async fn append(&self, _: &str, _: ChatMessage) -> Result<()> {
             *self.appended.lock().unwrap() += 1;
@@ -375,6 +398,46 @@ mod tests {
             Some(&serde_json::Value::from(0usize))
         );
         assert_eq!(out.payload.as_text(), Some("question"));
+    }
+
+    #[test]
+    fn the_window_start_moves_in_half_cap_steps() {
+        // Up to the cap everything is replayed.
+        assert_eq!(stable_window(7, 20), 20);
+        assert_eq!(stable_window(20, 20), 20);
+        // Past it the first replayed message is 10, then 20, ... and stays put
+        // while the conversation grows by up to ten messages.
+        let start = |total: u64| total - u64::from(stable_window(total, 20));
+        assert_eq!(start(21), 10);
+        assert_eq!(start(30), 10);
+        assert_eq!(start(31), 20);
+        assert_eq!(start(40), 20);
+        for total in 21..200u64 {
+            let n = u64::from(stable_window(total, 20));
+            assert!((11..=20).contains(&n), "{total} -> {n}");
+        }
+        assert_eq!(stable_window(5, 1), 1);
+    }
+
+    #[tokio::test]
+    async fn replays_the_stable_window_of_a_long_conversation() {
+        let env = FlowEnvelope::empty();
+        let mut ctx = stub_ctx();
+        ctx.session_id = Some("s3".into());
+        let fake = Arc::new(FakeHistory {
+            messages: (0..25)
+                .map(|i| ChatMessage::user(format!("m{i}")))
+                .collect(),
+            appended: Mutex::new(0),
+        });
+        ctx.history = fake.clone();
+
+        let out = ConversationHistoryNodeAdapter::new()
+            .execute(&node(json!({"max_messages": 20})), &[input(env)], &ctx)
+            .await
+            .unwrap();
+        assert_eq!(out.context.messages.len(), 15);
+        assert_eq!(out.context.messages[0].text(), Some("m10"));
     }
 
     #[test]

@@ -155,6 +155,9 @@ mod tests {
         async fn recent(&self, _: &str, _: u32) -> Result<Vec<ChatMessage>> {
             Ok(Vec::new())
         }
+        async fn count(&self, _: &str) -> Result<u64> {
+            Ok(0)
+        }
         async fn append(&self, s: &str, m: ChatMessage) -> Result<()> {
             self.append_batch(s, std::slice::from_ref(&m)).await
         }
