@@ -1748,3 +1748,326 @@ fn knn_picks_highest_scores_deterministically() {
     );
     assert_eq!(result.comparisons, 3);
 }
+
+// ---------------------------------------------------------------- retrieval
+
+use super::retrieve::{
+    entity_seeds, fact_scores, match_kept, reset_vector, retrieve, FilterModel, FilterPrompt,
+    GraphCache, GraphIndex, Retrieval, RetrieveSettings, SkipReason,
+};
+
+/// Keeps the candidates whose relation contains `keep` (none when `None`),
+/// read back from the JSON the filter turn carries, and counts its calls.
+struct ScriptedFilter {
+    keep: Option<&'static str>,
+    calls: AtomicUsize,
+}
+
+impl ScriptedFilter {
+    fn keeping(keep: Option<&'static str>) -> Self {
+        ScriptedFilter {
+            keep,
+            calls: AtomicUsize::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl FilterModel for ScriptedFilter {
+    async fn complete(&self, turns: &[ChatTurn]) -> anyhow::Result<ChatReply> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let last = &turns.last().expect("a question turn").content;
+        let listed = last
+            .split("Fakty kandydujące:\n")
+            .nth(1)
+            .expect("the candidates follow their header");
+        let candidates: serde_json::Value = serde_json::from_str(listed).expect("candidate json");
+        let kept: Vec<serde_json::Value> = candidates["fact"]
+            .as_array()
+            .expect("fact list")
+            .iter()
+            .filter(|fact| {
+                self.keep
+                    .is_some_and(|keep| fact[1].as_str().unwrap_or_default().contains(keep))
+            })
+            .cloned()
+            .collect();
+        Ok(ChatReply {
+            text: serde_json::json!({ "fact": kept }).to_string(),
+            truncated: false,
+        })
+    }
+}
+
+fn passage_fragment(ref_id: u64, index: i64, embedding: Vec<f32>, t: &[[&str; 3]]) -> FragmentInput {
+    let mut f = fragment(ref_id, index, &format!("fragment {ref_id}"), &[], t);
+    f.embedding = embedding;
+    f
+}
+
+/// Four passages: 11 (Alfa zatrudnia Jan Nowak), 12 (Alfa ma siedzibę w
+/// Kraków), 13 (Jan Nowak kieruje Beta), 14 (no triple). |P(alfa)| = 2,
+/// |P(jan nowak)| = 2, |P(kraków)| = 1, |P(beta)| = 1. Against the question
+/// vector axis(0) the facts score 1.0 (siedziba), 0.5 (zatrudnia), 0.0.
+async fn retrieval_store() -> Store {
+    let s = store();
+    s.add_file("umowa");
+    let embedder = TestEmbedder::with(&[
+        ("alfa ma siedzibę w kraków", axis(0)),
+        ("alfa zatrudnia jan nowak", at_cosine(0.5, 5)),
+        ("jan nowak kieruje beta", axis(6)),
+    ]);
+    s.build(
+        document(
+            "umowa",
+            vec![
+                passage_fragment(11, 0, axis(1), &[["Alfa", "zatrudnia", "Jan Nowak"]]),
+                passage_fragment(12, 1, axis(2), &[["Alfa", "ma siedzibę w", "Kraków"]]),
+                passage_fragment(13, 2, axis(3), &[["Jan Nowak", "kieruje", "Beta"]]),
+                passage_fragment(14, 3, axis(4), &[]),
+            ],
+        ),
+        &embedder,
+    )
+    .await
+    .expect("build");
+    s
+}
+
+fn fact_named(index: &GraphIndex, predicate: &str) -> usize {
+    index
+        .facts()
+        .iter()
+        .position(|f| f.words[1] == predicate)
+        .unwrap_or_else(|| panic!("fact '{predicate}'"))
+}
+
+#[tokio::test]
+async fn entity_seeds_divide_by_the_passages_of_the_entity() {
+    let s = retrieval_store().await;
+    let index = GraphIndex::load(&s.pool.read().unwrap(), DIM).expect("graph");
+    let node = |norm: &str| index.entity_node(&entity_id(norm)).expect(norm);
+    assert_eq!(index.entity_passages(node("alfa")), 2);
+    assert_eq!(index.entity_passages(node("jan nowak")), 2);
+    assert_eq!(index.entity_passages(node("kraków")), 1);
+    assert_eq!(index.entity_passages(node("beta")), 1);
+
+    let scores = fact_scores(&index, &axis(0));
+    let siedziba = fact_named(&index, "ma siedzibę w");
+    let zatrudnia = fact_named(&index, "zatrudnia");
+    let kieruje = fact_named(&index, "kieruje");
+    assert!((scores[siedziba] - 1.0).abs() < 1e-6);
+    assert!((scores[zatrudnia] - 0.5).abs() < 1e-6);
+    assert!(scores[kieruje].abs() < 1e-6, "min-max puts the worst fact at 0");
+
+    // kraków: 1.0 / 1; alfa: mean(1.0 / 2, 0.5 / 2) = 0.375; jan nowak: 0.5 / 2.
+    let seeds = entity_seeds(&index, &[siedziba, zatrudnia], &scores, 5);
+    let expected = [("kraków", 1.0), ("alfa", 0.375), ("jan nowak", 0.25)];
+    assert_eq!(seeds.len(), expected.len());
+    for ((entity, weight), (norm, want)) in seeds.iter().zip(expected) {
+        assert_eq!(*entity, node(norm), "{norm}");
+        assert!((weight - want).abs() < 1e-6, "{norm}: {weight}");
+    }
+    assert_eq!(entity_seeds(&index, &[siedziba, zatrudnia], &scores, 2).len(), 2);
+    // A kept fact scoring 0 after min-max gives no seed.
+    assert!(entity_seeds(&index, &[kieruje], &scores, 5).is_empty());
+}
+
+#[tokio::test]
+async fn reset_mass_is_split_between_entities_and_passages_by_share() {
+    let s = retrieval_store().await;
+    let index = GraphIndex::load(&s.pool.read().unwrap(), DIM).expect("graph");
+    let first_passage = 4;
+    let reset = reset_vector(&index, &[(0, 2.0), (1, 2.0)], &[1.0, 0.0, 3.0, 0.0], 0.25);
+    let expected = [
+        (0, 0.375),
+        (1, 0.375),
+        (first_passage, 0.0625),
+        (first_passage + 2, 0.1875),
+    ];
+    assert_eq!(reset.len(), expected.len());
+    for ((node, w), (want_node, want)) in reset.iter().zip(expected) {
+        assert_eq!(*node, want_node);
+        assert!((w - want).abs() < 1e-12);
+    }
+    // Without passage mass the entities take all of it.
+    let only = reset_vector(&index, &[(3, 1.0)], &[0.0; 4], 0.5);
+    assert_eq!(only, vec![(3, 1.0)]);
+}
+
+#[test]
+fn kept_facts_map_to_candidates_by_words_or_both_ends() {
+    let candidates = triples(&[
+        ["Alfa", "ma siedzibę w", "Kraków"],
+        ["Alfa", "zatrudnia", "Jan Nowak"],
+        ["Alfa", "zna", "Kraków"],
+    ]);
+    let kept = triples(&[
+        ["ALFA", "ma siedzibę w", "kraków"],
+        ["Alfa", "pracuje z", "Jan Nowak"],
+        ["Beta", "zna", "Gamma"],
+        ["alfa", "ma siedzibę w", "Kraków"],
+        ["Alfa", "leży w", "Kraków"],
+    ]);
+    // Exact words first; one shared pair of ends picks that candidate; an
+    // invented fact, a repeat and an ambiguous pair of ends are dropped.
+    assert_eq!(match_kept(&candidates, &kept), vec![0, 1]);
+}
+
+#[tokio::test]
+async fn retrieval_walks_from_the_kept_fact_and_is_deterministic() {
+    let s = retrieval_store().await;
+    let filter = ScriptedFilter::keeping(Some("siedzibę"));
+    let settings = RetrieveSettings::default();
+    let prompt = FilterPrompt::factory();
+    let question = axis(0);
+    let run = || {
+        retrieve(
+            &s.pool,
+            &s.key,
+            "Gdzie ma siedzibę Alfa?",
+            &question,
+            &prompt,
+            &filter,
+            &settings,
+        )
+    };
+    let Retrieval::Ranked(first) = run().await.expect("retrieve") else {
+        panic!("a ready graph is searched");
+    };
+    assert_eq!(first.candidates, 3);
+    assert_eq!(first.kept_facts, 1);
+    assert_eq!(first.seed_entities, 2, "kraków and alfa");
+    let order: Vec<u64> = first.passages.iter().map(|p| p.ref_id).collect();
+    assert_eq!(order.len(), 4);
+    assert_eq!(order[0], 12, "the passage holding both seeds leads");
+    assert_eq!(order[1], 11, "then the other passage of alfa");
+    assert_eq!(first.passages[0].doc_id, "umowa");
+    assert_eq!(first.passages[0].chunk_index, 1);
+    let total: f64 = first.passages.iter().map(|p| p.score).sum();
+    assert!(total > 0.0 && total < 1.0, "entity nodes hold the rest");
+
+    let Retrieval::Ranked(second) = run().await.expect("retrieve again") else {
+        panic!("ready");
+    };
+    assert_eq!(first, second, "same graph, same question, same bits");
+    assert_eq!(filter.calls.load(Ordering::SeqCst), 2);
+
+    let capped = RetrieveSettings {
+        top_k: 2,
+        ..RetrieveSettings::default()
+    };
+    let Retrieval::Ranked(top) =
+        retrieve(&s.pool, &s.key, "q", &axis(0), &FilterPrompt::factory(), &filter, &capped)
+            .await
+            .unwrap()
+    else {
+        panic!("ready");
+    };
+    assert_eq!(top.passages.iter().map(|p| p.ref_id).collect::<Vec<_>>(), vec![12, 11]);
+}
+
+#[tokio::test]
+async fn an_empty_filter_gives_an_empty_list() {
+    let s = retrieval_store().await;
+    let filter = ScriptedFilter::keeping(None);
+    let outcome = retrieve(
+        &s.pool,
+        &s.key,
+        "Ile kosztuje bilet?",
+        &axis(0),
+        &FilterPrompt::factory(),
+        &filter,
+        &RetrieveSettings::default(),
+    )
+    .await
+    .unwrap();
+    let Retrieval::Ranked(ranking) = outcome else {
+        panic!("ready graph");
+    };
+    assert_eq!((ranking.candidates, ranking.kept_facts), (3, 0));
+    assert!(ranking.passages.is_empty());
+    assert_eq!(filter.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_graph_that_is_not_ready_is_skipped_without_a_model_call() {
+    async fn run(s: &Store, filter: &ScriptedFilter, query: Vec<f32>) -> Retrieval {
+        retrieve(
+            &s.pool,
+            &s.key,
+            "q",
+            &query,
+            &FilterPrompt::factory(),
+            filter,
+            &RetrieveSettings::default(),
+        )
+        .await
+        .unwrap()
+    }
+    let filter = ScriptedFilter::keeping(Some("siedzibę"));
+
+    // A file indexed without a graph.
+    let s = retrieval_store().await;
+    s.add_file("bez-grafu");
+    assert_eq!(run(&s, &filter, axis(0)).await, Retrieval::Skipped(SkipReason::Incomplete));
+
+    // A file whose graph failed.
+    let s = retrieval_store().await;
+    s.add_file("nieudany");
+    s.build(
+        document("nieudany", vec![passage_fragment(21, 0, axis(7), &[["Ola", "zna", "Ewa"]])]),
+        &TestEmbedder::default(),
+    )
+    .await
+    .unwrap();
+    {
+        let gate = write_gate(&s.key).await;
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        mark_failed(&tx, &gate, "nieudany", "model backend unavailable").unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(run(&s, &filter, axis(0)).await, Retrieval::Skipped(SkipReason::Incomplete));
+
+    // Vectors invalidated.
+    let s = retrieval_store().await;
+    {
+        let gate = write_gate(&s.key).await;
+        let conn = s.pool.write().unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        mark_stale_embeddings(&tx, &gate).unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(run(&s, &filter, axis(0)).await, Retrieval::Skipped(SkipReason::StaleEmbeddings));
+
+    // A question embedded in another space.
+    let s = retrieval_store().await;
+    assert_eq!(
+        run(&s, &filter, vec![1.0; DIM / 2]).await,
+        Retrieval::Skipped(SkipReason::EmbeddingMismatch)
+    );
+    assert_eq!(filter.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_graph_cache_is_bounded_and_keyed_by_store_state() {
+    let s = retrieval_store().await;
+    let index = Arc::new(GraphIndex::load(&s.pool.read().unwrap(), DIM).expect("graph"));
+
+    let mut cache = GraphCache::new(2, usize::MAX);
+    cache.put("a", "store", 1, index.clone());
+    cache.put("b", "store", 1, index.clone());
+    assert!(cache.get("a", "store", 1).is_some(), "a is now the most recent");
+    cache.put("c", "store", 1, index.clone());
+    assert_eq!(cache.sources(), vec![("a", 1), ("c", 1)], "b was least recently used");
+    assert!(cache.get("a", "store", 2).is_none(), "a newer graph version misses");
+    assert!(cache.get("a", "other-store", 1).is_none(), "another store misses");
+    cache.put("a", "store", 2, index.clone());
+    assert_eq!(cache.sources(), vec![("c", 1), ("a", 2)], "one entry per source");
+
+    let mut tight = GraphCache::new(8, 1);
+    tight.put("a", "store", 1, index.clone());
+    tight.put("b", "store", 1, index);
+    assert_eq!(tight.sources(), vec![("b", 1)], "the byte budget keeps only the newest");
+}

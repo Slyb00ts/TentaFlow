@@ -1281,6 +1281,7 @@ pub async fn project_studio_dispatch(
             project_model,
             key_prefix,
             summary_reasoning_effort,
+            tentagraf_search,
         } => settings_save_v1(
             ctx,
             project_id,
@@ -1289,6 +1290,7 @@ pub async fn project_studio_dispatch(
             agents_json.as_deref(),
             modules.as_deref(),
             *graph_extraction,
+            *tentagraf_search,
             [
                 (RagFlowKind::Ingest, ingest_flow_id.as_deref()),
                 (RagFlowKind::Search, search_flow_id.as_deref()),
@@ -4948,6 +4950,7 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
             flow_options,
             summary_reasoning_effort: rag_settings::summary_reasoning_effort(&pool)
                 .unwrap_or_default(),
+            tentagraf_search: rag_settings::tentagraf_search_enabled(&pool),
         },
     }))
 }
@@ -4960,6 +4963,7 @@ fn settings_save_v1(
     agents_json: Option<&str>,
     modules: Option<&[String]>,
     graph_extraction: Option<bool>,
+    tentagraf_search: Option<bool>,
     rag_flows: [(RagFlowKind, Option<&str>); 2],
     project_model: Option<&str>,
     summary_reasoning_effort: Option<&str>,
@@ -5047,6 +5051,21 @@ fn settings_save_v1(
             &org.user_id,
             "user",
             "settings.graph_extraction_changed",
+            "settings",
+            "",
+            &serde_json::json!({ "enabled": enabled }).to_string(),
+        );
+    }
+    if let Some(enabled) = tentagraf_search {
+        // Each search with the graph spends one more model call, so who
+        // switched it on is answerable from the activity log.
+        rag_settings::set_tentagraf_search(&pool, enabled)
+            .map_err(|e| db_error("settings_save", e))?;
+        activity::record(
+            &pool,
+            &org.user_id,
+            "user",
+            "settings.tentagraf_search_changed",
             "settings",
             "",
             &serde_json::json!({ "enabled": enabled }).to_string(),

@@ -118,6 +118,13 @@ pub enum Fusion {
     Weighted { dense: f32, sparse: f32 },
 }
 
+/// One sub-query of a multi-query: the dense field or the sparse field.
+#[derive(Clone, Copy)]
+enum SubQuery<'a> {
+    Dense(&'a [f32]),
+    Sparse(&'a [u32], &'a [f32]),
+}
+
 /// Pull the last error message zvec recorded for the current thread.
 fn last_error_message() -> String {
     unsafe {
@@ -838,6 +845,7 @@ impl Collection {
     /// the `sparse` field), reranked by RRF or a weighted combination. Requires
     /// the collection to have been created with `sparse = true`. `filter` and
     /// `output_fields` behave as in [`search`](Self::search).
+    #[allow(clippy::too_many_arguments)]
     pub fn hybrid_search(
         &self,
         dense: &[f32],
@@ -848,11 +856,7 @@ impl Collection {
         output_fields: &[String],
         fusion: Fusion,
     ) -> Result<Vec<Hit>> {
-        if !self.has_sparse {
-            return Err(ZvecError::InvalidArgument(
-                "namespace was not created with a sparse field".into(),
-            ));
-        }
+        self.check_sparse_query(sparse_indices, sparse_values)?;
         if dense.len() != self.dim as usize {
             return Err(ZvecError::InvalidArgument(format!(
                 "dense query len {} != dim {}",
@@ -860,11 +864,53 @@ impl Collection {
                 self.dim
             )));
         }
-        if sparse_indices.len() != sparse_values.len() {
+        let sparse = SubQuery::Sparse(sparse_indices, sparse_values);
+        self.multi_query(&[SubQuery::Dense(dense), sparse], k, filter, output_fields, fusion)
+    }
+
+    /// Top-k by the sparse field alone, best first. The C API takes a sparse
+    /// vector only inside a multi-query, and a multi-query needs at least two
+    /// sub-queries, so the same sparse query runs twice under RRF: identical
+    /// lists give a document at rank `r` the score `2 / (c + r)`, which keeps
+    /// the sparse order exactly. A hit's score is that rank score, not the
+    /// inner product.
+    pub fn sparse_search(
+        &self,
+        sparse_indices: &[u32],
+        sparse_values: &[f32],
+        k: usize,
+        filter: Option<&str>,
+        output_fields: &[String],
+    ) -> Result<Vec<Hit>> {
+        self.check_sparse_query(sparse_indices, sparse_values)?;
+        let sparse = SubQuery::Sparse(sparse_indices, sparse_values);
+        self.multi_query(&[sparse, sparse], k, filter, output_fields, Fusion::Rrf(60))
+    }
+
+    fn check_sparse_query(&self, indices: &[u32], values: &[f32]) -> Result<()> {
+        if !self.has_sparse {
+            return Err(ZvecError::InvalidArgument(
+                "namespace was not created with a sparse field".into(),
+            ));
+        }
+        if indices.len() != values.len() {
             return Err(ZvecError::InvalidArgument(
                 "sparse indices and values length mismatch".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// One zvec multi-query: every sub-query fetches `k` candidates under the
+    /// same filter, and `fusion` merges them into the top `k`.
+    fn multi_query(
+        &self,
+        sub_queries: &[SubQuery<'_>],
+        k: usize,
+        filter: Option<&str>,
+        output_fields: &[String],
+        fusion: Fusion,
+    ) -> Result<Vec<Hit>> {
         let filter_c = CString::new(filter.unwrap_or(""))
             .map_err(|_| ZvecError::InvalidArgument("filter contains NUL".into()))?;
         let out_c: Vec<CString> = output_fields
@@ -891,34 +937,38 @@ impl Collection {
                 );
             }
 
-            // Dense sub-query.
-            let dq = sys::zvec_sub_query_create();
-            let _ = sys::zvec_sub_query_set_field_name(
-                dq,
-                VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
-            );
-            let _ = sys::zvec_sub_query_set_query_vector(
-                dq,
-                dense.as_ptr() as *const c_void,
-                std::mem::size_of_val(dense),
-            );
-            let _ = sys::zvec_sub_query_set_num_candidates(dq, k as i32);
-            let _ = sys::zvec_multi_query_add_sub_query(mvq, dq);
-
-            // Sparse sub-query.
-            let sq = sys::zvec_sub_query_create();
-            let _ = sys::zvec_sub_query_set_field_name(
-                sq,
-                SPARSE_FIELD.as_ptr() as *const std::os::raw::c_char,
-            );
-            let _ = sys::zvec_sub_query_set_sparse_vector(
-                sq,
-                sparse_indices.as_ptr(),
-                sparse_values.as_ptr(),
-                sparse_indices.len(),
-            );
-            let _ = sys::zvec_sub_query_set_num_candidates(sq, k as i32);
-            let _ = sys::zvec_multi_query_add_sub_query(mvq, sq);
+            let mut created = Vec::with_capacity(sub_queries.len());
+            for sub in sub_queries {
+                let q = sys::zvec_sub_query_create();
+                match *sub {
+                    SubQuery::Dense(vector) => {
+                        let _ = sys::zvec_sub_query_set_field_name(
+                            q,
+                            VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
+                        );
+                        let _ = sys::zvec_sub_query_set_query_vector(
+                            q,
+                            vector.as_ptr() as *const c_void,
+                            std::mem::size_of_val(vector),
+                        );
+                    }
+                    SubQuery::Sparse(indices, values) => {
+                        let _ = sys::zvec_sub_query_set_field_name(
+                            q,
+                            SPARSE_FIELD.as_ptr() as *const std::os::raw::c_char,
+                        );
+                        let _ = sys::zvec_sub_query_set_sparse_vector(
+                            q,
+                            indices.as_ptr(),
+                            values.as_ptr(),
+                            indices.len(),
+                        );
+                    }
+                }
+                let _ = sys::zvec_sub_query_set_num_candidates(q, k as i32);
+                let _ = sys::zvec_multi_query_add_sub_query(mvq, q);
+                created.push(q);
+            }
 
             let _ = match fusion {
                 Fusion::Rrf(c) => sys::zvec_multi_query_set_rerank_rrf(mvq, c as i32),
@@ -932,8 +982,9 @@ impl Collection {
             let mut count: usize = 0;
             let r = sys::zvec_collection_multi_query(self.handle, mvq, &mut results, &mut count);
 
-            sys::zvec_sub_query_destroy(dq);
-            sys::zvec_sub_query_destroy(sq);
+            for q in created {
+                sys::zvec_sub_query_destroy(q);
+            }
             sys::zvec_multi_query_destroy(mvq);
             check(r)?;
             self.read_hits(results, count, output_fields)
@@ -1485,5 +1536,32 @@ mod tests {
         assert!(dense_only
             .hybrid_search(&[1.0, 0.0, 0.0, 0.0], &[1], &[1.0], 5, None, &[], Fusion::Rrf(60))
             .is_err());
+    }
+
+    #[test]
+    fn sparse_search_ranks_by_the_sparse_field_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let coll =
+            Collection::create_or_open(&dir.path().join("ns_sparse"), 4, Metric::Cosine, &[], true)
+                .unwrap();
+        // Inner products with the query {7: 1.0, 9: 0.5}: doc 3 = 1.4, doc 1 =
+        // 0.9, doc 2 = 0.25; doc 4 shares no term. Dense vectors point the
+        // other way, so a dense contribution would invert the order.
+        coll.upsert(1, &[0.0, 1.0, 0.0, 0.0], &[], Some((&[7], &[0.9]))).unwrap();
+        coll.upsert(2, &[1.0, 0.0, 0.0, 0.0], &[], Some((&[9], &[0.5]))).unwrap();
+        coll.upsert(3, &[0.0, 0.0, 1.0, 0.0], &[], Some((&[7, 9], &[1.2, 0.4]))).unwrap();
+        coll.upsert(4, &[0.0, 0.0, 0.0, 1.0], &[], Some((&[11], &[2.0]))).unwrap();
+
+        let hits = coll.sparse_search(&[7, 9], &[1.0, 0.5], 3, None, &[]).unwrap();
+        let ids: Vec<u64> = hits.iter().map(|h| h.ref_id).collect();
+        assert_eq!(ids, vec![3, 1, 2]);
+        // Rank scores 2/(61+r): strictly decreasing, so the order is the rank.
+        assert!((hits[0].score - 2.0 / 61.0).abs() < 1e-6);
+        assert!((hits[1].score - 2.0 / 62.0).abs() < 1e-6);
+
+        let dense_only =
+            Collection::create_or_open(&dir.path().join("ns_plain"), 4, Metric::Cosine, &[], false)
+                .unwrap();
+        assert!(dense_only.sparse_search(&[7], &[1.0], 3, None, &[]).is_err());
     }
 }

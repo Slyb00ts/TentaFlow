@@ -11,13 +11,94 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
-use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
+use crate::flow_engine::envelope::{ChatMessage, FinishReason, FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::model_call::{self, ChatCall};
+use crate::flow_engine::node_adapters::{
+    block_agent_named, setting_bool, setting_usize, BlockAgent,
+};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::services::knowledge::KnowledgeScope;
 use crate::services::vector::backend::{Field, FieldSpec, Fusion, Metric, SparseVector};
 use tentaflow_sdk_spec::{FieldType, FieldValue, Filter};
 
 const NODE_TYPE: &str = "vector";
+
+/// Block setting: a search adds the TentaGraf's list to the fusion when the
+/// run's knowledge source has the switch on.
+const TENTAGRAF_SETTING: &str = "tentagraf";
+
+/// Block setting: the agent that filters the candidate facts; absent = the
+/// built-in filter prompt.
+const TENTAGRAF_FILTER_AGENT_SETTING: &str = "tentagraf_filter_agent_id";
+
+/// Block setting: weight of the TentaGraf list in the fusion.
+const TENTAGRAF_WEIGHT_SETTING: &str = "tentagraf_weight";
+
+/// Weight of the TentaGraf list next to dense and words (1 each) until a
+/// measurement says otherwise.
+const DEFAULT_TENTAGRAF_WEIGHT: f64 = 0.5;
+
+/// Model of the filter when neither its agent nor the source names one.
+const DEFAULT_FILTER_MODEL: &str = "rag-llm";
+
+/// Answer limit of the filter: a handful of short triples.
+const DEFAULT_FILTER_MAX_TOKENS: u32 = 512;
+
+const DEFAULT_FILTER_TIMEOUT_SECS: usize = 120;
+
+/// Where a TentaGraf search runs and what its hits must carry.
+struct TentaGrafSearch<'a> {
+    org: &'a str,
+    scope: &'a str,
+    namespace: &'a str,
+    question: &'a str,
+    query: &'a [f32],
+    top_k: usize,
+    filter: Option<&'a Filter>,
+    output_fields: &'a [String],
+}
+
+/// The run's model dispatcher as the TentaGraf filter: one call, logged as a
+/// step of the block.
+struct FilterCall<'a> {
+    node: &'a FlowNode,
+    envelope: &'a FlowEnvelope,
+    ctx: &'a ExecutionContext,
+    call: ChatCall,
+}
+
+#[async_trait]
+impl crate::services::tentagraf::retrieve::FilterModel for FilterCall<'_> {
+    async fn complete(
+        &self,
+        turns: &[crate::services::tentagraf::ChatTurn],
+    ) -> Result<crate::services::tentagraf::ChatReply> {
+        use crate::services::tentagraf::ChatRole;
+        let messages = turns
+            .iter()
+            .map(|turn| match turn.role {
+                ChatRole::System => ChatMessage::system(turn.content.as_str()),
+                ChatRole::User => ChatMessage::user(turn.content.as_str()),
+                ChatRole::Assistant => ChatMessage::assistant(turn.content.as_str()),
+            })
+            .collect();
+        let response = model_call::chat(
+            self.node,
+            self.envelope,
+            self.ctx,
+            format!("{}/tentagraf_filter", self.node.id),
+            "tentagraf_filter",
+            &self.call,
+            messages,
+        )
+        .await?;
+        Ok(crate::services::tentagraf::ChatReply {
+            text: response.content,
+            truncated: response.finish_reason == FinishReason::Length,
+        })
+    }
+}
 
 /// Twardy cap na `top_k` - lustro `MAX_SEARCH_K` z host-fn wektorowych. `top_k`
 /// ponad to jest odrzucane (a nie cicho capowane), żeby flow nie maskował błędu
@@ -394,9 +475,143 @@ impl VectorNodeAdapter {
         Ok(())
     }
 
+    /// The TentaGraf's passage list for the question, with the fields of the
+    /// vector index, best first. A graph that cannot take part (not ready,
+    /// other embedding space, a failed read or filter call) gives an empty
+    /// list and says why in `meta["tentagraf_skipped"]`; the meta keys carry
+    /// counts and states only. The block's own agent setting is an error when
+    /// it names a missing agent: that is a broken flow, not a graph state.
+    async fn tentagraf_hits(
+        node: &FlowNode,
+        envelope: &FlowEnvelope,
+        ctx: &ExecutionContext,
+        source: &KnowledgeScope,
+        search: TentaGrafSearch<'_>,
+        out: &mut FlowEnvelope,
+    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+        use crate::services::tentagraf::retrieve::{self, Retrieval, RetrieveSettings};
+
+        let agent = match node
+            .config
+            .get(TENTAGRAF_FILTER_AGENT_SETTING)
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+        {
+            Some(agent_id) => block_agent_named(NODE_TYPE, agent_id)?,
+            None => BlockAgent::default(),
+        };
+        let prompt = retrieve::FilterPrompt {
+            system: agent
+                .prompt
+                .clone()
+                .unwrap_or_else(|| retrieve::FilterPrompt::factory().system),
+            examples: if agent.prompt.is_some() {
+                agent.examples.clone()
+            } else {
+                retrieve::FilterPrompt::factory().examples
+            },
+        };
+        let model = FilterCall {
+            node,
+            envelope,
+            ctx,
+            call: ChatCall {
+                model: agent
+                    .model
+                    .clone()
+                    .or_else(|| source.model_hint().map(str::to_string))
+                    .unwrap_or_else(|| DEFAULT_FILTER_MODEL.to_string()),
+                // Recognition, not writing: the same question keeps the same facts.
+                temperature: Some(agent.temperature.unwrap_or(0.0)),
+                max_tokens: Some(agent.max_tokens.unwrap_or(DEFAULT_FILTER_MAX_TOKENS)),
+                reasoning_effort: agent.reasoning_effort.clone(),
+                timeout: std::time::Duration::from_secs(setting_usize(
+                    node,
+                    "tentagraf_timeout_secs",
+                    DEFAULT_FILTER_TIMEOUT_SECS,
+                    5,
+                    1800,
+                ) as u64),
+            },
+        };
+        let settings = RetrieveSettings {
+            top_k: search.top_k,
+            ..RetrieveSettings::default()
+        };
+        // The graph is one optional list of several: when it fails (model
+        // down, unreadable store) the search goes on with dense and words, and
+        // the run says so instead of losing the answer.
+        let outcome = match source.database() {
+            Ok(pool) => retrieve::retrieve(
+                &pool,
+                source.source_id(),
+                search.question,
+                search.query,
+                &prompt,
+                &model,
+                &settings,
+            )
+            .await
+            .map_err(anyhow::Error::from),
+            Err(e) => Err(e),
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                tracing::warn!(node = %node.id, "TentaGraf search failed: {e:#}");
+                out.meta
+                    .insert("tentagraf_skipped".into(), serde_json::json!("error"));
+                return Ok(Vec::new());
+            }
+        };
+        let ranking = match outcome {
+            Retrieval::Skipped(reason) => {
+                out.meta.insert(
+                    "tentagraf_skipped".into(),
+                    serde_json::json!(reason.as_str()),
+                );
+                return Ok(Vec::new());
+            }
+            Retrieval::Ranked(ranking) => ranking,
+        };
+        out.meta.insert(
+            "tentagraf_candidates".into(),
+            serde_json::json!(ranking.candidates),
+        );
+        out.meta.insert(
+            "tentagraf_facts".into(),
+            serde_json::json!(ranking.kept_facts),
+        );
+        let fragments: Vec<crate::services::vector::doc_vectors::FragmentRef> = ranking
+            .passages
+            .iter()
+            .map(|p| crate::services::vector::doc_vectors::FragmentRef {
+                ref_id: p.ref_id,
+                doc_id: p.doc_id.clone(),
+                chunk_index: p.chunk_index,
+            })
+            .collect();
+        let hits = crate::services::vector::doc_vectors::fetch_fragments(
+            &ctx.vectors,
+            search.org,
+            search.scope,
+            search.namespace,
+            search.query,
+            &fragments,
+            search.filter,
+            search.output_fields,
+        )
+        .map_err(|e| anyhow!("vector adapter: TentaGraf fragments: {e}"))?;
+        out.meta.insert(
+            "tentagraf_passages".into(),
+            serde_json::json!(hits.len()),
+        );
+        Ok(hits)
+    }
+
     /// Op search: dense k-NN. Query z payload (Embedding/Json), filter+
     /// output_fields z node.config.
-    fn op_search(
+    async fn op_search(
         node: &FlowNode,
         envelope: &FlowEnvelope,
         ctx: &ExecutionContext,
@@ -431,6 +646,46 @@ impl VectorNodeAdapter {
                 .map_err(|e| anyhow!("vector adapter: search: {e}"))?
                 == Some(true);
 
+        // The TentaGraf ranking joins the fusion only when the block takes part
+        // and the knowledge source Core bound to the run has the project's
+        // switch on; otherwise not one `tg_*` row is read.
+        let graph_hits = match (target.knowledge, question) {
+            (Some(source), Some(question))
+                if source.tentagraf_search() && setting_bool(node, TENTAGRAF_SETTING, false) =>
+            {
+                Self::tentagraf_hits(
+                    node,
+                    envelope,
+                    ctx,
+                    source,
+                    TentaGrafSearch {
+                        org: &org,
+                        scope: addon,
+                        namespace: &namespace,
+                        question,
+                        query: &query,
+                        top_k,
+                        filter: filter.as_ref(),
+                        output_fields: &output_fields,
+                    },
+                    out,
+                )
+                .await?
+            }
+            _ => Vec::new(),
+        };
+        let graph_weight = node
+            .config
+            .get(TENTAGRAF_WEIGHT_SETTING)
+            .and_then(|v| v.as_f64())
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(DEFAULT_TENTAGRAF_WEIGHT) as f32;
+        let extra = [crate::services::vector::doc_vectors::RankedList {
+            weight: graph_weight,
+            hits: &graph_hits,
+        }];
+        let extra: &[_] = if graph_hits.is_empty() { &[] } else { &extra };
+
         // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
         // pusty wynik - stad `missing_is_empty = false` (odwrotnie niz w Projektach).
         let hits = crate::services::vector::doc_vectors::search_namespace(
@@ -443,6 +698,7 @@ impl VectorNodeAdapter {
                 .filter(|_| by_words)
                 .map(crate::services::vector::lexical::encode_query)
                 .as_ref(),
+            extra,
             top_k,
             filter.as_ref(),
             &output_fields,
@@ -531,6 +787,7 @@ impl VectorNodeAdapter {
                 namespace,
                 query,
                 None,
+                &[],
                 crate::services::vector::doc_vectors::CLEANUP_SEARCH_K,
                 Some(&scoped),
                 output_fields,
@@ -635,7 +892,7 @@ impl NodeAdapter for VectorNodeAdapter {
 
         match Self::pick_op(node)? {
             "upsert" => Self::op_upsert(node, envelope, ctx, &mut out).await?,
-            "search" => Self::op_search(node, envelope, ctx, &mut out)?,
+            "search" => Self::op_search(node, envelope, ctx, &mut out).await?,
             "hybrid" => Self::op_hybrid(node, envelope, ctx, &mut out)?,
             other => {
                 return Err(anyhow!(

@@ -44,6 +44,7 @@ pub struct KnowledgeScope {
     data_home: PathBuf,
     access: KnowledgeAccess,
     model_hint: Option<String>,
+    tentagraf_search: bool,
 }
 
 impl KnowledgeScope {
@@ -70,10 +71,13 @@ impl KnowledgeScope {
         access: KnowledgeAccess,
     ) -> Self {
         // The model a project names is a hint for blocks that ask for it; a
-        // project whose settings cannot be read simply names none.
-        let model_hint = project_db::open(&record.project_id)
-            .ok()
-            .and_then(|pool| rag_settings::project_model(&pool));
+        // project whose settings cannot be read simply names none and does not
+        // search its TentaGraf.
+        let pool = project_db::open(&record.project_id).ok();
+        let model_hint = pool.as_ref().and_then(rag_settings::project_model);
+        let tentagraf_search = pool
+            .as_ref()
+            .is_some_and(rag_settings::tentagraf_search_enabled);
         Self {
             kind: KnowledgeKind::Project,
             vector_scope: project_vector_scope(&record.project_id),
@@ -83,6 +87,7 @@ impl KnowledgeScope {
             label: record.name,
             access,
             model_hint,
+            tentagraf_search,
         }
     }
 
@@ -134,6 +139,13 @@ impl KnowledgeScope {
         self.model_hint.as_deref()
     }
 
+    /// Whether a search in this source adds the TentaGraf's ranking (the
+    /// project's "Wyszukiwanie z TentaGrafem" switch, read when the scope was
+    /// minted).
+    pub fn tentagraf_search(&self) -> bool {
+        self.tentagraf_search
+    }
+
     pub fn handle(&self) -> KnowledgeHandle {
         match self.kind {
             KnowledgeKind::Project => KnowledgeHandle::Project(self.source_id.clone()),
@@ -169,7 +181,15 @@ impl KnowledgeScope {
             data_home: data_home.to_path_buf(),
             access,
             model_hint: model_hint.map(str::to_string),
+            tentagraf_search: false,
         }
+    }
+
+    /// The same test scope with the TentaGraf search switch set.
+    #[cfg(test)]
+    pub(crate) fn with_tentagraf_search(mut self, enabled: bool) -> Self {
+        self.tentagraf_search = enabled;
+        self
     }
 }
 

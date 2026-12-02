@@ -357,6 +357,27 @@ mod tests {
                 .last()
                 .and_then(|m| m.text())
                 .unwrap_or_default();
+            // The retrieval filter keeps the candidate facts about employment.
+            if let Some(listed) = user.split("Fakty kandydujące:\n").nth(1) {
+                let candidates: serde_json::Value =
+                    serde_json::from_str(listed).expect("filter candidates");
+                let kept: Vec<serde_json::Value> = candidates["fact"]
+                    .as_array()
+                    .expect("fact list")
+                    .iter()
+                    .filter(|f| f[1].as_str().is_some_and(|p| p.contains("zatrudnia")))
+                    .cloned()
+                    .collect();
+                return Ok(LlmResponse {
+                    model: None,
+                    audio: None,
+                    content: serde_json::json!({ "fact": kept }).to_string(),
+                    reasoning_content: None,
+                    usage: TokenUsage::default(),
+                    finish_reason: FinishReason::Stop,
+                    tool_calls: Vec::new(),
+                });
+            }
             let fragment = user.split("<<<FRAGMENT>>>").nth(1).unwrap_or_default();
             let triples_step = user.starts_with("Zamień fragment");
             let mut entities = Vec::new();
@@ -394,23 +415,22 @@ mod tests {
         }
     }
 
-    /// Deterministic 8-dimensional vectors from the bytes of the text.
+    /// Deterministic 8-dimensional vector from the bytes of the text.
+    fn hash_vector(text: &str) -> Vec<f32> {
+        let mut v = vec![0.05_f32; 8];
+        for (i, b) in text.bytes().enumerate() {
+            v[(i + b as usize) % 8] += (b % 17) as f32 / 17.0;
+        }
+        v
+    }
+
+    /// Embeds every text with [`hash_vector`].
     struct HashEmbeddings;
 
     #[async_trait]
     impl EmbeddingsDispatcher for HashEmbeddings {
         async fn embed(&self, req: EmbeddingsRequest) -> Result<EmbeddingsResponse> {
-            let vectors = req
-                .inputs
-                .iter()
-                .map(|text| {
-                    let mut v = vec![0.05_f32; 8];
-                    for (i, b) in text.bytes().enumerate() {
-                        v[(i + b as usize) % 8] += (b % 17) as f32 / 17.0;
-                    }
-                    v
-                })
-                .collect();
+            let vectors = req.inputs.iter().map(|text| hash_vector(text)).collect();
             Ok(EmbeddingsResponse {
                 vectors,
                 usage: TokenUsage::default(),
@@ -764,5 +784,116 @@ mod tests {
             .expect("passes through");
         assert_eq!(model.calls(), 0);
         assert_eq!(count(&project.pool, "SELECT COUNT(*) FROM tg_openie_cache"), 0);
+    }
+
+    /// The `vector` block of the search flow over a real project.db and zvec
+    /// index: the project's switch ON adds the TentaGraf list to the fusion
+    /// (one filter call); OFF reads no `tg_*` table at all - the search still
+    /// works with every TentaGraf table dropped.
+    #[tokio::test]
+    async fn the_project_switch_adds_the_graph_list_and_off_reads_no_graph() {
+        use crate::flow_engine::node_adapter::NodeAdapter;
+        use crate::flow_engine::node_adapters::vector::VectorNodeAdapter;
+
+        let project = project();
+        let file = add_file(&project, "umowa.md");
+        let model = ScriptedModel::new(false);
+        let vectors = crate::flow_engine::node_adapter::test_support::stub_vectors();
+        let outcome = ingest(&project, &file, &model, &[], vectors.clone()).await;
+        assert_eq!(outcome.error, None, "trace: {:?}", outcome.trace);
+        assert_eq!(
+            crate::services::tentagraf::status(&project.pool.read().unwrap())
+                .unwrap()
+                .state,
+            crate::services::tentagraf::GraphState::Ready
+        );
+
+        let question = "Kogo zatrudnia spółka Alfa?";
+        let query = hash_vector(question);
+        let search = |switch: bool| {
+            let scope = KnowledgeScope::for_test(
+                &project.id,
+                ORG,
+                project.scope.data_home(),
+                KnowledgeAccess::Read,
+                None,
+            )
+            .with_tentagraf_search(switch);
+            let mut ctx = stub_ctx();
+            ctx.knowledge = Some(Arc::new(scope));
+            ctx.org_id = Some(ORG.to_string());
+            ctx.llm = model.clone();
+            ctx.vectors = vectors.clone();
+            let mut envelope = FlowEnvelope::empty();
+            envelope.payload = FlowValue::Embedding(query.clone());
+            envelope
+                .meta
+                .insert("rag_query_text".into(), serde_json::json!(question));
+            let node = crate::flow_engine::types::FlowNode {
+                id: "retrieve".into(),
+                node_type: "vector".into(),
+                config: serde_json::json!({
+                    "op": "search", "namespace": "passages", "top_k": 10, "lexical": true,
+                    "tentagraf": true, "tentagraf_weight": 0.5,
+                    "output_fields": ["text", "doc_id", "chunk_index"]
+                }),
+                position: None,
+                label: None,
+                region: None,
+            };
+            let input = crate::flow_engine::envelope::NodeInput {
+                from_node_id: "embed".into(),
+                from_port: "full".into(),
+                envelope: Arc::new(envelope),
+            };
+            async move { VectorNodeAdapter::new().execute(&node, &[input], &ctx).await }
+        };
+
+        let calls = model.calls();
+        let on = search(true).await.expect("search with the graph");
+        assert_eq!(model.calls(), calls + 1, "one filter call");
+        assert_eq!(on.meta.get("tentagraf_skipped"), None);
+        assert_eq!(on.meta["tentagraf_facts"], 1, "the employment fact was kept");
+        let graph_passages = on.meta["tentagraf_passages"].as_u64().expect("graph list size");
+        assert!(graph_passages >= 1, "the graph list joined the fusion");
+        let FlowValue::Json(on_payload) = &on.payload else {
+            panic!("search hits");
+        };
+        let on_hits = on_payload["hits"].as_array().expect("hits");
+        assert!(!on_hits.is_empty());
+        assert!(
+            on_hits.iter().all(|h| h["fields"]["text"].is_string()),
+            "a graph passage carries the fields of the vector index"
+        );
+
+        let off = search(false).await.expect("search without the graph");
+        assert_eq!(model.calls(), calls + 1, "no filter call with the switch off");
+        for key in ["tentagraf_skipped", "tentagraf_facts", "tentagraf_passages", "tentagraf_candidates"] {
+            assert!(off.meta.get(key).is_none(), "{key} without the graph");
+        }
+        assert_ne!(
+            off.payload, on.payload,
+            "the graph list changes the fused scores"
+        );
+
+        // Without any TentaGraf table the switched-off search is unchanged,
+        // while the switched-on one hits the missing tables (and goes on
+        // without the graph): proof that OFF reads none.
+        {
+            let conn = project.pool.write().unwrap();
+            conn.execute_batch(
+                "PRAGMA foreign_keys=OFF; \
+                 DROP TABLE tg_synonyms; DROP TABLE tg_passage_entities; \
+                 DROP TABLE tg_fact_passages; DROP TABLE tg_facts; DROP TABLE tg_entities; \
+                 DROP TABLE tg_passages; DROP TABLE tg_documents; DROP TABLE tg_openie_cache; \
+                 DROP TABLE tg_meta; PRAGMA foreign_keys=ON;",
+            )
+            .unwrap();
+        }
+        let off_again = search(false).await.expect("no graph table is read");
+        assert_eq!(off_again.payload, off.payload);
+        let on_again = search(true).await.expect("a graph failure does not fail the search");
+        assert_eq!(on_again.meta["tentagraf_skipped"], "error", "the switched-on search reads the graph");
+        assert_eq!(on_again.payload, off.payload, "without the graph: dense and words only");
     }
 }

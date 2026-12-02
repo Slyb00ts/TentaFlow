@@ -9,7 +9,10 @@
 //   - entity, fact and passage rows with their vectors, fact->passage and
 //     passage->entity links, synonym pairs by cosine KNN (`synonyms`);
 //   - the per-document write, delete and failure transactions plus the reads
-//     retrieval needs (`store`).
+//     retrieval needs (`store`);
+//   - retrieval: facts scored against the question, a model filter, entity
+//     and passage seeds, Personalized PageRank over the graph (`retrieve`,
+//     `csr`, `ppr`).
 //
 // The tables live inside the source's core database (`project.db` for a
 // project, schema in `schema`). Model and embedder calls go through the
@@ -27,9 +30,12 @@
 //   let gate = tentagraf::write_gate(&project_id).await;
 //   let report = tentagraf::build_document(&pool, &gate, input, &embedder, &settings).await?;
 
+pub mod csr;
 pub mod normalize;
 pub mod openie;
+pub mod ppr;
 pub mod prompts;
+pub mod retrieve;
 pub mod schema;
 mod store;
 pub mod synonyms;

@@ -511,8 +511,18 @@ pub fn parse_ner(answer: &str, truncated: bool) -> Option<Vec<String>> {
 /// numbers and booleans become strings; duplicates are removed keeping the
 /// first. `None` = unreadable.
 pub fn parse_triples(answer: &str, truncated: bool) -> Option<Vec<[String; 3]>> {
+    triple_list(answer, truncated, "triples")
+}
+
+/// Facts the retrieval filter kept: the `fact` list of the first JSON object
+/// carrying it, read like `parse_triples`. `None` = unreadable.
+pub fn parse_filtered_facts(answer: &str, truncated: bool) -> Option<Vec<[String; 3]>> {
+    triple_list(answer, truncated, "fact")
+}
+
+fn triple_list(answer: &str, truncated: bool, field: &str) -> Option<Vec<[String; 3]>> {
     let answer = prepared(answer, truncated);
-    let FieldSearch::Found(items) = first_list_field(&answer, "triples") else {
+    let FieldSearch::Found(items) = first_list_field(&answer, field) else {
         return None;
     };
     let mut seen = HashSet::new();

@@ -1038,7 +1038,27 @@ timeline pairs step rows by NODE ID, not by type, and a failed step keeps no dur
 **Word search** (`services/vector/lexical.rs`). The `store` block writes a sparse BM25 vector
 beside every fragment's embedding and `vector` op `search` with `lexical: true` fuses both lists
 by RRF (`doc_vectors::search_namespace`, which turns the fusion score into the distance every
-reader of a hit list expects). Dense search alone did not put a tax-scale table among the first
+reader of a hit list expects). The fusion runs in Rust (`fuse_weighted_rrf`, rank from 1,
+`w / (60 + rank)`, ties by dense rank then `ref_id`), not inside zvec: zvec's RRF has no list
+weights and cannot take a list from outside the store. Dense and words at 1/1 order exactly as
+zvec RRF(60) did (`rust_fusion_orders_like_zvec_rrf`). zvec's C API takes a sparse query only in
+a multi-query of 2+ sub-queries, so `Collection::sparse_search` runs the same sparse query twice
+under RRF - identical lists keep the sparse order; do not "simplify" it to one sub-query.
+
+**TentaGraf in search** (`services/tentagraf/retrieve.rs`, `csr.rs`, `ppr.rs`). The project
+switch "Wyszukiwanie z TentaGrafem" (`rag_settings::TENTAGRAF_SEARCH_SETTING`, default OFF) is
+read when Core mints the `KnowledgeScope` (`tentagraf_search()`); the `vector` block with
+`tentagraf: true` (agentic flow's `retrieve`) then adds the graph's passage list at
+`tentagraf_weight` (0.5). With the switch off not one `tg_*` row is read. Steps follow
+HippoRAG2: facts min-max scored against the question, top 5 to agent `tentagraf-filtr` (`…009d`),
+an empty filter = empty list, entity seeds `score / |P(x)|` averaged, top 5; passages hold a
+FIXED share of the reset mass (`passage_mass_share` 0.5), not 0.05 each, so a big corpus does not
+turn PPR into dense order; PPR damping 0.5 with dangling mass back to the reset. A kept fact maps
+to a candidate by normalized words or a unique pair of ends - an invented fact never seeds. A
+graph not `ready` (incomplete, failed file, stale vectors) or in another embedding space is
+skipped with `meta["tentagraf_skipped"]`. The graph is cached per (source, store_id,
+graph_version), 4 sources / 256 MiB LRU. Graph-only passages get their vector-index fields
+through `doc_vectors::fetch_fragments` (filtered search, the block's filter ANDed). Dense search alone did not put a tax-scale table among the first
 50 of 388 fragments of two statutes. The backend keeps no corpus statistics, so IDF is taken
 over the fragments of ONE document and baked into the stored weights; a question carries plain
 term weights. A collection has the sparse field from its creation or never: `store` replaces a

@@ -4648,6 +4648,7 @@ async function renderSettings() {
   );
   const moduleLocked = (mod) => mod.locked && !state.project.parentId && state.project.template !== 'empty';
   const graphExtraction = settings?.graphExtraction === true;
+  const graphSearch = settings?.tentagrafSearch === true;
 
   const bindingOf = (fn) => agents.find((a) => a.function === fn)
     || { function: fn, agentId: '', agentName: '', modelLabel: '' };
@@ -4769,6 +4770,15 @@ async function renderSettings() {
       </div>
       <div class="ps-graph-cost">${sprite('alert')}<span>${escapeHtml(t('settings_graph_cost'))}</span></div>
       <tf-button variant="primary" icon="check" id="ps-set-graph-save">${escapeHtml(t('settings_save'))}</tf-button>
+      <div class="ps-setting-row">
+        <div class="ps-sr-main">
+          <div class="ps-sr-label">${escapeHtml(t('settings_graph_search_label'))}</div>
+          <div class="ps-sr-desc">${escapeHtml(t('settings_graph_search_desc'))}</div>
+        </div>
+        <tf-toggle id="ps-set-graph-search" ${graphSearch ? 'checked' : ''}></tf-toggle>
+      </div>
+      <div class="ps-graph-cost">${sprite('alert')}<span>${escapeHtml(t('settings_graph_search_cost'))}</span></div>
+      <tf-button variant="primary" icon="check" id="ps-set-graph-search-save">${escapeHtml(t('settings_save'))}</tf-button>
     </tf-section-card>
 
     <tf-section-card title="${escapeAttr(t('settings_rag_title'))}" icon="database">
@@ -4912,6 +4922,29 @@ async function renderSettings() {
         else toggle.removeAttribute('checked');
       }
       toast(t(stored ? 'settings_graph_on' : 'settings_graph_off'), 'success');
+    } catch (err) {
+      toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
+    }
+  });
+
+  // Submitted alone like the ingest toggle, and re-read afterwards: the
+  // switch adds a model call to every search, so it changes only on purpose.
+  byId('ps-set-graph-search-save')?.addEventListener('click', async () => {
+    const toggle = byId('ps-set-graph-search');
+    const enabled = toggle?.hasAttribute('checked') === true;
+    try {
+      await ApiBinary.one('projectStudioSettingsSaveRequest', {
+        projectId: projectId(),
+        tentagrafSearch: enabled,
+      });
+      const resp = await ApiBinary.one('projectStudioSettingsGetRequest', { projectId: projectId() });
+      state.settings = resp.settings;
+      const stored = (resp.settings ?? {}).tentagrafSearch === true;
+      if (toggle) {
+        if (stored) toggle.setAttribute('checked', '');
+        else toggle.removeAttribute('checked');
+      }
+      toast(t(stored ? 'settings_graph_search_on' : 'settings_graph_search_off'), 'success');
     } catch (err) {
       toast(`${t('settings_save_failed')}: ${err.message}`, 'error');
     }

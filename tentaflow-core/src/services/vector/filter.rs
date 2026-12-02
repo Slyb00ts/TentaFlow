@@ -3,7 +3,8 @@
 // Translates the backend-agnostic `Filter` AST (from tentaflow-sdk-spec, built by
 // addons) into the native filter expression of each backend. zvec and Milvus both
 // use SQL-like expressions over typed columns but differ in details (equality is
-// `=` in zvec vs `==` in Milvus), which is exactly why addons build a structured
+// `=` in zvec vs `==` in Milvus, an IN list is `(..)` in zvec's grammar and
+// `[..]` in Milvus), which is exactly why addons build a structured
 // tree instead of writing backend syntax. Field names are validated to block
 // expression injection; string literals are escaped.
 
@@ -51,7 +52,28 @@ fn render_value(v: &FieldValue) -> Result<String> {
     })
 }
 
-fn render(f: &Filter, eq: &str, ne: &str) -> Result<String> {
+/// The operators that differ between backends.
+#[derive(Clone, Copy)]
+struct Dialect {
+    eq: &'static str,
+    ne: &'static str,
+    list: (&'static str, &'static str),
+}
+
+const ZVEC: Dialect = Dialect {
+    eq: "=",
+    ne: "!=",
+    list: ("(", ")"),
+};
+
+const MILVUS: Dialect = Dialect {
+    eq: "==",
+    ne: "!=",
+    list: ("[", "]"),
+};
+
+fn render(f: &Filter, dialect: Dialect) -> Result<String> {
+    let Dialect { eq, ne, list } = dialect;
     let cmp = |name: &str, op: &str, v: &FieldValue| -> Result<String> {
         validate_field(name)?;
         Ok(format!("{name} {op} {}", render_value(v)?))
@@ -69,33 +91,33 @@ fn render(f: &Filter, eq: &str, ne: &str) -> Result<String> {
                 return Err(invalid(format!("IN list for '{name}' is empty")));
             }
             let items: Result<Vec<String>> = vs.iter().map(render_value).collect();
-            format!("{name} in [{}]", items?.join(", "))
+            format!("{name} in {}{}{}", list.0, items?.join(", "), list.1)
         }
-        Filter::And(fs) => join(fs, "and", eq, ne)?,
-        Filter::Or(fs) => join(fs, "or", eq, ne)?,
-        Filter::Not(inner) => format!("not ({})", render(inner, eq, ne)?),
+        Filter::And(fs) => join(fs, "and", dialect)?,
+        Filter::Or(fs) => join(fs, "or", dialect)?,
+        Filter::Not(inner) => format!("not ({})", render(inner, dialect)?),
     })
 }
 
-fn join(fs: &[Filter], op: &str, eq: &str, ne: &str) -> Result<String> {
+fn join(fs: &[Filter], op: &str, dialect: Dialect) -> Result<String> {
     if fs.is_empty() {
         return Err(invalid(format!("empty '{op}' group")));
     }
     let parts: Result<Vec<String>> = fs
         .iter()
-        .map(|f| Ok(format!("({})", render(f, eq, ne)?)))
+        .map(|f| Ok(format!("({})", render(f, dialect)?)))
         .collect();
     Ok(parts?.join(&format!(" {op} ")))
 }
 
 /// zvec filter syntax (equality `=`).
 pub fn to_zvec(filter: &Filter) -> Result<String> {
-    render(filter, "=", "!=")
+    render(filter, ZVEC)
 }
 
 /// Milvus filter expression (equality `==`).
 pub fn to_milvus(filter: &Filter) -> Result<String> {
-    render(filter, "==", "!=")
+    render(filter, MILVUS)
 }
 
 #[cfg(test)]
@@ -132,7 +154,8 @@ mod tests {
     #[test]
     fn in_list() {
         let f = Filter::In("kind".into(), vec![s("a"), s("b")]);
-        assert_eq!(to_zvec(&f).unwrap(), "kind in ['a', 'b']");
+        assert_eq!(to_zvec(&f).unwrap(), "kind in ('a', 'b')");
+        assert_eq!(to_milvus(&f).unwrap(), "kind in ['a', 'b']");
     }
 
     #[test]

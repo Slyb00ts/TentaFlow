@@ -2242,6 +2242,10 @@ Zwróć WYŁĄCZNIE treść dokumentu, bez komentarza.";
 pub const TENTAGRAF_ENTITY_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009b";
 pub const TENTAGRAF_TRIPLE_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009c";
 
+/// Fixed id of the agent that filters the candidate facts when a search uses
+/// the TentaGraf (the `vector` block of the agentic search flow names it).
+pub const TENTAGRAF_FILTER_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009d";
+
 /// `params_json` of a TentaGraf agent: sampling off, the answer limit, and the
 /// example the block replays as a real user/assistant exchange.
 fn tentagraf_agent_params(max_tokens: u32, example_user: String, example_answer: &str) -> String {
@@ -2265,6 +2269,9 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
         prompts::triples_user_turn(prompts::EXAMPLE_FRAGMENT, prompts::EXAMPLE_ENTITIES),
         prompts::TRIPLES_EXAMPLE_ANSWER,
     );
+    let filter_example = crate::services::tentagraf::retrieve::factory_example();
+    let filter_params =
+        tentagraf_agent_params(512, filter_example.user, &filter_example.assistant);
     let agents: &[(&str, &str, &str, &str, &str, &str)] = &[
         (
             TENTAGRAF_ENTITY_AGENT_ID,
@@ -2281,6 +2288,14 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             "Drugi krok TentaGrafu: dostaje fragment dokumentu z listą jego encji i wypisuje fakty między nimi jako trójki (podmiot, relacja, obiekt).",
             prompts::TRIPLES_SYSTEM_PROMPT,
             triple_params.as_str(),
+        ),
+        (
+            TENTAGRAF_FILTER_AGENT_ID,
+            "tentagraf-filtr",
+            "TentaGraf Filtr",
+            "Przy wyszukiwaniu z TentaGrafem dostaje pytanie i kilka faktów z grafu najbliższych pytaniu, i zostawia tylko te, które pomagają na nie odpowiedzieć. Od zostawionych faktów zaczyna się przejście po grafie.",
+            prompts::FILTER_SYSTEM_PROMPT,
+            filter_params.as_str(),
         ),
         (
             RAG_PAGE_READER_AGENT_ID,
@@ -5220,6 +5235,7 @@ mod tests {
                 "rag-odpowiedz",
                 "researcher",
                 "tentagraf-encje",
+                "tentagraf-filtr",
                 "tentagraf-trojki",
             ]
         );
@@ -6502,6 +6518,15 @@ mod tests {
                 prompts::TRIPLES_SYSTEM_PROMPT,
                 prompts::triples_user_turn(prompts::EXAMPLE_FRAGMENT, prompts::EXAMPLE_ENTITIES),
                 prompts::TRIPLES_EXAMPLE_ANSWER,
+            ),
+            (
+                super::TENTAGRAF_FILTER_AGENT_ID,
+                prompts::FILTER_SYSTEM_PROMPT,
+                prompts::filter_user_turn(
+                    prompts::FILTER_EXAMPLE_QUESTION,
+                    prompts::FILTER_EXAMPLE_CANDIDATES,
+                ),
+                prompts::FILTER_EXAMPLE_ANSWER,
             ),
         ] {
             let (prompt, params): (String, String) = pool

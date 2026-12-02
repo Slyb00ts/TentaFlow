@@ -106,6 +106,36 @@ pub fn summary_reasoning_effort(project_pool: &DbPool) -> Option<String> {
     stored(project_pool, SUMMARY_REASONING_SETTING)
 }
 
+/// Project setting "Wyszukiwanie z TentaGrafem": whether a search in this
+/// project's knowledge adds the TentaGraf's passage ranking to the fusion. It
+/// reaches a run only through the knowledge scope Core mints, never through
+/// anything a model or a block config says.
+pub const TENTAGRAF_SEARCH_SETTING: &str = "tentagraf_search";
+
+/// Reads the switch. Absent, unreadable or any value other than the two
+/// canonical truthy spellings means OFF: the switch is off by default until
+/// the graph's contribution is measured, and each graph search costs a model
+/// call.
+pub fn tentagraf_search_enabled(project_pool: &DbPool) -> bool {
+    match repository::get_setting(project_pool, TENTAGRAF_SEARCH_SETTING) {
+        Ok(Some(raw)) => matches!(raw.trim(), "1" | "true"),
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!("project TentaGraf search setting unreadable: {e}");
+            false
+        }
+    }
+}
+
+/// Stores the switch.
+pub fn set_tentagraf_search(project_pool: &DbPool, enabled: bool) -> anyhow::Result<()> {
+    repository::set_setting(
+        project_pool,
+        TENTAGRAF_SEARCH_SETTING,
+        if enabled { "1" } else { "0" },
+    )
+}
+
 /// Flows a project may pick for `kind`, factory flow first.
 pub fn selectable_flows(core_db: &DbPool, kind: RagFlowKind) -> anyhow::Result<Vec<DbFlow>> {
     let mut flows: Vec<DbFlow> = crate::db::repository::list_flows(core_db, 0, i64::MAX)?
@@ -170,9 +200,9 @@ pub fn search_flow_id(project_id: &str) -> Option<String> {
 /// model answers: those ride on the run's `KnowledgeScope`, which no node can
 /// rewrite.
 ///
-/// `tentagraf_enabled` is deliberately ABSENT: the search flow does not read
-/// TentaGraf, and the key means ON when missing for the ingest blocks that do,
-/// so a stamp here could only mislead a future reader.
+/// `tentagraf_enabled` is deliberately ABSENT: it is the ingest switch and
+/// means ON when missing; whether a search uses the TentaGraf comes from the
+/// project's own setting through the knowledge scope, never from the envelope.
 pub fn search_envelope(
     message: String,
     session_id: Option<&str>,
@@ -200,4 +230,26 @@ pub fn search_envelope(
         ),
     );
     envelope
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tentagraf_search_is_off_until_switched_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (pool, _) =
+            crate::project_studio::project_db::open_pool_at(dir.path()).expect("project.db");
+        assert!(!tentagraf_search_enabled(&pool), "off by default");
+        set_tentagraf_search(&pool, true).unwrap();
+        assert!(tentagraf_search_enabled(&pool));
+        set_tentagraf_search(&pool, false).unwrap();
+        assert!(!tentagraf_search_enabled(&pool));
+        // Anything but a canonical truthy spelling is off.
+        repository::set_setting(&pool, TENTAGRAF_SEARCH_SETTING, "yes").unwrap();
+        assert!(!tentagraf_search_enabled(&pool));
+        repository::set_setting(&pool, TENTAGRAF_SEARCH_SETTING, " true ").unwrap();
+        assert!(tentagraf_search_enabled(&pool));
+    }
 }

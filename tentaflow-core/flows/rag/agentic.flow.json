@@ -1,7 +1,7 @@
 {
   "id": "agentic",
   "name": "RAG - wyszukiwanie przez agenta",
-  "description": "Flow wyszukiwania RAG w źródle wiedzy (np. projekcie). Jedno zwykłe wyszukiwanie samym pytaniem (wektor pytania → baza wektorowa → ustawienie wyników przez reranker → zebranie kontekstu). Gdy najlepszy fragment ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach) agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w źródle wiedzy i sięga po streszczenia plików. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
+  "description": "Flow wyszukiwania RAG w źródle wiedzy (np. projekcie). Jedno zwykłe wyszukiwanie samym pytaniem (wektor pytania → baza wektorowa → ustawienie wyników przez reranker → zebranie kontekstu); gdy projekt ma włączone „Wyszukiwanie z TentaGrafem”, to wyszukiwanie dokłada fragmenty, do których prowadzą fakty grafu pasujące do pytania. Gdy najlepszy fragment ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach) agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w źródle wiedzy i sięga po streszczenia plików. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
   "agent_tool": {"name": "knowledge_ask", "description": "Answers a question from the user's knowledge sources (such as projects): searches the knowledge base, reads the matching fragments and file summaries, and returns an answer with its sources, one per source asked. Ask one self-contained question per call.", "target": "knowledge"},
   "nodes": [
     {
@@ -50,7 +50,10 @@
           "path",
           "location"
         ],
-        "lookup_places": 2
+        "lookup_places": 2,
+        "tentagraf": true,
+        "tentagraf_filter_agent_id": "00000000-0000-4000-8000-00000000009d",
+        "tentagraf_weight": 0.5
       },
       "position": {
         "x": 1080,

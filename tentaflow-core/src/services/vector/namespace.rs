@@ -1575,6 +1575,7 @@ mod tests {
             "passages",
             &[1.0, 0.0, 0.0, 0.0],
             None,
+            &[],
             5,
             None,
             &["text".to_string(), "collection_id".to_string()],
@@ -2200,6 +2201,188 @@ mod tests {
                 })
             )
             .is_err());
+    }
+
+    /// The fusion computed in Rust over the dense and word lists orders
+    /// documents exactly as zvec's RRF(60) did on the same collection.
+    /// Dense ranks are 1..8 by angle; every document carries the query term
+    /// with a distinct weight, so the words list is fully determined:
+    /// [5, 1, 8, 3, 7, 2, 6, 4] (a sparse search also returns documents with a
+    /// zero product, so a fixture without the term everywhere would leave their
+    /// order to the engine). By hand, `1/(60+dense) + 1/(60+words)`:
+    ///   1: 1/61+1/62, 5: 1/65+1/61, 3: 1/63+1/64, 2: 1/62+1/66,
+    ///   8: 1/68+1/63, 4: 1/64+1/68, 7: 1/67+1/65, 6: 1/66+1/67
+    ///   -> 1 5 3 2 8 4 7 6 (no ties).
+    #[test]
+    fn rust_fusion_orders_like_zvec_rrf() {
+        use super::super::doc_vectors::{
+            fuse_weighted_rrf, search_namespace, RankedList,
+        };
+        use tentaflow_sdk_spec::Fusion;
+        let (_dir, mgr) = mgr();
+        let be = mgr
+            .get_or_create(ORG_A, "ps-rrf", "passages", 4, Metric::Cosine, &[], true)
+            .unwrap();
+        let word_order = [5u64, 1, 8, 3, 7, 2, 6, 4];
+        for doc in 1..=8u64 {
+            let angle = 0.12 * doc as f32;
+            let position = word_order.iter().position(|&d| d == doc).unwrap();
+            be.upsert(
+                doc,
+                &[angle.cos(), angle.sin(), 0.0, 0.0],
+                &[],
+                Some(&SparseVector {
+                    indices: vec![7],
+                    values: vec![0.9 - 0.1 * position as f32],
+                }),
+            )
+            .unwrap();
+        }
+        let query = [1.0, 0.0, 0.0, 0.0];
+        let words = SparseVector {
+            indices: vec![7],
+            values: vec![1.0],
+        };
+        let expected = vec![1, 5, 3, 2, 8, 4, 7, 6];
+
+        let zvec: Vec<u64> = be
+            .hybrid_search(&query, &words, 8, None, &[], Fusion::Rrf(60))
+            .unwrap()
+            .iter()
+            .map(|h| h.ref_id)
+            .collect();
+        assert_eq!(zvec, expected, "zvec RRF on the fixture");
+
+        let dense = be.search(&query, 8, None, &[]).unwrap();
+        assert_eq!(
+            dense.iter().map(|h| h.ref_id).collect::<Vec<_>>(),
+            (1..=8).collect::<Vec<u64>>()
+        );
+        let by_words = be.sparse_search(&words, 8, None, &[]).unwrap();
+        assert_eq!(
+            by_words.iter().map(|h| h.ref_id).collect::<Vec<_>>(),
+            word_order.to_vec()
+        );
+        let fused = fuse_weighted_rrf(
+            &[
+                RankedList { weight: 1.0, hits: &dense },
+                RankedList { weight: 1.0, hits: &by_words },
+            ],
+            60,
+        );
+        assert_eq!(fused.iter().map(|f| f.hit.ref_id).collect::<Vec<_>>(), zvec);
+
+        let searched = search_namespace(
+            &mgr,
+            ORG_A,
+            "ps-rrf",
+            "passages",
+            &query,
+            Some(&words),
+            &[],
+            8,
+            None,
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(searched.iter().map(|h| h.ref_id).collect::<Vec<_>>(), zvec);
+        assert_eq!(searched[0].score, 0.0, "the best hit is at distance 0");
+        assert!(searched.windows(2).all(|w| w[0].score <= w[1].score));
+    }
+
+    /// Fragments ranked outside the index come back with its fields, in the
+    /// caller's order, filtered like the search they join.
+    #[test]
+    fn fetch_fragments_reads_chunks_by_document_and_index() {
+        use super::super::doc_vectors::{fetch_fragments, ref_id_for, FragmentRef};
+        use tentaflow_sdk_spec::{FieldValue, Filter};
+        let (_dir, mgr) = mgr();
+        let fields = vec![
+            FieldSpec {
+                name: "doc_id".to_string(),
+                field_type: FieldType::Str,
+                indexed: true,
+            },
+            FieldSpec {
+                name: "chunk_index".to_string(),
+                field_type: FieldType::Int,
+                indexed: true,
+            },
+            FieldSpec {
+                name: "text".to_string(),
+                field_type: FieldType::Str,
+                indexed: false,
+            },
+        ];
+        let be = mgr
+            .get_or_create(ORG_A, "ps-fetch", "passages", 4, Metric::Cosine, &fields, false)
+            .unwrap();
+        for (doc, chunk, vector) in [
+            ("a", 0i64, [1.0, 0.0, 0.0, 0.0]),
+            ("a", 1, [0.0, 1.0, 0.0, 0.0]),
+            ("b", 0, [0.0, 0.0, 1.0, 0.0]),
+        ] {
+            be.upsert(
+                ref_id_for(doc, chunk as u64),
+                &vector,
+                &[
+                    Field {
+                        name: "doc_id".into(),
+                        value: FieldValue::Str(doc.into()),
+                    },
+                    Field {
+                        name: "chunk_index".into(),
+                        value: FieldValue::Int(chunk),
+                    },
+                    Field {
+                        name: "text".into(),
+                        value: FieldValue::Str(format!("{doc}{chunk}")),
+                    },
+                ],
+                None,
+            )
+            .unwrap();
+        }
+        let wanted = |doc: &str, chunk: i64| FragmentRef {
+            ref_id: ref_id_for(doc, chunk as u64),
+            doc_id: doc.into(),
+            chunk_index: chunk,
+        };
+        let fragments = [wanted("b", 0), wanted("a", 1), wanted("a", 7)];
+        let probe = [0.5, 0.5, 0.5, 0.5];
+        let hits = fetch_fragments(
+            &mgr,
+            ORG_A,
+            "ps-fetch",
+            "passages",
+            &probe,
+            &fragments,
+            None,
+            &["text".to_string(), "collection_id".to_string()],
+        )
+        .unwrap();
+        let texts: Vec<&FieldValue> = hits.iter().map(|h| &h.fields[0].value).collect();
+        assert_eq!(
+            texts,
+            vec![&FieldValue::Str("b0".into()), &FieldValue::Str("a1".into())],
+            "caller's order; a chunk the index lacks is absent"
+        );
+        // The caller's filter still applies to fragments fetched this way.
+        let only_a = Filter::Eq("doc_id".into(), FieldValue::Str("a".into()));
+        let hits = fetch_fragments(
+            &mgr,
+            ORG_A,
+            "ps-fetch",
+            "passages",
+            &probe,
+            &fragments,
+            Some(&only_a),
+            &["text".to_string()],
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].ref_id, ref_id_for("a", 1));
     }
 
     #[test]

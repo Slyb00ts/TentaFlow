@@ -458,6 +458,11 @@ pub struct ProjectSettings {
     /// is sent and the model keeps its own default.
     #[serde(default)]
     pub summary_reasoning_effort: String,
+    /// Whether a search in this project's knowledge adds the TentaGraf's
+    /// passage ranking. Appended field; `false` is also what a project that
+    /// never set it gets.
+    #[serde(default)]
+    pub tentagraf_search: bool,
 }
 
 /// Attachment reference stored on cases, run items, steps and tasks.
@@ -1494,6 +1499,9 @@ pub enum ProjectStudioPayload {
         /// level again.
         #[serde(default)]
         summary_reasoning_effort: Option<String>,
+        /// Search with the TentaGraf. `None` leaves the stored value alone.
+        #[serde(default)]
+        tentagraf_search: Option<bool>,
     },
     SettingsSaveResult {
         ok: bool,

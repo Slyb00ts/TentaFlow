@@ -1193,7 +1193,7 @@ export const requests = {
     if (before !== null && !Number.isSafeInteger(before)) throw new Error(`invalid before_id: ${beforeId}`);
     return encode('ProjectStudioBody', 'ActivityListRequest', { project_id: projectId, before_id: before, limit });
   },
-  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction, ingestFlowId, searchFlowId, projectModel, summaryReasoningEffort) => {
+  encodeProjectStudioSettingsSaveRequest: (projectId, name, description, keyPrefix, agentsJson, modulesJson, graphExtraction, ingestFlowId, searchFlowId, projectModel, summaryReasoningEffort, tentagrafSearch) => {
     const raw = modulesJson?.trim();
     return encode('ProjectStudioBody', 'SettingsSaveRequest', {
       project_id: projectId,
@@ -1207,6 +1207,7 @@ export const requests = {
       search_flow_id: searchFlowId,
       project_model: projectModel,
       summary_reasoning_effort: summaryReasoningEffort,
+      tentagraf_search: tentagrafSearch,
     });
   },
   encodeProcessRequest: (variant, fieldsJson) => encodeJson('ProcessBody', variant, fieldsJson),

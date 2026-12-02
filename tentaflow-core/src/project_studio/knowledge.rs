@@ -170,6 +170,7 @@ pub fn search(
             .filter(|_| by_words)
             .map(crate::services::vector::lexical::encode_query)
             .as_ref(),
+        &[],
         top_k,
         filter.as_ref(),
         &output_fields,

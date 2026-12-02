@@ -181,6 +181,9 @@ pub struct IndexMeta {
     pub embedding_dim: Option<usize>,
     pub graph_version: i64,
     pub stale_embeddings: bool,
+    /// Random identity written when the tables were created; with
+    /// `graph_version` it keys the in-memory copies of the graph.
+    pub store_id: String,
 }
 
 /// Undirected entity-entity edge: `weight = max(fact_count, synonym)`.
@@ -796,6 +799,7 @@ pub fn index_meta(conn: &Connection) -> Result<IndexMeta> {
         embedding_dim: text(meta_key::EMBEDDING_DIM).parse().ok(),
         graph_version: int(meta_key::GRAPH_VERSION)?,
         stale_embeddings: text(meta_key::STATE) == schema::STATE_STALE_EMBEDDINGS,
+        store_id: text(meta_key::STORE_ID),
     })
 }
 
