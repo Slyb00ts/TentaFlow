@@ -1,0 +1,1638 @@
+// =============================================================================
+// File: bus/bridge/runtime_tests.rs - pumps, supervisor and the engine pieces
+// =============================================================================
+// Everything here runs against a real `BusService` and the `MockDriver`; no
+// network. Waits poll with `eventually` (no fixed sleeps stand in for events).
+// =============================================================================
+
+use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use bytes::Bytes;
+
+use crate::bus::dlq::dlq_topic_name;
+use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, RejectMode};
+
+use super::driver::mock::SendScript;
+use super::driver::{AckToken, DriverError, InMessage, SendOutcome};
+use super::mapping::{HOPS_HEADER, ORIGIN_HEADER};
+use super::model::RouteDirection;
+use super::status::BridgeState;
+use super::test_support::{admin_ctx, eventually, Fixture, Roles, RouteSpec, INSTANCE, ORG};
+use super::{pump_in, pump_out};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+fn payloads(sent: &[super::driver::OutMessage]) -> Vec<String> {
+    sent.iter()
+        .map(|m| String::from_utf8_lossy(&m.payload).into_owned())
+        .collect()
+}
+
+fn inbound(n: u64, payload: &str) -> InMessage {
+    InMessage {
+        source: "ext/topic".to_string(),
+        src_id: format!("src-{n}"),
+        key: None,
+        headers: Vec::new(),
+        payload: Bytes::from(payload.to_string()),
+        correlation_id: None,
+        token: AckToken(n),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// out pump
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn out_pump_sends_in_order_and_commits_what_was_delivered() {
+    let fx = Fixture::new(&[("t.out", 1)], vec![RouteSpec::out("t.out")], true);
+    fx.publish("t.out", Some(0), &["m0", "m1", "m2", "m3", "m4"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 5).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["m0", "m1", "m2", "m3", "m4"]);
+    assert!(eventually(WAIT, || fx.committed(0, "t.out", 0) == 5).await);
+    let sent = fx.driver.sent();
+    assert!(sent.iter().all(|m| !m.msg_id.is_empty()));
+    assert!(sent
+        .iter()
+        .any(|m| m.headers.iter().any(|(k, _)| k == ORIGIN_HEADER)));
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_send_never_moves_the_offset_and_the_batch_is_retried() {
+    let fx = Fixture::new(&[("t.retry", 1)], vec![RouteSpec::out("t.retry")], true);
+    fx.driver
+        .script_send(SendScript::Fail(DriverError::transient(
+            "connection_lost",
+            "peer reset",
+        )));
+    fx.publish("t.retry", Some(0), &["a", "b", "c"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 3).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["a", "b", "c"]);
+    assert!(fx.driver.send_calls() >= 2, "the failed call was repeated");
+    assert!(eventually(WAIT, || fx.committed(0, "t.retry", 0) == 3).await);
+    assert!(stats.errors.load(Ordering::Relaxed) >= 1);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_contiguous_delivered_prefix_is_committed() {
+    let fx = Fixture::new(&[("t.prefix", 1)], vec![RouteSpec::out("t.prefix")], true);
+    // The first call takes m0 and m2 but not m1: the offset may move to 1 only.
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        SendOutcome::Transient("busy".to_string()),
+        SendOutcome::Delivered,
+    ]));
+    // The retry takes a while, so the state between the two calls can be seen.
+    fx.driver
+        .script_send(SendScript::Delay(Duration::from_millis(600)));
+    fx.publish("t.prefix", Some(0), &["m0", "m1", "m2"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.send_calls() >= 2).await);
+    assert_eq!(
+        fx.committed(0, "t.prefix", 0),
+        1,
+        "only m0 is before the first failure: the offset stands at 1, not 3"
+    );
+    assert!(eventually(WAIT, || fx.committed(0, "t.prefix", 0) == 3).await);
+    let sent = payloads(&fx.driver.sent());
+    assert_eq!(sent.first().map(String::as_str), Some("m0"));
+    // m1 came after the failed attempt and m2 was offered again behind it:
+    // at-least-once, never out of order within the partition after m1.
+    let m1 = sent.iter().position(|p| p == "m1").expect("m1 delivered");
+    assert!(sent[m1..].contains(&"m2".to_string()));
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
+    let fx = Fixture::new(&[("t.poison", 1)], vec![RouteSpec::out("t.poison")], true);
+    // max_delivery_attempts is 2 on this topic: the second refusal dead-letters.
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        SendOutcome::Permanent("rejected by the broker".to_string()),
+        SendOutcome::Delivered,
+    ]));
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Permanent("rejected by the broker".to_string()),
+        SendOutcome::Delivered,
+    ]));
+    fx.publish("t.poison", Some(0), &["ok0", "poison", "ok2"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.poison", 0) == 3).await);
+    let dlq = fx.read_all(&dlq_topic_name("t.poison"));
+    assert_eq!(dlq.len(), 1, "the poison record is in the DLQ once");
+    assert_eq!(dlq[0].2, "poison");
+    assert!(dlq[0]
+        .3
+        .iter()
+        .any(|(k, v)| k.contains("reason") && v == "bridge_delivery_failed"));
+    assert!(payloads(&fx.driver.sent()).contains(&"ok2".to_string()));
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_that_came_from_this_bridge_is_not_sent_back() {
+    let fx = Fixture::new(&[("t.loop", 1)], vec![RouteSpec::out("t.loop")], true);
+    let env = fx.pump_env(0, fx.connection());
+    let origin = env.identity.origin();
+    let records = vec![
+        PublishRecord {
+            key: None,
+            headers: vec![
+                (ORIGIN_HEADER.to_string(), Bytes::from(origin)),
+                (HOPS_HEADER.to_string(), Bytes::from_static(b"1")),
+            ],
+            payload: Bytes::from_static(b"echo"),
+            timestamp_ms: crate::bus::now_ms(),
+            schema_id: 0,
+        },
+        PublishRecord {
+            key: None,
+            headers: Vec::new(),
+            payload: Bytes::from_static(b"fresh"),
+            timestamp_ms: crate::bus::now_ms(),
+            schema_id: 0,
+        },
+    ];
+    super::test_support::sync(|| {
+        fx.svc
+            .publish(
+                &admin_ctx(),
+                "t.loop",
+                crate::bus::PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records,
+                },
+            )
+            .expect("publish")
+    });
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.loop", 0) == 2).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["fresh"]);
+    assert_eq!(stats.loop_dropped.load(Ordering::Relaxed), 1);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_paused_by_the_administrator_sends_nothing_until_resumed() {
+    let fx = Fixture::new(&[("t.pause", 1)], vec![RouteSpec::out("t.pause")], true);
+    let env = fx.pump_env(0, fx.connection());
+    let group = env.group();
+    let ctx = env.ctx.clone();
+    // The group exists after the first open; pause it before data arrives.
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+    assert!(
+        eventually(WAIT, || fx.svc.pause_group(&ctx, &group, "t.pause").is_ok()).await,
+        "the pump created its group"
+    );
+    fx.publish("t.pause", Some(0), &["held"]);
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::PausedByAdmin).await);
+    assert!(fx.driver.sent().is_empty());
+
+    fx.svc
+        .resume_group(&ctx, &group, "t.pause")
+        .expect("resume");
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Running).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn losing_the_lead_stops_the_reading_and_regaining_it_resumes() {
+    let fx = Fixture::new(&[("t.lead", 1)], vec![RouteSpec::out("t.lead")], true);
+    let roles = fx.roles.clone().expect("roles");
+    fx.publish("t.lead", Some(0), &["first"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+
+    roles.set("t.lead", 0, Roles::follower(2));
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Idle).await);
+    // Another node leads: nothing is read or sent from here, however long.
+    let calls = fx.driver.send_calls();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(fx.driver.send_calls(), calls);
+
+    roles.set("t.lead", 0, PartitionRole::Leader { epoch: 3 });
+    fx.publish("t.lead", Some(0), &["second"]);
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 2).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["first", "second"]);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connection_failures_back_off_and_the_backlog_waits_in_the_topic() {
+    let fx = Fixture::new(&[("t.conn", 1)], vec![RouteSpec::out("t.conn")], true);
+    fx.factory
+        .fail_connects(DriverError::transient("connect", "no route"), 2);
+    fx.publish("t.conn", Some(0), &["x"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    assert_eq!(fx.factory.connects(), 3);
+    assert!(eventually(WAIT, || fx.committed(0, "t.conn", 0) == 1).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_auth_refusals_put_the_bridge_in_access_refused() {
+    let fx = Fixture::new(&[("t.auth", 1)], vec![RouteSpec::out("t.auth")], true);
+    fx.factory
+        .fail_connects(DriverError::auth("bad credentials"), 3);
+    fx.publish("t.auth", Some(0), &["x"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::AccessRefused).await);
+    // The next try is ten minutes away on the injected clock: nothing is sent
+    // and no further connect is made.
+    let connects = fx.factory.connects();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(fx.factory.connects(), connects);
+    assert!(fx.driver.sent().is_empty());
+
+    fx.clock.advance(Duration::from_secs(601));
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+// ---------------------------------------------------------------------------
+// in pump
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_writes_then_acknowledges_in_order() {
+    let fx = Fixture::new(&[("t.in", 1)], vec![RouteSpec::inbound("t.in")], true);
+    fx.driver
+        .push_inbound(vec![inbound(1, "e1"), inbound(2, "e2"), inbound(3, "e3")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 3).await);
+    let stored = fx.read_all("t.in");
+    assert_eq!(
+        stored.iter().map(|r| r.2.as_str()).collect::<Vec<_>>(),
+        ["e1", "e2", "e3"]
+    );
+    // Every stored record names the bridge's key and the bridge as origin.
+    assert!(stored[0]
+        .3
+        .iter()
+        .any(|(k, v)| k == "tf.origin" && v == "bridge"));
+    assert!(stored[0]
+        .3
+        .iter()
+        .any(|(k, v)| k == "tf.actor" && v == fx.key_uid()));
+    assert!(stored[0]
+        .3
+        .iter()
+        .any(|(k, v)| k == "tf.actor_kind" && v == "api_key"));
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_reads_nothing_while_another_node_leads_partition_zero() {
+    let fx = Fixture::new(&[("t.in2", 2)], vec![RouteSpec::inbound("t.in2")], true);
+    let roles = fx.roles.clone().expect("roles");
+    roles.set("t.in2", 0, Roles::follower(2));
+    fx.driver.push_inbound(vec![inbound(1, "e1")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fx.driver.receive_calls(), 0);
+    assert!(fx.driver.acked().is_empty());
+
+    roles.set("t.in2", 0, PartitionRole::Leader { epoch: 3 });
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 1).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_does_not_acknowledge_when_the_lead_is_lost_during_the_batch() {
+    let fx = Fixture::new(&[("t.in3", 1)], vec![RouteSpec::inbound("t.in3")], true);
+    let roles = fx.roles.clone().expect("roles");
+    // The node leads when the batch is taken and when it starts to be written;
+    // the lead goes while the write is waiting for its acknowledgement, so the
+    // check right before the ack is the one that has to catch it.
+    let hook_roles = roles.clone();
+    roles.once_during_write(move || hook_roles.set("t.in3", 0, Roles::follower(2)));
+    fx.driver.push_inbound(vec![inbound(1, "e1")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.released() >= 1).await);
+    assert!(fx.driver.acked().is_empty(), "no ack from a lost lead");
+    assert!(fx.driver.rejected().is_empty());
+    // Written, not acknowledged: the source redelivers it to the new leader.
+    assert_eq!(fx.read_all("t.in3").len(), 1);
+    assert!(
+        !fx.driver.closed(),
+        "only the route is released, not the connection"
+    );
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lead_regained_under_another_epoch_during_the_batch_is_not_acknowledged_either() {
+    let fx = Fixture::new(&[("t.in3e", 1)], vec![RouteSpec::inbound("t.in3e")], true);
+    let roles = fx.roles.clone().expect("roles");
+    // Still the leader at the check, but of a newer epoch: another leadership.
+    let hook_roles = roles.clone();
+    roles
+        .once_during_write(move || hook_roles.set("t.in3e", 0, PartitionRole::Leader { epoch: 9 }));
+    fx.driver.push_inbound(vec![inbound(1, "e1")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.released() >= 1).await);
+    assert!(fx.driver.acked().is_empty());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_publish_failure_is_retried_in_order_and_nothing_is_acknowledged_past_it() {
+    let fx = Fixture::new(&[("t.b1", 1)], vec![RouteSpec::inbound("t.b1")], true);
+    let roles = fx.roles.clone().expect("roles");
+    roles.fail_writes(true);
+    let env = fx.pump_env(0, fx.connection());
+    // m1 cannot be written now; the echo and m3 come after it.
+    let mut echo = inbound(2, "echo");
+    echo.headers = vec![
+        (
+            ORIGIN_HEADER.to_string(),
+            Bytes::from(env.identity.origin()),
+        ),
+        (HOPS_HEADER.to_string(), Bytes::from_static(b"1")),
+    ];
+    fx.driver
+        .push_inbound(vec![inbound(1, "m1"), echo, inbound(3, "m3")]);
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || stats.errors.load(Ordering::Relaxed) >= 2).await);
+    assert!(
+        fx.driver.acked().is_empty(),
+        "the loop-dropped echo behind m1 is not acknowledged ahead of it"
+    );
+    // The retry is visible in the status: not "running".
+    assert_eq!(stats.state().0, BridgeState::Reconnecting);
+    assert!(stats.detail().is_some_and(|d| d.contains("retrying")));
+    assert!(fx.read_all("t.b1").is_empty(), "m3 was not written past m1");
+
+    // A newer message waits at the source: it is not taken while m1.. are open.
+    fx.driver.push_inbound(vec![inbound(4, "m4")]);
+    let calls = fx.driver.receive_calls();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(fx.driver.receive_calls(), calls);
+
+    roles.fail_writes(false);
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 4).await);
+    assert_eq!(
+        fx.driver.acked(),
+        vec![AckToken(1), AckToken(2), AckToken(3), AckToken(4)]
+    );
+    let stored: Vec<String> = fx.read_all("t.b1").into_iter().map(|r| r.2).collect();
+    assert_eq!(
+        stored,
+        ["m1", "m3", "m4"],
+        "nothing lost, nothing out of order"
+    );
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Running).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_quarantine_stops_the_walk_like_any_other_failure() {
+    let fx = Fixture::new(&[("t.b1q", 1)], vec![RouteSpec::inbound("t.b1q")], true);
+    let roles = fx.roles.clone().expect("roles");
+    write_rule(&fx, "t.b1q");
+    // The first message is refused by the field policy and must go to the DLQ;
+    // the DLQ cannot be written now. The good one after it must wait.
+    let dlq = dlq_topic_name("t.b1q");
+    roles.set(&dlq, 0, Roles::follower(2));
+    fx.driver.push_inbound(vec![
+        inbound(1, r#"{"id":1,"extra":true}"#),
+        inbound(2, r#"{"id":2}"#),
+    ]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || stats.errors.load(Ordering::Relaxed) >= 1).await);
+    assert!(fx.driver.acked().is_empty() && fx.driver.rejected().is_empty());
+    assert!(
+        fx.read_all("t.b1q").is_empty(),
+        "the message behind the unquarantined one is not written ahead of it"
+    );
+
+    roles.set(&dlq, 0, PartitionRole::Leader { epoch: 3 });
+    assert!(
+        eventually(WAIT, || {
+            fx.driver.rejected().len() + fx.driver.acked().len() == 2
+        })
+        .await
+    );
+    assert_eq!(fx.driver.rejected(), vec![AckToken(1)]);
+    assert_eq!(fx.driver.acked(), vec![AckToken(2)]);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_leaves_a_message_unacknowledged_when_the_acknowledgement_fails() {
+    let fx = Fixture::new(&[("t.in4", 1)], vec![RouteSpec::inbound("t.in4")], true);
+    fx.driver
+        .fail_next_ack(DriverError::transient("ack", "connection closed"));
+    fx.driver.push_inbound(vec![inbound(1, "e1")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || stats.errors.load(Ordering::Relaxed) >= 1).await);
+    // Written, not acknowledged: the source would redeliver (a duplicate).
+    assert_eq!(fx.read_all("t.in4").len(), 1);
+    assert!(fx.driver.acked().is_empty());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_drops_a_message_that_this_bridge_sent_out() {
+    let fx = Fixture::new(&[("t.in5", 1)], vec![RouteSpec::inbound("t.in5")], true);
+    let env = fx.pump_env(0, fx.connection());
+    let mut echo = inbound(1, "echo");
+    echo.headers = vec![
+        (
+            ORIGIN_HEADER.to_string(),
+            Bytes::from(env.identity.origin()),
+        ),
+        (HOPS_HEADER.to_string(), Bytes::from_static(b"1")),
+    ];
+    fx.driver.push_inbound(vec![echo, inbound(2, "real")]);
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 2).await);
+    let stored = fx.read_all("t.in5");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].2, "real");
+    assert_eq!(stats.loop_dropped.load(Ordering::Relaxed), 1);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_quarantines_a_message_the_field_policy_refuses_and_keeps_the_rest() {
+    let fx = Fixture::new(&[("t.in6", 1)], vec![RouteSpec::inbound("t.in6")], true);
+    crate::bus::field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "t.in6",
+        "api_key",
+        fx.key_uid(),
+        crate::bus::field_policies::Direction::Write,
+        &BTreeSet::from(["id".to_string()]),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        crate::bus::field_policies::BusFieldPolicyExpect::Any,
+    )
+    .expect("write rule");
+    fx.driver.push_inbound(vec![
+        inbound(1, r#"{"id":1}"#),
+        inbound(2, r#"{"id":2,"secret":"x"}"#),
+        inbound(3, r#"{"id":3}"#),
+    ]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(
+        eventually(WAIT, || {
+            fx.driver.acked().len() + fx.driver.rejected().len() == 3
+        })
+        .await
+    );
+    assert_eq!(fx.driver.rejected(), vec![AckToken(2)]);
+    assert_eq!(fx.driver.acked(), vec![AckToken(1), AckToken(3)]);
+    let stored = fx.read_all("t.in6");
+    assert_eq!(
+        stored.iter().map(|r| r.2.as_str()).collect::<Vec<_>>(),
+        [r#"{"id":1}"#, r#"{"id":3}"#]
+    );
+    let dlq = fx.read_all(&dlq_topic_name("t.in6"));
+    assert_eq!(dlq.len(), 1);
+    assert!(dlq[0]
+        .3
+        .iter()
+        .any(|(k, v)| k.contains("reason") && v == "bridge_rejected"));
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+// ---------------------------------------------------------------------------
+// supervisor
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_supervisor_runs_an_out_pump_and_an_in_pump_after_a_stable_role() {
+    let fx = Fixture::new(
+        &[("t.sup.out", 1), ("t.sup.in", 1)],
+        vec![RouteSpec::out("t.sup.out"), RouteSpec::inbound("t.sup.in")],
+        true,
+    );
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let running = sup.running_pumps();
+    assert_eq!(running.len(), 1, "the in pump waits for a stable role");
+    assert_eq!(running[0].1, RouteDirection::Out);
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 2);
+
+    // The role of partition 0 goes: the in pump is stopped.
+    fx.roles
+        .as_ref()
+        .expect("roles")
+        .set("t.sup.in", 0, Roles::follower(2));
+    sup.reconcile_once().await;
+    assert!(eventually(WAIT, || sup.running_pumps().len() == 1).await);
+
+    sup.close(Duration::from_secs(2)).await;
+    assert!(sup.running_pumps().is_empty());
+    assert!(fx.driver.closed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disabled_key_stops_the_pumps_and_shows_its_own_state() {
+    let fx = Fixture::new(&[("t.key", 1)], vec![RouteSpec::out("t.key")], true);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+
+    crate::db::repository::set_api_key_active(&fx.db, fx.key_uid(), false).expect("disable key");
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    let snapshots = sup.snapshots();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].1.state, BridgeState::KeyDisabled);
+
+    // Nothing is sent while the key is off, however much is waiting.
+    fx.publish("t.key", Some(0), &["x"]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fx.driver.sent().is_empty());
+
+    crate::db::repository::set_api_key_active(&fx.db, fx.key_uid(), true).expect("enable key");
+    sup.reconcile_once().await;
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bridge_of_another_environment_never_pumps() {
+    let fx = Fixture::new(&[("t.env", 1)], vec![RouteSpec::out("t.env")], true);
+    let other =
+        if fx.svc.node_environment() == tentaflow_protocol::environment::NodeEnvironment::Prod {
+            "dev"
+        } else {
+            "prod"
+        };
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute("UPDATE bus_bridges SET environment = ?1", [other])
+            .expect("set environment");
+    }
+    fx.publish("t.env", Some(0), &["x"]);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    assert_eq!(sup.snapshots()[0].1.state, BridgeState::EnvironmentMismatch);
+    assert!(fx.driver.sent().is_empty());
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disabled_bridge_runs_nothing_and_a_driverless_build_says_so() {
+    let fx = Fixture::new(&[("t.dis", 1)], vec![RouteSpec::out("t.dis")], true);
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute("UPDATE bus_bridges SET enabled = 0", [])
+            .expect("disable");
+    }
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    assert_eq!(sup.snapshots()[0].1.state, BridgeState::BridgeDisabled);
+    sup.close(Duration::from_secs(1)).await;
+
+    // The default factory has no protocol: the pump runs and reports it.
+    let sup = super::supervisor::BridgeSupervisor::new(
+        fx.svc.clone(),
+        std::sync::Arc::new(super::driver::UnavailableDriverFactory),
+        None,
+        fx.clock.clone(),
+        super::test_support::fast_supervisor_config(),
+    );
+    {
+        let conn = fx.db.write().expect("db");
+        conn.execute("UPDATE bus_bridges SET enabled = 1", [])
+            .expect("enable");
+    }
+    sup.reconcile_once().await;
+    assert!(
+        eventually(WAIT, || {
+            sup.snapshots()
+                .first()
+                .is_some_and(|(_, s)| s.state == BridgeState::DriverUnavailable)
+        })
+        .await
+    );
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_status_reaches_the_internal_topic_with_one_record_per_bridge_and_node() {
+    let fx = Fixture::new(&[("t.stat", 1)], vec![RouteSpec::out("t.stat")], true);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    // The first call creates the topic; a leader opens writes on it.
+    sup.publish_status_once().await;
+    fx.svc
+        .local_partition(
+            &super::test_support::system_ctx(),
+            crate::bus::topics::BRIDGE_STATUS_TOPIC_NAME,
+            0,
+        )
+        .expect("status partition")
+        .open_leader_writes();
+    sup.publish_status_once().await;
+    sup.publish_status_once().await;
+
+    let rows = fx.read_all(crate::bus::topics::BRIDGE_STATUS_TOPIC_NAME);
+    assert_eq!(rows.len(), 2);
+    let snapshot: serde_json::Value = serde_json::from_str(&rows[1].2).expect("json");
+    assert_eq!(snapshot["bridge_id"], fx.row.bridge_id.as_str());
+    assert_eq!(snapshot["node_id"], "node-test");
+    assert_eq!(snapshot["routes"].as_array().map(Vec::len), Some(1));
+    sup.close(Duration::from_secs(1)).await;
+}
+
+// ---------------------------------------------------------------------------
+// engine pieces
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_partition_role_helpers_follow_the_coordinator() {
+    let fx = Fixture::new(&[("t.role", 3)], vec![RouteSpec::out("t.role")], true);
+    let roles = fx.roles.clone().expect("roles");
+    assert_eq!(fx.svc.led_partitions(ORG, "t.role").unwrap(), vec![0, 1, 2]);
+    roles.set("t.role", 1, Roles::follower(4));
+    assert_eq!(fx.svc.led_partitions(ORG, "t.role").unwrap(), vec![0, 2]);
+    assert!(fx.svc.is_partition_leader(ORG, "t.role", 0));
+    assert!(!fx.svc.is_partition_leader(ORG, "t.role", 1));
+    assert!(matches!(
+        fx.svc.led_partitions(ORG, "t.nope"),
+        Err(BusServiceError::TopicNotFound { .. })
+    ));
+}
+
+#[test]
+fn stable_leadership_needs_the_same_epoch_for_the_whole_interval() {
+    let fx = Fixture::new(&[("t.stable", 1)], vec![RouteSpec::out("t.stable")], true);
+    let roles = fx.roles.clone().expect("roles");
+    let min = Duration::from_millis(80);
+    assert!(!fx.svc.leadership_stable(ORG, "t.stable", 0, min));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(fx.svc.leadership_stable(ORG, "t.stable", 0, min));
+    // A new epoch restarts the clock, a lost role is never stable.
+    roles.set("t.stable", 0, PartitionRole::Leader { epoch: 9 });
+    assert!(!fx.svc.leadership_stable(ORG, "t.stable", 0, min));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(fx.svc.leadership_stable(ORG, "t.stable", 0, min));
+    roles.set("t.stable", 0, Roles::follower(10));
+    assert!(!fx.svc.leadership_stable(ORG, "t.stable", 0, min));
+}
+
+#[test]
+fn a_topic_a_bridge_route_targets_cannot_be_deleted() {
+    let fx = Fixture::new(
+        &[("t.keep", 1), ("t.free", 1)],
+        vec![RouteSpec::out("t.keep")],
+        false,
+    );
+    match fx.svc.delete_topic(&admin_ctx(), "t.keep") {
+        Err(BusServiceError::TopicUsedByBridge { topic, bridge }) => {
+            assert_eq!(topic, "t.keep");
+            assert_eq!(bridge, "test-bridge");
+        }
+        other => panic!("expected TopicUsedByBridge, got {other:?}"),
+    }
+    assert!(
+        fx.svc.topic_config(ORG, "t.keep").is_ok(),
+        "topic still there"
+    );
+    fx.svc
+        .delete_topic(&admin_ctx(), "t.free")
+        .expect("an unrelated topic can go");
+
+    super::store::delete_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("delete bridge");
+    fx.svc
+        .delete_topic(&admin_ctx(), "t.keep")
+        .expect("allowed once the route is gone");
+}
+
+fn set_secret(fx: &Fixture, value: &str) {
+    let cipher = crate::crypto::SettingsCipher::new(&[7u8; 32]);
+    super::store::secret_set(
+        &fx.db,
+        &cipher,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        SECRET_NAME,
+        super::model::BridgeSecret::new(value.to_string()),
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("secret");
+}
+
+fn count(fx: &Fixture, sql: &str) -> i64 {
+    fx.db
+        .read()
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+fn local_count(fx: &Fixture, sql: &str) -> i64 {
+    fx.svc
+        .local_db()
+        .read()
+        .unwrap()
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn purging_an_org_removes_the_bridge_its_key_rules_secrets_groups_and_history() {
+    let _registry = super::test_support::registry_guard();
+    let fx = Fixture::new(&[("t.purge", 1)], vec![RouteSpec::out("t.purge")], false);
+    set_secret(&fx, "s3cret-value");
+    write_rule(&fx, "t.purge");
+    // The route's consumer group exists (its first open creates it) ...
+    fx.committed(0, "t.purge", 0);
+    let group = super::pump::out_group(fx.key_uid(), &fx.routes[0].route_id);
+    assert_eq!(
+        local_count(
+            &fx,
+            &format!("SELECT COUNT(*) FROM bus_groups WHERE group_id = '{group}'")
+        ),
+        1
+    );
+    // ... and this node has history of the bridge.
+    super::status::write_state(
+        fx.svc.local_db(),
+        &fx.row.bridge_id,
+        &fx.routes[0].route_id,
+        Some(1),
+        None,
+    )
+    .expect("history");
+    let rules = format!(
+        "SELECT COUNT(*) FROM bus_field_policies WHERE subject_id = '{}'",
+        fx.key_uid()
+    );
+    assert_eq!(count(&fx, "SELECT COUNT(*) FROM bus_bridges"), 1);
+    assert_eq!(count(&fx, "SELECT COUNT(*) FROM bus_bridge_secrets"), 1);
+    assert_eq!(count(&fx, &rules), 1);
+
+    let report = fx.svc.purge_org(ORG).expect("purge");
+    assert_eq!(report.bridges_deleted, 1);
+    assert_eq!(count(&fx, "SELECT COUNT(*) FROM bus_bridges"), 0);
+    assert_eq!(count(&fx, "SELECT COUNT(*) FROM bus_bridge_secrets"), 0);
+    assert_eq!(count(&fx, &rules), 0, "the key's own rules go with it");
+    assert_eq!(
+        count(
+            &fx,
+            &format!(
+                "SELECT COUNT(*) FROM api_keys WHERE uid = '{}'",
+                fx.key_uid()
+            )
+        ),
+        0,
+        "the bridge's key goes with it"
+    );
+    assert_eq!(
+        local_count(
+            &fx,
+            &format!("SELECT COUNT(*) FROM bus_groups WHERE group_id = '{group}'")
+        ),
+        0,
+        "the route's group goes with the org's groups"
+    );
+    assert_eq!(
+        local_count(&fx, "SELECT COUNT(*) FROM bus_bridge_state"),
+        0,
+        "this node's history of the bridge goes too"
+    );
+}
+
+#[test]
+fn a_bridge_that_cannot_be_deleted_stops_the_purge_before_anything_else_is_touched() {
+    let _registry = super::test_support::registry_guard();
+    let fx = Fixture::new(&[("t.purge2", 1)], vec![RouteSpec::out("t.purge2")], false);
+    set_secret(&fx, "s3cret-value");
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets RENAME TO bus_bridge_secrets_off")
+            .unwrap();
+    }
+    assert!(fx.svc.purge_org(ORG).is_err());
+    // The bridges come BEFORE the org's data: an error leaves the org's topic
+    // and the bridge in place, and the purge can be run again.
+    assert!(fx.svc.topic_config(ORG, "t.purge2").is_ok());
+    assert_eq!(count(&fx, "SELECT COUNT(*) FROM bus_bridges"), 1);
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets_off RENAME TO bus_bridge_secrets")
+            .unwrap();
+    }
+    let report = fx.svc.purge_org(ORG).expect("purge after the repair");
+    assert_eq!(report.bridges_deleted, 1);
+    assert!(fx.svc.topic_config(ORG, "t.purge2").is_err());
+}
+
+const SECRET_NAME: &str = "password";
+
+fn plain(payload: &str) -> PublishRecord {
+    PublishRecord {
+        key: None,
+        headers: Vec::new(),
+        payload: Bytes::from(payload.to_string()),
+        timestamp_ms: crate::bus::now_ms(),
+        schema_id: 0,
+    }
+}
+
+fn write_rule(fx: &Fixture, topic: &str) {
+    crate::bus::field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        topic,
+        "api_key",
+        fx.key_uid(),
+        crate::bus::field_policies::Direction::Write,
+        &BTreeSet::from(["id".to_string()]),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        crate::bus::field_policies::BusFieldPolicyExpect::Any,
+    )
+    .expect("write rule");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_clean_batch_is_one_publish_and_every_record_is_accepted() {
+    let fx = Fixture::new(&[("t.q1", 1)], vec![RouteSpec::inbound("t.q1")], true);
+    write_rule(&fx, "t.q1");
+    let fates = fx
+        .svc
+        .publish_each_quarantining(
+            &fx.bridge_ctx(),
+            "t.q1",
+            vec![plain(r#"{"id":1}"#), plain(r#"{"id":2}"#)],
+            RejectMode::Quarantine,
+        )
+        .await;
+    assert!(fates.iter().all(|f| matches!(f, RecordFate::Accepted)));
+    assert_eq!(fx.read_all("t.q1").len(), 2);
+    assert_eq!(
+        fx.roles.as_ref().expect("roles").writes(),
+        1,
+        "two clean records are ONE write, not one each"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_violation_mid_batch_is_quarantined_and_the_others_keep_their_order() {
+    let fx = Fixture::new(&[("t.q2", 1)], vec![RouteSpec::inbound("t.q2")], true);
+    write_rule(&fx, "t.q2");
+    let fates = fx
+        .svc
+        .publish_each_quarantining(
+            &fx.bridge_ctx(),
+            "t.q2",
+            vec![
+                plain(r#"{"id":1}"#),
+                plain(r#"{"id":2,"extra":true}"#),
+                plain(r#"{"id":3}"#),
+            ],
+            RejectMode::Quarantine,
+        )
+        .await;
+    assert!(matches!(fates[0], RecordFate::Accepted));
+    assert!(matches!(fates[1], RecordFate::Quarantined), "{fates:?}");
+    assert!(matches!(fates[2], RecordFate::Accepted));
+    let stored: Vec<String> = fx.read_all("t.q2").into_iter().map(|r| r.2).collect();
+    assert_eq!(stored, [r#"{"id":1}"#, r#"{"id":3}"#]);
+    assert_eq!(fx.read_all(&dlq_topic_name("t.q2")).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drop_mode_discards_the_violating_record_without_a_dead_letter() {
+    let fx = Fixture::new(&[("t.q3", 1)], vec![RouteSpec::inbound("t.q3")], true);
+    write_rule(&fx, "t.q3");
+    let fates = fx
+        .svc
+        .publish_each_quarantining(
+            &fx.bridge_ctx(),
+            "t.q3",
+            vec![plain(r#"{"id":1,"extra":1}"#), plain(r#"{"id":2}"#)],
+            RejectMode::Drop,
+        )
+        .await;
+    assert!(matches!(fates[0], RecordFate::Dropped));
+    assert!(matches!(fates[1], RecordFate::Accepted));
+    assert!(fx.read_all(&dlq_topic_name("t.q3")).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_topic_that_does_not_exist_fails_the_whole_batch_without_a_dead_letter() {
+    let fx = Fixture::new(&[("t.q4", 1)], vec![RouteSpec::inbound("t.q4")], true);
+    let fates = fx
+        .svc
+        .publish_each_quarantining(
+            &fx.bridge_ctx(),
+            "t.missing",
+            vec![plain("a"), plain("b")],
+            RejectMode::Quarantine,
+        )
+        .await;
+    assert!(matches!(fates[0], RecordFate::Failed(_)));
+    assert!(!fates[1].is_resolved());
+    // Nothing was quarantined anywhere: not for the missing topic, nor for the
+    // source topic that does exist.
+    assert!(fx.read_all(&dlq_topic_name("t.missing")).is_empty());
+    assert!(fx.read_all(&dlq_topic_name("t.q4")).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// shared connection, draining, replication gate, restarts (review round)
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pump_that_ends_leaves_the_shared_connection_to_the_other_routes() {
+    let fx = Fixture::new(
+        &[("t.s1", 1), ("t.s2", 1)],
+        vec![RouteSpec::out("t.s1"), RouteSpec::out("t.s2")],
+        true,
+    );
+    let conn = fx.connection();
+    let first = fx.pump_env(0, conn.clone());
+    let second = fx.pump_env(1, conn);
+    let (cancel_first, cancel_second) = (first.cancel.clone(), second.cancel.clone());
+    let task_first = tokio::spawn(pump_out::run(first));
+    let task_second = tokio::spawn(pump_out::run(second));
+    fx.publish("t.s1", Some(0), &["a"]);
+    fx.publish("t.s2", Some(0), &["b"]);
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 2).await);
+
+    cancel_first.cancel();
+    task_first.await.expect("first ends");
+    assert!(!fx.driver.closed(), "the other route still uses it");
+    assert_eq!(fx.factory.connects(), 1);
+    fx.publish("t.s2", Some(0), &["c"]);
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 3).await);
+    assert_eq!(fx.factory.connects(), 1, "no reconnect storm");
+
+    cancel_second.cancel();
+    task_second.await.expect("second ends");
+    assert!(
+        !fx.driver.closed(),
+        "only the supervisor closes a connection"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn losing_the_lead_releases_the_in_route_and_keeps_the_connection() {
+    let fx = Fixture::new(&[("t.rel", 1)], vec![RouteSpec::inbound("t.rel")], true);
+    let roles = fx.roles.clone().expect("roles");
+    fx.driver.push_inbound(vec![inbound(1, "e1")]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 1).await);
+
+    roles.set("t.rel", 0, Roles::follower(2));
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Idle).await);
+    assert!(eventually(WAIT, || fx.driver.released() == 1).await);
+    assert!(!fx.driver.closed());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+    assert!(!fx.driver.closed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_second_pump_starts_for_a_route_whose_old_pump_is_still_ending() {
+    let fx = Fixture::new(&[("t.drain", 1)], vec![RouteSpec::inbound("t.drain")], true);
+    let roles = fx.roles.clone().expect("roles");
+    roles.set("t.drain", 0, Roles::follower(2));
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    // The old pump of the route is still inside a publish ...
+    sup.inject_draining(
+        &fx.row.bridge_id,
+        &fx.routes[0].route_id,
+        tokio::spawn(tokio::time::sleep(Duration::from_millis(500))),
+    );
+    // ... and this node leads again, stably.
+    roles.set("t.drain", 0, PartitionRole::Leader { epoch: 3 });
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_millis(350) {
+        sup.reconcile_once().await;
+        assert!(
+            sup.running_pumps().is_empty(),
+            "a replacement started over a pump that has not ended"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    // Once the old one has ended the route gets its pump.
+    let mut running = false;
+    for _ in 0..40 {
+        sup.reconcile_once().await;
+        if !sup.running_pumps().is_empty() {
+            running = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(running);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pumps_wait_for_replication_when_a_mesh_is_expected() {
+    let fx = Fixture::new(&[("t.gate", 1)], vec![RouteSpec::out("t.gate")], false);
+    let mut config = super::test_support::fast_supervisor_config();
+    config.replication_required = Some(true);
+    let sup = fx.supervisor_with(config);
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty(), "no coordinator, no pump");
+    assert_eq!(
+        sup.state_of(&fx.row.bridge_id),
+        Some(BridgeState::WaitingForReplication)
+    );
+
+    fx.svc.set_replication(Roles::leader());
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+    assert_ne!(
+        sup.state_of(&fx.row.bridge_id),
+        Some(BridgeState::WaitingForReplication)
+    );
+    sup.close(Duration::from_secs(2)).await;
+
+    // A single-node setup (no mesh expected) pumps without a coordinator.
+    let fx = Fixture::new(&[("t.gate2", 1)], vec![RouteSpec::out("t.gate2")], false);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+    sup.close(Duration::from_secs(2)).await;
+}
+
+fn restarted(
+    sup: &std::sync::Arc<super::supervisor::BridgeSupervisor>,
+    route_id: &str,
+    before: &std::sync::Arc<super::status::PumpStats>,
+) -> bool {
+    sup.stats_of(route_id)
+        .is_some_and(|now| !std::sync::Arc::ptr_eq(&now, before))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_changed_row_or_secret_restarts_the_pumps_and_an_unchanged_one_does_not() {
+    let fx = Fixture::new(&[("t.restart", 1)], vec![RouteSpec::out("t.restart")], true);
+    let sup = fx.supervisor();
+    let route = fx.routes[0].route_id.clone();
+    sup.reconcile_once().await;
+    let first = sup.stats_of(&route).expect("pump");
+    sup.reconcile_once().await;
+    assert!(!restarted(&sup, &route, &first), "nothing changed");
+
+    // A secret written (twice, with the same text: still a new sealed value).
+    set_secret(&fx, "first-value");
+    sup.reconcile_once().await;
+    assert!(restarted(&sup, &route, &first), "a secret was set");
+    let second = sup.stats_of(&route).expect("pump");
+    set_secret(&fx, "first-value");
+    sup.reconcile_once().await;
+    assert!(
+        restarted(&sup, &route, &second),
+        "the same text, written again"
+    );
+    let third = sup.stats_of(&route).expect("pump");
+
+    // The row edited: its generation moves.
+    let mut config = super::model::BridgeConfig::from_row(&fx.row).expect("config");
+    config
+        .endpoint
+        .insert("port".into(), serde_json::json!(1884));
+    let current = super::store::get(&fx.db, INSTANCE, ORG, &fx.row.bridge_id)
+        .unwrap()
+        .expect("row");
+    super::store::update_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        &config,
+        current.updated_at_ms,
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("update");
+    sup.reconcile_once().await;
+    assert!(restarted(&sup, &route, &third), "the row was edited");
+    assert!(fx.driver.closed(), "the old connection was closed");
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secret_that_cannot_be_read_skips_the_tick_instead_of_restarting_or_blocking() {
+    let fx = Fixture::new(&[("t.skip", 1)], vec![RouteSpec::out("t.skip")], true);
+    let sup = fx.supervisor();
+    let route = fx.routes[0].route_id.clone();
+    sup.reconcile_once().await;
+    let before = sup.stats_of(&route).expect("pump");
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets RENAME TO bus_bridge_secrets_off")
+            .unwrap();
+    }
+    sup.reconcile_once().await;
+    assert!(
+        !restarted(&sup, &route, &before),
+        "an unreadable table is not a change"
+    );
+    assert_eq!(sup.running_pumps().len(), 1);
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets_off RENAME TO bus_bridge_secrets")
+            .unwrap();
+    }
+    sup.reconcile_once().await;
+    assert!(
+        !restarted(&sup, &route, &before),
+        "and nothing changed once it reads again"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_bridge_stops_its_pumps_and_forgets_its_local_history() {
+    let fx = Fixture::new(&[("t.del", 1)], vec![RouteSpec::out("t.del")], true);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+    super::status::write_state(
+        fx.svc.local_db(),
+        &fx.row.bridge_id,
+        &fx.routes[0].route_id,
+        Some(5),
+        None,
+    )
+    .expect("history");
+
+    super::store::delete_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        super::store::Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        },
+    )
+    .expect("delete");
+    sup.reconcile_once().await;
+    assert!(sup.running_pumps().is_empty());
+    assert!(sup.snapshots().is_empty());
+    assert!(fx.driver.closed());
+    assert!(super::status::read_state(
+        fx.svc.local_db(),
+        &fx.row.bridge_id,
+        &fx.routes[0].route_id
+    )
+    .expect("read")
+    .is_none());
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_returns_within_the_budget_even_when_a_pump_is_stuck_in_a_send() {
+    let fx = Fixture::new(&[("t.close", 1)], vec![RouteSpec::out("t.close")], true);
+    fx.driver
+        .script_send(SendScript::Delay(Duration::from_secs(60)));
+    fx.publish("t.close", Some(0), &["x"]);
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    assert!(eventually(WAIT, || fx.driver.send_calls() == 1).await);
+
+    let started = std::time::Instant::now();
+    sup.close(Duration::from_millis(300)).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(sup.running_pumps().is_empty());
+    assert!(sup.is_closed());
+    // Nothing was committed for the message that never got an answer.
+    assert_eq!(fx.committed(0, "t.close", 0), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_secret_reaches_a_snapshot_the_status_topic_or_a_driver_spec_debug() {
+    let fx = Fixture::new(
+        &[("t.nosecret", 1)],
+        vec![RouteSpec::out("t.nosecret")],
+        true,
+    );
+    const SECRET: &str = "S3CRET-PASSWORD-9d41";
+    set_secret(&fx, SECRET);
+    fx.factory.fail_connects(
+        DriverError::transient("connect", "the broker refused the connection"),
+        3,
+    );
+    let sup = fx.supervisor();
+    sup.reconcile_once().await;
+    let route = fx.routes[0].route_id.clone();
+    assert!(
+        eventually(WAIT, || {
+            sup.stats_of(&route)
+                .is_some_and(|s| s.errors.load(Ordering::Relaxed) >= 1)
+        })
+        .await
+    );
+    sup.publish_status_once().await;
+    fx.svc
+        .local_partition(
+            &super::test_support::system_ctx(),
+            crate::bus::topics::BRIDGE_STATUS_TOPIC_NAME,
+            0,
+        )
+        .expect("status partition")
+        .open_leader_writes();
+    sup.publish_status_once().await;
+
+    let snapshots = serde_json::to_string(&sup.snapshots()).expect("json");
+    assert!(!snapshots.contains(SECRET));
+    let topic: String = fx
+        .read_all(crate::bus::topics::BRIDGE_STATUS_TOPIC_NAME)
+        .into_iter()
+        .map(|r| r.2)
+        .collect();
+    assert!(!topic.is_empty() && !topic.contains(SECRET));
+    let spec = super::driver::DriverSpec {
+        kind: super::model::BridgeKind::Mqtt,
+        bridge_id: fx.row.bridge_id.clone(),
+        endpoint: Default::default(),
+        auth: Default::default(),
+        limits: Default::default(),
+        tls: None,
+        secrets: std::collections::BTreeMap::from([(
+            "password".to_string(),
+            super::model::BridgeSecret::new(SECRET.to_string()),
+        )]),
+        addresses: Vec::new(),
+    };
+    assert!(!format!("{spec:?}").contains(SECRET));
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[test]
+fn a_host_is_never_quoted_in_an_error() {
+    let endpoint = |hosts: serde_json::Value| {
+        serde_json::json!({ "hosts": hosts })
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    for hosts in [
+        serde_json::json!(["secret-host-name:notaport"]),
+        serde_json::json!(["secret-host-name"]),
+        serde_json::json!(["[secret-host-name"]),
+        serde_json::json!([42]),
+    ] {
+        let err = super::supervisor::parse_hosts(&endpoint(hosts)).unwrap_err();
+        assert!(!err.contains("secret-host-name"), "{err}");
+    }
+    assert_eq!(
+        super::supervisor::parse_hosts(&endpoint(serde_json::json!(["broker.example:9093"])))
+            .unwrap(),
+        vec![("broker.example".to_string(), 9093)]
+    );
+}
+
+#[test]
+fn two_routes_that_share_their_first_eight_characters_have_different_groups() {
+    let key = "11111111-2222-3333-4444-555555555555";
+    let a = super::pump::out_group(key, "aaaaaaaa-0000-4000-8000-000000000001");
+    let b = super::pump::out_group(key, "aaaaaaaa-0000-4000-8000-000000000002");
+    assert_ne!(a, b);
+    assert!(a.starts_with("k:11111111-2222-3333-4444-555555555555.br-"));
+}
+
+// ---------------------------------------------------------------------------
+// out pump: budget, led set, read projection
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_inflight_budget_bounds_what_one_fetch_hands_to_the_driver() {
+    let fx = Fixture::new(&[("t.budget", 1)], vec![RouteSpec::out("t.budget")], true);
+    // Ten batches of one record each: a fetch returns whole batches, so the
+    // budget can only cut between them.
+    let payload = "x".repeat(40);
+    for _ in 0..10 {
+        fx.publish("t.budget", Some(0), &[payload.as_str()]);
+    }
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_inflight_bytes = 100;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.budget", 0) == 10).await);
+    let sizes = fx.driver.batch_sizes();
+    assert_eq!(sizes.iter().sum::<usize>(), 10);
+    assert!(
+        sizes.iter().all(|n| *n <= 3),
+        "100 bytes hold at most three 40-byte records, saw {sizes:?}"
+    );
+    assert!(sizes.len() >= 4);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_changed_led_set_reopens_the_consumer_over_the_new_partitions() {
+    let fx = Fixture::new(&[("t.led", 2)], vec![RouteSpec::out("t.led")], true);
+    let roles = fx.roles.clone().expect("roles");
+    roles.set("t.led", 1, Roles::follower(2));
+    fx.publish("t.led", Some(0), &["p0-a"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+
+    // Partition 1 comes to this node: the scoped consumer must take it in.
+    roles.set("t.led", 1, PartitionRole::Leader { epoch: 3 });
+    fx.publish("t.led", Some(1), &["p1-a"]);
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 2).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["p0-a", "p1-a"]);
+    assert!(eventually(WAIT, || fx.committed(0, "t.led", 1) == 1).await);
+
+    // And partition 0 goes: records written there meanwhile are not read here.
+    roles.set("t.led", 0, Roles::follower(4));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fx.publish("t.led", Some(1), &["p1-b"]);
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 3).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_read_rule_of_the_bridge_key_hides_fields_from_what_the_driver_gets() {
+    let fx = Fixture::new(&[("t.proj", 1)], vec![RouteSpec::out("t.proj")], true);
+    crate::bus::field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "t.proj",
+        "api_key",
+        fx.key_uid(),
+        crate::bus::field_policies::Direction::Read,
+        &BTreeSet::from(["id".to_string()]),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        crate::bus::field_policies::BusFieldPolicyExpect::Any,
+    )
+    .expect("read rule");
+    fx.publish(
+        "t.proj",
+        Some(0),
+        &[r#"{"id":7,"diagnosis":"confidential"}"#],
+    );
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    let sent = payloads(&fx.driver.sent());
+    assert!(sent[0].contains("\"id\""), "{}", sent[0]);
+    assert!(!sent[0].contains("confidential"), "{}", sent[0]);
+    assert!(!sent[0].contains("diagnosis"), "{}", sent[0]);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+// ---------------------------------------------------------------------------
+// last review round
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_published_to_the_status_topic_while_replication_is_awaited() {
+    let fx = Fixture::new(&[("t.nostat", 1)], vec![RouteSpec::out("t.nostat")], false);
+    let mut config = super::test_support::fast_supervisor_config();
+    config.replication_required = Some(true);
+    let sup = fx.supervisor_with(config);
+    sup.reconcile_once().await;
+    assert_eq!(
+        sup.state_of(&fx.row.bridge_id),
+        Some(BridgeState::WaitingForReplication)
+    );
+    let status_topic = crate::bus::topics::BRIDGE_STATUS_TOPIC_NAME;
+    let exists = || {
+        crate::bus::topics::get_topic(&fx.db, INSTANCE, ORG, status_topic)
+            .unwrap()
+            .is_some()
+    };
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    sup.housekeeping().await;
+    assert!(
+        !exists(),
+        "the status topic is not created while replication is awaited"
+    );
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_wait_for_replication_says_so_in_the_status() {
+    let fx = Fixture::new(
+        &[("t.longwait", 1)],
+        vec![RouteSpec::out("t.longwait")],
+        false,
+    );
+    let mut config = super::test_support::fast_supervisor_config();
+    config.replication_required = Some(true);
+    config.wait_warn_after = Duration::from_millis(60);
+    let sup = fx.supervisor_with(config);
+    let detail = |sup: &super::supervisor::BridgeSupervisor| {
+        sup.snapshots()
+            .first()
+            .and_then(|(_, s)| s.detail.clone())
+            .unwrap_or_default()
+    };
+    sup.reconcile_once().await;
+    assert!(!detail(&sup).contains("has not come up"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sup.reconcile_once().await;
+    assert!(detail(&sup).contains("has not come up"), "{}", detail(&sup));
+    assert_eq!(
+        sup.state_of(&fx.row.bridge_id),
+        Some(BridgeState::WaitingForReplication)
+    );
+    sup.close(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_that_only_ever_received_nothing_is_still_released() {
+    let fx = Fixture::new(&[("t.empty", 1)], vec![RouteSpec::inbound("t.empty")], true);
+    let roles = fx.roles.clone().expect("roles");
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 2).await);
+
+    // The lead goes: the session is given back although nothing was delivered.
+    roles.set("t.empty", 0, Roles::follower(2));
+    assert!(eventually(WAIT, || fx.driver.released() >= 1).await);
+    cancel.cancel();
+    task.await.expect("pump ends");
+    assert!(!fx.driver.closed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_purge_lets_the_orgs_bridges_run_again() {
+    let _registry = super::test_support::registry_guard();
+    let fx = Fixture::new(&[("t.resume", 1)], vec![RouteSpec::out("t.resume")], true);
+    let sup = fx.supervisor();
+    super::supervisor::register_for_test(sup.clone());
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets RENAME TO bus_bridge_secrets_off")
+            .unwrap();
+    }
+    let failed = super::test_support::sync(|| fx.svc.purge_org(ORG));
+    {
+        let conn = fx.db.write().unwrap();
+        conn.execute_batch("ALTER TABLE bus_bridge_secrets_off RENAME TO bus_bridge_secrets")
+            .unwrap();
+    }
+    super::supervisor::unregister_for_test(INSTANCE);
+    assert!(failed.is_err());
+    // The purge stopped the pumps; its failure puts the bridge back to work.
+    sup.reconcile_once().await;
+    assert_eq!(sup.running_pumps().len(), 1);
+    sup.close(Duration::from_secs(1)).await;
+}

@@ -1,0 +1,791 @@
+// =============================================================================
+// File: bus/bridge/driver.rs - what a driver for an external broker is, and the
+//       connection the pumps of one bridge share
+// =============================================================================
+// PLAN-M5-MOSTKI section 14.2. A driver speaks one protocol (Kafka, MQTT,
+// AMQP) over one connection and knows nothing about TentaBus, offsets or the
+// DLQ: it sends what it is given and says per record what became of it, it
+// hands over what it received and waits to be told what to acknowledge. All
+// of retry, backoff, ordering and commit lives in the pumps, so it is the same
+// for every protocol and is tested once, against `MockDriver`.
+//
+// A driver never retries on its own and never moves anything behind the
+// pump's back: a call either does what was asked or says it did not.
+// =============================================================================
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use serde_json::{Map, Value};
+use tentaflow_protocol::environment::NodeEnvironment;
+
+use super::addr_guard;
+use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
+use super::model::{BridgeKind, BridgeSecret};
+use super::tls::TlsBuilt;
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// What kind of failure a driver reports; the pumps decide from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// Network, timeout, broker restart, leader change: retry with backoff,
+    /// nothing moves.
+    Transient,
+    /// The broker refused the credentials or the right to connect.
+    Auth,
+    /// The configuration cannot work (a forbidden address, a bad setting).
+    Config,
+    /// This build has no driver for the bridge's kind.
+    Unsupported,
+}
+
+/// A driver (or connection) failure. `code` is a short stable token for the
+/// status and the logs; `message` never contains a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{code}: {message}")]
+pub struct DriverError {
+    pub class: ErrorClass,
+    pub code: String,
+    pub message: String,
+}
+
+impl DriverError {
+    fn new(class: ErrorClass, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            class,
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+    pub fn transient(code: &str, message: impl Into<String>) -> Self {
+        Self::new(ErrorClass::Transient, code, message)
+    }
+    pub fn auth(message: impl Into<String>) -> Self {
+        Self::new(ErrorClass::Auth, "auth_refused", message)
+    }
+    pub fn config(code: &str, message: impl Into<String>) -> Self {
+        Self::new(ErrorClass::Config, code, message)
+    }
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new(ErrorClass::Unsupported, "driver_unavailable", message)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+/// A message on its way out, after mapping. Headers are the external ones
+/// (including the `tf-*` ones the bridge adds).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutMessage {
+    /// Where the route's mapping sends this message (a CEL result), if it
+    /// does; otherwise the driver uses the route's own `external` settings.
+    pub destination: Option<String>,
+    pub key: Option<Bytes>,
+    pub headers: Vec<(String, Bytes)>,
+    pub payload: Bytes,
+    pub content_type: Option<String>,
+    pub correlation_id: Option<String>,
+    /// `<instance8>/<topic>/<partition>/<offset>`: the receiver's dedup key.
+    pub msg_id: String,
+}
+
+/// What became of one message of a `send` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendOutcome {
+    /// The external system took it (to the level the route's acknowledgement
+    /// setting promises).
+    Delivered,
+    /// It was not delivered and trying again may work (connection lost
+    /// before the acknowledgement, throttling).
+    Transient(String),
+    /// It can never be delivered as it is (too large, invalid destination,
+    /// refused by the broker): trying again is pointless.
+    Permanent(String),
+}
+
+/// Identifies a received message for `ack`/`reject`; the driver mints them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AckToken(pub u64);
+
+/// A message received from the external system, before mapping.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InMessage {
+    /// Where it came from (`mqtt://host/topic`, `kafka://...`).
+    pub source: String,
+    /// The source's own id (`topic/partition/offset`, a message id).
+    pub src_id: String,
+    pub key: Option<Bytes>,
+    pub headers: Vec<(String, Bytes)>,
+    pub payload: Bytes,
+    /// The protocol's correlation field (MQTT v5 Correlation Data, AMQP
+    /// `correlation_id`, a Kafka header), as text.
+    pub correlation_id: Option<String>,
+    pub token: AckToken,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ReceiveLimits {
+    pub max_messages: usize,
+    pub max_bytes: usize,
+    pub wait: Duration,
+}
+
+/// What a driver needs to know about a route.
+#[derive(Debug, Clone)]
+pub struct DriverRoute {
+    pub route_id: String,
+    pub external: Value,
+}
+
+// ---------------------------------------------------------------------------
+// Driver
+// ---------------------------------------------------------------------------
+
+#[async_trait]
+pub trait BridgeDriver: Send + Sync {
+    /// Sends `batch` in order. The answer has one outcome per message, in
+    /// order. `Err` means the connection is unusable and nothing is known
+    /// about the batch: every message of it is treated as not delivered.
+    async fn send(
+        &self,
+        route: &DriverRoute,
+        batch: Vec<OutMessage>,
+    ) -> Result<Vec<SendOutcome>, DriverError>;
+
+    /// Waits up to `limits.wait` for messages and returns at most the limits
+    /// allow; an empty answer is "nothing yet". Received messages stay with
+    /// the driver, unacknowledged, until `ack` or `reject`.
+    async fn receive(
+        &self,
+        route: &DriverRoute,
+        limits: ReceiveLimits,
+    ) -> Result<Vec<InMessage>, DriverError>;
+
+    /// Tells the source the messages are safely in TentaBus.
+    async fn ack(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError>;
+
+    /// Tells the source the messages were refused for good (AMQP
+    /// `basic_nack(requeue=false)`; a source without the notion treats it as
+    /// an ack).
+    async fn reject(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError>;
+
+    /// The pump of `route` stops reading: it lost the lead, or is going away.
+    /// What the source still holds unacknowledged for this route is returned
+    /// to it (redelivered later, to whoever leads then), and the route's own
+    /// consumer or session is closed. The connection and the other routes of
+    /// the bridge are left alone: only `close` ends the connection.
+    async fn release(&self, route: &DriverRoute);
+
+    /// Ends the connection (the bridge is retired or the node stops).
+    async fn close(&self);
+}
+
+/// Everything a factory needs to open a connection.
+pub struct DriverSpec {
+    pub kind: BridgeKind,
+    pub bridge_id: String,
+    pub endpoint: Map<String, Value>,
+    pub auth: Map<String, Value>,
+    pub limits: Map<String, Value>,
+    pub tls: Option<TlsBuilt>,
+    pub secrets: BTreeMap<String, BridgeSecret>,
+    /// The hosts of `endpoint`, each resolved once and checked
+    /// (`addr_guard`). A driver MUST connect to these addresses and to no
+    /// other: the host text is only for SNI and certificate verification. A
+    /// second lookup could answer differently (DNS rebinding) and walk past
+    /// the checks.
+    pub addresses: Vec<ResolvedHost>,
+}
+
+impl std::fmt::Debug for DriverSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriverSpec")
+            .field("kind", &self.kind)
+            .field("bridge_id", &self.bridge_id)
+            .field("addresses", &self.addresses)
+            .field("secrets", &self.secrets.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedHost {
+    pub host: String,
+    pub addrs: Vec<SocketAddr>,
+}
+
+#[async_trait]
+pub trait DriverFactory: Send + Sync {
+    async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError>;
+}
+
+/// The factory of a build that has no driver (until M5-M registers one): every
+/// connect says so, and the bridge shows `driver_unavailable`.
+pub struct UnavailableDriverFactory;
+
+#[async_trait]
+impl DriverFactory for UnavailableDriverFactory {
+    async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+        Err(DriverError::unsupported(format!(
+            "this build has no driver for {} bridges",
+            spec.kind.as_str()
+        )))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The connection the pumps of one bridge share
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct AuthState {
+    refusals: u32,
+    next_try: Option<Instant>,
+}
+
+/// What the status says about access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessState {
+    Ok,
+    /// Refused fewer than three times in a row: still retrying with backoff.
+    Refused {
+        count: u32,
+    },
+    /// Refused three times: one attempt per ten minutes, `next_try` is when.
+    Paused {
+        next_try: Instant,
+    },
+}
+
+/// One external connection per (bridge, node), opened on first use and
+/// reopened after a failure. The auth counter lives here so that all pumps
+/// of the bridge share it: three refusals in a row stop everyone's attempts
+/// for ten minutes (a broker account is not locked by a flood of logins).
+pub struct SharedConnection {
+    factory: Arc<dyn DriverFactory>,
+    spec: tokio::sync::Mutex<DriverSpec>,
+    hosts: Vec<(String, u16)>,
+    env: NodeEnvironment,
+    clock: Arc<dyn Clock>,
+    slot: tokio::sync::Mutex<Option<Arc<dyn BridgeDriver>>>,
+    auth: parking_lot::Mutex<AuthState>,
+}
+
+impl SharedConnection {
+    pub fn new(
+        factory: Arc<dyn DriverFactory>,
+        spec: DriverSpec,
+        hosts: Vec<(String, u16)>,
+        env: NodeEnvironment,
+        clock: Arc<dyn Clock>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            factory,
+            spec: tokio::sync::Mutex::new(spec),
+            hosts,
+            env,
+            clock,
+            slot: tokio::sync::Mutex::new(None),
+            auth: parking_lot::Mutex::new(AuthState::default()),
+        })
+    }
+
+    /// Whether access is refused now, and how.
+    pub fn access(&self) -> AccessState {
+        let auth = self.auth.lock();
+        match (auth.refusals, auth.next_try) {
+            (0, _) => AccessState::Ok,
+            (n, Some(next_try)) if n >= AUTH_REFUSALS_BEFORE_PAUSE => {
+                AccessState::Paused { next_try }
+            }
+            (count, _) => AccessState::Refused { count },
+        }
+    }
+
+    /// The driver, connecting first when there is none. A bridge in the
+    /// access-refused pause answers without touching the network.
+    pub async fn get(&self) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+        let mut slot = self.slot.lock().await;
+        if let Some(driver) = slot.as_ref() {
+            return Ok(driver.clone());
+        }
+        let now = self.clock.now();
+        if let AccessState::Paused { next_try } = self.access() {
+            if now < next_try {
+                return Err(DriverError::auth(
+                    "access was refused; the next attempt is not due yet",
+                ));
+            }
+        }
+        // Resolved again at every connect: a name that moved is followed, a
+        // name that now points somewhere forbidden is not.
+        let mut resolved = Vec::with_capacity(self.hosts.len());
+        for (host, port) in &self.hosts {
+            let addrs = addr_guard::resolve_checked(host, *port, self.env)
+                .await
+                .map_err(|e| DriverError::config("address_not_allowed", e.to_string()))?;
+            resolved.push(ResolvedHost {
+                host: host.clone(),
+                addrs,
+            });
+        }
+        let driver = {
+            let mut spec = self.spec.lock().await;
+            spec.addresses = resolved;
+            self.factory.connect(&spec).await
+        };
+        match driver {
+            Ok(driver) => {
+                *slot = Some(driver.clone());
+                Ok(driver)
+            }
+            Err(e) => {
+                if e.class == ErrorClass::Auth {
+                    self.note_auth_refused_at(now);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// An established connection answered with a refusal (credentials
+    /// revoked, ACL changed): counts like a refused connect.
+    pub fn note_auth_refused(&self) {
+        self.note_auth_refused_at(self.clock.now());
+    }
+
+    fn note_auth_refused_at(&self, now: Instant) {
+        let mut auth = self.auth.lock();
+        auth.refusals = auth.refusals.saturating_add(1);
+        if auth.refusals >= AUTH_REFUSALS_BEFORE_PAUSE {
+            auth.next_try = Some(now + AUTH_RETRY);
+        }
+    }
+
+    /// A driver call worked: the refusals are forgotten.
+    pub fn note_ok(&self) {
+        let mut auth = self.auth.lock();
+        if auth.refusals != 0 {
+            *auth = AuthState::default();
+        }
+    }
+
+    /// Drops `failed` when it is still the current connection, so the next
+    /// `get` opens a new one. A pump that failed on an older connection does
+    /// not tear down a newer one another pump opened since.
+    pub async fn invalidate(&self, failed: &Arc<dyn BridgeDriver>) {
+        let mut slot = self.slot.lock().await;
+        if slot.as_ref().is_some_and(|d| Arc::ptr_eq(d, failed)) {
+            if let Some(driver) = slot.take() {
+                driver.close().await;
+            }
+        }
+    }
+
+    pub async fn close(&self) {
+        if let Some(driver) = self.slot.lock().await.take() {
+            driver.close().await;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MockDriver
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+pub(crate) mod mock {
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// What the next `send` does.
+    pub enum SendScript {
+        /// The connection fails: `Err` for the whole call.
+        Fail(DriverError),
+        /// These outcomes, one per message (the script must match the batch).
+        Outcomes(Vec<SendOutcome>),
+        /// Takes this long, then delivers everything.
+        Delay(Duration),
+    }
+
+    #[derive(Default)]
+    struct State {
+        sent: Vec<OutMessage>,
+        send_script: VecDeque<SendScript>,
+        send_calls: usize,
+        batch_sizes: Vec<usize>,
+        released: usize,
+        inbound: VecDeque<InMessage>,
+        acked: Vec<AckToken>,
+        rejected: Vec<AckToken>,
+        ack_fail: VecDeque<DriverError>,
+        receive_fail: VecDeque<DriverError>,
+        received_calls: usize,
+        closed: bool,
+    }
+
+    /// A scripted driver: records what it was asked and answers from a script.
+    #[derive(Default)]
+    pub struct MockDriver {
+        state: parking_lot::Mutex<State>,
+    }
+
+    impl MockDriver {
+        pub fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+        pub fn script_send(&self, script: SendScript) {
+            self.state.lock().send_script.push_back(script);
+        }
+        pub fn push_inbound(&self, messages: Vec<InMessage>) {
+            self.state.lock().inbound.extend(messages);
+        }
+        pub fn fail_next_ack(&self, error: DriverError) {
+            self.state.lock().ack_fail.push_back(error);
+        }
+        pub fn fail_next_receive(&self, error: DriverError) {
+            self.state.lock().receive_fail.push_back(error);
+        }
+        /// Every message delivered so far, in order.
+        pub fn sent(&self) -> Vec<OutMessage> {
+            self.state.lock().sent.clone()
+        }
+        pub fn send_calls(&self) -> usize {
+            self.state.lock().send_calls
+        }
+        /// The size of every batch `send` was called with.
+        pub fn batch_sizes(&self) -> Vec<usize> {
+            self.state.lock().batch_sizes.clone()
+        }
+        pub fn released(&self) -> usize {
+            self.state.lock().released
+        }
+        pub fn receive_calls(&self) -> usize {
+            self.state.lock().received_calls
+        }
+        pub fn acked(&self) -> Vec<AckToken> {
+            self.state.lock().acked.clone()
+        }
+        pub fn rejected(&self) -> Vec<AckToken> {
+            self.state.lock().rejected.clone()
+        }
+        pub fn closed(&self) -> bool {
+            self.state.lock().closed
+        }
+    }
+
+    #[async_trait]
+    impl BridgeDriver for MockDriver {
+        async fn send(
+            &self,
+            _route: &DriverRoute,
+            batch: Vec<OutMessage>,
+        ) -> Result<Vec<SendOutcome>, DriverError> {
+            let script = {
+                let mut state = self.state.lock();
+                state.send_calls += 1;
+                state.batch_sizes.push(batch.len());
+                state.send_script.pop_front()
+            };
+            let outcomes = match script {
+                Some(SendScript::Fail(e)) => return Err(e),
+                Some(SendScript::Outcomes(outcomes)) => outcomes,
+                Some(SendScript::Delay(delay)) => {
+                    tokio::time::sleep(delay).await;
+                    vec![SendOutcome::Delivered; batch.len()]
+                }
+                None => vec![SendOutcome::Delivered; batch.len()],
+            };
+            let mut state = self.state.lock();
+            for (message, outcome) in batch.into_iter().zip(&outcomes) {
+                if *outcome == SendOutcome::Delivered {
+                    state.sent.push(message);
+                }
+            }
+            Ok(outcomes)
+        }
+
+        async fn receive(
+            &self,
+            _route: &DriverRoute,
+            limits: ReceiveLimits,
+        ) -> Result<Vec<InMessage>, DriverError> {
+            {
+                let mut state = self.state.lock();
+                state.received_calls += 1;
+                if let Some(e) = state.receive_fail.pop_front() {
+                    return Err(e);
+                }
+                let mut out = Vec::new();
+                let mut bytes = 0usize;
+                while out.len() < limits.max_messages {
+                    let Some(next) = state.inbound.front() else {
+                        break;
+                    };
+                    if !out.is_empty() && bytes + next.payload.len() > limits.max_bytes {
+                        break;
+                    }
+                    bytes += next.payload.len();
+                    out.push(state.inbound.pop_front().expect("front was Some"));
+                }
+                if !out.is_empty() {
+                    return Ok(out);
+                }
+            }
+            tokio::time::sleep(limits.wait.min(Duration::from_millis(5))).await;
+            Ok(Vec::new())
+        }
+
+        async fn ack(&self, _route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError> {
+            let mut state = self.state.lock();
+            if let Some(e) = state.ack_fail.pop_front() {
+                return Err(e);
+            }
+            state.acked.extend_from_slice(tokens);
+            Ok(())
+        }
+
+        async fn reject(
+            &self,
+            _route: &DriverRoute,
+            tokens: &[AckToken],
+        ) -> Result<(), DriverError> {
+            self.state.lock().rejected.extend_from_slice(tokens);
+            Ok(())
+        }
+
+        async fn release(&self, _route: &DriverRoute) {
+            self.state.lock().released += 1;
+        }
+
+        async fn close(&self) {
+            self.state.lock().closed = true;
+        }
+    }
+
+    /// Opens the same `MockDriver` every time, after the scripted failures.
+    pub struct MockFactory {
+        pub driver: Arc<MockDriver>,
+        failures: parking_lot::Mutex<VecDeque<DriverError>>,
+        connects: AtomicUsize,
+    }
+
+    impl MockFactory {
+        pub fn new(driver: Arc<MockDriver>) -> Arc<Self> {
+            Arc::new(Self {
+                driver,
+                failures: parking_lot::Mutex::new(VecDeque::new()),
+                connects: AtomicUsize::new(0),
+            })
+        }
+        pub fn fail_next_connect(&self, error: DriverError) {
+            self.failures.lock().push_back(error);
+        }
+        /// Fails every connect from now on with `error`.
+        pub fn fail_connects(&self, error: DriverError, times: usize) {
+            let mut failures = self.failures.lock();
+            for _ in 0..times {
+                failures.push_back(error.clone());
+            }
+        }
+        pub fn connects(&self) -> usize {
+            self.connects.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl DriverFactory for MockFactory {
+        async fn connect(&self, _spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+            self.connects.fetch_add(1, Ordering::SeqCst);
+            if let Some(e) = self.failures.lock().pop_front() {
+                return Err(e);
+            }
+            Ok(Arc::new(Handle(self.driver.clone())) as Arc<dyn BridgeDriver>)
+        }
+    }
+
+    /// One connection's handle on the shared `MockDriver`: every connect gets
+    /// its own `Arc`, as a real driver would be a new object.
+    struct Handle(Arc<MockDriver>);
+
+    #[async_trait]
+    impl BridgeDriver for Handle {
+        async fn send(
+            &self,
+            route: &DriverRoute,
+            batch: Vec<OutMessage>,
+        ) -> Result<Vec<SendOutcome>, DriverError> {
+            self.0.send(route, batch).await
+        }
+        async fn receive(
+            &self,
+            route: &DriverRoute,
+            limits: ReceiveLimits,
+        ) -> Result<Vec<InMessage>, DriverError> {
+            self.0.receive(route, limits).await
+        }
+        async fn ack(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError> {
+            self.0.ack(route, tokens).await
+        }
+        async fn reject(
+            &self,
+            route: &DriverRoute,
+            tokens: &[AckToken],
+        ) -> Result<(), DriverError> {
+            self.0.reject(route, tokens).await
+        }
+        async fn release(&self, route: &DriverRoute) {
+            self.0.release(route).await
+        }
+        async fn close(&self) {
+            self.0.close().await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mock::*;
+    use super::*;
+    use crate::bus::bridge::backoff::ManualClock;
+
+    fn spec() -> DriverSpec {
+        DriverSpec {
+            kind: BridgeKind::Mqtt,
+            bridge_id: "b".to_string(),
+            endpoint: Map::new(),
+            auth: Map::new(),
+            limits: Map::new(),
+            tls: None,
+            secrets: BTreeMap::new(),
+            addresses: Vec::new(),
+        }
+    }
+
+    fn connection(factory: Arc<MockFactory>, clock: Arc<ManualClock>) -> Arc<SharedConnection> {
+        SharedConnection::new(
+            factory,
+            spec(),
+            vec![("10.0.0.7".to_string(), 1883)],
+            NodeEnvironment::Prod,
+            clock,
+        )
+    }
+
+    #[tokio::test]
+    async fn the_connection_is_opened_once_and_shared() {
+        let factory = MockFactory::new(MockDriver::new());
+        let conn = connection(factory.clone(), Arc::new(ManualClock::default()));
+        let a = conn.get().await.unwrap();
+        let b = conn.get().await.unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(factory.connects(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_old_failure_does_not_drop_a_newer_connection() {
+        let factory = MockFactory::new(MockDriver::new());
+        let conn = connection(factory.clone(), Arc::new(ManualClock::default()));
+        let first = conn.get().await.unwrap();
+        conn.invalidate(&first).await;
+        let second = conn.get().await.unwrap();
+        // The first pump reports its (stale) failure late: the second stays.
+        conn.invalidate(&first).await;
+        let third = conn.get().await.unwrap();
+        assert!(Arc::ptr_eq(&second, &third));
+        assert_eq!(factory.connects(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_address_is_a_config_error_and_never_reaches_the_driver() {
+        let factory = MockFactory::new(MockDriver::new());
+        let conn = SharedConnection::new(
+            factory.clone(),
+            spec(),
+            vec![("169.254.169.254".to_string(), 80)],
+            NodeEnvironment::Dev,
+            Arc::new(ManualClock::default()),
+        );
+        let err = conn.get().await.err().unwrap();
+        assert_eq!(err.class, ErrorClass::Config);
+        assert_eq!(factory.connects(), 0);
+    }
+
+    #[tokio::test]
+    async fn three_refusals_pause_access_for_ten_minutes_then_one_try() {
+        let factory = MockFactory::new(MockDriver::new());
+        factory.fail_connects(DriverError::auth("bad password"), 4);
+        let clock = Arc::new(ManualClock::default());
+        let conn = connection(factory.clone(), clock.clone());
+
+        assert!(conn.get().await.is_err());
+        assert_eq!(conn.access(), AccessState::Refused { count: 1 });
+        assert!(conn.get().await.is_err());
+        assert!(conn.get().await.is_err());
+        assert!(matches!(conn.access(), AccessState::Paused { .. }));
+        assert_eq!(factory.connects(), 3);
+
+        // Inside the pause nothing reaches the broker.
+        clock.advance(Duration::from_secs(9 * 60));
+        assert!(conn.get().await.is_err());
+        assert_eq!(factory.connects(), 3);
+
+        // Due: exactly one attempt; refused again, so another ten minutes.
+        clock.advance(Duration::from_secs(61));
+        assert!(conn.get().await.is_err());
+        assert_eq!(factory.connects(), 4);
+        assert!(conn.get().await.is_err());
+        assert_eq!(factory.connects(), 4);
+
+        // Accepted at the next due time: the refusals are forgotten.
+        clock.advance(AUTH_RETRY);
+        conn.get().await.unwrap();
+        conn.note_ok();
+        assert_eq!(conn.access(), AccessState::Ok);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_on_a_live_connection_counts_too() {
+        let factory = MockFactory::new(MockDriver::new());
+        let conn = connection(factory, Arc::new(ManualClock::default()));
+        conn.get().await.unwrap();
+        for _ in 0..3 {
+            conn.note_auth_refused();
+        }
+        assert!(matches!(conn.access(), AccessState::Paused { .. }));
+    }
+
+    #[tokio::test]
+    async fn the_unavailable_factory_names_the_kind() {
+        let err = UnavailableDriverFactory
+            .connect(&spec())
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.class, ErrorClass::Unsupported);
+        assert!(err.message.contains("mqtt"));
+    }
+
+    #[test]
+    fn debug_of_a_spec_does_not_show_secret_values() {
+        let mut s = spec();
+        s.secrets.insert(
+            "password".to_string(),
+            BridgeSecret::new("hunter2".to_string()),
+        );
+        let shown = format!("{s:?}");
+        assert!(!shown.contains("hunter2"));
+        assert!(shown.contains("password"));
+    }
+}

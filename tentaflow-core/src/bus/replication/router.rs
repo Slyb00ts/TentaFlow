@@ -102,6 +102,23 @@ pub fn set_mesh_manager(mesh: &Arc<IrohMeshManager>) {
     *mesh_manager_cell().write() = Arc::downgrade(mesh);
 }
 
+static MESH_EXPECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Said once at boot, before any TentaBus instance starts: this node's
+/// configuration enables a mesh. Replication is installed later (the mesh
+/// comes up after the instances), so until it is, "no coordinator" does NOT
+/// mean "single node" - the bridges wait on it (`bridge::supervisor`).
+pub fn set_mesh_expected(expected: bool) {
+    MESH_EXPECTED.store(expected, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the configuration enables a mesh (see `set_mesh_expected`). A node
+/// whose mesh is enabled but never came up keeps its bridges on hold: it
+/// cannot tell whether a peer leads the partitions it would pump.
+pub fn mesh_expected() -> bool {
+    MESH_EXPECTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// `native_on_enable`'s (§7 W6) own doc: `None` means either the mesh was
 /// never started (single-node / mesh-disabled config - today's RF=1
 /// behavior) or it has since shut down; either way replication is skipped,

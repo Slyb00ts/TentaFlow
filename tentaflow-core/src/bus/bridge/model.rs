@@ -222,7 +222,18 @@ fn check_size(label: &str, json: &str) -> Result<(), BridgeModelError> {
 fn check_hosts(endpoint: &Map<String, Value>) -> Result<(), BridgeModelError> {
     if let Some(hosts) = endpoint.get("hosts") {
         match hosts.as_array() {
-            Some(list) if list.len() <= MAX_HOSTS => {}
+            Some(list) if list.len() <= MAX_HOSTS => {
+                // `user:secret@broker` has no `://`, so the URL check lets it
+                // pass; no host has an `@`. The text is not echoed.
+                if list
+                    .iter()
+                    .any(|h| h.as_str().is_some_and(|t| t.contains('@')))
+                {
+                    return invalid(
+                        "a host holds an '@': credentials belong in the secret API, not in a host",
+                    );
+                }
+            }
             Some(_) => return invalid(format!("at most {MAX_HOSTS} hosts")),
             None => return invalid("'hosts' must be a list"),
         }
@@ -507,16 +518,27 @@ mod tests {
             c.routes[0].external = json!({"deep": [{"u": url}]});
             assert!(c.validate().is_err(), "{url} must be refused in a route");
         }
-        for url in [
+        // Not credentials (no password in the userinfo). Carried in a route's
+        // free-form value: in a HOST any `@` is refused on its own (below).
+        for value in [
             "mqtt://broker.example:1883",
             "mqtt://user@broker.example",
             "https://host/path?mail=a:b@c",
             "no scheme user:pw@host",
         ] {
             let mut c = config();
-            c.endpoint.insert("hosts".into(), json!([url]));
-            c.validate().unwrap_or_else(|e| panic!("{url}: {}", e.0));
+            c.routes[0].external = json!({ "note": value });
+            c.validate().unwrap_or_else(|e| panic!("{value}: {}", e.0));
         }
+    }
+
+    #[test]
+    fn a_host_with_an_at_sign_is_refused_without_echoing_it() {
+        let mut c = config();
+        c.endpoint
+            .insert("hosts".into(), json!(["svc:s3cret-pw@broker.example"]));
+        let err = c.validate().unwrap_err().to_string();
+        assert!(!err.contains("s3cret-pw"), "{err}");
     }
 
     #[test]

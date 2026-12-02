@@ -1,0 +1,544 @@
+// =============================================================================
+// File: bus/bridge/status.rs - what a bridge says about itself
+// =============================================================================
+// PLAN-M5-MOSTKI section 14.3/14.4. The state names are the ones the mockups
+// show; the snapshot is one JSON record per (bridge, node) published to
+// `__bus.bridge-status`; the local history (`bus_bridge_state`,
+// `bus_bridge_samples` of `tentabus.db` step 4) feeds the 24-hour chart.
+// =============================================================================
+
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use crate::db::DbPool;
+
+pub const SNAPSHOT_VERSION: u32 = 1;
+/// Longest error text kept in a snapshot or the local state.
+pub const MAX_ERROR_TEXT: usize = 300;
+/// Samples older than this are dropped (the chart shows 24 hours).
+pub const SAMPLE_RETENTION_MS: i64 = 24 * 3_600_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeState {
+    Running,
+    /// This node has nothing to do for the route (it leads none of the
+    /// partitions, or is not the leader of partition 0 of the target).
+    Idle,
+    Reconnecting,
+    /// Credentials refused (three times in a row: one attempt per ten minutes).
+    AccessRefused,
+    KeyDisabled,
+    KeyMissing,
+    /// An administrator paused the route's consumer group.
+    PausedByAdmin,
+    /// `enabled = 0`: the bridge was created paused or paused later.
+    BridgeDisabled,
+    EnvironmentMismatch,
+    ConfigInvalid,
+    DriverUnavailable,
+    /// A mesh is configured and replication is not up yet: who leads which
+    /// partition is not known, and a bridge that guessed could run twice.
+    WaitingForReplication,
+}
+
+impl BridgeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BridgeState::Running => "running",
+            BridgeState::Idle => "idle",
+            BridgeState::Reconnecting => "reconnecting",
+            BridgeState::AccessRefused => "access_refused",
+            BridgeState::KeyDisabled => "key_disabled",
+            BridgeState::KeyMissing => "key_missing",
+            BridgeState::PausedByAdmin => "paused_by_admin",
+            BridgeState::BridgeDisabled => "bridge_disabled",
+            BridgeState::EnvironmentMismatch => "environment_mismatch",
+            BridgeState::ConfigInvalid => "config_invalid",
+            BridgeState::DriverUnavailable => "driver_unavailable",
+            BridgeState::WaitingForReplication => "waiting_for_replication",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastError {
+    pub code: String,
+    pub text: String,
+    pub ms: i64,
+}
+
+/// Keeps the text short and on one line; a driver message is built from fixed
+/// words and the host, and this is the last line of defence for the rest.
+pub fn clip(text: &str) -> String {
+    let one_line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    one_line.chars().take(MAX_ERROR_TEXT).collect()
+}
+
+#[derive(Debug, Clone)]
+struct StateCell {
+    state: BridgeState,
+    since_ms: i64,
+    detail: Option<String>,
+    last_error: Option<LastError>,
+}
+
+/// The counters and the state of one pump, shared with the supervisor that
+/// reads them for the snapshot.
+#[derive(Debug)]
+pub struct PumpStats {
+    pub msgs: AtomicU64,
+    pub bytes: AtomicU64,
+    pub errors: AtomicU64,
+    pub rejected: AtomicU64,
+    pub loop_dropped: AtomicU64,
+    pub dropped: AtomicU64,
+    pub gap_msgs: AtomicU64,
+    pub inflight_bytes: AtomicU64,
+    pub lag: AtomicU64,
+    pub last_ok_ms: AtomicI64,
+    cell: parking_lot::Mutex<StateCell>,
+}
+
+impl PumpStats {
+    pub fn new(now_ms: i64) -> Arc<Self> {
+        Arc::new(Self {
+            msgs: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            errors: AtomicU64::new(0),
+            rejected: AtomicU64::new(0),
+            loop_dropped: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            gap_msgs: AtomicU64::new(0),
+            inflight_bytes: AtomicU64::new(0),
+            lag: AtomicU64::new(0),
+            last_ok_ms: AtomicI64::new(0),
+            cell: parking_lot::Mutex::new(StateCell {
+                state: BridgeState::Idle,
+                since_ms: now_ms,
+                detail: None,
+                last_error: None,
+            }),
+        })
+    }
+
+    /// Moves to `state`; `since` restarts only when the state changes.
+    pub fn set_state(&self, state: BridgeState, detail: Option<&str>, now_ms: i64) {
+        let mut cell = self.cell.lock();
+        if cell.state != state {
+            cell.state = state;
+            cell.since_ms = now_ms;
+        }
+        cell.detail = detail.map(clip);
+    }
+
+    pub fn state(&self) -> (BridgeState, i64) {
+        let cell = self.cell.lock();
+        (cell.state, cell.since_ms)
+    }
+
+    pub fn detail(&self) -> Option<String> {
+        self.cell.lock().detail.clone()
+    }
+
+    pub fn last_error(&self) -> Option<LastError> {
+        self.cell.lock().last_error.clone()
+    }
+
+    pub fn record_error(&self, code: &str, text: &str, now_ms: i64) {
+        self.errors.fetch_add(1, Ordering::Relaxed);
+        self.cell.lock().last_error = Some(LastError {
+            code: code.to_string(),
+            text: clip(text),
+            ms: now_ms,
+        });
+    }
+
+    pub fn record_ok(&self, msgs: u64, bytes: u64, now_ms: i64) {
+        self.msgs.fetch_add(msgs, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.last_ok_ms.store(now_ms, Ordering::Relaxed);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The snapshot
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteSnapshot {
+    pub route_id: String,
+    pub direction: String,
+    pub topic: String,
+    pub state: BridgeState,
+    pub since_ms: i64,
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub lag: u64,
+    pub msgs: u64,
+    pub bytes: u64,
+    pub errors: u64,
+    pub rejected: u64,
+    pub dropped: u64,
+    pub loop_dropped: u64,
+    pub gap_msgs: u64,
+    pub inflight_bytes: u64,
+    pub last_ok_ms: i64,
+    #[serde(default)]
+    pub last_error: Option<LastError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BridgeSnapshot {
+    pub v: u32,
+    pub bridge_id: String,
+    pub node_id: String,
+    pub ts_ms: i64,
+    pub generation: i64,
+    pub state: BridgeState,
+    pub since_ms: i64,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Earliest `notAfter` of the certificates the bridge uses, when it
+    /// uses any (the UI warns below 14 days).
+    #[serde(default)]
+    pub cert_expires_ms: Option<i64>,
+    pub routes: Vec<RouteSnapshot>,
+}
+
+impl BridgeSnapshot {
+    /// The key of the record on `__bus.bridge-status`: the latest record per
+    /// key is the current picture of that bridge on that node.
+    pub fn record_key(&self) -> String {
+        format!("{}/{}", self.bridge_id, self.node_id)
+    }
+}
+
+pub fn route_snapshot(
+    route_id: &str,
+    direction: &str,
+    topic: &str,
+    state: BridgeState,
+    since_ms: i64,
+    detail: Option<String>,
+    stats: Option<&PumpStats>,
+) -> RouteSnapshot {
+    let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
+    let (msgs, bytes, errors, rejected, dropped, loop_dropped, gap, inflight, lag) = match stats {
+        Some(s) => (
+            load(&s.msgs),
+            load(&s.bytes),
+            load(&s.errors),
+            load(&s.rejected),
+            load(&s.dropped),
+            load(&s.loop_dropped),
+            load(&s.gap_msgs),
+            load(&s.inflight_bytes),
+            load(&s.lag),
+        ),
+        None => (0, 0, 0, 0, 0, 0, 0, 0, 0),
+    };
+    RouteSnapshot {
+        route_id: route_id.to_string(),
+        direction: direction.to_string(),
+        topic: topic.to_string(),
+        state,
+        since_ms,
+        detail,
+        lag,
+        msgs,
+        bytes,
+        errors,
+        rejected,
+        dropped,
+        loop_dropped,
+        gap_msgs: gap,
+        inflight_bytes: inflight,
+        last_ok_ms: stats.map_or(0, |s| s.last_ok_ms.load(Ordering::Relaxed)),
+        last_error: stats.and_then(|s| s.last_error()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Local history (tentabus.db, step 4)
+// ---------------------------------------------------------------------------
+
+/// Stores what this node measured for a route: the last success and error
+/// (`bus_bridge_state`) and a per-minute sample (`bus_bridge_samples`).
+pub fn write_state(
+    db: &DbPool,
+    bridge_id: &str,
+    route_id: &str,
+    last_ok_ms: Option<i64>,
+    last_error: Option<&LastError>,
+) -> Result<()> {
+    let conn = db.write()?;
+    conn.execute(
+        "INSERT INTO bus_bridge_state \
+         (bridge_id, route_id, last_ok_ms, last_error_code, last_error_ms, last_error_text) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(bridge_id, route_id) DO UPDATE SET \
+           last_ok_ms = COALESCE(excluded.last_ok_ms, last_ok_ms), \
+           last_error_code = COALESCE(excluded.last_error_code, last_error_code), \
+           last_error_ms = COALESCE(excluded.last_error_ms, last_error_ms), \
+           last_error_text = COALESCE(excluded.last_error_text, last_error_text)",
+        rusqlite::params![
+            bridge_id,
+            route_id,
+            last_ok_ms.filter(|ms| *ms > 0),
+            last_error.map(|e| e.code.as_str()),
+            last_error.map(|e| e.ms),
+            last_error.map(|e| e.text.as_str()),
+        ],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredState {
+    pub last_ok_ms: Option<i64>,
+    pub last_error: Option<LastError>,
+}
+
+pub fn read_state(db: &DbPool, bridge_id: &str, route_id: &str) -> Result<Option<StoredState>> {
+    let conn = db.read()?;
+    let row = conn
+        .query_row(
+            "SELECT last_ok_ms, last_error_code, last_error_ms, last_error_text \
+             FROM bus_bridge_state WHERE bridge_id = ?1 AND route_id = ?2",
+            rusqlite::params![bridge_id, route_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })?;
+    Ok(row.map(|(ok, code, ms, text)| StoredState {
+        last_ok_ms: ok,
+        last_error: match (code, ms, text) {
+            (Some(code), Some(ms), Some(text)) => Some(LastError { code, text, ms }),
+            _ => None,
+        },
+    }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sample {
+    pub sampled_at_ms: i64,
+    pub lag: u64,
+    pub out_msgs: u64,
+    pub in_msgs: u64,
+    pub errors: u64,
+}
+
+pub fn write_sample(db: &DbPool, bridge_id: &str, route_id: &str, sample: &Sample) -> Result<()> {
+    let conn = db.write()?;
+    conn.execute(
+        "INSERT OR REPLACE INTO bus_bridge_samples \
+         (bridge_id, route_id, sampled_at_ms, lag, out_msgs, in_msgs, errors) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            bridge_id,
+            route_id,
+            sample.sampled_at_ms,
+            sample.lag as i64,
+            sample.out_msgs as i64,
+            sample.in_msgs as i64,
+            sample.errors as i64,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes everything this node stored about a bridge (it was deleted).
+pub fn delete_local(db: &DbPool, bridge_id: &str) -> Result<()> {
+    let conn = db.write()?;
+    conn.execute(
+        "DELETE FROM bus_bridge_state WHERE bridge_id = ?1",
+        rusqlite::params![bridge_id],
+    )?;
+    conn.execute(
+        "DELETE FROM bus_bridge_samples WHERE bridge_id = ?1",
+        rusqlite::params![bridge_id],
+    )?;
+    Ok(())
+}
+
+pub fn prune_samples(db: &DbPool, now_ms: i64) -> Result<usize> {
+    let conn = db.write()?;
+    Ok(conn.execute(
+        "DELETE FROM bus_bridge_samples WHERE sampled_at_ms < ?1",
+        rusqlite::params![now_ms - SAMPLE_RETENTION_MS],
+    )?)
+}
+
+pub fn read_samples(db: &DbPool, bridge_id: &str, route_id: &str) -> Result<Vec<Sample>> {
+    let conn = db.read()?;
+    let mut stmt = conn.prepare(
+        "SELECT sampled_at_ms, lag, out_msgs, in_msgs, errors FROM bus_bridge_samples \
+         WHERE bridge_id = ?1 AND route_id = ?2 ORDER BY sampled_at_ms",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![bridge_id, route_id], |row| {
+            Ok(Sample {
+                sampled_at_ms: row.get(0)?,
+                lag: row.get::<_, i64>(1)? as u64,
+                out_msgs: row.get::<_, i64>(2)? as u64,
+                in_msgs: row.get::<_, i64>(3)? as u64,
+                errors: row.get::<_, i64>(4)? as u64,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn local_db() -> DbPool {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::bus::db::migrate(&conn).unwrap();
+        Arc::new(crate::db::Db::from_connection(conn))
+    }
+
+    #[test]
+    fn since_moves_only_when_the_state_changes() {
+        let stats = PumpStats::new(10);
+        stats.set_state(BridgeState::Running, None, 20);
+        stats.set_state(BridgeState::Running, Some("x"), 30);
+        assert_eq!(stats.state(), (BridgeState::Running, 20));
+        stats.set_state(BridgeState::Reconnecting, None, 40);
+        assert_eq!(stats.state(), (BridgeState::Reconnecting, 40));
+    }
+
+    #[test]
+    fn state_names_are_the_stable_snake_case_tokens() {
+        assert_eq!(
+            serde_json::to_string(&BridgeState::PausedByAdmin).unwrap(),
+            "\"paused_by_admin\""
+        );
+        for state in [
+            BridgeState::Running,
+            BridgeState::Idle,
+            BridgeState::Reconnecting,
+            BridgeState::AccessRefused,
+            BridgeState::KeyDisabled,
+            BridgeState::KeyMissing,
+            BridgeState::PausedByAdmin,
+            BridgeState::BridgeDisabled,
+            BridgeState::EnvironmentMismatch,
+            BridgeState::ConfigInvalid,
+            BridgeState::DriverUnavailable,
+        ] {
+            assert_eq!(
+                serde_json::to_string(&state).unwrap(),
+                format!("\"{}\"", state.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn clip_keeps_one_short_line() {
+        let text = format!("a\nb\t{}", "x".repeat(1000));
+        let clipped = clip(&text);
+        assert_eq!(clipped.chars().count(), MAX_ERROR_TEXT);
+        assert!(!clipped.contains('\n') && !clipped.contains('\t'));
+    }
+
+    #[test]
+    fn the_snapshot_round_trips_and_names_its_record_key() {
+        let stats = PumpStats::new(1);
+        stats.set_state(BridgeState::Running, None, 2);
+        stats.record_ok(5, 500, 3);
+        stats.record_error("send", "boom", 4);
+        let snapshot = BridgeSnapshot {
+            v: SNAPSHOT_VERSION,
+            bridge_id: "b1".to_string(),
+            node_id: "n1".to_string(),
+            ts_ms: 9,
+            generation: 3,
+            state: BridgeState::Running,
+            since_ms: 2,
+            detail: None,
+            cert_expires_ms: Some(77),
+            routes: vec![route_snapshot(
+                "r1",
+                "out",
+                "t",
+                BridgeState::Running,
+                2,
+                None,
+                Some(&stats),
+            )],
+        };
+        let json = serde_json::to_vec(&snapshot).unwrap();
+        let back: BridgeSnapshot = serde_json::from_slice(&json).unwrap();
+        assert_eq!(back, snapshot);
+        assert_eq!(back.record_key(), "b1/n1");
+        assert_eq!(back.routes[0].msgs, 5);
+        assert_eq!(back.routes[0].last_error.as_ref().unwrap().code, "send");
+    }
+
+    #[test]
+    fn local_state_keeps_the_last_success_and_the_last_error_separately() {
+        let db = local_db();
+        write_state(&db, "b", "r", Some(100), None).unwrap();
+        let error = LastError {
+            code: "connect".to_string(),
+            text: "refused".to_string(),
+            ms: 200,
+        };
+        write_state(&db, "b", "r", None, Some(&error)).unwrap();
+        let stored = read_state(&db, "b", "r").unwrap().unwrap();
+        assert_eq!(
+            stored.last_ok_ms,
+            Some(100),
+            "an error does not erase the success"
+        );
+        assert_eq!(stored.last_error, Some(error));
+        assert!(read_state(&db, "b", "other").unwrap().is_none());
+    }
+
+    #[test]
+    fn samples_are_kept_for_a_day() {
+        let db = local_db();
+        let now = 10 * SAMPLE_RETENTION_MS;
+        for (at, lag) in [
+            (now - SAMPLE_RETENTION_MS - 1, 1),
+            (now - 1000, 2),
+            (now, 3),
+        ] {
+            write_sample(
+                &db,
+                "b",
+                "r",
+                &Sample {
+                    sampled_at_ms: at,
+                    lag,
+                    out_msgs: 1,
+                    in_msgs: 0,
+                    errors: 0,
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(prune_samples(&db, now).unwrap(), 1);
+        let kept = read_samples(&db, "b", "r").unwrap();
+        assert_eq!(kept.iter().map(|s| s.lag).collect::<Vec<_>>(), vec![2, 3]);
+    }
+}

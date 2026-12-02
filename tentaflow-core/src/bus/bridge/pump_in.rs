@@ -1,0 +1,384 @@
+// =============================================================================
+// File: bus/bridge/pump_in.rs - an external system to TentaBus
+// =============================================================================
+// PLAN-M5-MOSTKI section 14.5. One pump per route, on the leader of partition
+// 0 of the target topic (the supervisor starts it after the role has been
+// stable for a second). Writes to other partitions are forwarded by the
+// engine, which no longer answers `NotLeader` for them, so the pump checks the
+// role of partition 0 itself: before it takes a batch to TentaBus and again
+// right before it tells the source the batch is safe. The second check also
+// compares the epoch the batch was written under: a role that was lost and
+// regained in between is a different leadership. A node that has just lost
+// the role neither publishes nor acknowledges: the source redelivers to the
+// new leader, a duplicate at worst.
+//
+// Order. The messages of a batch are resolved strictly in the order received,
+// and the source is told about a contiguous prefix only:
+//   written, deduplicated, dropped by the route, dropped by the loop guard
+//                  -> acknowledged
+//   quarantined to the DLQ -> rejected
+//   anything that failed   -> the walk stops there; that message and every
+//                  later one stay in `pending` and are tried again, in the
+//                  same order, before the next `receive` (so nothing is
+//                  published or acknowledged past an unresolved message, and a
+//                  source with a bounded window is never asked for more than
+//                  `max_inflight_bytes` at a time).
+// The acknowledgements go out in runs of the same kind (ack, reject, ack...),
+// in received order.
+// =============================================================================
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use bytes::Bytes;
+
+use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, RejectMode};
+
+use super::backoff::Backoff;
+use super::driver::{AckToken, BridgeDriver, DriverRoute, InMessage, ReceiveLimits};
+use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
+use super::pump::PumpEnv;
+use super::status::BridgeState;
+
+/// What became of one message of the walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resolved {
+    Ack,
+    Reject,
+}
+
+/// The epoch this node leads partition 0 under, `None` when it does not lead.
+fn leader_epoch(env: &PumpEnv) -> Option<u32> {
+    match env.svc.partition_role(&env.ctx.org_id, &env.route.topic, 0) {
+        PartitionRole::Leader { epoch } => Some(epoch),
+        _ => None,
+    }
+}
+
+/// Messages taken from the source and not yet resolved, with the connection
+/// they belong to (their tokens mean nothing on another one).
+struct Pending {
+    driver: Arc<dyn BridgeDriver>,
+    messages: Vec<InMessage>,
+}
+
+pub async fn run(env: PumpEnv) {
+    let mut backoff = Backoff::new();
+    let route = env.driver_route();
+    let mut pending: Option<Pending> = None;
+    // Whether the source may hold unacknowledged messages for this route that
+    // a `release` has to give back.
+    let mut holding: Option<Arc<dyn BridgeDriver>> = None;
+
+    while !env.cancelled() {
+        if leader_epoch(&env).is_none() {
+            pending = None;
+            give_back(&mut holding, &route).await;
+            env.set_state(
+                BridgeState::Idle,
+                Some("this node does not lead partition 0 of the topic"),
+            );
+            if env.sleep(env.timings.idle).await {
+                break;
+            }
+            continue;
+        }
+        let driver = match env.conn.get().await {
+            Ok(driver) => driver,
+            Err(e) => {
+                pending = None;
+                holding = None;
+                env.note_connect_error(&e);
+                let wait = env.backoff_delay(&mut backoff);
+                if env.sleep(wait).await {
+                    break;
+                }
+                continue;
+            }
+        };
+        backoff.note_connected(env.clock.now());
+        // Tokens of an older connection are void: the source redelivers them.
+        if pending
+            .as_ref()
+            .is_some_and(|p| !Arc::ptr_eq(&p.driver, &driver))
+        {
+            pending = None;
+        }
+
+        if pending.is_none() {
+            let limits = ReceiveLimits {
+                max_messages: env.limits.max_batch_msgs,
+                max_bytes: env.limits.max_inflight_bytes,
+                wait: env.timings.receive_wait,
+            };
+            match driver.receive(&route, limits).await {
+                Ok(messages) => {
+                    env.conn.note_ok();
+                    env.set_state(BridgeState::Running, None);
+                    // The route holds a session from its first receive on,
+                    // empty or not: it is given back when the lead goes or the
+                    // pump ends.
+                    holding = Some(driver.clone());
+                    if messages.is_empty() {
+                        continue;
+                    }
+                    pending = Some(Pending {
+                        driver: driver.clone(),
+                        messages,
+                    });
+                }
+                Err(e) => {
+                    env.conn.invalidate(&driver).await;
+                    holding = None;
+                    env.note_driver_error(&e);
+                    let wait = env.backoff_delay(&mut backoff);
+                    if env.sleep(wait).await {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(mut batch) = pending.take() else {
+            continue;
+        };
+
+        // The role this batch is written under; checked again before the ack.
+        let Some(epoch) = leader_epoch(&env) else {
+            give_back(&mut holding, &route).await;
+            continue;
+        };
+        let inflight: usize = batch.messages.iter().map(|m| m.payload.len()).sum();
+        env.stats
+            .inflight_bytes
+            .store(inflight as u64, Ordering::Relaxed);
+        let walk = resolve_in_order(&env, &batch.messages).await;
+        env.stats.inflight_bytes.store(0, Ordering::Relaxed);
+
+        if leader_epoch(&env) != Some(epoch) {
+            // Written (perhaps), not acknowledged: whoever leads now gets the
+            // redelivery.
+            give_back(&mut holding, &route).await;
+            continue;
+        }
+        let resolved_count = walk.resolved.len();
+        let mut ack_failed = false;
+        for (kind, tokens) in runs(&walk.resolved, &batch.messages) {
+            let answer = match kind {
+                Resolved::Ack => driver.ack(&route, &tokens).await,
+                Resolved::Reject => driver.reject(&route, &tokens).await,
+            };
+            if let Err(e) = answer {
+                // Written but not acknowledged: the source redelivers and the
+                // topic sees a duplicate (at-least-once). The tokens of this
+                // connection are void with it.
+                env.conn.invalidate(&driver).await;
+                holding = None;
+                env.note_driver_error(&e);
+                ack_failed = true;
+                break;
+            }
+        }
+        if ack_failed {
+            let wait = env.backoff_delay(&mut backoff);
+            if env.sleep(wait).await {
+                break;
+            }
+            continue;
+        }
+        batch.messages.drain(..resolved_count);
+        if batch.messages.is_empty() {
+            continue;
+        }
+        // The unresolved tail is tried again, in order, before anything new;
+        // until then the status says so instead of "running".
+        env.set_state(
+            BridgeState::Reconnecting,
+            Some("writing to the topic was refused; retrying in order"),
+        );
+        pending = Some(batch);
+        let wait = env.backoff_delay(&mut backoff);
+        if env.sleep(wait).await {
+            break;
+        }
+    }
+    // The route stops reading; the connection is the supervisor's to close.
+    give_back(&mut holding, &route).await;
+}
+
+async fn give_back(holding: &mut Option<Arc<dyn BridgeDriver>>, route: &DriverRoute) {
+    if let Some(driver) = holding.take() {
+        driver.release(route).await;
+    }
+}
+
+/// Consecutive tokens of the same kind, in received order.
+fn runs(resolved: &[Resolved], messages: &[InMessage]) -> Vec<(Resolved, Vec<AckToken>)> {
+    let mut out: Vec<(Resolved, Vec<AckToken>)> = Vec::new();
+    for (kind, message) in resolved.iter().zip(messages) {
+        match out.last_mut() {
+            Some((last, tokens)) if last == kind => tokens.push(message.token),
+            _ => out.push((*kind, vec![message.token])),
+        }
+    }
+    out
+}
+
+/// What the walk of one batch produced: the resolution of the leading
+/// messages that were handled, in order. A message after the first failure is
+/// never resolved.
+struct Walk {
+    resolved: Vec<Resolved>,
+}
+
+enum Planned {
+    Publish(PublishRecord),
+    Loop,
+    /// The route's mapping cannot read this message.
+    Unreadable(PublishRecord, String),
+}
+
+/// Maps the messages, writes them in order and resolves a contiguous prefix.
+async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
+    let topic = env.route.topic.as_str();
+    let now = env.now_ms();
+    let plan: Vec<Planned> = messages
+        .iter()
+        .map(
+            |message| match map_in(message, topic, &env.identity, &env.route.mapping, now) {
+                Ok(InMapped::Publish(record)) => Planned::Publish(record),
+                Ok(InMapped::Loop(_)) => Planned::Loop,
+                Err(e) => Planned::Unreadable(raw_record(message, now), e.to_string()),
+            },
+        )
+        .collect();
+
+    let mode = match env.route.mapping.on_reject {
+        RejectChoice::Quarantine => RejectMode::Quarantine,
+        RejectChoice::Drop => RejectMode::Drop,
+    };
+    let mut resolved: Vec<Resolved> = Vec::with_capacity(plan.len());
+    let mut i = 0;
+    while i < plan.len() {
+        match &plan[i] {
+            Planned::Loop => {
+                env.stats.loop_dropped.fetch_add(1, Ordering::Relaxed);
+                resolved.push(Resolved::Ack);
+                i += 1;
+            }
+            Planned::Unreadable(raw, reason) => {
+                match quarantine(env, topic, reason, raw.clone()).await {
+                    Some(Ok(())) => {
+                        env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                        resolved.push(Resolved::Reject);
+                        i += 1;
+                    }
+                    _ => {
+                        env.stats.record_error("mapping", reason, env.now_ms());
+                        break;
+                    }
+                }
+            }
+            Planned::Publish(_) => {
+                // The run of consecutive publishable messages goes in one call.
+                let end = plan[i..]
+                    .iter()
+                    .position(|p| !matches!(p, Planned::Publish(_)))
+                    .map_or(plan.len(), |n| i + n);
+                let records: Vec<PublishRecord> = plan[i..end]
+                    .iter()
+                    .filter_map(|p| match p {
+                        Planned::Publish(r) => Some(r.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let bytes: u64 = records.iter().map(|r| r.payload.len() as u64).sum();
+                let fates = env
+                    .svc
+                    .publish_each_quarantining(&env.ctx, topic, records, mode)
+                    .await;
+                let mut written = 0u64;
+                let mut stopped = false;
+                for fate in &fates {
+                    match fate {
+                        RecordFate::Accepted => {
+                            written += 1;
+                            resolved.push(Resolved::Ack);
+                        }
+                        RecordFate::Dropped => {
+                            env.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                            resolved.push(Resolved::Ack);
+                        }
+                        RecordFate::Quarantined => {
+                            env.stats.rejected.fetch_add(1, Ordering::Relaxed);
+                            resolved.push(Resolved::Reject);
+                        }
+                        RecordFate::Failed(error) => {
+                            note_publish_error(env, error);
+                            stopped = true;
+                            break;
+                        }
+                        RecordFate::NotAttempted => {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                }
+                env.stats.record_ok(written, bytes, env.now_ms());
+                if stopped {
+                    break;
+                }
+                i = end;
+            }
+        }
+    }
+    Walk { resolved }
+}
+
+fn note_publish_error(env: &PumpEnv, error: &BusServiceError) {
+    env.stats
+        .record_error("publish", &error.to_string(), env.now_ms());
+}
+
+async fn quarantine(
+    env: &PumpEnv,
+    topic: &str,
+    reason: &str,
+    record: PublishRecord,
+) -> Option<Result<(), BusServiceError>> {
+    let svc = env.svc.clone();
+    let ctx = env.ctx.clone();
+    let (topic, reason) = (topic.to_string(), reason.to_string());
+    super::pump::blocking(move || svc.quarantine_rejected(&ctx, &topic, &reason, &record)).await
+}
+
+/// The message as it came, for the dead letter of one the mapping cannot
+/// read. Foreign `tf` names are prefixed like any other external header.
+fn raw_record(message: &InMessage, now_ms: i64) -> PublishRecord {
+    let mut headers: Vec<(String, Bytes)> = message
+        .headers
+        .iter()
+        .map(|(k, v)| {
+            if k.to_ascii_lowercase().starts_with("tf") {
+                (format!("{EXTERNAL_PREFIX}{k}"), v.clone())
+            } else {
+                (k.clone(), v.clone())
+            }
+        })
+        .collect();
+    headers.push((
+        format!("{EXTERNAL_PREFIX}source"),
+        Bytes::from(message.source.clone()),
+    ));
+    headers.push((
+        format!("{EXTERNAL_PREFIX}src_id"),
+        Bytes::from(message.src_id.clone()),
+    ));
+    PublishRecord {
+        key: message.key.clone(),
+        headers,
+        payload: message.payload.clone(),
+        timestamp_ms: now_ms,
+        schema_id: 0,
+    }
+}

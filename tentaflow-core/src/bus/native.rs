@@ -298,6 +298,7 @@ fn native_on_enable_with(
         );
     }
 
+    let bridge_cipher = settings_cipher.clone();
     let service = crate::bus::init_instance(BusInitConfig {
         instance_id: instance_id.clone(),
         bus_dir,
@@ -310,6 +311,14 @@ fn native_on_enable_with(
         publish_ack_timeout: DEFAULT_PUBLISH_ACK_TIMEOUT,
         settings_cipher,
     })?;
+
+    // The bridges of this instance (PLAN-M5-MOSTKI section 14): the supervisor
+    // reads the bridge rows every tick. It holds every bridge on
+    // `waiting_for_replication` for as long as the configuration enables a mesh
+    // and no coordinator is installed (`router::mesh_expected`), so starting
+    // it here, before replication, cannot make a bridge pump as if this node
+    // were alone. The same call at boot and on a dashboard enable; idempotent.
+    crate::bus::bridge::supervisor::start_for_instance(service.clone(), bridge_cipher);
 
     if replication_managers().contains_key(&instance_id) {
         return Ok(());
@@ -563,6 +572,9 @@ pub fn native_on_disable(ctx: &NativeAppContext) {
     // instance's own addons still have open, BEFORE tearing the engine
     // down - see this function's own doc for why the ordering matters.
     crate::addon::host_functions::bus::close_consumers_for_instance(instance_id.as_str());
+    // The pumps of the instance's bridges stop before the engine they read
+    // and write goes away.
+    crate::bus::bridge::supervisor::stop_instance(instance_id.as_str());
     crate::bus::stop_instance(&instance_id);
 }
 
@@ -694,6 +706,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
         &acl_prefix,
     )?;
     let groups = count_bus_groups(ctx);
+    let bridges = count_core_rows(ctx.db, "bus_bridges", ctx.addon_id)?;
 
     let description = format!(
         "instance data directory: log/ (topics, partitions and segments) plus tentabus.db \
@@ -701,7 +714,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
          platform database: {topics} topics, {assignments} partition assignments, \
          {field_policies} field policies, {schema_subjects} schema subjects, \
          {schema_versions} schema versions, {acl_rows} topic ACL rows, \
-         {org_quotas} org quotas"
+         {org_quotas} org quotas, {bridges} bridges (with their keys, key rules and sealed secrets)"
     );
     // W6-i18n-teardown: same counts as `description` above, named for the
     // dashboard's `addon_uninstall.entries.tentabus_data_dir` i18n template
@@ -717,6 +730,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
         ("schema_versions".to_string(), schema_versions as i64),
         ("acl_rows".to_string(), acl_rows as i64),
         ("org_quotas".to_string(), org_quotas as i64),
+        ("bridges".to_string(), bridges as i64),
     ]);
     Ok(vec![TeardownEntry {
         path: ctx.data_dir.clone(),
@@ -763,6 +777,27 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
     crate::addon::app_db::close(ctx.addon_id);
 
     let instance_id = ctx.addon_id;
+    // The bridges first (PLAN-M5-MOSTKI 14.8): each org's bridges with their
+    // sealed secrets, dedicated keys and per-key rules, through the same
+    // delete the org purge uses (so a bridge's capture for the other nodes is
+    // recorded the same way). Their pumps were stopped by `native_on_disable`.
+    // The instance-wide deletes below then find no key rule of a bridge left.
+    let bridge_orgs: std::collections::BTreeSet<String> =
+        crate::db::repository::bus_bridges::bus_bridge_list_instance(ctx.db, instance_id)?
+            .into_iter()
+            .map(|b| b.org_id)
+            .collect();
+    let mut bridges = 0usize;
+    for org in &bridge_orgs {
+        bridges += crate::db::repository::bus_bridges::bus_bridge_delete_by_org(
+            ctx.db,
+            instance_id,
+            org,
+            None,
+            None,
+        )?
+        .len();
+    }
     let topics = crate::db::repository::bus_topics_delete_by_instance(ctx.db, instance_id)?;
     let assignments =
         crate::db::repository::bus_partition_assignments_delete_by_instance(ctx.db, instance_id)?;
@@ -801,7 +836,7 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
             "topics={topics} partition_assignments={assignments} \
              field_policies={field_policies} schema_subjects={schema_subjects} \
              schema_versions={schema_versions} topic_acl_rows={acl_rows} \
-             org_quotas={quotas}"
+             org_quotas={quotas} bridges={bridges}"
         )),
         None,
         None,
@@ -1213,6 +1248,145 @@ mod tests {
         );
 
         native_on_disable(&ctx_b);
+    }
+
+    /// A teardown takes the instance's bridges with it (PLAN-M5-MOSTKI 14.8):
+    /// the rows, their sealed secrets, the dedicated keys and the keys' own
+    /// rules, for every org, counted in the plan and in the audit row - and
+    /// only this instance's.
+    #[test]
+    fn native_teardown_deletes_the_bridges_of_this_instance_only() {
+        use crate::bus::bridge::model::{BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection};
+        use crate::bus::bridge::store::{self, Actor};
+
+        let _home = locked_test_home();
+        let db = test_db();
+        let tmp_a = tempfile::tempdir().expect("tempdir a");
+        let addon_a = unique_addon_id();
+        let addon_b = unique_addon_id();
+        let (addon_a, addon_b) = (addon_a.as_str(), addon_b.as_str());
+        install_row(&db, addon_a);
+        install_row(&db, addon_b);
+        let actor = Actor {
+            user_id: Some("admin-1"),
+            node_id: None,
+        };
+        let config = || BridgeConfig {
+            name: "lab".to_string(),
+            kind: BridgeKind::Mqtt,
+            environment: "dev".to_string(),
+            endpoint: serde_json::json!({"hosts": ["broker.example"], "port": 1883})
+                .as_object()
+                .unwrap()
+                .clone(),
+            tls: Default::default(),
+            auth: Default::default(),
+            limits: None,
+            routes: vec![BridgeRoute {
+                route_id: uuid::Uuid::new_v4().to_string(),
+                direction: RouteDirection::Out,
+                topic: "orders.created".to_string(),
+                enabled: true,
+                external: serde_json::Value::Null,
+                mapping: serde_json::Value::Null,
+                loop_guard: serde_json::Value::Null,
+                on_reject: serde_json::Value::Null,
+            }],
+        };
+        let cipher = crate::crypto::SettingsCipher::new(&[7u8; 32]);
+        let mut keys = Vec::new();
+        {
+            let conn = db.write().expect("write");
+            for org in ["org-1", "org-2"] {
+                conn.execute(
+                    "INSERT OR IGNORE INTO organizations (org_id, name, slug, created_at) \
+                     VALUES (?1, ?1, ?1, datetime('now'))",
+                    rusqlite::params![org],
+                )
+                .expect("org");
+            }
+        }
+        for (addon, org) in [(addon_a, "org-1"), (addon_a, "org-2"), (addon_b, "org-1")] {
+            let row = store::create_bridge(&db, addon, org, &config(), actor).expect("bridge");
+            store::secret_set(
+                &db,
+                &cipher,
+                addon,
+                org,
+                &row.bridge_id,
+                "password",
+                BridgeSecret::new("s3cret".to_string()),
+                actor,
+            )
+            .expect("secret");
+            crate::bus::topics::create_topic(
+                &db,
+                addon,
+                org,
+                "orders.created",
+                crate::bus::topics::TopicOptions::default(),
+                tentaflow_protocol::environment::NodeEnvironment::Prod,
+                1_000,
+            )
+            .expect("topic");
+            crate::bus::field_policies::set_policy(
+                &db,
+                addon,
+                org,
+                "orders.created",
+                "api_key",
+                &row.key_uid,
+                crate::bus::field_policies::Direction::Read,
+                &["id".to_string()].into_iter().collect(),
+                &Default::default(),
+                &Default::default(),
+                &Default::default(),
+                crate::bus::field_policies::BusFieldPolicyExpect::Any,
+            )
+            .expect("rule");
+            keys.push((addon.to_string(), row.key_uid));
+        }
+        let count = |sql: &str| -> i64 {
+            db.read().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        let ctx_a = ctx(&db, addon_a, tmp_a.path().to_path_buf());
+
+        let plan = native_teardown_plan(&ctx_a).expect("plan");
+        assert_eq!(plan[0].count_vars.get("bridges"), Some(&2));
+        assert!(plan[0].description.to_string().contains("2 bridges"));
+        assert_eq!(count("SELECT COUNT(*) FROM bus_bridges"), 3, "the plan deletes nothing");
+
+        native_teardown(&ctx_a).expect("teardown A");
+
+        assert_eq!(count("SELECT COUNT(*) FROM bus_bridges"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM bus_bridge_secrets"), 1);
+        assert_eq!(
+            count(&format!(
+                "SELECT COUNT(*) FROM bus_bridges WHERE instance_id = '{addon_b}'"
+            )),
+            1,
+            "B's bridge survives A's teardown"
+        );
+        for (addon, key) in &keys {
+            let key_rows = count(&format!("SELECT COUNT(*) FROM api_keys WHERE uid = '{key}'"));
+            let rule_rows = count(&format!(
+                "SELECT COUNT(*) FROM bus_field_policies WHERE subject_id = '{key}'"
+            ));
+            let expected = i64::from(addon == addon_b);
+            assert_eq!(key_rows, expected, "the dedicated key of {addon}");
+            assert_eq!(rule_rows, expected, "the per-key rule of {addon}");
+        }
+        let audit: String = db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = 'bus.instance.teardown' \
+                 ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .expect("audit row");
+        assert!(audit.contains("bridges=2"), "{audit}");
     }
 
     /// F4 B7 review R1 P2-4: the bus seals the organization's hash key with

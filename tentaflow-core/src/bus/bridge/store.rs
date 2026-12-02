@@ -244,6 +244,33 @@ pub fn list(
     Ok(repo::bus_bridge_list(pool, instance_id, org_id)?)
 }
 
+/// Every bridge of an instance across its organisations (what the runtime of
+/// this node reconciles against).
+pub fn list_instance(pool: &DbPool, instance_id: &str) -> Result<Vec<DbBusBridge>, BridgeStoreError> {
+    Ok(repo::bus_bridge_list_instance(pool, instance_id)?)
+}
+
+/// The name of a bridge of `(instance, org)` that has a route on `topic`, if
+/// any: such a topic cannot be deleted. A bridge whose routes cannot be read
+/// is skipped (it can run nothing), not allowed to block a delete.
+pub fn bridge_using_topic(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    topic: &str,
+) -> Result<Option<String>, BridgeStoreError> {
+    for bridge in repo::bus_bridge_list(pool, instance_id, org_id)? {
+        let Ok(routes) = serde_json::from_str::<Vec<model::BridgeRoute>>(&bridge.routes_json)
+        else {
+            continue;
+        };
+        if routes.iter().any(|route| route.topic == topic) {
+            return Ok(Some(bridge.name));
+        }
+    }
+    Ok(None)
+}
+
 /// The bridge a key acts for, when the bridge is hosted on this node.
 pub fn find_by_key_uid(
     pool: &DbPool,
@@ -389,6 +416,33 @@ pub fn secret_meta(
             })
             .collect(),
     )
+}
+
+/// A digest of the secrets of a bridge that changes whenever one of them is
+/// written, cleared or replaced: over the name, the full hybrid timestamp
+/// (wall, logical, node) and the sealed value. The supervisor restarts a
+/// bridge when it changes. A read error is an error, never an empty digest.
+pub fn secret_signature(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+) -> Result<String, BridgeStoreError> {
+    use sha2::{Digest, Sha256};
+    let mut rows = repo::bus_bridge_secret_list(pool, instance_id, org_id, bridge_id)?;
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut hash = Sha256::new();
+    for row in rows {
+        hash.update(row.name.as_bytes());
+        hash.update([0]);
+        hash.update(row.hlc.wall_time_ms.to_be_bytes());
+        hash.update(row.hlc.logical.to_be_bytes());
+        hash.update(row.hlc.node_id.as_bytes());
+        hash.update([0]);
+        hash.update(row.encrypted_value.as_deref().unwrap_or("").as_bytes());
+        hash.update([0xff]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The value of a secret, for the driver that is about to connect. Not for
