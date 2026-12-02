@@ -2409,6 +2409,21 @@ async fn changing_the_topic_of_a_route_resets_its_group_and_starts_at_the_change
         0,
         "the old topic's place went"
     );
+
+    // The group of the route (same name, new topic) is the new pump's: the
+    // re-check of the removal must leave its row and offsets alone, and its
+    // backlog is not the history of the new topic.
+    for _ in 0..6 {
+        sup.reconcile_once().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(group_count(&fx), 1, "the group row of the new pump stays");
+    assert_eq!(
+        committed_in_group(&fx, 0, "t.new"),
+        2,
+        "the history is skipped and the fresh record is committed"
+    );
+    assert_eq!(sup.snapshots().remove(0).1.routes.remove(0).lag, 0);
     sup.close(Duration::from_secs(2)).await;
 }
 

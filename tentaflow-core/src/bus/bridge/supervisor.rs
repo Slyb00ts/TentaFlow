@@ -628,13 +628,39 @@ impl BridgeSupervisor {
     }
 
     /// Deletes once more the groups removed in the last ticks (offsets
-    /// included: offsets left without a group row are invisible to the sweep).
+    /// included: offsets left without a group row are invisible to the sweep),
+    /// except a group whose route is still an out route of a bridge: the
+    /// name does not hold the topic, so it is the new pump's group now.
     async fn recheck_deleted_groups(self: &Arc<Self>) {
         let due: Vec<(String, String)> = {
             let mut st = self.state.lock();
             if st.closed || st.recheck.is_empty() {
                 return;
             }
+            // A group name is `k:<key>.br-<route>`: a route that keeps its id
+            // (a topic change) keeps the name, and the group its new pump
+            // opened since must not be deleted by the removal of the old one.
+            let live: HashSet<String> = st
+                .bridges
+                .values()
+                .flat_map(|entry| {
+                    entry
+                        .routes
+                        .iter()
+                        .filter(|r| r.direction == RouteDirection::Out)
+                        .map(|r| r.route_id.as_str())
+                        .chain(
+                            entry
+                                .pumps
+                                .iter()
+                                .filter(|(_, p)| p.direction == RouteDirection::Out)
+                                .map(|(id, _)| id.as_str()),
+                        )
+                        .map(|id| super::pump::out_group(&entry.key_uid, id))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            st.recheck.retain(|(_, group, _)| !live.contains(group));
             let due = st
                 .recheck
                 .iter()
