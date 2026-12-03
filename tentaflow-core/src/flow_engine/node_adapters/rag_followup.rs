@@ -62,7 +62,21 @@ const MAX_READ_MESSAGES: u32 = 400;
 /// labels of the user turn.
 const USER_TURN_FRAMING_CHARS: usize = 200;
 
-pub const FOLLOWUP_SYSTEM_PROMPT: &str = "Jesteś pierwszym krokiem czatu z bazą dokumentów projektu. Dostajesz dotychczasową rozmowę użytkownika z asystentem i nową wiadomość użytkownika. Nie odpowiadasz na nią - decydujesz tylko, skąd ma się wziąć odpowiedź.\n\
+pub const FOLLOWUP_SYSTEM_PROMPT: &str = "Jesteś pierwszym krokiem czatu z bazą dokumentów projektu. Dostajesz dotychczasową rozmowę użytkownika z asystentem i nową wiadomość użytkownika. Na wiadomość nie odpowiadasz - decydujesz, skąd ma się wziąć odpowiedź, i zapisujesz pytanie dla wyszukiwarki.\n\
+\n\
+\"continue\" wybierasz, gdy nowa wiadomość pracuje wyłącznie na tym, co rozmowa już zawiera: przeformatowanie albo skrócenie wcześniejszej odpowiedzi, tabela, lista, tłumaczenie, podsumowanie rozmowy, pytanie o to, skąd pochodzi informacja z odpowiedzi, poprawka albo doprecyzowanie wcześniejszej odpowiedzi bez nowych faktów.\n\
+\"search\" wybierasz, gdy odpowiedź wymaga informacji z dokumentów, których rozmowa jeszcze nie przyniosła - także wtedy, gdy wiadomość nawiązuje do rozmowy (\"a w tym drugim?\", \"a jaki jest termin?\"). Gdy nie masz pewności, wybierasz \"search\".\n\
+\n\
+W polu query zapisujesz nową wiadomość jako samodzielne pytanie do wyszukiwarki dokumentów, w języku nowej wiadomości. Odwołania (\"ten\", \"tamten\", \"w tym drugim\", \"that one\", \"it\") zastępujesz tym, co oznaczają, gdy rozmowa to pokazuje: nazwą dokumentu, projektu, przepisu, okresem. Gdy wiadomość pyta o sprawę, której dokumenty z rozmowy nie dotyczą (np. o wersje API po rozmowie o regulaminie), a odwołanie nie mówi, który to dokument, zapisujesz samo pytanie, bez przypisywania go do dokumentu z rozmowy - wyszukiwarka znajdzie właściwy.\n\
+\n\
+Odpowiadasz samym obiektem JSON: {\"decision\": \"continue\" albo \"search\", \"query\": \"…\"}.\n\
+\n\
+Jedyny zakaz: nie dopisuj do pytania niczego, czego nie ma w rozmowie ani w nowej wiadomości.";
+
+/// The factory text of [`FOLLOWUP_SYSTEM_PROMPT`] before it kept a reference
+/// the conversation cannot resolve from being pinned to a document of the
+/// conversation; a stored agent still holding it takes the current text.
+pub const FOLLOWUP_SEEDED_PROMPT: &str = "Jesteś pierwszym krokiem czatu z bazą dokumentów projektu. Dostajesz dotychczasową rozmowę użytkownika z asystentem i nową wiadomość użytkownika. Nie odpowiadasz na nią - decydujesz tylko, skąd ma się wziąć odpowiedź.\n\
 Wybierz \"continue\", gdy nowa wiadomość pracuje wyłącznie na tym, co rozmowa już zawiera: przeformatowanie albo skrócenie wcześniejszej odpowiedzi, tabela, lista, tłumaczenie, podsumowanie całej rozmowy, pytanie o to, skąd pochodzi informacja z odpowiedzi, poprawka albo doprecyzowanie wcześniejszej odpowiedzi bez nowych faktów.\n\
 Wybierz \"search\", gdy odpowiedź wymaga informacji z dokumentów, których rozmowa jeszcze nie przyniosła - także wtedy, gdy wiadomość nawiązuje do rozmowy (\"a w tym drugim?\", \"a jaki jest termin?\"). W razie wątpliwości wybierz \"search\".\n\
 W polu query zawsze zapisz nową wiadomość jako samodzielne pytanie do wyszukiwarki dokumentów: uzupełnij z rozmowy wszystko, do czego wiadomość tylko się odwołuje (temat, nazwę dokumentu, projektu, przepisu, okres), a zaimki i odwołania zastąp tym, co oznaczają. Pisz w języku nowej wiadomości i nie dodawaj faktów, których nie ma w rozmowie.\n\

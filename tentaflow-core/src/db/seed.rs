@@ -2572,6 +2572,20 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             info!("seed: RAG answer agent prompt upgraded to the current factory text");
         }
     }
+    // The follow-up step keeps a reference the conversation cannot resolve
+    // general instead of pinning it to a document of the conversation.
+    let upgraded = conn.execute(
+        "UPDATE agents SET system_prompt = ?2, updated_at = datetime('now') \
+         WHERE id = ?1 AND system_prompt = ?3",
+        rusqlite::params![
+            RAG_FOLLOWUP_AGENT_ID,
+            crate::flow_engine::node_adapters::rag_followup::FOLLOWUP_SYSTEM_PROMPT,
+            crate::flow_engine::node_adapters::rag_followup::FOLLOWUP_SEEDED_PROMPT
+        ],
+    )?;
+    if upgraded > 0 {
+        info!("seed: RAG follow-up agent prompt upgraded to the current factory text");
+    }
     // The research agent learns how to read one project of several; the same
     // rule protects an admin's edit.
     for seeded in RAG_RESEARCH_AGENT_SEEDED_PROMPTS {
@@ -7313,6 +7327,31 @@ mod tests {
         assert_eq!(block.max_tokens, Some(512));
         assert_eq!(block.examples, rag_followup::factory_examples());
         assert!(block.model.is_none(), "it runs on the project's model");
+
+        // A row still holding the earlier factory text takes the current one;
+        // an admin's own text stays.
+        let conn = pool.write().unwrap();
+        let prompt_of = |conn: &rusqlite::Connection| -> String {
+            conn.query_row(
+                "SELECT system_prompt FROM agents WHERE id = ?1",
+                [super::RAG_FOLLOWUP_AGENT_ID],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        for (stored, expected) in [
+            (rag_followup::FOLLOWUP_SEEDED_PROMPT, rag_followup::FOLLOWUP_SYSTEM_PROMPT),
+            ("Own prompt", "Own prompt"),
+        ] {
+            conn.execute(
+                "UPDATE agents SET system_prompt = ?2 WHERE id = ?1",
+                rusqlite::params![super::RAG_FOLLOWUP_AGENT_ID, stored],
+            )
+            .unwrap();
+            super::seed_rag_agents(&conn).expect("reseed");
+            assert_eq!(prompt_of(&conn), expected);
+        }
+        drop(conn);
 
         // The factory search flow names it.
         let flow: serde_json::Value =
