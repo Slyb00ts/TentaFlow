@@ -18,6 +18,7 @@ use super::driver::mock::SendScript;
 use super::driver::{AckToken, DriverError, InMessage, SendOutcome};
 use super::mapping::{HOPS_HEADER, ORIGIN_HEADER};
 use super::model::RouteDirection;
+use super::pump_out::DeliveredAhead;
 use super::status::BridgeState;
 use super::test_support::{admin_ctx, eventually, Fixture, Roles, RouteSpec, INSTANCE, ORG};
 use super::{pump_in, pump_out};
@@ -133,12 +134,10 @@ async fn only_the_contiguous_delivered_prefix_is_committed() {
         "only m0 is before the first failure: the offset stands at 1, not 3"
     );
     assert!(eventually(WAIT, || fx.committed(0, "t.prefix", 0) == 3).await);
-    let sent = payloads(&fx.driver.sent());
-    assert_eq!(sent.first().map(String::as_str), Some("m0"));
-    // m1 came after the failed attempt and m2 was offered again behind it:
-    // at-least-once, never out of order within the partition after m1.
-    let m1 = sent.iter().position(|p| p == "m1").expect("m1 delivered");
-    assert!(sent[m1..].contains(&"m2".to_string()));
+    // m2 was taken by the first call, behind the m1 that stopped the walk: the
+    // retry offers m1 alone, so nothing is sent twice.
+    assert_eq!(payloads(&fx.driver.sent()), ["m0", "m2", "m1"]);
+    assert_eq!(fx.driver.batch_sizes(), [3, 1]);
 
     cancel.cancel();
     task.await.expect("pump ends");
@@ -153,10 +152,11 @@ async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
         SendOutcome::Permanent("rejected by the broker".to_string()),
         SendOutcome::Delivered,
     ]));
-    fx.driver.script_send(SendScript::Outcomes(vec![
-        SendOutcome::Permanent("rejected by the broker".to_string()),
-        SendOutcome::Delivered,
-    ]));
+    // The retry offers the poison record alone: ok2 was taken the first time.
+    fx.driver
+        .script_send(SendScript::Outcomes(vec![SendOutcome::Permanent(
+            "rejected by the broker".to_string(),
+        )]));
     fx.publish("t.poison", Some(0), &["ok0", "poison", "ok2"]);
     let env = fx.pump_env(0, fx.connection());
     let cancel = env.cancel.clone();
@@ -171,7 +171,13 @@ async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
         .3
         .iter()
         .any(|(k, v)| k.contains("reason") && v == "bridge_delivery_failed"));
-    assert!(payloads(&fx.driver.sent()).contains(&"ok2".to_string()));
+    assert_eq!(payloads(&fx.driver.sent()), ["ok0", "ok2"]);
+    // The counter is bumped right after the commit that the wait above saw.
+    assert!(
+        eventually(WAIT, || stats.msgs.load(Ordering::Relaxed) == 2).await,
+        "ok2 counts once, in the round whose commit passes it: {}",
+        stats.msgs.load(Ordering::Relaxed)
+    );
     assert_eq!(
         header(&dlq[0], "dlq.bridge").as_deref(),
         Some(fx.row.name.as_str())
@@ -192,6 +198,97 @@ async fn a_permanent_refusal_ends_in_the_dlq_and_the_walk_goes_on() {
 
     cancel.cancel();
     task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn records_delivered_behind_a_poison_record_are_not_sent_again_on_every_retry() {
+    let fx = Fixture::new(&[("t.ahead", 1)], vec![RouteSpec::out("t.ahead")], true);
+    let refused = || SendOutcome::Permanent("rejected by the broker".to_string());
+    // Round 1: the poison record is refused, the three behind it are taken.
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        refused(),
+        SendOutcome::Delivered,
+        SendOutcome::Delivered,
+        SendOutcome::Delivered,
+    ]));
+    // Round 2 offers the poison record alone, and so does the dead-lettering
+    // round: nothing behind it is sent again.
+    fx.driver.script_send(SendScript::Outcomes(vec![refused()]));
+    fx.publish("t.ahead", Some(0), &["ok0", "poison", "ok2", "ok3", "ok4"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.ahead", 0) == 5).await);
+    assert_eq!(
+        payloads(&fx.driver.sent()),
+        ["ok0", "ok2", "ok3", "ok4"],
+        "every routable record was sent exactly once"
+    );
+    assert_eq!(fx.driver.batch_sizes(), [5, 1]);
+    assert_eq!(fx.read_all(&dlq_topic_name("t.ahead")).len(), 1);
+    assert!(
+        eventually(WAIT, || stats.msgs.load(Ordering::Relaxed) == 4).await,
+        "a skipped record is counted once, when the commit passes it: {}",
+        stats.msgs.load(Ordering::Relaxed)
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(stats.msgs.load(Ordering::Relaxed), 4, "and not again");
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_call_after_a_partial_success_keeps_what_the_broker_took() {
+    let fx = Fixture::new(&[("t.keep", 1)], vec![RouteSpec::out("t.keep")], true);
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Transient("busy".to_string()),
+        SendOutcome::Delivered,
+        SendOutcome::Delivered,
+    ]));
+    // The whole next call fails (a lost connection), the one after succeeds:
+    // the memory of the two taken records survives the reset.
+    fx.driver
+        .script_send(SendScript::Fail(DriverError::transient("closed", "gone")));
+    fx.publish("t.keep", Some(0), &["a", "b", "c"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.keep", 0) == 3).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["b", "c", "a"]);
+    assert_eq!(fx.driver.batch_sizes(), [3, 1, 1]);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[test]
+fn the_delivered_ahead_memory_prunes_by_partition_and_is_capped() {
+    let mut ahead = DeliveredAhead::default();
+    for offset in 5..10 {
+        ahead.insert(0, offset);
+        ahead.insert(1, offset);
+    }
+    ahead.prune_below(0, 8);
+    assert!(
+        !ahead.contains(0, 7),
+        "below the committed offset: forgotten"
+    );
+    assert!(ahead.contains(0, 8));
+    assert!(ahead.contains(1, 5), "another partition is untouched");
+
+    assert_eq!(ahead.enforce_cap(4), 3);
+    assert_eq!(ahead.records.len(), 4);
+    assert!(
+        ahead.contains(0, 8) && ahead.contains(0, 9),
+        "the lowest offsets stay, they are reached first"
+    );
+    ahead.clear();
+    assert!(ahead.records.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2731,10 +2828,11 @@ async fn errors_reconnects_and_dead_letters_of_an_out_route_are_exported() {
         SendOutcome::Permanent("rejected by the broker".to_string()),
         SendOutcome::Delivered,
     ]));
-    fx.driver.script_send(SendScript::Outcomes(vec![
-        SendOutcome::Permanent("rejected by the broker".to_string()),
-        SendOutcome::Delivered,
-    ]));
+    // The retry offers the poison record alone: ok2 was taken the first time.
+    fx.driver
+        .script_send(SendScript::Outcomes(vec![SendOutcome::Permanent(
+            "rejected by the broker".to_string(),
+        )]));
     fx.publish("t.err", Some(0), &["ok0", "poison", "ok2"]);
     let sup = supervisor_without_sweep(&fx);
     assert!(

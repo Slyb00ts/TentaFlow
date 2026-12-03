@@ -20,10 +20,14 @@
 //
 // A `ConsumerHandle` never returns a record twice, so a pump that leaves
 // anything unresolved drops the handle: the next one starts at the committed
-// offset and the unresolved records come again.
+// offset and the unresolved records come again. The ones the external system
+// already took BEHIND the stopping record are remembered (`DeliveredAhead`), so
+// the next round does not send them a second time. Counting: a record counts
+// as delivered once, in the round whose commit moves the offset past it, never
+// when it is skipped.
 // =============================================================================
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,6 +72,49 @@ struct Settled {
 /// The longest pause between two looks at an idle topic.
 const IDLE_POLL_CAP: Duration = Duration::from_secs(1);
 
+/// The records the external system took past the committed offset, as
+/// `(partition, offset)`. A confirmed delivery stays true whatever happens to
+/// the driver, so the memory survives a reset of the connection; it is lost
+/// with the pump and on a change of the led partitions (the next one starts
+/// from the committed offset and sends them again, which at-least-once allows).
+#[derive(Debug, Default)]
+pub(super) struct DeliveredAhead {
+    pub(super) records: BTreeSet<(u32, u64)>,
+}
+
+impl DeliveredAhead {
+    pub(super) fn contains(&self, partition: u32, offset: u64) -> bool {
+        self.records.contains(&(partition, offset))
+    }
+
+    pub(super) fn insert(&mut self, partition: u32, offset: u64) {
+        self.records.insert((partition, offset));
+    }
+
+    /// Forgets the records of `partition` before `next_offset`: the group has
+    /// moved past them.
+    pub(super) fn prune_below(&mut self, partition: u32, next_offset: u64) {
+        self.records
+            .retain(|&(p, o)| p != partition || o >= next_offset);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.records.clear();
+    }
+
+    /// Keeps at most `cap` records (the lowest offsets are the ones the next
+    /// fetch reaches first); a record dropped here is sent again, which is
+    /// only a cost. Returns how many were dropped.
+    pub(super) fn enforce_cap(&mut self, cap: usize) -> usize {
+        let mut dropped = 0;
+        while self.records.len() > cap {
+            self.records.pop_last();
+            dropped += 1;
+        }
+        dropped
+    }
+}
+
 pub async fn run(env: PumpEnv) {
     let mut backoff = Backoff::new();
     let mut open: Option<Open> = None;
@@ -77,6 +124,7 @@ pub async fn run(env: PumpEnv) {
     let topic = env.route.topic.clone();
     let group = env.group();
     let driver_route = env.driver_route();
+    let mut ahead = DeliveredAhead::default();
 
     while !env.cancelled() {
         // What this node leads of the topic, looked at every round: a lost
@@ -85,6 +133,8 @@ pub async fn run(env: PumpEnv) {
             Ok(led) => led,
             Err(BusServiceError::TopicNotFound { .. }) => {
                 open = None;
+                // A topic made again under the name reuses the offsets.
+                ahead.clear();
                 env.stats
                     .record_error("topic_missing", "the topic does not exist", env.now_ms());
                 env.set_state(BridgeState::ConfigInvalid, Some("the topic does not exist"));
@@ -106,6 +156,7 @@ pub async fn run(env: PumpEnv) {
         };
         if led.is_empty() {
             open = None;
+            ahead.clear();
             env.set_state(
                 BridgeState::Idle,
                 Some("this node leads no partition of the topic"),
@@ -131,6 +182,10 @@ pub async fn run(env: PumpEnv) {
         };
         backoff.note_connected(env.clock.now());
 
+        if open.as_ref().is_some_and(|o| o.led != led) {
+            // The lead moved: another node may have read and committed.
+            ahead.clear();
+        }
         if open.as_ref().is_none_or(|o| o.led != led) {
             open = None;
             let svc = env.svc.clone();
@@ -217,6 +272,9 @@ pub async fn run(env: PumpEnv) {
                 ..
             })) => {
                 // Retention overtook the pump: skip the gap, count it.
+                ahead
+                    .records
+                    .retain(|&(p, o)| p != partition || o >= earliest);
                 env.stats.note_data_gap(
                     earliest.saturating_sub(requested),
                     &format!("records of '{topic}'/{partition} were removed by retention"),
@@ -231,6 +289,7 @@ pub async fn run(env: PumpEnv) {
             )) => {
                 // The lead moved: look at what is led now before anything else.
                 open = None;
+                ahead.clear();
                 if env.sleep(Duration::from_millis(50)).await {
                     break;
                 }
@@ -291,11 +350,21 @@ pub async fn run(env: PumpEnv) {
         }
         empty_rounds = 0;
 
-        let (fates, connection_suspect) = send_batch(&env, &driver_route, &driver, &batch).await;
+        let (fates, connection_suspect) =
+            send_batch(&env, &driver_route, &driver, &batch, &ahead).await;
         if connection_suspect {
             env.conn.invalidate(&driver).await;
         }
-        let settled = settle(&env, &handle, &group, &batch, &fates).await;
+        let settled = settle(&env, &handle, &group, &batch, &fates, &mut ahead).await;
+        let dropped = ahead.enforce_cap(env.limits.max_batch_msgs.max(1));
+        if dropped > 0 {
+            tracing::warn!(
+                route = %env.route.route_id,
+                dropped,
+                "bridge out pump: too many delivered records are remembered past the committed \
+                 offset; the oldest are kept, the rest will be sent again"
+            );
+        }
         env.stats.inflight_bytes.store(0, Ordering::Relaxed);
         env.stats
             .record_ok(settled.delivered, settled.delivered_bytes, env.now_ms());
@@ -346,6 +415,7 @@ async fn send_batch(
     route: &super::driver::DriverRoute,
     driver: &Arc<dyn super::driver::BridgeDriver>,
     batch: &FetchedBatch,
+    ahead: &DeliveredAhead,
 ) -> (Vec<Fate>, bool) {
     let mut fates: Vec<Option<Fate>> = vec![None; batch.records.len()];
     // Whether the connection is to be dropped: the driver said it is unusable
@@ -355,6 +425,12 @@ async fn send_batch(
     let mut to_send = Vec::new();
     let mut inflight = 0u64;
     for (i, record) in batch.records.iter().enumerate() {
+        if ahead.contains(record.partition, record.offset) {
+            // The external system took it in an earlier round, behind a record
+            // that stopped the walk.
+            fates[i] = Some(Fate::Delivered);
+            continue;
+        }
         match record_loop_verdict(record, &env.identity, &env.route.mapping) {
             LoopVerdict::Pass => {}
             _ => {
@@ -441,13 +517,16 @@ fn indices_first_transient(fates: &[Option<Fate>]) -> Option<Fate> {
 }
 
 /// Commits the contiguous delivered prefix of every partition and settles
-/// permanent failures (see the module doc for the order).
+/// permanent failures (see the module doc for the order). The records that were
+/// delivered behind the one that stopped a partition are remembered in `ahead`,
+/// the ones the group has moved past are forgotten.
 async fn settle(
     env: &PumpEnv,
     handle: &Arc<ConsumerHandle>,
     group: &str,
     batch: &FetchedBatch,
     fates: &[Fate],
+    ahead: &mut DeliveredAhead,
 ) -> Settled {
     let mut by_partition: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, record) in batch.records.iter().enumerate() {
@@ -459,7 +538,10 @@ async fn settle(
     };
     for (partition, indices) in by_partition {
         let mut prefix: Option<u64> = None;
-        for i in indices {
+        // Where the group stands after this round, and where the walk stopped.
+        let mut committed_to: Option<u64> = None;
+        let mut stopped_at: Option<usize> = None;
+        for (position, &i) in indices.iter().enumerate() {
             let record = &batch.records[i];
             match &fates[i] {
                 Fate::Delivered => {
@@ -469,6 +551,7 @@ async fn settle(
                 }
                 Fate::Transient(_) => {
                     settled.complete = false;
+                    stopped_at = Some(position);
                     break;
                 }
                 Fate::Permanent(message) => {
@@ -478,6 +561,7 @@ async fn settle(
                             settled.complete = false;
                             return settled;
                         }
+                        committed_to = Some(offset);
                     }
                     match report_failure(env, group, record, message).await {
                         Some(DlqOutcome::SentToDlq { .. }) => {
@@ -494,10 +578,12 @@ async fn settle(
                             settled.retry_wait =
                                 Some(settled.retry_wait.map_or(wait, |w| w.max(wait)));
                             settled.complete = false;
+                            stopped_at = Some(position);
                             break;
                         }
                         _ => {
                             settled.complete = false;
+                            stopped_at = Some(position);
                             break;
                         }
                     }
@@ -505,8 +591,20 @@ async fn settle(
             }
         }
         if let Some(offset) = prefix {
-            if !commit(handle, &env.route.topic, partition, offset).await {
+            if commit(handle, &env.route.topic, partition, offset).await {
+                committed_to = Some(offset);
+            } else {
                 settled.complete = false;
+            }
+        }
+        if let Some(offset) = committed_to {
+            ahead.prune_below(partition, offset);
+        }
+        if let Some(position) = stopped_at {
+            for &i in &indices[position + 1..] {
+                if fates[i] == Fate::Delivered {
+                    ahead.insert(partition, batch.records[i].offset);
+                }
             }
         }
     }
