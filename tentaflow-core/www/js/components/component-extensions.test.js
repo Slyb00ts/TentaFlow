@@ -930,6 +930,7 @@ test('tf-agent-activity: a question with choices also takes an answer of the use
   });
   const card = w.querySelector('.tf-aa-card-question');
   assert.match(card.querySelector('.tf-aa-card-head').textContent, /^Asystent pyta…$/);
+  assert.match(w.querySelector('.tf-aa-line').textContent, /^Asystent pyta…$/);
   const input = card.querySelector('[data-question-input]');
   assert.ok(input, 'free answer beside the choices');
   const seen = [];

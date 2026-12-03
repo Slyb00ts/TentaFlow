@@ -636,8 +636,7 @@ class TfAgentActivity extends HTMLElement {
   _waitingLine() {
     for (const run of this._runs.values()) {
       if (run.status === 'waiting_user') {
-        const who = runLabel(run);
-        return `${who} ${this._labels.asks}`;
+        return `${this._askerLabel(run)} ${this._labels.asks}`;
       }
     }
     return this._labels.idle;
@@ -653,6 +652,12 @@ class TfAgentActivity extends HTMLElement {
     return cards.join('');
   }
 
+  // Who asks the user. A conversation's own run carries no agent name, and
+  // its start time (what a run row falls back to) says nothing to the person asked.
+  _askerLabel(run) {
+    return run.agent || this._labels.assistant;
+  }
+
   _renderQuestionCard(run) {
     const q = run.question;
     const choices = (q.choices || []).slice(0, 4).map((c) =>
@@ -664,11 +669,8 @@ class TfAgentActivity extends HTMLElement {
           <input type="text" class="tf-aa-q-input" data-question-input placeholder="${esc(this._labels.question_placeholder)}" />
           <tf-button variant="primary" data-action="send-question">${esc(this._labels.question_send)}</tf-button>
         </div>`;
-    // A conversation's own run carries no agent name; its start time says
-    // nothing to the person asked.
-    const who = run.agent || this._labels.assistant;
     return `<div class="tf-aa-card tf-aa-card-question" data-run="${esc(run.runId)}" data-interaction="${esc(q.interactionId)}">
-      <div class="tf-aa-card-head">${esc(who)} ${esc(this._labels.asks)}</div>
+      <div class="tf-aa-card-head">${esc(this._askerLabel(run))} ${esc(this._labels.asks)}</div>
       <div class="tf-aa-card-body">${esc(q.question)}</div>
       ${choices ? `<div class="tf-aa-choices">${choices}</div>` : ''}
       ${freeText}
