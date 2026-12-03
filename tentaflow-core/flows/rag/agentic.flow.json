@@ -167,6 +167,7 @@
       "type": "conversation_history",
       "config": {
         "require_session": false,
+        "turn_in_payload": true,
         "window_agent_id": "00000000-0000-4000-8000-000000000091",
         "window_share": 0.25
       },

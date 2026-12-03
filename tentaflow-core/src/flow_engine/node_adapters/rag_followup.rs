@@ -683,11 +683,11 @@ mod tests {
             .unwrap();
         let context = finalized.payload.as_text().unwrap();
         assert!(
-            context.starts_with("Pytanie: Zrób z tego tabelę.\n"),
+            context.contains("Wcześniejsze odpowiedzi w tej rozmowie"),
             "{context}"
         );
         assert!(
-            context.contains("Wcześniejsze odpowiedzi w tej rozmowie"),
+            context.ends_with("\n\nPytanie: Zrób z tego tabelę.\n"),
             "{context}"
         );
         assert!(

@@ -183,6 +183,28 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
             }
             None => Vec::new(),
         };
+        // A chat stores the user's message before the run starts, so the window
+        // ends with it. A flow that renders that message into its payload (the
+        // RAG answer reads fragments first and the question last) opts out of
+        // the stored copy with `turn_in_payload`: the model then gets ONE user
+        // turn for it instead of the bare message followed by the payload. The
+        // earlier turns stay byte-identical, so the prompt prefix a model server
+        // caches is unchanged.
+        if super::setting_bool(node, "turn_in_payload", false) {
+            let own = ctx
+                .initial_envelope
+                .payload
+                .as_text()
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            if own.is_some_and(|own| {
+                history.last().is_some_and(|m| {
+                    m.role == ChatRole::User && m.text().map(str::trim) == Some(own)
+                })
+            }) {
+                history.pop();
+            }
+        }
         // The window is cut by count, so it can open on tool results whose
         // assistant call fell outside it. A result with no call before it is
         // refused by strict backends ("tool message must follow tool_calls").
@@ -350,6 +372,74 @@ mod tests {
         );
         // Read node never writes.
         assert_eq!(*fake.appended.lock().unwrap(), 0);
+    }
+
+    /// A flow that renders the user's message into its payload (the RAG
+    /// answer: fragments, then the question) replays the conversation without
+    /// the copy of that message the chat stored before the run, so the model
+    /// gets one user turn for it; the earlier turns are replayed unchanged.
+    #[tokio::test]
+    async fn a_turn_rendered_into_the_payload_is_not_replayed_twice() {
+        use crate::flow_engine::node_adapters::llm::LlmNodeAdapter;
+        async fn replay(config: serde_json::Value, stored_last: &str) -> FlowEnvelope {
+            let mut ctx = stub_ctx();
+            ctx.session_id = Some("s".into());
+            let mut initial = FlowEnvelope::empty();
+            initial.payload = FlowValue::Text("Jaka jest stawka?".into());
+            ctx.initial_envelope = Arc::new(initial);
+            ctx.history = Arc::new(FakeHistory {
+                messages: vec![
+                    ChatMessage::user("Co to za ustawa?"),
+                    ChatMessage::assistant("Ustawa o podatku [1]."),
+                    ChatMessage::user(stored_last),
+                ],
+                appended: Mutex::new(0),
+            });
+            let mut env = FlowEnvelope::empty();
+            env.payload = FlowValue::Text(
+                "Kontekst (zakumulowane pasaże):\n=== Fragment [F1] - plik: a.pdf ===\n12%\n\n\
+                 Pytanie: Jaka jest stawka?\n"
+                    .into(),
+            );
+            ConversationHistoryNodeAdapter::new()
+                .execute(&node(config), &[input(env)], &ctx)
+                .await
+                .unwrap()
+        }
+        let user_turns = |out: &FlowEnvelope| -> Vec<String> {
+            let mut messages = out.context.messages.clone();
+            messages.extend(LlmNodeAdapter::payload_user_message(
+                out,
+                &out.context.messages,
+            ));
+            messages
+                .iter()
+                .filter(|m| m.role == ChatRole::User)
+                .map(|m| m.text().unwrap_or_default().to_string())
+                .collect()
+        };
+
+        let out = replay(json!({"turn_in_payload": true}), " Jaka jest stawka? ").await;
+        let texts: Vec<_> = out
+            .context
+            .messages
+            .iter()
+            .map(|m| m.text().unwrap())
+            .collect();
+        assert_eq!(texts, ["Co to za ustawa?", "Ustawa o podatku [1]."]);
+        assert_eq!(out.meta[HISTORY_BASE_LEN_META], serde_json::json!(2));
+        let users = user_turns(&out);
+        assert_eq!(users.len(), 2);
+        assert!(users[1].ends_with("Pytanie: Jaka jest stawka?\n"));
+
+        // A last message that is not this run's own stays history.
+        let out = replay(json!({"turn_in_payload": true}), "Inne pytanie").await;
+        assert_eq!(out.context.messages.len(), 3);
+
+        // Without the opt-in the stored message is replayed as before.
+        let out = replay(json!({}), "Jaka jest stawka?").await;
+        assert_eq!(out.context.messages.len(), 3);
+        assert_eq!(user_turns(&out).len(), 3);
     }
 
     #[tokio::test]

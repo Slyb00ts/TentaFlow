@@ -398,6 +398,11 @@ pub(crate) struct ContextExtras<'a> {
 /// With `file_notes` (`note_key` → one line about the file) the fragments are
 /// preceded by the files section; the second value is that section and
 /// the third how many of `accumulated` the budget let in.
+///
+/// The question comes LAST, after everything it is to be answered from: a
+/// model with a short sliding attention window and few global layers (Gemma)
+/// reads a question placed before thousands of characters of fragments much
+/// worse than one that closes the turn.
 fn build_context_text(
     question: &str,
     accumulated: &[Value],
@@ -406,13 +411,12 @@ fn build_context_text(
     extras: ContextExtras<'_>,
 ) -> (String, String, usize) {
     const FRAGMENTS_HEADER: &str = "Kontekst (zakumulowane pasaże):\n";
-    let mut head = format!("Pytanie: {question}\n");
+    let mut tail = format!("Pytanie: {question}\n");
     if let Some(query) = extras.search_query.filter(|q| q.trim() != question.trim()) {
-        head.push_str(&format!("Pytanie uzupełnione z rozmowy: {query}\n"));
+        tail.push_str(&format!("Pytanie uzupełnione z rozmowy: {query}\n"));
     }
-    head.push('\n');
     let mut body = String::new();
-    let mut used = head.chars().count() + FRAGMENTS_HEADER.chars().count();
+    let mut used = tail.chars().count() + FRAGMENTS_HEADER.chars().count();
     let mut rendered = 0;
     for (i, p) in accumulated.iter().enumerate() {
         // Passages arrive best first, so the budget drops the weakest ones; the
@@ -444,8 +448,13 @@ fn build_context_text(
         .map(|notes| files_section(&accumulated[..rendered], notes))
         .unwrap_or_default();
     let answers = earlier_answers_section(extras.earlier_answers, &accumulated[..rendered]);
+    // Every fragment ends with a blank line; without one the question still
+    // stands apart from the header.
+    if body.is_empty() {
+        body.push('\n');
+    }
     (
-        format!("{head}{files}{answers}{FRAGMENTS_HEADER}{body}"),
+        format!("{files}{answers}{FRAGMENTS_HEADER}{body}{tail}"),
         files,
         rendered,
     )
@@ -1104,8 +1113,9 @@ mod tests {
         assert_eq!(cites[0]["doc_id"], "d1");
         // Payload to kontekst dla finalnego LLM (pytanie + pasaże).
         let ctx_text = out.payload.as_text().unwrap();
-        assert!(ctx_text.contains("Pytanie: Q"));
         assert!(ctx_text.contains("p1") && ctx_text.contains("p2"));
+        // The question closes the context, after every fragment.
+        assert!(ctx_text.ends_with("p2\n\nPytanie: Q\n"), "{ctx_text}");
         assert!(!ctx_text.contains("a - r → b"));
         // A caller that chose no terminal shape gets the citation block - a
         // blocking RAG answer stripped of its citations is what the shell
@@ -1173,6 +1183,27 @@ mod tests {
         assert!(text.contains("=== Fragment [F2] - plik: d2 ===\nu\n"));
     }
 
+    /// The question, and the one the search completed from the conversation,
+    /// close the context: the model reads them right before it answers.
+    #[test]
+    fn the_question_closes_the_context() {
+        let passages = vec![json!({"doc_id": "d1", "chunk_index": 0, "text": "t", "path": "a.pdf"})];
+        let extras = ContextExtras {
+            search_query: Some("Jaki jest termin w aneksie z 2023 r.?"),
+            earlier_answers: &[],
+        };
+        let (text, _, _) = build_context_text("A w tym drugim?", &passages, DEFAULT_MAX_CONTEXT_CHARS, None, extras);
+        assert_eq!(
+            text,
+            "Kontekst (zakumulowane pasaże):\n=== Fragment [F1] - plik: a.pdf ===\nt\n\n\
+             Pytanie: A w tym drugim?\n\
+             Pytanie uzupełnione z rozmowy: Jaki jest termin w aneksie z 2023 r.?\n"
+        );
+        let (empty, _, rendered) = build_context_text("q", &[], DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
+        assert_eq!(rendered, 0);
+        assert_eq!(empty, "Kontekst (zakumulowane pasaże):\n\nPytanie: q\n");
+    }
+
     /// Every file with a fragment in the context is named once, with its line
     /// when its summary gave one; project-wide passages and fragments the
     /// budget cut are not files of this context. The fragment labels stay the
@@ -1199,8 +1230,9 @@ mod tests {
         assert_eq!(files.matches("D20212105.pdf").count(), 1);
         assert!(!files.contains("source overview"));
         assert!(!files.contains('['));
-        assert!(text.starts_with(&format!("Pytanie: q\n\n{files}Kontekst")));
+        assert!(text.starts_with(&format!("{files}Kontekst")), "{text}");
         assert!(text.find(&files).unwrap() < text.find("=== Fragment [F1]").unwrap());
+        assert!(text.ends_with("bez streszczenia\n\nPytanie: q\n"), "{text}");
 
         // A fragment the budget left out names no file.
         passages.push(json!({"doc_id": "z", "chunk_index": 0, "text": "y".repeat(40_000), "path": "late.pdf"}));
@@ -1212,7 +1244,9 @@ mod tests {
         // Without notes the context is the fragments alone.
         let (text, files, _) = build_context_text("q", &passages[..2], DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
         assert!(files.is_empty());
-        assert!(text.starts_with("Pytanie: q\n\nKontekst"));
+        assert!(text.starts_with("Kontekst"), "{text}");
+        assert!(text.ends_with("\n\nPytanie: q\n"), "{text}");
+        assert_eq!(text.matches("Pytanie:").count(), 1);
     }
 
     /// Without a knowledge source no summary can be read: the files are still

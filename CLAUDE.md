@@ -981,7 +981,11 @@ limit only caps) - never from an assumed 32k. The search itself is ONE plain sea
 (`embeddings` → `vector` dense+BM25 [+TentaGraf] → `reranker` → `rag_accumulate`); a `condition`
 on `rerank_top_score` answers straight from those fragments when the best one is sure enough,
 otherwise agent `rag-badacz` (tool harness flow, `core.knowledge_*` tools) adds what is missing;
-then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The old
+then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The answer gets
+ONE user turn for the current question: file notes, earlier answers and fragments first, the
+question LAST (Gemma's sliding window reads a question before 13k characters of fragments badly);
+the chat stores the message before the run, so the history node's `turn_in_payload` drops that
+stored copy, and the earlier turns stay a byte-stable prefix. The old
 agent-less search flow (`core:rag-query`: planner, judge, answer check, repair round, graph
 seed/facts blocks) was retired by v217: its row stays as an unpublished draft because
 `flow_executions.flow_id` has no cascade; a user flow still using one of its blocks fails
