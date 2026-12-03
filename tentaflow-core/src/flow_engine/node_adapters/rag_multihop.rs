@@ -260,10 +260,6 @@ fn passages_from_meta(envelope: &FlowEnvelope, key: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Meta key: the files section the answer model read, kept so the figure check
-/// of the answer accepts a date the model took from a file's description.
-pub const META_FILE_NOTES: &str = "rag_file_notes";
-
 /// Longest description of one file in the files section.
 const FILE_NOTE_CHARS: usize = 240;
 
@@ -831,7 +827,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .entry(META_ORIGINAL_QUESTION.to_string())
             .or_insert_with(|| Value::String(question.clone()));
         let notes = file_notes(ctx, &accumulated);
-        let (context, files, rendered) = build_context_text(
+        let (context, _, rendered) = build_context_text(
             &question,
             &accumulated,
             fragment_chars,
@@ -841,35 +837,13 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
                 earlier_answers: &earlier,
             },
         );
-        if files.is_empty() {
-            out.meta.remove(META_FILE_NOTES);
-        } else {
-            out.meta
-                .insert(META_FILE_NOTES.to_string(), Value::String(files));
-        }
         out.payload = FlowValue::Text(context);
-        // What the answer read is what its figures are checked against.
-        if earlier.is_empty() {
-            out.meta.remove(META_EARLIER_ANSWERS);
-        } else {
-            out.meta
-                .insert(META_EARLIER_ANSWERS.to_string(), Value::Array(earlier));
-        }
 
         // The answer's sources are the passages its context shows; the output
         // block emits them from `rag_citations`.
         accumulated.truncate(rendered);
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
-
-        // The chat checks the figures of the answer against these fragments
-        // and replaces an answer that fails with this text; empty = no check.
-        if let Some(notice) = node.config.get("unconfirmed_notice").and_then(|v| v.as_str()) {
-            out.meta.insert(
-                crate::project_studio::citations::UNCONFIRMED_NOTICE_META.to_string(),
-                Value::String(notice.to_string()),
-            );
-        }
 
         // Terminal shape of the shared RAG shell. A caller that did not choose
         // one gets the citation block, because a blocking RAG answer stripped
@@ -1250,9 +1224,9 @@ mod tests {
     }
 
     /// Without a knowledge source no summary can be read: the files are still
-    /// listed, bare, and the section is kept for the figure check.
+    /// listed, bare.
     #[tokio::test]
-    async fn finalize_lists_the_files_without_a_source_and_keeps_the_section() {
+    async fn finalize_lists_the_files_without_a_source() {
         let mut env = FlowEnvelope::empty();
         env.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Q"));
         env.meta.insert(
@@ -1263,9 +1237,8 @@ mod tests {
             .execute(&node("rag_finalize"), &[input(env)], &stub_ctx())
             .await
             .unwrap();
-        let files = out.meta[META_FILE_NOTES].as_str().unwrap();
-        assert!(files.ends_with("- a.pdf\n\n"), "{files}");
-        assert!(out.payload.as_text().unwrap().contains(files));
+        let context = out.payload.as_text().unwrap();
+        assert!(context.contains("- a.pdf\n\n"), "{context}");
     }
 
     /// With a knowledge source bound to the run, each file gets the opening
@@ -1318,7 +1291,7 @@ mod tests {
             .execute(&node("rag_finalize"), &[input(env)], &ctx)
             .await
             .unwrap();
-        let files = out.meta[META_FILE_NOTES].as_str().unwrap();
+        let files = out.payload.as_text().unwrap();
         assert!(
             files.contains("- a.pdf - Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy.\n"),
             "{files}"

@@ -972,8 +972,8 @@ never dropped, newest turns whole) writes `meta.rag_followup`. `continue` skips 
 `condition` into `join`; the context is every passage the session's answers cited
 (`citations_json`, newest first, deduplicated) plus those answers, their footnotes relabelled to the
 new `[F#]`. `search` puts a self-contained `rag_search_query` in the payload (embeddings, BM25,
-TentaGraf, reranker, `rag-badacz` read it) while `rag_original_question` stays what the answer and
-the figure check refer to. No session, no earlier answer, a `KnowledgeSet` run, no cited fragment
+TentaGraf, reranker, `rag-badacz` read it) while `rag_original_question` stays what the answer refers
+to. No session, no earlier answer, a `KnowledgeSet` run, no cited fragment
 or an unreadable decision = plain search with the message, never a failed turn. Budgets of
 `rag_followup`, `rag_finalize` and `conversation_history` come from the window of the model they
 feed (`window_agent_id` + `window_share`; `context_tokens` replaces the window as given; a fixed
@@ -1006,13 +1006,11 @@ fragments the model was given: a number outside the list is removed, a reference
 and markdown links are left alone. The stored `citations_json` holds only the cited fragments,
 each with its number under `n`, and the `citations` stream chunk carries the corrected text.
 
-**Figures of an answer** (`citations::confirm_figures`). After the footnotes are settled the chat
-reads every figure of the answer (amounts with their thousands grouping, rates, years, article
-numbers; single digits, list markers and footnotes excepted) and looks for it in the fragments the
-model was given, the file notes and the question. One that stands in none of them replaces the whole
-answer with the `unconfirmed_notice` of the search flow's `rag_finalize` block (carried in
-`meta["rag_unconfirmed_notice"]`; empty = no check). It needs no model, and it is what catches a
-model answering from memory with the right fragment in front of it.
+**No figure gate on answers.** Nothing compares the figures of an answer with the fragments by
+pattern: a sum, a difference, a count of days or an amount written with another thousands
+separator stands in no fragment and is right. The removed check replaced correct answers of a 31B
+model with a refusal. Getting figures right is the model's reasoning - prompts and fine-tuning -
+not a regex in the harness.
 
 **Flow runs on the Events log.** Every block reports start, end and input/output - members of a
 loop round too, once per round (`execute_subdag`); the region's entry is the exception, its id

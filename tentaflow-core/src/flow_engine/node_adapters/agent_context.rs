@@ -83,19 +83,6 @@ pub const ANSWER_TOOL_PARAM: &str = "answer_with_tool";
 /// Meta key carrying [`ANSWER_TOOL_PARAM`] to `tool_exec`.
 pub const ANSWER_TOOL_META: &str = "harness_answer_tool";
 
-/// Key of `agents.params_json` holding the warning appended to an answer
-/// written from delegated results when it states a figure neither those
-/// results nor the user's messages hold; `{figures}` is their list. Empty or
-/// absent = no check.
-pub const FIGURE_NOTICE_PARAM: &str = "unconfirmed_figures_notice";
-
-/// Meta key carrying [`FIGURE_NOTICE_PARAM`] to `tool_exec`.
-pub const FIGURE_NOTICE_META: &str = "harness_figure_notice";
-
-/// Meta flag of a turn that received delegated results: its answer is the one
-/// written from them.
-pub const RESULTS_DELIVERED_META: &str = "harness_results_delivered";
-
 /// Meta flag of a run this block opened for the turn itself, as opposed to a
 /// run a spawn handed down. `persist_turn` settles such a run.
 pub const TURN_OWNED_RUN_META: &str = "agent_run_turn_owned";
@@ -589,7 +576,6 @@ impl NodeAdapter for AgentContextNodeAdapter {
         // them delivered. This is the point
         // where "go check what your background tasks produced" happens without a
         // live agent_wait.
-        let delivered = delegated_results.is_some();
         if let Some((note, runs)) = delegated_results {
             Self::deliver_results(&mut out, note, &runs);
         }
@@ -605,23 +591,11 @@ impl NodeAdapter for AgentContextNodeAdapter {
                 .filter(|s| !s.is_empty())
                 .map(|s| serde_json::Value::String(s.to_string()))
         };
-        for (param, meta) in [
-            (ANSWER_TOOL_PARAM, ANSWER_TOOL_META),
-            (FIGURE_NOTICE_PARAM, FIGURE_NOTICE_META),
-        ] {
-            match param_text(param) {
-                Some(value) => out.meta.insert(meta.into(), value),
-                None => out.meta.remove(meta),
-            };
-        }
-        if delivered {
-            out.meta
-                .insert(RESULTS_DELIVERED_META.into(), serde_json::Value::Bool(true));
-        } else {
-            out.meta.remove(RESULTS_DELIVERED_META);
-        }
+        match param_text(ANSWER_TOOL_PARAM) {
+            Some(value) => out.meta.insert(ANSWER_TOOL_META.into(), value),
+            None => out.meta.remove(ANSWER_TOOL_META),
+        };
         out.meta.remove(super::tool_exec::ANSWER_TOOL_OUTPUTS_META);
-        out.meta.remove(super::tool_exec::ANSWER_TAIL_META);
 
         // Harness signals live in envelope.meta: they are engine plumbing
         // exchanged between harness blocks (agent_context → llm → tool_exec →
@@ -1724,7 +1698,7 @@ mod tests {
             "relay",
             "Relays a search.",
             r#"["core.skill_view"]"#,
-            r#"{"answer_with_tool":"flow.knowledge_ask","unconfirmed_figures_notice":"Uwaga: {figures}"}"#,
+            r#"{"answer_with_tool":"flow.knowledge_ask"}"#,
             0,
             None,
         );
@@ -1750,40 +1724,15 @@ mod tests {
 
         let relay = primed(RELAY, Vec::new()).await;
         assert_eq!(relay.meta[ANSWER_TOOL_META], json!("flow.knowledge_ask"));
-        assert_eq!(relay.meta[FIGURE_NOTICE_META], json!("Uwaga: {figures}"));
-        assert!(!relay.meta.contains_key(RESULTS_DELIVERED_META));
-
-        repository::enqueue_mailbox(
-            &pool,
-            &crate::db::models::NewAgentMailboxEntry {
-                id: "mb-answer",
-                run_id: "child-answer",
-                target_session_id: Some("sess-answer"),
-                target_agent_id: Some(RELAY),
-                payload: "Project: P\n12%",
-            },
-        )
-        .expect("enqueue");
-        let delivered = primed(RELAY, Vec::new()).await;
-        assert_eq!(delivered.meta[RESULTS_DELIVERED_META], json!(true));
 
         // A nested agent gets its caller's meta: none of it may carry over.
-        use super::super::tool_exec::{ANSWER_TAIL_META, ANSWER_TOOL_OUTPUTS_META};
+        use super::super::tool_exec::ANSWER_TOOL_OUTPUTS_META;
         let inherited = vec![
-            (ANSWER_TOOL_META, delivered.meta[ANSWER_TOOL_META].clone()),
-            (FIGURE_NOTICE_META, delivered.meta[FIGURE_NOTICE_META].clone()),
-            (RESULTS_DELIVERED_META, json!(true)),
+            (ANSWER_TOOL_META, relay.meta[ANSWER_TOOL_META].clone()),
             (ANSWER_TOOL_OUTPUTS_META, json!(["old"])),
-            (ANSWER_TAIL_META, json!("old")),
         ];
         let plain = primed(PLAIN, inherited).await;
-        for key in [
-            ANSWER_TOOL_META,
-            FIGURE_NOTICE_META,
-            RESULTS_DELIVERED_META,
-            ANSWER_TOOL_OUTPUTS_META,
-            ANSWER_TAIL_META,
-        ] {
+        for key in [ANSWER_TOOL_META, ANSWER_TOOL_OUTPUTS_META] {
             assert!(!plain.meta.contains_key(key), "{key} leaked");
         }
     }

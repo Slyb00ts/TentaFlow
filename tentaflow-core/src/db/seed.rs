@@ -1149,16 +1149,16 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Dokłada fragmenty z wyszukiwania (po rerankingu) do zebranych wcześniej, usuwa powtórzenia, sortuje od najlepszego i pilnuje limitów. Na wyjściu daje tekst „pytanie + ponumerowane fragmenty” dla następnego kroku (np. warunku lub agenta badacza).",
             r#"{"max_passages":20,"max_context_chars":32000}"#,
             "layers",
-            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000},"unconfirmed_notice":{"type":"string","format":"textarea","title":"Komunikat przy niepotwierdzonych liczbach","description":"Czat sprawdza każdą liczbę odpowiedzi (kwoty, stawki, lata, numery artykułów) z fragmentami, które dostał model, i z pytaniem. Gdy któraś nie występuje w żadnym z nich, zamiast odpowiedzi pokazuje ten tekst; {figures} zastępuje lista takich liczb. Puste = bez sprawdzania","default":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."}},"order":["max_passages","max_context_chars","unconfirmed_notice"]}"#,
+            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000}},"order":["max_passages","max_context_chars"]}"#,
         ),
         (
             "rag_finalize",
             "transform",
             "Ułóż kontekst odpowiedzi",
-            "Po wyszukiwaniu składa końcowy kontekst dla modelu odpowiadającego: pytanie użytkownika i ponumerowane fragmenty z nazwami plików. Te same fragmenty stają się listą źródeł odpowiedzi i miarą dla liczb, które odpowiedź podaje.",
-            r#"{"max_passages":20,"max_context_chars":32000,"unconfirmed_notice":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."}"#,
+            "Po wyszukiwaniu składa końcowy kontekst dla modelu odpowiadającego: pytanie użytkownika i ponumerowane fragmenty z nazwami plików. Te same fragmenty stają się listą źródeł odpowiedzi.",
+            r#"{"max_passages":20,"max_context_chars":32000}"#,
             "file-text",
-            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000},"unconfirmed_notice":{"type":"string","format":"textarea","title":"Komunikat przy niepotwierdzonych liczbach","description":"Czat sprawdza każdą liczbę odpowiedzi (kwoty, stawki, lata, numery artykułów) z fragmentami, które dostał model, i z pytaniem. Gdy któraś nie występuje w żadnym z nich, zamiast odpowiedzi pokazuje ten tekst; {figures} zastępuje lista takich liczb. Puste = bez sprawdzania","default":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."},"window_agent_id":{"type":"string","title":"Agent, którego okno dzieli blok","title_key":"flows_config.window_agent","description":"Agent, do którego trafia wynik bloku: jego model, limit odpowiedzi i prompt wyznaczają, ile tekstu zmieści się w oknie","description_key":"flows_config.window_agent_hint","dynamic_enum":{"source":"agents"}},"window_share":{"type":"number","title":"Udział w oknie modelu","title_key":"flows_config.window_share","description":"Jaką część okna agenta (po odjęciu promptu i odpowiedzi) blok może wypełnić. Puste = stałe limity bloku; ustawione = limity bloku są tylko górną granicą","description_key":"flows_config.window_share_hint","minimum":0,"maximum":1},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000}},"order":["max_passages","max_context_chars","unconfirmed_notice","window_agent_id","window_share","context_tokens"]}"#,
+            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000},"window_agent_id":{"type":"string","title":"Agent, którego okno dzieli blok","title_key":"flows_config.window_agent","description":"Agent, do którego trafia wynik bloku: jego model, limit odpowiedzi i prompt wyznaczają, ile tekstu zmieści się w oknie","description_key":"flows_config.window_agent_hint","dynamic_enum":{"source":"agents"}},"window_share":{"type":"number","title":"Udział w oknie modelu","title_key":"flows_config.window_share","description":"Jaką część okna agenta (po odjęciu promptu i odpowiedzi) blok może wypełnić. Puste = stałe limity bloku; ustawione = limity bloku są tylko górną granicą","description_key":"flows_config.window_share_hint","minimum":0,"maximum":1},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000}},"order":["max_passages","max_context_chars","window_agent_id","window_share","context_tokens"]}"#,
         ),
         // `commit_mode` deliberately offers no "explicit" option: no flow node
         // commits offsets, so `ConsumeConfig::from_config` rejects that value.
@@ -2136,18 +2136,21 @@ Gdy kończysz, odpowiedz jednym słowem: GOTOWE. Niczego nie streszczaj ani nie 
 /// Fixed UUID of the answering agent the platform search flow pins.
 pub const RAG_ANSWER_AGENT_ID: &str = "00000000-0000-4000-8000-000000000091";
 
-const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Gdy fragmenty pochodzą z kilku projektów, nagłówek ma postać „=== Fragment [F2] - projekt: …, plik: … ===”: przy każdym twierdzeniu napisz, którego projektu dotyczy, i nie łącz w jedno twierdzenie faktów z różnych projektów, jakby mówiły o tym samym. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.";
+const RAG_ANSWER_AGENT_PROMPT: &str = "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Gdy fragmenty pochodzą z kilku projektów, nagłówek ma postać „=== Fragment [F2] - projekt: …, plik: … ===”: przy każdym twierdzeniu napisz, którego projektu dotyczy, i nie łącz w jedno twierdzenie faktów z różnych projektów, jakby mówiły o tym samym. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Gdy pytanie odwołuje się do wcześniejszej odpowiedzi w tej rozmowie („porównaj to z…”, „a jak to się ma do…”, „czy to się zgadza z…”), zestaw obie strony: przytocz wartość z tamtej odpowiedzi obok tego, co kontekst mówi o nowej rzeczy, i dopiero wtedy je porównaj. Nie pomijaj wcześniejszej wartości tylko dlatego, że nie ma jej w obecnych fragmentach. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.";
 
 /// Answer prompts this seed wrote before. The first named no answer language,
 /// so a question in English met Polish instructions and Polish fragments and
 /// got a Polish answer; the second still pointed at the knowledge-graph facts
 /// and the file-list fragment, which the search context no longer carries; the
-/// third did not know fragments of several projects can share one context. A
-/// row still equal to one of them is the seed's, not an admin's.
-const RAG_ANSWER_AGENT_SEEDED_PROMPTS: [&str; 3] = [
+/// third did not know fragments of several projects can share one context; the
+/// fourth answered "compare that with X" with X alone, leaving out the value
+/// of the earlier answer it was to be compared with. A row still equal to one
+/// of them is the seed's, not an admin's.
+const RAG_ANSWER_AGENT_SEEDED_PROMPTS: [&str; 4] = [
     "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam.",
     "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Sekcja „Fakty z grafu wiedzy” nie ma numerów - to podpowiedź, co się z czym wiąże; twierdzenie cytuj oznaczeniem fragmentu, który je potwierdza. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Fragment „Pliki projektu” zawiera tylko skrócone początki streszczeń (wpis zakończony znakiem […] jest ucięty): nie dopowiadaj z niego szczegółów, których tam nie ma - oprzyj się na innych fragmentach albo napisz, że nie wiesz. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.",
     "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.",
+    "Jesteś asystentem RAG. Odpowiadaj WYŁĄCZNIE na podstawie dostarczonego kontekstu (zebrane fragmenty, numerowane [i], z nazwą pliku). Jeśli kontekst nie zawiera niczego na temat pytania, napisz wprost, że nie wiesz. Gdy pytanie jest ogólne (przegląd dokumentów, streszczenie, porównanie, „o co mogę zapytać”) albo kontekst odpowiada tylko na jego część, podaj to, co kontekst zawiera, i powiedz wprost, czego w nim brakuje - samo „nie wiem” jest wtedy błędem. Po każdym twierdzeniu wskaż źródło oznaczeniem fragmentu w nawiasie kwadratowym, np. [F2] albo [F2][F5]. Oznaczenie bierz WYŁĄCZNIE z nagłówka „=== Fragment [F2] - plik: … ===” fragmentu, z którego pochodzi twierdzenie, i przepisuj je razem z literą F. Gdy fragmenty pochodzą z kilku projektów, nagłówek ma postać „=== Fragment [F2] - projekt: …, plik: … ===”: przy każdym twierdzeniu napisz, którego projektu dotyczy, i nie łącz w jedno twierdzenie faktów z różnych projektów, jakby mówiły o tym samym. Liczby w treści fragmentu (numery rozdziałów, punktów list, rysunków) nie są oznaczeniami źródeł. W nawiasie kwadratowym przypisu stoi tylko oznaczenie: nigdy nazwa pliku ani inny opis. Gdy kontekst nie zawiera niczego na temat pytania, napisz to jednym zdaniem i nie dodawaj żadnych przypisów. Dokument może nazywać rzecz inaczej niż pytanie: nazwą urzędową, numerem przepisu albo punktu, skrótem zamiast nazwy potocznej. Gdy fragment mówi o tym, o co pytano, choć innymi słowami, odpowiedz tym, co w nim stoi, i powiedz, jak dokument to nazywa - brak słów pytania we fragmencie nie jest powodem, by napisać, że nie wiesz. Nie zmyślaj faktów spoza kontekstu. Odpowiadaj tylko na to, o co pytano: pomijaj fragmenty, które nie dotyczą pytania, i nie streszczaj całego kontekstu. Nie wymyślaj linków ani adresów URL. Nie dopisuj na końcu listy źródeł ani identyfikatorów plików - system pokaże źródła sam. Pisz odpowiedź w języku, w którym zadano pytanie (pytanie po angielsku - odpowiedź po angielsku), także wtedy, gdy fragmenty i te instrukcje są po polsku; nazwy własne, tytuły dokumentów i dosłownie cytowane brzmienie przepisów zostaw w oryginale.",
 ];
 
 /// What a RAG agent must not obey. The harness default speaks of tool results
@@ -2370,8 +2373,9 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             "Pisze końcową odpowiedź wyłącznie na podstawie zebranych fragmentów, ze wskazaniem źródeł; gdy kontekst nie zawiera odpowiedzi, mówi to wprost.",
             RAG_ANSWER_AGENT_PROMPT,
             // The two agents that weigh an answer against its fragments are
-            // the only RAG steps that reason first: it removed nearly every
-            // false "unconfirmed" notice, at a fifth more time per question.
+            // the only RAG steps that reason first: it nearly removed answers
+            // stating a figure their fragments did not hold, at a fifth more
+            // time per question.
             // A model without a thinking switch ignores the level.
             r#"{"temperature":0,"max_tokens":16384,"reasoning_effort":"high"}"#,
         ),
@@ -3102,13 +3106,18 @@ const GENERAL_AGENT_DELEGATE_ONLY_PROMPT: &str = concat!(
 );
 
 /// Parameters of a freshly seeded `general`: its delegates' tools are withheld
-/// until their results are back (`agent_context::DELEGATE_FIRST_PARAM`), and an
-/// answer written from those results is checked figure by figure against them
-/// (`agent_context::FIGURE_NOTICE_PARAM`). The temperature is its own: at the
-/// model's recommended 1.0 a small model delegated a question in 4 runs of 8
-/// and answered "I cannot check that" or made results up in the rest, at 0.3
-/// in 10 of 10; it stays above zero because this agent also just talks.
-const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym.","temperature":0.3}"#;
+/// until their results are back (`agent_context::DELEGATE_FIRST_PARAM`). The
+/// temperature is its own: at the model's recommended 1.0 a small model
+/// delegated a question in 4 runs of 8 and answered "I cannot check that" or
+/// made results up in the rest, at 0.3 in 10 of 10; it stays above zero
+/// because this agent also just talks.
+const GENERAL_AGENT_PARAMS: &str = r#"{"delegate_first":true,"temperature":0.3}"#;
+
+/// The parameters `general` had while its answers were checked figure by
+/// figure. The check took every figure missing from the results for an
+/// invented one, so a sum, a difference or an amount written with another
+/// thousands separator got a false warning. Upgrade guard.
+const GENERAL_AGENT_FIGURE_CHECK_PARAMS: &str = r#"{"delegate_first":true,"unconfirmed_figures_notice":"Uwaga: {figures} nie występuje ani w wynikach wyszukiwania w dokumentach, ani w pytaniu - sprawdź tę wartość w dokumencie źródłowym.","temperature":0.3}"#;
 
 /// The parameters `general` had while it ran at the model's own temperature.
 /// Upgrade guard.
@@ -3499,25 +3508,25 @@ fn seed_system_agents(conn: &Connection) -> Result<()> {
         info!("seed: system agent 'general' can now delegate project lookups");
     }
 
-    // Delegating first and checking the figures of an answer are parameters,
-    // not only sentences of the prompt: a small model that sees a search tool
-    // beside a search agent calls the tool, and one that retells a result
-    // changes its numbers. Only a row that still carries the seed's prompt and
+    // Delegating first is a parameter, not only a sentence of the prompt: a
+    // small model that sees a search tool beside a search agent calls the
+    // tool. Only a row that still carries the seed's prompt and
     // no parameters or the seed's earlier ones - an admin who changed the bag
     // keeps the whole of it.
     let delegating = conn.execute(
         "UPDATE agents SET params_json = ?2, updated_at = datetime('now') \
-         WHERE id = ?1 AND params_json IN ('{}', ?4, ?5) AND system_prompt = ?3",
+         WHERE id = ?1 AND params_json IN ('{}', ?4, ?5, ?6) AND system_prompt = ?3",
         rusqlite::params![
             GENERAL_AGENT_ID,
             GENERAL_AGENT_PARAMS,
             GENERAL_AGENT_PROMPT,
             GENERAL_AGENT_DELEGATE_FIRST_PARAMS,
-            GENERAL_AGENT_CHECKED_PARAMS
+            GENERAL_AGENT_CHECKED_PARAMS,
+            GENERAL_AGENT_FIGURE_CHECK_PARAMS
         ],
     )?;
     if delegating > 0 {
-        info!("seed: system agent 'general' now delegates first and checks the figures it answers with");
+        info!("seed: system agent 'general' now runs with the current parameters");
     }
 
     // The worker behind that delegation. `routable = 0`: the chat router must
@@ -5590,7 +5599,7 @@ mod tests {
     #[test]
     fn seeded_agents_gain_the_answer_parameters_unless_edited() {
         use crate::flow_engine::node_adapters::agent_context::{
-            ANSWER_TOOL_PARAM, DELEGATE_FIRST_PARAM, FIGURE_NOTICE_PARAM,
+            ANSWER_TOOL_PARAM, DELEGATE_FIRST_PARAM,
         };
         let pool = crate::db::init(Path::new(":memory:")).expect("init db");
         let conn = pool.write().unwrap();
@@ -5606,7 +5615,7 @@ mod tests {
 
         let general: serde_json::Value = serde_json::from_str(super::GENERAL_AGENT_PARAMS).unwrap();
         assert_eq!(general[DELEGATE_FIRST_PARAM], serde_json::json!(true));
-        assert!(general[FIGURE_NOTICE_PARAM].as_str().unwrap().contains("{figures}"));
+        assert!(general.get("unconfirmed_figures_notice").is_none());
         let worker: serde_json::Value =
             serde_json::from_str(super::PROJECT_RESEARCHER_AGENT_PARAMS).unwrap();
         assert_eq!(worker[ANSWER_TOOL_PARAM], "flow.knowledge_ask");

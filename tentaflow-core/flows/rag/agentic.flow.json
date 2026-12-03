@@ -153,7 +153,6 @@
       "id": "finalize",
       "type": "rag_finalize",
       "config": {
-        "unconfirmed_notice": "Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument.",
         "window_agent_id": "00000000-0000-4000-8000-000000000091",
         "window_share": 0.7
       },
