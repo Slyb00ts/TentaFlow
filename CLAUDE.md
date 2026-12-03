@@ -1056,7 +1056,7 @@ namespace created without it only once it holds nothing, so an older project gai
 when all of its sources are removed and added again, and until then is searched by meaning only.
 
 **TentaGraf in search** (`services/tentagraf/retrieve.rs`, `csr.rs`, `ppr.rs`). The project
-switch "Wyszukiwanie z TentaGrafem" (`rag_settings::TENTAGRAF_SEARCH_SETTING`, default OFF) is
+switch "Wyszukiwanie z TentaGrafem" (`rag_settings::TENTAGRAF_SEARCH_SETTING`, default ON, absent = on) is
 read when Core mints the `KnowledgeScope` (`tentagraf_search()`); the `vector` block with
 `tentagraf: true` (agentic flow's `retrieve`) then adds the graph's passage list at
 `tentagraf_weight` (0.5). With the switch off not one `tg_*` row is read. Steps follow
