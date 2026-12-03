@@ -6965,6 +6965,7 @@
     "elapsed": "elapsed",
     "tokens": "tokens",
     "asks": "asks…",
+    "assistant": "Assistant",
     "question_send": "Send",
     "question_placeholder": "Type an answer…",
     "perm_wants": "wants to use tool",

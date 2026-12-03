@@ -921,6 +921,24 @@ test('tf-agent-activity: without cards="off" the cards still render (unchanged)'
   assert.deepEqual(seen, [{ runId: 'r1', interactionId: 'i1', answer: 'yes' }]);
 });
 
+test('tf-agent-activity: a question with choices also takes an answer of the user\'s own', () => {
+  const w = activity();
+  w.labels = { ...w.labels, assistant: 'Asystent', asks: 'pyta…' };
+  w.applyEvent({
+    kind: 'user_question', runId: 'r1',
+    interactionId: 'i1', question: 'Który projekt?', choices: ['Podatki'],
+  });
+  const card = w.querySelector('.tf-aa-card-question');
+  assert.match(card.querySelector('.tf-aa-card-head').textContent, /^Asystent pyta…$/);
+  const input = card.querySelector('[data-question-input]');
+  assert.ok(input, 'free answer beside the choices');
+  const seen = [];
+  w.addEventListener('agent-reply', (e) => seen.push(e.detail));
+  input.value = 'Żaden, szukaj wszędzie';
+  card.querySelector('[data-action="send-question"]').click();
+  assert.deepEqual(seen, [{ runId: 'r1', interactionId: 'i1', answer: 'Żaden, szukaj wszędzie' }]);
+});
+
 test('tf-agent-activity: cards can be re-enabled by dropping the attribute', () => {
   const w = activity({ cards: 'off' });
   w.applyEvent({

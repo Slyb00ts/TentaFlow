@@ -28,6 +28,7 @@ export function activityLabels() {
     elapsed: t('agent_activity.elapsed'),
     tokens: t('agent_activity.tokens'),
     asks: t('agent_activity.asks'),
+    assistant: t('agent_activity.assistant'),
     question_send: t('agent_activity.question_send'),
     question_placeholder: t('agent_activity.question_placeholder'),
     perm_wants: t('agent_activity.perm_wants'),

@@ -6932,6 +6932,7 @@
     "elapsed": "durée",
     "tokens": "jetons",
     "asks": "demande…",
+    "assistant": "Assistant",
     "question_send": "Envoyer",
     "question_placeholder": "Saisissez une réponse…",
     "perm_wants": "veut utiliser l'outil",

@@ -124,6 +124,7 @@ const DEFAULT_LABELS = {
   elapsed: 'elapsed',
   tokens: 'tokens',
   asks: 'asks…',
+  assistant: 'Assistant',
   question_send: 'Send',
   question_placeholder: 'Type an answer…',
   perm_wants: 'wants to use',
@@ -657,15 +658,17 @@ class TfAgentActivity extends HTMLElement {
     const choices = (q.choices || []).slice(0, 4).map((c) =>
       `<tf-chip status="accent" clickable data-choice="${esc(c)}">${esc(c)}</tf-chip>`,
     ).join('');
-    const open = !q.choices || !q.choices.length;
-    const freeText = open
-      ? `<div class="tf-aa-q-free">
+    // The choices are suggestions: none of them may be what the user means,
+    // so an answer of their own is always possible beside them.
+    const freeText = `<div class="tf-aa-q-free">
           <input type="text" class="tf-aa-q-input" data-question-input placeholder="${esc(this._labels.question_placeholder)}" />
           <tf-button variant="primary" data-action="send-question">${esc(this._labels.question_send)}</tf-button>
-        </div>`
-      : '';
+        </div>`;
+    // A conversation's own run carries no agent name; its start time says
+    // nothing to the person asked.
+    const who = run.agent || this._labels.assistant;
     return `<div class="tf-aa-card tf-aa-card-question" data-run="${esc(run.runId)}" data-interaction="${esc(q.interactionId)}">
-      <div class="tf-aa-card-head">${esc(runLabel(run))} ${esc(this._labels.asks)}</div>
+      <div class="tf-aa-card-head">${esc(who)} ${esc(this._labels.asks)}</div>
       <div class="tf-aa-card-body">${esc(q.question)}</div>
       ${choices ? `<div class="tf-aa-choices">${choices}</div>` : ''}
       ${freeText}
