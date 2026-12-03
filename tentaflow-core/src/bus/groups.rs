@@ -40,10 +40,14 @@ use super::BusServiceError;
 pub const OFFSETS_KEYSPACE: &str = "offsets";
 const SEP: u8 = 0;
 /// Every commit rewrites a handful of hot keys, so the memtable fills with
-/// superseded versions that only a flush drops; at fjall's 64 MiB default that
-/// is resident memory growing for hours (M5-T soak). fjall stores this option
-/// when the keyspace is created, so it applies to new bus directories only.
-const OFFSETS_MEMTABLE_BYTES: u64 = 8 * 1024 * 1024;
+/// superseded versions that only a flush drops. fjall accounts about 170 B of
+/// the ~262 B a commit really holds and keeps the sealed memtable until the
+/// next rotation, so resident memory saw-tooths between one and two real
+/// memtables: 12-22 MiB at 8 MiB, 1.6-2.2 MiB at 1 MiB (M5-T soak, M5-WYNIKI
+/// 0.1.1). At ~20 commits/s that is one ~2 KB flush every few minutes. fjall
+/// stores this option when the keyspace is created, so it applies to new bus
+/// directories only.
+const OFFSETS_MEMTABLE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitMode {

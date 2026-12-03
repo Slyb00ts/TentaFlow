@@ -322,8 +322,12 @@ export const ADVANCED_ENDPOINT = [
   ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
   ['max_inflight', 'maxInflight', 1, 10_000, 1000],
 ];
-/** `limits`: whole numbers, in bytes or messages. */
-export const LIMIT_KEYS = [['max_inflight_bytes', 'maxInflightBytes'], ['max_inflight_msgs', 'maxInflightMsgs'], ['max_msg_bytes', 'maxMsgBytes']];
+/** `limits`: whole numbers, in bytes or messages: `[key, draft field, default]` (defaults of `bus/bridge/pump.rs`). */
+export const LIMIT_KEYS = [
+  ['max_inflight_bytes', 'maxInflightBytes', 8 * 1024 * 1024],
+  ['max_inflight_msgs', 'maxInflightMsgs', 1000],
+  ['max_msg_bytes', 'maxMsgBytes', 8 * 1024 * 1024],
+];
 
 /** A new connection draft. Secrets live in `secrets` only while the form is open. */
 export function newConnectionDraft(kind = 'mqtt') {

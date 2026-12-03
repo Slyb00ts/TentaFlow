@@ -2622,3 +2622,169 @@ async fn the_counters_of_a_route_survive_an_edit_of_the_bridge() {
     );
     sup.close(Duration::from_secs(2)).await;
 }
+
+// ---------------------------------------------------------------------------
+// exported metrics (PLAN-M5-MOSTKI 5.5)
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exported_counters_never_go_backwards_when_a_route_or_the_bridge_goes() {
+    let fx = Fixture::new(
+        &[("t.m1", 1), ("t.m2", 1)],
+        vec![RouteSpec::out("t.m1"), RouteSpec::out("t.m2")],
+        true,
+    );
+    fx.publish("t.m1", Some(0), &["a", "b"]);
+    fx.publish("t.m2", Some(0), &["c"]);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(tick_until(&sup, || sup.metrics().bridge_out_msgs_total == 3).await);
+    let started = sup.metrics();
+    assert_eq!(started.bridges_configured, 1);
+    assert_eq!(started.bridges_running, 1);
+    assert_eq!(started.bridges_failing, 0);
+    assert_eq!(started.bridge_out_bytes_total, 3, "one byte per payload");
+
+    // The first route is removed: its pump and its counters are dropped, and
+    // what it sent still counts. The second route goes on counting on top.
+    let (mut config, expected) = current_config(&fx);
+    let gone_route = fx.routes[0].route_id.clone();
+    config.routes.retain(|r| r.route_id != gone_route);
+    save_config(&fx, &config, expected);
+    let last = std::cell::Cell::new(started.bridge_out_msgs_total);
+    assert!(
+        tick_until(&sup, || {
+            let now = sup.metrics().bridge_out_msgs_total;
+            assert!(now >= last.get(), "went back from {} to {now}", last.get());
+            last.set(now);
+            sup.stats_of(&gone_route).is_none()
+        })
+        .await
+    );
+    fx.publish("t.m2", Some(0), &["d"]);
+    assert!(
+        tick_until(&sup, || sup.metrics().bridge_out_msgs_total >= 4).await,
+        "2 of the removed route + 2 of the one that stays"
+    );
+    assert_eq!(sup.metrics().bridge_out_msgs_total, 4);
+    assert_eq!(sup.metrics().bridge_out_bytes_total, 4);
+
+    // The bridge is deleted: nothing counted so far disappears with it.
+    super::store::delete_bridge(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        &fx.row.bridge_id,
+        super::store::Actor::default(),
+    )
+    .expect("delete bridge");
+    assert!(tick_until(&sup, || sup.metrics().bridges_configured == 0).await);
+    let after = sup.metrics();
+    assert_eq!(after.bridge_out_msgs_total, 4);
+    assert_eq!(after.bridge_out_bytes_total, 4);
+    assert_eq!((after.bridges_running, after.bridges_failing), (0, 0));
+    sup.close(Duration::from_secs(2)).await;
+    assert_eq!(sup.metrics().bridge_out_msgs_total, 4, "also after close");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pump_restart_keeps_the_exported_counters_and_a_new_supervisor_with_the_same_ledger_continues(
+) {
+    let fx = Fixture::new(&[("t.rs", 1)], vec![RouteSpec::out("t.rs")], true);
+    fx.publish("t.rs", Some(0), &["a", "b", "c"]);
+    let ledger = std::sync::Arc::new(super::metrics::BridgeLedger::default());
+    let build = || {
+        super::supervisor::BridgeSupervisor::new_with_ledger(
+            fx.svc.clone(),
+            fx.factory.clone(),
+            Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(
+                &[7u8; 32],
+            ))),
+            fx.clock.clone(),
+            super::test_support::fast_supervisor_config(),
+            ledger.clone(),
+        )
+    };
+    let first = build();
+    assert!(tick_until(&first, || first.metrics().bridge_out_msgs_total == 3).await);
+    first.close(Duration::from_secs(2)).await;
+    drop(first);
+
+    // Another supervisor of the same instance (the instance was disabled and
+    // enabled again): its pumps start with fresh stats, the totals go on.
+    let second = build();
+    fx.publish("t.rs", Some(0), &["d"]);
+    assert!(tick_until(&second, || second.metrics().bridge_out_msgs_total >= 4).await);
+    assert_eq!(second.metrics().bridge_out_msgs_total, 4);
+    second.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn errors_reconnects_and_dead_letters_of_an_out_route_are_exported() {
+    let fx = Fixture::new(&[("t.err", 1)], vec![RouteSpec::out("t.err")], true);
+    fx.driver
+        .script_send(SendScript::Fail(DriverError::transient(
+            "connection_lost",
+            "peer reset",
+        )));
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        SendOutcome::Permanent("rejected by the broker".to_string()),
+        SendOutcome::Delivered,
+    ]));
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Permanent("rejected by the broker".to_string()),
+        SendOutcome::Delivered,
+    ]));
+    fx.publish("t.err", Some(0), &["ok0", "poison", "ok2"]);
+    let sup = supervisor_without_sweep(&fx);
+    assert!(
+        tick_until(&sup, || committed_in_group(&fx, 0, "t.err") == 3
+            && sup.metrics().bridge_out_msgs_total == 2)
+        .await
+    );
+    let m = sup.metrics();
+    assert!(m.bridge_delivery_errors_total >= 1, "{m:?}");
+    assert!(m.bridge_reconnects_total >= 1, "{m:?}");
+    assert_eq!(m.bridge_dlq_total, 1, "{m:?}");
+    assert_eq!(
+        m.bridge_out_msgs_total, 2,
+        "the poison record is committed but was not delivered"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_out_lag_in_seconds_is_the_age_of_the_record_that_waits_for_delivery() {
+    let fx = Fixture::new(&[("t.age", 1)], vec![RouteSpec::out("t.age")], true);
+    // The send takes 3 s: the record is in the pump's hands and grows older.
+    fx.driver
+        .script_send(SendScript::Delay(Duration::from_millis(3000)));
+    fx.publish("t.age", Some(0), &["waiting"]);
+    let sup = fx.supervisor();
+    assert!(
+        tick_until(&sup, || sup.metrics().bridge_out_lag_seconds_max >= 2).await,
+        "the age of the undelivered record is exported"
+    );
+    assert!(
+        tick_until(&sup, || {
+            let m = sup.metrics();
+            m.bridge_out_msgs_total == 1 && m.bridge_out_lag_seconds_max == 0
+        })
+        .await,
+        "delivered: nothing waits any more"
+    );
+    sup.close(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bridge_that_is_switched_off_or_refused_is_counted_but_only_the_refused_one_fails() {
+    let fx = Fixture::new(&[("t.st", 1)], vec![RouteSpec::out("t.st")], true);
+    let sup = fx.supervisor();
+    assert!(tick_until(&sup, || sup.metrics().bridges_running == 1).await);
+
+    crate::db::repository::set_api_key_active(&fx.db, fx.key_uid(), false).expect("disable key");
+    assert!(tick_until(&sup, || sup.metrics().bridges_failing == 1).await);
+    let m = sup.metrics();
+    assert_eq!((m.bridges_configured, m.bridges_running), (1, 0));
+    sup.close(Duration::from_secs(2)).await;
+}

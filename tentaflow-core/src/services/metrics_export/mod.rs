@@ -326,6 +326,16 @@ pub(crate) struct BusMetricsRollup {
     isr_shrink_total: u64,
     leader_epoch_max: u64,
     replication_lag_bytes_max: u64,
+    /// The 14 `tentaflow_bus_bridge*` aggregates of this instance (PLAN-M5-
+    /// MOSTKI 5.5). NODE-LOCAL: they describe the bridge pumps THIS node runs.
+    /// A node that is not the leader of the partitions an out route reads (or of
+    /// partition 0 of an in route's topic) runs no pump for it: its counters for
+    /// that route stand still, its lag is the backlog of its local group copy,
+    /// and the bridge counts as `idle`, which is neither running nor failing.
+    /// Counters are monotonic for the life of the process, also across a
+    /// removed route or a deleted bridge (`bus::bridge::metrics`).
+    #[serde(flatten)]
+    bridges: crate::bus::bridge::metrics::BridgeMetrics,
 }
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
@@ -385,6 +395,7 @@ pub(crate) fn collect_instance_bus_metrics(
         topic_count,
         partition_count,
         disk_bytes,
+        bridges: crate::bus::bridge::supervisor::bridge_metrics(svc.instance_id()),
         ..Default::default()
     };
 
@@ -691,6 +702,10 @@ fn push_float(lines: &mut Vec<(String, String)>, key: impl Into<String>, value: 
     }
 }
 
+/// Samples one running bus instance adds: the 16 engine metrics and the 14
+/// bridge aggregates.
+const BUS_METRICS_PER_INSTANCE: usize = 30;
+
 /// Pushes one `tentaflow_bus_*` sample labeled `bus_instance="<id>"` (plan-
 /// app-platform §3.7) - `bus_instance`, never `instance`: Prometheus scrape
 /// configs reserve the `instance` label name for their own target
@@ -710,6 +725,54 @@ fn push_bus_metric(
     );
 }
 
+/// The 14 bridge metrics of an instance, in the fixed order they are exported.
+/// The names are a contract with `assets/zabbix-template.xml`
+/// (`bridge_metric_names_are_pinned` pins them in the tests).
+fn bridge_metric_values(
+    b: &crate::bus::bridge::metrics::BridgeMetrics,
+) -> [(&'static str, u64); 14] {
+    [
+        ("tentaflow_bus_bridges_configured", b.bridges_configured),
+        ("tentaflow_bus_bridges_running", b.bridges_running),
+        ("tentaflow_bus_bridges_failing", b.bridges_failing),
+        (
+            "tentaflow_bus_bridge_out_msgs_total",
+            b.bridge_out_msgs_total,
+        ),
+        ("tentaflow_bus_bridge_in_msgs_total", b.bridge_in_msgs_total),
+        (
+            "tentaflow_bus_bridge_out_bytes_total",
+            b.bridge_out_bytes_total,
+        ),
+        (
+            "tentaflow_bus_bridge_in_bytes_total",
+            b.bridge_in_bytes_total,
+        ),
+        (
+            "tentaflow_bus_bridge_delivery_errors_total",
+            b.bridge_delivery_errors_total,
+        ),
+        (
+            "tentaflow_bus_bridge_reconnects_total",
+            b.bridge_reconnects_total,
+        ),
+        ("tentaflow_bus_bridge_dlq_total", b.bridge_dlq_total),
+        (
+            "tentaflow_bus_bridge_loop_dropped_total",
+            b.bridge_loop_dropped_total,
+        ),
+        ("tentaflow_bus_bridge_out_lag_max", b.bridge_out_lag_max),
+        (
+            "tentaflow_bus_bridge_out_lag_seconds_max",
+            b.bridge_out_lag_seconds_max,
+        ),
+        (
+            "tentaflow_bus_bridge_in_inflight_bytes",
+            b.bridge_in_inflight_bytes,
+        ),
+    ]
+}
+
 /// Renders a snapshot as Zabbix HTTP-agent / Prometheus-exposition lines:
 /// `key value\n`, one metric per line, `tentaflow_*` (underscored - see the
 /// module header on why dots would be wrong here). Key order is fixed
@@ -721,7 +784,8 @@ fn push_bus_metric(
 /// `tentaflow_bus_*` is the one label-bearing exception - see the module
 /// header's multi-instance note and `push_bus_metric`.
 pub fn format_zabbix(m: &ExportedMetrics) -> String {
-    let mut lines: Vec<(String, String)> = Vec::with_capacity(35 + m.bus_instances.len() * 16);
+    let mut lines: Vec<(String, String)> =
+        Vec::with_capacity(35 + m.bus_instances.len() * BUS_METRICS_PER_INSTANCE);
     push_float(
         &mut lines,
         "tentaflow_cpu_usage_percent",
@@ -943,6 +1007,10 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
             instance,
             rollup.throttled_total,
         );
+        // Bridges (PLAN-M5-MOSTKI 5.5): per instance, never per bridge or route.
+        for (name, value) in bridge_metric_values(&rollup.bridges) {
+            push_bus_metric(&mut lines, name, instance, value);
+        }
     }
 
     let mut out = String::new();
@@ -1139,6 +1207,7 @@ pub fn handle_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus::bridge::metrics::BridgeMetrics;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -1205,11 +1274,27 @@ mod tests {
             isr_shrink_total: 1,
             leader_epoch_max: 4,
             replication_lag_bytes_max: 65_536,
+            bridges: BridgeMetrics {
+                bridges_configured: 3,
+                bridges_running: 2,
+                bridges_failing: 1,
+                bridge_out_msgs_total: 101,
+                bridge_in_msgs_total: 102,
+                bridge_out_bytes_total: 103,
+                bridge_in_bytes_total: 104,
+                bridge_delivery_errors_total: 105,
+                bridge_reconnects_total: 106,
+                bridge_dlq_total: 107,
+                bridge_loop_dropped_total: 108,
+                bridge_out_lag_max: 109,
+                bridge_out_lag_seconds_max: 110,
+                bridge_in_inflight_bytes: 111,
+            },
         }
     }
 
     /// Every non-empty line is exactly `key value` (one space), the key set
-    /// is the stable 51-entry list (35 flat metrics + 16 `tentaflow_bus_*`
+    /// is the stable 65-entry list (35 flat metrics + 30 `tentaflow_bus_*`
     /// samples for the one running instance `sample_metrics` sets up), every
     /// key is a legal Prometheus metric name (`tentaflow_*`, no dots) with
     /// at most one `{bus_instance="..."}` label suffix, and every value
@@ -1219,7 +1304,7 @@ mod tests {
     fn format_zabbix_produces_stable_key_value_lines() {
         let text = format_zabbix(&sample_metrics());
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 51, "expected 51 metric lines, got: {text}");
+        assert_eq!(lines.len(), 65, "expected 65 metric lines, got: {text}");
 
         let mut keys = Vec::with_capacity(lines.len());
         for line in &lines {
@@ -1268,6 +1353,9 @@ mod tests {
         assert!(base_names.contains("tentaflow_bus_isr_shrink_total"));
         assert!(base_names.contains("tentaflow_bus_leader_epoch_max"));
         assert!(base_names.contains("tentaflow_bus_replication_lag_bytes_max"));
+        for name in BRIDGE_METRIC_NAMES {
+            assert!(base_names.contains(name), "missing {name}");
+        }
         assert!(
             text.contains("bus_instance=\"tentabus-1a2b3c4d\""),
             "bus samples must carry the bus_instance label, not a bare `instance` label: {text}"
@@ -1403,7 +1491,7 @@ mod tests {
         metrics.cpu_temperature_c = None;
         let text = format_zabbix(&metrics);
         assert!(!text.contains("tentaflow_cpu_temperature_c"));
-        assert_eq!(text.lines().count(), 50);
+        assert_eq!(text.lines().count(), 64);
     }
 
     /// A NaN or infinite reading is dropped from the body instead of being
@@ -1459,6 +1547,90 @@ mod tests {
         assert_eq!(
             emitted, template_keys,
             "format_zabbix keys and template dependent-item keys must match exactly"
+        );
+    }
+
+    /// The bridge metric names, written out on purpose (PLAN-M5-MOSTKI 5.5):
+    /// they are an operator-facing contract with the Zabbix template, so a
+    /// rename must show up here as a deliberate edit.
+    const BRIDGE_METRIC_NAMES: [&str; 14] = [
+        "tentaflow_bus_bridges_configured",
+        "tentaflow_bus_bridges_running",
+        "tentaflow_bus_bridges_failing",
+        "tentaflow_bus_bridge_out_msgs_total",
+        "tentaflow_bus_bridge_in_msgs_total",
+        "tentaflow_bus_bridge_out_bytes_total",
+        "tentaflow_bus_bridge_in_bytes_total",
+        "tentaflow_bus_bridge_delivery_errors_total",
+        "tentaflow_bus_bridge_reconnects_total",
+        "tentaflow_bus_bridge_dlq_total",
+        "tentaflow_bus_bridge_loop_dropped_total",
+        "tentaflow_bus_bridge_out_lag_max",
+        "tentaflow_bus_bridge_out_lag_seconds_max",
+        "tentaflow_bus_bridge_in_inflight_bytes",
+    ];
+
+    /// The exact names, order, value and label of the bridge samples: one set
+    /// per instance, labeled `bus_instance` only (no bridge or route label).
+    #[test]
+    fn bridge_metric_names_are_pinned() {
+        let text = format_zabbix(&sample_metrics());
+        let bridge_lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("tentaflow_bus_bridge"))
+            .collect();
+        let expected: Vec<String> = BRIDGE_METRIC_NAMES
+            .iter()
+            .zip([
+                3u64, 2, 1, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+            ])
+            .map(|(name, value)| format!("{name}{{bus_instance=\"tentabus-1a2b3c4d\"}} {value}"))
+            .collect();
+        assert_eq!(bridge_lines, expected);
+    }
+
+    /// Two running instances give two independent sets, one per label value.
+    #[test]
+    fn bridge_metrics_are_repeated_per_instance() {
+        let mut metrics = sample_metrics();
+        let other = BusInstanceId::parse("tentabus-5e000002").expect("id");
+        metrics
+            .bus_instances
+            .push((other, BusMetricsRollup::default()));
+        let text = format_zabbix(&metrics);
+        for name in BRIDGE_METRIC_NAMES {
+            assert_eq!(
+                text.lines()
+                    .filter(|l| l.starts_with(&format!("{name}{{")))
+                    .count(),
+                2,
+                "{name}"
+            );
+        }
+        assert!(
+            text.contains("tentaflow_bus_bridges_failing{bus_instance=\"tentabus-5e000002\"} 0")
+        );
+    }
+
+    /// Every exported bridge metric has an item in the shipped template, and
+    /// the "bridge not running" trigger watches `bridges_failing` for 5 minutes.
+    #[test]
+    fn template_has_every_bridge_metric_key_and_the_bridge_trigger() {
+        let keys = template_item_keys();
+        for name in BRIDGE_METRIC_NAMES {
+            assert!(keys.contains(name), "the template has no item for {name}");
+        }
+        let xml = std::str::from_utf8(ZABBIX_TEMPLATE_XML).expect("template is utf8");
+        let trigger = xml
+            .split("<trigger>")
+            .nth(1)
+            .and_then(|t| t.split("</trigger>").next())
+            .expect("the template has a trigger");
+        assert!(trigger.contains(
+            "<expression>min(/TentaFlow Node/tentaflow_bus_bridges_failing,5m)&gt;0</expression>"
+        ));
+        assert!(
+            trigger.contains("<name>TentaBus bridge not running for more than 5 minutes</name>")
         );
     }
 
@@ -1872,7 +2044,9 @@ mod tests {
             dedup_expected_rate_per_sec: 10_000,
             partition_handle_lru: None,
             publish_ack_timeout: crate::bus::DEFAULT_PUBLISH_ACK_TIMEOUT,
-            settings_cipher: Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]))),
+            settings_cipher: Some(std::sync::Arc::new(crate::crypto::SettingsCipher::new(
+                &[7u8; 32],
+            ))),
         })
         .expect("init registry instance");
         (dir, svc)
@@ -2026,11 +2200,18 @@ mod tests {
             results.len(),
             running.len()
         );
-        let mut ids: Vec<String> = results.iter().map(|(id, _)| id.as_str().to_string()).collect();
+        let mut ids: Vec<String> = results
+            .iter()
+            .map(|(id, _)| id.as_str().to_string())
+            .collect();
         let before = ids.len();
         ids.sort();
         ids.dedup();
-        assert_eq!(before, ids.len(), "an instance was rolled up twice: {ids:?}");
+        assert_eq!(
+            before,
+            ids.len(),
+            "an instance was rolled up twice: {ids:?}"
+        );
         let mut expected: Vec<String> = running
             .iter()
             .map(|svc| svc.instance_id().to_string())

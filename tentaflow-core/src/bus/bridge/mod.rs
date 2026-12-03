@@ -17,6 +17,7 @@ pub mod audit;
 pub mod backoff;
 pub mod driver;
 pub mod mapping;
+pub mod metrics;
 pub mod model;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod mqtt;

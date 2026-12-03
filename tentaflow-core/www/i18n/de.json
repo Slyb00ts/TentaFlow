@@ -20441,7 +20441,7 @@
       "add_title": "Route zu {name} hinzufügen",
       "advanced": "Erweiterte Routeneinstellungen",
       "allow_echo": "Echo zulassen",
-      "allow_echo_hint": "Schaltet den Schleifenschutz für diese Route aus. Verwenden Sie es bewusst.",
+      "allow_echo_hint": "Schaltet für diese Route die Prüfung ab, ob eine Nachricht von dieser Brücke stammt. Das Hop-Limit gilt weiterhin.",
       "change_title": "Route in {name} ändern",
       "confirm_in_title": "Schreibbestätigung",
       "confirm_out_title": "Zustellbestätigung",
@@ -20510,7 +20510,7 @@
       "loop_title": "Diese Route würde eine Schleife bilden",
       "out": {
         "exact": "Genau einmal",
-        "exact_desc": "Am langsamsten, keine Wiederholungen.",
+        "exact_desc": "Am langsamsten. Der Server verwirft Wiederholungen innerhalb einer Sitzung, nach einem Ausfall der Brücke oder einem Knotenwechsel kann eine Nachricht aber erneut ankommen.",
         "label": "Zustellbestätigung",
         "none": "Keine Bestätigung",
         "none_desc": "Am schnellsten, aber eine Nachricht kann verloren gehen.",

@@ -6,6 +6,51 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
+### Mostki TentaBus do zewnętrznych brokerów: MQTT (M5)
+
+- Nowa zakładka „Mostki” w TentaBus: połączenie z zewnętrznym brokerem MQTT
+  (3.1.1 i 5, TLS, logowanie hasłem lub certyfikatem klienta) i do 64 tras
+  „na zewnątrz” / „z zewnątrz” na mostek. Wymaga roli administratora
+  organizacji i uprawnienia `bus.bridge`. AMQP i Kafka są planowane
+  (M5-A, M5-K). Opis dla operatorów: `docs/BUS_MOSTKI.md`.
+- Każdy mostek ma własny klucz API bez tokenu („Mostek: <nazwa>”). Jego prawa
+  wynikają z tras (`bus.bridge_key_managed`), nie da się go obrócić ani usunąć
+  osobno (`bus.bridge_key_protected`), można go tylko wyłączyć. Hasła i klucze
+  są zapisywane tylko do zapisu, szyfrowane AES-GCM związanym z wierszem i
+  przekazywane między nodami zapieczętowane, poza księgą zmian.
+- Dostarczanie co najmniej raz w obu kierunkach. Nowa trasa „na zewnątrz”
+  startuje od najnowszych wiadomości, nie od początku topiku. Wiadomości
+  odrzucone trafiają do „Nieprzetworzonych” z nagłówkami `dlq.bridge*`.
+  W MQTT 5 wiadomość niesie `tf-msg-id` do deduplikacji.
+- Nowe wpisy audytu `bus.bridge.*` (m.in. `route_add`, `route_change`,
+  `route_remove`, `connection_change`, `key_disable`, `key_enable`,
+  `delivery_retry`, `delivery_failed`, `data_gap`); zdarzenia cykliczne są
+  zlewane w okno 60 s. Audytu pojedynczych wiadomości nie ma.
+- Domyślne wartości: okno potwierdzeń `max_inflight` 1000 i partia
+  `max_inflight_msgs` 1000 (wcześniej 100). Okno 100 ogranicza przepustowość
+  przy brokerze z algorytmem Nagle do ok. 2,5 tys. wiad./s.
+- Zależność `rumqttc` 0.25.1 jest wendorowana z trzema łatkami
+  (`vendor/crates/rumqttc/PATCHES.md`, kontrola:
+  `scripts/check-vendored-rumqttc.py`): brak timera przy zerowym
+  `pending_throttle`, łączenie zapisów (do 64 żądań na opróżnienie) i jeden
+  limit czasu na całą serię zapisów.
+- Eksport Zabbix: 14 metryk mostków na instancję busa (`tentaflow_bus_bridges_*`,
+  `tentaflow_bus_bridge_*`, etykieta `bus_instance`, wartości lokalne dla noda)
+  i pierwszy wyzwalacz szablonu „TentaBus bridge not running for more than
+  5 minutes”. Liczniki nie maleją po usunięciu trasy ani mostka. Lista
+  w `docs/BUS_MOSTKI.md`, sekcja „Monitorowanie (Zabbix)”.
+- Magazyn offsetów grup ma memtable 1 MiB zamiast 8 MiB: zajmuje 1,6-2,2 MiB
+  zamiast 12-22 MiB przy stałym ruchu. Dotyczy nowych katalogów busa;
+  istniejące zachowują ustawienie zapisane przy utworzeniu.
+- Nowy skrypt bramek `scripts/bus-bridge-gates.sh` (etapy `tests`, `chaos`,
+  `perf`; brokery w Dockerze z `tentaflow-core/tests/bridges/docker-compose.yml`),
+  włączony do `scripts/bus-gates.sh` jako sekcja `bridge`.
+- Aktualizacja: migracja bazy rdzenia 216 (`bus_bridges`; przebudowa tabeli
+  reguł ukrywania pól o podmiot `api_key`) i nowy zasób księgi `core.bus_bridge`.
+  Zaktualizuj wszystkie nody klastra razem: tworzenie mostka jest blokowane
+  (`bus.bridge_nodes_not_ready`), dopóki któryś node instancji nie zgłasza bitu
+  `BUS_FEATURE_BRIDGES`.
+
 ### Ręczne zatwierdzanie offsetów w REST busa (TB-06)
 
 - `GET .../records` przyjmuje `commit=auto|manual`. `auto` (domyślne na drucie,

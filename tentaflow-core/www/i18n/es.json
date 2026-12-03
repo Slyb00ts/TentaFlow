@@ -20441,7 +20441,7 @@
       "add_title": "Añadir una ruta a {name}",
       "advanced": "Ajustes avanzados de la ruta",
       "allow_echo": "Permitir eco",
-      "allow_echo_hint": "Desactiva la protección contra bucles de esta ruta. Úselo a sabiendas.",
+      "allow_echo_hint": "Desactiva en esta ruta la comprobación de si un mensaje salió de este puente. El límite de saltos sigue vigente.",
       "change_title": "Cambiar una ruta en {name}",
       "confirm_in_title": "Confirmación de escritura",
       "confirm_out_title": "Confirmación de entrega",
@@ -20510,7 +20510,7 @@
       "loop_title": "Esta ruta formaría un bucle",
       "out": {
         "exact": "Exactamente una vez",
-        "exact_desc": "La más lenta, sin repeticiones.",
+        "exact_desc": "La más lenta. El servidor rechaza las repeticiones dentro de una sesión, pero tras un fallo del puente o un cambio de nodo un mensaje puede llegar de nuevo.",
         "label": "Confirmación de entrega",
         "none": "Sin confirmación",
         "none_desc": "La más rápida, pero un mensaje puede perderse.",

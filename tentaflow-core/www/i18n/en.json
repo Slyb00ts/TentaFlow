@@ -20441,7 +20441,7 @@
       "add_title": "Add a route to {name}",
       "advanced": "Advanced route settings",
       "allow_echo": "Allow echo",
-      "allow_echo_hint": "Turns off the loop protection for this route. Use it knowingly.",
+      "allow_echo_hint": "Turns off the check whether a message came from this bridge for this route. The hop limit still applies.",
       "change_title": "Change a route in {name}",
       "confirm_in_title": "Write confirmation",
       "confirm_out_title": "Delivery confirmation",
@@ -20510,7 +20510,7 @@
       "loop_title": "This route would make a loop",
       "out": {
         "exact": "Exactly once",
-        "exact_desc": "Slowest, no repeats.",
+        "exact_desc": "Slowest. The server rejects repeats within one session, but after a bridge failure or a node change a message can arrive again.",
         "label": "Delivery confirmation",
         "none": "No confirmation",
         "none_desc": "Fastest, but a message can be lost.",

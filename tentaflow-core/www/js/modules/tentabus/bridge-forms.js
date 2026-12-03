@@ -59,8 +59,8 @@ export function connectionFieldsHtml(draft, opts = {}) {
   const advanced = `
     <tf-disclosure data-role="advanced" label="${escapeAttr(TB('form.advanced'))}">
       <div class="form-grid-2">
-        ${ADVANCED_ENDPOINT.map(([, field]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
-        ${LIMIT_KEYS.map(([, field]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
+        ${ADVANCED_ENDPOINT.map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
+        ${LIMIT_KEYS.map(([, field, dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
         <tf-input data-field="serverName" label="${escapeAttr(TB('form.server_name'))}" hint="${escapeAttr(TB('form.server_name_hint'))}" value="${escapeAttr(draft.serverName)}"></tf-input>
         <tf-input data-field="pin" label="${escapeAttr(TB('form.pin'))}" hint="${escapeAttr(TB('form.pin_hint'))}" value="${escapeAttr(draft.pin)}"></tf-input>
       </div>

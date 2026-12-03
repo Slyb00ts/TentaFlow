@@ -20441,7 +20441,7 @@
       "add_title": "Ajouter une route à {name}",
       "advanced": "Paramètres avancés de la route",
       "allow_echo": "Autoriser l'écho",
-      "allow_echo_hint": "Désactive la protection contre les boucles pour cette route. À utiliser en connaissance de cause.",
+      "allow_echo_hint": "Désactive pour cette route la vérification qu’un message provient de ce pont. La limite de sauts reste appliquée.",
       "change_title": "Modifier une route dans {name}",
       "confirm_in_title": "Confirmation d'écriture",
       "confirm_out_title": "Confirmation de remise",
@@ -20510,7 +20510,7 @@
       "loop_title": "Cette route formerait une boucle",
       "out": {
         "exact": "Exactement une fois",
-        "exact_desc": "Le plus lent, sans répétitions.",
+        "exact_desc": "Le plus lent. Le serveur rejette les répétitions au sein d'une session, mais après une panne du pont ou un changement de nœud un message peut arriver à nouveau.",
         "label": "Confirmation de remise",
         "none": "Aucune confirmation",
         "none_desc": "Le plus rapide, mais un message peut être perdu.",

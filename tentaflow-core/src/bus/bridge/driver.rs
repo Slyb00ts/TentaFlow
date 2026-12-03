@@ -330,6 +330,9 @@ pub struct SharedConnection {
     clock: Arc<dyn Clock>,
     slot: tokio::sync::Mutex<Option<Arc<dyn BridgeDriver>>>,
     auth: parking_lot::Mutex<AuthState>,
+    /// Where a dropped connection is counted (the instance's exported
+    /// `reconnects_total`); unset for a connection nobody counts.
+    reconnects: std::sync::OnceLock<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl SharedConnection {
@@ -348,7 +351,13 @@ impl SharedConnection {
             clock,
             slot: tokio::sync::Mutex::new(None),
             auth: parking_lot::Mutex::new(AuthState::default()),
+            reconnects: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Counts every connection a pump drops (`invalidate`) in `counter`.
+    pub fn count_reconnects_in(&self, counter: Arc<std::sync::atomic::AtomicU64>) {
+        let _ = self.reconnects.set(counter);
     }
 
     /// Whether access is refused now, and how.
@@ -438,6 +447,9 @@ impl SharedConnection {
         let mut slot = self.slot.lock().await;
         if slot.as_ref().is_some_and(|d| Arc::ptr_eq(d, failed)) {
             if let Some(driver) = slot.take() {
+                if let Some(counter) = self.reconnects.get() {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 driver.close().await;
             }
         }

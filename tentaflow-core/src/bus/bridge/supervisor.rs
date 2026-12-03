@@ -45,6 +45,7 @@ use super::audit::{self, BridgeAudit};
 use super::backoff::{Clock, SystemClock};
 use super::driver::{DriverFactory, DriverSpec, SharedConnection, UnavailableDriverFactory};
 use super::mapping::{RouteMapping, WireIdentity};
+use super::metrics::{self, BridgeLedger, BridgeMetrics};
 use super::model::{BridgeConfig, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES};
 use super::pump::{blocking, PumpEnv, PumpLimits, PumpTimings, RouteRuntime, IN_STABLE_ROLE};
 use super::status::{self, BridgeSnapshot, BridgeState, PumpStats, Sample, SNAPSHOT_VERSION};
@@ -225,6 +226,8 @@ pub struct BridgeSupervisor {
     /// What the windowed audit rows (`bus.bridge.state`, `delivery_failed`,
     /// `loop_dropped`) have already reported.
     audit: BridgeAudit,
+    /// Keeps the exported counters monotonic across dropped pumps.
+    ledger: Arc<BridgeLedger>,
 }
 
 /// Whether the login of `auth` is a user name and a password: a connection
@@ -316,6 +319,26 @@ impl BridgeSupervisor {
         clock: Arc<dyn Clock>,
         config: SupervisorConfig,
     ) -> Arc<Self> {
+        Self::new_with_ledger(
+            svc,
+            factory,
+            cipher,
+            clock,
+            config,
+            Arc::new(BridgeLedger::default()),
+        )
+    }
+
+    /// Like `new`, counting into `ledger` (the process-wide one of the
+    /// instance, so a supervisor started again goes on where the last stopped).
+    pub fn new_with_ledger(
+        svc: Arc<BusService>,
+        factory: Arc<dyn DriverFactory>,
+        cipher: Option<Arc<SettingsCipher>>,
+        clock: Arc<dyn Clock>,
+        config: SupervisorConfig,
+        ledger: Arc<BridgeLedger>,
+    ) -> Arc<Self> {
         let instance_lock = instance_locks()
             .entry(svc.instance_id().to_string())
             .or_default()
@@ -331,6 +354,7 @@ impl BridgeSupervisor {
             task: parking_lot::Mutex::new(None),
             instance_lock,
             audit: BridgeAudit::default(),
+            ledger,
         })
     }
 
@@ -1024,16 +1048,15 @@ impl BridgeSupervisor {
             secrets,
             addresses: Vec::new(),
         };
-        Ok((
-            SharedConnection::new(
-                self.factory.clone(),
-                spec,
-                hosts,
-                self.svc.node_environment(),
-                self.clock.clone(),
-            ),
-            cert_expires,
-        ))
+        let conn = SharedConnection::new(
+            self.factory.clone(),
+            spec,
+            hosts,
+            self.svc.node_environment(),
+            self.clock.clone(),
+        );
+        conn.count_reconnects_in(self.ledger.reconnect_counter());
+        Ok((conn, cert_expires))
     }
 
     async fn run_bridge(
@@ -1334,7 +1357,7 @@ impl BridgeSupervisor {
                 stats.restart(now_ms());
                 stats
             }
-            None => PumpStats::new(now_ms()),
+            None => PumpStats::tracked(now_ms(), &self.ledger, parts.direction),
         };
         let direction = parts.direction;
         let env = PumpEnv {
@@ -1572,6 +1595,56 @@ impl BridgeSupervisor {
                 )
             })
             .collect()
+    }
+
+    /// The figures of the exporter for this instance on this node
+    /// (`metrics::BridgeMetrics`). The counters come from the ledger; the
+    /// gauges are read from the running state, in one pass under its lock.
+    pub fn metrics(&self) -> BridgeMetrics {
+        let mut out = BridgeMetrics::with_totals(self.ledger.totals());
+        let now = now_ms();
+        let st = self.state.lock();
+        for ((org, bridge_id), entry) in &st.bridges {
+            out.bridges_configured += 1;
+            let (state, ..) = Self::aggregate(entry);
+            if state == BridgeState::Running {
+                out.bridges_running += 1;
+            }
+            if metrics::is_failing(state) {
+                out.bridges_failing += 1;
+            }
+            for meta in &entry.routes {
+                if meta.direction != RouteDirection::Out {
+                    continue;
+                }
+                let lag = match entry.pumps.get(&meta.route_id) {
+                    Some(pump) => pump.stats.lag.load(std::sync::atomic::Ordering::Relaxed),
+                    None => st
+                        .idle_backlog
+                        .get(&(org.clone(), bridge_id.clone(), meta.route_id.clone()))
+                        .copied()
+                        .unwrap_or(0),
+                };
+                out.bridge_out_lag_max = out.bridge_out_lag_max.max(lag);
+            }
+            for pump in entry.pumps.values() {
+                let stats = &pump.stats;
+                match pump.direction {
+                    RouteDirection::Out => {
+                        let head = stats.head_ms.load(std::sync::atomic::Ordering::Relaxed);
+                        out.bridge_out_lag_seconds_max = out
+                            .bridge_out_lag_seconds_max
+                            .max(metrics::age_seconds(head, now));
+                    }
+                    RouteDirection::In => {
+                        out.bridge_in_inflight_bytes += stats
+                            .inflight_bytes
+                            .load(std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Publishes the snapshots to `__bus.bridge-status`, one call per org.
@@ -1907,6 +1980,28 @@ pub fn local_snapshots(instance_id: &str) -> Vec<(String, BridgeSnapshot)> {
         .unwrap_or_default()
 }
 
+/// The ledger of an instance: one per instance for the life of the process, so
+/// the exported counters survive a supervisor that is stopped and started again.
+fn ledger_for(instance_id: &str) -> Arc<BridgeLedger> {
+    static LEDGERS: OnceLock<DashMap<String, Arc<BridgeLedger>>> = OnceLock::new();
+    LEDGERS
+        .get_or_init(DashMap::new)
+        .entry(instance_id.to_string())
+        .or_default()
+        .clone()
+}
+
+/// What the bridges of `instance_id` add up to on this node, for the Zabbix
+/// exporter. Node-local: see `metrics.rs`. Without a running supervisor (no
+/// bridge runtime, or the instance's bridges were stopped) the gauges are 0 and
+/// the counters keep what they reached.
+pub fn bridge_metrics(instance_id: &str) -> BridgeMetrics {
+    match registry().get(instance_id) {
+        Some(supervisor) => supervisor.metrics(),
+        None => BridgeMetrics::with_totals(ledger_for(instance_id).totals()),
+    }
+}
+
 /// Starts the supervisor of an engine (a no-op when there already is one or
 /// no async runtime to run it on). When the instance was disabled a moment
 /// ago, the new supervisor waits for the old one to finish stopping.
@@ -1919,12 +2014,14 @@ pub fn start_for_instance(svc: Arc<BusService>, cipher: Option<Arc<SettingsCiphe
         tracing::debug!(instance = %id, "bridges: no async runtime, supervisor not started");
         return false;
     }
-    let supervisor = BridgeSupervisor::new(
+    let ledger = ledger_for(&id);
+    let supervisor = BridgeSupervisor::new_with_ledger(
         svc,
         factory_slot().read().clone(),
         cipher,
         Arc::new(SystemClock),
         SupervisorConfig::default(),
+        ledger,
     );
     supervisor.spawn();
     registry().insert(id, supervisor);

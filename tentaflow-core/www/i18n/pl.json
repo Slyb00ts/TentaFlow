@@ -20441,7 +20441,7 @@
       "add_title": "Dodaj trasę do {name}",
       "advanced": "Zaawansowane ustawienia trasy",
       "allow_echo": "Zezwól na echo",
-      "allow_echo_hint": "Wyłącza ochronę przed pętlą dla tej trasy. Używaj tylko świadomie.",
+      "allow_echo_hint": "Wyłącza dla tej trasy sprawdzanie, czy wiadomość wyszła z tego mostka. Limit przejść nadal obowiązuje.",
       "change_title": "Zmień trasę w {name}",
       "confirm_in_title": "Potwierdzanie zapisu",
       "confirm_out_title": "Potwierdzanie dostarczenia",
@@ -20510,7 +20510,7 @@
       "loop_title": "Ta trasa zrobiłaby pętlę",
       "out": {
         "exact": "Dokładnie raz",
-        "exact_desc": "Najwolniej, bez powtórek.",
+        "exact_desc": "Najwolniej. Serwer odrzuca powtórki w ramach jednej sesji, ale po awarii mostka albo zmianie noda wiadomość może przyjść ponownie.",
         "label": "Potwierdzanie dostarczenia",
         "none": "Bez potwierdzania",
         "none_desc": "Najszybciej, ale wiadomość może zginąć.",

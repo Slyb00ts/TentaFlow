@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
 const { openBridgeWizard } = await import('./bridge-wizard.js');
+window.__bridgeForms = await import('./bridge-forms.js');
+window.__bridgeModel = await import('./bridge-model.js');
 
 const norm = (s) => String(s).replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
 const typeInto = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('input', { bubbles: true })); el.dispatchEvent(new window.Event('change', { bubbles: true })); };
@@ -119,4 +121,17 @@ test('a route that would loop with another one stops the wizard on the routes st
   typeInto(form.querySelector('[data-field="filters"]'), 'a/#');
   assert.equal(form.querySelector('[data-role="loop-alert"]').hidden, false);
   assert.equal(win.querySelector('[data-act="route-add"]').hasAttribute('disabled'), true);
+});
+
+test('the advanced connection fields show the defaults the server uses when they stay empty', () => {
+  const { connectionFieldsHtml } = window.__bridgeForms;
+  const { newConnectionDraft } = window.__bridgeModel;
+  const host = window.document.createElement('div');
+  host.innerHTML = connectionFieldsHtml(newConnectionDraft('mqtt'));
+  const placeholder = (field) => host.querySelector(`[data-field="${field}"]`).getAttribute('placeholder');
+  assert.deepEqual(
+    ['keepaliveS', 'sessionExpiryS', 'connectTimeoutMs', 'requestTimeoutMs', 'maxInflight', 'maxInflightBytes', 'maxInflightMsgs', 'maxMsgBytes'].map(placeholder),
+    ['30', '3600', '10000', '30000', '1000', '8388608', '1000', '8388608'],
+  );
+  assert.equal(host.querySelector('[data-field="maxInflight"]').getAttribute('value'), '');
 });

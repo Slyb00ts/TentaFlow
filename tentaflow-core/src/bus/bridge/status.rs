@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::DbPool;
 
+use super::metrics::BridgeLedger;
+use super::model::RouteDirection;
+
 pub const SNAPSHOT_VERSION: u32 = 1;
 /// Longest error text kept in a snapshot or the local state.
 pub const MAX_ERROR_TEXT: usize = 300;
@@ -102,13 +105,65 @@ pub struct PumpStats {
     pub gap_msgs: AtomicU64,
     pub inflight_bytes: AtomicU64,
     pub lag: AtomicU64,
+    /// Timestamp of the oldest record an out pump holds and has not delivered
+    /// yet (0: none). The age of that record is the out lag in seconds.
+    pub head_ms: AtomicI64,
     pub last_ok_ms: AtomicI64,
     cell: parking_lot::Mutex<StateCell>,
+    /// Set for the stats of a supervised pump: when the last owner lets go,
+    /// the totals move into the ledger so the exported counters never fall.
+    tracking: Option<Tracking>,
+}
+
+struct Tracking {
+    ledger: Arc<BridgeLedger>,
+    id: u64,
+    direction: RouteDirection,
+}
+
+impl std::fmt::Debug for Tracking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tracking").field("id", &self.id).finish()
+    }
+}
+
+impl Drop for PumpStats {
+    fn drop(&mut self) {
+        if let Some(tracking) = self.tracking.take() {
+            tracking
+                .ledger
+                .retire(tracking.id, tracking.direction, self);
+        }
+    }
 }
 
 impl PumpStats {
     pub fn new(now_ms: i64) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::build(now_ms, None))
+    }
+
+    /// Stats whose totals the `ledger` keeps counting after they are dropped
+    /// (a removed route, a deleted bridge).
+    pub fn tracked(
+        now_ms: i64,
+        ledger: &Arc<BridgeLedger>,
+        direction: RouteDirection,
+    ) -> Arc<Self> {
+        let id = ledger.next_id();
+        let stats = Arc::new(Self::build(
+            now_ms,
+            Some(Tracking {
+                ledger: ledger.clone(),
+                id,
+                direction,
+            }),
+        ));
+        ledger.register(id, direction, &stats);
+        stats
+    }
+
+    fn build(now_ms: i64, tracking: Option<Tracking>) -> Self {
+        Self {
             msgs: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             errors: AtomicU64::new(0),
@@ -118,6 +173,7 @@ impl PumpStats {
             gap_msgs: AtomicU64::new(0),
             inflight_bytes: AtomicU64::new(0),
             lag: AtomicU64::new(0),
+            head_ms: AtomicI64::new(0),
             last_ok_ms: AtomicI64::new(0),
             cell: parking_lot::Mutex::new(StateCell {
                 state: BridgeState::Idle,
@@ -125,7 +181,8 @@ impl PumpStats {
                 detail: None,
                 last_error: None,
             }),
-        })
+            tracking,
+        }
     }
 
     /// A new pump takes the counters over: the totals stay, what describes
@@ -133,6 +190,7 @@ impl PumpStats {
     /// does not.
     pub fn restart(&self, now_ms: i64) {
         self.lag.store(0, Ordering::Relaxed);
+        self.head_ms.store(0, Ordering::Relaxed);
         self.inflight_bytes.store(0, Ordering::Relaxed);
         let mut cell = self.cell.lock();
         cell.state = BridgeState::Idle;

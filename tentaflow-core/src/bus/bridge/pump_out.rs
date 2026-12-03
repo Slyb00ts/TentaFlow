@@ -255,6 +255,16 @@ pub async fn run(env: PumpEnv) {
             }
         };
         env.set_state(BridgeState::Running, None);
+        env.stats.head_ms.store(
+            batch
+                .records
+                .iter()
+                .map(|r| r.timestamp_ms)
+                .filter(|ms| *ms > 0)
+                .min()
+                .unwrap_or(0),
+            Ordering::Relaxed,
+        );
         if lag_at.elapsed() >= env.timings.led_refresh {
             lag_at = std::time::Instant::now();
             if let Ok(lag) = handle.lag() {
@@ -290,6 +300,7 @@ pub async fn run(env: PumpEnv) {
         env.stats
             .record_ok(settled.delivered, settled.delivered_bytes, env.now_ms());
         if settled.complete {
+            env.stats.head_ms.store(0, Ordering::Relaxed);
             continue;
         }
         open = None;
