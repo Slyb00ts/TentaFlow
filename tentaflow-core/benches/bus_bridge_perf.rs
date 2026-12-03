@@ -746,6 +746,9 @@ async fn ceiling(b: &Brokers, n: u64) {
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 fn main() {
+    // The same arena cap as the server binary, so the soak measures what
+    // production runs.
+    tentaflow_core::malloc_arenas::cap_malloc_arenas();
     // `TENTAFLOW_BRIDGE_LOG=warn` shows the engine's own warnings (a retention
     // sweep that fails is only ever logged).
     if let Ok(level) = std::env::var("TENTAFLOW_BRIDGE_LOG") {

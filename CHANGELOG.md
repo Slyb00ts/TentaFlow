@@ -42,6 +42,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Magazyn offsetów grup ma memtable 1 MiB zamiast 8 MiB: zajmuje 1,6-2,2 MiB
   zamiast 12-22 MiB przy stałym ruchu. Dotyczy nowych katalogów busa;
   istniejące zachowują ustawienie zapisane przy utworzeniu.
+- Linux (glibc): serwer ogranicza liczbę aren malloc do 2. Przy domyślnych
+  ustawieniach glibc tworzy osobne areny dla wątków i trzyma w nich zwolnioną
+  pamięć: w 60-minutowym teście mostka zajętość rosła o 11 MiB przy płaskiej
+  żywej stercie, z limitem rośnie o 5 MiB (21 aren i 45 MiB wolnych bloków
+  zamiast jednej areny i 15 MiB). Przepustowość mostków bez zmian w granicach
+  szumu pomiaru. Zmienna środowiskowa `MALLOC_ARENA_MAX` ma pierwszeństwo.
 - Nowy skrypt bramek `scripts/bus-bridge-gates.sh` (etapy `tests`, `chaos`,
   `perf`; brokery w Dockerze z `tentaflow-core/tests/bridges/docker-compose.yml`),
   włączony do `scripts/bus-gates.sh` jako sekcja `bridge`.

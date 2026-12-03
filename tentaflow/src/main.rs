@@ -144,6 +144,8 @@ enum Subcommand {
 // srodku tokio runtime). Dla normalnego startu serwera tworzymy tokio runtime
 // recznie pod `run_server`.
 fn main() -> Result<()> {
+    // Before any thread exists, so no arena is made past the cap.
+    tentaflow_core::malloc_arenas::cap_malloc_arenas();
     // GPU probe child: enumerate and print, then exit. Must run before any thread
     // exists - the Vulkan ICD filter it applies sets environment variables.
     if let Some(code) = tentaflow_core::mesh::node_info_collector::maybe_run_gpu_probe_entrypoint()

@@ -74,6 +74,7 @@ pub mod agents;
 pub mod deploy;
 pub mod license;
 pub mod lifecycle_signal;
+pub mod malloc_arenas;
 pub mod meeting;
 pub mod paths;
 pub mod processes;
