@@ -12799,47 +12799,6 @@ pub async fn service_update(
     ))
 }
 
-/// Resolve the request context for calling an external provider's API from a
-/// service row: its `ApiKind` (from the manifest), base URL (`endpoint_url`),
-/// DECRYPTED api key and optional api version (Azure). The key is decrypted
-/// here on the owning node and never returned to the client.
-fn resolve_external_request_ctx(
-    ctx: &HandlerContext,
-    row: &crate::services_repo::services::ServiceRow,
-) -> Result<
-    (
-        crate::services::manifest::ApiKind,
-        String,
-        String,
-        Option<String>,
-    ),
-    String,
-> {
-    if row.deploy_method != crate::services_repo::services::DeployMethod::External {
-        return Err("service is not an external provider".to_string());
-    }
-    let manifest = crate::services::manifest::registry()
-        .by_id(&row.engine_id)
-        .ok_or_else(|| format!("engine '{}' not found in manifest", row.engine_id))?;
-    let api = manifest.engine.api;
-    let base_url = row
-        .endpoint_url
-        .clone()
-        .ok_or_else(|| "service has no endpoint_url".to_string())?;
-    let cfg: serde_json::Value =
-        serde_json::from_str(&row.config_json).unwrap_or(serde_json::Value::Null);
-    let api_version = cfg
-        .get("api_version")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let api_key = cfg
-        .get("api_key")
-        .and_then(|v| v.as_str())
-        .map(|raw| ctx.state.settings_cipher.decrypt(raw).unwrap_or_default())
-        .unwrap_or_default();
-    Ok((api, base_url, api_key, api_version))
-}
-
 /// Classify a selected model's modality without an extra API round-trip:
 /// ElevenLabs = tts, Soniox = stt, Anthropic = chat, everything else by id.
 fn modality_for(api: crate::services::manifest::ApiKind, id: &str) -> String {
@@ -12887,29 +12846,14 @@ pub async fn service_model_catalog(
     }
 
     let row = fetch_service_row(ctx, payload.service_id)?;
-    let (api, base_url, api_key, api_version) = match resolve_external_request_ctx(ctx, &row) {
+    let request = match crate::services::providers::ListingRequest::for_service(
+        &row,
+        &ctx.state.settings_cipher,
+    ) {
         Ok(v) => v,
         Err(e) => return resp(Vec::new(), Some(e)),
     };
-
-    // Subscription (ChatGPT plan) tokens are rejected by the standard
-    // `/v1/models`, so list from the Codex backend instead.
-    let subscription = serde_json::from_str::<serde_json::Value>(&row.config_json)
-        .ok()
-        .and_then(|c| {
-            c.get("auth_mode")
-                .and_then(|v| v.as_str())
-                .map(|m| m.eq_ignore_ascii_case("subscription"))
-        })
-        .unwrap_or(false);
-
-    let fetch = if subscription && row.engine_id.eq_ignore_ascii_case("openai") {
-        crate::services::backend::codex::list_models(&api_key).await
-    } else {
-        crate::services::providers::list_models(api, &base_url, &api_key, api_version.as_deref())
-            .await
-    };
-    let fetched = match fetch {
+    let fetched = match request.list().await {
         Ok(m) => m,
         Err(e) => return resp(Vec::new(), Some(e.to_string())),
     };
@@ -12977,8 +12921,11 @@ pub async fn service_model_selection(
     }
 
     let row = fetch_service_row(ctx, payload.service_id)?;
-    let api = match resolve_external_request_ctx(ctx, &row) {
-        Ok((api, _, _, _)) => api,
+    let api = match crate::services::providers::ListingRequest::for_service(
+        &row,
+        &ctx.state.settings_cipher,
+    ) {
+        Ok(request) => request.api,
         Err(e) => return resp(false, Some(e)),
     };
 
@@ -13004,6 +12951,26 @@ pub async fn service_model_selection(
         {
             return resp(false, Some(e.to_string()));
         }
+    }
+
+    // The context window of a newly selected model is what the provider's list
+    // states (vLLM: its --max-model-len). Fetched off the request path, so a
+    // slow provider does not hold the admin's save; the supervisor refreshes it
+    // later anyway.
+    {
+        let db = ctx.state.db.clone();
+        let cipher = ctx.state.settings_cipher.clone();
+        let service_id = payload.service_id;
+        tokio::spawn(async move {
+            if let Err(e) =
+                crate::services::providers::refresh_context_lengths(&db, &cipher, service_id).await
+            {
+                tracing::warn!(
+                    service_id,
+                    "context windows of selected models not read: {e}"
+                );
+            }
+        });
     }
 
     // Optional per-model pricing for the selected external models → persist to

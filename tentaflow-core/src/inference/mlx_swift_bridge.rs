@@ -754,6 +754,10 @@ impl InferenceEngine for MlxSwiftEngine {
             chat_template.name()
         );
 
+        // The window the model directory's config.json states; 0 (unknown to
+        // `LocalInferenceHandler`) only when it states none.
+        let native_window = crate::services::model_window::from_model_path(model_path).unwrap_or(0);
+
         // Pobierz info o zaladowanym modelu - nadpisz chat_template wykrytym z pliku
         let mut info = self.model_info().unwrap_or_else(|| ModelInfo {
             name: model_path
@@ -765,7 +769,7 @@ impl InferenceEngine for MlxSwiftEngine {
             size_bytes: 0,
             parameters: String::new(),
             quantization: None,
-            context_length: 32768,
+            context_length: native_window,
             loaded: true,
             vram_used_mb: 0,
             backend: "mlx".to_string(),
@@ -774,7 +778,9 @@ impl InferenceEngine for MlxSwiftEngine {
 
         // Zawsze nadpisz chat_template wykrytym z pliku (Swift nie przekazuje tego)
         info.chat_template = Some(chat_template.name().to_string());
-        info.context_length = 32768;
+        if native_window > 0 {
+            info.context_length = native_window;
+        }
 
         // Cache info - zeby model_info() per-request zwracalo to samo (z chat_template)
         *self.cached_info.lock().unwrap() = Some(info.clone());

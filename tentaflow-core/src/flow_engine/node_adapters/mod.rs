@@ -279,7 +279,11 @@ pub(crate) fn setting_usize(
 /// a conversation overrun the window before anything reacts.
 pub(crate) const CONTEXT_CHARS_PER_TOKEN: usize = 3;
 
-/// Window assumed for a local model whose service states none.
+/// Window assumed when neither the deployment, the model's files nor its
+/// endpoint state one (`repository::model_context_tokens` returned `None`, or
+/// the model is served by another node). Deliberately small: a budget below
+/// the real window only trims history earlier than needed, one above it makes
+/// the server refuse the request.
 const UNKNOWN_CONTEXT_TOKENS: usize = 32_768;
 
 /// Context window, in tokens, of the model the envelope's conversation runs on.
