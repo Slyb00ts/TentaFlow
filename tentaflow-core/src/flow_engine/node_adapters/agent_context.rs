@@ -83,19 +83,6 @@ pub const ANSWER_TOOL_PARAM: &str = "answer_with_tool";
 /// Meta key carrying [`ANSWER_TOOL_PARAM`] to `tool_exec`.
 pub const ANSWER_TOOL_META: &str = "harness_answer_tool";
 
-/// Key of `agents.params_json` holding the warning appended to an answer
-/// written from delegated results when it states a figure neither those
-/// results nor the user's messages hold; `{figures}` is their list. Empty or
-/// absent = no check.
-pub const FIGURE_NOTICE_PARAM: &str = "unconfirmed_figures_notice";
-
-/// Meta key carrying [`FIGURE_NOTICE_PARAM`] to `tool_exec`.
-pub const FIGURE_NOTICE_META: &str = "harness_figure_notice";
-
-/// Meta flag of a turn that received delegated results: its answer is the one
-/// written from them.
-pub const RESULTS_DELIVERED_META: &str = "harness_results_delivered";
-
 /// Meta flag of a run this block opened for the turn itself, as opposed to a
 /// run a spawn handed down. `persist_turn` settles such a run.
 pub const TURN_OWNED_RUN_META: &str = "agent_run_turn_owned";
@@ -103,6 +90,12 @@ pub const TURN_OWNED_RUN_META: &str = "agent_run_turn_owned";
 /// Meta key of the tools this turn withholds from the agent, each with the
 /// refusal `tool_exec` answers a call to it with.
 pub const WITHHELD_TOOLS_META: &str = "harness_withheld_tools";
+
+/// Tools a delegate-first agent keeps on the turn it delegates although a
+/// delegate holds them too. They list what exists and look nothing up: the
+/// agent needs the list of projects to tell whether a project the user named
+/// exists before it delegates, or to ask which one was meant.
+const KEPT_WHILE_DELEGATING: [&str; 1] = ["core.knowledge_list"];
 
 const DELEGATE_WITHHELD_NOTE: &str = "this work goes to a sub-agent first: delegate it with \
 core.agent_spawn to the agent whose description fits; the tool is yours again once the delegated \
@@ -540,6 +533,7 @@ impl NodeAdapter for AgentContextNodeAdapter {
         {
             tool_specs.retain(|spec| {
                 let kept = spec.name.starts_with("core.agent_")
+                    || KEPT_WHILE_DELEGATING.contains(&spec.name.as_str())
                     || !delegates.iter().any(|delegate| {
                         crate::agents::tool_in_allowlist(&delegate.tools_json, &spec.name, None)
                     });
@@ -589,7 +583,6 @@ impl NodeAdapter for AgentContextNodeAdapter {
         // them delivered. This is the point
         // where "go check what your background tasks produced" happens without a
         // live agent_wait.
-        let delivered = delegated_results.is_some();
         if let Some((note, runs)) = delegated_results {
             Self::deliver_results(&mut out, note, &runs);
         }
@@ -605,23 +598,11 @@ impl NodeAdapter for AgentContextNodeAdapter {
                 .filter(|s| !s.is_empty())
                 .map(|s| serde_json::Value::String(s.to_string()))
         };
-        for (param, meta) in [
-            (ANSWER_TOOL_PARAM, ANSWER_TOOL_META),
-            (FIGURE_NOTICE_PARAM, FIGURE_NOTICE_META),
-        ] {
-            match param_text(param) {
-                Some(value) => out.meta.insert(meta.into(), value),
-                None => out.meta.remove(meta),
-            };
-        }
-        if delivered {
-            out.meta
-                .insert(RESULTS_DELIVERED_META.into(), serde_json::Value::Bool(true));
-        } else {
-            out.meta.remove(RESULTS_DELIVERED_META);
-        }
+        match param_text(ANSWER_TOOL_PARAM) {
+            Some(value) => out.meta.insert(ANSWER_TOOL_META.into(), value),
+            None => out.meta.remove(ANSWER_TOOL_META),
+        };
         out.meta.remove(super::tool_exec::ANSWER_TOOL_OUTPUTS_META);
-        out.meta.remove(super::tool_exec::ANSWER_TAIL_META);
 
         // Harness signals live in envelope.meta: they are engine plumbing
         // exchanged between harness blocks (agent_context → llm → tool_exec →
@@ -1624,7 +1605,8 @@ mod tests {
     }
 
     /// A delegate-first agent is offered a tool its delegate also holds only on
-    /// the turn that carries delegated results; its other tools stay.
+    /// the turn that carries delegated results; its other tools stay, and so
+    /// does the list of projects, which looks nothing up.
     #[tokio::test]
     async fn a_delegate_first_agent_gets_its_delegates_tools_back_with_the_results() {
         const BOSS: &str = "66666666-0000-0000-0000-000000000001";
@@ -1634,7 +1616,7 @@ mod tests {
             "66666666-0000-0000-0000-000000000002",
             "worker",
             "Looks things up in projects.",
-            r#"["core.knowledge_list"]"#,
+            r#"["core.knowledge_list","core.knowledge_sources"]"#,
             "{}",
             0,
             None,
@@ -1644,7 +1626,7 @@ mod tests {
             BOSS,
             "boss",
             "Leads.",
-            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.knowledge_list"]"#,
+            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.knowledge_list","core.knowledge_sources"]"#,
             r#"{"delegate_first":true}"#,
             2,
             Some(r#"["worker"]"#),
@@ -1674,9 +1656,10 @@ mod tests {
 
         let first = offered(Some("sess-1")).await;
         assert!(
-            !first.contains(&"core.knowledge_list".to_owned()),
+            !first.contains(&"core.knowledge_sources".to_owned()),
             "{first:?}"
         );
+        assert!(first.contains(&"core.knowledge_list".to_owned()), "{first:?}");
         assert!(first.contains(&"core.agent_spawn".to_owned()), "{first:?}");
         assert!(first.contains(&"core.skill_view".to_owned()), "{first:?}");
 
@@ -1684,7 +1667,7 @@ mod tests {
         // nothing is withheld.
         let no_session = offered(None).await;
         assert!(
-            no_session.contains(&"core.knowledge_list".to_owned()),
+            no_session.contains(&"core.knowledge_sources".to_owned()),
             "{no_session:?}"
         );
 
@@ -1701,7 +1684,7 @@ mod tests {
         .expect("enqueue");
         let with_results = offered(Some("sess-1")).await;
         assert!(
-            with_results.contains(&"core.knowledge_list".to_owned()),
+            with_results.contains(&"core.knowledge_sources".to_owned()),
             "{with_results:?}"
         );
         assert!(
@@ -1724,7 +1707,7 @@ mod tests {
             "relay",
             "Relays a search.",
             r#"["core.skill_view"]"#,
-            r#"{"answer_with_tool":"flow.knowledge_ask","unconfirmed_figures_notice":"Uwaga: {figures}"}"#,
+            r#"{"answer_with_tool":"flow.knowledge_ask"}"#,
             0,
             None,
         );
@@ -1750,40 +1733,15 @@ mod tests {
 
         let relay = primed(RELAY, Vec::new()).await;
         assert_eq!(relay.meta[ANSWER_TOOL_META], json!("flow.knowledge_ask"));
-        assert_eq!(relay.meta[FIGURE_NOTICE_META], json!("Uwaga: {figures}"));
-        assert!(!relay.meta.contains_key(RESULTS_DELIVERED_META));
-
-        repository::enqueue_mailbox(
-            &pool,
-            &crate::db::models::NewAgentMailboxEntry {
-                id: "mb-answer",
-                run_id: "child-answer",
-                target_session_id: Some("sess-answer"),
-                target_agent_id: Some(RELAY),
-                payload: "Project: P\n12%",
-            },
-        )
-        .expect("enqueue");
-        let delivered = primed(RELAY, Vec::new()).await;
-        assert_eq!(delivered.meta[RESULTS_DELIVERED_META], json!(true));
 
         // A nested agent gets its caller's meta: none of it may carry over.
-        use super::super::tool_exec::{ANSWER_TAIL_META, ANSWER_TOOL_OUTPUTS_META};
+        use super::super::tool_exec::ANSWER_TOOL_OUTPUTS_META;
         let inherited = vec![
-            (ANSWER_TOOL_META, delivered.meta[ANSWER_TOOL_META].clone()),
-            (FIGURE_NOTICE_META, delivered.meta[FIGURE_NOTICE_META].clone()),
-            (RESULTS_DELIVERED_META, json!(true)),
+            (ANSWER_TOOL_META, relay.meta[ANSWER_TOOL_META].clone()),
             (ANSWER_TOOL_OUTPUTS_META, json!(["old"])),
-            (ANSWER_TAIL_META, json!("old")),
         ];
         let plain = primed(PLAIN, inherited).await;
-        for key in [
-            ANSWER_TOOL_META,
-            FIGURE_NOTICE_META,
-            RESULTS_DELIVERED_META,
-            ANSWER_TOOL_OUTPUTS_META,
-            ANSWER_TAIL_META,
-        ] {
+        for key in [ANSWER_TOOL_META, ANSWER_TOOL_OUTPUTS_META] {
             assert!(!plain.meta.contains_key(key), "{key} leaked");
         }
     }

@@ -34,6 +34,8 @@
 
 import '/js/components/tf-chip.js';
 import '/js/components/tf-button.js';
+import '/js/components/tf-input.js';
+import '/js/components/tf-option-row.js';
 
 function esc(value) {
   return String(value ?? '')
@@ -124,6 +126,10 @@ const DEFAULT_LABELS = {
   elapsed: 'elapsed',
   tokens: 'tokens',
   asks: 'asks…',
+  assistant: 'Assistant',
+  ask_head: 'Agent asks',
+  question_placeholder_choices: '…or type your own answer',
+  answer: 'Answer',
   question_send: 'Send',
   question_placeholder: 'Type an answer…',
   perm_wants: 'wants to use',
@@ -577,6 +583,11 @@ class TfAgentActivity extends HTMLElement {
   }
 
   _render() {
+    this._paint();
+    this._announceQuestion();
+  }
+
+  _paint() {
     const active = this.hasActivity();
     const waiting = this.hasWaiting();
     this._syncClock(active, waiting);
@@ -619,6 +630,11 @@ class TfAgentActivity extends HTMLElement {
     }
     const line = waiting ? this._waitingLine() : this._currentLine();
     const waitingCard = waiting ? this._renderWaitingCards() : '';
+    // A question card says who asks and what; the bar line above it would say
+    // the first half again.
+    if (waitingCard && this._hasQuestionCard()) {
+      return `<div class="tf-aa-bar-wrap">${waitingCard}</div>`;
+    }
     // The account belongs to the run the line is about - the same run, read
     // once, so the chip can never name one agent and the text another.
     const account = waiting ? '' : this._accountChip(this._driver());
@@ -635,8 +651,7 @@ class TfAgentActivity extends HTMLElement {
   _waitingLine() {
     for (const run of this._runs.values()) {
       if (run.status === 'waiting_user') {
-        const who = runLabel(run);
-        return `${who} ${this._labels.asks}`;
+        return `${this._askerLabel(run)} ${this._labels.asks}`;
       }
     }
     return this._labels.idle;
@@ -652,24 +667,73 @@ class TfAgentActivity extends HTMLElement {
     return cards.join('');
   }
 
+  _hasQuestionCard() {
+    return this._cardsEnabled() && [...this._runs.values()].some((run) => run.question);
+  }
+
+  // Who asks the user. A conversation's own run carries no agent name, and
+  // its start time (what a run row falls back to) says nothing to the person asked.
+  _askerLabel(run) {
+    return run.agent || this._labels.assistant;
+  }
+
   _renderQuestionCard(run) {
     const q = run.question;
-    const choices = (q.choices || []).slice(0, 4).map((c) =>
-      `<tf-chip status="accent" clickable data-choice="${esc(c)}">${esc(c)}</tf-chip>`,
+    // Laid out like the question of Code Studio: what is asked, then the
+    // suggested answers as numbered rows. The suggestions may all miss what
+    // the user means, so an answer of their own is always possible - in the
+    // card, or in the host's own composer when the host says it takes it.
+    const rows = (q.choices || []).slice(0, 4).map((c, i) =>
+      `<tf-option-row class="tf-aa-ask-opt" marker="${i + 1}" label="${esc(c)}" data-choice="${esc(c)}"></tf-option-row>`,
     ).join('');
-    const open = !q.choices || !q.choices.length;
-    const freeText = open
-      ? `<div class="tf-aa-q-free">
-          <input type="text" class="tf-aa-q-input" data-question-input placeholder="${esc(this._labels.question_placeholder)}" />
-          <tf-button variant="primary" data-action="send-question">${esc(this._labels.question_send)}</tf-button>
-        </div>`
-      : '';
-    return `<div class="tf-aa-card tf-aa-card-question" data-run="${esc(run.runId)}" data-interaction="${esc(q.interactionId)}">
-      <div class="tf-aa-card-head">${esc(runLabel(run))} ${esc(this._labels.asks)}</div>
-      <div class="tf-aa-card-body">${esc(q.question)}</div>
-      ${choices ? `<div class="tf-aa-choices">${choices}</div>` : ''}
-      ${freeText}
+    const own = this._hostTakesAnswer()
+      ? ''
+      : `<div class="tf-aa-q-free">
+          <tf-input data-question-input placeholder="${esc(rows ? this._labels.question_placeholder_choices : this._labels.question_placeholder)}"></tf-input>
+          <tf-button variant="primary" size="sm" data-action="send-question" label="${esc(this._labels.answer)}"></tf-button>
+        </div>`;
+    return `<div class="tf-aa-ask tf-aa-card-question" data-run="${esc(run.runId)}" data-interaction="${esc(q.interactionId)}">
+      <div class="tf-aa-ask-head"><svg class="icon" aria-hidden="true"><use href="#i-message"/></svg><span>${esc(this._labels.ask_head)}</span><span class="tf-aa-ask-who">${esc(this._askerLabel(run))}</span></div>
+      <div class="tf-aa-ask-q">${esc(q.question)}</div>
+      ${rows ? `<div class="tf-aa-ask-opts">${rows}</div>` : ''}
+      ${own}
     </div>`;
+  }
+
+  // `answer-in="host"`: the host's composer takes the user's own answer (the
+  // chat does, as Code Studio's composer does), so the card offers none.
+  _hostTakesAnswer() {
+    return (this.getAttribute('answer-in') || '') === 'host';
+  }
+
+  /// The question waiting for the user, if any: { runId, interactionId, choices }.
+  pendingQuestion() {
+    for (const run of this._runs.values()) {
+      if (run.question) {
+        return { runId: run.runId, interactionId: run.question.interactionId, choices: [...(run.question.choices || [])] };
+      }
+    }
+    return null;
+  }
+
+  /// Answers the waiting question with the host's text (`answer-in="host"`).
+  /// False when nothing waits or the text is empty.
+  answerQuestion(answer) {
+    const pending = this.pendingQuestion();
+    const text = String(answer ?? '').trim();
+    if (!pending || !text) return false;
+    this._submitQuestion(pending.runId, text);
+    return true;
+  }
+
+  // Tells the host when the waiting question changes, so its composer can
+  // turn into the answer field and back.
+  _announceQuestion() {
+    const pending = this.pendingQuestion();
+    const signature = pending ? pending.interactionId : '';
+    if (signature === (this._askSignature || '')) return;
+    this._askSignature = signature;
+    this.dispatchEvent(new CustomEvent('question-change', { detail: pending, bubbles: true }));
   }
 
   _renderPermissionCard(run) {

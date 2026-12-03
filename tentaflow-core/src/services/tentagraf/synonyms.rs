@@ -6,6 +6,13 @@
 // at least the threshold, at most `max_neighbors` per query entity; a pair is
 // stored once, unordered, keeping the higher score.
 //
+// Similarity is a poor judge of values and references: "20 %" and "2 %", or
+// "art 3" of two statutes, embed almost alike and a synonym edge between them
+// bridges unrelated documents. Literals (numbers, dates, amounts, rates) and
+// provision references therefore never enter the KNN on either side - for
+// them only exact equality, i.e. the same entity id, joins documents - and
+// two entities that both carry numbers must carry the same numbers.
+//
 // The entity matrix of a store is kept in memory between documents and is
 // valid for one (store_id, graph_version): reading every entity vector per
 // document would cost more than the KNN itself. A commit that only added
@@ -16,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use super::normalize::alnum_count;
+use super::normalize::{alnum_count, is_literal, number_signature, starts_with_provision};
 
 /// Synonym parameters. Defaults: cosine >= 0.8, at most 100 neighbours, a
 /// query entity needs at least 3 alphanumeric characters.
@@ -45,11 +52,39 @@ pub struct SynonymPair {
     pub score: f32,
 }
 
-/// Row-major matrix of L2-normalized entity vectors.
+/// The numbers an entity linkable by similarity carries
+/// ([`number_signature`]), or `None` when it must never be linked by
+/// similarity: a literal value or a provision reference.
+pub fn similarity_signature(norm: &str) -> Option<String> {
+    if is_literal(norm) || starts_with_provision(norm) {
+        return None;
+    }
+    Some(number_signature(norm))
+}
+
+/// Two signatures may be synonyms unless both hold numbers and the numbers
+/// differ ("nagroda nobla 1903" is not "nagroda nobla 1911").
+fn signatures_agree(a: &str, b: &str) -> bool {
+    a.is_empty() || b.is_empty() || a == b
+}
+
+/// Whether a synonym edge between two normalized entities is allowed at all,
+/// whatever their vectors say. Used to drop edges a store kept from before
+/// the rule existed.
+pub fn may_link(a: &str, b: &str) -> bool {
+    match (similarity_signature(a), similarity_signature(b)) {
+        (Some(a), Some(b)) => signatures_agree(&a, &b),
+        _ => false,
+    }
+}
+
+/// Row-major matrix of L2-normalized vectors of the entities that may be
+/// linked by similarity, with their number signatures.
 #[derive(Debug, Clone, Default)]
 pub struct EntityVectors {
     pub dim: usize,
     pub ids: Vec<String>,
+    pub signatures: Vec<String>,
     pub data: Vec<f32>,
 }
 
@@ -58,14 +93,30 @@ impl EntityVectors {
         EntityVectors {
             dim,
             ids: Vec::new(),
+            signatures: Vec::new(),
             data: Vec::new(),
         }
     }
 
-    pub fn push(&mut self, id: String, vector: &[f32]) {
+    /// Adds the entity when it may be linked by similarity
+    /// ([`similarity_signature`]); returns whether it was added.
+    pub fn push(&mut self, id: String, norm: &str, vector: &[f32]) -> bool {
         debug_assert_eq!(vector.len(), self.dim);
+        let Some(signature) = similarity_signature(norm) else {
+            return false;
+        };
         self.ids.push(id);
+        self.signatures.push(signature);
         self.data.extend_from_slice(vector);
+        true
+    }
+
+    /// Appends every row of `other` (same dimension).
+    pub fn extend(&mut self, other: &EntityVectors) {
+        debug_assert_eq!(other.dim, self.dim);
+        self.ids.extend(other.ids.iter().cloned());
+        self.signatures.extend(other.signatures.iter().cloned());
+        self.data.extend_from_slice(&other.data);
     }
 
     pub fn len(&self) -> usize {
@@ -98,9 +149,11 @@ pub struct KnnResult {
 
 /// Synonym pairs of `queries` against every row of every part of `keys`.
 /// Queries with fewer than `min_alnum` alphanumeric characters ask nothing
-/// (they can still be neighbours). Neighbours are taken in descending score
-/// (ties by id, so the result is deterministic) until the score drops below
-/// the threshold or `max_neighbors` were taken.
+/// (they can still be neighbours); literals and provision references ask
+/// nothing either (the keys never hold them, see [`EntityVectors::push`]), and
+/// a key whose numbers differ from the query's is skipped. Neighbours are
+/// taken in descending score (ties by id, so the result is deterministic)
+/// until the score drops below the threshold or `max_neighbors` were taken.
 pub fn knn(
     queries: &[Query<'_>],
     keys: &[&EntityVectors],
@@ -114,11 +167,14 @@ pub fn knn(
         if alnum_count(query.norm) < settings.min_alnum {
             continue;
         }
+        let Some(signature) = similarity_signature(query.norm) else {
+            continue;
+        };
         comparisons += key_count as u64;
         candidates.clear();
         for part in keys {
             for (i, id) in part.ids.iter().enumerate() {
-                if id == query.id {
+                if id == query.id || !signatures_agree(&signature, &part.signatures[i]) {
                     continue;
                 }
                 let score = dot(query.vector, part.row(i)).min(1.0);
@@ -161,10 +217,15 @@ struct CachedMatrix {
 
 impl EntityVectors {
     /// Bytes held, for the memory budget of the cache.
-    fn heap_bytes(&self) -> usize {
+    pub(crate) fn heap_bytes(&self) -> usize {
         self.data.len() * std::mem::size_of::<f32>()
-            + self.ids.iter().map(String::len).sum::<usize>()
-            + self.ids.len() * std::mem::size_of::<String>()
+            + self
+                .ids
+                .iter()
+                .chain(&self.signatures)
+                .map(String::len)
+                .sum::<usize>()
+            + (self.ids.len() + self.signatures.len()) * std::mem::size_of::<String>()
     }
 }
 

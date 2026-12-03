@@ -2084,10 +2084,15 @@ impl FlowDispatcher {
     async fn start_streaming(
         &self,
         compiled: Arc<CompiledFlow>,
-        initial: FlowEnvelope,
+        mut initial: FlowEnvelope,
         mut meta: FlowRequestMeta,
         descriptor: RunDescriptor,
     ) -> std::result::Result<StreamingExecution, DispatchError> {
+        crate::flow_engine::node_adapters::vector::note_flow_without_tentagraf(
+            &compiled.definition.nodes,
+            meta.knowledge.as_deref(),
+            &mut initial,
+        );
         let admission = self
             .admit_run(&compiled.flow_id, &mut meta, AdmitOrigin::Request)
             .await?;
@@ -2243,7 +2248,7 @@ impl FlowDispatcher {
     async fn run_blocking(
         &self,
         compiled: Arc<CompiledFlow>,
-        initial: FlowEnvelope,
+        mut initial: FlowEnvelope,
         mut meta: FlowRequestMeta,
         descriptor: RunDescriptor,
         admission: Option<SlaAdmission>,
@@ -2272,6 +2277,11 @@ impl FlowDispatcher {
             .ctx_factory
             .make_context(&meta, descriptor.with_flow(&compiled.flow_id));
         let flow_id = compiled.flow_id.clone();
+        crate::flow_engine::node_adapters::vector::note_flow_without_tentagraf(
+            &compiled.definition.nodes,
+            meta.knowledge.as_deref(),
+            &mut initial,
+        );
         let backstop = flow_backstop(&compiled.definition);
         // Per-node 600 s (w executorze) + `max_iterations` w pętlach domykają
         // czas wykonania. Ten globalny `timeout` to wyłącznie backstop na
@@ -2605,6 +2615,7 @@ fn build_registry(
         // answer's source list.
         Arc::new(RagQuerySeedNodeAdapter::new()),
         Arc::new(RagFollowupNodeAdapter::new()),
+        Arc::new(crate::flow_engine::node_adapters::RagSubqueriesNodeAdapter::new()),
         Arc::new(RagAccumulateNodeAdapter::new()),
         Arc::new(RagFinalizeNodeAdapter::new()),
         // RAG E1.0 - węzeł retrievalu scoped do (org, addon_instance, namespace).

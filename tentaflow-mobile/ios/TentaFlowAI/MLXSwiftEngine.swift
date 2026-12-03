@@ -147,14 +147,19 @@ class MLXSwiftEngine: @unchecked Sendable {
         // Przekaz function pointers do Rust
         let context = Unmanaged.passUnretained(self).toOpaque()
 
-        tentaflow_register_mlx_swift(
+        let registered = tentaflow_register_mlx_swift(
+            MLXBridge_abiVersion(),
             swiftLoadModel,
             swiftUnloadModel,
             swiftGenerate,
             swiftModelInfo,
             context
         )
-        print("[MLXSwift] Callbacks zarejestrowane w Rust")
+        if registered {
+            print("[MLXSwift] Callbacks zarejestrowane w Rust")
+        } else {
+            print("[MLXSwift] Rust odrzucil bridge: inna wersja kontraktu C (MLXBridge_abiVersion)")
+        }
     }
 
     /// Laduje model z podanej sciezki
@@ -220,8 +225,9 @@ class MLXSwiftEngine: @unchecked Sendable {
     }
 
     /// Generuje tekst z callbackiem na kazdy token. Zwraca kod: 0=OK,
-    /// -1=blad generyczny, -10=brak pamieci/przekroczony kontekst (guard
-    /// przerwal przed OOM). maxContextTokens=0 / memoryBudgetMB=0 wylaczaja limity.
+    /// 1=OK ale uciete na max_tokens/limicie kontekstu, -1=blad generyczny,
+    /// -2=model niezaladowany, -20=wywolujacy odszedl przed prefillem,
+    /// -10=brak pamieci/przekroczony kontekst (guard przerwal przed OOM). maxContextTokens=0 / memoryBudgetMB=0 wylaczaja limity.
     func generate(
         modelPath: String,
         prompt: String,
@@ -237,12 +243,18 @@ class MLXSwiftEngine: @unchecked Sendable {
         // (isFinal=true) i pochodza z realnych pomiarow MLX
         // (GenerateCompletionInfo), nie z wall-clock TTFT. Kontrakt musi byc
         // identyczny z macOS MLXBridge - Rust ma jeden typ callbacku dla obu.
-        tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Void
+        tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Bool
     ) -> Int32 {
         // Queue behind a running generation BEFORE resolving the model, so
         // the foreign-memory figure below describes this generation's turn.
         generationLock.lock()
         defer { generationLock.unlock() }
+        // The call may have waited here behind another generation; a caller
+        // that left meanwhile answers false and nothing is computed for it.
+        if !tokenCallback("", false, 0, 0, 0, 0) {
+            print("[MLXSwift] Generowanie pominiete: wywolujacy juz nie czeka")
+            return -20
+        }
 
         stateLock.lock()
         let loaded = llmModels[modelPath]
@@ -252,7 +264,7 @@ class MLXSwiftEngine: @unchecked Sendable {
         stateLock.unlock()
         guard let container = loaded?.container else {
             print("[MLXSwift] Model nie jest zaladowany: \(modelPath)")
-            return -1
+            return -2
         }
 
         print("[MLXSwift] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), topK=\(topK), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
@@ -334,6 +346,9 @@ class MLXSwiftEngine: @unchecked Sendable {
                     // Licznik wygenerowanych tokenow - mutowany w token-closure,
                     // zwracany na koncu (MLX nie oddaje go w GenerateCompletionInfo).
                     var genCount = 0
+                    // Set when the answer ended at max_tokens or at the
+                    // context cap, not at an end-of-turn (return code 1).
+                    var hitLimit = false
                     let sampler = RecordingSampler(base: parameters.sampler())
                     let iterator = try TokenIterator(
                         input: input, model: context.model, cache: cache,
@@ -349,12 +364,19 @@ class MLXSwiftEngine: @unchecked Sendable {
                             }
                         }
                         let fullText = context.tokenizer.decode(tokenIds: tokens)
+                        // false = nobody takes the output any more (the caller
+                        // was dropped or stopped reading): stop here instead of
+                        // generating into a dead channel up to max_tokens.
+                        var consumed = true
                         if fullText.count > lastOutput.count {
                             let newPart = String(fullText.dropFirst(lastOutput.count))
-                            tokenCallback(newPart, false, 0, 0, 0, 0)
+                            consumed = tokenCallback(newPart, false, 0, 0, 0, 0)
                         }
                         lastOutput = fullText
                         genCount = tokens.count
+                        if !consumed {
+                            return .stop
+                        }
 
                         for stop in stopStrings {
                             if fullText.contains(stop) {
@@ -362,9 +384,14 @@ class MLXSwiftEngine: @unchecked Sendable {
                             }
                         }
                         if maxContextTokens > 0 && promptCount + tokens.count >= maxContextTokens {
+                            hitLimit = true
                             return .stop
                         }
-                        return tokens.count >= maxTokens ? .stop : .more
+                        if tokens.count >= maxTokens {
+                            hitLimit = true
+                            return .stop
+                        }
+                        return .more
                     }
                     if memExceeded {
                         promptCaches.dropAll()
@@ -385,15 +412,18 @@ class MLXSwiftEngine: @unchecked Sendable {
                     print("[MLXSwift] Prompt cache: \(sharedCount) of \(promptCount) prompt tokens reused")
                     // Realne predkosci faz z MLX: promptTokensPerSecond = prefill,
                     // tokensPerSecond = decode. Dokladniejsze niz wall-clock.
-                    return (promptCount, genCount, info.promptTokensPerSecond, info.tokensPerSecond)
+                    return (promptCount, genCount, info.promptTokensPerSecond, info.tokensPerSecond, hitLimit)
                 }
 
-                tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
-                resultCode = 0
+                // The final piece carries the counters only; the return code
+                // says how the generation ended (1 = cut at the token limit).
+                _ = tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
+                resultCode = counts.4 ? 1 : 0
                 print("[MLXSwift] Generowanie zakonczone: \(URL(filePath: modelPath).lastPathComponent) prompt=\(counts.0) tok, prefill=\(Int(counts.2)) tok/s, wygenerowano=\(counts.1) tok, decode=\(Int(counts.3)) tok/s")
             } catch {
                 print("[MLXSwift] Blad generowania: \(error)")
-                tokenCallback("", true, 0, 0, 0, 0)
+                // No final piece here: Rust turns the return code into the one
+                // terminal token that carries the error.
                 if error is MLXContextBudgetExceeded || budgetBytes > 0 {
                     resultCode = -10
                 } else {
@@ -451,6 +481,14 @@ private func swiftUnloadModel(modelPath: UnsafePointer<CChar>?, context: UnsafeM
     engine.unloadModel(path: path)
 }
 
+/// Version of the C contract with the Rust core (`MLX_BRIDGE_ABI_VERSION` in
+/// mlx_swift_bridge.rs). Bump both together on any change to a signature or to
+/// the meaning of a return code; the core refuses a bridge of another version.
+@_cdecl("MLXBridge_abiVersion")
+func MLXBridge_abiVersion() -> UInt32 {
+    return 2
+}
+
 /// Sygnalizuje prompt przekraczajacy limit kontekstu -> kod -10.
 private struct MLXContextBudgetExceeded: Error {}
 
@@ -465,7 +503,7 @@ private func swiftGenerate(
     repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
-    tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Void)?,
+    tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Bool)?,
     callbackContext: UnsafeMutableRawPointer?,
     context: UnsafeMutableRawPointer?
 ) -> Int32 {

@@ -14,6 +14,7 @@ pub mod llama_aux;
 #[cfg(feature = "inference-mlx")]
 pub mod mlx_swift_bridge;
 
+pub mod call_turn;
 pub mod local;
 pub mod model_manager;
 #[cfg(any(feature = "vision-ort", feature = "inference-supertonic"))]
@@ -203,7 +204,7 @@ pub struct GenerateResult {
 }
 
 /// Powod zatrzymania generowania
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StopReason {
     MaxTokens,
     StopSequence(String),

@@ -43,6 +43,14 @@ use super::{
 };
 use crate::db::DbPool;
 
+/// Answer limit of the fact filter, sized for a reasoning model that thinks
+/// before it names the facts it keeps.
+pub const FILTER_MAX_TOKENS: u32 = 16_000;
+
+/// Filter limits earlier builds seeded; a row still holding one was never
+/// tuned by an admin and takes [`FILTER_MAX_TOKENS`].
+pub const FILTER_SEEDED_MAX_TOKENS: &[u32] = &[512];
+
 /// Tunables of one retrieval. The defaults are the reference method's, except
 /// `passage_mass_share` (see the file header).
 #[derive(Debug, Clone, PartialEq)]

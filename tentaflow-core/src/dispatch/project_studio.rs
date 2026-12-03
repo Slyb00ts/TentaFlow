@@ -46,8 +46,6 @@ use crate::project_studio::{
 };
 use crate::project_studio::rag_settings::RagFlowKind;
 use crate::services::rbac::OrgContext;
-use crate::services::vector::error::VectorError;
-use tentaflow_sdk_spec::{FieldValue, Filter};
 
 const PERM_READ: &str = "project_studio.read";
 const PERM_ADMIN: &str = "project_studio.admin";
@@ -4497,93 +4495,43 @@ async fn kb_search_v1(
         .next()
         .ok_or_else(|| ProtocolError::internal("query embedding empty"))?;
 
-    let mgr = crate::services::vector_namespace_manager(&ctx.state.db);
-    let scope = crate::services::knowledge::project_vector_scope(project_id);
-    let backend = match mgr.get(&org.org_id, &scope, ingest::VECTOR_NAMESPACE) {
-        Ok(b) => b,
-        Err(VectorError::NamespaceNotFound { .. }) => {
-            return Ok(ps(ProjectStudioPayload::KbSearchResponse { hits: vec![] }))
-        }
-        Err(e) => return Err(ProtocolError::internal(format!("vector namespace: {e}"))),
-    };
-    let filter = if source_ids.is_empty() {
-        None
-    } else {
-        Some(Filter::In(
-            "source_id".to_string(),
-            source_ids
-                .iter()
-                .map(|s| FieldValue::Str(s.clone()))
-                .collect(),
-        ))
-    };
-    let output_fields: Vec<String> = [
-        "doc_id",
-        "chunk_index",
-        "text",
-        "source_id",
-        "path",
-        "location",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    let raw_hits = backend
-        .search(&query_vec, limit, filter.as_ref(), &output_fields)
-        .map_err(|e| ProtocolError::internal(format!("vector search: {e}")))?;
-
-    // Source name/kind live in project.db - build a lookup once.
-    let pool = open_project_pool(project_id)?;
-    let sources = repository::list_sources(&pool).map_err(|e| db_error("sources_list", e))?;
-    let source_meta: HashMap<String, (String, String)> = sources
-        .into_iter()
-        .map(|s| (s.record.source_id.clone(), (s.record.name, s.record.kind)))
-        .collect();
-
-    let hits = raw_hits
+    // The shared project search: output fields are narrowed to the ones the
+    // collection declares (a flow-ingested collection has no `location`, and
+    // zvec refuses a query naming an undeclared column), a missing namespace
+    // is an empty result, and words join the meaning when the collection has
+    // the sparse field.
+    let vectors = crate::services::vector_namespace_manager(&ctx.state.db);
+    let found = crate::project_studio::knowledge::search(
+        vectors,
+        &org.org_id,
+        project_id,
+        &query_vec,
+        Some(query),
+        source_ids,
+        limit,
+    )
+    .map_err(|e| ProtocolError::internal(e.to_string()))?;
+    let hits = found
         .into_iter()
         .map(|hit| {
-            let mut fields: HashMap<String, String> = HashMap::new();
-            let mut chunk_index: u32 = 0;
-            for f in hit.fields {
-                match f.value {
-                    FieldValue::Str(s) => {
-                        fields.insert(f.name, s);
-                    }
-                    FieldValue::Int(i) if f.name == "chunk_index" => {
-                        chunk_index = i.max(0) as u32;
-                    }
-                    _ => {}
-                }
-            }
-            let source_id = fields.remove("source_id").unwrap_or_default();
-            let (source_name, source_kind) = source_meta
-                .get(&source_id)
-                .cloned()
-                .unwrap_or_else(|| (source_id.clone(), String::new()));
-            let text = fields.remove("text").unwrap_or_default();
-            let snippet: String = text.chars().take(400).collect();
-            let file_path = fields.remove("path").unwrap_or_default();
-            let location = fields.remove("location").unwrap_or_default();
-            let file_id = fields.remove("doc_id").unwrap_or_default();
             let metadata_json = serde_json::json!({
-                "source_id": source_id,
-                "file_id": file_id,
-                "path": file_path,
-                "chunk_index": chunk_index,
-                "location": location,
+                "source_id": hit.source_id,
+                "file_id": hit.file_id,
+                "path": hit.file_path,
+                "chunk_index": hit.chunk_index,
+                "location": hit.location,
             })
             .to_string();
             KbHit {
-                source_id,
-                source_name,
-                source_kind,
-                file_id,
-                file_path,
-                chunk_index,
+                snippet: hit.text.chars().take(400).collect(),
+                source_id: hit.source_id,
+                source_name: hit.source_name,
+                source_kind: hit.source_kind,
+                file_id: hit.file_id,
+                file_path: hit.file_path,
+                chunk_index: hit.chunk_index,
                 score: hit.score,
-                snippet,
-                location,
+                location: hit.location,
                 metadata_json,
             }
         })
@@ -14360,6 +14308,87 @@ mod tests {
             assert!(!error.message.contains("PRIVATE-DISPATCH-PASSAGE"));
             http.finish();
         }
+    }
+
+    /// A document ingested through the RAG flow is stored without a
+    /// `location` field (only source code carries one), and zvec refuses a
+    /// query naming a column the collection lacks. The Knowledge tab search
+    /// asks for `location`, so it must work on such a collection as it is,
+    /// without a re-ingest.
+    #[tokio::test]
+    async fn knowledge_search_reads_a_collection_without_the_location_field() {
+        use crate::project_studio::ingest::access_test_support::{
+            advertise_model, DelayedModel, ModelReply,
+        };
+        use crate::services::vector::backend::{Field, Metric, UpsertItem};
+        use tentaflow_sdk_spec::FieldValue;
+
+        let (ctx, project, pool) = access_fixture("[\"knowledge\"]", &["developer"]);
+        repository::create_source(&pool, "flow-source", "document", "Statute", "{}", &project.owner_user_id)
+            .expect("source");
+        let specs: Vec<_> = ingest::passage_field_specs()
+            .into_iter()
+            .filter(|spec| spec.name != "location")
+            .collect();
+        let fields = [
+            ("doc_id", FieldValue::Str("statute-file".into())),
+            ("chunk_index", FieldValue::Int(0)),
+            ("text", FieldValue::Str("Art. 1. Ustawa okresla zasady.".into())),
+            ("source_id", FieldValue::Str("flow-source".into())),
+            ("path", FieldValue::Str("ustawa.pdf".into())),
+        ]
+        .map(|(name, value)| Field { name: name.into(), value });
+        let vector = [0.1_f32, 0.2, 0.3];
+        let vectors = crate::services::vector_namespace_manager(&ctx.state.db);
+        vectors
+            .upsert_batch_with_quota(
+                &project.org_id,
+                &crate::services::knowledge::project_vector_scope(&project.project_id),
+                ingest::VECTOR_NAMESPACE,
+                3,
+                Metric::Cosine,
+                &specs,
+                false,
+                &[UpsertItem { ref_id: 1, vector: &vector, fields: &fields, sparse: None }],
+                None,
+            )
+            .expect("a flow-ingested passage");
+        assert!(
+            !vectors
+                .declared_fields(
+                    &project.org_id,
+                    &crate::services::knowledge::project_vector_scope(&project.project_id),
+                    ingest::VECTOR_NAMESPACE,
+                )
+                .expect("schema")
+                .iter()
+                .any(|field| field.name == "location"),
+            "the collection has no location field"
+        );
+
+        let mut http = DelayedModel::new(ingest::EMBEDDINGS_ALIAS, ModelReply::Embedding);
+        advertise_model(&ctx.state, "embeddings", ingest::EMBEDDINGS_ALIAS, &http.endpoint);
+        let request = ps(ProjectStudioPayload::KbSearchRequest {
+            project_id: project.project_id.clone(),
+            query: "zasady".into(),
+            source_ids: vec!["flow-source".into()],
+            limit: 10,
+        });
+        let search = tokio::spawn(async move { project_studio_dispatch(&request, &ctx).await });
+        http.wait_request().await;
+        http.release();
+        let response = search.await.expect("dispatch").expect("the search works");
+        http.finish();
+        let MessageBody::ProjectStudioBody(ProjectStudioPayload::KbSearchResponse { hits }) = response
+        else {
+            panic!("search response")
+        };
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file_id, "statute-file");
+        assert_eq!(hits[0].file_path, "ustawa.pdf");
+        assert_eq!(hits[0].source_name, "Statute");
+        assert_eq!(hits[0].location, "");
+        assert!(hits[0].snippet.starts_with("Art. 1."));
     }
 
     #[tokio::test]

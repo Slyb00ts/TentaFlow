@@ -1,7 +1,7 @@
 {
   "id": "agentic",
   "name": "RAG - wyszukiwanie przez agenta",
-  "description": "Flow wyszukiwania RAG w źródle wiedzy (np. projekcie). Gdy wiadomość przychodzi w trwającej rozmowie, agent „RAG Dopytanie” czyta całą dotychczasową rozmowę i decyduje: wiadomość, która tylko przerabia to, co rozmowa już ma (tabela, skrót, tłumaczenie, podsumowanie, pytanie o źródło), dostaje za kontekst wcześniejsze odpowiedzi i cytowane w nich fragmenty, bez wyszukiwania; każda inna szuka pytaniem uzupełnionym z rozmowy o to, do czego wiadomość tylko się odwołuje. Pierwsze pytanie rozmowy szuka samym sobą. Wyszukiwanie: wektor pytania → baza wektorowa → ustawienie wyników przez reranker → zebranie kontekstu; gdy projekt ma włączone „Wyszukiwanie z TentaGrafem”, dokłada fragmenty, do których prowadzą fakty grafu pasujące do pytania. Gdy najlepszy fragment ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach) agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w źródle wiedzy i sięga po streszczenia plików. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik. Kontekst i historia dzielą okno modelu odpowiedzi według jego rozmiaru.",
+  "description": "Flow wyszukiwania RAG w źródle wiedzy (np. projekcie). Gdy wiadomość przychodzi w trwającej rozmowie, agent „RAG Dopytanie” czyta całą dotychczasową rozmowę i decyduje: wiadomość, która tylko przerabia to, co rozmowa już ma (tabela, skrót, tłumaczenie, podsumowanie, pytanie o źródło), dostaje za kontekst wcześniejsze odpowiedzi i cytowane w nich fragmenty, bez wyszukiwania; każda inna szuka pytaniem uzupełnionym z rozmowy o to, do czego wiadomość tylko się odwołuje. Pierwsze pytanie rozmowy szuka samym sobą. Agent „RAG Rozbicie pytania” dzieli pytanie, które łączy kilka osobnych spraw, na samodzielne zapytania (najwyżej cztery, zawsze z pytaniem w całości; proste pytanie zostaje jednym zapytaniem). Pętla wyszukiwania przechodzi po kolei przez te zapytania: wektor zapytania → baza wektorowa → ustawienie wyników przez reranker względem tego zapytania → zebranie kontekstu, w którym każde zapytanie ma zagwarantowaną część fragmentów, więc jedna sprawa nie wypycha drugiej; gdy projekt ma włączone „Wyszukiwanie z TentaGrafem”, każde zapytanie dokłada fragmenty, do których prowadzą fakty grafu pasujące do niego, a do dwóch najlepszych z nich, których reranker nie wybrał, i tak trafia do kontekstu. Gdy najlepszy fragment każdego zapytania ma ocenę rerankera co najmniej taką jak próg w bloku warunku, odpowiedź powstaje od razu z tych fragmentów. Gdy któreś zapytanie zostaje poniżej progu (pytanie o cały zbiór, inaczej nazwana rzecz, brak odpowiedzi w dokumentach), agent „RAG Badacz” sam dokłada resztę: układa kilka sformułowań naraz, wywołuje wyszukiwanie w źródle wiedzy i sięga po streszczenia plików; gdy jego przebieg się nie powiedzie, odpowiedź powstaje z fragmentów znalezionych wcześniej. Potem: ułożenie fragmentów w kontekst i źródła → historia rozmowy → agent „RAG Odpowiedź” → wynik. Kontekst i historia dzielą okno modelu odpowiedzi według jego rozmiaru.",
   "agent_tool": {
     "name": "knowledge_ask",
     "description": "Answers a question from the user's knowledge sources (such as projects): searches the knowledge base, reads the matching fragments and file summaries, and returns one answer with the files it came from. Several sources are searched together and the answer names the project of each fact. Ask one self-contained question per call.",
@@ -53,15 +53,30 @@
       }
     },
     {
+      "id": "subqueries",
+      "type": "rag_subqueries",
+      "label": "Rozbicie pytania (agent)",
+      "region": "search",
+      "config": {
+        "agent_id": "00000000-0000-4000-8000-00000000009f",
+        "loop_max_iterations": 4
+      },
+      "position": {
+        "x": 1440,
+        "y": 0
+      }
+    },
+    {
       "id": "embed_query",
       "type": "embeddings",
       "config": {
         "model": "rag-embeddings"
       },
       "position": {
-        "x": 1440,
+        "x": 1800,
         "y": 0
-      }
+      },
+      "region": "search"
     },
     {
       "id": "retrieve",
@@ -86,9 +101,10 @@
         "tentagraf_weight": 0.5
       },
       "position": {
-        "x": 1800,
+        "x": 2160,
         "y": 0
-      }
+      },
+      "region": "search"
     },
     {
       "id": "rerank",
@@ -97,21 +113,25 @@
         "mode": "model",
         "model": "rag-reranker",
         "top_n": 7,
-        "keep_top": 2
+        "keep_top": 2,
+        "tentagraf_reserve": 2,
+        "tentagraf_reserve_rank": 5
       },
       "position": {
-        "x": 2160,
+        "x": 2520,
         "y": 0
-      }
+      },
+      "region": "search"
     },
     {
       "id": "accumulate",
       "type": "rag_accumulate",
       "config": {},
       "position": {
-        "x": 2520,
+        "x": 2880,
         "y": 0
-      }
+      },
+      "region": "search"
     },
     {
       "id": "sure_gate",
@@ -123,7 +143,7 @@
         "value": 6.5
       },
       "position": {
-        "x": 2880,
+        "x": 3240,
         "y": 0
       }
     },
@@ -131,11 +151,12 @@
       "id": "researcher",
       "type": "agent",
       "position": {
-        "x": 3240,
+        "x": 3600,
         "y": 200
       },
       "config": {
-        "agent_id": "00000000-0000-4000-8000-00000000009a"
+        "agent_id": "00000000-0000-4000-8000-00000000009a",
+        "on_error": "continue"
       },
       "label": "Badacz (agent)"
     },
@@ -145,7 +166,7 @@
       "label": "Zebrane fragmenty",
       "config": {},
       "position": {
-        "x": 3600,
+        "x": 3960,
         "y": 0
       }
     },
@@ -153,12 +174,11 @@
       "id": "finalize",
       "type": "rag_finalize",
       "config": {
-        "unconfirmed_notice": "Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument.",
         "window_agent_id": "00000000-0000-4000-8000-000000000091",
         "window_share": 0.7
       },
       "position": {
-        "x": 3960,
+        "x": 4320,
         "y": 0
       }
     },
@@ -172,7 +192,7 @@
         "window_share": 0.25
       },
       "position": {
-        "x": 4320,
+        "x": 4680,
         "y": 0
       }
     },
@@ -183,7 +203,7 @@
         "agent_id": "00000000-0000-4000-8000-000000000091"
       },
       "position": {
-        "x": 4680,
+        "x": 5040,
         "y": 0
       },
       "label": "Odpowiedź (agent)"
@@ -195,7 +215,7 @@
         "mode": "stream"
       },
       "position": {
-        "x": 5040,
+        "x": 5400,
         "y": 0
       }
     }
@@ -224,10 +244,17 @@
     },
     {
       "from_node": "followup_gate",
-      "to_node": "embed_query",
+      "to_node": "subqueries",
       "from_port": "false",
       "to_port": "in",
       "data_type": "any"
+    },
+    {
+      "from_node": "subqueries",
+      "to_node": "embed_query",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "text"
     },
     {
       "from_node": "followup_gate",
@@ -256,6 +283,14 @@
       "from_port": "full",
       "to_port": "in",
       "data_type": "json"
+    },
+    {
+      "from_node": "accumulate",
+      "to_node": "subqueries",
+      "from_port": "full",
+      "to_port": "in",
+      "data_type": "any",
+      "kind": "loop_back"
     },
     {
       "from_node": "finalize",

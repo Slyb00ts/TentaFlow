@@ -2,7 +2,9 @@
 //
 // A document is written in three phases, all under the store's `WriteGate`:
 //   1. prepare (no database): normalize triples, align inflected ends to the
-//      fragment's entity list, derive entity/fact ids and passage links;
+//      fragment's entity list, qualify bare provision references ("art. 3")
+//      with the document they come from, derive entity/fact ids and passage
+//      links;
 //   2. outside any transaction: find which entities and facts are new, embed
 //      only those, run the synonym KNN of the new entities against the matrix
 //      of all entities;
@@ -23,13 +25,14 @@ use std::sync::Arc;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::normalize::{
-    entity_id, fact_id, fact_text, listed_form, normalize, passage_key, ref_id_of, text_sha256,
+    entity_id, fact_id, fact_text, is_bare_provision, listed_form, normalize, passage_key,
+    provision_norm, ref_id_of, text_sha256,
 };
 use super::openie::{Extraction, OpenIeState};
 use super::schema::{self, meta_key};
 use super::synonyms::{
-    self, cached_matrix, forget_matrix, knn, remember_matrix, EntityVectors, Query, SynonymPair,
-    SynonymSettings,
+    self, cached_matrix, forget_matrix, knn, may_link, remember_matrix, EntityVectors, Query,
+    SynonymPair, SynonymSettings,
 };
 use super::{Result, TentaGrafError, TextEmbedder, WriteGate};
 use crate::db::DbPool;
@@ -310,19 +313,20 @@ pub async fn build_document(
         }
     };
     let mut new_entities = EntityVectors::new(prepared.dim);
+    let mut query_norms = Vec::new();
     for (id, vector) in snapshot
         .missing_entities
         .iter()
         .zip(&snapshot.entity_vectors)
     {
-        new_entities.push(id.clone(), vector);
+        let norm = &prepared.entities[id].norm;
+        if new_entities.push(id.clone(), norm, vector) {
+            query_norms.push(norm.clone());
+        }
     }
     let new_entities = Arc::new(new_entities);
-    let query_norms: Vec<String> = snapshot
-        .missing_entities
-        .iter()
-        .map(|id| prepared.entities[id].norm.clone())
-        .collect();
+    // Matrix and queries hold only entities linkable by similarity; a document
+    // whose new entities are all literals or provision references asks nothing.
     let knn_result = if new_entities.is_empty() {
         synonyms::KnnResult::default()
     } else {
@@ -368,8 +372,7 @@ pub async fn build_document(
     drop(cached);
     if let (Some(matrix), 0) = (matrix, report.entities_removed) {
         let mut extended = Arc::unwrap_or_clone(matrix);
-        extended.ids.extend(new_entities.ids.iter().cloned());
-        extended.data.extend_from_slice(&new_entities.data);
+        extended.extend(&new_entities);
         remember_matrix(
             gate.source_key(),
             &snapshot.store_id,
@@ -490,6 +493,7 @@ fn commit_document(
     let (facts_removed, entities_removed) = remove_orphans(&tx, &old.facts, &old.entities)?;
     remove_unused_cache(&tx, &old.shas)?;
     let synonym_pairs_written = write_synonyms(&tx, synonym_pairs)?;
+    drop_unlinkable_synonyms(&tx, prepared.entities.keys())?;
 
     set_meta(&tx, meta_key::EMBEDDING_ALIAS, &input.embedding.alias)?;
     set_meta(
@@ -719,11 +723,13 @@ pub async fn reembed(
     let dim = dim.max(fact_vectors.first().map_or(0, Vec::len));
 
     let mut matrix = EntityVectors::new(dim);
-    for ((id, _), vector) in entities.iter().zip(&entity_vectors) {
-        matrix.push(id.clone(), vector);
+    let mut norms = Vec::new();
+    for ((id, norm), vector) in entities.iter().zip(&entity_vectors) {
+        if matrix.push(id.clone(), norm, vector) {
+            norms.push(norm.clone());
+        }
     }
     let matrix = Arc::new(matrix);
-    let norms: Vec<String> = entities.iter().map(|(_, norm)| norm.clone()).collect();
     let knn_result = full_knn(matrix.clone(), norms, settings.synonyms).await?;
 
     let graph_version = {
@@ -955,6 +961,7 @@ fn prepare(input: &DocumentInput, align: bool) -> Result<Prepared> {
         facts: BTreeMap::new(),
         unreadable: 0,
     };
+    let label = document_label(input);
     let mut seen_index = HashSet::new();
     let mut seen_key = HashSet::new();
     for fragment in &input.fragments {
@@ -992,7 +999,7 @@ fn prepare(input: &DocumentInput, align: bool) -> Result<Prepared> {
         } = &fragment.openie
         {
             passage.extractor_id = extractor_id.clone();
-            add_triples(&mut prepared, &mut passage, extraction, align);
+            add_triples(&mut prepared, &mut passage, extraction, align, &label);
             passage.state = if extraction.state == OpenIeState::Unreadable {
                 prepared.unreadable += 1;
                 "unreadable"
@@ -1007,6 +1014,53 @@ fn prepare(input: &DocumentInput, align: bool) -> Result<Prepared> {
     Ok(prepared)
 }
 
+/// The document a bare provision reference belongs to.
+struct DocumentLabel {
+    /// Normalized qualifier appended to the reference.
+    norm: String,
+    /// Spelling shown next to the reference.
+    display: String,
+}
+
+/// The title of a document: the first segment of the first `# A › B` place
+/// line of its fragments (the outline puts the document title first), unless
+/// that segment is itself a provision ("Art. 1. Zmiany" of a text without a
+/// title). Without a title the document id stands in: it names nothing to a
+/// reader, but it keeps the provisions of two documents apart.
+fn document_label(input: &DocumentInput) -> DocumentLabel {
+    let title = input.fragments.iter().find_map(|fragment| {
+        let place = fragment.text.lines().next()?.strip_prefix("# ")?;
+        let title = place.split(" › ").next()?.trim();
+        let norm = normalize(title)?;
+        provision_norm(title).is_none().then(|| DocumentLabel {
+            norm,
+            display: title.to_string(),
+        })
+    });
+    title.unwrap_or_else(|| DocumentLabel {
+        norm: normalize(&input.doc_id).unwrap_or_else(|| input.doc_id.clone()),
+        display: input.doc_id.clone(),
+    })
+}
+
+/// Normalized form and display spelling of a triple end. An end that starts
+/// with a provision reference spells "§" as "paragraf" ([`provision_norm`]);
+/// a bare one ("art. 3", "§ 5 ust. 2") also gets the document's label, since
+/// "art 3" of two statutes are two different provisions and one node would
+/// join documents that have nothing in common. A reference that already
+/// names its act ("art. 3 ustawy o PCC") is kept as written, even when the
+/// act is another document's: the text named it.
+fn qualified_end(norm: String, spelling: &str, label: &DocumentLabel) -> (String, String) {
+    match provision_norm(spelling) {
+        Some(reference) if is_bare_provision(&reference) => (
+            format!("{reference} {}", label.norm),
+            format!("{spelling} ({})", label.display),
+        ),
+        Some(reference) => (reference, spelling.to_string()),
+        None => (norm, spelling.to_string()),
+    }
+}
+
 /// Normalizes the triples of one fragment into facts, entities and links.
 /// An entity exists only as the end of a triple; the entity list of the
 /// fragment serves for aligning inflected ends and for display spelling.
@@ -1015,6 +1069,7 @@ fn add_triples(
     passage: &mut PreparedPassage,
     extraction: &Extraction,
     align: bool,
+    label: &DocumentLabel,
 ) {
     let mut listed_spelling: HashMap<String, &str> = HashMap::new();
     for entity in &extraction.entities {
@@ -1034,7 +1089,7 @@ fn add_triples(
             .get(&norm)
             .copied()
             .unwrap_or_else(|| raw.trim());
-        Some((norm, display.to_string()))
+        Some(qualified_end(norm, display, label))
     };
     for [s, p, o] in &extraction.triples {
         let (Some(predicate), Some((subject, subject_display)), Some((object, object_display))) =
@@ -1230,12 +1285,16 @@ fn decode(bytes: &[u8]) -> Vec<f32> {
 fn load_entity_vectors(conn: &Connection, dim: usize) -> Result<EntityVectors> {
     let mut matrix = EntityVectors::new(dim);
     let mut stmt =
-        conn.prepare("SELECT entity_id, embedding FROM tg_entities ORDER BY entity_id")?;
+        conn.prepare("SELECT entity_id, norm, embedding FROM tg_entities ORDER BY entity_id")?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
     })?;
     for row in rows {
-        let (id, blob) = row?;
+        let (id, norm, blob) = row?;
         let vector = decode(&blob);
         if vector.len() != dim {
             return Err(TentaGrafError::Corrupt(format!(
@@ -1243,7 +1302,7 @@ fn load_entity_vectors(conn: &Connection, dim: usize) -> Result<EntityVectors> {
                 vector.len()
             )));
         }
-        matrix.push(id, &vector);
+        matrix.push(id, &norm, &vector);
     }
     Ok(matrix)
 }
@@ -1350,6 +1409,45 @@ fn sweep_cache(conn: &Connection) -> Result<usize> {
          WHERE p.text_sha256 = tg_openie_cache.text_sha256)",
         [],
     )?)
+}
+
+/// Deletes the synonym edges of `entities` that [`may_link`] rejects. A store
+/// built before literals and provision references were kept out of the KNN
+/// still holds such edges ("20" with "2"); every rebuilt document clears the
+/// ones touching its entities, and `reembed` recomputes them all.
+fn drop_unlinkable_synonyms<'a>(
+    conn: &Connection,
+    entities: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    let mut edges = conn.prepare_cached(
+        "SELECT s.entity_a, s.entity_b, a.norm, b.norm FROM tg_synonyms s \
+         JOIN tg_entities a ON a.entity_id = s.entity_a \
+         JOIN tg_entities b ON b.entity_id = s.entity_b \
+         WHERE s.entity_a = ?1 OR s.entity_b = ?1",
+    )?;
+    let mut delete =
+        conn.prepare_cached("DELETE FROM tg_synonyms WHERE entity_a = ?1 AND entity_b = ?2")?;
+    for entity in entities {
+        let rejected: Vec<(String, String)> = edges
+            .query_map([entity], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .filter_map(|row| match row {
+                Ok((a, b, norm_a, norm_b)) if !may_link(&norm_a, &norm_b) => Some(Ok((a, b))),
+                Ok(_) => None,
+                Err(e) => Some(Err(e)),
+            })
+            .collect::<rusqlite::Result<_>>()?;
+        for (a, b) in rejected {
+            delete.execute([a, b])?;
+        }
+    }
+    Ok(())
 }
 
 /// Inserts pairs whose two entities still exist, keeping the higher score

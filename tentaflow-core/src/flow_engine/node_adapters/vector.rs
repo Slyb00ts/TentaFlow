@@ -35,15 +35,52 @@ const TENTAGRAF_FILTER_AGENT_SETTING: &str = "tentagraf_filter_agent_id";
 /// Block setting: weight of the TentaGraf list in the fusion.
 const TENTAGRAF_WEIGHT_SETTING: &str = "tentagraf_weight";
 
+/// Key of a search hit the TentaGraf ranked: its 1-based place in the graph's
+/// passage list. The reranker reserves context slots by it; a hit the graph
+/// did not rank, or a search without the graph, carries no such key.
+pub(crate) const HIT_GRAPH_RANK: &str = "graph_rank";
+
+/// `meta["tentagraf_skipped"]` of a run whose knowledge source has the
+/// TentaGraf search switch on while no search block of its flow takes part:
+/// without it a flow saved before the block learned the setting would ignore
+/// the switch in silence.
+pub(crate) const TENTAGRAF_SKIPPED_FLOW_WITHOUT: &str = "flow_without_tentagraf";
+
+/// Whether `node` is a search block that adds the TentaGraf's list when the
+/// run's knowledge source has the switch on.
+pub(crate) fn searches_with_tentagraf(node: &FlowNode) -> bool {
+    node.node_type == NODE_TYPE
+        && node.config.get("op").and_then(|v| v.as_str()) == Some("search")
+        && setting_bool(node, TENTAGRAF_SETTING, false)
+}
+
+/// Says in `initial.meta` that the TentaGraf will not be searched although the
+/// run's knowledge source asks for it, because no block of `nodes` takes part.
+/// A run without a knowledge source, one that writes (an ingest) or one whose
+/// source has the switch off is left as it is.
+pub(crate) fn note_flow_without_tentagraf(
+    nodes: &[FlowNode],
+    knowledge: Option<&KnowledgeScope>,
+    initial: &mut FlowEnvelope,
+) {
+    let wants_graph = knowledge.is_some_and(|source| {
+        source.tentagraf_search()
+            && source.access() == crate::services::knowledge::KnowledgeAccess::Read
+    });
+    if wants_graph && !nodes.iter().any(searches_with_tentagraf) {
+        initial.meta.insert(
+            "tentagraf_skipped".into(),
+            serde_json::json!(TENTAGRAF_SKIPPED_FLOW_WITHOUT),
+        );
+    }
+}
+
 /// Weight of the TentaGraf list next to dense and words (1 each) until a
 /// measurement says otherwise.
 const DEFAULT_TENTAGRAF_WEIGHT: f64 = 0.5;
 
 /// Model of the filter when neither its agent nor the source names one.
 const DEFAULT_FILTER_MODEL: &str = "rag-llm";
-
-/// Answer limit of the filter: a handful of short triples.
-const DEFAULT_FILTER_MAX_TOKENS: u32 = 512;
 
 const DEFAULT_FILTER_TIMEOUT_SECS: usize = 120;
 
@@ -71,6 +108,15 @@ struct StoreSearch<'a> {
     output_fields: &'a [String],
     /// The question's text, for the word search and the TentaGraf.
     question: Option<&'a str>,
+}
+
+/// A search hit with its 1-based place in the TentaGraf's passage list of its
+/// own store; `None` when the graph did not rank it or took no part. Kept
+/// beside the hit, not keyed by `ref_id`, because a search over several
+/// sources returns the same id from different projects.
+struct RankedHit {
+    hit: crate::services::vector::backend::SearchHit,
+    graph_rank: Option<usize>,
 }
 
 /// Counter keys of the TentaGraf list that a search over several sources sums.
@@ -143,10 +189,7 @@ fn tag_source(hit: &mut crate::services::vector::backend::SearchHit, source: &Kn
 ///
 /// A hit leaves with the distance its fused score gives against the best one,
 /// the scale `search_namespace` returns.
-fn merge_source_lists(
-    lists: Vec<Vec<crate::services::vector::backend::SearchHit>>,
-    top_k: usize,
-) -> Vec<crate::services::vector::backend::SearchHit> {
+fn merge_source_lists(lists: Vec<Vec<RankedHit>>, top_k: usize) -> Vec<RankedHit> {
     let rank_constant = f64::from(crate::services::vector::doc_vectors::RRF_RANK_CONSTANT);
     let best = 1.0 / (rank_constant + 1.0);
     let mut lists: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
@@ -161,7 +204,7 @@ fn merge_source_lists(
             };
             advanced = true;
             let fused = 1.0 / (rank_constant + rank as f64);
-            hit.score = (1.0 - fused / best) as f32;
+            hit.hit.score = (1.0 - fused / best) as f32;
             merged.push(hit);
             if merged.len() == top_k {
                 break;
@@ -638,7 +681,7 @@ impl VectorNodeAdapter {
                     .unwrap_or_else(|| DEFAULT_FILTER_MODEL.to_string()),
                 // Recognition, not writing: the same question keeps the same facts.
                 temperature: Some(agent.temperature.unwrap_or(0.0)),
-                max_tokens: Some(agent.max_tokens.unwrap_or(DEFAULT_FILTER_MAX_TOKENS)),
+                max_tokens: Some(agent.max_tokens.unwrap_or(crate::services::tentagraf::retrieve::FILTER_MAX_TOKENS)),
                 reasoning_effort: agent.reasoning_effort.clone(),
                 timeout: std::time::Duration::from_secs(setting_usize(
                     node,
@@ -806,7 +849,7 @@ impl VectorNodeAdapter {
         // a output node serializuje {answer, citations} gdy ma ten klucz.
         out.meta.insert(
             "rag_citations".to_string(),
-            citations_from_hits(hits.iter()),
+            citations_from_hits(hits.iter().map(|ranked| &ranked.hit)),
         );
         out.payload = FlowValue::Json(hits_to_json(&namespace, "search", hits));
         Ok(())
@@ -827,7 +870,7 @@ impl VectorNodeAdapter {
         search: &StoreSearch<'_>,
         missing_is_empty: bool,
         out: &mut FlowEnvelope,
-    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+    ) -> Result<Vec<RankedHit>> {
         let namespace = search.namespace;
         // A namespace written before word search existed does not store word vectors.
         let by_words = setting_bool(node, "lexical", false)
@@ -842,7 +885,7 @@ impl VectorNodeAdapter {
         // switch on; otherwise not one `tg_*` row is read.
         let graph_hits = match (source, search.question) {
             (Some(source), Some(question))
-                if source.tentagraf_search() && setting_bool(node, TENTAGRAF_SETTING, false) =>
+                if source.tentagraf_search() && searches_with_tentagraf(node) =>
             {
                 Self::tentagraf_hits(
                     node,
@@ -881,6 +924,11 @@ impl VectorNodeAdapter {
             hits: &graph_hits,
         }];
         let extra: &[_] = if graph_hits.is_empty() { &[] } else { &extra };
+        let graph_ranks: std::collections::HashMap<u64, usize> = graph_hits
+            .iter()
+            .enumerate()
+            .map(|(place, hit)| (hit.ref_id, place + 1))
+            .collect();
 
         let mut hits = crate::services::vector::doc_vectors::search_namespace(
             &ctx.vectors,
@@ -923,7 +971,13 @@ impl VectorNodeAdapter {
                 hits.splice(0..0, found);
             }
         }
-        Ok(hits)
+        Ok(hits
+            .into_iter()
+            .map(|hit| RankedHit {
+                graph_rank: graph_ranks.get(&hit.ref_id).copied(),
+                hit,
+            })
+            .collect())
     }
 
     /// One search over every source of `set`. Each source is searched the
@@ -937,7 +991,7 @@ impl VectorNodeAdapter {
         set: &KnowledgeSet,
         search: &StoreSearch<'_>,
         out: &mut FlowEnvelope,
-    ) -> Result<Vec<crate::services::vector::backend::SearchHit>> {
+    ) -> Result<Vec<RankedHit>> {
         let mut lists = Vec::with_capacity(set.sources().len());
         let mut graph = GraphReport::default();
         for source in set.sources() {
@@ -966,7 +1020,7 @@ impl VectorNodeAdapter {
             .await?;
             graph.add(source.label(), &scratch);
             for hit in &mut hits {
-                tag_source(hit, source);
+                tag_source(&mut hit.hit, source);
             }
             lists.push(hits);
         }
@@ -1086,6 +1140,10 @@ impl VectorNodeAdapter {
             )
             .map_err(|e| anyhow!("vector adapter: hybrid: {e}"))?;
 
+        let hits = hits
+            .into_iter()
+            .map(|hit| RankedHit { hit, graph_rank: None })
+            .collect();
         out.payload = FlowValue::Json(hits_to_json(&namespace, "hybrid", hits));
         Ok(())
     }
@@ -1282,24 +1340,25 @@ fn parse_filter_list(v: &serde_json::Value) -> Result<Vec<Filter>> {
 /// Serializuje hity do `Json{op, namespace, hits:[{ref_id, score, fields}]}`,
 /// posortowane rosnąco po score (najbliższe pierwsze - backend gwarantuje, ale
 /// utrwalamy kontrakt w wyjściu).
-fn hits_to_json(
-    namespace: &str,
-    op: &str,
-    hits: Vec<crate::services::vector::backend::SearchHit>,
-) -> serde_json::Value {
+/// A hit the TentaGraf ranked carries its place there under [`HIT_GRAPH_RANK`].
+fn hits_to_json(namespace: &str, op: &str, hits: Vec<RankedHit>) -> serde_json::Value {
     let hits_json: Vec<serde_json::Value> = hits
         .into_iter()
-        .map(|h| {
+        .map(|RankedHit { hit: h, graph_rank }| {
             let fields: serde_json::Map<String, serde_json::Value> = h
                 .fields
                 .into_iter()
                 .map(|f| (f.name, field_value_to_json(f.value)))
                 .collect();
-            serde_json::json!({
+            let mut hit = serde_json::json!({
                 "ref_id": h.ref_id,
                 "score": h.score,
                 "fields": fields,
-            })
+            });
+            if let Some(rank) = graph_rank {
+                hit[HIT_GRAPH_RANK] = serde_json::json!(rank);
+            }
+            hit
         })
         .collect();
     serde_json::json!({
@@ -1389,6 +1448,42 @@ mod tests {
             label: None,
             region: None,
         }
+    }
+
+    /// A read run whose source has the TentaGraf switch on says so when no
+    /// search block of its flow takes part; a flow that does, a source with
+    /// the switch off and an ingest (write) run stay silent.
+    #[test]
+    fn a_flow_without_a_tentagraf_search_says_so_when_the_switch_is_on() {
+        use crate::services::knowledge::KnowledgeAccess;
+        let dir = tempfile::tempdir().unwrap();
+        let scope = |access, on| {
+            KnowledgeScope::for_test("p-1", "org-1", dir.path(), access, None)
+                .with_tentagraf_search(on)
+        };
+        let plain = [node(json!({"op": "search", "namespace": "passages"}))];
+        let declined = [node(json!({"op": "search", "namespace": "passages", "tentagraf": false}))];
+        let upsert = [node(json!({"op": "upsert", "namespace": "passages", "tentagraf": true}))];
+        let graph = [
+            node(json!({"op": "search", "namespace": "passages"})),
+            node(json!({"op": "search", "namespace": "passages", "tentagraf": true})),
+        ];
+        let skipped = |nodes: &[FlowNode], source: Option<&KnowledgeScope>| {
+            let mut envelope = FlowEnvelope::empty();
+            note_flow_without_tentagraf(nodes, source, &mut envelope);
+            envelope.meta.get("tentagraf_skipped").cloned()
+        };
+        let read_on = scope(KnowledgeAccess::Read, true);
+        for nodes in [&plain[..], &declined[..], &upsert[..]] {
+            assert_eq!(
+                skipped(nodes, Some(&read_on)),
+                Some(json!(TENTAGRAF_SKIPPED_FLOW_WITHOUT))
+            );
+        }
+        assert_eq!(skipped(&graph, Some(&read_on)), None);
+        assert_eq!(skipped(&plain, Some(&scope(KnowledgeAccess::Read, false))), None);
+        assert_eq!(skipped(&plain, Some(&scope(KnowledgeAccess::Write, true))), None);
+        assert_eq!(skipped(&plain, None), None);
     }
 
     fn input(payload: FlowValue) -> NodeInput {
@@ -2067,16 +2162,19 @@ mod tests {
     #[test]
     fn the_merged_list_is_cut_to_top_k() {
         use crate::services::vector::backend::SearchHit;
-        let hit = |ref_id: u64| SearchHit { ref_id, score: 0.0, fields: Vec::new() };
+        let hit = |ref_id: u64| RankedHit {
+            hit: SearchHit { ref_id, score: 0.0, fields: Vec::new() },
+            graph_rank: None,
+        };
         let merged = merge_source_lists(
             vec![vec![hit(1), hit(2)], vec![], vec![hit(3), hit(4)], vec![hit(5)]],
             4,
         );
-        let ids: Vec<u64> = merged.iter().map(|h| h.ref_id).collect();
+        let ids: Vec<u64> = merged.iter().map(|h| h.hit.ref_id).collect();
         assert_eq!(ids, [1, 3, 5, 2]);
-        assert_eq!(merged[0].score, 0.0);
-        assert_eq!(merged[1].score, 0.0, "the best of each project shares rank one");
-        assert!(merged[3].score > 0.0);
+        assert_eq!(merged[0].hit.score, 0.0);
+        assert_eq!(merged[1].hit.score, 0.0, "the best of each project shares rank one");
+        assert!(merged[3].hit.score > 0.0);
     }
 
     /// A block that works on one store cannot run over a set: it would read

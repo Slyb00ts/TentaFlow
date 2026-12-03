@@ -170,6 +170,65 @@ mod core_sync_repository_tests {
         );
     }
 
+    /// The seed's `<flow id>-factory` row tells an untouched factory flow from
+    /// an edited one, so history pruning must never take it, however many
+    /// times the flow is saved, and it must not take a history slot either.
+    #[test]
+    fn history_pruning_keeps_the_factory_version_row() {
+        let db = setup_db();
+        let flow_id = crate::db::seed::RAG_INGEST_FLOW_ID;
+        let factory_id = format!("{flow_id}-factory");
+        let factory_json = crate::db::seed::factory_flow_json(flow_id)
+            .expect("ingest is a factory flow")
+            .into_owned();
+        for edit in 0..(FLOW_VERSIONS_KEEP + 3) {
+            let version: i64 = db
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT version FROM flows WHERE id = ?1",
+                    rusqlite::params![flow_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let json = format!(r#"{{"nodes":[],"edges":[],"edit":{edit}}}"#);
+            update_flow_with_snapshot(
+                &db,
+                flow_id,
+                version,
+                &flow_params("RAG - wrzucanie dokumentu", &json, None),
+                None,
+            )
+            .expect("save the flow");
+        }
+        let conn = db.read().unwrap();
+        let factory: String = conn
+            .query_row(
+                "SELECT flow_json FROM flow_versions WHERE id = ?1",
+                rusqlite::params![factory_id],
+                |r| r.get(0),
+            )
+            .expect("the factory row survives pruning");
+        assert_eq!(factory, factory_json);
+        let history: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM flow_versions WHERE flow_id = ?1 AND id <> ?2",
+                rusqlite::params![flow_id, factory_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(history, FLOW_VERSIONS_KEEP, "the factory row takes no history slot");
+        let pruned_factory: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM __tentaflow_core_sync_captures \
+                 WHERE resource_type = 'core.flow_version' AND resource_id = ?1",
+                rusqlite::params![factory_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pruned_factory, 0, "no peer is told to delete it");
+    }
+
     #[test]
     fn update_flow_with_snapshot_records_flow_and_version_captures() {
         let db = setup_db();
@@ -8405,10 +8464,15 @@ pub fn update_flow_with_snapshot(
 
         // Prune - zostawiamy tylko FLOW_VERSIONS_KEEP najnowszych. Pruned rows are
         // emitted as Delete captures so peers drop the same trimmed snapshots.
+        // The `<flow id>-factory` row is the seed's pristine graph, not history:
+        // it is never pruned and takes no history slot, because the seed tells
+        // an untouched factory flow from an edited one by comparing with it.
         let pruned: Vec<String> = {
             let mut stmt = tx.prepare(
-                "SELECT id FROM flow_versions WHERE flow_id = ?1 AND id NOT IN ( \
+                "SELECT id FROM flow_versions WHERE flow_id = ?1 \
+                   AND id <> ?1 || '-factory' AND id NOT IN ( \
                    SELECT id FROM flow_versions WHERE flow_id = ?1 \
+                     AND id <> ?1 || '-factory' \
                    ORDER BY version_num DESC LIMIT ?2 \
                  )",
             )?;

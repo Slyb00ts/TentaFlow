@@ -225,7 +225,10 @@ impl fmt::Display for FlowValidationError {
             } => write!(
                 f,
                 "node '{node_id}' uses the block '{node_type}', which was removed ({replacement}); \
-                 restore the factory version of this flow or replace the block"
+                 a platform flow gets its factory graph back under Flows: select the flow and \
+                 choose \"Restore factory version\" (the current graph stays in its version \
+                 history); in any other flow delete the block, and for the knowledge graph \
+                 connect tentagraf_openie and then tentagraf_build behind the store block"
             ),
             Self::InvalidOutputPort {
                 node_id,

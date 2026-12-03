@@ -326,6 +326,13 @@
 }
 .chat-composer:focus-within { border-color: var(--accent-1); box-shadow: var(--shadow), 0 0 0 3px var(--accent-glow); }
 .chat-composer.disabled { opacity: .6; }
+/* An agent waits on a question: the composer is its answer (as in Code Studio). */
+.chat-composer.asking {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--warning) 7%, transparent), var(--bg-card) 60%);
+}
+.chat-composer.asking > #chat-send .tf-btn { background: var(--warning); border-color: transparent; color: #1a1200; }
+.chat-composer.asking:focus-within { border-color: var(--warning); box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb, var(--warning) 22%, transparent); }
 .chat-composer > tf-file-input, .chat-composer > tf-button { align-self: flex-end; margin-bottom: 2px; }
 .chat-composer tf-textarea { flex: 1; min-width: 0; }
 .chat-composer .tf-input-group { margin: 0; }

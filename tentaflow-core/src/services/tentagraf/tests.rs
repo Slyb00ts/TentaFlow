@@ -86,6 +86,11 @@ impl TextEmbedder for TestEmbedder {
     }
 }
 
+/// Scripted answer: the call fails for its fragment alone (a timeout).
+const FAILED_CALL: &str = "<failed call>";
+/// Scripted answer: the model backend is down.
+const OUTAGE: &str = "<outage>";
+
 /// Answers for one fragment, found by a marker word of its text. The n-th
 /// call of a step returns the n-th answer (the last one repeats).
 struct Script {
@@ -131,6 +136,13 @@ impl ChatModel for ScriptedModel {
             OpenIeStep::Triples => &script.triples,
         };
         let answer = answers[(request.attempt as usize).min(answers.len() - 1)];
+        match answer {
+            FAILED_CALL => {
+                return Err(FragmentCallFailed("model call exceeded 600 s".into()).into());
+            }
+            OUTAGE => return Err(anyhow::anyhow!("backend.unavailable: rag-llm is down")),
+            _ => {}
+        }
         Ok(ChatReply {
             text: answer.to_string(),
             truncated: false,
@@ -445,10 +457,67 @@ fn triple_parser_drops_malformed_triples_and_casts_scalars() {
     );
     assert_eq!(
         parse_triples("[[\"a\",\"b\",\"c\"]]", false),
-        None,
-        "no object"
+        Some(triples(&[["a", "b", "c"]])),
+        "a bare list of triples is read as the list"
     );
     assert_eq!(parse_triples("{\"triples\": [[\"a\", \"b\"", false), None);
+}
+
+/// The shapes a small model (Gemma e4b) answered with instead of a list of
+/// three-element lists, read by their structure alone: no key name of any
+/// language decides.
+#[test]
+fn triple_parser_reads_the_shapes_small_models_answer_with() {
+    let forest = || triples(&[["Las", "podlega", "podatkowi leśnemu"]]);
+    // One flat triple, under the field and as the whole answer.
+    assert_eq!(
+        parse_filtered_facts("{\"fact\": [\"Las\", \"podlega\", \"podatkowi leśnemu\"]}", false),
+        Some(forest())
+    );
+    assert_eq!(
+        parse_triples("```json\n[\"Las\", \"podlega\", \"podatkowi leśnemu\"]\n```", false),
+        Some(forest())
+    );
+    // A one-key object wrapping the list, under a key other than the field.
+    assert_eq!(
+        parse_filtered_facts("{\"facts\": [[\"Las\", \"podlega\", \"podatkowi leśnemu\"]]}", false),
+        Some(forest())
+    );
+    assert_eq!(
+        parse_triples("Wynik: {\"wynik\": [[\"Las\", \"podlega\", 1]]}", false),
+        Some(triples(&[["Las", "podlega", "1"]]))
+    );
+    // Objects of three string fields, read in the order written: here that
+    // order is not the alphabetical one, so a map that sorts its keys would
+    // put the object first.
+    let objects = "{\"fact\": [{\"podmiot\": \"Las\", \"relacja\": \"podlega\", \"obiekt\": \"podatkowi leśnemu\"}, \
+                   {\"subject\": \"Darowizna\", \"relation\": \"jest\", \"object\": \"zwolniona\"}, \
+                   {\"a\": \"tylko\", \"b\": \"dwa\"}, \
+                   {\"a\": \"x\", \"b\": \"y\", \"c\": \"z\", \"d\": \"w\"}, \
+                   {\"a\": \"x\", \"b\": [\"y\"], \"c\": \"z\"}]}";
+    assert_eq!(
+        parse_filtered_facts(objects, false),
+        Some(triples(&[
+            ["Las", "podlega", "podatkowi leśnemu"],
+            ["Darowizna", "jest", "zwolniona"]
+        ]))
+    );
+    assert_eq!(
+        parse_triples("{\"lista\": [{\"x\": \"Las\", \"y\": \"podlega\", \"z\": \"podatkowi leśnemu\"}]}", false),
+        Some(forest())
+    );
+    // Still unreadable: broken JSON, a list holding no triple at all, an
+    // object with several keys and no field, and an element of a cut-off
+    // answer that happens to decode on its own.
+    assert_eq!(parse_filtered_facts("{\"fact\": [[\"Las\", \"podlega\"", false), None);
+    assert_eq!(parse_filtered_facts("[\"Brak faktów\"]", false), None);
+    assert_eq!(parse_filtered_facts("{\"a\": [], \"b\": []}", false), None);
+    assert_eq!(
+        parse_triples("{\"wynik\": [[\"Las\", \"podlega\", \"podatkowi\"], [\"Las\", \"jest", false),
+        None
+    );
+    // An empty list under the field still means "no facts".
+    assert_eq!(parse_filtered_facts("{\"fact\": []}", false), Some(vec![]));
 }
 
 #[test]
@@ -661,6 +730,186 @@ async fn cache_hits_on_identical_text_and_misses_on_changed_text_or_extractor() 
         "only the repeated fragment hits (cached a moment earlier)"
     );
     assert_eq!(model.calls() - before, 4);
+}
+
+/// A call that times out or fails on its own costs its fragment, like an
+/// unreadable answer (no repair call, nothing cached, counted against the
+/// limit), while the rest of the document is extracted. An outage still fails
+/// the extraction so the ingest can wait for the backend.
+#[tokio::test]
+async fn a_failed_call_makes_its_fragment_unreadable_and_an_outage_fails_the_document() {
+    let s = store();
+    s.add_file("doc");
+    let scripts = |looping: &'static str| {
+        vec![
+            Script {
+                marker: "petla",
+                ner: vec!["{\"named_entities\": [\"Omega\"]}"],
+                triples: vec![looping],
+            },
+            Script {
+                marker: "zwykly",
+                ner: vec!["{\"named_entities\": [\"Sigma\"]}"],
+                triples: vec!["{\"triples\": [[\"Sigma\", \"zna\", \"Tau\"]]}"],
+            },
+        ]
+    };
+    let texts: Vec<String> = [
+        "petla Omega",
+        "zwykly Sigma zna Tau",
+        "zwykly Sigma zna Tau drugi",
+        "zwykly Sigma zna Tau trzeci",
+        "zwykly Sigma zna Tau czwarty",
+        "zwykly Sigma zna Tau piaty",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+
+    let model = ScriptedModel::new(scripts(FAILED_CALL));
+    let outcome = extract(
+        &s.pool,
+        &model,
+        &extractor(),
+        "doc",
+        &texts,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect("one failed call of six is within the 0.2 limit");
+    assert_eq!(outcome.unreadable, 1);
+    assert_eq!(outcome.fragments[0].state, OpenIeState::Unreadable);
+    assert_eq!(outcome.fragments[0].entities, vec!["Omega".to_string()]);
+    assert!(outcome.fragments[0].triples.is_empty());
+    assert!(outcome.fragments[1..]
+        .iter()
+        .all(|f| f.state == OpenIeState::Ok));
+    // petla: entities + the failed triple call, no repair; zwykly 5 x 2.
+    assert_eq!(outcome.llm_calls, 12);
+    assert_eq!(s.count("SELECT COUNT(*) FROM tg_openie_cache"), 5);
+    assert_eq!(
+        s.count("SELECT COUNT(*) FROM tg_openie_cache WHERE state = 'unreadable'"),
+        0,
+        "a failed call is not a property of the text"
+    );
+
+    // Failed calls count against the limit like unreadable answers.
+    let strict = OpenIeSettings {
+        unreadable_limit: 0.1,
+        ..OpenIeSettings::default()
+    };
+    let err = extract(&s.pool, &model, &extractor(), "doc", &texts, &strict)
+        .await
+        .expect_err("one of six is above 0.1");
+    assert!(matches!(
+        err,
+        TentaGrafError::Unreadable {
+            unreadable: 1,
+            total: 6
+        }
+    ));
+
+    let down = ScriptedModel::new(scripts(OUTAGE));
+    let err = extract(
+        &s.pool,
+        &down,
+        &extractor(),
+        "doc",
+        &texts,
+        &OpenIeSettings::default(),
+    )
+    .await
+    .expect_err("an outage is not one fragment's failure");
+    assert!(matches!(&err, TentaGrafError::Model(_)));
+    assert!(crate::error::is_backend_unavailable_text(&err.to_string()));
+}
+
+#[test]
+fn only_a_call_that_failed_on_its_own_is_the_fragments_failure() {
+    use crate::error::CoreError;
+    let is_fragments = |error: anyhow::Error, run_stopped: bool| {
+        fragment_call_error(error, run_stopped)
+            .downcast_ref::<FragmentCallFailed>()
+            .is_some()
+    };
+    // The allowlist: the call's own timeout and a backend that refused or
+    // failed exactly this request, typed or flattened into a flow error.
+    let own_timeout = crate::flow_engine::node_adapters::model_call::call_timeout_error(
+        "tentagraf_openie",
+        std::time::Duration::from_secs(600),
+        &crate::inference::call_turn::CallTurn::new(),
+    );
+    assert!(is_fragments(own_timeout, false));
+    let refused = CoreError::BackendError {
+        backend_url: "http://10.0.0.1:8000/v1".into(),
+        message: "HTTP 400: prompt is too long".into(),
+        source: None,
+    };
+    assert!(is_fragments(
+        anyhow::anyhow!("dispatch failed for http target (1 attempts): {refused}"),
+        false
+    ));
+    let timed_out = CoreError::Timeout {
+        backend_url: "http://10.0.0.1:8000/v1".into(),
+        timeout_ms: 600_000,
+    };
+    assert!(is_fragments(timed_out.into(), false));
+
+    // Waitable outages: the ingest waits for them and retries.
+    let waitable: Vec<anyhow::Error> = vec![
+        CoreError::Overloaded {
+            reason: "concurrency_queue_full".into(),
+            retry_after_ms: 1_000,
+        }
+        .into(),
+        CoreError::QueueFull {
+            model_name: "rag-llm".into(),
+        }
+        .into(),
+        CoreError::AllBackendsUnavailable {
+            model_name: "rag-llm".into(),
+        }
+        .into(),
+        CoreError::RateLimitExceeded {
+            message: "token quota spent".into(),
+        }
+        .into(),
+        anyhow::anyhow!("dispatch failed: backend.unavailable: rag-llm has no running service"),
+    ];
+    for outage in waitable {
+        let text = format!("{outage:#}");
+        assert!(crate::error::is_backend_unavailable_text(&text), "{text}");
+        assert!(!is_fragments(outage, false), "{text}");
+    }
+
+    // A call the engine never started (it waited behind another generation)
+    // is a busy backend, not the fragment's failure.
+    let queued = crate::inference::call_turn::CallTurn::new();
+    queued.mark_queued();
+    let waited = crate::flow_engine::node_adapters::model_call::call_timeout_error(
+        "tentagraf_openie",
+        std::time::Duration::from_secs(600),
+        &queued,
+    );
+    assert!(crate::error::is_backend_unavailable_text(&format!("{waited:#}")));
+    assert!(!is_fragments(waited, false));
+
+    // Not on the allowlist: the real cause fails the run.
+    let missing = CoreError::ModelNotFound {
+        model_name: "rag-llm".into(),
+    };
+    assert!(!is_fragments(missing.into(), false));
+    assert!(!is_fragments(
+        anyhow::anyhow!("Swift MLX: the model is not loaded in the MLX bridge"),
+        false
+    ));
+    assert!(!is_fragments(anyhow::anyhow!("HTTP 500 from backend"), false));
+
+    let stopped = anyhow::anyhow!("model.timeout: tentagraf_openie: model call exceeded 600 s");
+    assert!(
+        !is_fragments(stopped, true),
+        "a stopped run fails the block, not one fragment"
+    );
 }
 
 #[tokio::test]
@@ -1867,9 +2116,9 @@ fn status_of(s: &Store) -> GraphStatus {
 #[test]
 fn knn_picks_highest_scores_deterministically() {
     let mut keys = EntityVectors::new(3);
-    keys.push("b".into(), &[0.9, (1.0f32 - 0.81).sqrt(), 0.0]);
-    keys.push("c".into(), &[0.9, 0.0, (1.0f32 - 0.81).sqrt()]);
-    keys.push("d".into(), &[0.95, (1.0f32 - 0.9025).sqrt(), 0.0]);
+    assert!(keys.push("b".into(), "bela", &[0.9, (1.0f32 - 0.81).sqrt(), 0.0]));
+    assert!(keys.push("c".into(), "cela", &[0.9, 0.0, (1.0f32 - 0.81).sqrt()]));
+    assert!(keys.push("d".into(), "dela", &[0.95, (1.0f32 - 0.9025).sqrt(), 0.0]));
     let q = [1.0, 0.0, 0.0];
     let settings = SynonymSettings {
         max_neighbors: 2,
@@ -1895,6 +2144,294 @@ fn knn_picks_highest_scores_deterministically() {
         "d (0.95) then b over c by id"
     );
     assert_eq!(result.comparisons, 3);
+}
+
+#[test]
+fn literals_and_provision_references_are_told_from_names() {
+    let n = |text: &str| normalize(text).expect("alphanumeric");
+    for literal in [
+        "9637 zł",
+        "14 dni",
+        "25 lipca 1895",
+        "art. 3 ust. 1",
+        "20 %",
+        "2 %",
+        "1 marca 2024 r.",
+        "120 000,00 zł",
+        "od 1 do 14 dni",
+        "7 proc.",
+        "2024",
+    ] {
+        assert!(is_literal(&n(literal)), "{literal} is a literal");
+    }
+    for name in [
+        "Maria Skłodowska-Curie",
+        "PIT-37",
+        "Ustawa z dnia 28 lipca 1983 r. o podatku od spadków i darowizn",
+        "Nagroda Nobla 1903",
+        "COVID-19",
+        "dni wolne",
+        "Kraków",
+    ] {
+        assert!(!is_literal(&n(name)), "{name} is a name");
+    }
+
+    assert_eq!(provision_norm("§ 5").as_deref(), Some("paragraf 5"));
+    assert_eq!(
+        provision_norm("Art. 3 ust. 1 pkt 2 lit. a").as_deref(),
+        Some("art 3 ust 1 pkt 2 lit a")
+    );
+    assert_eq!(
+        provision_norm("§ 5 Regulaminu pracy").as_deref(),
+        Some("paragraf 5 regulaminu pracy")
+    );
+    assert_eq!(provision_norm("artykuł prasowy"), None, "no label");
+    assert_eq!(provision_norm("Ustawa o PCC"), None);
+    for bare in [
+        "art 3",
+        "art 3 ust 1 pkt 2 lit a",
+        "paragraf 5",
+        "rozdział ii",
+        "załącznik nr 1",
+    ] {
+        assert!(is_bare_provision(bare), "{bare} names no document");
+    }
+    for named in ["art 3 ustawy o pcc", "paragraf 5 regulaminu pracy"] {
+        assert!(starts_with_provision(named) && !is_bare_provision(named));
+    }
+    assert!(!starts_with_provision("dział kadr"));
+
+    assert_eq!(
+        number_signature(&n("Ustawa z dnia 28 lipca 1983 r.")),
+        "28 1983"
+    );
+    assert_eq!(number_signature("maria curie"), "");
+}
+
+#[test]
+fn literals_and_references_never_link_by_similarity() {
+    use super::synonyms::{may_link, similarity_signature};
+    let v = [1.0, 0.0, 0.0];
+    let mut keys = EntityVectors::new(3);
+    assert!(!keys.push("k20".into(), "20", &v), "a rate is not a key");
+    assert!(!keys.push("kdate".into(), "25 lipca 1895", &v));
+    assert!(!keys.push("kart".into(), "art 3 ustawa o pcc", &v));
+    assert!(keys.push("knobel".into(), "nagroda nobla", &v));
+    assert!(keys.push("k1911".into(), "nagroda nobla 1911", &v));
+    assert_eq!(keys.ids, ["knobel", "k1911"]);
+    assert_eq!(keys.signatures, ["", "1911"]);
+
+    let query = |id: &'static str, norm: &'static str| Query {
+        id,
+        norm,
+        vector: &v,
+    };
+    let result = knn(
+        &[
+            query("q1903", "nagroda nobla 1903"),
+            query("qamount", "9637 zł"),
+            query("qart", "art 3 ustawa o podatku od spadków i darowizn"),
+        ],
+        &[&keys],
+        &SynonymSettings::default(),
+    );
+    let pairs: Vec<(&str, &str)> = result
+        .pairs
+        .iter()
+        .map(|p| (p.a.as_str(), p.b.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![("knobel", "q1903")],
+        "1903 and 1911 differ; the amount and the article ask nothing"
+    );
+    assert_eq!(
+        result.comparisons, 2,
+        "only the one linkable query compared"
+    );
+
+    assert_eq!(similarity_signature("20"), None);
+    assert!(may_link("maria curie", "maria skłodowska curie"));
+    assert!(may_link(
+        "ustawa z dnia 28 lipca 1983 r o podatku",
+        "ustawa o podatku"
+    ));
+    assert!(!may_link("20", "2"));
+    assert!(!may_link("25 lipca 1895", "20"));
+    assert!(!may_link("nagroda nobla 1903", "nagroda nobla 1911"));
+    assert!(!may_link("art 3 ustawa a", "art 3 ustawa b"));
+}
+
+const PCC_TITLE: &str = "Ustawa o podatku od czynności cywilnoprawnych";
+const SD_TITLE: &str = "Ustawa o podatku od spadków i darowizn";
+
+#[tokio::test]
+async fn bare_provisions_are_qualified_by_their_document_and_literals_get_no_synonyms() {
+    let s = store();
+    for f in ["pcc", "sd", "plain"] {
+        s.add_file(f);
+    }
+    let pcc_art3 = "art 3 ustawa o podatku od czynności cywilnoprawnych";
+    let sd_art3 = "art 3 ustawa o podatku od spadków i darowizn";
+    // Every pair below would be a synonym by vector alone.
+    let embedder = TestEmbedder::with(&[
+        (pcc_art3, axis(0)),
+        (sd_art3, axis(0)),
+        ("20", axis(1)),
+        ("2", axis(1)),
+        ("25 lipca 1895", axis(1)),
+        ("obowiązek podatkowy", axis(2)),
+        ("obowiązek podatkowy powstaje", axis(2)),
+    ]);
+    let pcc_text = format!("# {PCC_TITLE} › Art. 3\nObowiązek podatkowy powstaje z chwilą...");
+    s.build(
+        document(
+            "pcc",
+            vec![fragment(
+                1,
+                0,
+                &pcc_text,
+                &["Art. 3", "obowiązek podatkowy", "20 %"],
+                &[
+                    ["Art. 3", "określa", "obowiązek podatkowy"],
+                    ["stawka", "wynosi", "20 %"],
+                    ["art. 3 ustawy o PCC", "dotyczy", "umowa sprzedaży"],
+                ],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .expect("pcc");
+    let sd_text = format!("# {SD_TITLE} › Art. 3\nObowiązek podatkowy powstaje...");
+    s.build(
+        document(
+            "sd",
+            vec![fragment(
+                2,
+                0,
+                &sd_text,
+                &["Art. 3"],
+                &[
+                    ["Art. 3", "określa", "obowiązek podatkowy powstaje"],
+                    ["stawka", "wynosi", "2 %"],
+                    ["Maria", "urodziła się", "25 lipca 1895"],
+                ],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .expect("sd");
+    s.build(
+        document(
+            "plain",
+            vec![fragment(
+                3,
+                0,
+                "bez nagłówka",
+                &[],
+                &[["§ 5", "określa", "urlop"]],
+            )],
+        ),
+        &embedder,
+    )
+    .await
+    .expect("plain");
+
+    let norms = s.norms();
+    for expected in [
+        pcc_art3,
+        sd_art3,
+        "art 3 ustawy o pcc",
+        "paragraf 5 plain",
+        "20",
+        "2",
+        "25 lipca 1895",
+    ] {
+        assert!(norms.contains(expected), "{expected} in {norms:?}");
+    }
+    assert!(!norms.contains("art 3"), "no shared bare article node");
+    let display: String = s
+        .pool
+        .read()
+        .unwrap()
+        .query_row(
+            "SELECT display_name FROM tg_entities WHERE norm = ?1",
+            [pcc_art3],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(display, format!("Art. 3 ({PCC_TITLE})"));
+    assert_eq!(
+        s.count(&format!(
+            "SELECT COUNT(*) FROM tg_facts WHERE text = '{pcc_art3} określa obowiązek podatkowy'"
+        )),
+        1,
+        "the fact text carries the qualified reference"
+    );
+
+    let pairs = s.synonym_norms();
+    assert_eq!(
+        pairs,
+        [(
+            "obowiązek podatkowy".to_string(),
+            "obowiązek podatkowy powstaje".to_string()
+        )]
+        .into_iter()
+        .collect(),
+        "names still link; numbers, dates and articles do not"
+    );
+}
+
+#[tokio::test]
+async fn a_rebuilt_document_drops_synonym_edges_the_rules_reject() {
+    let s = store();
+    s.add_file("d1");
+    let embedder = TestEmbedder::default();
+    let doc = || {
+        document(
+            "d1",
+            vec![fragment(
+                1,
+                0,
+                "t",
+                &[],
+                &[
+                    ["stawka", "wynosi", "20 %"],
+                    ["ulga", "wynosi", "2 %"],
+                    ["Maria Curie", "zna", "Maria Skłodowska"],
+                ],
+            )],
+        )
+    };
+    s.build(doc(), &embedder).await.expect("first build");
+    // Edges an older build wrote before literals were kept out of the KNN.
+    let insert = |a: &str, b: &str| {
+        let (a, b) = (entity_id(a), entity_id(b));
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        s.pool
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO tg_synonyms(entity_a, entity_b, score) VALUES (?1, ?2, 0.9)",
+                params![a, b],
+            )
+            .unwrap();
+    };
+    insert("20", "2");
+    insert("2", "maria curie");
+    insert("maria curie", "maria skłodowska");
+    assert_eq!(s.synonym_norms().len(), 3);
+
+    s.build(doc(), &embedder).await.expect("rebuild");
+    assert_eq!(
+        s.synonym_norms(),
+        [("maria curie".to_string(), "maria skłodowska".to_string())]
+            .into_iter()
+            .collect(),
+        "only the edge between two names survives the rebuild"
+    );
 }
 
 // ---------------------------------------------------------------- retrieval
@@ -2272,11 +2809,11 @@ async fn the_graph_cache_is_bounded_and_keyed_by_store_state() {
 fn the_entity_matrix_cache_is_bounded_by_bytes() {
     let mut matrix = EntityVectors::new(4);
     for i in 0..10 {
-        matrix.push(format!("e{i}"), &[1.0, 0.0, 0.0, 0.0]);
+        assert!(matrix.push(format!("e{i}"), "encja", &[1.0, 0.0, 0.0, 0.0]));
     }
     let matrix = Arc::new(matrix);
-    let one = matrix.data.len() * 4 + matrix.ids.iter().map(String::len).sum::<usize>()
-        + matrix.ids.len() * std::mem::size_of::<String>();
+    let one = matrix.heap_bytes();
+    assert!(one > matrix.data.len() * 4, "ids and signatures count too");
 
     let mut cache = MatrixCache::new(8, 2 * one);
     for source in ["a", "b", "c"] {

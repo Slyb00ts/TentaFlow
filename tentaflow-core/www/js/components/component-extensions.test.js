@@ -913,12 +913,52 @@ test('tf-agent-activity: without cards="off" the cards still render (unchanged)'
   const card = w.querySelector('.tf-aa-card-question');
   assert.ok(card, 'question card renders by default');
   assert.match(card.textContent, /Continue\?/);
-  assert.equal(card.querySelectorAll('tf-chip[data-choice]').length, 2);
+  assert.equal(card.querySelectorAll('tf-option-row[data-choice]').length, 2);
 
   const seen = [];
   w.addEventListener('agent-reply', (e) => seen.push(e.detail));
-  card.querySelector('tf-chip[data-choice="yes"]').click();
+  card.querySelector('tf-option-row[data-choice="yes"]').click();
   assert.deepEqual(seen, [{ runId: 'r1', interactionId: 'i1', answer: 'yes' }]);
+});
+
+test('tf-agent-activity: a question with choices also takes an answer of the user\'s own', () => {
+  const w = activity();
+  w.labels = { ...w.labels, assistant: 'Asystent', ask_head: 'Agent pyta' };
+  w.applyEvent({
+    kind: 'user_question', runId: 'r1',
+    interactionId: 'i1', question: 'Który projekt?', choices: ['Podatki'],
+  });
+  const card = w.querySelector('.tf-aa-card-question');
+  assert.match(card.querySelector('.tf-aa-ask-head').textContent, /Agent pyta.*Asystent/s);
+  assert.equal(w.querySelector('.tf-aa-line'), null, 'the card stands without the bar line');
+  assert.equal(card.querySelector('tf-option-row[data-choice="Podatki"]').getAttribute('marker'), '1');
+  const input = card.querySelector('[data-question-input]');
+  assert.ok(input, 'free answer beside the choices');
+  const seen = [];
+  w.addEventListener('agent-reply', (e) => seen.push(e.detail));
+  input.value = 'Żaden, szukaj wszędzie';
+  card.querySelector('[data-action="send-question"]').click();
+  assert.deepEqual(seen, [{ runId: 'r1', interactionId: 'i1', answer: 'Żaden, szukaj wszędzie' }]);
+});
+
+test('tf-agent-activity: with answer-in="host" the host answers and hears the question change', () => {
+  const w = activity({ 'answer-in': 'host' });
+  const changes = [];
+  w.addEventListener('question-change', (e) => changes.push(e.detail));
+  w.applyEvent({
+    kind: 'user_question', runId: 'r1',
+    interactionId: 'i1', question: 'Który projekt?', choices: ['Podatki', 'Kadry'],
+  });
+  const card = w.querySelector('.tf-aa-card-question');
+  assert.equal(card.querySelector('[data-question-input]'), null, 'the host composer takes the answer');
+  assert.deepEqual(w.pendingQuestion(), { runId: 'r1', interactionId: 'i1', choices: ['Podatki', 'Kadry'] });
+  const seen = [];
+  w.addEventListener('agent-reply', (e) => seen.push(e.detail));
+  assert.equal(w.answerQuestion('   '), false);
+  assert.equal(w.answerQuestion('Kadry 2023'), true);
+  assert.deepEqual(seen, [{ runId: 'r1', interactionId: 'i1', answer: 'Kadry 2023' }]);
+  assert.equal(w.pendingQuestion(), null);
+  assert.deepEqual(changes, [{ runId: 'r1', interactionId: 'i1', choices: ['Podatki', 'Kadry'] }, null]);
 });
 
 test('tf-agent-activity: cards can be re-enabled by dropping the attribute', () => {

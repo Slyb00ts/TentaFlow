@@ -203,10 +203,21 @@ fn passage_score(passage: &Value) -> f64 {
         .unwrap_or(f64::MIN)
 }
 
+/// Whether a passage holds a slot the reranker reserved for the TentaGraf.
+fn graph_reserved(passage: &Value) -> bool {
+    passage
+        .get(super::reranker::PASSAGE_GRAPH_RESERVED)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
 /// Łączy `existing` (dotychczas zakumulowane) z `incoming` (pasaże tego hopu):
 /// dedup po (doc_id, chunk_index) z zachowaniem WYŻSZEGO score, sort malejąco po
 /// score, cap do `max_passages`. Czysta funkcja - fundament inwariantu, że
 /// finalne cytaty = wszystkie zakumulowane pasaże (dedup, top wg score).
+/// A passage holding a reserved TentaGraf slot carries its real, low reranker
+/// score; the cap keeps it anyway (the slot is reserved, not earned), taking
+/// the place of the weakest other passage.
 pub fn merge_accumulated(
     existing: &[Value],
     incoming: &[Value],
@@ -225,12 +236,19 @@ pub fn merge_accumulated(
             continue;
         }
         let key = dedup_key(passage);
-        match by_key.get(&key) {
+        match by_key.get_mut(&key) {
             Some(prev) if passage_score(prev) >= passage_score(passage) => {
                 // Zachowaj poprzedni (lepszy lub równy score).
+                if graph_reserved(passage) {
+                    prev[super::reranker::PASSAGE_GRAPH_RESERVED] = Value::Bool(true);
+                }
             }
-            Some(_) => {
-                by_key.insert(key, passage.clone());
+            Some(prev) => {
+                let reserved = graph_reserved(prev);
+                *prev = passage.clone();
+                if reserved {
+                    prev[super::reranker::PASSAGE_GRAPH_RESERVED] = Value::Bool(true);
+                }
             }
             None => {
                 order.push(key.clone());
@@ -246,8 +264,78 @@ pub fn merge_accumulated(
 
     // Sort malejąco po score (stabilny względem kolejności wstawień dla remisów).
     merged.sort_by(|a, b| passage_score(b).total_cmp(&passage_score(a)));
-    merged.truncate(max_passages);
-    merged
+    with_subquery_quota(merged, max_passages)
+}
+
+/// Caps passages sorted best first at `max_passages`, a passage holding a
+/// reserved TentaGraf slot kept before the weakest others.
+fn cap_by_score(mut passages: Vec<Value>, max_passages: usize) -> Vec<Value> {
+    if passages.len() > max_passages {
+        let reserved = passages.iter().filter(|p| graph_reserved(p)).count().min(max_passages);
+        let mut others_left = max_passages - reserved;
+        let mut reserved_left = reserved;
+        passages.retain(|p| {
+            let left = if graph_reserved(p) { &mut reserved_left } else { &mut others_left };
+            let keep = *left > 0;
+            *left = left.saturating_sub(1);
+            keep
+        });
+    }
+    passages
+}
+
+/// The sub-query that found a passage, in a search split into several.
+fn passage_subquery(passage: &Value) -> Option<u64> {
+    passage
+        .get(super::rag_subqueries::PASSAGE_SUBQUERY)
+        .and_then(|v| v.as_u64())
+}
+
+/// Caps passages sorted best first so that no sub-query of a split search
+/// pushes out another: reranker scores of different sub-queries do not
+/// measure one thing, and the part of a question with weaker matches is still
+/// a part to answer. Each sub-query keeps its best `max_passages / n` passages
+/// (at least one), placed first and interleaved by their rank within the
+/// sub-query, so a context cut short by its character budget still holds the
+/// best of every part; the rest follow by score. Passages of one sub-query or
+/// none are only capped by score.
+fn with_subquery_quota(passages: Vec<Value>, max_passages: usize) -> Vec<Value> {
+    let mut groups: Vec<u64> = Vec::new();
+    for group in passages.iter().filter_map(passage_subquery) {
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    if groups.len() < 2 {
+        return cap_by_score(passages, max_passages);
+    }
+    let quota = (max_passages / groups.len()).max(1);
+    let mut taken: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let mut guaranteed: Vec<(usize, Value)> = Vec::new();
+    let mut rest: Vec<Value> = Vec::new();
+    for passage in passages {
+        match passage_subquery(&passage) {
+            Some(group) => {
+                let rank = taken.entry(group).or_default();
+                if *rank < quota {
+                    guaranteed.push((*rank, passage));
+                } else {
+                    rest.push(passage);
+                }
+                *rank += 1;
+            }
+            None => rest.push(passage),
+        }
+    }
+    // A stable sort keeps the score order among passages of the same rank.
+    guaranteed.sort_by_key(|(rank, _)| *rank);
+    guaranteed.truncate(max_passages);
+    let room = max_passages - guaranteed.len();
+    guaranteed
+        .into_iter()
+        .map(|(_, passage)| passage)
+        .chain(cap_by_score(rest, room))
+        .collect()
 }
 
 /// Wyciąga tablicę pasaży z wartości meta (None gdy brak / nie-tablica).
@@ -259,10 +347,6 @@ fn passages_from_meta(envelope: &FlowEnvelope, key: &str) -> Vec<Value> {
         .cloned()
         .unwrap_or_default()
 }
-
-/// Meta key: the files section the answer model read, kept so the figure check
-/// of the answer accepts a date the model took from a file's description.
-pub const META_FILE_NOTES: &str = "rag_file_notes";
 
 /// Longest description of one file in the files section.
 const FILE_NOTE_CHARS: usize = 240;
@@ -640,6 +724,9 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
             .ok_or_else(|| anyhow!("rag_accumulate: no input edge"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
         let budget = ContextBudget::from_node(node);
+        if let Some(round) = subquery_round(&out) {
+            close_subquery_round(&mut out, round);
+        }
 
         // The reranker rewrote `rag_citations` in its order with its scores;
         // they join what was gathered before, deduplicated and capped.
@@ -668,6 +755,64 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
         out.payload = FlowValue::Text(context);
         Ok(out)
     }
+}
+
+/// The round of a search split into sub-queries (`rag_subqueries`): its
+/// index and the number of sub-queries. `None` outside such a search.
+fn subquery_round(envelope: &FlowEnvelope) -> Option<(usize, usize)> {
+    use super::rag_subqueries::{META_SUBQUERIES, META_SUBQUERY_INDEX};
+    let index = envelope.meta.get(META_SUBQUERY_INDEX)?.as_u64()? as usize;
+    let count = envelope.meta.get(META_SUBQUERIES)?.as_array()?.len();
+    Some((index, count))
+}
+
+/// Ends one round of a split search: with several sub-queries the round's
+/// passages are marked with its sub-query, and the best rerank score of the
+/// search becomes the WEAKEST round's best, so a flow that branches on it
+/// still sends a part no fragment covers to the research agent. A round whose
+/// reranker reported no score makes the whole search report none. With one
+/// sub-query nothing is marked and the score is the round's own.
+fn close_subquery_round(out: &mut FlowEnvelope, (index, count): (usize, usize)) {
+    use super::rag_subqueries::{PASSAGE_SUBQUERY, META_SUBQUERY_TOP_SCORES};
+    use super::reranker::META_TOP_SCORE;
+    if count > 1 {
+        let mut cited = passages_from_meta(out, META_CITATIONS);
+        for passage in &mut cited {
+            if let Some(fields) = passage.as_object_mut() {
+                fields.insert(PASSAGE_SUBQUERY.into(), Value::from(index as u64));
+            }
+        }
+        out.meta.insert(META_CITATIONS.into(), Value::Array(cited));
+    }
+    let mut scores = out
+        .meta
+        .get(META_SUBQUERY_TOP_SCORES)
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if scores.len() <= index {
+        scores.resize(index + 1, Value::Null);
+    }
+    scores[index] = out
+        .meta
+        .get(META_TOP_SCORE)
+        .filter(|v| v.is_number())
+        .cloned()
+        .unwrap_or(Value::Null);
+    let weakest = scores
+        .iter()
+        .map(|score| score.as_f64())
+        .try_fold(f64::INFINITY, |low, score| score.map(|s| low.min(s)));
+    match weakest {
+        Some(low) if low.is_finite() => {
+            out.meta.insert(META_TOP_SCORE.into(), serde_json::json!(low));
+        }
+        _ => {
+            out.meta.remove(META_TOP_SCORE);
+        }
+    }
+    out.meta
+        .insert(META_SUBQUERY_TOP_SCORES.into(), Value::Array(scores));
 }
 
 /// One line about each file the passages come from, read from the stored
@@ -831,7 +976,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .entry(META_ORIGINAL_QUESTION.to_string())
             .or_insert_with(|| Value::String(question.clone()));
         let notes = file_notes(ctx, &accumulated);
-        let (context, files, rendered) = build_context_text(
+        let (context, _, rendered) = build_context_text(
             &question,
             &accumulated,
             fragment_chars,
@@ -841,35 +986,13 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
                 earlier_answers: &earlier,
             },
         );
-        if files.is_empty() {
-            out.meta.remove(META_FILE_NOTES);
-        } else {
-            out.meta
-                .insert(META_FILE_NOTES.to_string(), Value::String(files));
-        }
         out.payload = FlowValue::Text(context);
-        // What the answer read is what its figures are checked against.
-        if earlier.is_empty() {
-            out.meta.remove(META_EARLIER_ANSWERS);
-        } else {
-            out.meta
-                .insert(META_EARLIER_ANSWERS.to_string(), Value::Array(earlier));
-        }
 
         // The answer's sources are the passages its context shows; the output
         // block emits them from `rag_citations`.
         accumulated.truncate(rendered);
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
-
-        // The chat checks the figures of the answer against these fragments
-        // and replaces an answer that fails with this text; empty = no check.
-        if let Some(notice) = node.config.get("unconfirmed_notice").and_then(|v| v.as_str()) {
-            out.meta.insert(
-                crate::project_studio::citations::UNCONFIRMED_NOTICE_META.to_string(),
-                Value::String(notice.to_string()),
-            );
-        }
 
         // Terminal shape of the shared RAG shell. A caller that did not choose
         // one gets the citation block, because a blocking RAG answer stripped
@@ -1050,6 +1173,188 @@ mod tests {
     /// An envelope still carrying the keys the removed graph hop wrote (a run
     /// of an edited flow, a replayed envelope) gets the same context as one
     /// without them: the block has a single input and reads only passages.
+    // --- searches split into sub-queries (`rag_subqueries`) -------------------
+
+    fn accumulate_node(config: Value) -> FlowNode {
+        FlowNode {
+            config,
+            ..node("rag_accumulate")
+        }
+    }
+
+    fn cite(doc: &str, score: f64) -> Value {
+        json!({"doc_id": doc, "chunk_index": 0, "text": format!("tekst {doc}"), "score": score})
+    }
+
+    /// One round of a split search as the loop hands it to `rag_accumulate`:
+    /// the round's reranked passages and its best score on top of what the
+    /// previous round left.
+    fn round(
+        previous: FlowEnvelope,
+        queries: &[&str],
+        index: u64,
+        cited: Vec<Value>,
+        top: Option<f64>,
+    ) -> FlowEnvelope {
+        use super::super::rag_subqueries::{META_SUBQUERIES, META_SUBQUERY_INDEX};
+        let mut env = previous;
+        env.meta.insert(META_ORIGINAL_QUESTION.into(), json!(queries[0]));
+        env.meta.insert(META_SUBQUERIES.into(), json!(queries));
+        env.meta.insert(META_SUBQUERY_INDEX.into(), json!(index));
+        env.meta.insert(META_CITATIONS.into(), Value::Array(cited));
+        env.meta.remove(super::super::reranker::META_TOP_SCORE);
+        if let Some(top) = top {
+            env.meta
+                .insert(super::super::reranker::META_TOP_SCORE.into(), json!(top));
+        }
+        env
+    }
+
+    async fn accumulate(node: &FlowNode, env: FlowEnvelope) -> FlowEnvelope {
+        RagAccumulateNodeAdapter::new()
+            .execute(node, &[input(env)], &stub_ctx())
+            .await
+            .unwrap()
+    }
+
+    fn docs(passages: &Value) -> Vec<String> {
+        passages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["doc_id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The part of a question with weak matches keeps its fragments: capped
+    /// by score alone, the strong passages of the other parts would take all
+    /// six places, so each of the three sub-queries keeps its best two,
+    /// interleaved by rank so a context cut short still shows every part. A
+    /// fragment two sub-queries found is one passage with its best score.
+    #[tokio::test]
+    async fn every_sub_query_keeps_its_share_of_the_passages() {
+        let queries = ["las i darowizna", "las", "darowizna"];
+        let node = accumulate_node(json!({"max_passages": 6}));
+        let first = accumulate(
+            &node,
+            round(
+                FlowEnvelope::empty(),
+                &queries,
+                0,
+                vec![cite("a1", 9.0), cite("a2", 8.0), cite("a3", 7.0), cite("a4", 6.5)],
+                Some(9.0),
+            ),
+        )
+        .await;
+        let second = accumulate(
+            &node,
+            round(
+                first,
+                &queries,
+                1,
+                vec![cite("a1", 9.5), cite("a5", 6.0), cite("a6", 5.0)],
+                Some(9.5),
+            ),
+        )
+        .await;
+        let third = accumulate(
+            &node,
+            round(second, &queries, 2, vec![cite("art4a", 0.5), cite("b2", 0.4)], Some(0.5)),
+        )
+        .await;
+        let kept = &third.meta[META_ACCUMULATED];
+        assert_eq!(docs(kept), vec!["a1", "a2", "art4a", "a3", "a5", "b2"]);
+        assert_eq!(kept[0]["score"], 9.5, "found twice, kept once with its best score");
+        assert!(third.payload.as_text().unwrap().contains("tekst art4a"));
+
+        // Without the split the same passages are capped by score alone and
+        // the third part loses its only fragments.
+        let plain = merge_accumulated(
+            &[],
+            &[
+                cite("a1", 9.5), cite("a2", 8.0), cite("a3", 7.0), cite("a4", 6.5),
+                cite("a5", 6.0), cite("a6", 5.0), cite("art4a", 0.5), cite("b2", 0.4),
+            ],
+            6,
+        );
+        assert!(!docs(&Value::Array(plain)).contains(&"art4a".to_string()));
+    }
+
+    /// The search's best score is its weakest sub-query's best, so the sure
+    /// gate of the factory flow sends a part no fragment covers to the
+    /// research agent even when another part found a sure fragment.
+    #[tokio::test]
+    async fn the_weakest_sub_query_sends_the_search_to_the_researcher() {
+        use super::super::condition::ConditionNodeAdapter;
+        use super::super::rag_subqueries::META_SUBQUERY_TOP_SCORES;
+        use super::super::reranker::META_TOP_SCORE;
+        let flow: crate::flow_engine::types::FlowDefinition =
+            serde_json::from_str(include_str!("../../../flows/rag/agentic.flow.json")).unwrap();
+        let gate = flow.nodes.iter().find(|n| n.id == "sure_gate").unwrap().clone();
+        let port = |env: FlowEnvelope| {
+            let gate = gate.clone();
+            async move {
+                let adapter = ConditionNodeAdapter::new();
+                let out = adapter.execute(&gate, &[input(env)], &stub_ctx()).await.unwrap();
+                adapter
+                    .active_output_ports(&gate, &out)
+                    .unwrap()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            }
+        };
+        let queries = ["las i darowizna", "las", "darowizna"];
+        let node = accumulate_node(json!({}));
+        let first = accumulate(&node, round(FlowEnvelope::empty(), &queries, 0, vec![cite("a", 9.0)], Some(9.0))).await;
+        assert_eq!(port(first.clone()).await, vec!["true".to_string()]);
+        let second = accumulate(&node, round(first, &queries, 1, vec![cite("b", 8.0)], Some(8.0))).await;
+        let third = accumulate(&node, round(second, &queries, 2, vec![cite("c", 2.0)], Some(2.0))).await;
+        assert_eq!(third.meta[META_TOP_SCORE].as_f64(), Some(2.0));
+        assert_eq!(third.meta[META_SUBQUERY_TOP_SCORES], json!([9.0, 8.0, 2.0]));
+        assert_eq!(port(third).await, vec!["false".to_string()]);
+
+        // A round whose reranker reported no score leaves the search without
+        // one, like a single search whose reranker was down.
+        let first = accumulate(&node, round(FlowEnvelope::empty(), &queries, 0, vec![cite("a", 9.0)], Some(9.0))).await;
+        let second = accumulate(&node, round(first, &queries, 1, vec![cite("b", 0.1)], None)).await;
+        assert!(second.meta.get(META_TOP_SCORE).is_none());
+        assert_eq!(port(second).await, vec!["false".to_string()]);
+    }
+
+    /// A question that stays one sub-query searches exactly as the flow did
+    /// before the split: the same passages, unmarked, the same context, the
+    /// same best score and the same answer context.
+    #[tokio::test]
+    async fn a_single_sub_query_accumulates_exactly_as_a_plain_search() {
+        use super::super::reranker::META_TOP_SCORE;
+        let cited = vec![cite("d1", 7.25), cite("d2", 3.5), cite("d1", 1.0)];
+        let mut plain = FlowEnvelope::empty();
+        plain.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Q"));
+        plain.meta.insert(META_CITATIONS.into(), Value::Array(cited.clone()));
+        plain.meta.insert(META_TOP_SCORE.into(), json!(7.25_f32));
+        let mut split = round(plain.clone(), &["Q"], 0, cited, Some(7.25));
+        split.meta.insert(META_TOP_SCORE.into(), json!(7.25_f32));
+
+        let acc = accumulate_node(json!({}));
+        let a = accumulate(&acc, plain).await;
+        let b = accumulate(&acc, split).await;
+        assert_eq!(a.payload.as_text(), b.payload.as_text());
+        for key in [META_ACCUMULATED, META_CITATIONS, META_TOP_SCORE] {
+            assert_eq!(a.meta.get(key), b.meta.get(key), "{key}");
+        }
+        assert!(!b.meta[META_ACCUMULATED].to_string().contains("rag_subquery"));
+
+        let finalize = |env: FlowEnvelope| async move {
+            RagFinalizeNodeAdapter::new()
+                .execute(&node("rag_finalize"), &[input(env)], &stub_ctx())
+                .await
+                .unwrap()
+        };
+        let (fa, fb) = (finalize(a).await, finalize(b).await);
+        assert_eq!(fa.payload.as_text(), fb.payload.as_text());
+        assert_eq!(fa.meta.get(META_CITATIONS), fb.meta.get(META_CITATIONS));
+    }
+
     #[tokio::test]
     async fn accumulate_ignores_keys_of_the_removed_graph_hop() {
         let passages = json!([{"doc_id": "d1", "chunk_index": 0, "text": "pasaz", "score": 0.7}]);
@@ -1080,6 +1385,74 @@ mod tests {
             from_stale.meta[META_ACCUMULATED]
         );
         assert!(!from_stale.payload.as_text().unwrap().contains("a - r → b"));
+    }
+
+    /// A reserved TentaGraf passage keeps its slot under the cap although its
+    /// score is the lowest; the weakest other passage gives way. A later copy
+    /// of it with a better score keeps the mark.
+    #[test]
+    fn merge_keeps_a_reserved_graph_passage_within_the_cap() {
+        let existing = vec![
+            json!({"doc_id": "d", "chunk_index": 0, "text": "a", "score": 9.0}),
+            json!({"doc_id": "d", "chunk_index": 1, "text": "b", "score": 8.0}),
+            json!({"doc_id": "g", "chunk_index": 0, "text": "hop", "score": 0.5, "tentagraf_reserved": true}),
+        ];
+        let incoming = vec![json!({"doc_id": "d", "chunk_index": 2, "text": "c", "score": 7.0})];
+        let merged = merge_accumulated(&existing, &incoming, 3);
+        let texts: Vec<&str> = merged.iter().map(|p| p["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["a", "b", "hop"], "best first, the reserved one kept");
+
+        let better = vec![json!({"doc_id": "g", "chunk_index": 0, "text": "hop", "score": 9.5})];
+        let merged = merge_accumulated(&existing, &better, 3);
+        assert_eq!(merged[0]["text"], "hop");
+        assert_eq!(merged[0]["tentagraf_reserved"], true);
+
+        let plain = merge_accumulated(&existing[..2], &incoming, 2);
+        let texts: Vec<&str> = plain.iter().map(|p| p["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["a", "b"], "without a reservation the cap is by score");
+    }
+
+    /// The whole chain reranker -> rag_accumulate -> rag_finalize with a
+    /// reserved TentaGraf slot: the graph passage reaches the answer's context
+    /// under an `[Fn]` label whose number is its place in the citations the
+    /// chat settles footnotes against.
+    #[tokio::test]
+    async fn a_reserved_graph_passage_is_numbered_like_any_fragment() {
+        use crate::flow_engine::node_adapters::reranker::RerankerNodeAdapter;
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("rag_query_text".into(), json!("Q"));
+        env.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Q"));
+        env.payload = FlowValue::Json(json!({"hits": [
+            {"ref_id": 1, "score": 0.1, "fields": {"text": "pierwszy fragment", "doc_id": "d1", "chunk_index": 0}},
+            {"ref_id": 2, "score": 0.2, "fields": {"text": "drugi", "doc_id": "d1", "chunk_index": 1}},
+            {"ref_id": 3, "score": 0.3, "graph_rank": 1, "fields": {"text": "fragment z grafu", "doc_id": "d2", "chunk_index": 7}},
+        ]}));
+        let mut rerank = node("reranker");
+        rerank.config = json!({"top_n": 1});
+        let ctx = stub_ctx();
+        let reranked = RerankerNodeAdapter::new()
+            .execute(&rerank, &[input(env)], &ctx)
+            .await
+            .unwrap();
+        let accumulated = RagAccumulateNodeAdapter::new()
+            .execute(&node("rag_accumulate"), &[input(reranked)], &ctx)
+            .await
+            .unwrap();
+        let out = RagFinalizeNodeAdapter::new()
+            .execute(&node("rag_finalize"), &[input(accumulated)], &ctx)
+            .await
+            .unwrap();
+        let cites = out.meta[META_CITATIONS].as_array().unwrap();
+        let place = cites
+            .iter()
+            .position(|c| c["text"] == "fragment z grafu")
+            .expect("the reserved passage is a source of the answer");
+        assert_eq!(cites[place]["tentagraf_reserved"], true);
+        let context = out.payload.as_text().unwrap();
+        let label = format!("=== Fragment [F{}] - plik: d2 ===\nfragment z grafu", place + 1);
+        assert!(context.contains(&label), "{context}");
+        assert_eq!(cites.len(), 2, "one chosen by the cut, one reserved");
+        assert!(context.contains("[F1]") && context.contains("[F2]") && !context.contains("[F3]"));
     }
 
     // --- rag_finalize -------------------------------------------------------
@@ -1250,9 +1623,9 @@ mod tests {
     }
 
     /// Without a knowledge source no summary can be read: the files are still
-    /// listed, bare, and the section is kept for the figure check.
+    /// listed, bare.
     #[tokio::test]
-    async fn finalize_lists_the_files_without_a_source_and_keeps_the_section() {
+    async fn finalize_lists_the_files_without_a_source() {
         let mut env = FlowEnvelope::empty();
         env.meta.insert(META_ORIGINAL_QUESTION.into(), json!("Q"));
         env.meta.insert(
@@ -1263,9 +1636,8 @@ mod tests {
             .execute(&node("rag_finalize"), &[input(env)], &stub_ctx())
             .await
             .unwrap();
-        let files = out.meta[META_FILE_NOTES].as_str().unwrap();
-        assert!(files.ends_with("- a.pdf\n\n"), "{files}");
-        assert!(out.payload.as_text().unwrap().contains(files));
+        let context = out.payload.as_text().unwrap();
+        assert!(context.contains("- a.pdf\n\n"), "{context}");
     }
 
     /// With a knowledge source bound to the run, each file gets the opening
@@ -1318,7 +1690,7 @@ mod tests {
             .execute(&node("rag_finalize"), &[input(env)], &ctx)
             .await
             .unwrap();
-        let files = out.meta[META_FILE_NOTES].as_str().unwrap();
+        let files = out.payload.as_text().unwrap();
         assert!(
             files.contains("- a.pdf - Ustawa z dnia 9 czerwca 2022 r. o zmianie ustawy.\n"),
             "{files}"

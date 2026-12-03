@@ -8,7 +8,7 @@ use super::ledger::{
     ActionType, FieldValue, HybridLogicalTimestamp, LedgerResult, SyncLedgerError, SyncOperation,
 };
 use crate::db::migrations::{
-    knowledge_agent_params, knowledge_agent_prompt, knowledge_agent_tools, knowledge_flow_json,
+    knowledge_agent_params, knowledge_agent_prompt, knowledge_agent_tools, upgraded_flow_json,
 };
 use crate::db::DbPool;
 use rusqlite::OptionalExtension;
@@ -2032,8 +2032,10 @@ fn apply_sync_user_org_profile(
 
 fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
     // Flow graphs, flow versions and agents pass through the v218 rename
-    // (`knowledge_*`): an operation captured before a peer upgraded still
-    // names `project_knowledge` / `core.project_*` and must not undo it.
+    // (`knowledge_*`) and flow graphs through the v221 TentaGraf rewiring: an
+    // operation captured before a peer upgraded still names
+    // `project_knowledge` / `core.project_*` or the removed graph blocks and
+    // must not undo either.
     let id = &operation.body.resource_id;
 
     // Seed-guard for system flows (ps-chat & co.). System flows are seeded
@@ -2080,7 +2082,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
                     field_optional_string(operation, "description")?,
                     field_bool_or(operation, "is_default", false)?,
                     field_optional_string(operation, "service_type")?,
-                    knowledge_flow_json(field_string(operation, "flow_json")?),
+                    upgraded_flow_json(id, field_string(operation, "flow_json")?),
                     field_string_or(operation, "status", "draft")?,
                     field_optional_string(operation, "published_model_name")?,
                     false,
@@ -2107,7 +2109,8 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
                     optional_present_bool(operation, "is_default")?,
                     nullable_update_string(operation, "service_type")?.0,
                     nullable_update_string(operation, "service_type")?.1,
-                    optional_present_string(operation, "flow_json")?.map(knowledge_flow_json),
+                    optional_present_string(operation, "flow_json")?
+                        .map(|json| upgraded_flow_json(id, json)),
                     optional_present_string(operation, "status")?,
                     nullable_update_string(operation, "published_model_name")?.0,
                     nullable_update_string(operation, "published_model_name")?.1,
@@ -2700,14 +2703,17 @@ fn apply_flow_version(
                     field_optional_string(operation, "description")?,
                     field_string(operation, "status")?,
                     field_optional_string(operation, "created_by")?,
-                    knowledge_flow_json(field_string(operation, "flow_json")?),
+                    upgraded_flow_json(&flow_id, field_string(operation, "flow_json")?),
                 ],
             )
             .map_err(sql_error)
         }
+        // A factory row (`<flow id>-factory`) is seeded by every node for
+        // itself and compared with by its seed; a peer's delete (a prune by a
+        // build that did not spare it) never removes it.
         ActionType::Delete => tx
             .execute(
-                "DELETE FROM flow_versions WHERE id = ?1",
+                "DELETE FROM flow_versions WHERE id = ?1 AND id <> flow_id || '-factory'",
                 rusqlite::params![id],
             )
             .map_err(sql_error),
@@ -6663,6 +6669,67 @@ mod tests {
             .query_row("SELECT flow_json FROM flows WHERE id = 'f-new'", [], |row| row.get(0))
             .unwrap();
         assert_eq!(stored, current);
+    }
+
+    /// An operation captured before its author ran migration v221 still holds
+    /// the removed graph blocks or a search block without the TentaGraf
+    /// setting. Applied after the upgrade it must arrive rewired, as v221 left
+    /// the local rows, and a peer's prune never deletes a factory row.
+    #[test]
+    fn operations_from_before_v221_arrive_rewired_for_tentagraf() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let mut conn = repository::acquire_for_baseline(&db).unwrap();
+        let tx = conn.transaction().unwrap();
+        let ingest_id = crate::db::seed::RAG_INGEST_FLOW_ID;
+        let search_id = crate::db::seed::RAG_AGENTIC_FLOW_ID;
+        let old_ingest = r#"{"nodes":[{"id":"t","type":"trigger","config":{}},{"id":"store","type":"store","config":{"namespace":"passages"}},{"id":"o","type":"flow_result","config":{}},{"id":"g","type":"graph_extract","config":{}}],"edges":[{"from_node":"t","to_node":"store"},{"from_node":"store","to_node":"o"},{"from_node":"store","to_node":"g"}]}"#;
+        let old_search = r#"{"nodes":[{"id":"retrieve","type":"vector","config":{"op":"search","namespace":"passages"}}],"edges":[]}"#;
+        let flow_json_of = |tx: &rusqlite::Transaction<'_>, sql: &str, id: &str| -> serde_json::Value {
+            let raw: String = tx.query_row(sql, [id], |row| row.get(0)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+
+        let mut update = rollup_operation(
+            ingest_id,
+            field_map(&[("flow_json", FieldValue::String(old_ingest.into()))]),
+        );
+        update.body.resource_type = "core.flow".to_string();
+        update.body.table_name = "flows".to_string();
+        update.body.action = ActionType::Update;
+        apply_flow(&tx, &update).unwrap();
+        let flow = flow_json_of(&tx, "SELECT flow_json FROM flows WHERE id = ?1", ingest_id);
+        let types: Vec<&str> = flow["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, ["trigger", "store", "flow_result", "tentagraf_openie", "tentagraf_build"]);
+
+        let mut version = flow_version_operation("search-old", search_id, 7);
+        version
+            .body
+            .changed_fields
+            .insert("flow_json".into(), FieldValue::String(old_search.into()));
+        apply_flow_version(&tx, &version).unwrap();
+        let flow = flow_json_of(&tx, "SELECT flow_json FROM flow_versions WHERE id = ?1", "search-old");
+        assert_eq!(flow["nodes"][0]["config"]["tentagraf"], true);
+
+        let factory_id = format!("{ingest_id}-factory");
+        let mut prune = flow_version_operation(&factory_id, ingest_id, 1);
+        prune.body.action = ActionType::Delete;
+        apply_flow_version(&tx, &prune).unwrap();
+        let kept: i64 = tx
+            .query_row("SELECT COUNT(*) FROM flow_versions WHERE id = ?1", [&factory_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 1, "the seed's factory row is not a peer's to delete");
+        let mut prune_history = flow_version_operation("search-old", search_id, 7);
+        prune_history.body.action = ActionType::Delete;
+        apply_flow_version(&tx, &prune_history).unwrap();
+        let gone: i64 = tx
+            .query_row("SELECT COUNT(*) FROM flow_versions WHERE id = 'search-old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(gone, 0, "an ordinary history row is still pruned");
     }
 
     /// A registry row for a node this installation has never paired with must

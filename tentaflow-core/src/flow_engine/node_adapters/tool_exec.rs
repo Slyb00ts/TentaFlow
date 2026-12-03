@@ -50,11 +50,6 @@ pub const TOOL_CALLS_TOTAL_VAR: &str = "tool_calls_total";
 /// (`agent_context::ANSWER_TOOL_META`) in this run, untruncated and in order.
 pub const ANSWER_TOOL_OUTPUTS_META: &str = "harness_answer_tool_outputs";
 
-/// Meta key: text appended to the final answer after the model wrote it. The
-/// streaming executor sends it after the streamed answer, so the reader sees
-/// what the stored turn holds.
-pub const ANSWER_TAIL_META: &str = "harness_answer_tail";
-
 /// Joins the outputs of several calls of the answer tool, as the knowledge flow
 /// tool joins the answers of several sources.
 const ANSWER_OUTPUTS_SEPARATOR: &str = "\n\n---\n\n";
@@ -65,16 +60,7 @@ const ANSWER_OUTPUTS_SEPARATOR: &str = "\n\n---\n\n";
 /// called it successfully at least once: a small model retelling a search
 /// answer drops amounts and mixes document versions, and the agent above it
 /// retells it once more. Without such a call the model's own text stands.
-///
-/// An answer written from delegated results is checked figure by figure
-/// against those results, the other tool results of the conversation and the
-/// user's messages; a figure that stands in none of them gets the agent's
-/// warning appended. The answer itself stays: an overview written from several
-/// results is worth reading even with one figure the reader has to check.
 fn settle_final_answer(out: &mut FlowEnvelope) {
-    use crate::flow_engine::node_adapters::agent_context::{
-        FIGURE_NOTICE_META, RESULTS_DELIVERED_META, TURN_REQUEST_META,
-    };
     let outputs: Vec<&str> = out
         .meta
         .get(ANSWER_TOOL_OUTPUTS_META)
@@ -83,57 +69,7 @@ fn settle_final_answer(out: &mut FlowEnvelope) {
         .unwrap_or_default();
     if !outputs.is_empty() {
         out.payload = FlowValue::Text(outputs.join(ANSWER_OUTPUTS_SEPARATOR));
-        return;
     }
-
-    let delivered = out.meta.get(RESULTS_DELIVERED_META).and_then(|v| v.as_bool()) == Some(true);
-    let notice = out
-        .meta
-        .get(FIGURE_NOTICE_META)
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    if !delivered || notice.trim().is_empty() {
-        return;
-    }
-    let answer = out.payload.as_text().unwrap_or_default();
-    use crate::flow_engine::envelope::{ChatMessageContent, MessagePart};
-    let mut sources: Vec<&str> = out
-        .context
-        .messages
-        .iter()
-        .filter(|m| matches!(m.role, ChatRole::Tool | ChatRole::User))
-        .flat_map(|m| match &m.content {
-            ChatMessageContent::Text(text) => vec![text.as_str()],
-            ChatMessageContent::Parts(parts) => parts
-                .iter()
-                .filter_map(|part| match part {
-                    MessagePart::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect(),
-        })
-        .collect();
-    if let Some(request) = out.meta.get(TURN_REQUEST_META).and_then(|v| v.as_str()) {
-        sources.push(request);
-    }
-    let Some(warning) = crate::project_studio::citations::unconfirmed_notice(answer, notice, &sources)
-    else {
-        return;
-    };
-    let tail = format!("\n\n{warning}");
-    out.payload = FlowValue::Text(format!("{answer}{tail}"));
-    if let Some(last) = out
-        .context
-        .messages
-        .iter_mut()
-        .rev()
-        .find(|m| matches!(m.role, ChatRole::Assistant))
-    {
-        if let ChatMessageContent::Text(text) = &mut last.content {
-            text.push_str(&tail);
-        }
-    }
-    out.meta.insert(ANSWER_TAIL_META.into(), Value::String(tail));
 }
 
 /// Budget for a `core.knowledge_search` result JSON - headroom under the default
@@ -2540,78 +2476,6 @@ mod tests {
             .push(ChatMessage::assistant("I could not find it."));
         let out = run(failed).await;
         assert_eq!(out.payload.as_text(), Some("I could not find it."));
-    }
-
-    /// An answer written from delegated results keeps its text and gains the
-    /// agent's warning when it states a figure no result and no user message
-    /// holds; the warning is also what the stored turn and the stream get.
-    #[tokio::test]
-    async fn an_answer_from_delegated_results_is_checked_figure_by_figure() {
-        use crate::flow_engine::node_adapters::agent_context::{
-            FIGURE_NOTICE_META, RESULTS_DELIVERED_META,
-        };
-        let slot = service(db());
-        let ctx = stub_ctx();
-        let turn = |answer: &str, delivered: bool| {
-            let mut env = FlowEnvelope::empty();
-            env.meta
-                .insert(FIGURE_NOTICE_META.into(), json!("Uwaga: {figures} - sprawdź."));
-            if delivered {
-                env.meta.insert(RESULTS_DELIVERED_META.into(), json!(true));
-            }
-            env.context
-                .messages
-                .push(ChatMessage::user("Jaka jest skala podatkowa w 2022?"));
-            env.context.messages.push(ChatMessage {
-                role: ChatRole::Tool,
-                content: ChatMessageContent::Text(
-                    "<delegated_results>\nProject: Podatki\nStawka 12% minus 3600 zł, powyżej 120 000 zł 32%.\nSources: D20221265.pdf\n</delegated_results>".into(),
-                ),
-                reasoning_content: None,
-                name: Some("core.agent_wait".into()),
-                tool_call_id: Some("delivered_r1".into()),
-                tool_calls: None,
-            });
-            env.context.messages.push(ChatMessage::assistant(answer));
-            env.payload = FlowValue::Text(answer.into());
-            env
-        };
-        let run = |env: FlowEnvelope| {
-            let slot = slot.clone();
-            let ctx = ctx.clone();
-            async move {
-                ToolExecNodeAdapter::new(slot)
-                    .execute(&node(json!({})), &[input(env)], &ctx)
-                    .await
-                    .expect("execute")
-            }
-        };
-
-        let faithful = "W 2022 stawka 12% minus 3 600 zł, a ponad 120000 zł 32%.";
-        let out = run(turn(faithful, true)).await;
-        assert_eq!(out.payload.as_text(), Some(faithful));
-        assert!(!out.meta.contains_key(ANSWER_TAIL_META));
-
-        let invented = "Stawka 17% minus 5100 zł.";
-        let out = run(turn(invented, true)).await;
-        let expected = "Stawka 17% minus 5100 zł.\n\nUwaga: „17”, „5100” - sprawdź.";
-        assert_eq!(out.payload.as_text(), Some(expected));
-        assert_eq!(
-            out.meta.get(ANSWER_TAIL_META).and_then(|v| v.as_str()),
-            Some("\n\nUwaga: „17”, „5100” - sprawdź.")
-        );
-        let stored = out
-            .context
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == ChatRole::Assistant)
-            .expect("answer");
-        assert_eq!(stored.content, ChatMessageContent::Text(expected.into()));
-
-        // A turn that received nothing is not checked.
-        let out = run(turn(invented, false)).await;
-        assert_eq!(out.payload.as_text(), Some(invented));
     }
 
     /// …and a turn that DID call tools reports how many, summed over the loop's

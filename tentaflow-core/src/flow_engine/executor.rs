@@ -2115,20 +2115,6 @@ async fn execute_streaming_inner(
         if compiled.position_is_region_internal(run_idx) {
             continue;
         }
-        if let Some(region) = compiled.region_at_entry(run_idx) {
-            let step = run_region_before_producer(
-                &compiled,
-                &adapters,
-                &ctx,
-                region,
-                &outputs,
-                &active_by_pos,
-            )
-            .await?;
-            trace.push(step.trace);
-            outputs[run_idx] = Some(Arc::new(step.envelope));
-            continue;
-        }
         // Node ze wszystkimi krawędziami wejściowymi nieaktywnymi (np. gałąź
         // STT przy payloadzie Text) jest Skipped - nie wykonuje się, a jego
         // pusty zbiór aktywnych portów propaguje skip na następniki.
@@ -2144,6 +2130,22 @@ async fn execute_streaming_inner(
                 usage: None,
             });
             active_by_pos[run_idx] = Some(HashSet::new());
+            continue;
+        }
+        // A region is skipped like any node when its input branch is: the
+        // entry's only live edges come from outside the region.
+        if let Some(region) = compiled.region_at_entry(run_idx) {
+            let step = run_region_before_producer(
+                &compiled,
+                &adapters,
+                &ctx,
+                region,
+                &outputs,
+                &active_by_pos,
+            )
+            .await?;
+            trace.push(step.trace);
+            outputs[run_idx] = Some(Arc::new(step.envelope));
             continue;
         }
         let inputs = build_inputs(&compiled, run_idx, &outputs, &active_by_pos);
@@ -2365,20 +2367,6 @@ async fn execute_streaming_region(
         if compiled.position_is_region_internal(run_idx) {
             continue;
         }
-        if let Some(region) = compiled.region_at_entry(run_idx) {
-            let step = run_region_before_producer(
-                &compiled,
-                &adapters,
-                &ctx,
-                region,
-                &outputs,
-                &active_by_pos,
-            )
-            .await?;
-            trace.push(step.trace);
-            outputs[run_idx] = Some(Arc::new(step.envelope));
-            continue;
-        }
         if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
             emit_node_started(&ctx, &node.id, &node.node_type);
             emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
@@ -2391,6 +2379,22 @@ async fn execute_streaming_region(
                 usage: None,
             });
             active_by_pos[run_idx] = Some(HashSet::new());
+            continue;
+        }
+        // A region is skipped like any node when its input branch is: the
+        // entry's only live edges come from outside the region.
+        if let Some(region) = compiled.region_at_entry(run_idx) {
+            let step = run_region_before_producer(
+                &compiled,
+                &adapters,
+                &ctx,
+                region,
+                &outputs,
+                &active_by_pos,
+            )
+            .await?;
+            trace.push(step.trace);
+            outputs[run_idx] = Some(Arc::new(step.envelope));
             continue;
         }
         let inputs = build_inputs(&compiled, run_idx, &outputs, &active_by_pos);
@@ -2556,28 +2560,6 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
 
     let final_envelope = match region_result {
         Ok(env) => {
-            // Text the region's exit added to the settled answer (a warning
-            // about its figures) follows the streamed answer, so the reader
-            // sees what the stored turn holds.
-            if let Some(tail) = env
-                .meta
-                .get(crate::flow_engine::node_adapters::tool_exec::ANSWER_TAIL_META)
-                .and_then(|v| v.as_str())
-                .filter(|tail| !tail.is_empty())
-            {
-                let delta = EnvelopeDelta::Llm(crate::flow_engine::envelope::LlmStreamChunk {
-                    choice_index: 0,
-                    text_delta: tail.to_string(),
-                    reasoning_delta: None,
-                    tool_calls: Vec::new(),
-                    usage: None,
-                    perf: None,
-                    finish_reason: None,
-                    model: None,
-                    error: None,
-                });
-                let _ = outbound_tx.send(Ok(delta)).await;
-            }
             if ctx.progress.wants_io() {
                 emit_node_io(
                     &ctx,
@@ -3179,12 +3161,18 @@ fn node_has_live_input(
     outputs: &[Option<Arc<FlowEnvelope>>],
     active_ports: &[Option<HashSet<String>>],
 ) -> bool {
-    let edges = &compiled.incoming_edges_per_pos[run_idx];
-    if edges.is_empty() {
+    // A region's back edge feeds its entry from inside the region, never
+    // from a branch the scheduler resolved: an entry with no other edge is a
+    // source, like the trigger.
+    let mut edges = compiled.incoming_edges_per_pos[run_idx]
+        .iter()
+        .map(|&edge_idx| &compiled.definition.edges[edge_idx])
+        .filter(|edge| !edge.is_loop_back())
+        .peekable();
+    if edges.peek().is_none() {
         return true;
     }
-    edges.iter().any(|&edge_idx| {
-        let edge = &compiled.definition.edges[edge_idx];
+    edges.any(|edge| {
         let Some(raw_from) = compiled.run_idx_by_id.get(edge.from.as_str()).copied() else {
             return false;
         };
@@ -5842,6 +5830,87 @@ mod loop_region_tests {
             .filter(|(_, e)| matches!(e, ProgressEvent::IterationStarted { .. }))
             .count();
         assert_eq!(rounds, 3, "the region runs its whole round budget");
+    }
+
+    /// A region on a branch the flow did not take is skipped in a streaming
+    /// run, as any node is: a chat follow-up that answers from the
+    /// conversation must not run the search loop it bypasses.
+    #[tokio::test]
+    async fn a_streaming_run_skips_a_region_on_a_branch_not_taken() {
+        use crate::flow_engine::dispatchers::ProgressEvent;
+        use crate::flow_engine::envelope::EnvelopeDelta;
+        use crate::flow_engine::executor::execute_streaming;
+        use crate::flow_engine::node_adapter::test_support::{
+            CapturingProgress, TestStreamProducer,
+        };
+        use crate::flow_engine::node_adapters::{CombineNodeAdapter, ConditionNodeAdapter};
+        use futures::StreamExt;
+        let mut r = AdapterRegistry::new();
+        r.register(Arc::new(TriggerNodeAdapter::new()));
+        r.register(Arc::new(OutputNodeAdapter::new()));
+        r.register(Arc::new(ConditionNodeAdapter::new()));
+        r.register(Arc::new(CombineNodeAdapter::new()));
+        r.register(Arc::new(AgentBodyAdapter {
+            stop_at: 1000,
+            mute_final: false,
+        }));
+        r.register(Arc::new(NeverApprovingGate));
+        r.register_stream_producer(Arc::new(TestStreamProducer::new("test_producer")));
+        let reg = Arc::new(r);
+        let flow = json!({
+            "nodes": [
+                {"id": "t", "type": "trigger", "config": {}},
+                {"id": "c", "type": "condition",
+                 "config": {"field": "input", "operator": "equals", "value": "skip"}},
+                {"id": "b", "type": "region_test_body", "region": "search",
+                 "config": {"loop_max_iterations": 3}},
+                {"id": "g", "type": "critic_gate", "region": "search", "config": {}},
+                {"id": "j", "type": "combine", "config": {}},
+                {"id": "p", "type": "test_producer", "config": {}},
+                {"id": "o", "type": "output", "config": {"mode": "stream"}}
+            ],
+            "edges": [
+                {"from": "t", "to": "c", "from_port": "text", "to_port": "in"},
+                {"from": "c", "to": "j", "from_port": "true", "to_port": "in"},
+                {"from": "c", "to": "b", "from_port": "false", "to_port": "in"},
+                {"from": "b", "to": "g", "from_port": "full", "to_port": "in"},
+                {"from": "g", "to": "b", "from_port": "full", "to_port": "in", "kind": "loop_back"},
+                {"from": "g", "to": "j", "from_port": "full", "to_port": "in"},
+                {"from": "j", "to": "p", "from_port": "full", "to_port": "in"},
+                {"from": "p", "to": "o", "from_port": "stream", "to_port": "text"}
+            ]
+        });
+        let compiled =
+            Arc::new(CompiledFlow::from_json("0", &flow.to_string(), &reg).expect("compile"));
+        let capture = Arc::new(CapturingProgress::new());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+        let initial = FlowEnvelope::with_payload(FlowValue::Text("skip".into()));
+
+        let exec = execute_streaming(db(), compiled, initial, ctx, reg)
+            .await
+            .expect("execute_streaming");
+        let mut text = String::new();
+        let mut stream = exec.stream;
+        while let Some(item) = stream.next().await {
+            if let EnvelopeDelta::Llm(c) = item.expect("delta ok") {
+                text.push_str(&c.text_delta);
+            }
+        }
+        assert!(text.contains("hello from test producer"), "stream: {text:?}");
+        exec.outcome.await.expect("outcome");
+
+        let events = capture.events();
+        assert!(
+            !events
+                .iter()
+                .any(|(_, e)| matches!(e, ProgressEvent::IterationStarted { .. })),
+            "the bypassed region must not run"
+        );
+        assert!(events.iter().any(|(_, e)| matches!(
+            e,
+            ProgressEvent::NodeFinished { node_id, status } if node_id == "b" && status == "skipped"
+        )));
     }
 
     /// (d) conversation history accumulates across iterations in ONE envelope:

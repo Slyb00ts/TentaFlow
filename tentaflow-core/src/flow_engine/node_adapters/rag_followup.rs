@@ -704,21 +704,10 @@ mod tests {
         );
         assert_eq!(finalized.meta["rag_citations"].as_array().unwrap().len(), 3);
 
-        // The reworked answer keeps its footnotes and its figures stand in
-        // the fragments it was given.
-        let mut meta = finalized.meta.clone();
-        meta.insert(
-            crate::project_studio::citations::UNCONFIRMED_NOTICE_META.into(),
-            json!("Niepotwierdzone: {figures}"),
-        );
+        // The reworked answer keeps its footnotes to the fragments it was given.
         let settled = crate::project_studio::citations::finish_answer(
             "| Próg | Stawka |\n| pierwszy | 12% [F3] |\n| drugi | 32% ponad 120 000 zł [F1] |",
-            &meta,
-        );
-        assert!(
-            !settled.text.starts_with("Niepotwierdzone"),
-            "{}",
-            settled.text
+            &finalized.meta,
         );
         assert_eq!(settled.citations.unwrap().as_array().unwrap().len(), 2);
     }

@@ -4,6 +4,8 @@
 //       Wejście Json{query, candidates:[{id,text}]} → wyjście Json{ranked:
 //       [{id,score,text}]} posortowane malejąco po score, ucięte do top_n.
 //       Dispatch przez ctx.reranker (alias `rag-reranker`, /v1/rerank).
+//       When the search hits carry TentaGraf ranks, a few slots behind the cut
+//       go to the graph's best passages the cut left out.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -41,6 +43,9 @@ struct Candidate {
     /// rewritten citations still name the file and the place in it.
     place: serde_json::Map<String, serde_json::Value>,
     vector_distance: f32,
+    /// Place of the hit in the TentaGraf passage list
+    /// ([`super::vector::HIT_GRAPH_RANK`]); `None` when the graph did not rank it.
+    graph_rank: Option<usize>,
 }
 
 impl Candidate {
@@ -69,6 +74,100 @@ enum InputShape {
 
 /// Envelope meta key carrying the best relevance score of the last model rerank.
 pub const META_TOP_SCORE: &str = "rerank_top_score";
+
+/// Block setting: context slots behind the cut kept for the TentaGraf's best
+/// passages the cut left out (0 = none).
+const GRAPH_RESERVE_SETTING: &str = "tentagraf_reserve";
+
+/// Block setting: how high in the TentaGraf list a passage must stand to take
+/// a reserved slot.
+const GRAPH_RESERVE_RANK_SETTING: &str = "tentagraf_reserve_rank";
+
+const DEFAULT_GRAPH_RESERVE: usize = 2;
+const MAX_GRAPH_RESERVE: usize = 10;
+
+/// The reference method (HippoRAG 2) hands its reader the first five passages
+/// of the PageRank list, so that is what "ranked highly by the graph" means.
+const DEFAULT_GRAPH_RESERVE_RANK: usize = 5;
+const MAX_GRAPH_RESERVE_RANK: usize = 50;
+
+/// Meta key: how many passages took a reserved TentaGraf slot in this rerank.
+/// Set only when the search hits carried graph ranks.
+pub const META_GRAPH_RESERVED: &str = "tentagraf_reserved";
+
+/// Meta key: the ref ids of those passages, in graph order.
+pub const META_GRAPH_RESERVED_REF_IDS: &str = "tentagraf_reserved_ref_ids";
+
+/// Key of a ranked entry and of a citation that holds a reserved slot; the
+/// context blocks keep such a passage within their own passage cap.
+pub(crate) const PASSAGE_GRAPH_RESERVED: &str = "tentagraf_reserved";
+
+/// The reranker answers for the question as worded; the TentaGraf for what the
+/// question's entities lead to. A passage reached through entities can score
+/// low with a cross-encoder and still be the second half of a multi-hop
+/// answer, so a few slots behind the cut belong to the graph.
+///
+/// "Ranked highly" is a RANK in the graph list (`max_rank`), not a share of
+/// the top PageRank score: the stationary probabilities scale with the size of
+/// the graph and half of the reset mass rests on passages by their dense
+/// similarity, so a score share would admit a few passages on one project and
+/// dozens on another, while a rank bounds both the noise and the cost.
+#[derive(Clone, Copy)]
+struct GraphReserve {
+    slots: usize,
+    max_rank: usize,
+}
+
+impl GraphReserve {
+    fn from_node(node: &FlowNode) -> Self {
+        let read = |key: &str, default: usize, max: usize| {
+            node.config
+                .get(key)
+                .and_then(|v| v.as_u64())
+                .map_or(default, |n| (n as usize).min(max))
+        };
+        Self {
+            slots: read(GRAPH_RESERVE_SETTING, DEFAULT_GRAPH_RESERVE, MAX_GRAPH_RESERVE),
+            max_rank: read(
+                GRAPH_RESERVE_RANK_SETTING,
+                DEFAULT_GRAPH_RESERVE_RANK,
+                MAX_GRAPH_RESERVE_RANK,
+            )
+            .max(1),
+        }
+    }
+
+    fn eligible(&self, candidate: &Candidate) -> bool {
+        candidate.graph_rank.is_some_and(|rank| rank <= self.max_rank)
+    }
+
+    /// Whether this rerank reserves anything: the graph took part in the
+    /// search and ranked one of the candidates high enough. Without the graph
+    /// (switch off, graph skipped) no hit has a rank and the rerank is as it
+    /// would be without this step.
+    fn active(&self, candidates: &[Candidate]) -> bool {
+        self.slots > 0 && candidates.iter().any(|c| self.eligible(c))
+    }
+
+    /// The graph's best eligible passages among `scored` (every candidate with
+    /// its score) that `chosen` does not hold, in graph order. Each keeps the
+    /// score it really got, so it neither raises the best score of the rerank
+    /// nor jumps ahead of the passages the reranker preferred.
+    fn pick<'a>(
+        &self,
+        scored: &[(f32, &'a Candidate)],
+        chosen: &[(f32, &Candidate)],
+    ) -> Vec<(f32, &'a Candidate)> {
+        let mut left_out: Vec<(f32, &'a Candidate)> = scored
+            .iter()
+            .filter(|(_, c)| self.eligible(c) && chosen.iter().all(|(_, k)| k.id != c.id))
+            .copied()
+            .collect();
+        left_out.sort_by_key(|(_, c)| c.graph_rank);
+        left_out.truncate(self.slots);
+        left_out
+    }
+}
 
 pub struct RerankerNodeAdapter;
 
@@ -178,6 +277,7 @@ impl RerankerNodeAdapter {
                 chunk_index: serde_json::Value::Null,
                 place: serde_json::Map::new(),
                 vector_distance: 0.0,
+                graph_rank: None,
             });
         }
         Ok((query, candidates))
@@ -251,6 +351,10 @@ impl RerankerNodeAdapter {
             })
             .collect();
             let vector_distance = hit.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let graph_rank = hit
+                .get(super::vector::HIT_GRAPH_RANK)
+                .and_then(|v| v.as_u64())
+                .map(|rank| rank as usize);
             candidates.push(Candidate {
                 id,
                 text: text.to_string(),
@@ -258,6 +362,7 @@ impl RerankerNodeAdapter {
                 chunk_index,
                 place,
                 vector_distance,
+                graph_rank,
             });
         }
         Ok((query, candidates))
@@ -270,49 +375,95 @@ impl RerankerNodeAdapter {
     /// Wołane WYŁĄCZNIE na ścieżce vector-hits (gdzie vector_distance jest realny).
     fn degrade_to_vector_order(
         mut out: FlowEnvelope,
-        mut candidates: Vec<Candidate>,
+        candidates: &[Candidate],
         top_n: Option<usize>,
         min_score_ratio: Option<f32>,
+        reserve: GraphReserve,
     ) -> FlowEnvelope {
         // The vector backend reports a metric DISTANCE (lower = closer), so the
         // order is ascending and the citation score is turned into a similarity.
-        candidates.sort_by(|a, b| a.vector_distance.total_cmp(&b.vector_distance));
+        let mut scored: Vec<(f32, &Candidate)> = candidates
+            .iter()
+            .map(|c| (1.0 - c.vector_distance, c))
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut chosen = scored.clone();
         // Passages far below the best hit are noise for the answer model: it
         // tends to summarise whatever it is handed, relevant or not.
-        if let (Some(ratio), Some(best)) = (
-            min_score_ratio,
-            candidates.first().map(|c| 1.0 - c.vector_distance),
-        ) {
+        if let (Some(ratio), Some(best)) = (min_score_ratio, chosen.first().map(|(s, _)| *s)) {
             if best > 0.0 {
-                candidates.retain(|c| 1.0 - c.vector_distance >= best * ratio);
+                chosen.retain(|(score, _)| *score >= best * ratio);
             }
         }
         if let Some(n) = top_n {
-            candidates.truncate(n);
+            chosen.truncate(n);
+        }
+        let reserved = reserve
+            .active(candidates)
+            .then(|| reserve.pick(&scored, &chosen));
+        Self::write_result(&mut out, &chosen, reserved.as_deref(), true);
+        out
+    }
+
+    /// Payload `ranked` and, on the RAG path, `rag_citations`: the passages the
+    /// cut chose, then those holding a reserved TentaGraf slot. `reserved` is
+    /// `None` when nothing was reserved for (no graph in the search), and then
+    /// neither the entries nor the meta mention the graph.
+    fn write_result(
+        out: &mut FlowEnvelope,
+        chosen: &[(f32, &Candidate)],
+        reserved: Option<&[(f32, &Candidate)]>,
+        is_rag: bool,
+    ) {
+        let entries = chosen
+            .iter()
+            .map(|entry| (entry, false))
+            .chain(reserved.unwrap_or_default().iter().map(|entry| (entry, true)));
+        let mut ranked_json = Vec::with_capacity(chosen.len());
+        let mut citations = Vec::with_capacity(chosen.len());
+        for ((score, cand), held) in entries {
+            let mut entry = serde_json::json!({
+                "id": cand.id,
+                "score": score,
+                "text": cand.text,
+            });
+            let mut cite = cand.citation(*score);
+            if held {
+                entry[PASSAGE_GRAPH_RESERVED] = serde_json::Value::Bool(true);
+                entry[super::vector::HIT_GRAPH_RANK] = serde_json::json!(cand.graph_rank);
+                cite[PASSAGE_GRAPH_RESERVED] = serde_json::Value::Bool(true);
+            }
+            ranked_json.push(entry);
+            citations.push(cite);
         }
 
-        let ranked_json: Vec<serde_json::Value> = candidates
-            .iter()
-            .map(|c| {
-                serde_json::json!({
-                    "id": c.id,
-                    "score": 1.0 - c.vector_distance,
-                    "text": c.text,
+        // Inwariant (bug 1): na ścieżce vector-hits (RAG) ZAWSZE nadpisujemy
+        // meta["rag_citations"] tym, co realnie poszło do LLM - także pustą
+        // listą. Dla czystego kontraktu {query,candidates} nie dotykamy cytatów.
+        if is_rag {
+            out.meta.insert(
+                "rag_citations".to_string(),
+                serde_json::Value::Array(citations),
+            );
+        }
+        if let Some(reserved) = reserved {
+            let ref_ids: Vec<serde_json::Value> = reserved
+                .iter()
+                .map(|(_, c)| {
+                    c.id.parse::<u64>()
+                        .map_or_else(|_| serde_json::json!(c.id), |n| serde_json::json!(n))
                 })
-            })
-            .collect();
-
-        let citations: Vec<serde_json::Value> = candidates
-            .iter()
-            .map(|c| c.citation(1.0 - c.vector_distance))
-            .collect();
-        out.meta.insert(
-            "rag_citations".to_string(),
-            serde_json::Value::Array(citations),
-        );
-
+                .collect();
+            out.meta.insert(
+                META_GRAPH_RESERVED.to_string(),
+                serde_json::json!(reserved.len()),
+            );
+            out.meta.insert(
+                META_GRAPH_RESERVED_REF_IDS.to_string(),
+                serde_json::Value::Array(ref_ids),
+            );
+        }
         out.payload = FlowValue::Json(serde_json::json!({ "ranked": ranked_json }));
-        out
     }
 }
 
@@ -384,12 +535,14 @@ impl NodeAdapter for RerankerNodeAdapter {
             .get("min_score_ratio")
             .and_then(|v| v.as_f64())
             .map(|r| r as f32);
+        let reserve = GraphReserve::from_node(node);
         if is_rag && node.config.get("mode").and_then(|v| v.as_str()) == Some("vector") {
             return Ok(Self::degrade_to_vector_order(
                 out,
-                candidates,
+                &candidates,
                 top_n,
                 min_score_ratio,
+                reserve,
             ));
         }
 
@@ -411,9 +564,11 @@ impl NodeAdapter for RerankerNodeAdapter {
             .min(candidates.len());
 
         // Cap top_n do liczby dostępnych kandydatów - backend nie powinien
-        // zwrócić więcej wpisów niż dokumentów.
+        // zwrócić więcej wpisów niż dokumentów. A reserved TentaGraf slot
+        // needs the score of every candidate as well.
+        let reserving = reserve.active(&candidates);
         let effective_top_n = top_n
-            .filter(|_| keep_top == 0)
+            .filter(|_| keep_top == 0 && !reserving)
             .map(|n| n.min(candidates.len()) as u32);
 
         let documents: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
@@ -440,9 +595,10 @@ impl NodeAdapter for RerankerNodeAdapter {
                 warn!("reranker niedostępny, degradacja do vector order: {e}");
                 return Ok(Self::degrade_to_vector_order(
                     out,
-                    candidates,
+                    &candidates,
                     top_n,
                     min_score_ratio,
+                    reserve,
                 ));
             }
             Err(e) => return Err(anyhow!("reranker adapter: dispatcher failed: {e}")),
@@ -465,6 +621,8 @@ impl NodeAdapter for RerankerNodeAdapter {
             ranked.push((r.score, r.index, cand));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let scored: Vec<(f32, &Candidate)> =
+            ranked.iter().map(|(score, _, cand)| (*score, *cand)).collect();
 
         // Ucięcie do top_n na wypadek gdyby backend zignorował parametr. The
         // kept search leaders take the places of the lowest-scored entries.
@@ -479,42 +637,18 @@ impl NodeAdapter for RerankerNodeAdapter {
         let ranked: Vec<(f32, &Candidate)> =
             ranked.into_iter().map(|(score, _, cand)| (score, cand)).collect();
 
-        let ranked_json: Vec<serde_json::Value> = ranked
-            .iter()
-            .map(|(score, cand)| {
-                serde_json::json!({
-                    "id": cand.id,
-                    "score": score,
-                    "text": cand.text,
-                })
-            })
-            .collect();
-
-        // RAG E2.1 - cytaty mają teraz odzwierciedlać RERANKOWANĄ kolejność i
-        // score cross-encodera (lepszy sygnał niż surowy dystans wektorowy).
-        // Inwariant (bug 1): na ścieżce vector-hits (RAG) ZAWSZE nadpisujemy
-        // meta["rag_citations"] tym, co realnie poszło do LLM - także pustą
-        // listą gdy reranker zwrócił 0 wyników. Inaczej output emitowałby
-        // STARE, nierankowane vector-hity stashowane przez vector node.
-        // Dla czystego kontraktu {query,candidates} nie dotykamy cytatów.
-        if is_rag {
-            let citations: Vec<serde_json::Value> = ranked
-                .iter()
-                .map(|(score, cand)| cand.citation(*score))
-                .collect();
-            out.meta.insert(
-                "rag_citations".to_string(),
-                serde_json::Value::Array(citations),
-            );
-        }
-
         // How sure the reranker is of its best fragment: a flow branches on it
-        // (a low score means the plain search found nothing certain).
+        // (a low score means the plain search found nothing certain). Read off
+        // the cut alone - a reserved graph passage must not make the plain
+        // search look surer than it was.
         let top_score = ranked.first().map(|(score, _)| *score).unwrap_or(0.0);
         out.meta
             .insert(META_TOP_SCORE.to_string(), serde_json::json!(top_score));
 
-        out.payload = FlowValue::Json(serde_json::json!({ "ranked": ranked_json }));
+        // RAG E2.1 - cytaty odzwierciedlają RERANKOWANĄ kolejność i score
+        // cross-encodera (lepszy sygnał niż surowy dystans wektorowy).
+        let reserved = reserving.then(|| reserve.pick(&scored, &ranked));
+        Self::write_result(&mut out, &ranked, reserved.as_deref(), is_rag);
         Ok(out)
     }
 }
@@ -1055,6 +1189,197 @@ mod tests {
             err.to_string().contains("ambiguous reranker input"),
             "był: {err}"
         );
+    }
+
+    fn len_reranker() -> Arc<LenReranker> {
+        Arc::new(LenReranker {
+            last_doc_count: Mutex::new(0),
+            last_top_n: Mutex::new(None),
+            last_flow_depth: Mutex::new(0),
+        })
+    }
+
+    /// Search hits of one question: the dense/words leaders are long (the
+    /// length reranker likes them), the graph's passages are short.
+    fn graph_hits(with_ranks: bool) -> serde_json::Value {
+        let rank = |r: u64| if with_ranks { json!(r) } else { serde_json::Value::Null };
+        let hits = json!([
+            {"ref_id": 1, "score": 0.1, "graph_rank": rank(6), "fields": {"text": "a long dense leader", "doc_id": "d1", "chunk_index": 0}},
+            {"ref_id": 2, "score": 0.2, "fields": {"text": "second long one", "doc_id": "d1", "chunk_index": 1}},
+            {"ref_id": 3, "score": 0.3, "graph_rank": rank(2), "fields": {"text": "hop B", "doc_id": "d2", "chunk_index": 4}},
+            {"ref_id": 4, "score": 0.4, "graph_rank": rank(9), "fields": {"text": "far", "doc_id": "d2", "chunk_index": 5}},
+            {"ref_id": 5, "score": 0.5, "graph_rank": rank(1), "fields": {"text": "hop A", "doc_id": "d3", "chunk_index": 2}},
+            {"ref_id": 6, "score": 0.6, "graph_rank": rank(3), "fields": {"text": "hop", "doc_id": "d3", "chunk_index": 3}},
+        ]);
+        // A hit the graph did not rank has no key at all, as the vector block
+        // writes it.
+        let mut hits = hits;
+        for hit in hits.as_array_mut().unwrap() {
+            if hit["graph_rank"].is_null() {
+                hit.as_object_mut().unwrap().remove("graph_rank");
+            }
+        }
+        hits
+    }
+
+    fn ranked_ids(out: &FlowEnvelope) -> Vec<String> {
+        match &out.payload {
+            FlowValue::Json(v) => v["ranked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect(),
+            other => panic!("expected Json, got {other:?}"),
+        }
+    }
+
+    /// The graph's best passages the cut left out take the reserved slots, in
+    /// graph order, behind the reranker's choice; a passage beyond the graph
+    /// rank window or already chosen takes none. They keep their real score,
+    /// carry the reserved mark into the citations, and the run records them.
+    #[tokio::test]
+    async fn reserved_slots_take_the_graph_passages_the_cut_left_out() {
+        let env = vector_hits_env("q", graph_hits(true));
+        let mut ctx = stub_ctx();
+        let fake = len_reranker();
+        ctx.reranker = fake.clone();
+        let out = RerankerNodeAdapter::new()
+            .execute(&node(json!({"top_n": 2})), &[input(env)], &ctx)
+            .await
+            .unwrap();
+
+        // Cut: the two long passages (ref 1 is graph rank 6, outside the
+        // window, and is chosen anyway). Reserved: ranks 1 and 2 of the graph;
+        // rank 3 finds no slot, rank 9 is outside the window.
+        assert_eq!(ranked_ids(&out), ["1", "2", "5", "3"]);
+        assert_eq!(
+            *fake.last_top_n.lock().unwrap(),
+            None,
+            "every candidate is scored when a slot is reserved"
+        );
+        assert_eq!(out.meta[META_GRAPH_RESERVED], 2);
+        assert_eq!(out.meta[META_GRAPH_RESERVED_REF_IDS], json!([5, 3]));
+
+        let cites = out.meta["rag_citations"].as_array().unwrap();
+        assert_eq!(cites.len(), 4);
+        assert!(cites[..2].iter().all(|c| c.get(PASSAGE_GRAPH_RESERVED).is_none()));
+        assert!(cites[2..].iter().all(|c| c[PASSAGE_GRAPH_RESERVED] == true));
+        assert_eq!(cites[2]["text"], "hop A");
+        assert_eq!(cites[2]["score"].as_f64(), Some("hop A".len() as f64));
+        assert_eq!(
+            out.meta[META_TOP_SCORE].as_f64(),
+            Some("a long dense leader".len() as f64)
+        );
+    }
+
+    /// Without graph ranks (switch off, graph skipped) or with the reserve set
+    /// to 0 the rerank is exactly the plain one: same payload, same meta, the
+    /// backend asked for `top_n` only.
+    #[tokio::test]
+    async fn without_the_graph_the_rerank_is_unchanged() {
+        let run = |hits: serde_json::Value, config: serde_json::Value, skipped: bool| async move {
+            let mut env = vector_hits_env("q", hits);
+            if skipped {
+                env.meta.insert("tentagraf_skipped".into(), json!("incomplete"));
+            }
+            let mut ctx = stub_ctx();
+            let fake = len_reranker();
+            ctx.reranker = fake.clone();
+            let mut out = RerankerNodeAdapter::new()
+                .execute(&node(config), &[input(env)], &ctx)
+                .await
+                .unwrap();
+            out.meta.remove("tentagraf_skipped");
+            let top_n = *fake.last_top_n.lock().unwrap();
+            (out, top_n)
+        };
+        let (off, off_top_n) = run(graph_hits(false), json!({"top_n": 2}), false).await;
+        assert_eq!(ranked_ids(&off), ["1", "2"]);
+        assert_eq!(off_top_n, Some(2));
+        assert!(!off.meta.contains_key(META_GRAPH_RESERVED));
+        assert!(!off.meta.contains_key(META_GRAPH_RESERVED_REF_IDS));
+
+        let (skipped, skipped_top_n) = run(graph_hits(false), json!({"top_n": 2}), true).await;
+        assert_eq!(skipped.payload, off.payload);
+        assert_eq!(skipped.meta, off.meta);
+        assert_eq!(skipped_top_n, off_top_n);
+
+        let (zero, zero_top_n) =
+            run(graph_hits(true), json!({"top_n": 2, "tentagraf_reserve": 0}), false).await;
+        assert_eq!(zero.payload, off.payload);
+        assert_eq!(zero.meta, off.meta);
+        assert_eq!(zero_top_n, off_top_n);
+    }
+
+    /// A reserved passage the model scored above everything the cut kept (the
+    /// cut holds only the search leader) does not become the best score: the
+    /// flow's certainty gate reads the cut alone.
+    #[tokio::test]
+    async fn a_reserved_passage_never_raises_the_top_score() {
+        let env = vector_hits_env(
+            "q",
+            json!([
+                {"ref_id": 1, "score": 0.1, "fields": {"text": "lead", "doc_id": "d1", "chunk_index": 0}},
+                {"ref_id": 2, "score": 0.2, "graph_rank": 1, "fields": {"text": "a much longer graph passage", "doc_id": "d2", "chunk_index": 0}},
+            ]),
+        );
+        let mut ctx = stub_ctx();
+        ctx.reranker = len_reranker();
+        let out = RerankerNodeAdapter::new()
+            .execute(&node(json!({"top_n": 1, "keep_top": 1})), &[input(env)], &ctx)
+            .await
+            .unwrap();
+        assert_eq!(ranked_ids(&out), ["1", "2"]);
+        assert_eq!(out.meta[META_TOP_SCORE].as_f64(), Some("lead".len() as f64));
+        assert_eq!(out.meta[META_GRAPH_RESERVED_REF_IDS], json!([2]));
+    }
+
+    /// The graph ranked a passage the cut already holds: nothing is added
+    /// twice, and the run says the graph took part with nothing to add.
+    #[tokio::test]
+    async fn a_graph_passage_in_the_cut_takes_no_reserved_slot() {
+        let env = vector_hits_env(
+            "q",
+            json!([
+                {"ref_id": 1, "score": 0.1, "graph_rank": 1, "fields": {"text": "the longest passage", "doc_id": "d1", "chunk_index": 0}},
+                {"ref_id": 2, "score": 0.2, "fields": {"text": "short", "doc_id": "d1", "chunk_index": 1}},
+            ]),
+        );
+        let mut ctx = stub_ctx();
+        ctx.reranker = len_reranker();
+        let out = RerankerNodeAdapter::new()
+            .execute(&node(json!({"top_n": 1})), &[input(env)], &ctx)
+            .await
+            .unwrap();
+        assert_eq!(ranked_ids(&out), ["1"]);
+        assert_eq!(out.meta[META_GRAPH_RESERVED], 0);
+        assert_eq!(out.meta[META_GRAPH_RESERVED_REF_IDS], json!([]));
+    }
+
+    /// The vector-order mode reserves the same way, past its score threshold.
+    #[tokio::test]
+    async fn vector_order_mode_reserves_graph_slots_past_the_threshold() {
+        let env = vector_hits_env(
+            "q",
+            json!([
+                {"ref_id": 1, "score": 0.1, "fields": {"text": "near", "doc_id": "d1", "chunk_index": 0}},
+                {"ref_id": 2, "score": 0.2, "fields": {"text": "near too", "doc_id": "d1", "chunk_index": 1}},
+                {"ref_id": 3, "score": 0.95, "graph_rank": 4, "fields": {"text": "far hop", "doc_id": "d2", "chunk_index": 0}},
+            ]),
+        );
+        let out = RerankerNodeAdapter::new()
+            .execute(
+                &node(json!({"mode": "vector", "top_n": 5, "min_score_ratio": 0.5})),
+                &[input(env)],
+                &stub_ctx(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ranked_ids(&out), ["1", "2", "3"]);
+        assert_eq!(out.meta[META_GRAPH_RESERVED_REF_IDS], json!([3]));
+        let cites = out.meta["rag_citations"].as_array().unwrap();
+        assert_eq!(cites[2][PASSAGE_GRAPH_RESERVED], true);
     }
 
     /// Czysty kontrakt {query,candidates} NIE dotyka meta["rag_citations"]

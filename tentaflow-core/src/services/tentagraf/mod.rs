@@ -160,11 +160,39 @@ pub struct ChatReply {
     pub truncated: bool,
 }
 
-/// Runs one chat completion. Errors (timeout, backend down, cancellation)
-/// abort the extraction; fragments finished before stay in the cache.
+/// Runs one chat completion. A [`FragmentCallFailed`] error fails only the
+/// fragment the call was for (it counts as unreadable); any other error
+/// (backend down, cancelled run) aborts the extraction, and fragments finished
+/// before stay in the cache. Implementations sort their errors with
+/// [`fragment_call_error`].
 #[async_trait]
 pub trait ChatModel: Send + Sync {
     async fn chat(&self, request: ChatRequest<'_>) -> anyhow::Result<ChatReply>;
+}
+
+/// A model call that failed for its fragment alone: it timed out (a model
+/// looping to its token limit), or the backend failed this one request. The
+/// next fragment may well succeed, so the document goes on and the fragment
+/// is treated like one whose answer stayed unreadable.
+#[derive(Debug, thiserror::Error)]
+#[error("model call failed for this fragment: {0}")]
+pub struct FragmentCallFailed(pub String);
+
+/// Sorts the error of one OpenIE model call. Only a call that failed for its
+/// own request - it ran out of its own time (`model.timeout`), or the backend
+/// refused or failed exactly this request (`model.request_failed`) - becomes
+/// [`FragmentCallFailed`]. Everything else stays an error that aborts the
+/// extraction: an outage (`backend.unavailable` / `backend.busy`) the caller
+/// waits for and retries, a stopped run (cancelled, or past its own deadline)
+/// with no fragment left to go on with, and any cause the allowlist does not
+/// name (a missing or unloaded model), which must fail the run as it is.
+pub fn fragment_call_error(error: anyhow::Error, run_stopped: bool) -> anyhow::Error {
+    let text = format!("{error:#}");
+    if !run_stopped && crate::error::is_request_scoped_failure_text(&text) {
+        FragmentCallFailed(text).into()
+    } else {
+        error
+    }
 }
 
 /// Drops what this process keeps in memory to write the store of
