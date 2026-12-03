@@ -1542,6 +1542,9 @@ pub struct DbConversationMessage {
     pub payload_kind: Option<String>,
     pub node_id: Option<String>,
     pub created_at: String,
+    /// The fragments a project-chat answer cites (JSON array, each with its
+    /// footnote number under `n`); NULL for every other row.
+    pub citations_json: Option<String>,
 }
 
 /// Insert shape for `conversation_messages`. `seq` is assigned per session by

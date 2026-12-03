@@ -24,6 +24,117 @@ pub struct ProviderModel {
     pub context_length: Option<u32>,
 }
 
+/// What calling an external provider's model list needs, read from its
+/// service row on the owning node. The key is DECRYPTED here and never leaves
+/// the node.
+#[derive(Debug, Clone)]
+pub struct ListingRequest {
+    pub api: ApiKind,
+    pub base_url: String,
+    pub api_key: String,
+    pub api_version: Option<String>,
+    /// An OpenAI ChatGPT-plan login: the standard `/v1/models` rejects its
+    /// token, the Codex backend lists the models instead.
+    pub subscription: bool,
+}
+
+impl ListingRequest {
+    pub fn for_service(
+        row: &crate::services_repo::services::ServiceRow,
+        cipher: &crate::crypto::SettingsCipher,
+    ) -> std::result::Result<Self, String> {
+        if row.deploy_method != crate::services_repo::services::DeployMethod::External {
+            return Err("service is not an external provider".to_string());
+        }
+        let manifest = crate::services::manifest::registry()
+            .by_id(&row.engine_id)
+            .ok_or_else(|| format!("engine '{}' not found in manifest", row.engine_id))?;
+        let base_url = row
+            .endpoint_url
+            .clone()
+            .ok_or_else(|| "service has no endpoint_url".to_string())?;
+        let cfg: serde_json::Value =
+            serde_json::from_str(&row.config_json).unwrap_or(serde_json::Value::Null);
+        let api_version = cfg
+            .get("api_version")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let api_key = cfg
+            .get("api_key")
+            .and_then(|v| v.as_str())
+            .map(|raw| cipher.decrypt(raw).unwrap_or_default())
+            .unwrap_or_default();
+        let subscription = row.engine_id.eq_ignore_ascii_case("openai")
+            && cfg
+                .get("auth_mode")
+                .and_then(|v| v.as_str())
+                .is_some_and(|m| m.eq_ignore_ascii_case("subscription"));
+        Ok(Self {
+            api: manifest.engine.api,
+            base_url,
+            api_key,
+            api_version,
+            subscription,
+        })
+    }
+
+    /// The provider's live model list.
+    pub async fn list(&self) -> Result<Vec<ProviderModel>> {
+        if self.subscription {
+            crate::services::backend::codex::list_models(&self.api_key).await
+        } else {
+            list_models(
+                self.api,
+                &self.base_url,
+                &self.api_key,
+                self.api_version.as_deref(),
+            )
+            .await
+        }
+    }
+}
+
+/// Stores the context window the provider's model list states for every model
+/// registered under `service_id`. A model the list omits, or lists without a
+/// window, keeps what its row held: a provider that stopped reporting a value
+/// has not made the window unknown. Returns how many rows changed.
+pub async fn refresh_context_lengths(
+    db: &crate::db::DbPool,
+    cipher: &crate::crypto::SettingsCipher,
+    service_id: i64,
+) -> Result<usize> {
+    let row = {
+        let conn = db.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
+        crate::services_repo::services::get(&conn, service_id)?
+    };
+    let Some(row) = row else {
+        return Ok(0);
+    };
+    let request = ListingRequest::for_service(&row, cipher).map_err(anyhow::Error::msg)?;
+    let listed = request.list().await?;
+    let conn = db.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
+    store_listed_windows(&conn, service_id, &listed)
+}
+
+fn store_listed_windows(
+    conn: &rusqlite::Connection,
+    service_id: i64,
+    listed: &[ProviderModel],
+) -> Result<usize> {
+    let mut changed = 0;
+    for model in listed {
+        let Some(window) = model.context_length else {
+            continue;
+        };
+        changed += conn.execute(
+            "UPDATE model_registry SET context_length = ?1 \
+             WHERE service_id = ?2 AND model_name = ?3 AND context_length IS NOT ?1",
+            rusqlite::params![window, service_id, model.id],
+        )?;
+    }
+    Ok(changed)
+}
+
 /// Fetch the live model list for an external provider.
 /// `base_url` = the service endpoint_url (already includes /v1 for openai-compatible).
 /// `api_key` = already DECRYPTED. `api_version` = Azure only (may be None).
@@ -97,10 +208,7 @@ async fn list_openai_compatible(
             continue;
         };
 
-        let context_length = model
-            .get("context_length")
-            .and_then(serde_json::Value::as_u64)
-            .map(|v| v as u32);
+        let context_length = crate::services::model_window::from_listed_model(model);
 
         let modality = openai_modality(id, model);
 
@@ -396,4 +504,89 @@ fn ensure_success(status: reqwest::StatusCode, provider: &str) -> Result<()> {
         anyhow::bail!("{provider} model list returned HTTP {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::transport::Transport;
+    use crate::services_repo::services::{self, DeployMethod, NewService};
+
+    /// A vLLM server started with `--max-model-len 32768` lists that window;
+    /// the registry row of the selected model takes it, an unselected model
+    /// and an entry without a window change nothing.
+    #[tokio::test]
+    async fn an_endpoint_listed_window_is_stored_for_the_selected_model() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let body = serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gemma-4-31b-it", "object": "model", "owned_by": "vllm",
+                         "root": "google/gemma-4-31b-it", "max_model_len": 32768},
+                        {"id": "other", "object": "model", "max_model_len": 4096},
+                        {"id": "no-window", "object": "model"}
+                    ]
+                })
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: crate::db::DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let cipher = crate::crypto::SettingsCipher::new(&[0u8; 32]);
+        let service_id = {
+            let conn = db.write().unwrap();
+            let mut row = NewService::minimal(
+                "openai-compatible",
+                DeployMethod::External,
+                Transport::ExternalHttp,
+            );
+            row.endpoint_url = Some(format!("http://{addr}/v1"));
+            let id = services::insert(&conn, &row).unwrap();
+            for name in ["gemma-4-31b-it", "no-window"] {
+                conn.execute(
+                    "INSERT INTO model_registry (service_id, model_name, context_length) \
+                     VALUES (?1, ?2, NULL)",
+                    rusqlite::params![id, name],
+                )
+                .unwrap();
+            }
+            id
+        };
+
+        assert_eq!(
+            refresh_context_lengths(&db, &cipher, service_id)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            crate::db::repository::model_context_tokens(&db, "gemma-4-31b-it").unwrap(),
+            Some(32_768)
+        );
+        assert_eq!(
+            crate::db::repository::model_context_tokens(&db, "no-window").unwrap(),
+            None
+        );
+        // Nothing changed, nothing rewritten.
+        assert_eq!(
+            refresh_context_lengths(&db, &cipher, service_id)
+                .await
+                .unwrap(),
+            0
+        );
+    }
 }

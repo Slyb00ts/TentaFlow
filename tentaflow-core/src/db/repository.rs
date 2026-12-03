@@ -1745,38 +1745,80 @@ pub fn model_alias_target(pool: &DbPool, model: &str) -> Result<String> {
     Ok(target.unwrap_or_else(|| model.to_string()))
 }
 
-/// Context window, in tokens, the service behind `model` (a model name or an
-/// active alias) was deployed with. Engines name the parameter differently;
-/// the registry's own `context_length` comes next. A cloud provider's service
-/// (`deploy_method = 'external'`) states neither and is counted at
-/// `CLOUD_CONTEXT_TOKENS`. `None` when nothing states a window.
+/// Context window, in tokens, of the model behind `model` (a model name or an
+/// active alias, resolved to the same registry row).
+///
+/// In order:
+/// 1. the limit the deployment set (`max_context_tokens`, llama.cpp
+///    `ctx_size`, vLLM `max_model_len` - engines name it differently);
+/// 2. the registry's `context_length`: for a local model the window its own
+///    files state, for an external endpoint the one its model list reports
+///    (`providers::refresh_context_lengths`). An external endpoint's stated
+///    window also caps a deployment limit set above it, since a request past
+///    it is refused by the server whatever the deployment says;
+/// 3. for a local model whose row holds no window yet, its files are read now
+///    (`config.json` of the model directory or HF snapshot, GGUF metadata) and
+///    the answer is stored in the row, so later lookups touch no file.
+///
+/// `None` when nothing states a window: no catalog in this build carries one,
+/// and a guessed window larger than the real one would overflow it.
 pub fn model_context_tokens(pool: &DbPool, model: &str) -> Result<Option<u32>> {
     const WINDOW_PARAMETERS: [&str; 3] = ["max_context_tokens", "ctx_size", "max_model_len"];
-    const CLOUD_CONTEXT_TOKENS: u64 = 262_144;
     let name = model_alias_target(pool, model)?;
-    let name = name.as_str();
-    let conn = acquire(pool)?;
-    let row: Option<(Option<i64>, String, String)> = conn
-        .query_row(
-            "SELECT m.context_length, s.config_json, s.deploy_method FROM model_registry m \
+    let row: Option<(i64, Option<i64>, String, String, String)> = {
+        let conn = acquire_read(pool)?;
+        conn.query_row(
+            "SELECT m.id, m.context_length, s.config_json, s.deploy_method, s.engine_id \
+             FROM model_registry m \
              JOIN services s ON s.id = m.service_id WHERE m.model_name = ?1 \
              ORDER BY (s.status = 'running') DESC LIMIT 1",
-            [name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            [name.as_str()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
-        .optional()?;
-    let Some((registered, config_json, deploy_method)) = row else {
+        .optional()?
+    };
+    let Some((row_id, registered, config_json, deploy_method, engine_id)) = row else {
         return Ok(None);
     };
+    let external = deploy_method == "external";
     let config: serde_json::Value = serde_json::from_str(&config_json).unwrap_or_default();
     let deployed = WINDOW_PARAMETERS
         .iter()
-        .find_map(|key| config.get("parameters")?.get(key)?.as_u64());
-    Ok(deployed
-        .or(registered.and_then(|n| u64::try_from(n).ok()))
-        .or((deploy_method == "external").then_some(CLOUD_CONTEXT_TOKENS))
+        .find_map(|key| config.get("parameters")?.get(key)?.as_u64())
         .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| *n > 0))
+        .filter(|n| *n > 0);
+    let registered = registered
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0);
+    let registered = match registered {
+        Some(window) => Some(window),
+        None if external || deployed.is_some() => None,
+        None => {
+            let native = crate::services::model_window::local_model_location(&engine_id, &config)
+                .and_then(|path| crate::services::model_window::from_model_path(&path));
+            if let Some(window) = native {
+                acquire(pool)?.execute(
+                    "UPDATE model_registry SET context_length = ?1 \
+                     WHERE id = ?2 AND context_length IS NULL",
+                    rusqlite::params![window, row_id],
+                )?;
+            }
+            native
+        }
+    };
+    Ok(match (deployed, registered) {
+        (Some(set), Some(stated)) if external => Some(set.min(stated)),
+        (Some(set), _) => Some(set),
+        (None, stated) => stated,
+    })
 }
 
 /// Resolves an alias to its row. When `caller_addon_id = None` the call is
@@ -20723,18 +20765,54 @@ mod alias_resolve_tests {
     }
 
     #[test]
-    fn model_context_tokens_reads_the_window_the_service_was_deployed_with() {
+    fn model_context_tokens_resolves_deployment_then_model_then_endpoint() {
         let db = create_test_db();
+        let models = tempfile::tempdir().unwrap();
+        // An MLX directory of a Gemma 4 style model: the window is under
+        // `text_config`.
+        let mlx_dir = models.path().join("gemma-4-e4b-it-4bit");
+        std::fs::create_dir(&mlx_dir).unwrap();
+        std::fs::write(
+            mlx_dir.join("config.json"),
+            r#"{"model_type":"gemma4","text_config":{"max_position_embeddings":131072}}"#,
+        )
+        .unwrap();
+        let local_config = serde_json::json!({ "model_path": mlx_dir }).to_string();
         {
             let conn = acquire(&db).unwrap();
             for (id, config, registered) in [
-                (1_i64, r#"{"parameters":{"max_context_tokens":32768}}"#, None::<i64>),
+                (
+                    1_i64,
+                    r#"{"parameters":{"max_context_tokens":32768}}"#,
+                    None::<i64>,
+                ),
                 (2, r#"{"parameters":{"ctx_size":16384}}"#, Some(4096)),
                 (3, r#"{}"#, Some(8192)),
                 (4, r#"{}"#, None),
+                // External endpoint that states no window.
                 (5, r#"{}"#, None),
+                // Local model with no limit set: its own files answer.
+                (6, local_config.as_str(), None),
+                // External vLLM: its list said 32768 (`--max-model-len`).
+                (7, r#"{}"#, Some(32768)),
+                // External with a limit above what the server runs.
+                (
+                    8,
+                    r#"{"parameters":{"max_context_tokens":131072}}"#,
+                    Some(32768),
+                ),
+                // External with a limit below it.
+                (
+                    9,
+                    r#"{"parameters":{"max_context_tokens":8192}}"#,
+                    Some(32768),
+                ),
             ] {
-                let method = if id == 5 { "external" } else { "native_embedded" };
+                let method = if matches!(id, 5 | 7 | 8 | 9) {
+                    "external"
+                } else {
+                    "native_embedded"
+                };
                 conn.execute(
                     "INSERT INTO services (id, engine_id, category, display_name, deploy_method, \
                      transport, config_json) VALUES (?1, 'e', 'llm', 'd', ?3, 'embedded', ?2)",
@@ -20757,9 +20835,35 @@ mod alias_resolve_tests {
         assert_eq!(model_context_tokens(&db, "m2").unwrap(), Some(16384));
         assert_eq!(model_context_tokens(&db, "m3").unwrap(), Some(8192));
         assert_eq!(model_context_tokens(&db, "m4").unwrap(), None);
-        // A cloud provider states no window.
-        assert_eq!(model_context_tokens(&db, "m5").unwrap(), Some(262_144));
+        // An endpoint that states no window is not given a guessed one.
+        assert_eq!(model_context_tokens(&db, "m5").unwrap(), None);
         assert_eq!(model_context_tokens(&db, "unknown").unwrap(), None);
+
+        // The model's own window, read once and kept in its row.
+        create_model_alias_unchecked(&db, "chat-local", "m6", None, None).unwrap();
+        assert_eq!(
+            model_context_tokens(&db, "chat-local").unwrap(),
+            Some(131_072)
+        );
+        let stored: Option<i64> = acquire(&db)
+            .unwrap()
+            .query_row(
+                "SELECT context_length FROM model_registry WHERE service_id = 6",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, Some(131_072));
+        std::fs::remove_dir_all(&mlx_dir).unwrap();
+        assert_eq!(model_context_tokens(&db, "m6").unwrap(), Some(131_072));
+
+        create_model_alias_unchecked(&db, "chat-remote", "m7", None, None).unwrap();
+        assert_eq!(
+            model_context_tokens(&db, "chat-remote").unwrap(),
+            Some(32_768)
+        );
+        assert_eq!(model_context_tokens(&db, "m8").unwrap(), Some(32_768));
+        assert_eq!(model_context_tokens(&db, "m9").unwrap(), Some(8192));
     }
 
     #[test]
@@ -26953,6 +27057,7 @@ fn row_to_conversation_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbCo
         payload_kind: row.get(10)?,
         node_id: row.get(11)?,
         created_at: row.get(12)?,
+        citations_json: row.get(13)?,
     })
 }
 
@@ -27016,7 +27121,8 @@ pub fn recent_conversation_messages(
     // so the caller receives oldest-first without loading the whole session.
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
-                tool_call_id, name, payload_ref, payload_kind, node_id, created_at
+                tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
+                citations_json
          FROM (
             SELECT * FROM conversation_messages
             WHERE session_id = ?1
@@ -27028,6 +27134,36 @@ pub fn recent_conversation_messages(
     let rows = stmt
         .query_map(
             rusqlite::params![session_id, limit],
+            row_to_conversation_message,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The first message of a session and its newest `newest` messages, oldest
+/// first: what a reader of a whole conversation needs when the conversation
+/// may be longer than it can read. The first message is the question the
+/// conversation started from, so it is never left out.
+pub fn conversation_messages_with_first(
+    pool: &DbPool,
+    session_id: &str,
+    newest: u32,
+) -> Result<Vec<DbConversationMessage>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
+                tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
+                citations_json
+         FROM conversation_messages
+         WHERE session_id = ?1
+           AND (seq IN (SELECT seq FROM conversation_messages WHERE session_id = ?1
+                        ORDER BY seq DESC LIMIT ?2)
+                OR seq = (SELECT MIN(seq) FROM conversation_messages WHERE session_id = ?1))
+         ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![session_id, newest],
             row_to_conversation_message,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;

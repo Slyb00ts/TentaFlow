@@ -25,7 +25,7 @@ pub mod vision;
 
 pub use audit::{AuditEvent, AuditSink};
 pub use clock::Clock;
-pub use conversation::ConversationHistoryStore;
+pub use conversation::{ConversationHistoryStore, StoredMessage};
 pub use documents::DocumentsDispatcher;
 pub use embeddings::{EmbeddingsDispatcher, EmbeddingsRequest, EmbeddingsResponse};
 pub use llm::{AudioOut, LlmAudioOut, LlmDispatcher, LlmRequest, LlmResponse, LlmToolSpec};

@@ -8,7 +8,9 @@
 //     (`meta.rag_citations`) to `meta.rag_accumulated`, deduplicated by
 //     (doc_id, chunk_index) and capped, and renders the context text;
 //   * `rag_finalize` - composes the answering model's context and the answer's
-//     source list.
+//     source list; after a follow-up router (`rag_followup`) it also shows the
+//     earlier answers of the conversation, their footnotes pointing at this
+//     context's fragments.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -18,7 +20,7 @@ use serde_json::Value;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::output::{OUTPUT_MODE_CITATIONS, OUTPUT_MODE_META};
-use crate::flow_engine::node_adapters::setting_usize;
+use crate::flow_engine::node_adapters::{explicit_limit, setting_usize, shared_window_chars};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::knowledge::{KnowledgeHandle, PROJECT_ID_KEY, PROJECT_NAME_KEY};
 
@@ -28,15 +30,31 @@ pub const DEFAULT_MAX_PASSAGES: usize = 20;
 /// Ceiling of `max_passages`, whatever a flow asks for.
 const MAX_PASSAGES_LIMIT: usize = 200;
 
-/// Characters of passages one prompt may carry (~11k tokens): the answer model
-/// also holds a system prompt, the conversation and the question inside a 32k
-/// window, so an unbounded context would overflow it.
+/// Characters of passages a block without a window share carries. A block
+/// with `window_share` sizes its context from the window of the model that
+/// answers instead (`ContextBudget::scaled`).
 pub const DEFAULT_MAX_CONTEXT_CHARS: usize = 32_000;
 const MAX_CONTEXT_CHARS_LIMIT: usize = 400_000;
+/// Smallest context a block builds, whatever its window says: one fragment.
+const MIN_CONTEXT_CHARS: usize = 1000;
+
+/// Head kept of a text shortened to fit a budget.
+const SHORTENED_CHARS: usize = 400;
 
 /// Meta key: the user's question, stashed by `rag_query_seed`. The context and
 /// the answer always refer to it.
 pub const META_ORIGINAL_QUESTION: &str = "rag_original_question";
+
+/// Meta key: the self-contained question the search runs with when the user's
+/// message only made sense with the conversation (`rag_followup`). Absent =
+/// the search runs with the original question.
+pub const META_SEARCH_QUERY: &str = "rag_search_query";
+
+/// Meta key: the earlier answers of the conversation a follow-up works on, as
+/// `[{"text": …, "cites": {"<n>": "<passage key>"}}]` oldest first. `cites`
+/// maps each footnote number the stored answer uses to the passage it named,
+/// so the context can renumber the footnotes to its own fragment labels.
+pub const META_EARLIER_ANSWERS: &str = "rag_earlier_answers";
 
 /// Writes `-` into the empty cells of table rows (`| a |  | c |`). A model
 /// reading "|  | 120 000 | 17% |" under the header "| ponad | do | |" took the
@@ -73,7 +91,7 @@ pub fn explicit_empty_cells(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 /// Meta-klucz: lista zakumulowanych pasaży (rośnie między hopami).
-const META_ACCUMULATED: &str = "rag_accumulated";
+pub(crate) const META_ACCUMULATED: &str = "rag_accumulated";
 /// Meta-klucz: cytaty zrerankowane W TYM hopie (ustawiane przez reranker/vector).
 const META_CITATIONS: &str = "rag_citations";
 
@@ -96,6 +114,23 @@ impl Default for ContextBudget {
 }
 
 impl ContextBudget {
+    /// The block's budget as a share of the window of the model its output
+    /// feeds (`window_share`, `window_agent_id`, `context_tokens`); without a
+    /// share, its fixed limits. With a share, `max_context_chars` and
+    /// `max_passages` count only when the flow sets them, as upper bounds.
+    pub async fn scaled(node: &FlowNode, ctx: &ExecutionContext) -> Result<Self> {
+        let Some(chars) = shared_window_chars(node, ctx).await? else {
+            return Ok(Self::from_node(node));
+        };
+        Ok(Self {
+            max_passages: explicit_limit(node, "max_passages")
+                .map_or(MAX_PASSAGES_LIMIT, |n| n.min(MAX_PASSAGES_LIMIT)),
+            max_context_chars: explicit_limit(node, "max_context_chars")
+                .map_or(chars, |limit| limit.min(chars))
+                .max(MIN_CONTEXT_CHARS),
+        })
+    }
+
     pub fn from_node(node: &FlowNode) -> Self {
         Self {
             max_passages: setting_usize(
@@ -109,7 +144,7 @@ impl ContextBudget {
                 node,
                 "max_context_chars",
                 DEFAULT_MAX_CONTEXT_CHARS,
-                1000,
+                MIN_CONTEXT_CHARS,
                 MAX_CONTEXT_CHARS_LIMIT,
             ),
         }
@@ -124,7 +159,7 @@ impl ContextBudget {
 /// stringa (oba pola mogą być Null/Int/Str w cytatach z vector/reranker). A
 /// passage of a search over several sources also carries its project: the
 /// same document id in two projects is two passages.
-fn dedup_key(passage: &Value) -> String {
+pub(crate) fn dedup_key(passage: &Value) -> String {
     let doc = passage.get("doc_id").cloned().unwrap_or(Value::Null);
     let chunk = passage.get("chunk_index").cloned().unwrap_or(Value::Null);
     match passage_project_id(passage) {
@@ -289,20 +324,99 @@ fn files_section(rendered: &[Value], notes: &std::collections::HashMap<String, S
     )
 }
 
+/// The head of `text`, `chars` long, marked as cut; the text itself when it
+/// is not longer.
+pub(crate) fn shortened(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(chars).collect();
+    format!("{head} [...]")
+}
+
+/// Fits texts (oldest first) into `budget` characters: the newest stay whole
+/// while they fit, every older one is cut to its head, and one whose head no
+/// longer fits is left out (`None`). Once one text had to be cut, no older one
+/// is whole again. With `keep_first` the first text is never left out: its
+/// head is reserved before the rest is placed - the question a conversation
+/// started from says what the rest of it is about.
+pub(crate) fn fit_newest_whole(
+    texts: &[&str],
+    budget: usize,
+    keep_first: bool,
+) -> Vec<Option<String>> {
+    let mut fitted: Vec<Option<String>> = vec![None; texts.len()];
+    if texts.is_empty() {
+        return fitted;
+    }
+    let first_len = texts[0].chars().count();
+    let reserved = if keep_first {
+        first_len.min(SHORTENED_CHARS)
+    } else {
+        0
+    };
+    let mut left = budget.saturating_sub(reserved);
+    let start = usize::from(keep_first);
+    let mut cutting = false;
+    for i in (start..texts.len()).rev() {
+        let len = texts[i].chars().count();
+        if !cutting && len <= left {
+            fitted[i] = Some(texts[i].to_string());
+            left -= len;
+            continue;
+        }
+        cutting = true;
+        let head = shortened(texts[i], SHORTENED_CHARS);
+        let head_len = head.chars().count();
+        if head_len <= left {
+            left -= head_len;
+            fitted[i] = Some(head);
+        }
+    }
+    if keep_first {
+        let room = left + reserved;
+        fitted[0] = Some(if first_len <= room && !cutting {
+            texts[0].to_string()
+        } else {
+            shortened(texts[0], room.max(reserved).min(first_len))
+        });
+    }
+    fitted
+}
+
+/// What a context carries besides the question and its fragments.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct ContextExtras<'a> {
+    /// The question the search ran with, when it is not the user's own words.
+    pub search_query: Option<&'a str>,
+    /// Earlier answers of the conversation ([`META_EARLIER_ANSWERS`]).
+    pub earlier_answers: &'a [Value],
+}
+
 /// Buduje tekst kontekstu dla LLM (agenta badacza / finalnej odpowiedzi) z pytania i
 /// zakumulowanych pasaży. Format jawnie numerowany, żeby model mógł cytować.
 /// With `file_notes` (`note_key` → one line about the file) the fragments are
-/// preceded by the files section; the second value is that section.
+/// preceded by the files section; the second value is that section and
+/// the third how many of `accumulated` the budget let in.
+///
+/// The question comes LAST, after everything it is to be answered from: a
+/// model with a short sliding attention window and few global layers (Gemma)
+/// reads a question placed before thousands of characters of fragments much
+/// worse than one that closes the turn.
 fn build_context_text(
     question: &str,
     accumulated: &[Value],
     max_context_chars: usize,
     file_notes: Option<&std::collections::HashMap<String, String>>,
-) -> (String, String) {
+    extras: ContextExtras<'_>,
+) -> (String, String, usize) {
     const FRAGMENTS_HEADER: &str = "Kontekst (zakumulowane pasaże):\n";
-    let head = format!("Pytanie: {question}\n\n");
+    let mut tail = format!("Pytanie: {question}\n");
+    if let Some(query) = extras.search_query.filter(|q| q.trim() != question.trim()) {
+        tail.push_str(&format!("Pytanie uzupełnione z rozmowy: {query}\n"));
+    }
     let mut body = String::new();
-    let mut used = head.chars().count() + FRAGMENTS_HEADER.chars().count();
+    let mut used = tail.chars().count() + FRAGMENTS_HEADER.chars().count();
     let mut rendered = 0;
     for (i, p) in accumulated.iter().enumerate() {
         // Passages arrive best first, so the budget drops the weakest ones; the
@@ -333,10 +447,100 @@ fn build_context_text(
     let files = file_notes
         .map(|notes| files_section(&accumulated[..rendered], notes))
         .unwrap_or_default();
+    let answers = earlier_answers_section(extras.earlier_answers, &accumulated[..rendered]);
+    // Every fragment ends with a blank line; without one the question still
+    // stands apart from the header.
+    if body.is_empty() {
+        body.push('\n');
+    }
     (
-        format!("{head}{files}{FRAGMENTS_HEADER}{body}"),
+        format!("{files}{answers}{FRAGMENTS_HEADER}{body}{tail}"),
         files,
+        rendered,
     )
+}
+
+/// The earlier answers a follow-up works on, oldest first, with every footnote
+/// renumbered to the label its fragment has in this context. A footnote whose
+/// fragment is not in the context is removed: the answer may copy the
+/// footnotes it reads, so each one must point at a fragment it was given.
+fn earlier_answers_section(answers: &[Value], rendered: &[Value]) -> String {
+    if answers.is_empty() {
+        return String::new();
+    }
+    let labels: std::collections::HashMap<String, usize> = rendered
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (dedup_key(p), i + 1))
+        .collect();
+    let mut section = String::from(
+        "Wcześniejsze odpowiedzi w tej rozmowie, od najstarszej (przypisy [F…] wskazują fragmenty poniżej):\n",
+    );
+    for (i, answer) in answers.iter().enumerate() {
+        let text = answer.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        let cites = answer.get("cites").and_then(|v| v.as_object());
+        let relabeled = relabel_footnotes(text, |n| {
+            cites
+                .and_then(|c| c.get(&n.to_string()))
+                .and_then(|key| key.as_str())
+                .and_then(|key| labels.get(key).copied())
+        });
+        section.push_str(&format!("--- Odpowiedź {} ---\n{relabeled}\n\n", i + 1));
+    }
+    section
+}
+
+/// `text` with every footnote `[n]` / `[n, m]` rewritten to `[Fa][Fb]` by
+/// `label`; numbers it gives no label are dropped, and a footnote left with
+/// none disappears with the space before it. Brackets holding anything but
+/// numbers, and markdown links, are the text's own.
+pub(crate) fn relabel_footnotes(text: &str, label: impl Fn(usize) -> Option<usize>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '[' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let close = chars[i + 1..]
+            .iter()
+            .position(|c| !(c.is_ascii_digit() || *c == ',' || *c == ' '))
+            .map(|p| i + 1 + p)
+            .filter(|&c| chars[c] == ']' && chars.get(c + 1) != Some(&'('));
+        let numbers: Option<Vec<usize>> = close.and_then(|c| {
+            let inner: String = chars[i + 1..c].iter().collect();
+            inner
+                .split(',')
+                .map(|part| part.trim().parse::<usize>().ok())
+                .collect()
+        });
+        let (Some(close), Some(numbers)) = (close, numbers) else {
+            out.push('[');
+            i += 1;
+            continue;
+        };
+        let mut labels: Vec<usize> = Vec::new();
+        for n in numbers {
+            if let Some(l) = label(n) {
+                if !labels.contains(&l) {
+                    labels.push(l);
+                }
+            }
+        }
+        if labels.is_empty() {
+            if out.ends_with(' ') {
+                out.pop();
+            }
+        } else {
+            for l in labels {
+                out.push_str(&format!("[F{l}]"));
+            }
+        }
+        i = close + 1;
+    }
+    out
 }
 
 // =============================================================================
@@ -447,13 +651,20 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
         out.meta
             .insert(META_ACCUMULATED.to_string(), Value::Array(merged.clone()));
 
-        let question = out
-            .meta
-            .get(META_ORIGINAL_QUESTION)
-            .and_then(|v| v.as_str())
+        // The context goes to the steps that search further (the research
+        // agent), so it names the question the search runs with.
+        let question = [META_SEARCH_QUERY, META_ORIGINAL_QUESTION]
+            .iter()
+            .find_map(|key| out.meta.get(*key).and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
-        let (context, _) = build_context_text(&question, &merged, budget.max_context_chars, None);
+        let (context, _, _) = build_context_text(
+            &question,
+            &merged,
+            budget.max_context_chars,
+            None,
+            ContextExtras::default(),
+        );
         out.payload = FlowValue::Text(context);
         Ok(out)
     }
@@ -564,16 +775,51 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .first()
             .ok_or_else(|| anyhow!("rag_finalize: no input edge"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
-        let budget = ContextBudget::from_node(node);
+        let budget = ContextBudget::scaled(node, ctx).await?;
 
-        // Fragments an agent gathered through its tools arrive as the run's
-        // source list and join the accumulated ones; without a seed block in
-        // front, the question is still the flow's own input.
-        let accumulated = merge_accumulated(
-            &passages_from_meta(&out, META_ACCUMULATED),
-            &passages_from_meta(&out, META_CITATIONS),
-            budget.max_passages,
-        );
+        // A follow-up that works on the conversation (`rag_followup`) brings
+        // the earlier answers and the fragments they cited, newest first: the
+        // budget then cuts the oldest, not the lowest-scored. Otherwise the
+        // fragments an agent gathered through its tools arrive as the run's
+        // source list and join the accumulated ones.
+        let earlier = passages_from_meta(&out, META_EARLIER_ANSWERS);
+        let mut accumulated = if earlier.is_empty() {
+            merge_accumulated(
+                &passages_from_meta(&out, META_ACCUMULATED),
+                &passages_from_meta(&out, META_CITATIONS),
+                budget.max_passages,
+            )
+        } else {
+            let mut kept = passages_from_meta(&out, META_ACCUMULATED);
+            kept.truncate(budget.max_passages);
+            kept
+        };
+        // The earlier answers take at most a third of the context, newest
+        // whole; the fragments they cite get the rest.
+        let texts: Vec<&str> = earlier
+            .iter()
+            .map(|a| a.get("text").and_then(|v| v.as_str()).unwrap_or(""))
+            .collect();
+        let earlier: Vec<Value> = fit_newest_whole(&texts, budget.max_context_chars / 3, false)
+            .into_iter()
+            .zip(earlier.iter())
+            .filter_map(|(text, answer)| {
+                let mut answer = answer.clone();
+                answer
+                    .as_object_mut()?
+                    .insert("text".into(), Value::String(text?));
+                Some(answer)
+            })
+            .collect();
+        let answer_chars: usize = earlier
+            .iter()
+            .filter_map(|a| a.get("text").and_then(|v| v.as_str()))
+            .map(|t| t.chars().count())
+            .sum();
+        let fragment_chars = budget
+            .max_context_chars
+            .saturating_sub(answer_chars)
+            .max(MIN_CONTEXT_CHARS);
         let question = out
             .meta
             .get(META_ORIGINAL_QUESTION)
@@ -585,8 +831,16 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .entry(META_ORIGINAL_QUESTION.to_string())
             .or_insert_with(|| Value::String(question.clone()));
         let notes = file_notes(ctx, &accumulated);
-        let (context, files) =
-            build_context_text(&question, &accumulated, budget.max_context_chars, Some(&notes));
+        let (context, files, rendered) = build_context_text(
+            &question,
+            &accumulated,
+            fragment_chars,
+            Some(&notes),
+            ContextExtras {
+                search_query: out.meta.get(META_SEARCH_QUERY).and_then(|v| v.as_str()),
+                earlier_answers: &earlier,
+            },
+        );
         if files.is_empty() {
             out.meta.remove(META_FILE_NOTES);
         } else {
@@ -594,9 +848,17 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
                 .insert(META_FILE_NOTES.to_string(), Value::String(files));
         }
         out.payload = FlowValue::Text(context);
+        // What the answer read is what its figures are checked against.
+        if earlier.is_empty() {
+            out.meta.remove(META_EARLIER_ANSWERS);
+        } else {
+            out.meta
+                .insert(META_EARLIER_ANSWERS.to_string(), Value::Array(earlier));
+        }
 
-        // The answer's sources are every accumulated passage; the output block
-        // emits them from `rag_citations`.
+        // The answer's sources are the passages its context shows; the output
+        // block emits them from `rag_citations`.
+        accumulated.truncate(rendered);
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
 
@@ -851,8 +1113,9 @@ mod tests {
         assert_eq!(cites[0]["doc_id"], "d1");
         // Payload to kontekst dla finalnego LLM (pytanie + pasaże).
         let ctx_text = out.payload.as_text().unwrap();
-        assert!(ctx_text.contains("Pytanie: Q"));
         assert!(ctx_text.contains("p1") && ctx_text.contains("p2"));
+        // The question closes the context, after every fragment.
+        assert!(ctx_text.ends_with("p2\n\nPytanie: Q\n"), "{ctx_text}");
         assert!(!ctx_text.contains("a - r → b"));
         // A caller that chose no terminal shape gets the citation block - a
         // blocking RAG answer stripped of its citations is what the shell
@@ -915,9 +1178,30 @@ mod tests {
             json!({"doc_id": "6d30", "chunk_index": 3, "text": "t", "path": "opis.docx"}),
             json!({"doc_id": "d2", "chunk_index": 1, "text": "u"}),
         ];
-        let (text, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None);
+        let (text, _, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
         assert!(text.contains("=== Fragment [F1] - plik: opis.docx ===\nt\n"));
         assert!(text.contains("=== Fragment [F2] - plik: d2 ===\nu\n"));
+    }
+
+    /// The question, and the one the search completed from the conversation,
+    /// close the context: the model reads them right before it answers.
+    #[test]
+    fn the_question_closes_the_context() {
+        let passages = vec![json!({"doc_id": "d1", "chunk_index": 0, "text": "t", "path": "a.pdf"})];
+        let extras = ContextExtras {
+            search_query: Some("Jaki jest termin w aneksie z 2023 r.?"),
+            earlier_answers: &[],
+        };
+        let (text, _, _) = build_context_text("A w tym drugim?", &passages, DEFAULT_MAX_CONTEXT_CHARS, None, extras);
+        assert_eq!(
+            text,
+            "Kontekst (zakumulowane pasaże):\n=== Fragment [F1] - plik: a.pdf ===\nt\n\n\
+             Pytanie: A w tym drugim?\n\
+             Pytanie uzupełnione z rozmowy: Jaki jest termin w aneksie z 2023 r.?\n"
+        );
+        let (empty, _, rendered) = build_context_text("q", &[], DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
+        assert_eq!(rendered, 0);
+        assert_eq!(empty, "Kontekst (zakumulowane pasaże):\n\nPytanie: q\n");
     }
 
     /// Every file with a fragment in the context is named once, with its line
@@ -939,27 +1223,30 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let (text, files) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        let (text, files, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes), ContextExtras::default());
         assert!(files.contains("- D20212105.pdf - Ustawa z dnia 29 października 2021 r."), "{files}");
         assert!(files.contains("- D20221265.pdf - Ustawa z dnia 9 czerwca 2022 r."), "{files}");
         assert!(files.contains("- notatka.txt\n"), "{files}");
         assert_eq!(files.matches("D20212105.pdf").count(), 1);
         assert!(!files.contains("source overview"));
         assert!(!files.contains('['));
-        assert!(text.starts_with(&format!("Pytanie: q\n\n{files}Kontekst")));
+        assert!(text.starts_with(&format!("{files}Kontekst")), "{text}");
         assert!(text.find(&files).unwrap() < text.find("=== Fragment [F1]").unwrap());
+        assert!(text.ends_with("bez streszczenia\n\nPytanie: q\n"), "{text}");
 
         // A fragment the budget left out names no file.
         passages.push(json!({"doc_id": "z", "chunk_index": 0, "text": "y".repeat(40_000), "path": "late.pdf"}));
         passages.push(json!({"doc_id": "q", "chunk_index": 0, "text": "never", "path": "cut.pdf"}));
-        let (_, files) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        let (_, files, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes), ContextExtras::default());
         assert!(files.contains("late.pdf"));
         assert!(!files.contains("cut.pdf"));
 
         // Without notes the context is the fragments alone.
-        let (text, files) = build_context_text("q", &passages[..2], DEFAULT_MAX_CONTEXT_CHARS, None);
+        let (text, files, _) = build_context_text("q", &passages[..2], DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
         assert!(files.is_empty());
-        assert!(text.starts_with("Pytanie: q\n\nKontekst"));
+        assert!(text.starts_with("Kontekst"), "{text}");
+        assert!(text.ends_with("\n\nPytanie: q\n"), "{text}");
+        assert_eq!(text.matches("Pytanie:").count(), 1);
     }
 
     /// Without a knowledge source no summary can be read: the files are still
@@ -1060,8 +1347,8 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let (text, files) =
-            build_context_text("q", &merged, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes));
+        let (text, files, _) =
+            build_context_text("q", &merged, DEFAULT_MAX_CONTEXT_CHARS, Some(&notes), ContextExtras::default());
         assert!(text.contains("=== Fragment [F1] - projekt: Alfa, plik: umowa.pdf ===\nalfa\n"));
         assert!(text.contains("=== Fragment [F2] - projekt: Beta, plik: umowa.pdf ===\nbeta\n"));
         assert!(files.contains("- Alfa / umowa.pdf - Umowa Alfy z 2021 r.\n"), "{files}");
@@ -1076,9 +1363,74 @@ mod tests {
         let passages: Vec<Value> = (0..40)
             .map(|i| serde_json::json!({"doc_id": format!("d{i}"), "chunk_index": 0, "text": "x".repeat(2000)}))
             .collect();
-        let (text, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None);
+        let (text, _, _) = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS, None, ContextExtras::default());
         assert!(text.chars().count() < DEFAULT_MAX_CONTEXT_CHARS + 2200);
         assert!(text.contains("plik: d0 ==="));
         assert!(!text.contains("plik: d39 ==="));
+    }
+
+    async fn budget_for(window: Option<u32>, config: Value) -> ContextBudget {
+        let mut ctx = stub_ctx();
+        ctx.llm = crate::flow_engine::node_adapter::test_support::WindowLlm::new(window, "");
+        let mut finalize = node("rag_finalize");
+        finalize.config = config;
+        ContextBudget::scaled(&finalize, &ctx).await.unwrap()
+    }
+
+    /// The answer's context is a share of the window of the model that
+    /// answers: larger window, larger context. A window the flow sets wins
+    /// over the reported one, and a limit it sets caps the share.
+    #[tokio::test]
+    async fn the_context_budget_follows_the_window_of_the_answering_model() {
+        let share = json!({"window_share": 0.7});
+        let small = budget_for(Some(8192), share.clone()).await;
+        let large = budget_for(Some(131_072), share.clone()).await;
+        assert!(small.max_context_chars < 16_000, "{small:?}");
+        let tenfold = 10 * small.max_context_chars;
+        assert!(large.max_context_chars > tenfold, "{large:?}");
+        let set_large = json!({"window_share": 0.7, "context_tokens": 131_072});
+        assert_eq!(budget_for(Some(8192), set_large).await, large);
+        let set_small = json!({"window_share": 0.7, "context_tokens": 8192});
+        assert_eq!(budget_for(Some(131_072), set_small).await, small);
+        let capped = budget_for(
+            Some(131_072),
+            json!({"window_share": 0.7, "max_context_chars": 20_000, "max_passages": 12}),
+        )
+        .await;
+        assert_eq!(capped.max_context_chars, 20_000);
+        assert_eq!(capped.max_passages, 12);
+        // Without a share the block keeps its fixed limits.
+        let fixed = budget_for(Some(131_072), json!({})).await;
+        assert_eq!(fixed, ContextBudget::default());
+    }
+
+    #[test]
+    fn footnotes_of_an_earlier_answer_take_the_labels_of_this_context() {
+        let label = |n: usize| match n {
+            1 => Some(4),
+            2 => Some(1),
+            _ => None,
+        };
+        assert_eq!(
+            relabel_footnotes("a [1] b [1, 2] c [3] [robot] [x](y) d [2].", label),
+            "a [F4] b [F4][F1] c [robot] [x](y) d [F1]."
+        );
+    }
+
+    #[test]
+    fn fitting_keeps_the_newest_whole_and_cuts_the_older() {
+        let texts = ["a".repeat(1000), "b".repeat(1000), "c".repeat(100)];
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let fitted = fit_newest_whole(&refs, 1600, false);
+        assert_eq!(fitted[2].as_deref(), Some(texts[2].as_str()));
+        assert_eq!(fitted[1].as_deref(), Some(texts[1].as_str()));
+        assert!(fitted[0].as_deref().unwrap().ends_with(" [...]"));
+        let fitted = fit_newest_whole(&refs, 600, false);
+        assert_eq!(
+            fitted[1].as_deref().map(|t| t.chars().count()),
+            Some(SHORTENED_CHARS + 6)
+        );
+        // An older text left without room is dropped.
+        assert!(fitted[0].is_none());
     }
 }

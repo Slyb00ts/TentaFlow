@@ -777,6 +777,53 @@ pub mod test_support {
         }
     }
 
+    /// A model of a known window that answers every chat call with `reply`
+    /// and keeps the requests, for blocks whose budgets follow the window.
+    pub struct WindowLlm {
+        pub window: Option<u32>,
+        pub reply: String,
+        pub requests: Mutex<Vec<LlmRequest>>,
+    }
+
+    impl WindowLlm {
+        pub fn new(window: Option<u32>, reply: &str) -> Arc<Self> {
+            Arc::new(Self {
+                window,
+                reply: reply.to_string(),
+                requests: Mutex::new(Vec::new()),
+            })
+        }
+
+        pub fn calls(&self) -> usize {
+            self.requests.lock().unwrap().len()
+        }
+    }
+
+    #[async_trait]
+    impl LlmDispatcher for WindowLlm {
+        async fn execute_chat(&self, req: LlmRequest) -> Result<LlmResponse> {
+            self.requests.lock().unwrap().push(req);
+            Ok(LlmResponse {
+                content: self.reply.clone(),
+                reasoning_content: None,
+                usage: Default::default(),
+                finish_reason: crate::flow_engine::envelope::FinishReason::Stop,
+                tool_calls: Vec::new(),
+                audio: None,
+                model: None,
+            })
+        }
+        async fn stream_chat(
+            &self,
+            _req: LlmRequest,
+        ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>> {
+            panic!("WindowLlm: stream_chat called");
+        }
+        async fn context_tokens(&self, _model: &str) -> Option<u32> {
+            self.window
+        }
+    }
+
     pub struct StubEmbeddings;
     #[async_trait]
     impl EmbeddingsDispatcher for StubEmbeddings {
@@ -893,6 +940,13 @@ pub mod test_support {
         }
         async fn count(&self, _s: &str) -> Result<u64> {
             panic!("stub ConversationHistoryStore: count called");
+        }
+        async fn conversation(
+            &self,
+            _s: &str,
+            _n: u32,
+        ) -> Result<Vec<crate::flow_engine::dispatchers::StoredMessage>> {
+            panic!("stub ConversationHistoryStore: conversation called");
         }
         async fn append(&self, _s: &str, _m: ChatMessage) -> Result<()> {
             panic!("stub ConversationHistoryStore: append called");

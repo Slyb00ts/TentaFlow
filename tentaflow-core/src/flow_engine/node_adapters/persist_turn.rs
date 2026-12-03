@@ -158,6 +158,13 @@ mod tests {
         async fn count(&self, _: &str) -> Result<u64> {
             Ok(0)
         }
+        async fn conversation(
+            &self,
+            _: &str,
+            _: u32,
+        ) -> Result<Vec<crate::flow_engine::dispatchers::StoredMessage>> {
+            Ok(Vec::new())
+        }
         async fn append(&self, s: &str, m: ChatMessage) -> Result<()> {
             self.append_batch(s, std::slice::from_ref(&m)).await
         }

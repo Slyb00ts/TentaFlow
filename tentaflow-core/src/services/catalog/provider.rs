@@ -536,6 +536,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     // Steps of the RAG search: they select, order and assemble text the flow
     // already carries and add no media of their own.
     "rag_query_seed",
+    "rag_followup",
     "vector",
     "reranker",
     "rag_accumulate",

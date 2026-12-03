@@ -24,12 +24,28 @@ pub trait ConversationHistoryStore: Send + Sync {
     /// Number of stored messages of the session.
     async fn count(&self, session_id: &str) -> Result<u64>;
 
+    /// The session's first message and its newest `newest` messages, oldest
+    /// first, each with its position and the fragments it cites.
+    async fn conversation(&self, session_id: &str, newest: u32) -> Result<Vec<StoredMessage>>;
+
     /// Dopisz pojedynczą wiadomość do historii (durable).
     async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()>;
 
     /// Dopisz całą deltę tury jednym transakcyjnym batchem (durable,
     /// idempotentny na retry przez UNIQUE(session_id, seq)).
     async fn append_batch(&self, session_id: &str, messages: &[ChatMessage]) -> Result<()>;
+}
+
+/// One stored message of a conversation as a whole-conversation reader sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredMessage {
+    /// Position in the session; a gap between two messages means the reader
+    /// was handed the first message and the newest ones only.
+    pub seq: i64,
+    pub message: ChatMessage,
+    /// The fragments a project-chat answer cites, each with its footnote
+    /// number under `n`; `None` when the message cites nothing.
+    pub citations: Option<serde_json::Value>,
 }
 
 /// Stable lowercase wire tag for a role - matches the table CHECK constraint.

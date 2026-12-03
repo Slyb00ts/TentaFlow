@@ -267,7 +267,16 @@ pub struct Supervisor {
     /// qwen-asr/parakeet, `SttBackend::Embedded` for the in-process engine) -
     /// `SttRuntime` dispatches only to registered rows.
     stt_runtime: Option<Arc<crate::services::stt::SttRuntime>>,
+    /// When the context windows of each external service were last read from
+    /// its model list (`EXTERNAL_WINDOW_REFRESH`).
+    windows_read_at: Arc<std::sync::Mutex<HashMap<i64, Instant>>>,
 }
+
+/// How often a reachable external service's model list is re-read for the
+/// context windows it states. A server restarted with another
+/// `--max-model-len` is noticed within this time; reading it on every health
+/// tick would download a cloud provider's whole catalog every few seconds.
+const EXTERNAL_WINDOW_REFRESH: Duration = Duration::from_secs(600);
 
 impl Supervisor {
     /// Builds a supervisor from runtime config plus the shared DB / port allocator.
@@ -307,6 +316,7 @@ impl Supervisor {
             // reconcile uzywa go do rejestrowania HTTP backendow STT services
             // (qwen-asr/parakeet python-bundle).
             stt_runtime: Some(crate::services::stt::shared_stt_runtime()),
+            windows_read_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
         };
         (supervisor, rx)
     }
@@ -1269,13 +1279,46 @@ impl Supervisor {
         } else {
             crate::services::local_bearer::of_service(&svc.engine_id, svc.runtime_port)
         };
-        self.check_health(
-            svc.transport,
-            svc.endpoint_url.as_deref(),
-            svc.runtime_port,
-            bearer.as_deref(),
-        )
-        .await
+        let health = self
+            .check_health(
+                svc.transport,
+                svc.endpoint_url.as_deref(),
+                svc.runtime_port,
+                bearer.as_deref(),
+            )
+            .await;
+        if svc.transport == Transport::ExternalHttp && health == HealthStatus::Ok {
+            self.read_external_windows(svc.id);
+        }
+        health
+    }
+
+    /// Re-reads the context windows an external service's model list states,
+    /// at most once per `EXTERNAL_WINDOW_REFRESH`, on a task of its own so a
+    /// slow provider never delays the health loop.
+    fn read_external_windows(&self, service_id: i64) {
+        {
+            let mut read_at = self
+                .windows_read_at
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if read_at
+                .get(&service_id)
+                .is_some_and(|at| at.elapsed() < EXTERNAL_WINDOW_REFRESH)
+            {
+                return;
+            }
+            read_at.insert(service_id, Instant::now());
+        }
+        let db = self.db.clone();
+        let cipher = self.settings_cipher.clone();
+        tokio::spawn(async move {
+            if let Err(e) =
+                crate::services::providers::refresh_context_lengths(&db, &cipher, service_id).await
+            {
+                tracing::debug!(service_id, "external model list states no windows: {e}");
+            }
+        });
     }
 
     async fn check_health(

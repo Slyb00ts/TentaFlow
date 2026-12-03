@@ -2098,8 +2098,9 @@ fn project_studio_chat_stream_handler(
 
         // Persist the user message BEFORE dispatch: conversation_history
         // replays it as the last user turn (the llm builder deduplicates the
-        // Text payload against it), and the question survives even when the
-        // generation fails mid-stream.
+        // Text payload against it; the search flow, whose payload ends with
+        // the question, drops it with `turn_in_payload`), and the question
+        // survives even when the generation fails mid-stream.
         let db_persist = db.clone();
         let session_for_persist = chat.session_id.clone();
         let user_text = message.clone();

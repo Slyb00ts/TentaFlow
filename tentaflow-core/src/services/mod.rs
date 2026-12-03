@@ -13,6 +13,7 @@ pub mod ingest_jobs;
 pub mod manifest;
 pub mod model_download;
 pub mod model_residency;
+pub mod model_window;
 pub mod models;
 pub mod nim;
 pub mod pipeline_rate;

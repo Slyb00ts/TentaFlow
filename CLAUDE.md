@@ -966,11 +966,26 @@ from `search_envelope` and the scope minted by the handler. The two RAG flows
 (`flows/rag/{ingest,agentic}.flow.json`, seeded by `seed_platform_rag_flows`; the search flow is
 `core:rag-agentic`) are FACTORY flows, not system flows: editable, never overwritten once edited
 (a row still equal to its `<id>-factory` version row follows a new binary's graph), restorable
-through `factory_flow_json`. The search flow does ONE plain search with the question
+through `factory_flow_json`. First `rag_followup` (agent `rag-dopytanie`, reasoning off) routes a
+message whose session holds earlier answers: one call over the whole conversation (opening question
+never dropped, newest turns whole) writes `meta.rag_followup`. `continue` skips the search through a
+`condition` into `join`; the context is every passage the session's answers cited
+(`citations_json`, newest first, deduplicated) plus those answers, their footnotes relabelled to the
+new `[F#]`. `search` puts a self-contained `rag_search_query` in the payload (embeddings, BM25,
+TentaGraf, reranker, `rag-badacz` read it) while `rag_original_question` stays what the answer and
+the figure check refer to. No session, no earlier answer, a `KnowledgeSet` run, no cited fragment
+or an unreadable decision = plain search with the message, never a failed turn. Budgets of
+`rag_followup`, `rag_finalize` and `conversation_history` come from the window of the model they
+feed (`window_agent_id` + `window_share`; `context_tokens` replaces the window as given; a fixed
+limit only caps) - never from an assumed 32k. The search itself is ONE plain search with the question
 (`embeddings` → `vector` dense+BM25 [+TentaGraf] → `reranker` → `rag_accumulate`); a `condition`
 on `rerank_top_score` answers straight from those fragments when the best one is sure enough,
 otherwise agent `rag-badacz` (tool harness flow, `core.knowledge_*` tools) adds what is missing;
-then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The old
+then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The answer gets
+ONE user turn for the current question: file notes, earlier answers and fragments first, the
+question LAST (Gemma's sliding window reads a question before 13k characters of fragments badly);
+the chat stores the message before the run, so the history node's `turn_in_payload` drops that
+stored copy, and the earlier turns stay a byte-stable prefix. The old
 agent-less search flow (`core:rag-query`: planner, judge, answer check, repair round, graph
 seed/facts blocks) was retired by v217: its row stays as an unpublished draft because
 `flow_executions.flow_id` has no cascade; a user flow still using one of its blocks fails
