@@ -6,9 +6,10 @@
 #       tests/bridges/docker-compose.yml, testy integracyjne (--ignored) na
 #       prawdziwych brokerach, testy chaosu, bramki wydajnosci
 #       (benches/bus_bridge_perf.rs), `docker compose down -v`.
-#       Dzis tylko MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy);
-#       AMQP i Kafka dochodza jako kolejne wpisy w PROTOCOLS i w
-#       tests/bridges/docker-compose.yml, gdy beda mialy sterowniki.
+#       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
+#       AMQP (RabbitMQ 4.4, testy integracyjne; chaos i wydajnosc AMQP dochodza
+#       pozniej); Kafka dochodzi jako kolejny wpis w PROTOCOLS i w
+#       tests/bridges/docker-compose.yml, gdy bedzie miala sterownik.
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -26,7 +27,8 @@
 #   LOG_DIR                 gdzie trafiaja logi (domyslnie nowy katalog tymczasowy, nie jest kasowany)
 #   BUS_GATES_PROFILE       release (domyslnie) albo np. release-fast
 #   BUS_GATES_SKIP_BRIDGES  1 = nie rob nic, kod wyjscia 0
-#   BRIDGE_PROTOCOLS        domyslnie "mqtt"
+#   BRIDGE_PROTOCOLS        domyslnie "mqtt" (patrz komentarz przy ustawieniu); "mqtt amqp"
+#                           podnosi tez RabbitMQ (profil compose `amqp`)
 #   BRIDGE_STAGES           "tests chaos perf" (domyslnie wszystkie; nieznany wpis = FAIL)
 #   BRIDGE_NETEM            1 (domyslnie) = scenariusz utraty pakietow jest obowiazkowy
 #   TENTAFLOW_BRIDGE_SOAK_SECS  czas soaku w stage perf (domyslnie 900)
@@ -69,6 +71,11 @@ if [[ "$BUS_GATES_PROFILE" == "release" ]]; then
 else
     CARGO_PROFILE_FLAG=(--profile "$BUS_GATES_PROFILE")
 fi
+# Only MQTT is on by default until the AMQP chaos and G-A1 gates exist (A7 and
+# A8 of PLAN-M5-MOSTKI.md section 17.11): with "amqp" in the list those two
+# stages are BLOCKED, which would turn every default run, and the MQTT entry of
+# scripts/bus-gates.sh, into BLOCKED. The AMQP integration tests run on request:
+# BRIDGE_PROTOCOLS="mqtt amqp". Make "mqtt amqp" the default when A7/A8 land.
 BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt}"
 BRIDGE_STAGES="${BRIDGE_STAGES:-tests chaos perf}"
 BRIDGE_EMQX="${BRIDGE_EMQX:-1}"
@@ -159,6 +166,11 @@ COMPOSE=(docker compose -f "$COMPOSE_FILE")
 if [[ "$BRIDGE_EMQX" == "1" ]]; then
     COMPOSE+=(--profile emqx)
 fi
+# RabbitMQ only when an AMQP run was asked for: an MQTT-only run must not start
+# it, wait for it, or fail because of it.
+if [[ " $BRIDGE_PROTOCOLS " == *" amqp "* ]]; then
+    COMPOSE+=(--profile amqp)
+fi
 export BRIDGE_CERT_DIR="$CERT_DIR"
 
 cleanup() {
@@ -175,7 +187,7 @@ log "starting the brokers (docker compose up --wait)"
 if ! "${COMPOSE[@]}" up --wait -d >"$LOG_DIR/compose-up.log" 2>&1; then
     record "bridge: docker compose up --wait" FAIL
     tail -n 30 "$LOG_DIR/compose-up.log" | sed 's/^/    /'
-    for c in tf-bridge-mosquitto tf-bridge-toxiproxy tf-bridge-emqx; do
+    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx; do
         docker logs "$c" 2>&1 | tail -n 10 | sed "s/^/    $c: /"
     done
     exit 1
@@ -276,6 +288,42 @@ stage_mqtt() {
     done
 }
 
+amqp_env() {
+    export TENTAFLOW_BRIDGE_TEST_AMQP_URL="amqp://127.0.0.1:${BRIDGE_PORT_AMQP:-19672}"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_TLS_URL="amqps://127.0.0.1:${BRIDGE_PORT_AMQP_TLS:-19671}"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_MGMT_URL="http://127.0.0.1:${BRIDGE_PORT_AMQP_MGMT:-19675}"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_PROXY_URL="amqp://127.0.0.1:${BRIDGE_PORT_AMQP_PROXY:-19889}"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_USER="tf"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_PASS="tfpass"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_VHOST="/tf"
+    export TENTAFLOW_BRIDGE_TEST_AMQP_CONTAINER="tf-bridge-rabbitmq"
+    export TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API="http://127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}"
+    export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
+}
+
+stage_amqp() {
+    amqp_env
+    for stage in $BRIDGE_STAGES; do
+        case "$stage" in
+            tests)
+                run_stage "bridge: amqp integration (bus_bridge_amqp)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_amqp \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: amqp integration" \
+                    "$LOG_DIR/bridge__amqp_integration__bus_bridge_amqp_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_amqp.rs" 0
+                ;;
+            chaos | perf)
+                # The AMQP chaos tests and the G-A1 gates are separate work.
+                record "bridge: amqp $stage (not built yet)" BLOCKED
+                ;;
+            *)
+                record "bridge: unknown stage '$stage'" FAIL
+                ;;
+        esac
+    done
+}
+
 echo "=========================================================================="
 echo " TentaBus bridge gates - profile=$BUS_GATES_PROFILE protocols=$BRIDGE_PROTOCOLS stages=$BRIDGE_STAGES"
 echo " logs: $LOG_DIR"
@@ -284,6 +332,7 @@ echo "==========================================================================
 for protocol in $BRIDGE_PROTOCOLS; do
     case "$protocol" in
         mqtt) stage_mqtt ;;
+        amqp) stage_amqp ;;
         *)
             record "bridge: $protocol (no driver yet)" BLOCKED
             ;;

@@ -1,0 +1,28 @@
+{
+  "rabbit_version": "4.4.1",
+  "vhosts": [
+    {"name": "/tf"},
+    {"name": "/deny"}
+  ],
+  "users": [
+    {"name": "tf", "password": "tfpass", "tags": ["administrator"]},
+    {"name": "ro", "password": "ropass", "tags": []},
+    {"name": "rot", "password": "rot1", "tags": []},
+    {"name": "tf-bridge-client", "password_hash": "", "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": []}
+  ],
+  "permissions": [
+    {"user": "tf", "vhost": "/tf", "configure": ".*", "write": ".*", "read": ".*"},
+    {"user": "ro", "vhost": "/tf", "configure": "^$", "write": "^$", "read": ".*"},
+    {"user": "rot", "vhost": "/tf", "configure": ".*", "write": ".*", "read": ".*"},
+    {"user": "tf-bridge-client", "vhost": "/tf", "configure": ".*", "write": ".*", "read": ".*"}
+  ],
+  "exchanges": [
+    {"name": "tf.dlx", "vhost": "/tf", "type": "fanout", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "tf.dead", "vhost": "/tf", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "classic"}}
+  ],
+  "bindings": [
+    {"source": "tf.dlx", "vhost": "/tf", "destination": "tf.dead", "destination_type": "queue", "routing_key": "", "arguments": {}}
+  ]
+}

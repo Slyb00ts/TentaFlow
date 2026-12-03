@@ -4,5 +4,11 @@
     "listen": "0.0.0.0:21883",
     "upstream": "mosquitto:1883",
     "enabled": true
+  },
+  {
+    "name": "amqp",
+    "listen": "0.0.0.0:21672",
+    "upstream": "rabbitmq:5672",
+    "enabled": true
   }
 ]

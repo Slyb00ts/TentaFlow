@@ -15,10 +15,11 @@
 //     bridge, so what a test asserts is what a foreign client sees;
 //   * payload helpers that make a message id out of (partition, sequence).
 //
-// Adding AMQP or Kafka later: add their `Brokers` fields next to the MQTT ones,
-// a `DriverFactory` that routes by kind in `bus::bridge::register_drivers`, and
-// a `BridgeDef::<kind>` constructor here; the rest (`Rig`, payloads, readers,
-// chaos helpers) does not name a protocol.
+// AMQP lives in its own section at the end (`AmqpBrokers`, `BridgeDef::amqp`,
+// `AmqpTap`, `amqp_feed`): a test of one protocol needs only that protocol's
+// broker. Adding Kafka later: a `Kafka*` section the same way, a factory in the
+// `KindRouter` of `Rig::supervisor_with`, a `BridgeDef::<kind>` constructor; the
+// rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
 // =============================================================================
 #![allow(dead_code, clippy::too_many_arguments)]
 
@@ -35,6 +36,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 
 use tentaflow_core::auth::actor::ActorKind;
+use tentaflow_core::bus::bridge::amqp::AmqpDriverFactory;
 use tentaflow_core::bus::bridge::backoff::SystemClock;
 use tentaflow_core::bus::bridge::model::{
     BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection,
@@ -43,6 +45,7 @@ use tentaflow_core::bus::bridge::mqtt::MqttDriverFactory;
 use tentaflow_core::bus::bridge::status::{BridgeSnapshot, BridgeState};
 use tentaflow_core::bus::bridge::store::{self, Actor};
 use tentaflow_core::bus::bridge::supervisor::{BridgeSupervisor, SupervisorConfig};
+use tentaflow_core::bus::bridge::KindRouter;
 use tentaflow_core::bus::instance::BusInstanceId;
 use tentaflow_core::bus::topics::TopicOptions;
 use tentaflow_core::bus::{
@@ -748,7 +751,7 @@ impl Rig {
         let route_ids = routes.iter().map(|r| r.route_id.clone()).collect();
         let config = BridgeConfig {
             name: def.name,
-            kind: BridgeKind::Mqtt,
+            kind: def.kind,
             environment: self.svc.node_environment().as_str().to_string(),
             endpoint: object(def.endpoint),
             tls: object(def.tls),
@@ -791,6 +794,28 @@ impl Rig {
         .expect("enable");
     }
 
+    /// Changes the stored configuration of `bridge` the way the settings page
+    /// does (`store::update_bridge`, with the `updated_at_ms` of the copy that
+    /// was read). A running supervisor sees the new row on its next tick and
+    /// restarts the pumps; the bridge, its groups and its offsets stay.
+    pub fn edit_bridge(&self, bridge: &Bridge, edit: impl FnOnce(&mut BridgeConfig)) {
+        let row = store::get(&self.db, &self.instance, &self.org, &bridge.id)
+            .expect("read the bridge")
+            .expect("the bridge exists");
+        let mut config = BridgeConfig::from_row(&row).expect("the stored configuration parses");
+        edit(&mut config);
+        store::update_bridge(
+            &self.db,
+            &self.instance,
+            &self.org,
+            &bridge.id,
+            &config,
+            row.updated_at_ms,
+            self.actor(),
+        )
+        .expect("update the bridge");
+    }
+
     pub fn set_secret(&self, bridge: &Bridge, name: &str, value: &str) {
         store::secret_set(
             &self.db,
@@ -812,7 +837,10 @@ impl Rig {
     pub fn supervisor_with(&self, config: SupervisorConfig) -> Arc<BridgeSupervisor> {
         let sup = BridgeSupervisor::new(
             self.svc.clone(),
-            Arc::new(MqttDriverFactory::new()),
+            Arc::new(KindRouter::new(vec![
+                (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
+                (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
+            ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),
             config,
@@ -914,6 +942,7 @@ impl RouteDef {
 }
 
 pub struct BridgeDef {
+    pub kind: BridgeKind,
     pub name: String,
     pub endpoint: Value,
     pub tls: Value,
@@ -927,6 +956,7 @@ impl BridgeDef {
     /// An MQTT bridge to `addr` with the broker's user and password.
     pub fn mqtt(name: &str, b: &Brokers, addr: &Addr, version: &str) -> Self {
         Self {
+            kind: BridgeKind::Mqtt,
             name: name.to_string(),
             endpoint: json!({"hosts": [addr.hostport()], "version": version}),
             tls: Value::Null,
@@ -940,6 +970,7 @@ impl BridgeDef {
     /// An MQTT bridge to an anonymous broker (EMQX).
     pub fn mqtt_anonymous(name: &str, addr: &Addr, version: &str) -> Self {
         Self {
+            kind: BridgeKind::Mqtt,
             name: name.to_string(),
             endpoint: json!({"hosts": [addr.hostport()], "version": version}),
             tls: Value::Null,
@@ -1011,6 +1042,17 @@ pub fn route_msgs(sup: &BridgeSupervisor, bridge: &Bridge, index: usize) -> u64 
                 .iter()
                 .find(|r| r.route_id == bridge.route_ids[index])
                 .map(|r| r.msgs)
+        })
+        .unwrap_or(0)
+}
+
+pub fn route_errors(sup: &BridgeSupervisor, bridge: &Bridge, index: usize) -> u64 {
+    snapshot_of(sup, bridge)
+        .and_then(|s| {
+            s.routes
+                .iter()
+                .find(|r| r.route_id == bridge.route_ids[index])
+                .map(|r| r.errors)
         })
         .unwrap_or(0)
 }
@@ -1912,4 +1954,487 @@ pub async fn loop_scenario(b: &Brokers, spec: &LoopSpec) -> LoopReport {
     }
     report.child_log = keep;
     report
+}
+
+// ---------------------------------------------------------------------------
+// AMQP 0-9-1 (RabbitMQ): where the broker is, and raw clients
+// ---------------------------------------------------------------------------
+
+/// What `scripts/bus-bridge-gates.sh` exports for RabbitMQ
+/// (`TENTAFLOW_BRIDGE_TEST_AMQP_*`). Separate from `Brokers` so a test of one
+/// protocol does not need the other's broker.
+#[derive(Debug, Clone)]
+pub struct AmqpBrokers {
+    pub plain: Addr,
+    pub tls: Option<Addr>,
+    pub user: String,
+    pub pass: String,
+    /// The vhost the gates use, with its leading slash (`/tf`).
+    pub vhost: String,
+    /// Base URL of the management API (`http://host:port`).
+    pub mgmt: Option<String>,
+    /// The plain listener behind toxiproxy.
+    pub proxy: Option<Addr>,
+    pub toxiproxy_api: Option<String>,
+    pub container: Option<String>,
+    pub cert_dir: Option<PathBuf>,
+}
+
+pub fn amqp_brokers() -> AmqpBrokers {
+    let plain = var("TENTAFLOW_BRIDGE_TEST_AMQP_URL").unwrap_or_else(|| {
+        panic!(
+            "TENTAFLOW_BRIDGE_TEST_AMQP_URL is not set; run these tests through \
+             scripts/bus-bridge-gates.sh (it starts tests/bridges/docker-compose.yml)"
+        )
+    });
+    let addr = |name: &str| var(name).map(|u| Addr::parse(&u));
+    AmqpBrokers {
+        plain: Addr::parse(&plain),
+        tls: addr("TENTAFLOW_BRIDGE_TEST_AMQP_TLS_URL"),
+        user: var("TENTAFLOW_BRIDGE_TEST_AMQP_USER").unwrap_or_else(|| "tf".into()),
+        pass: var("TENTAFLOW_BRIDGE_TEST_AMQP_PASS").unwrap_or_else(|| "tfpass".into()),
+        vhost: var("TENTAFLOW_BRIDGE_TEST_AMQP_VHOST").unwrap_or_else(|| "/tf".into()),
+        mgmt: var("TENTAFLOW_BRIDGE_TEST_AMQP_MGMT_URL")
+            .map(|u| u.trim_end_matches('/').to_string()),
+        proxy: addr("TENTAFLOW_BRIDGE_TEST_AMQP_PROXY_URL"),
+        toxiproxy_api: var("TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API"),
+        container: var("TENTAFLOW_BRIDGE_TEST_AMQP_CONTAINER"),
+        cert_dir: var("TENTAFLOW_BRIDGE_TEST_CERT_DIR").map(PathBuf::from),
+    }
+}
+
+impl AmqpBrokers {
+    pub fn need<'a>(what: &str, value: &'a Option<Addr>) -> &'a Addr {
+        value
+            .as_ref()
+            .unwrap_or_else(|| panic!("the AMQP {what} listener is not configured"))
+    }
+
+    pub fn cert(&self, file: &str) -> String {
+        let dir = self
+            .cert_dir
+            .as_ref()
+            .expect("TENTAFLOW_BRIDGE_TEST_CERT_DIR is not set");
+        std::fs::read_to_string(dir.join(file))
+            .unwrap_or_else(|e| panic!("certificate file {file}: {e}"))
+    }
+
+    /// `amqp://user:pass@host:port/<vhost>` for the raw clients of the tests
+    /// (never for the bridge, which gets its settings as fields).
+    pub fn uri(&self, user: &str, pass: &str, vhost: &str) -> String {
+        format!(
+            "amqp://{user}:{pass}@{}/{}",
+            self.plain.hostport(),
+            vhost.replace('/', "%2f")
+        )
+    }
+
+    /// A raw connection as the gate user, to the gate vhost.
+    pub async fn connect(&self) -> lapin::Connection {
+        self.connect_as(&self.user, &self.pass, &self.vhost).await
+    }
+
+    pub async fn connect_as(&self, user: &str, pass: &str, vhost: &str) -> lapin::Connection {
+        lapin::Connection::connect(
+            &self.uri(user, pass, vhost),
+            lapin::ConnectionProperties::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("raw AMQP client ({user}): {e}"))
+    }
+
+    /// `GET <management>/api/<path>`, parsed.
+    pub async fn mgmt_get(&self, path: &str) -> Value {
+        let base = self
+            .mgmt
+            .as_deref()
+            .expect("TENTAFLOW_BRIDGE_TEST_AMQP_MGMT_URL is not set");
+        let res = reqwest::Client::new()
+            .get(format!("{base}/api/{path}"))
+            .basic_auth(&self.user, Some(&self.pass))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("management {path}: {e}"));
+        assert!(
+            res.status().is_success(),
+            "management {path}: {}",
+            res.status()
+        );
+        res.json().await.expect("management answers JSON")
+    }
+
+    /// The `vhost` of the management paths (`%2F`-encoded).
+    pub fn vhost_path(&self) -> String {
+        self.vhost.replace('/', "%2F")
+    }
+
+    /// Queue state from the management API (`messages_ready`,
+    /// `messages_unacknowledged`, `consumers`, `arguments` ...).
+    pub async fn queue_info(&self, queue: &str) -> Value {
+        self.mgmt_get(&format!("queues/{}/{queue}", self.vhost_path()))
+            .await
+    }
+
+    /// Polls the management API until `done` accepts the queue's state, and
+    /// returns that state; panics with the last one after `within`. The numbers
+    /// move once per statistics tick (`collect_statistics_interval`), so a test
+    /// polls instead of sleeping.
+    pub async fn wait_queue(
+        &self,
+        queue: &str,
+        within: Duration,
+        done: impl Fn(&Value) -> bool,
+    ) -> Value {
+        let started = Instant::now();
+        loop {
+            let info = self.queue_info(queue).await;
+            if done(&info) {
+                return info;
+            }
+            assert!(
+                started.elapsed() < within,
+                "queue {queue} did not reach the expected state in {within:?}: {info}"
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Open connections (name, user, vhost, state) from the management API.
+    pub async fn connections(&self) -> Vec<Value> {
+        self.mgmt_get("connections")
+            .await
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Declares a durable queue (a classic one unless `arguments` say
+    /// otherwise) and returns it as it is.
+    pub async fn declare_queue(&self, name: &str, arguments: Value) {
+        let conn = self.connect().await;
+        let ch = conn.create_channel().await.expect("channel");
+        ch.queue_declare(
+            name.into(),
+            lapin::options::QueueDeclareOptions {
+                durable: true,
+                ..Default::default()
+            },
+            amqp_table(&arguments),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("declare {name}: {e}"));
+        let _ = conn.close(200, "done".into()).await;
+    }
+
+    pub async fn delete_queue(&self, name: &str) {
+        let conn = self.connect().await;
+        let ch = conn.create_channel().await.expect("channel");
+        let _ = ch
+            .queue_delete(name.into(), lapin::options::QueueDeleteOptions::default())
+            .await;
+        let _ = conn.close(200, "done".into()).await;
+    }
+
+    /// Declares a durable exchange and binds a durable queue to it.
+    pub async fn declare_exchange_with_queue(
+        &self,
+        exchange: &str,
+        kind: &str,
+        queue: &str,
+        key: &str,
+    ) {
+        let conn = self.connect().await;
+        let ch = conn.create_channel().await.expect("channel");
+        ch.exchange_declare(
+            exchange.into(),
+            match kind {
+                "fanout" => lapin::ExchangeKind::Fanout,
+                "topic" => lapin::ExchangeKind::Topic,
+                _ => lapin::ExchangeKind::Direct,
+            },
+            lapin::options::ExchangeDeclareOptions {
+                durable: true,
+                ..Default::default()
+            },
+            lapin::types::FieldTable::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("declare exchange {exchange}: {e}"));
+        ch.queue_declare(
+            queue.into(),
+            lapin::options::QueueDeclareOptions {
+                durable: true,
+                ..Default::default()
+            },
+            lapin::types::FieldTable::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("declare {queue}: {e}"));
+        ch.queue_bind(
+            queue.into(),
+            exchange.into(),
+            key.into(),
+            lapin::options::QueueBindOptions::default(),
+            lapin::types::FieldTable::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("bind {queue}: {e}"));
+        let _ = conn.close(200, "done".into()).await;
+    }
+}
+
+/// A JSON object as an AMQP field table (strings, integers and booleans).
+pub fn amqp_table(value: &Value) -> lapin::types::FieldTable {
+    let mut table = lapin::types::FieldTable::default();
+    if let Some(map) = value.as_object() {
+        for (name, v) in map {
+            let v = match v {
+                Value::String(s) => lapin::types::AMQPValue::LongString(s.as_str().into()),
+                Value::Bool(b) => lapin::types::AMQPValue::Boolean(*b),
+                Value::Number(n) => lapin::types::AMQPValue::LongLongInt(n.as_i64().unwrap_or(0)),
+                _ => continue,
+            };
+            table.insert(name.as_str().into(), v);
+        }
+    }
+    table
+}
+
+impl BridgeDef {
+    /// An AMQP bridge to `addr` with the broker's user and password and the
+    /// gate vhost.
+    pub fn amqp(name: &str, b: &AmqpBrokers, addr: &Addr) -> Self {
+        Self {
+            kind: BridgeKind::Amqp,
+            name: name.to_string(),
+            endpoint: json!({"hosts": [addr.hostport()], "vhost": b.vhost}),
+            tls: Value::Null,
+            auth: json!({"mechanism": "plain", "username": b.user}),
+            limits: Value::Null,
+            routes: Vec::new(),
+            secrets: vec![("password".to_string(), b.pass.clone())],
+        }
+    }
+}
+
+impl RouteDef {
+    /// TentaBus `topic` to the AMQP `exchange` with `routing_key`.
+    pub fn amqp_out(topic: &str, exchange: &str, routing_key: &str) -> Self {
+        Self {
+            direction: RouteDirection::Out,
+            topic: topic.to_string(),
+            external: json!({"exchange": exchange, "routing_key": routing_key}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+
+    /// The AMQP `queue` to the TentaBus `topic`.
+    pub fn amqp_in(topic: &str, queue: &str) -> Self {
+        Self {
+            direction: RouteDirection::In,
+            topic: topic.to_string(),
+            external: json!({"queue": queue}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+}
+
+/// One message as a foreign AMQP consumer sees it.
+#[derive(Debug, Clone)]
+pub struct AmqpWire {
+    pub exchange: String,
+    pub routing_key: String,
+    pub payload: Vec<u8>,
+    pub message_id: Option<String>,
+    pub content_type: Option<String>,
+    pub correlation_id: Option<String>,
+    pub delivery_mode: Option<u8>,
+    pub redelivered: bool,
+    /// Long-string headers as bytes; anything else as its text.
+    pub headers: BTreeMap<String, Vec<u8>>,
+}
+
+impl AmqpWire {
+    pub fn header(&self, name: &str) -> Option<&[u8]> {
+        self.headers.get(name).map(Vec::as_slice)
+    }
+
+    pub fn header_text(&self, name: &str) -> Option<String> {
+        self.header(name)
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+    }
+
+    pub fn from_delivery(d: &lapin::message::Delivery) -> Self {
+        let mut headers = BTreeMap::new();
+        if let Some(table) = d.properties.headers() {
+            for (name, value) in table.inner() {
+                let bytes = match value {
+                    lapin::types::AMQPValue::LongString(s) => s.as_bytes().to_vec(),
+                    other => format!("{other:?}").into_bytes(),
+                };
+                headers.insert(name.as_str().to_string(), bytes);
+            }
+        }
+        Self {
+            exchange: d.exchange.as_str().to_string(),
+            routing_key: d.routing_key.as_str().to_string(),
+            payload: d.data.clone(),
+            message_id: d
+                .properties
+                .message_id()
+                .as_ref()
+                .map(|s| s.as_str().to_string()),
+            content_type: d
+                .properties
+                .content_type()
+                .as_ref()
+                .map(|s| s.as_str().to_string()),
+            correlation_id: d
+                .properties
+                .correlation_id()
+                .as_ref()
+                .map(|s| s.as_str().to_string()),
+            delivery_mode: *d.properties.delivery_mode(),
+            redelivered: d.redelivered,
+            headers,
+        }
+    }
+}
+
+/// A raw consumer of a queue: what reaches the broker for the bridge's out
+/// routes, as a foreign client reads it.
+pub struct AmqpTap {
+    wires: Arc<Mutex<Vec<AmqpWire>>>,
+    _connection: lapin::Connection,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl AmqpTap {
+    /// Consumes `queue` (declared by the caller) with auto-ack.
+    pub async fn start(b: &AmqpBrokers, queue: &str) -> AmqpTap {
+        use futures::StreamExt;
+        let connection = b.connect().await;
+        let channel = connection.create_channel().await.expect("tap channel");
+        let mut consumer = channel
+            .basic_consume(
+                queue.into(),
+                format!("tap-{}", uuid::Uuid::new_v4().simple())
+                    .as_str()
+                    .into(),
+                lapin::options::BasicConsumeOptions {
+                    no_ack: true,
+                    ..Default::default()
+                },
+                lapin::types::FieldTable::default(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("tap consume {queue}: {e}"));
+        let wires = Arc::new(Mutex::new(Vec::new()));
+        let task = {
+            let wires = wires.clone();
+            tokio::spawn(async move {
+                let _channel = channel;
+                while let Some(Ok(delivery)) = consumer.next().await {
+                    wires.lock().push(AmqpWire::from_delivery(&delivery));
+                }
+            })
+        };
+        AmqpTap {
+            wires,
+            _connection: connection,
+            task,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.wires.lock().len()
+    }
+
+    pub fn wires(&self) -> Vec<AmqpWire> {
+        self.wires.lock().clone()
+    }
+
+    pub fn ids(&self) -> Vec<(u32, u64)> {
+        self.wires
+            .lock()
+            .iter()
+            .filter_map(|w| parse_id(&w.payload))
+            .collect()
+    }
+
+    pub async fn wait_for(&self, n: usize, within: Duration) -> bool {
+        wait_until(within, || self.len() >= n).await
+    }
+}
+
+impl Drop for AmqpTap {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Publishes one message per item of `messages` (body and properties) to the
+/// default exchange, to `queue`, with publisher confirms, in order.
+pub async fn amqp_publish(
+    b: &AmqpBrokers,
+    queue: &str,
+    messages: Vec<(Vec<u8>, lapin::BasicProperties)>,
+) {
+    let connection = b.connect().await;
+    let channel = connection.create_channel().await.expect("feed channel");
+    channel
+        .confirm_select(lapin::options::ConfirmSelectOptions::default())
+        .await
+        .expect("confirm mode");
+    let mut confirms = Vec::new();
+    for (body, props) in messages {
+        confirms.push(
+            channel
+                .basic_publish(
+                    "".into(),
+                    queue.into(),
+                    lapin::options::BasicPublishOptions::default(),
+                    &body,
+                    props,
+                )
+                .await
+                .expect("publish"),
+        );
+    }
+    for confirm in confirms {
+        assert!(
+            matches!(
+                confirm.await.expect("confirmed"),
+                lapin::Confirmation::Ack(_)
+            ),
+            "the broker nacked or returned a message of the feed"
+        );
+    }
+    let _ = connection.close(200, "done".into()).await;
+}
+
+/// `seqs` messages of `size` bytes with ids (`partition`, seq), persistent,
+/// to `queue`; with a message id `feed-<partition>-<seq>` when asked.
+pub async fn amqp_feed(
+    b: &AmqpBrokers,
+    queue: &str,
+    partition: u32,
+    seqs: std::ops::Range<u64>,
+    size: usize,
+    message_ids: bool,
+) {
+    let messages = seqs
+        .map(|seq| {
+            let mut props = lapin::BasicProperties::default().with_delivery_mode(2);
+            if message_ids {
+                props = props.with_message_id(format!("feed-{partition}-{seq}").as_str().into());
+            }
+            (payload(partition, seq, size).to_vec(), props)
+        })
+        .collect();
+    amqp_publish(b, queue, messages).await;
 }

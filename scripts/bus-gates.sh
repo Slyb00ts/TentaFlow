@@ -409,7 +409,11 @@ fi
 #    BUS_GATES_SKIP_BRIDGES=1 pomija sekcje.
 # =============================================================================
 echo ""
-echo "-- Bridge: MQTT brokers in Docker (integration, chaos, G-M1/G-M2/G-0/G-R) --"
+# The protocols one run covers (scripts/bus-bridge-gates.sh reads the same
+# variable and defaults to mqtt), as "MQTT" or "MQTT+AMQP", so the entry below
+# never claims more than it ran or less than it blocked on.
+BRIDGE_LABEL="$(echo "${BRIDGE_PROTOCOLS:-mqtt}" | tr 'a-z ' 'A-Z+')"
+echo "-- Bridge: $BRIDGE_LABEL brokers in Docker (integration, chaos, perf gates) --"
 if [[ "$BUS_GATES_SKIP_BRIDGES" == "1" ]]; then
     log "BUS_GATES_SKIP_BRIDGES=1 - skipping the bridge section"
 elif [[ "$UNAME_S" != "Linux" && "${BUS_GATES_BRIDGES_ANY_OS:-0}" != "1" ]]; then
@@ -420,7 +424,7 @@ elif ! command -v docker >/dev/null 2>&1; then
     echo "  (missing: docker)"
 else
     mkdir -p "$LOG_DIR/bridge"
-    run_gate_by_exit_code "bridge: bus-bridge-gates.sh (MQTT)" 1 \
+    run_gate_by_exit_code "bridge: bus-bridge-gates.sh ($BRIDGE_LABEL)" 1 \
         env "LOG_DIR=$LOG_DIR/bridge" "BUS_GATES_PROFILE=$BUS_GATES_PROFILE" \
         "$SCRIPT_DIR/bus-bridge-gates.sh"
 fi

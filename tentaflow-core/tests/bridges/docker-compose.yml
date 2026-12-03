@@ -13,8 +13,17 @@
 #   19887  mosquitto TLS, expired server certificate
 #   19888  mosquitto TLS, server certificate for another host name
 #   19890  EMQX 5 (profile "emqx": `--profile emqx`), anonymous
+#   19672  RabbitMQ AMQP, user "tf", password "tfpass", vhost /tf
+#   19671  RabbitMQ AMQP over TLS (server certificate; a client certificate is
+#          checked when sent, EXTERNAL logs in as its CN "tf-bridge-client")
+#   19675  RabbitMQ management API (user "tf")
+#   19889  toxiproxy in front of the RabbitMQ plain listener (chaos)
 #
-# Kafka and AMQP brokers join this file when their drivers exist.
+# RabbitMQ is in the compose profile "amqp" (`--profile amqp`;
+# scripts/bus-bridge-gates.sh adds it when BRIDGE_PROTOCOLS names amqp), so an
+# MQTT-only run does not start it or wait for it.
+#
+# The Kafka broker joins this file when its driver exists.
 # =============================================================================
 name: tf-bridge-gates
 
@@ -50,6 +59,40 @@ services:
       timeout: 5s
       retries: 30
 
+  rabbitmq:
+    profiles: ["amqp"]
+    # The 4.4 line of the spike (SUM/tentabus/SPIKE-M5-2026-12-01.md), pinned
+    # by the digest of the multi-arch image index (read from the Docker Hub
+    # registry API on 03.12.2026; a tag can move, a digest cannot).
+    image: rabbitmq:4.4.1-management-alpine@sha256:e5912b7339fb6562df504f7c3f82da41848890eb587f349980a3576a57c79f44
+    container_name: tf-bridge-rabbitmq
+    hostname: rabbitmq
+    # The keys of gen-certs.sh are mode 600 and owned by the host user, which
+    # the broker (user "rabbitmq") could not read from the bind mount: they are
+    # copied first, as root, and the stock entrypoint then drops to "rabbitmq".
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /etc/rabbitmq/tls &&
+        cp /certs/ca.crt /certs/server.crt /certs/server.key /etc/rabbitmq/tls/ &&
+        chown -R rabbitmq:rabbitmq /etc/rabbitmq/tls &&
+        exec docker-entrypoint.sh rabbitmq-server
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT_AMQP:-19672}:5672"
+      - "127.0.0.1:${BRIDGE_PORT_AMQP_TLS:-19671}:5671"
+      - "127.0.0.1:${BRIDGE_PORT_AMQP_MGMT:-19675}:15672"
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ${BRIDGE_CERT_DIR:?run tests/bridges/gen-certs.sh and set BRIDGE_CERT_DIR}:/certs:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 10s
+      retries: 40
+
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
     container_name: tf-bridge-toxiproxy
@@ -59,6 +102,7 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY:-19886}:21883"
+      - "127.0.0.1:${BRIDGE_PORT_AMQP_PROXY:-19889}:21672"
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}:8474"
     volumes:
       - ./toxiproxy.json:/config/toxiproxy.json:ro

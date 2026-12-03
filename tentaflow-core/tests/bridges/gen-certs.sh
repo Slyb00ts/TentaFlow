@@ -8,13 +8,20 @@
 #   server.crt / server.key         valid server certificate (127.0.0.1, localhost)
 #   client.crt / client.key         client certificate signed by ca (mTLS)
 #   other-ca.crt                    a second CA nobody trusts at the broker
+#   unregistered-client.crt / .key  client certificate signed by ca whose CN is
+#                                   no user of the broker (EXTERNAL must refuse it)
 #   other-client.crt / .key         client certificate signed by other-ca
 #   expired-server.crt / .key       signed by ca, validity ended in 2020
 #   othername-server.crt / .key     signed by ca, valid, but for other.example only
 #
-# The private keys are written world readable on purpose: the broker runs as
-# an unprivileged user inside its container and has to read them from a bind
-# mount. They live in a temp dir and are removed with it.
+# The private keys are mode 600 (see the chmod at the end), owned by whoever
+# ran this script. The RabbitMQ container copies them as root and hands the
+# copies to its own user (docker-compose.yml), so it does not need them to be
+# readable. Mosquitto reads them straight from the bind mount: on Linux its
+# unprivileged user may not be able to read 600 keys owned by the host user.
+# That is to be checked on the Linux gate host (rig26) before the MQTT TLS
+# listeners are trusted there. The keys live in a temp dir and are removed with
+# it.
 # =============================================================================
 set -euo pipefail
 
@@ -83,9 +90,10 @@ issue() {
 make_ca ca "tf-bridge-test-ca"
 make_ca other-ca "tf-bridge-other-ca"
 
-SAN_LOCAL="DNS:localhost,DNS:mosquitto,IP:127.0.0.1"
+SAN_LOCAL="DNS:localhost,DNS:mosquitto,DNS:rabbitmq,IP:127.0.0.1"
 issue server ca "tf-bridge-broker" "$SAN_LOCAL" serverAuth
 issue client ca "tf-bridge-client" "DNS:tf-bridge-client" clientAuth
+issue unregistered-client ca "tf-bridge-unregistered" "DNS:tf-bridge-unregistered" clientAuth
 issue other-client other-ca "tf-bridge-intruder" "DNS:tf-bridge-intruder" clientAuth
 issue expired-server ca "tf-bridge-broker" "$SAN_LOCAL" serverAuth 20200101000000Z 20200102000000Z
 issue othername-server ca "tf-bridge-other" "DNS:other.example" serverAuth
