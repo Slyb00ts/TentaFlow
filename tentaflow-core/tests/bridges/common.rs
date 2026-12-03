@@ -228,16 +228,25 @@ pub fn wait_listening(addr: &Addr, within: Duration) {
 
 pub struct Toxiproxy {
     api: String,
+    /// The proxy of `toxiproxy.json` the toxics apply to (`mqtt` or `amqp`).
+    proxy: &'static str,
     http: reqwest::Client,
 }
 
 impl Toxiproxy {
     pub fn new(b: &Brokers) -> Self {
+        Self::for_proxy(b.toxiproxy_api.clone(), "mqtt")
+    }
+
+    /// The proxy in front of RabbitMQ.
+    pub fn amqp(b: &AmqpBrokers) -> Self {
+        Self::for_proxy(b.toxiproxy_api.clone(), "amqp")
+    }
+
+    fn for_proxy(api: Option<String>, proxy: &'static str) -> Self {
         Self {
-            api: b
-                .toxiproxy_api
-                .clone()
-                .expect("TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API is not set"),
+            api: api.expect("TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API is not set"),
+            proxy,
             http: reqwest::Client::new(),
         }
     }
@@ -251,7 +260,7 @@ impl Toxiproxy {
         });
         let res = self
             .http
-            .post(format!("{}/proxies/mqtt/toxics", self.api))
+            .post(format!("{}/proxies/{}/toxics", self.api, self.proxy))
             .json(&body)
             .send()
             .await
@@ -266,7 +275,7 @@ impl Toxiproxy {
     pub async fn remove(&self, name: &str) {
         let _ = self
             .http
-            .delete(format!("{}/proxies/mqtt/toxics/{name}", self.api))
+            .delete(format!("{}/proxies/{}/toxics/{name}", self.api, self.proxy))
             .send()
             .await;
     }
@@ -274,7 +283,7 @@ impl Toxiproxy {
     pub async fn clear(&self) {
         let list = self
             .http
-            .get(format!("{}/proxies/mqtt/toxics", self.api))
+            .get(format!("{}/proxies/{}/toxics", self.api, self.proxy))
             .send()
             .await
             .expect("toxiproxy answers")
@@ -293,7 +302,7 @@ impl Toxiproxy {
     pub async fn enable(&self, enabled: bool) {
         let res = self
             .http
-            .post(format!("{}/proxies/mqtt", self.api))
+            .post(format!("{}/proxies/{}", self.api, self.proxy))
             .json(&json!({"enabled": enabled}))
             .send()
             .await

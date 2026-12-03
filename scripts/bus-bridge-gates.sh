@@ -7,8 +7,8 @@
 #       prawdziwych brokerach, testy chaosu, bramki wydajnosci
 #       (benches/bus_bridge_perf.rs), `docker compose down -v`.
 #       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
-#       AMQP (RabbitMQ 4.4, testy integracyjne; chaos i wydajnosc AMQP dochodza
-#       pozniej); Kafka dochodzi jako kolejny wpis w PROTOCOLS i w
+#       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1); Kafka
+#       dochodzi jako kolejny wpis w PROTOCOLS i w
 #       tests/bridges/docker-compose.yml, gdy bedzie miala sterownik.
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
@@ -21,14 +21,19 @@
 #   BUS_GATES_SKIP_BRIDGES=1 ./scripts/bus-bridge-gates.sh  # nic nie robi (flaga ta sama co w bus-gates.sh)
 #   BRIDGE_STAGES="tests chaos" ./scripts/bus-bridge-gates.sh   # bez bramek wydajnosci
 #   TENTAFLOW_BRIDGE_PERF_ONLY=m1,m2 ./scripts/bus-bridge-gates.sh   # tylko G-M1, G-M2
+#                           (czesci a1out, a1in, a1ceil naleza do AMQP, reszta do MQTT)
+#   BRIDGE_PROTOCOLS=amqp BRIDGE_STAGES="chaos perf" ./scripts/bus-bridge-gates.sh   # chaos i G-A1
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
+#   TENTAFLOW_BRIDGE_M1_REPEAT=3 TENTAFLOW_BRIDGE_A1_REPEAT=3 ...   # powtorzenia bramek ilorazowych
+#                           (G-M1 QoS0 i G-A1 out: >= 80% surowego sufitu z tego samego przebiegu;
+#                           bez zmierzonego sufitu werdykt to BLOCKED; reszta bramek ma progi bezwzgledne)
 #
 # Zmienne:
 #   LOG_DIR                 gdzie trafiaja logi (domyslnie nowy katalog tymczasowy, nie jest kasowany)
 #   BUS_GATES_PROFILE       release (domyslnie) albo np. release-fast
 #   BUS_GATES_SKIP_BRIDGES  1 = nie rob nic, kod wyjscia 0
-#   BRIDGE_PROTOCOLS        domyslnie "mqtt" (patrz komentarz przy ustawieniu); "mqtt amqp"
-#                           podnosi tez RabbitMQ (profil compose `amqp`)
+#   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp"; "amqp" nazwany samodzielnie podnosi
+#                           tylko RabbitMQ (profil compose `amqp`), "mqtt" tylko Mosquitto
 #   BRIDGE_STAGES           "tests chaos perf" (domyslnie wszystkie; nieznany wpis = FAIL)
 #   BRIDGE_NETEM            1 (domyslnie) = scenariusz utraty pakietow jest obowiazkowy
 #   TENTAFLOW_BRIDGE_SOAK_SECS  czas soaku w stage perf (domyslnie 900)
@@ -71,12 +76,7 @@ if [[ "$BUS_GATES_PROFILE" == "release" ]]; then
 else
     CARGO_PROFILE_FLAG=(--profile "$BUS_GATES_PROFILE")
 fi
-# Only MQTT is on by default until the AMQP chaos and G-A1 gates exist (A7 and
-# A8 of PLAN-M5-MOSTKI.md section 17.11): with "amqp" in the list those two
-# stages are BLOCKED, which would turn every default run, and the MQTT entry of
-# scripts/bus-gates.sh, into BLOCKED. The AMQP integration tests run on request:
-# BRIDGE_PROTOCOLS="mqtt amqp". Make "mqtt amqp" the default when A7/A8 land.
-BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt}"
+BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt amqp}"
 BRIDGE_STAGES="${BRIDGE_STAGES:-tests chaos perf}"
 BRIDGE_EMQX="${BRIDGE_EMQX:-1}"
 BRIDGE_KEEP_BROKERS="${BRIDGE_KEEP_BROKERS:-0}"
@@ -101,7 +101,7 @@ record() {
 }
 
 # Linie z liczbami, ktore warto pokazac na stdout, tak samo jak w bus-gates.sh.
-PERF_NUMBER_PATTERN='msg/s|MiB|p50|p99|verdict|RESULT |SOAK |NOTE |\[restart|\[loop|\[auth|\[reset|\[latency|\[limit|\[netem|\[kill|\[g-0|\[broker|\[frozen|\[g-f|test result'
+PERF_NUMBER_PATTERN='msg/s|MiB|p50|p99|verdict|RESULT |SOAK |NOTE |\[restart|\[loop|\[auth|\[reset|\[latency|\[limit|\[netem|\[kill|\[g-0|\[broker|\[frozen|\[g-f|\[exchange|\[queue|\[memory|\[failover|CEILING|test result'
 
 run_stage() {
     local name="$1" show="$2"
@@ -128,6 +128,22 @@ run_stage() {
         grep -E "$PERF_NUMBER_PATTERN" "$logfile" | sed 's/^/    /' || true
     fi
     echo "  log: $logfile"
+}
+
+# The parts of TENTAFLOW_BRIDGE_PERF_ONLY that belong to one protocol: the AMQP
+# ones are named a1*, every other one is MQTT's. Empty when none were asked for.
+# With the variable set, a protocol that got no part of it runs no perf stage.
+perf_parts() {
+    local protocol="$1" part out=""
+    local IFS=","
+    for part in ${TENTAFLOW_BRIDGE_PERF_ONLY:-}; do
+        if [[ "$part" == a1* ]]; then
+            [[ "$protocol" == "amqp" ]] && out+="${out:+,}$part"
+        else
+            [[ "$protocol" == "mqtt" ]] && out+="${out:+,}$part"
+        fi
+    done
+    echo "$out"
 }
 
 # Counts the scenarios a libtest stage really ran. `helpers` is the number of
@@ -264,9 +280,12 @@ stage_mqtt() {
             perf)
                 # The bench exits 3 when a gate could not be measured (BLOCKED).
                 # TENTAFLOW_BRIDGE_PERF_ONLY picks parts by hand (one run, as given).
-                if [[ -n "${TENTAFLOW_BRIDGE_PERF_ONLY:-}" ]]; then
-                    run_stage "bridge: mqtt perf gates ${TENTAFLOW_BRIDGE_PERF_ONLY} (bus_bridge_perf)" 1 \
-                        env "TENTAFLOW_BRIDGE_PERF_ONLY=$TENTAFLOW_BRIDGE_PERF_ONLY" \
+                mqtt_parts="$(perf_parts mqtt)"
+                if [[ -n "${TENTAFLOW_BRIDGE_PERF_ONLY:-}" && -z "$mqtt_parts" ]]; then
+                    log "mqtt perf: no part of TENTAFLOW_BRIDGE_PERF_ONLY is MQTT's, skipped"
+                elif [[ -n "$mqtt_parts" ]]; then
+                    run_stage "bridge: mqtt perf gates $mqtt_parts (bus_bridge_perf)" 1 \
+                        env "TENTAFLOW_BRIDGE_PERF_ONLY=$mqtt_parts" \
                         cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
                 else
                     run_stage "bridge: mqtt perf gates G-M1 G-M2 G-0 G-R (bus_bridge_perf)" 1 \
@@ -313,9 +332,27 @@ stage_amqp() {
                     "$LOG_DIR/bridge__amqp_integration__bus_bridge_amqp_.log" \
                     "$ROOT/tentaflow-core/tests/bus_bridge_amqp.rs" 0
                 ;;
-            chaos | perf)
-                # The AMQP chaos tests and the G-A1 gates are separate work.
-                record "bridge: amqp $stage (not built yet)" BLOCKED
+            chaos)
+                run_stage "bridge: amqp chaos (bus_bridge_amqp_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_amqp_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: amqp chaos" \
+                    "$LOG_DIR/bridge__amqp_chaos__bus_bridge_amqp_chaos_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_amqp_chaos.rs" 0
+                ;;
+            perf)
+                # G-A1 (out and in) and the raw broker ceiling next to them. The
+                # bench exits 3 when a gate could not be measured (BLOCKED).
+                # TENTAFLOW_BRIDGE_PERF_ONLY picks parts by hand (one run, as given).
+                amqp_parts="$(perf_parts amqp)"
+                if [[ -n "${TENTAFLOW_BRIDGE_PERF_ONLY:-}" && -z "$amqp_parts" ]]; then
+                    log "amqp perf: no part of TENTAFLOW_BRIDGE_PERF_ONLY is AMQP's (a1*), skipped"
+                else
+                    amqp_parts="${amqp_parts:-a1out,a1in,a1ceil}"
+                    run_stage "bridge: amqp perf gates $amqp_parts (bus_bridge_perf)" 1 \
+                        env "TENTAFLOW_BRIDGE_PERF_ONLY=$amqp_parts" \
+                        cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
+                fi
                 ;;
             *)
                 record "bridge: unknown stage '$stage'" FAIL

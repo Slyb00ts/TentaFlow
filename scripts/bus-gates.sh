@@ -410,9 +410,9 @@ fi
 # =============================================================================
 echo ""
 # The protocols one run covers (scripts/bus-bridge-gates.sh reads the same
-# variable and defaults to mqtt), as "MQTT" or "MQTT+AMQP", so the entry below
+# variable and defaults to "mqtt amqp"), as "MQTT" or "MQTT+AMQP", so the entry below
 # never claims more than it ran or less than it blocked on.
-BRIDGE_LABEL="$(echo "${BRIDGE_PROTOCOLS:-mqtt}" | tr 'a-z ' 'A-Z+')"
+BRIDGE_LABEL="$(echo "${BRIDGE_PROTOCOLS:-mqtt amqp}" | tr 'a-z ' 'A-Z+')"
 echo "-- Bridge: $BRIDGE_LABEL brokers in Docker (integration, chaos, perf gates) --"
 if [[ "$BUS_GATES_SKIP_BRIDGES" == "1" ]]; then
     log "BUS_GATES_SKIP_BRIDGES=1 - skipping the bridge section"
