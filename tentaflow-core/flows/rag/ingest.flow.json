@@ -159,7 +159,7 @@
         "knowledge_model": true,
         "model_fallback": "rag-llm",
         "concurrency": 2,
-        "call_timeout_secs": 600,
+        "call_timeout_secs": 1000,
         "max_items": 128,
         "max_element_chars": 200,
         "unreadable_limit": 0.2

@@ -977,10 +977,17 @@ to. No session, no earlier answer, a `KnowledgeSet` run, no cited fragment
 or an unreadable decision = plain search with the message, never a failed turn. Budgets of
 `rag_followup`, `rag_finalize` and `conversation_history` come from the window of the model they
 feed (`window_agent_id` + `window_share`; `context_tokens` replaces the window as given; a fixed
-limit only caps) - never from an assumed 32k. The search itself is ONE plain search with the question
-(`embeddings` → `vector` dense+BM25 [+TentaGraf] → `reranker` → `rag_accumulate`); a `condition`
-on `rerank_top_score` answers straight from those fragments when the best one is sure enough,
-otherwise agent `rag-badacz` (tool harness flow, `core.knowledge_*` tools) adds what is missing;
+limit only caps) - never from an assumed 32k. The search is a loop region entered by
+`rag_subqueries`: agent `rag-rozbicie` turns the question into at most 4 self-contained queries (the
+original always first; one matter = one query; an unreadable answer or failed call = the question
+alone), and each round runs `embeddings` → `vector` dense+BM25 [+TentaGraf] → `reranker` →
+`rag_accumulate` for ONE query, so the reranker scores against that part, not the whole question
+(a two-part question used to lose the weaker part's fragment at the cut). `rag_accumulate` gives
+every query its own share of the passages, interleaved, and `rerank_top_score` is the WEAKEST
+query's top score; with one query the flow behaves exactly like a single search. A `condition`
+on `rerank_top_score` answers straight from those fragments when that score is sure enough,
+otherwise agent `rag-badacz` (tool harness flow, `core.knowledge_*` tools, `on_error: continue`:
+a failed researcher leaves the fragments already found, a cancelled run still fails) adds what is missing;
 then `rag_finalize` → `conversation_history` → agent `rag-odpowiedz` → `output`. The answer gets
 ONE user turn for the current question: file notes, earlier answers and fragments first, the
 question LAST (Gemma's sliding window reads a question before 13k characters of fragments badly);
@@ -1042,7 +1049,10 @@ gone; v219/v220 dropped the old project graphs and collection files after commit
 - OpenIE: one entity call, then one triple call conditioned on that list, per fragment (agents
   `tentagraf-encje`, `tentagraf-trojki`); answers are cached by (sha256 of the fragment text,
   extractor identity incl. `PARSER_VERSION`) BEFORE normalization, so a re-ingest of unchanged
-  text calls no model. An unreadable answer gets one repair call and is never cached.
+  text calls no model. An unreadable answer gets one repair call and is never cached. A call
+  that timed out or failed on its own (`FragmentCallFailed`, sorted by `fragment_call_error`)
+  costs only its fragment, counted as unreadable without a repair call; an outage or a stopped
+  run still fails the block.
 - Writes: every mutation of a store runs under its process-wide `write_gate`, taken BEFORE any
   transaction; embeddings and the synonym KNN are computed under the gate but before
   `BEGIN IMMEDIATE`, so SQLite's write lock (shared with every other write to `project.db`) is
@@ -1323,6 +1333,11 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   `mlx_swift_init.rs`, `MLXBridge.swift`, and iOS `MLXSwiftEngine.swift` + the bridging header.
   MLX generations are serialized across models (MLX's memory limit is process-global) and a
   model's `memory_budget_mb` is its own: the bridge adds the weights of the other resident LLMs.
+  Because of that one lock, the token callback must NEVER park the generating thread: tokens go
+  through a bounded channel (256) that is drained WHILE Swift generates (`generate_collecting`;
+  draining after the call deadlocked every MLX model once an answer outgrew the channel). The
+  callback returns `bool` (same five places): `false` when the receiver is gone or read nothing
+  for 60 s, and Swift then stops at that token - dropping a caller's future stops its generation.
 - `inference/llamacpp.rs` (`LlamaCppEngine`) plugs the engine into core. The engine lives in
   `RwLock<Option<Arc<LlamaEngine>>>`; `generate`/`generate_stream` take a SHORT read lock, clone
   the `Arc` and release it BEFORE `submit` - no lock is ever held during generation. Core

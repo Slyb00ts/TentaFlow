@@ -6,14 +6,17 @@
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
-use tracing::debug;
+use tokio::sync::mpsc::error::TrySendError;
+use tracing::{debug, warn};
 
+use crate::inference::call_turn::{self, CallTurn};
 use crate::inference::{
     EmbeddingParams, EmbeddingResult, GenerateParams, GenerateResult, InferenceEngine, ModelInfo,
     StopReason, StreamToken,
@@ -54,9 +57,35 @@ type GenerateFn = extern "C" fn(
 /// generycznego "blad generowania". Musi byc zgodny ze strona Swift (@_cdecl).
 const MLX_ERR_OUT_OF_MEMORY: i32 = -10;
 
+/// Swift return code of a generation that ended at `max_tokens` (or at the
+/// context cap) instead of an end-of-turn: the answer may be cut off.
+const MLX_OK_MAX_TOKENS: i32 = 1;
+
+/// Swift return code when no LLM is loaded from the requested path.
+const MLX_ERR_MODEL_NOT_LOADED: i32 = -2;
+
+/// Swift return code of a generation stopped before its prefill, because the
+/// callback said nobody takes the output any more (the caller gave up while
+/// the call waited for the bridge's generation lock).
+const MLX_ERR_STOPPED_BEFORE_START: i32 = -20;
+
+/// Version of the C contract between this crate and the Swift bridge
+/// (`MLXBridge_abiVersion` in MLXBridge.swift and MLXSwiftEngine.swift). Bump
+/// it on ANY change to a callback signature or to the meaning of a return
+/// code: a stale dylib built against another contract is refused at
+/// registration instead of being called through a mismatched pointer.
+pub const MLX_BRIDGE_ABI_VERSION: u32 = 2;
+
 /// Callback wolany przez Swift dla kazdego wygenerowanego tokena. `token_text`
 /// is the model's raw output with its special tokens left in, reasoning
 /// markers included: the split into reasoning and answer happens in Rust.
+/// Returns whether the generation should go on: `false` means nobody takes
+/// the output any more and Swift stops generating at that token. Swift calls
+/// it once with an empty, non-final piece right after it takes the
+/// generation lock and before the prefill: a caller that gave up while the
+/// call waited is then never computed. The final call carries the counters
+/// only; the outcome (finish reason or error) is the return code of
+/// `generate`, which Rust folds into one terminal token.
 type TokenCallbackFn = extern "C" fn(
     token_text: *const c_char,
     is_final: bool,
@@ -65,7 +94,7 @@ type TokenCallbackFn = extern "C" fn(
     prefill_tps: f32,
     completion_tps: f32,
     callback_context: *mut c_void,
-);
+) -> bool;
 
 /// Callback: pobierz info o modelu (nazwa, backend, rozmiar). Zwraca JSON C string (caller musi zwolnic)
 type ModelInfoFn = extern "C" fn(model_path: *const c_char, context: *mut c_void) -> *mut c_char;
@@ -292,14 +321,26 @@ pub async fn load_embedder_model(model_path: &std::path::Path) -> Result<()> {
 
 /// Rejestruje callbacki MLX z natywnej strony Swift.
 /// Wywolywane z AppDelegate po `tentaflow_mobile_start()`.
+/// `abi_version` is the bridge's `MLXBridge_abiVersion()`; a bridge built
+/// against another contract is refused (returns `false`) and MLX stays
+/// unavailable instead of calling Swift through mismatched signatures.
 #[no_mangle]
 pub extern "C" fn tentaflow_register_mlx_swift(
+    abi_version: u32,
     load_fn: LoadModelFn,
     unload_fn: UnloadModelFn,
     generate_fn: GenerateFn,
     model_info_fn: ModelInfoFn,
     context: *mut c_void,
-) {
+) -> bool {
+    if abi_version != MLX_BRIDGE_ABI_VERSION {
+        tracing::error!(
+            "Swift MLX bridge refused: it implements contract version {abi_version}, this \
+             binary needs {MLX_BRIDGE_ABI_VERSION} - rebuild the MLX bridge together with the \
+             binary"
+        );
+        return false;
+    }
     let _ = SWIFT_CALLBACKS.set(SwiftCallbacks {
         load_fn,
         unload_fn,
@@ -308,6 +349,7 @@ pub extern "C" fn tentaflow_register_mlx_swift(
         context,
     });
     tracing::info!("Swift MLX callbacks zarejestrowane");
+    true
 }
 
 /// Sprawdza czy Swift MLX jest dostepny (callbacki zarejestrowane)
@@ -533,10 +575,313 @@ fn appended(now: &str, sent: &mut usize) -> String {
     delta
 }
 
+/// Capacity of the channel between the generating thread and its consumer.
+/// The consumer (the collector in `generate`, the caller of `generate_stream`)
+/// reads while the model writes, so the channel only absorbs bursts: memory
+/// stays bounded whatever `max_tokens` is, and a slow reader slows the model
+/// down instead of piling its output up.
+const TOKEN_CHANNEL_CAPACITY: usize = 256;
+
+/// How long one piece may wait for room in a full channel before the
+/// generation is stopped. Swift runs every MLX generation under one lock, so
+/// a consumer that keeps its receiver but no longer reads would otherwise
+/// stall every model on the node. Same default as llama.cpp's
+/// `stream_stall_timeout`.
+const STREAM_STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Longest pause between two attempts to put a piece into a full channel.
+const FULL_CHANNEL_POLL_MAX: Duration = Duration::from_millis(20);
+
+/// Outcome of handing one piece to the consumer.
+#[derive(Debug, PartialEq, Eq)]
+enum Delivery {
+    Delivered,
+    /// The receiver was dropped: the caller gave up or was cancelled.
+    ConsumerGone,
+    /// The receiver is alive but took nothing for the whole stall timeout.
+    Stalled,
+}
+
+/// Puts `token` into `tx`, waiting at most `timeout` for room. Never blocks
+/// past the deadline, so the thread inside the Swift generation (holding the
+/// bridge's generation lock) is never parked on a reader that will not come.
+///
+/// It polls with a short, growing pause instead of parking on the channel: the
+/// caller is a Swift thread outside any tokio runtime, a timed async send would
+/// need a runtime handle whose timer may already be shut down, and a panic
+/// here would cross the FFI boundary. A full channel is the rare case; the
+/// common one is a single `try_send`.
+fn send_within(tx: &mpsc::Sender<StreamToken>, token: StreamToken, timeout: Duration) -> Delivery {
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_millis(1);
+    let mut token = token;
+    loop {
+        match tx.try_send(token) {
+            Ok(()) => return Delivery::Delivered,
+            Err(TrySendError::Closed(_)) => return Delivery::ConsumerGone,
+            Err(TrySendError::Full(back)) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Delivery::Stalled;
+                }
+                token = back;
+                std::thread::sleep(pause.min(deadline - now));
+                pause = (pause * 2).min(FULL_CHANNEL_POLL_MAX);
+            }
+        }
+    }
+}
+
+/// Why a sink stopped taking pieces.
+const SINK_RUNNING: u8 = 0;
+const SINK_CONSUMER_GONE: u8 = 1;
+const SINK_STALLED: u8 = 2;
+
+/// Error of the terminal token of a generation whose consumer stopped reading.
+const CONSUMER_STALLED: &str = "consumer stalled";
+
+/// Limits of one generation, named in the out-of-memory error.
+#[derive(Debug, Clone, Copy, Default)]
+struct GenerationLimits {
+    max_context_tokens: u32,
+    memory_budget_mb: i32,
+}
+
+/// How a generation ended, from the Swift return code: the finish reason of a
+/// completed generation, or the error that ended it.
+fn generation_end(code: i32, limits: GenerationLimits) -> std::result::Result<StopReason, String> {
+    let request_failed = crate::error::MODEL_REQUEST_FAILED_CODE;
+    match code {
+        MLX_OK_MAX_TOKENS => Ok(StopReason::MaxTokens),
+        code if code >= 0 => Ok(StopReason::EndOfText),
+        // The model cannot answer anything until someone loads it: not this
+        // request's fault, so no `model.request_failed` code.
+        MLX_ERR_MODEL_NOT_LOADED => {
+            Err("Swift MLX: the model is not loaded in the MLX bridge".to_string())
+        }
+        MLX_ERR_STOPPED_BEFORE_START => {
+            Err("Swift MLX: the caller left before the generation started".to_string())
+        }
+        MLX_ERR_OUT_OF_MEMORY => Err(format!(
+            "{request_failed}: Swift MLX: out of memory - the context or the model exceeds the \
+             limit (max_context_tokens={}, memory_budget_mb={}), the request was not completed",
+            limits.max_context_tokens, limits.memory_budget_mb
+        )),
+        code => Err(format!(
+            "{request_failed}: Swift MLX: the generation failed (code {code})"
+        )),
+    }
+}
+
 /// What a generation hands Swift as `callback_context`.
 struct TokenSink {
     tx: mpsc::Sender<StreamToken>,
+    /// Room for the terminal token, taken when the sink is made: the token
+    /// that tells the consumer how the generation ended must reach it even
+    /// when the pieces before it filled the channel.
+    terminal: std::sync::Mutex<Option<mpsc::OwnedPermit<StreamToken>>>,
+    /// Swift's final piece (text held back by the reasoning split, counters),
+    /// kept until the return code says how the generation ended.
+    final_piece: std::sync::Mutex<Option<StreamToken>>,
     channels: std::sync::Mutex<ChannelStream>,
+    stall_timeout: Duration,
+    /// `SINK_RUNNING` until a piece could not be delivered; every later
+    /// callback then tells Swift to stop without waiting again.
+    state: AtomicU8,
+    /// The caller's turn (`inference::call_turn`), marked started at Swift's
+    /// first callback.
+    turn: Option<Arc<CallTurn>>,
+}
+
+impl TokenSink {
+    fn new(
+        tx: mpsc::Sender<StreamToken>,
+        markers: Option<ReasoningMarkers>,
+        prompt: &str,
+        stall_timeout: Duration,
+    ) -> Self {
+        let terminal = tx.clone().try_reserve_owned().ok();
+        let turn = call_turn::current();
+        if let Some(turn) = &turn {
+            turn.mark_queued();
+        }
+        Self {
+            tx,
+            terminal: std::sync::Mutex::new(terminal),
+            final_piece: std::sync::Mutex::new(None),
+            channels: std::sync::Mutex::new(ChannelStream::new(markers, prompt)),
+            stall_timeout,
+            state: AtomicU8::new(SINK_RUNNING),
+            turn,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.state.load(Ordering::Relaxed) != SINK_RUNNING
+    }
+
+    fn stop(&self, why: u8) {
+        let _ =
+            self.state
+                .compare_exchange(SINK_RUNNING, why, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Whether anybody still takes the output; Swift's probe before the
+    /// prefill and every piece that carries no text ask this.
+    fn consumer_alive(&self) -> bool {
+        if self.tx.is_closed() {
+            self.stop(SINK_CONSUMER_GONE);
+        }
+        !self.stopped()
+    }
+
+    /// Hands `token` to the consumer; `false` means the generation must stop.
+    fn deliver(&self, token: StreamToken) -> bool {
+        if self.stopped() {
+            return false;
+        }
+        match send_within(&self.tx, token, self.stall_timeout) {
+            Delivery::Delivered => true,
+            Delivery::ConsumerGone => {
+                debug!("[mlx-bridge] consumer dropped the stream, stopping the generation");
+                self.stop(SINK_CONSUMER_GONE);
+                false
+            }
+            Delivery::Stalled => {
+                warn!(
+                    "[mlx-bridge] consumer read nothing for {:?}, stopping the generation",
+                    self.stall_timeout
+                );
+                self.stop(SINK_STALLED);
+                false
+            }
+        }
+    }
+
+    /// Keeps Swift's final piece for the terminal token.
+    fn keep_final(&self, piece: StreamToken) {
+        let mut kept = self.final_piece.lock().unwrap_or_else(|p| p.into_inner());
+        match kept.as_mut() {
+            Some(earlier) => {
+                earlier.text.push_str(&piece.text);
+                earlier.reasoning.push_str(&piece.reasoning);
+            }
+            None => *kept = Some(piece),
+        }
+    }
+
+    /// Sends the ONE terminal token of the generation through the reserved
+    /// room: Swift's final piece with the finish reason, or with the error
+    /// that ended the generation. A consumer that stopped reading gets
+    /// `consumer stalled`; one that is gone gets nothing.
+    fn finish(self, end: std::result::Result<StopReason, String>) {
+        let kept = self
+            .final_piece
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        let mut token = kept.unwrap_or_else(|| StreamToken {
+            text: String::new(),
+            reasoning: String::new(),
+            is_final: true,
+            finish_reason: None,
+            error: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            prefill_tps: 0.0,
+            completion_tps: 0.0,
+            ttft_ms: 0,
+        });
+        token.is_final = true;
+        let end = if self.state.load(Ordering::Relaxed) == SINK_STALLED {
+            Err(CONSUMER_STALLED.to_string())
+        } else {
+            end
+        };
+        match end {
+            Ok(reason) => token.finish_reason = Some(reason),
+            Err(error) => token.error = Some(error),
+        }
+        let permit = self
+            .terminal
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        match permit {
+            Some(permit) => {
+                permit.send(token);
+            }
+            // The receiver was gone before the sink was made.
+            None => debug!("[mlx-bridge] no consumer for the terminal token"),
+        }
+    }
+
+    /// The sink as Swift's `callback_context`.
+    fn as_context(&self) -> *mut c_void {
+        self as *const TokenSink as *mut c_void
+    }
+}
+
+/// What one generation streamed, gathered while it ran.
+struct Collected {
+    text: String,
+    reasoning: String,
+    /// Pieces that carried text; the token count when the engine reports none.
+    chunk_count: u32,
+    first_token_at: Option<Instant>,
+    final_token: Option<StreamToken>,
+}
+
+/// Drains `rx` until the generation drops its sender.
+async fn collect_tokens(mut rx: mpsc::Receiver<StreamToken>) -> Collected {
+    let mut collected = Collected {
+        text: String::new(),
+        reasoning: String::new(),
+        chunk_count: 0,
+        first_token_at: None,
+        final_token: None,
+    };
+    while let Some(token) = rx.recv().await {
+        let produced = !token.text.is_empty() || !token.reasoning.is_empty();
+        if produced {
+            collected.first_token_at.get_or_insert_with(Instant::now);
+            collected.chunk_count += 1;
+        }
+        collected.text.push_str(&token.text);
+        collected.reasoning.push_str(&token.reasoning);
+        if token.is_final {
+            collected.final_token = Some(token);
+        }
+    }
+    collected
+}
+
+/// Runs `generate` (the blocking FFI call, given the sink as Swift's callback
+/// context) on a blocking thread while THIS task drains what it streams.
+///
+/// Draining only after the call returned would deadlock as soon as a
+/// generation outgrows the channel: the generating thread waits for room,
+/// nobody reads, and the bridge's generation lock stays held for every other
+/// MLX request. Dropping this future drops the receiver, which stops the
+/// generation at its next piece.
+async fn generate_collecting<F>(
+    sink: TokenSink,
+    rx: mpsc::Receiver<StreamToken>,
+    limits: GenerationLimits,
+    generate: F,
+) -> Result<(i32, Collected)>
+where
+    F: FnOnce(*mut c_void) -> i32 + Send + 'static,
+{
+    let worker = tokio::task::spawn_blocking(move || {
+        let result = generate(sink.as_context());
+        // The terminal token goes out and the sink is dropped, which closes
+        // the channel and ends the collector.
+        sink.finish(generation_end(result, limits));
+        result
+    });
+    let (result, collected) = tokio::join!(worker, collect_tokens(rx));
+    Ok((result.context("Błąd wątku generowania")?, collected))
 }
 
 // =============================================================================
@@ -553,10 +898,16 @@ extern "C" fn rust_token_callback(
     prefill_tps: f32,
     completion_tps: f32,
     callback_context: *mut c_void,
-) {
+) -> bool {
     // SAFETY: callback_context to &TokenSink rzutowany na *mut c_void w
     // generate/generate_stream. Zycie ujscia jest gwarantowane przez blok wywolujacy.
     let sink = unsafe { &*(callback_context as *const TokenSink) };
+    if let Some(turn) = &sink.turn {
+        turn.mark_started();
+    }
+    if sink.stopped() {
+        return false;
+    }
 
     let raw = if token_text.is_null() {
         String::new()
@@ -572,14 +923,13 @@ extern "C" fn rust_token_callback(
         .unwrap_or_else(|p| p.into_inner())
         .push(&raw, is_final);
     if !is_final && text.is_empty() && reasoning.is_empty() {
-        return;
+        return sink.consumer_alive();
     }
 
-    // Ignorujemy blad wyslania - moze sie zdarzyc jesli odbiorca zostal porzucony.
-    // Swift nie przekazuje powodu zakonczenia w tym callbacku, wiec finish_reason
-    // zostawiamy None (konsument mapuje finalny token bez bledu na EndOfText).
-    // Liczniki sa niezerowe tylko na tokenie finalnym (Swift liczy prompt/gen).
-    let _ = sink.tx.blocking_send(StreamToken {
+    // Counters are non-zero only on the final piece, which waits for the
+    // return code of `generate` (the finish reason or the error) and goes out
+    // as the one terminal token (`TokenSink::finish`).
+    let piece = StreamToken {
         text,
         reasoning,
         is_final,
@@ -591,7 +941,12 @@ extern "C" fn rust_token_callback(
         completion_tps,
         // MLX nie eksponuje granicy faz dla TTFT - konsument liczy wall-clock.
         ttft_ms: 0,
-    });
+    };
+    if is_final {
+        sink.keep_final(piece);
+        return true;
+    }
+    sink.deliver(piece)
 }
 
 // =============================================================================
@@ -645,10 +1000,7 @@ impl MlxSwiftEngine {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        TokenSink {
-            tx,
-            channels: std::sync::Mutex::new(ChannelStream::new(markers, prompt)),
-        }
+        TokenSink::new(tx, markers, prompt, STREAM_STALL_TIMEOUT)
     }
 
     /// MLX memory budget handed to Swift (MB, 0 = no cap).
@@ -866,19 +1218,19 @@ impl InferenceEngine for MlxSwiftEngine {
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
 
-        // Kanal do zbierania tokenow - bufor wystarczajacy na caly wynik
-        let (tx, mut rx) = mpsc::channel::<StreamToken>(4096);
+        let (tx, rx) = mpsc::channel::<StreamToken>(TOKEN_CHANNEL_CAPACITY);
         let sink = self.token_sink(tx, &prompt);
 
         let start = Instant::now();
 
-        // Wywolaj generate_fn na dedykowanym watku
-        let gen_result = tokio::task::spawn_blocking(move || {
+        let limits = GenerationLimits {
+            max_context_tokens: params.max_context_tokens,
+            memory_budget_mb,
+        };
+        let (gen_result, collected) = generate_collecting(sink, rx, limits, move |sink_ptr| {
             let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
-            let sink_ptr = &sink as *const TokenSink as *mut c_void;
-
-            let result = generate_fn(
+            generate_fn(
                 c_path.as_ptr(),
                 c_prompt.as_ptr(),
                 max_tokens,
@@ -891,50 +1243,22 @@ impl InferenceEngine for MlxSwiftEngine {
                 rust_token_callback,
                 sink_ptr,
                 ctx.as_ptr(),
-            );
-
-            // sink jest dropowany tutaj - zamyka kanal
-            drop(sink);
-            result
+            )
         })
-        .await
-        .context("Błąd wątku generowania")?;
+        .await?;
 
-        if gen_result == MLX_ERR_OUT_OF_MEMORY {
-            anyhow::bail!(
-                "Brak pamięci: kontekst lub model przekracza limit (max_context_tokens={}, memory_budget_mb={}). Zadanie nie zostało wykonane.",
-                params.max_context_tokens,
-                memory_budget_mb
-            );
-        }
-        if gen_result < 0 {
-            anyhow::bail!("Swift MLX: błąd generowania (kod: {})", gen_result);
-        }
+        let stop_reason = generation_end(gen_result, limits).map_err(anyhow::Error::msg)?;
 
-        // Zbierz wszystkie tokeny w jeden string. Liczniki i predkosci faz niesie
-        // WYLACZNIE token finalny (Swift liczy prompt/gen i oddaje realne tempo
-        // z GenerateCompletionInfo) - liczenie wywolan callbacku byloby liczeniem
-        // fragmentow tekstu, nie tokenow.
-        let mut full_text = String::new();
-        let mut reasoning = String::new();
-        let mut chunk_count: u32 = 0;
-        let mut first_token_time: Option<Instant> = None;
-        let mut final_token: Option<StreamToken> = None;
-
-        while let Some(token) = rx.recv().await {
-            let produced = !token.text.is_empty() || !token.reasoning.is_empty();
-            if first_token_time.is_none() && produced {
-                first_token_time = Some(Instant::now());
-            }
-            if produced {
-                chunk_count += 1;
-            }
-            full_text.push_str(&token.text);
-            reasoning.push_str(&token.reasoning);
-            if token.is_final {
-                final_token = Some(token);
-            }
-        }
+        // Liczniki i predkosci faz niesie WYLACZNIE token finalny (Swift liczy
+        // prompt/gen i oddaje realne tempo z GenerateCompletionInfo) - liczenie
+        // wywolan callbacku byloby liczeniem fragmentow tekstu, nie tokenow.
+        let Collected {
+            text: full_text,
+            reasoning,
+            chunk_count,
+            first_token_at: first_token_time,
+            final_token,
+        } = collected;
 
         let total_elapsed = start.elapsed();
         let wall_ttft_ms = first_token_time.map(|t| t.duration_since(start).as_millis() as u64);
@@ -970,7 +1294,7 @@ impl InferenceEngine for MlxSwiftEngine {
             tokens_generated,
             tokens_per_second,
             prompt_tokens: final_token.as_ref().map(|t| t.prompt_tokens).unwrap_or(0),
-            stop_reason: StopReason::EndOfText,
+            stop_reason,
             time_to_first_token_ms: if engine_ttft_ms > 0 {
                 Some(u64::from(engine_ttft_ms))
             } else {
@@ -995,15 +1319,19 @@ impl InferenceEngine for MlxSwiftEngine {
         let max_context_tokens = params.max_context_tokens as i32;
         let memory_budget_mb = self.swift_memory_budget_mb(params.memory_budget_mb);
 
-        // Kanal do streamowania tokenow do callera
-        let (tx, rx) = mpsc::channel::<StreamToken>(256);
+        // The caller reads the receiver while the model writes; dropping it
+        // stops the generation at its next piece.
+        let (tx, rx) = mpsc::channel::<StreamToken>(TOKEN_CHANNEL_CAPACITY);
         let sink = self.token_sink(tx, &prompt);
+        let limits = GenerationLimits {
+            max_context_tokens: params.max_context_tokens,
+            memory_budget_mb,
+        };
 
-        // Uruchom generowanie na dedykowanym watku - tokeny beda streamowane przez kanal
         tokio::task::spawn_blocking(move || {
             let c_path = to_cstring(&model_path);
             let c_prompt = to_cstring(&prompt);
-            let sink_ptr = &sink as *const TokenSink as *mut c_void;
+            let sink_ptr = sink.as_context();
 
             let result = generate_fn(
                 c_path.as_ptr(),
@@ -1020,30 +1348,9 @@ impl InferenceEngine for MlxSwiftEngine {
                 ctx.as_ptr(),
             );
 
-            if result < 0 {
-                // Wyslij token bledu jesli generowanie sie nie powiodlo
-                let msg = if result == MLX_ERR_OUT_OF_MEMORY {
-                    "[BŁĄD: brak pamięci - kontekst/model przekracza limit, zadanie przerwane]"
-                        .to_string()
-                } else {
-                    format!("[BŁĄD: Swift MLX zwrócił kod {}]", result)
-                };
-                let _ = sink.tx.blocking_send(StreamToken {
-                    text: String::new(),
-                    reasoning: String::new(),
-                    is_final: true,
-                    finish_reason: None,
-                    error: Some(msg),
-                    prompt_tokens: 0,
-                    completion_tokens: 0,
-                    prefill_tps: 0.0,
-                    completion_tps: 0.0,
-                    ttft_ms: 0,
-                });
-            }
-
-            // sink jest dropowany tutaj - zamyka kanal
-            drop(sink);
+            // One terminal token: the finish reason or the error, never a
+            // final piece followed by an error piece.
+            sink.finish(generation_end(result, limits));
         });
 
         Ok(rx)
@@ -1112,9 +1419,16 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::{
-        embed_call_error, split_reasoning, ChannelStream, ReasoningMarkers, SplitOutput,
-        EMBED_NOT_LOADED,
+        embed_call_error, generate_collecting, generation_end, rust_token_callback, send_within,
+        split_reasoning, tentaflow_register_mlx_swift, ChannelStream, Delivery, GenerationLimits,
+        ReasoningMarkers, SplitOutput, StopReason, StreamToken, TokenSink, CONSUMER_STALLED,
+        EMBED_NOT_LOADED, MLX_BRIDGE_ABI_VERSION, MLX_ERR_MODEL_NOT_LOADED, MLX_ERR_OUT_OF_MEMORY,
+        MLX_OK_MAX_TOKENS, STREAM_STALL_TIMEOUT, TOKEN_CHANNEL_CAPACITY,
     };
+    use crate::inference::call_turn::{self, CallTurn};
+    use std::ffi::{c_void, CString};
+    use std::time::{Duration, Instant};
+    use tokio::sync::mpsc;
 
     fn gemma() -> ReasoningMarkers {
         ReasoningMarkers {
@@ -1260,6 +1574,268 @@ mod tests {
         assert!(crate::error::is_backend_unavailable_text(&format!(
             "dispatch failed for embedded target: {err:#}"
         )));
+    }
+
+    /// Calls the token callback the way Swift does for one piece.
+    fn swift_emits(sink_ptr: *mut c_void, text: &str, is_final: bool) -> bool {
+        let text = CString::new(text).unwrap();
+        let completion_tokens = if is_final { 7 } else { 0 };
+        rust_token_callback(
+            text.as_ptr(),
+            is_final,
+            0,
+            completion_tokens,
+            0.0,
+            0.0,
+            sink_ptr,
+        )
+    }
+
+    fn sink(capacity: usize, stall: Duration) -> (TokenSink, mpsc::Receiver<StreamToken>) {
+        let (tx, rx) = mpsc::channel(capacity);
+        (TokenSink::new(tx, None, "", stall), rx)
+    }
+
+    /// Regression: a model that loops to its token limit streams far more
+    /// pieces than the channel holds. The generation must finish, with every
+    /// piece collected, instead of parking the generating thread on a full
+    /// channel that is read only after the generation returns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_generation_longer_than_the_channel_completes_with_every_piece() {
+        let pieces = TOKEN_CHANNEL_CAPACITY * 20;
+        let (sink, rx) = sink(TOKEN_CHANNEL_CAPACITY, STREAM_STALL_TIMEOUT);
+        let run = generate_collecting(sink, rx, GenerationLimits::default(), move |sink_ptr| {
+            for _ in 0..pieces {
+                assert!(swift_emits(sink_ptr, "ab", false));
+            }
+            swift_emits(sink_ptr, "", true);
+            0
+        });
+        let (code, collected) = tokio::time::timeout(Duration::from_secs(30), run)
+            .await
+            .expect("the generation must not hang on a full channel")
+            .expect("the generating thread must not fail");
+        assert_eq!(code, 0);
+        assert_eq!(collected.text.len(), pieces * 2);
+        assert_eq!(collected.chunk_count as usize, pieces);
+        let last = collected.final_token.expect("a terminal token");
+        assert_eq!(last.completion_tokens, 7);
+        assert_eq!(last.finish_reason, Some(StopReason::EndOfText));
+    }
+
+    /// Swift returns `MLX_OK_MAX_TOKENS` when the answer ran into its token
+    /// limit; it must reach the consumer as `MaxTokens`, so a cut-off JSON
+    /// answer is repaired instead of read as complete.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_generation_cut_at_the_token_limit_ends_with_max_tokens() {
+        let (sink, rx) = sink(TOKEN_CHANNEL_CAPACITY, STREAM_STALL_TIMEOUT);
+        let (code, collected) =
+            generate_collecting(sink, rx, GenerationLimits::default(), |sink_ptr| {
+                assert!(swift_emits(sink_ptr, "{\"fact\": [[\"a\"", false));
+                swift_emits(sink_ptr, "", true);
+                MLX_OK_MAX_TOKENS
+            })
+            .await
+            .expect("the generating thread must not fail");
+        assert_eq!(code, MLX_OK_MAX_TOKENS);
+        assert_eq!(collected.text, "{\"fact\": [[\"a\"");
+        let last = collected.final_token.expect("a terminal token");
+        assert_eq!(last.finish_reason, Some(StopReason::MaxTokens));
+        assert_eq!(last.error, None);
+        assert_eq!(last.completion_tokens, 7, "the counters survive");
+    }
+
+    /// A generation that failed after Swift's final piece ends with ONE
+    /// terminal token carrying the error, not a clean final token followed by
+    /// an error token the consumer would never read.
+    #[test]
+    fn a_failed_generation_ends_with_one_terminal_token_that_carries_the_error() {
+        let (sink, mut rx) = sink(8, STREAM_STALL_TIMEOUT);
+        let sink_ptr = sink.as_context();
+        assert!(swift_emits(sink_ptr, "abc", false));
+        swift_emits(sink_ptr, "", true);
+        sink.finish(generation_end(-1, GenerationLimits::default()));
+        let mut finals = Vec::new();
+        while let Ok(token) = rx.try_recv() {
+            if token.is_final {
+                finals.push(token);
+            }
+        }
+        assert_eq!(finals.len(), 1, "exactly one terminal token");
+        let error = finals[0].error.clone().expect("the error is on the terminal token");
+        assert!(crate::error::is_request_scoped_failure_text(&error), "{error}");
+        assert_eq!(finals[0].finish_reason, None);
+    }
+
+    /// The return codes are sorted the way a fragment's model call is: a
+    /// failed or out-of-memory generation is that request's own failure, a
+    /// model that is not loaded is not.
+    #[test]
+    fn return_codes_map_to_finish_reasons_and_scoped_errors() {
+        let limits = GenerationLimits::default();
+        assert_eq!(generation_end(0, limits), Ok(StopReason::EndOfText));
+        assert_eq!(
+            generation_end(MLX_OK_MAX_TOKENS, limits),
+            Ok(StopReason::MaxTokens)
+        );
+        for code in [-1, MLX_ERR_OUT_OF_MEMORY] {
+            let error = generation_end(code, limits).expect_err("a failure");
+            assert!(crate::error::is_request_scoped_failure_text(&error), "{error}");
+        }
+        let error = generation_end(MLX_ERR_MODEL_NOT_LOADED, limits).expect_err("a failure");
+        assert!(!crate::error::is_request_scoped_failure_text(&error), "{error}");
+        assert!(!crate::error::is_backend_unavailable_text(&error), "{error}");
+    }
+
+    /// Swift probes the sink right after it takes the generation lock: a
+    /// caller that left while its call waited stops the generation before the
+    /// prefill, and the caller's turn says when the call stopped waiting.
+    #[tokio::test]
+    async fn the_probe_before_prefill_stops_a_call_whose_caller_left_and_marks_it_started() {
+        let turn = CallTurn::new();
+        let (sink, rx) =
+            call_turn::scope(turn.clone(), async { sink(8, STREAM_STALL_TIMEOUT) }).await;
+        assert!(turn.still_queued(), "a sink made for a call queues its turn");
+        let sink_ptr = sink.as_context();
+        assert!(swift_emits(sink_ptr, "", false), "a live caller lets it run");
+        assert!(!turn.still_queued(), "the first callback starts the turn");
+        drop(rx);
+        assert!(!swift_emits(sink_ptr, "", false), "a gone caller stops it");
+    }
+
+    #[test]
+    fn a_bridge_built_against_another_contract_is_refused() {
+        extern "C" fn load(_: *const std::ffi::c_char, _: *mut c_void) -> i32 {
+            0
+        }
+        extern "C" fn unload(_: *const std::ffi::c_char, _: *mut c_void) {}
+        #[allow(clippy::too_many_arguments)]
+        extern "C" fn generate(
+            _: *const std::ffi::c_char,
+            _: *const std::ffi::c_char,
+            _: i32,
+            _: f32,
+            _: f32,
+            _: i32,
+            _: f32,
+            _: i32,
+            _: i32,
+            _: super::TokenCallbackFn,
+            _: *mut c_void,
+            _: *mut c_void,
+        ) -> i32 {
+            0
+        }
+        extern "C" fn info(_: *const std::ffi::c_char, _: *mut c_void) -> *mut std::ffi::c_char {
+            std::ptr::null_mut()
+        }
+        assert!(!tentaflow_register_mlx_swift(
+            MLX_BRIDGE_ABI_VERSION + 1,
+            load,
+            unload,
+            generate,
+            info,
+            std::ptr::null_mut(),
+        ));
+        assert!(!super::is_available(), "a refused bridge registers nothing");
+    }
+
+    /// A caller that gives up (its future, and with it the receiver, is
+    /// dropped) stops the generation instead of leaving it to run into a dead
+    /// channel up to the token limit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_caller_stops_the_generation() {
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<usize>();
+        let (sink, rx) = sink(TOKEN_CHANNEL_CAPACITY, STREAM_STALL_TIMEOUT);
+        let run = generate_collecting(sink, rx, GenerationLimits::default(), move |sink_ptr| {
+            let mut emitted = 0;
+            // Stands in for a model that would otherwise loop forever.
+            while swift_emits(sink_ptr, "x", false) {
+                emitted += 1;
+            }
+            // Later calls (Swift's final piece) are refused without waiting.
+            assert!(!swift_emits(sink_ptr, "", true));
+            stop_tx.send(emitted).unwrap();
+            0
+        });
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), run).await;
+        assert!(
+            cancelled.is_err(),
+            "the endless generation cannot finish by itself"
+        );
+        let emitted =
+            tokio::task::spawn_blocking(move || stop_rx.recv_timeout(Duration::from_secs(10)))
+                .await
+                .unwrap()
+                .expect("the generation must stop once its caller is gone");
+        assert!(emitted > 0);
+    }
+
+    /// A consumer that keeps its receiver but never reads must not hold the
+    /// generating thread (and the bridge's generation lock) forever.
+    #[test]
+    fn a_consumer_that_stops_reading_stops_the_generation_after_the_stall_timeout() {
+        let (sink, mut rx) = sink(4, Duration::from_millis(50));
+        let sink_ptr = sink.as_context();
+        let started = Instant::now();
+        let mut delivered = 0;
+        while swift_emits(sink_ptr, "x", false) {
+            delivered += 1;
+            assert!(delivered <= 3, "a full channel cannot take more pieces");
+        }
+        assert_eq!(delivered, 3, "one slot stays reserved for the terminal token");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let again = Instant::now();
+        assert!(!swift_emits(sink_ptr, "x", false));
+        assert!(
+            again.elapsed() < Duration::from_millis(40),
+            "after a stall the generation is refused at once"
+        );
+        // The stalled stream still ends with a terminal token that says why.
+        swift_emits(sink_ptr, "", true);
+        sink.finish(generation_end(0, GenerationLimits::default()));
+        let tokens: Vec<StreamToken> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(tokens.len(), 4);
+        let last = tokens.last().expect("a terminal token");
+        assert!(last.is_final);
+        assert_eq!(last.error.as_deref(), Some(CONSUMER_STALLED));
+    }
+
+    #[test]
+    fn a_full_channel_that_drains_in_time_delivers() {
+        let (tx, mut rx) = mpsc::channel::<StreamToken>(1);
+        let token = || StreamToken {
+            text: "x".into(),
+            reasoning: String::new(),
+            is_final: false,
+            finish_reason: None,
+            error: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            prefill_tps: 0.0,
+            completion_tps: 0.0,
+            ttft_ms: 0,
+        };
+        assert_eq!(
+            send_within(&tx, token(), Duration::ZERO),
+            Delivery::Delivered
+        );
+        assert_eq!(send_within(&tx, token(), Duration::ZERO), Delivery::Stalled);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let first = rx.blocking_recv();
+            (first, rx)
+        });
+        assert_eq!(
+            send_within(&tx, token(), Duration::from_secs(5)),
+            Delivery::Delivered
+        );
+        let (_, rx) = reader.join().unwrap();
+        drop(rx);
+        assert_eq!(
+            send_within(&tx, token(), Duration::from_secs(5)),
+            Delivery::ConsumerGone
+        );
     }
 
     #[test]

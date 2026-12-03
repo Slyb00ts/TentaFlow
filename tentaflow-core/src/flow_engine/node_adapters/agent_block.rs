@@ -210,6 +210,57 @@ impl AgentNodeAdapter {
     }
 }
 
+/// Block setting `on_error`: `continue` lets the flow go on without the
+/// agent's answer when the agent's run fails (an exhausted answer budget, a
+/// backend error, the agent's own timeout). For a step whose work only adds
+/// to what the flow already holds, such as the research agent of the RAG
+/// search: the answer is then written from the fragments found before it.
+const ON_ERROR_SETTING: &str = "on_error";
+const ON_ERROR_CONTINUE: &str = "continue";
+
+/// Meta key a failed agent run carried over by `on_error = continue` leaves:
+/// `{"node": <block id>, "error": <what failed>}`.
+pub const AGENT_FAILED_META: &str = "agent_failed";
+
+fn continues_on_error(node: &FlowNode) -> bool {
+    node.config.get(ON_ERROR_SETTING).and_then(Value::as_str) == Some(ON_ERROR_CONTINUE)
+}
+
+/// The block's output after a failed agent run it carries over: the input
+/// envelope with an empty answer and the failure in meta, and the failure as
+/// a step of its own on the Events log, since the block itself ends as done.
+async fn failed_run(
+    node: &FlowNode,
+    inputs: &[NodeInput],
+    ctx: &ExecutionContext,
+    error: anyhow::Error,
+) -> FlowEnvelope {
+    let reason = format!("{error:#}");
+    tracing::warn!(node = %node.id, "agent run failed, the flow goes on without it: {reason}");
+    let _ = super::model_call::step(
+        node,
+        ctx,
+        format!("{}/failure", node.id),
+        "failure",
+        || reason.clone(),
+        |_: &()| String::new(),
+        async { Err::<(), _>(anyhow!("agent run failed: {reason}")) },
+    )
+    .await;
+    let mut out = inputs
+        .first()
+        .map(|i| (*i.envelope).clone())
+        .unwrap_or_else(|| (*ctx.initial_envelope).clone());
+    out.payload = FlowValue::Text(String::new());
+    out.meta
+        .insert("agent_exit_reason".into(), Value::String("failed".into()));
+    out.meta.insert(
+        AGENT_FAILED_META.into(),
+        serde_json::json!({ "node": node.id, "error": reason }),
+    );
+    out
+}
+
 #[async_trait]
 impl NodeAdapter for AgentNodeAdapter {
     fn node_type(&self) -> &str {
@@ -236,9 +287,17 @@ impl NodeAdapter for AgentNodeAdapter {
     ) -> Result<FlowEnvelope> {
         let (flow_id, child_input, runner, child_ctx) = self.prepare(node, inputs, ctx).await?;
 
-        let child_final = runner
-            .run(&flow_id, child_input, &child_ctx, 1, false)
-            .await?;
+        let child_final = match runner.run(&flow_id, child_input, &child_ctx, 1, false).await {
+            Ok(child_final) => child_final,
+            // A stopped run (cancelled, past its deadline) stops here whatever
+            // the block says: only the agent's own failure may be carried over.
+            Err(error)
+                if continues_on_error(node) && !super::model_call::run_stopped(ctx) =>
+            {
+                return Ok(failed_run(node, inputs, ctx, error).await);
+            }
+            Err(error) => return Err(error),
+        };
 
         // Codex-review pattern: only the summary returns. The parent keeps its
         // OWN envelope as the base (its context, variables, artifacts) and the
@@ -784,6 +843,102 @@ mod tests {
             .await
             .expect("execute");
         assert_eq!(out.payload.as_text(), Some("the final answer"));
+    }
+
+    /// A harness whose model spent its whole answer budget thinking.
+    struct ExhaustedHarnessAdapter;
+
+    #[async_trait]
+    impl NodeAdapter for ExhaustedHarnessAdapter {
+        fn node_type(&self) -> &str {
+            "exhausted_harness"
+        }
+        fn input_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("text", FlowDataType::Text)]
+        }
+        fn output_ports(&self) -> Vec<PortSpec> {
+            vec![PortSpec::new("text", FlowDataType::Text)]
+        }
+        async fn execute(
+            &self,
+            _node: &FlowNode,
+            _inputs: &[NodeInput],
+            _ctx: &ExecutionContext,
+        ) -> Result<FlowEnvelope> {
+            Err(anyhow!(
+                "llm node 'm1': the model used its whole output budget (max_tokens = 1024) \
+                 before writing an answer or a tool call"
+            ))
+        }
+    }
+
+    /// `on_error = continue` carries a failed agent run over: the flow goes
+    /// on with the input envelope (the fragments found so far), an empty
+    /// answer and the failure noted in meta and on the Events log. Without
+    /// the setting the failure fails the block, and a cancelled run cancels
+    /// whatever the setting says.
+    #[tokio::test]
+    async fn a_failed_run_is_carried_over_only_when_the_block_says_so() {
+        use crate::flow_engine::dispatchers::ProgressEvent;
+        use crate::flow_engine::node_adapter::test_support::CapturingProgress;
+        let pool = db();
+        let flow_id = "aaaaaaaa-agnt-0000-0000-00000000000e";
+        let flow = json!({
+            "nodes": [
+                {"id": "t", "type": "trigger", "config": {}},
+                {"id": "h", "type": "exhausted_harness", "config": {}},
+                {"id": "o", "type": "output", "config": {"format": "text"}}
+            ],
+            "edges": [
+                {"from": "t", "from_port": "text", "to": "h", "to_port": "text"},
+                {"from": "h", "from_port": "text", "to": "o", "to_port": "text"}
+            ]
+        });
+        insert_flow(&pool, flow_id, "exhausted", &flow.to_string(), "active");
+        seed_agent(&pool, "agent-x", "badacz", Some(flow_id), true);
+        let mut registry = build_registry_for_test();
+        registry.register(Arc::new(ExhaustedHarnessAdapter));
+        let registry = Arc::new(registry);
+        let runner: SubflowRunnerSlot = Arc::new(parking_lot::RwLock::new(Some(Arc::new(
+            SubflowRunner::new(pool.clone(), Arc::downgrade(&registry)),
+        ))));
+        let adapter = AgentNodeAdapter::new(service(pool.clone()), runner);
+
+        let mut env = FlowEnvelope::empty();
+        env.payload = FlowValue::Text("context".into());
+        env.meta
+            .insert("rag_accumulated".into(), json!([{"doc_id": "d", "text": "t"}]));
+        let capture = Arc::new(CapturingProgress::new());
+        let mut ctx = stub_ctx();
+        ctx.progress = capture.clone();
+
+        let carried = node(json!({"agent_id": "agent-x", "on_error": "continue"}));
+        let out = adapter
+            .execute(&carried, &[input(env.clone())], &ctx)
+            .await
+            .expect("the failure is carried over");
+        assert_eq!(out.payload.as_text(), Some(""));
+        assert_eq!(out.meta["rag_accumulated"], env.meta["rag_accumulated"]);
+        assert_eq!(out.meta["agent_exit_reason"], "failed");
+        assert_eq!(out.meta[AGENT_FAILED_META]["node"], "ag1");
+        assert!(out.meta[AGENT_FAILED_META]["error"]
+            .as_str()
+            .unwrap()
+            .contains("whole output budget"));
+        assert!(capture.events().iter().any(|(_, e)| matches!(
+            e,
+            ProgressEvent::NodeFinished { node_id, status }
+                if node_id == "ag1/failure" && status == "error"
+        )));
+
+        let plain = node(json!({"agent_id": "agent-x"}));
+        assert!(adapter.execute(&plain, &[input(env.clone())], &ctx).await.is_err());
+
+        ctx.cancel_token.cancel();
+        assert!(
+            adapter.execute(&carried, &[input(env)], &ctx).await.is_err(),
+            "a cancelled run must cancel"
+        );
     }
 
     #[tokio::test]

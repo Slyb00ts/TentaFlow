@@ -12,7 +12,10 @@
 // dropped one by one. An unreadable answer gets ONE repair call that replays
 // the bad answer and asks again; still unreadable marks the fragment
 // `unreadable` instead of failing the document, and only a share above
-// `unreadable_limit` fails it.
+// `unreadable_limit` fails it. A call that failed for its fragment alone
+// (`FragmentCallFailed`: a timeout, a refused request) counts the same way,
+// without a repair call: there is no answer to replay, and a model that ran
+// into the deadline once would only do it again.
 //
 // Results are cached under (sha256 of the fragment text, extractor identity)
 // BEFORE normalization and filtering, written right after each successful
@@ -34,13 +37,14 @@ use sha2::{Digest, Sha256};
 use super::normalize::{normalize, occurs_in, text_sha256};
 use super::prompts::{ner_user_turn, triples_user_turn, REPAIR_PROMPT};
 use super::{
-    ChatModel, ChatReply, ChatRequest, ChatRole, ChatTurn, OpenIeStep, Result, TentaGrafError,
+    ChatModel, ChatReply, ChatRequest, ChatRole, ChatTurn, FragmentCallFailed, OpenIeStep, Result,
+    TentaGrafError,
 };
 use crate::db::DbPool;
 
 /// Version of the parsing rules. Part of the extractor identity: a parser that
 /// reads answers differently must not reuse results cached by another one.
-pub const PARSER_VERSION: &str = "openie_parser_v1";
+pub const PARSER_VERSION: &str = "openie_parser_v2";
 
 /// One-shot example of a step, replayed as real user/assistant turns.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -137,7 +141,8 @@ impl Extractor {
 pub enum OpenIeState {
     /// Both steps answered readably.
     Ok,
-    /// An answer stayed unreadable after the repair call.
+    /// An answer stayed unreadable after the repair call, or a call failed for
+    /// this fragment alone.
     Unreadable,
     /// The entity step found nothing, so the triple step was not called
     /// (its "at least one listed entity" rule cannot be met).
@@ -181,6 +186,24 @@ impl Extraction {
     }
 }
 
+/// Answer limit of the entity step in the factory extractor. A reasoning
+/// model (Qwen3, DeepSeek, high reasoning effort) spends most of it thinking
+/// before the list, so a smaller limit cuts the answer before it starts.
+pub const NER_MAX_TOKENS: u32 = 16_000;
+
+/// Answer limit of the triple step in the factory extractor, sized for a
+/// reasoning model like [`NER_MAX_TOKENS`]. An answer cut there is still read
+/// (`repair_truncated_json`).
+pub const TRIPLES_MAX_TOKENS: u32 = 16_000;
+
+/// Entity step limits earlier builds seeded; a row still holding one was never
+/// tuned by an admin and takes [`NER_MAX_TOKENS`].
+pub const NER_SEEDED_MAX_TOKENS: &[u32] = &[2048];
+
+/// Triple step limits earlier builds seeded; a row still holding one was never
+/// tuned by an admin and takes [`TRIPLES_MAX_TOKENS`].
+pub const TRIPLES_SEEDED_MAX_TOKENS: &[u32] = &[4096, 1536];
+
 /// Limits of the OpenIE stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenIeSettings {
@@ -219,9 +242,10 @@ pub struct OpenIeOutcome {
 
 /// Extracts entities and triples of every fragment of document `doc_id` (its
 /// `source_files.file_id`). Cache hits call no model; every fresh readable
-/// result is cached immediately. Fails on the first model error (finished
-/// fragments stay cached), when the source file was deleted meanwhile, and
-/// when the share of unreadable fragments exceeds `settings.unreadable_limit`.
+/// result is cached immediately. Fails on the first model error that is not
+/// the fragment's own (an outage, a stopped run; finished fragments stay
+/// cached), when the source file was deleted meanwhile, and when the share of
+/// unreadable fragments exceeds `settings.unreadable_limit`.
 pub async fn extract(
     db: &DbPool,
     model: &dyn ChatModel,
@@ -359,7 +383,26 @@ async fn run_fragment(
     })
 }
 
-/// One step with at most one repair call. `None` = unreadable after repair.
+/// One model call. `None` = the call failed for this fragment alone.
+async fn call(model: &dyn ChatModel, request: ChatRequest<'_>) -> Result<Option<ChatReply>> {
+    match model.chat(request).await {
+        Ok(reply) => Ok(Some(reply)),
+        Err(error) if error.downcast_ref::<FragmentCallFailed>().is_some() => {
+            // The error text is the backend's, never the fragment's content.
+            tracing::warn!(
+                step = request.step.as_str(),
+                fragment = request.fragment,
+                attempt = request.attempt,
+                "TentaGraf: {error:#}; the fragment counts as unreadable"
+            );
+            Ok(None)
+        }
+        Err(error) => Err(TentaGrafError::Model(error)),
+    }
+}
+
+/// One step with at most one repair call. `None` = unreadable after repair,
+/// or a call of the step failed for this fragment alone.
 async fn ask<T>(
     model: &dyn ChatModel,
     step: OpenIeStep,
@@ -369,16 +412,16 @@ async fn ask<T>(
     parse: impl Fn(&ChatReply) -> Option<T>,
 ) -> Result<(Option<T>, usize)> {
     let mut turns = prompt.turns(user);
-    let first = model
-        .chat(ChatRequest {
-            step,
-            fragment,
-            attempt: 0,
-            prompt,
-            turns: &turns,
-        })
-        .await
-        .map_err(TentaGrafError::Model)?;
+    let request = ChatRequest {
+        step,
+        fragment,
+        attempt: 0,
+        prompt,
+        turns: &turns,
+    };
+    let Some(first) = call(model, request).await? else {
+        return Ok((None, 1));
+    };
     if let Some(parsed) = parse(&first) {
         return Ok((Some(parsed), 1));
     }
@@ -390,17 +433,15 @@ async fn ask<T>(
         role: ChatRole::User,
         content: REPAIR_PROMPT.to_string(),
     });
-    let second = model
-        .chat(ChatRequest {
-            step,
-            fragment,
-            attempt: 1,
-            prompt,
-            turns: &turns,
-        })
-        .await
-        .map_err(TentaGrafError::Model)?;
-    Ok((parse(&second), 2))
+    let request = ChatRequest {
+        step,
+        fragment,
+        attempt: 1,
+        prompt,
+        turns: &turns,
+    };
+    let second = call(model, request).await?;
+    Ok((second.as_ref().and_then(parse), 2))
 }
 
 /// Drops copies of the example and oversized elements, then caps the counts.
@@ -530,9 +571,7 @@ pub fn parse_ner(answer: &str, truncated: bool) -> Option<Vec<String>> {
 }
 
 /// Triple list of an answer: the `triples` list of the first JSON object
-/// carrying it. Items that are not lists of exactly three scalars are dropped;
-/// numbers and booleans become strings; duplicates are removed keeping the
-/// first. `None` = unreadable.
+/// carrying it, read by the shapes `triple_list` accepts. `None` = unreadable.
 pub fn parse_triples(answer: &str, truncated: bool) -> Option<Vec<[String; 3]>> {
     triple_list(answer, truncated, "triples")
 }
@@ -543,29 +582,59 @@ pub fn parse_filtered_facts(answer: &str, truncated: bool) -> Option<Vec<[String
     triple_list(answer, truncated, "fact")
 }
 
+/// The triples of an answer. The list is the `field` list of the first JSON
+/// object carrying it; without one, the first JSON value that is a list, or
+/// an object whose single key holds a list (whatever the key is called). A
+/// triple is a list of three scalars, or an object of exactly three scalar
+/// values taken in the order written (whatever the keys are called); a list
+/// of three scalars standing where the list of triples should be is one
+/// triple. Numbers and booleans become strings; other items are dropped;
+/// duplicates are removed keeping the first. A list found without the field
+/// that holds items but no triple at all is unreadable, not "no facts".
 fn triple_list(answer: &str, truncated: bool, field: &str) -> Option<Vec<[String; 3]>> {
     let answer = prepared(answer, truncated);
-    let FieldSearch::Found(items) = first_list_field(&answer, field) else {
-        return None;
+    let (items, by_field) = match first_list_field(&answer, field) {
+        FieldSearch::Found(items) => (items, true),
+        FieldSearch::NotList => return None,
+        FieldSearch::Absent => (first_list(&answer)?, false),
+    };
+    let items = match flat_triple(&items) {
+        Some(triple) => vec![Json::List(triple)],
+        None => items,
     };
     let mut seen = HashSet::new();
-    Some(
-        items
-            .iter()
-            .filter_map(|item| {
-                let parts = item.as_array()?;
-                if parts.len() != 3 {
-                    return None;
-                }
-                let mut triple: [String; 3] = Default::default();
-                for (slot, part) in triple.iter_mut().zip(parts) {
-                    *slot = scalar(part)?.trim().to_string();
-                }
-                Some(triple)
-            })
-            .filter(|t| seen.insert(t.clone()))
-            .collect(),
-    )
+    let triples: Vec<[String; 3]> = items
+        .iter()
+        .filter_map(triple_of)
+        .filter(|t| seen.insert(t.clone()))
+        .collect();
+    if !by_field && triples.is_empty() && !items.is_empty() {
+        return None;
+    }
+    Some(triples)
+}
+
+/// Three scalars standing as a whole list: one triple written without the
+/// list around it.
+fn flat_triple(items: &[Json]) -> Option<Vec<Json>> {
+    (items.len() == 3 && items.iter().all(|item| scalar(item).is_some())).then(|| items.to_vec())
+}
+
+/// One triple: a list of three scalars, or an object of three scalar values.
+fn triple_of(item: &Json) -> Option<[String; 3]> {
+    let parts: Vec<&Json> = match item {
+        Json::List(parts) => parts.iter().collect(),
+        Json::Object(fields) => fields.iter().map(|(_, value)| value).collect(),
+        Json::Scalar(_) => return None,
+    };
+    if parts.len() != 3 {
+        return None;
+    }
+    let mut triple: [String; 3] = Default::default();
+    for (slot, part) in triple.iter_mut().zip(parts) {
+        *slot = scalar(part)?.trim().to_string();
+    }
+    Some(triple)
 }
 
 fn prepared(answer: &str, truncated: bool) -> String {
@@ -576,8 +645,83 @@ fn prepared(answer: &str, truncated: bool) -> String {
     }
 }
 
+/// A decoded JSON value that keeps an object's keys in the order they were
+/// written, whatever features `serde_json` was built with: a triple written
+/// as an object of three fields is read in the model's order.
+#[derive(Debug, Clone)]
+enum Json {
+    Scalar(Value),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl<'de> serde::Deserialize<'de> for Json {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Json;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::Bool(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::from(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::from(v)))
+            }
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::from(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::String(v.to_string())))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::String(v)))
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::Null))
+            }
+            fn visit_none<E>(self) -> std::result::Result<Json, E> {
+                Ok(Json::Scalar(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Json, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(Json::List(items))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Json, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(entry) = map.next_entry::<String, Json>()? {
+                    fields.push(entry);
+                }
+                Ok(Json::Object(fields))
+            }
+        }
+        deserializer.deserialize_any(Visit)
+    }
+}
+
+/// The JSON value that starts at byte `start` of `text`, if one does, and
+/// the byte where it ends.
+fn json_at(text: &str, start: usize) -> Option<(Json, usize)> {
+    let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Json>();
+    let value = values.next()?.ok()?;
+    Some((value, start + values.byte_offset()))
+}
+
 enum FieldSearch {
-    Found(Vec<Value>),
+    Found(Vec<Json>),
     NotList,
     Absent,
 }
@@ -587,10 +731,9 @@ enum FieldSearch {
 /// search: the field may sit in an object nested inside it.
 fn first_list_field(text: &str, field: &str) -> FieldSearch {
     for (start, _) in text.match_indices('{') {
-        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
-        if let Some(Ok(Value::Object(map))) = values.next() {
-            match map.get(field) {
-                Some(Value::Array(items)) => return FieldSearch::Found(items.clone()),
+        if let Some((Json::Object(fields), _)) = json_at(text, start) {
+            match fields.into_iter().find(|(key, _)| key == field) {
+                Some((_, Json::List(items))) => return FieldSearch::Found(items),
                 Some(_) => return FieldSearch::NotList,
                 None => {}
             }
@@ -599,23 +742,50 @@ fn first_list_field(text: &str, field: &str) -> FieldSearch {
     FieldSearch::Absent
 }
 
-fn bare_string_list(text: &str) -> Option<Vec<Value>> {
+/// The first JSON value in `text` that is a list, or an object whose single
+/// key holds a list, as that list. The value must stand on its own: one
+/// followed by a separator or a closing bracket is an element of a larger
+/// value that did not decode (a cut-off answer), and reading a part of it
+/// would pass a broken answer off as a complete one.
+fn first_list(text: &str) -> Option<Vec<Json>> {
+    text.match_indices(['[', '{'])
+        .find_map(|(start, _)| {
+            let (value, end) = json_at(text, start)?;
+            let nested = matches!(
+                text[end..].trim_start().chars().next(),
+                Some(',' | ']' | '}' | ':')
+            );
+            (!nested).then_some(value)
+        })
+        .and_then(|value| match value {
+            Json::List(items) => Some(items),
+            Json::Object(mut fields) if fields.len() == 1 => match fields.pop() {
+                Some((_, Json::List(items))) => Some(items),
+                _ => None,
+            },
+            _ => None,
+        })
+}
+
+fn bare_string_list(text: &str) -> Option<Vec<Json>> {
     let mut body = text.trim();
     if body.len() >= 6 && body.starts_with("```") && body.ends_with("```") {
         body = body[3..body.len() - 3].trim_start();
         body = body.strip_prefix("json").unwrap_or(body).trim();
     }
-    match serde_json::from_str::<Value>(body).ok()? {
-        Value::Array(items) if items.iter().all(Value::is_string) => Some(items),
+    match serde_json::from_str::<Json>(body).ok()? {
+        Json::List(items) if items.iter().all(|i| matches!(i, Json::Scalar(Value::String(_)))) => {
+            Some(items)
+        }
         _ => None,
     }
 }
 
-fn scalar(value: &Value) -> Option<String> {
+fn scalar(value: &Json) -> Option<String> {
     match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
+        Json::Scalar(Value::String(s)) => Some(s.clone()),
+        Json::Scalar(Value::Number(n)) => Some(n.to_string()),
+        Json::Scalar(Value::Bool(b)) => Some(b.to_string()),
         _ => None,
     }
 }

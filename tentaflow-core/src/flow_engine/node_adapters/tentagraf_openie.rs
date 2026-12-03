@@ -32,7 +32,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::knowledge::{KnowledgeAccess, KnowledgeScope};
 use crate::services::tentagraf::openie::{self, Extraction, Extractor, OpenIeSettings, StepPrompt};
 use crate::services::tentagraf::{
-    prompts, ChatModel, ChatReply, ChatRequest, ChatRole, OpenIeStep,
+    fragment_call_error, prompts, ChatModel, ChatReply, ChatRequest, ChatRole, OpenIeStep,
 };
 
 pub const NODE_TYPE: &str = "tentagraf_openie";
@@ -44,8 +44,9 @@ pub const META_TENTAGRAF_ENABLED: &str = "tentagraf_enabled";
 /// Chat alias used when nothing more specific names a model.
 pub const DEFAULT_CHAT_MODEL: &str = "rag-llm";
 
-/// Default deadline of one model call (seconds).
-pub(crate) const DEFAULT_CALL_TIMEOUT_SECS: usize = 600;
+/// Default deadline of one model call (seconds). A reasoning model thinks
+/// through most of a 16000-token answer limit before it answers.
+pub(crate) const DEFAULT_CALL_TIMEOUT_SECS: usize = 1000;
 
 /// Whether TentaGraf is switched on for this run: the block's own config
 /// first, then the envelope, then on.
@@ -155,13 +156,13 @@ pub(crate) fn factory_agent(step: OpenIeStep) -> BlockAgent {
             prompts::NER_SYSTEM_PROMPT,
             prompts::ner_user_turn(prompts::EXAMPLE_FRAGMENT),
             prompts::NER_EXAMPLE_ANSWER,
-            2048,
+            openie::NER_MAX_TOKENS,
         ),
         OpenIeStep::Triples => (
             prompts::TRIPLES_SYSTEM_PROMPT,
             prompts::triples_user_turn(prompts::EXAMPLE_FRAGMENT, prompts::EXAMPLE_ENTITIES),
             prompts::TRIPLES_EXAMPLE_ANSWER,
-            4096,
+            openie::TRIPLES_MAX_TOKENS,
         ),
     };
     BlockAgent {
@@ -232,7 +233,9 @@ pub(crate) fn call_id(block_id: &str, request: &ChatRequest<'_>) -> String {
 }
 
 /// The run's model dispatcher as a TentaGraf chat model: every call is a step
-/// on the Events log with its own deadline.
+/// on the Events log with its own deadline. A call that times out or fails on
+/// its own costs only its fragment (counted unreadable); an outage or a
+/// stopped run still fails the block, so the ingest waits and retries.
 struct FlowChatModel<'a> {
     node: &'a FlowNode,
     envelope: &'a FlowEnvelope,
@@ -265,7 +268,8 @@ impl ChatModel for FlowChatModel<'_> {
             &call,
             messages(&request),
         )
-        .await?;
+        .await
+        .map_err(|e| fragment_call_error(e, model_call::run_stopped(self.ctx)))?;
         Ok(ChatReply {
             text: response.content,
             truncated: response.finish_reason == FinishReason::Length,

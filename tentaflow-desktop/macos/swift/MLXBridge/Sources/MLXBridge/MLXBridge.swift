@@ -416,8 +416,10 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     }
 
     /// Generuje tekst z callbackiem na każdy token. Synchroniczne.
-    /// Zwraca kod: 0=OK, -1=blad generyczny, -10=brak pamieci/przekroczony
-    /// kontekst (guard przerwal zanim doszlo do OOM). maxContextTokens=0 i
+    /// Zwraca kod: 0=OK, 1=OK ale uciete na max_tokens/limicie kontekstu,
+    /// -1=blad generyczny, -2=model niezaladowany, -20=wywolujacy odszedl przed
+    /// prefillem, -10=brak pamieci/przekroczony kontekst (guard przerwal zanim
+    /// doszlo do OOM). maxContextTokens=0 i
     /// memoryBudgetMB=0 wylaczaja odpowiednie limity (zachowanie jak wczesniej).
     public func generate(
         modelPath: String,
@@ -434,12 +436,18 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         // Liczniki i prędkości faz są niezerowe tylko na finalnym wywołaniu
         // (isFinal=true). prefillTps/decodeTps pochodzą z realnych pomiarów MLX
         // (GenerateCompletionInfo), nie z wall-clock TTFT.
-        tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Void
+        tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Bool
     ) -> Int32 {
         // Queue behind a running generation BEFORE resolving the model, so
         // the foreign-memory figure below describes this generation's turn.
         generationLock.lock()
         defer { generationLock.unlock() }
+        // The call may have waited here behind another generation; a caller
+        // that left meanwhile answers false and nothing is computed for it.
+        if !tokenCallback("", false, 0, 0, 0, 0) {
+            print("[MLXBridge] Generowanie pominiete: wywolujacy juz nie czeka")
+            return -20
+        }
 
         stateLock.lock()
         let loaded = llmModels[modelPath]
@@ -449,7 +457,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         stateLock.unlock()
         guard let container = loaded?.container, let outputRules = loaded?.outputRules else {
             print("[MLXBridge] Model nie jest zaladowany: \(modelPath)")
-            return -1
+            return -2
         }
 
         print("[MLXBridge] Generowanie: max_tokens=\(maxTokens), temp=\(temperature), topP=\(topP), topK=\(topK), repeatPenalty=\(repeatPenalty), maxCtx=\(maxContextTokens), budgetMB=\(memoryBudgetMB)")
@@ -545,6 +553,9 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     // Licznik wygenerowanych tokenow (perform-scope, jak lastOutput)
                     // - mutowany w @Sendable token-closure, zwracany na koncu.
                     var genCount = 0
+                    // Set when the answer ended at max_tokens or at the
+                    // context cap, not at an end-of-turn (return code 1).
+                    var hitLimit = false
                     let sampler = RecordingSampler(base: parameters.sampler())
                     let processor: LogitProcessor? =
                         outputRules.suppressedTokens.isEmpty
@@ -569,12 +580,19 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                         // text keeps the model's reasoning markers: the core
                         // splits it into reasoning and answer.
                         let fullText = context.tokenizer.decode(tokenIds: tokens)
+                        // false = nobody takes the output any more (the caller
+                        // was dropped or stopped reading): stop here instead of
+                        // generating into a dead channel up to max_tokens.
+                        var consumed = true
                         if fullText.count > lastOutput.count {
                             let newPart = String(fullText.dropFirst(lastOutput.count))
-                            tokenCallback(newPart, false, 0, 0, 0, 0)
+                            consumed = tokenCallback(newPart, false, 0, 0, 0, 0)
                         }
                         lastOutput = fullText
                         genCount = tokens.count
+                        if !consumed {
+                            return .stop
+                        }
 
                         for stop in stopStrings {
                             if fullText.contains(stop) {
@@ -583,9 +601,14 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                         }
                         // Cap kontekstu wyliczony z budzetu pamieci (prompt+gen).
                         if maxContextTokens > 0 && promptCount + tokens.count >= maxContextTokens {
+                            hitLimit = true
                             return .stop
                         }
-                        return tokens.count >= maxTokens ? .stop : .more
+                        if tokens.count >= maxTokens {
+                            hitLimit = true
+                            return .stop
+                        }
+                        return .more
                     }
                     if memExceeded {
                         promptCaches.dropAll()
@@ -606,15 +629,18 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     print("[MLXBridge] Prompt cache: \(sharedCount) of \(promptCount) prompt tokens reused")
                     // Realne prędkości faz z MLX: promptTokensPerSecond = prefill,
                     // tokensPerSecond = decode. Dużo dokładniejsze niż wall-clock.
-                    return (promptCount, genCount, info.promptTokensPerSecond, info.tokensPerSecond)
+                    return (promptCount, genCount, info.promptTokensPerSecond, info.tokensPerSecond, hitLimit)
                 }
 
-                tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
-                resultCode = 0
+                // The final piece carries the counters only; the return code
+                // says how the generation ended (1 = cut at the token limit).
+                _ = tokenCallback("", true, counts.0, counts.1, counts.2, counts.3)
+                resultCode = counts.4 ? 1 : 0
                 print("[MLXBridge] Generowanie zakonczone: \(URL(filePath: modelPath).lastPathComponent) prompt=\(counts.0) tok, prefill=\(Int(counts.2)) tok/s, wygenerowano=\(counts.1) tok, decode=\(Int(counts.3)) tok/s")
             } catch {
                 print("[MLXBridge] Blad generowania: \(error)")
-                tokenCallback("", true, 0, 0, 0, 0)
+                // No final piece here: Rust turns the return code into the one
+                // terminal token that carries the error.
                 // Przekroczony kontekst albo blad alokacji pod twardym budzetem
                 // -> raportuj jako brak pamieci; inne bledy jako generyczne.
                 if error is MLXContextBudgetExceeded || budgetBytes > 0 {
@@ -766,6 +792,14 @@ private struct MLXContextBudgetExceeded: Error {}
 
 /// Zwraca surowy pointer na singleton silnika. Rust przekazuje go jako
 /// `context` do każdego z czterech callbacków poniżej.
+/// Version of the C contract with the Rust core (`MLX_BRIDGE_ABI_VERSION` in
+/// mlx_swift_bridge.rs). Bump both together on any change to a signature or to
+/// the meaning of a return code; the core refuses a bridge of another version.
+@_cdecl("MLXBridge_abiVersion")
+public func MLXBridge_abiVersion() -> UInt32 {
+    return 2
+}
+
 @_cdecl("MLXBridge_getContext")
 public func MLXBridge_getContext() -> UnsafeMutableRawPointer {
     return Unmanaged.passUnretained(MLXBridgeEngine.shared).toOpaque()
@@ -815,7 +849,7 @@ public func MLXBridge_generate(
     repeatPenalty: Float,
     maxContextTokens: Int32,
     memoryBudgetMB: Int32,
-    tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Void)?,
+    tokenCallback: (@convention(c) (UnsafePointer<CChar>?, Bool, UInt32, UInt32, Float, Float, UnsafeMutableRawPointer?) -> Bool)?,
     callbackContext: UnsafeMutableRawPointer?,
     context: UnsafeMutableRawPointer?
 ) -> Int32 {

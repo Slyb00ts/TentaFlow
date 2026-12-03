@@ -19,6 +19,7 @@ use crate::flow_engine::dispatchers::ProgressEvent;
 use crate::flow_engine::envelope::{ChatMessage, FlowEnvelope};
 use crate::flow_engine::node_adapter::ExecutionContext;
 use crate::flow_engine::types::FlowNode;
+use crate::inference::call_turn::{self, CallTurn};
 
 /// What one chat call of a block sends besides its messages.
 #[derive(Debug, Clone)]
@@ -30,6 +31,16 @@ pub(crate) struct ChatCall {
     /// Longest this one call may take; the run's own deadline still wins when
     /// it is earlier.
     pub timeout: Duration,
+}
+
+/// Whether the run itself is over: cancelled, or past its own deadline. A
+/// model call that failed then failed because of the run, not because of what
+/// it was asked, so a block must not carry on with its next call.
+pub(crate) fn run_stopped(ctx: &ExecutionContext) -> bool {
+    ctx.cancel_token.is_cancelled()
+        || ctx
+            .effective_deadline()
+            .is_some_and(|deadline| Instant::now() >= deadline)
 }
 
 /// Reports `work` as the step `step_id` of `node` on the Events log. `input`
@@ -125,8 +136,7 @@ async fn send(
     req.temperature = call.temperature;
     req.max_tokens = call.max_tokens;
     req.reasoning_effort = call.reasoning_effort.clone();
-    let call_deadline = Instant::now() + call.timeout;
-    req.deadline = Some(ctx.deadline.map_or(call_deadline, |d| d.min(call_deadline)));
+    req.deadline = Some(call_deadline(ctx, call.timeout));
     req.cancel_token = ctx.cancel_token.clone();
     req.user_id = ctx.user_id.clone();
     req.user_role = ctx.user_role.clone();
@@ -139,12 +149,155 @@ async fn send(
     req.correlation_id = ctx.correlation_id.clone();
     // The dispatcher honours the deadline on the way to a backend; the timer
     // here also bounds a backend that accepted the request and went silent.
-    match tokio::time::timeout(call.timeout, ctx.llm.execute_chat(req)).await {
-        Ok(result) => result,
-        Err(_) => Err(anyhow!(
-            "{}: model call exceeded {} s",
-            node.node_type,
-            call.timeout.as_secs()
-        )),
+    let turn = CallTurn::new();
+    let result = tokio::time::timeout(
+        call.timeout,
+        call_turn::scope(turn.clone(), ctx.llm.execute_chat(req)),
+    )
+    .await;
+    result.unwrap_or_else(|_| Err(call_timeout_error(&node.node_type, call.timeout, &turn)))
+}
+
+/// Deadline of one call: its own timeout, or the run's deadline (including
+/// the time it spent waiting for a person) when that comes first - the same
+/// deadline [`run_stopped`] reads.
+fn call_deadline(ctx: &ExecutionContext, timeout: Duration) -> Instant {
+    let own = Instant::now() + timeout;
+    ctx.effective_deadline().map_or(own, |run| run.min(own))
+}
+
+/// The error of a call whose timer fired. A call its engine never started
+/// (it waited behind another generation the whole time) says nothing about
+/// what it was asked: it is a busy backend, waited for like any other. One
+/// that ran out of time while computing is the call's own timeout.
+pub(crate) fn call_timeout_error(what: &str, timeout: Duration, turn: &CallTurn) -> anyhow::Error {
+    if turn.still_queued() {
+        anyhow!(
+            "{}: {what}: the model call waited {} s for its engine and never started",
+            crate::error::BACKEND_BUSY_CODE,
+            timeout.as_secs()
+        )
+    } else {
+        anyhow!(
+            "{}: {what}: model call exceeded {} s",
+            crate::error::MODEL_CALL_TIMEOUT_CODE,
+            timeout.as_secs()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use anyhow::Result;
+    use async_trait::async_trait;
+    use futures::stream::BoxStream;
+
+    use super::{send, ChatCall};
+    use crate::flow_engine::dispatchers::llm::{LlmDispatcher, LlmRequest, LlmResponse};
+    use crate::flow_engine::envelope::{FlowEnvelope, LlmStreamChunk};
+    use crate::flow_engine::node_adapter::test_support::stub_ctx;
+    use crate::flow_engine::types::FlowNode;
+    use crate::inference::call_turn;
+
+    /// What the engine behind the dispatcher does with a call.
+    enum Engine {
+        /// Records the deadline the call carries and refuses it.
+        RecordDeadline(Arc<parking_lot::Mutex<Option<Instant>>>),
+        /// Waits in its queue and never takes the call.
+        StaysQueued,
+        /// Takes the call and never answers.
+        StartsAndHangs,
+    }
+
+    #[async_trait]
+    impl LlmDispatcher for Engine {
+        async fn execute_chat(&self, req: LlmRequest) -> Result<LlmResponse> {
+            match self {
+                Engine::RecordDeadline(seen) => {
+                    *seen.lock() = req.deadline;
+                    anyhow::bail!("recorded")
+                }
+                Engine::StaysQueued => {
+                    call_turn::current().expect("the block opens a turn").mark_queued();
+                    std::future::pending().await
+                }
+                Engine::StartsAndHangs => {
+                    let turn = call_turn::current().expect("the block opens a turn");
+                    turn.mark_queued();
+                    turn.mark_started();
+                    std::future::pending().await
+                }
+            }
+        }
+        async fn stream_chat(
+            &self,
+            _req: LlmRequest,
+        ) -> Result<BoxStream<'static, Result<LlmStreamChunk>>> {
+            unreachable!("the block streams nothing")
+        }
+    }
+
+    fn node() -> FlowNode {
+        serde_json::from_value(serde_json::json!({"id": "openie", "type": "tentagraf_openie"}))
+            .expect("node")
+    }
+
+    fn call(timeout: Duration) -> ChatCall {
+        ChatCall {
+            model: "rag-llm".into(),
+            temperature: None,
+            max_tokens: None,
+            reasoning_effort: None,
+            timeout,
+        }
+    }
+
+    /// The run's deadline grows by the time it waited for a person; a call
+    /// must carry that deadline, the one `run_stopped` reads, not the bare
+    /// starting one (which would cut the call short after an `ask_user`).
+    #[tokio::test]
+    async fn a_call_carries_the_run_deadline_extended_by_human_waits() {
+        let seen = Arc::new(parking_lot::Mutex::new(None));
+        let mut ctx = stub_ctx();
+        ctx.llm = Arc::new(Engine::RecordDeadline(seen.clone()));
+        let base = Instant::now() + Duration::from_secs(10);
+        ctx.deadline = Some(base);
+        ctx.deadline_extension_ms.store(60_000, Ordering::Relaxed);
+
+        let _ = send(&node(), &FlowEnvelope::empty(), &ctx, &call(Duration::from_secs(600)), vec![]).await;
+        let deadline = seen.lock().expect("the call carries a deadline");
+        assert_eq!(deadline, base + Duration::from_secs(60));
+
+        // The call's own timeout still wins when it comes first.
+        let _ = send(&node(), &FlowEnvelope::empty(), &ctx, &call(Duration::from_secs(1)), vec![]).await;
+        let deadline = seen.lock().expect("the call carries a deadline");
+        assert!(deadline < base, "the per-call timeout is the earlier deadline");
+    }
+
+    /// A call that waited behind another generation for its whole time was
+    /// never computed: a busy backend, which the ingest waits for. One that
+    /// started and ran out of time is the call's own timeout.
+    #[tokio::test]
+    async fn a_timeout_in_the_engine_queue_is_a_busy_backend_not_the_calls_own() {
+        let mut ctx = stub_ctx();
+        ctx.llm = Arc::new(Engine::StaysQueued);
+        let queued = send(&node(), &FlowEnvelope::empty(), &ctx, &call(Duration::from_millis(30)), vec![])
+            .await
+            .expect_err("the call never answers");
+        let text = format!("{queued:#}");
+        assert!(crate::error::is_backend_unavailable_text(&text), "{text}");
+        assert!(!crate::error::is_request_scoped_failure_text(&text), "{text}");
+
+        ctx.llm = Arc::new(Engine::StartsAndHangs);
+        let started = send(&node(), &FlowEnvelope::empty(), &ctx, &call(Duration::from_millis(30)), vec![])
+            .await
+            .expect_err("the call never answers");
+        let text = format!("{started:#}");
+        assert!(crate::error::is_request_scoped_failure_text(&text), "{text}");
+        assert!(!crate::error::is_backend_unavailable_text(&text), "{text}");
     }
 }

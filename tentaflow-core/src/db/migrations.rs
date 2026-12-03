@@ -1383,6 +1383,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "drop_graph_collections",
             MigrationStep::RustSelfManaged(drop_graph_collections),
         ),
+        (
+            221,
+            "tentagraf_saved_rag_flows",
+            MigrationStep::Rust(rewire_saved_rag_flows),
+        ),
     ]
 }
 
@@ -1657,23 +1662,28 @@ fn rename_knowledge_tools(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A stored flow graph (`flows` / `flow_versions`.flow_json) under the v218
-/// names. Sync applies it to every replicated flow, because an operation
-/// captured before a peer ran v218 can still be waiting in an outbox or inbox
-/// and would otherwise write the old names back after the upgrade. Idempotent;
-/// JSON that does not parse, or needs no rename, is returned unchanged.
-pub(crate) fn knowledge_flow_json(flow_json: String) -> String {
+/// A stored flow graph (`flows` / `flow_versions`.flow_json) of the flow
+/// `flow_id` under the v218 names and with the v221 rewiring of the factory
+/// RAG flows (TentaGraf, the search's sub-query loop). Sync
+/// applies it to every replicated flow and flow version, because an operation
+/// captured before a peer ran those rungs can still be waiting in an outbox or
+/// inbox and would otherwise write the old graph back after the upgrade.
+/// Idempotent; JSON that does not parse, or needs no change, is returned
+/// unchanged.
+pub(crate) fn upgraded_flow_json(flow_id: &str, flow_json: String) -> String {
     let Ok(mut flow) = serde_json::from_str::<serde_json::Value>(&flow_json) else {
         return flow_json;
     };
-    if !knowledge_flow(&mut flow) {
+    let renamed = knowledge_flow(&mut flow);
+    let rewired = tentagraf_saved_flow(flow_id, &mut flow);
+    if !renamed && !rewired {
         return flow_json;
     }
     serde_json::to_string(&flow).unwrap_or(flow_json)
 }
 
 /// An agent's tool list (`agents.tools_json`) under the v218 names, for the
-/// same reason as [`knowledge_flow_json`]; unchanged when nothing is renamed.
+/// same reason as [`upgraded_flow_json`]; unchanged when nothing is renamed.
 pub(crate) fn knowledge_agent_tools(tools_json: String) -> String {
     knowledge_tool_list(&tools_json).unwrap_or(tools_json)
 }
@@ -1792,6 +1802,519 @@ fn knowledge_flow(flow: &mut serde_json::Value) -> bool {
         }
     }
     changed
+}
+
+/// The factory ingest flow (`core:rag-ingest`).
+const RAG_INGEST_FLOW_ID: &str = "00000000-0000-4000-8000-000000000050";
+
+/// The factory search flow (`core:rag-agentic`).
+const RAG_AGENTIC_FLOW_ID: &str = "00000000-0000-4000-8000-000000000053";
+
+/// The TentaGraf fact filter agent the factory search flow names.
+const TENTAGRAF_FILTER_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009d";
+
+/// The two TentaGraf ingest blocks as the factory ingest flow had them when
+/// v221 was written. Frozen here, not read from the factory file: a rung must
+/// write the same graph whichever binary runs it.
+fn tentagraf_ingest_nodes(openie_id: &str, build_id: &str, x: f64, y: f64) -> [serde_json::Value; 2] {
+    [
+        serde_json::json!({
+            "id": openie_id,
+            "type": "tentagraf_openie",
+            "position": {"x": x + 360.0, "y": y + 200.0},
+            "config": {
+                "ner_agent_id": "00000000-0000-4000-8000-00000000009b",
+                "triple_agent_id": "00000000-0000-4000-8000-00000000009c",
+                "model": "",
+                "knowledge_model": true,
+                "model_fallback": "rag-llm",
+                "concurrency": 2,
+                "call_timeout_secs": 1000,
+                "max_items": 128,
+                "max_element_chars": 200,
+                "unreadable_limit": 0.2
+            }
+        }),
+        serde_json::json!({
+            "id": build_id,
+            "type": "tentagraf_build",
+            "position": {"x": x + 720.0, "y": y + 200.0},
+            "config": {
+                "model": "rag-embeddings",
+                "embed_batch": 64,
+                "synonym_threshold": 0.8,
+                "synonym_max": 100,
+                "synonym_min_alnum": 3,
+                "align_inflected_ends": true,
+                "call_timeout_secs": 600
+            }
+        }),
+    ]
+}
+
+/// v221 - saved copies of the factory RAG flows follow the TentaGraf rework
+/// and the search's sub-query loop. A factory flow follows a new binary's
+/// graph only while it is untouched, so an operator's edited ingest flow still
+/// held the removed graph blocks (and failed to compile: project ingest
+/// stopped), an edited search flow never learned the `tentagraf` setting (the
+/// project switch did nothing), and it would never split a question or carry
+/// a failed research run over. Every
+/// `flows` and `flow_versions` row gets the same deterministic rewrite, the
+/// `<id>-factory` rows included, so an untouched flow still equals its factory
+/// row and the seed hands it the new graph. No Sync Ledger operation, as in
+/// v218: each node arrives at the same rows itself, and the materializer runs
+/// the rewrite on operations captured before the upgrade.
+fn rewire_saved_rag_flows(conn: &Connection) -> Result<()> {
+    for (table, owner) in [("flows", "id"), ("flow_versions", "flow_id")] {
+        let rows: Vec<(String, String, String)> = conn
+            .prepare(&format!("SELECT id, {owner}, flow_json FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, flow_id, flow_json) in rows {
+            let mut flow: serde_json::Value = match serde_json::from_str(&flow_json) {
+                Ok(flow) => flow,
+                Err(error) => {
+                    warn!("v221: {table} row {id} holds unreadable flow JSON, left as it is: {error}");
+                    continue;
+                }
+            };
+            if tentagraf_saved_flow(&flow_id, &mut flow) {
+                conn.execute(
+                    &format!("UPDATE {table} SET flow_json = ?2 WHERE id = ?1"),
+                    rusqlite::params![id, serde_json::to_string(&flow)?],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The v221 rewrite of one stored graph of the flow `flow_id`; true when
+/// anything changed. Only the two factory RAG flows (and their versions) are
+/// rewritten: an operator's own flow holding a removed block is theirs to
+/// change, and validation names the block.
+fn tentagraf_saved_flow(flow_id: &str, flow: &mut serde_json::Value) -> bool {
+    let rewired = flow_id == RAG_INGEST_FLOW_ID && tentagraf_ingest_flow(flow);
+    let timed = flow_id == RAG_INGEST_FLOW_ID && tentagraf_openie_timeout(flow);
+    let searched = flow_id == RAG_AGENTIC_FLOW_ID && tentagraf_search_flow(flow);
+    let reserved = flow_id == RAG_AGENTIC_FLOW_ID && tentagraf_rerank_reserve(flow);
+    let carried = flow_id == RAG_AGENTIC_FLOW_ID && research_failure_carried_over(flow);
+    let split = flow_id == RAG_AGENTIC_FLOW_ID && subquery_search_loop(flow);
+    rewired || timed || searched || reserved || carried || split
+}
+
+/// The research agent the factory search flow names.
+const RAG_RESEARCH_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009a";
+
+/// The sub-query agent the factory search flow's loop entry names.
+const RAG_SUBQUERIES_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009f";
+
+/// The one reranker of a saved search flow states the TentaGraf reserve the
+/// factory graph states, each setting only where it is absent: a value the
+/// operator set stays, and a graph with several rerankers is not guessed at.
+fn tentagraf_rerank_reserve(flow: &mut serde_json::Value) -> bool {
+    let Some(nodes) = flow.get_mut("nodes").and_then(|n| n.as_array_mut()) else {
+        return false;
+    };
+    let mut rerankers = nodes.iter_mut().filter(|node| node_type(node) == Some("reranker"));
+    let (Some(node), None) = (rerankers.next(), rerankers.next()) else {
+        return false;
+    };
+    let Some(config) = node.get_mut("config").and_then(|c| c.as_object_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for (key, value) in [("tentagraf_reserve", 2), ("tentagraf_reserve_rank", 5)] {
+        if !config.contains_key(key) {
+            config.insert(key.into(), serde_json::json!(value));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The research agent's block carries a failed run over (`on_error =
+/// continue`): the answer is written from the fragments found before it
+/// instead of the turn failing. Only a block that has never carried the
+/// setting changes.
+fn research_failure_carried_over(flow: &mut serde_json::Value) -> bool {
+    let Some(nodes) = flow.get_mut("nodes").and_then(|n| n.as_array_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for node in nodes {
+        if node_type(node) != Some("agent") {
+            continue;
+        }
+        let Some(config) = node.get_mut("config").and_then(|c| c.as_object_mut()) else {
+            continue;
+        };
+        if config.get("agent_id").and_then(|v| v.as_str()) == Some(RAG_RESEARCH_AGENT_ID)
+            && !config.contains_key("on_error")
+        {
+            config.insert("on_error".into(), serde_json::json!("continue"));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The search of a saved search flow becomes the factory's sub-query loop: a
+/// `rag_subqueries` entry in front of `embeddings` → `vector` search →
+/// `reranker` → `rag_accumulate`, the four joined into one loop region with
+/// the back edge from `rag_accumulate` to the entry. Like the ingest rewiring
+/// it happens only where it is plainly safe: no loop entry yet, exactly one
+/// such chain, each link the only edge between its two blocks, nothing else
+/// feeding or fed by the chain except one edge into `embeddings` (moved to
+/// the entry) and the edges out of `rag_accumulate`, and none of the blocks
+/// in a region. Anything else is left as the operator built it.
+fn subquery_search_loop(flow: &mut serde_json::Value) -> bool {
+    const FROM: [&str; 3] = ["from_node", "from", "source"];
+    const TO: [&str; 3] = ["to_node", "to", "target"];
+    let Some(nodes) = flow.get("nodes").and_then(|n| n.as_array()) else {
+        return false;
+    };
+    if nodes.iter().any(|node| node_type(node) == Some("rag_subqueries")) {
+        return false;
+    }
+    let edges: Vec<serde_json::Value> = flow
+        .get("edges")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let is_back = |edge: &serde_json::Value| edge.get("kind").and_then(|v| v.as_str()) == Some("loop_back");
+    fn only<'a>(nodes: &'a [serde_json::Value], kind: &str) -> Option<&'a serde_json::Value> {
+        let mut found = nodes.iter().filter(|node| node_type(node) == Some(kind));
+        match (found.next(), found.next()) {
+            (Some(node), None) => Some(node),
+            _ => None,
+        }
+    }
+    // The block feeding `id`, when exactly one edge enters it.
+    fn single_producer<'a>(
+        nodes: &'a [serde_json::Value],
+        edges: &[serde_json::Value],
+        id: &str,
+    ) -> Option<&'a serde_json::Value> {
+        let mut into = edges.iter().filter(|edge| edge_end(edge, TO) == Some(id));
+        let edge = match (into.next(), into.next()) {
+            (Some(edge), None) => edge,
+            _ => return None,
+        };
+        let from = edge_end(edge, FROM)?;
+        nodes.iter().find(|node| node_id(node) == Some(from))
+    }
+    let Some(accumulate) = only(nodes, "rag_accumulate") else {
+        return false;
+    };
+    let Some(accumulate_id) = node_id(accumulate) else {
+        return false;
+    };
+    // The chain from `rag_accumulate` back to `embeddings`, each block the
+    // single producer of the next.
+    let producer_of = |id: &str| single_producer(nodes, &edges, id);
+    let Some(rerank) = producer_of(accumulate_id).filter(|n| node_type(n) == Some("reranker")) else {
+        return false;
+    };
+    let Some(rerank_id) = node_id(rerank) else {
+        return false;
+    };
+    let Some(retrieve) = producer_of(rerank_id).filter(|node| {
+        node_type(node) == Some("vector")
+            && node
+                .get("config")
+                .and_then(|c| c.get("op"))
+                .and_then(|v| v.as_str())
+                == Some("search")
+    }) else {
+        return false;
+    };
+    let Some(retrieve_id) = node_id(retrieve) else {
+        return false;
+    };
+    let Some(embed) = producer_of(retrieve_id).filter(|n| node_type(n) == Some("embeddings")) else {
+        return false;
+    };
+    let Some(embed_id) = node_id(embed) else {
+        return false;
+    };
+    let chain = [embed_id, retrieve_id, rerank_id, accumulate_id];
+    let in_chain = |id: Option<&str>| id.is_some_and(|id| chain.contains(&id));
+    let in_region = |node: &serde_json::Value| node.get("region").is_some_and(|r| !r.is_null());
+    if nodes
+        .iter()
+        .any(|node| in_chain(node_id(node)) && in_region(node))
+    {
+        return false;
+    }
+    if edges.iter().any(|edge| {
+        is_back(edge) && (in_chain(edge_end(edge, FROM)) || in_chain(edge_end(edge, TO)))
+    }) {
+        return false;
+    }
+    // Every edge out of the first three blocks is a link of the chain.
+    let links_out = |id: &str| edges.iter().filter(|edge| edge_end(edge, FROM) == Some(id)).count();
+    if [embed_id, retrieve_id, rerank_id].iter().any(|id| links_out(id) != 1) {
+        return false;
+    }
+    let mut into_embed = edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| edge_end(edge, TO) == Some(embed_id));
+    let feed = match (into_embed.next(), into_embed.next()) {
+        (Some((at, edge)), None) if !in_chain(edge_end(edge, FROM)) => at,
+        _ => return false,
+    };
+
+    let taken = |id: &str| nodes.iter().any(|node| node_id(node) == Some(id));
+    let entry_id = std::iter::once("subqueries".to_string())
+        .chain((2..).map(|n| format!("subqueries_{n}")))
+        .find(|id| !taken(id))
+        .unwrap_or_else(|| "subqueries".to_string());
+    let region_taken = |region: &str| {
+        nodes
+            .iter()
+            .any(|node| node.get("region").and_then(|r| r.as_str()) == Some(region))
+    };
+    let region = std::iter::once("search".to_string())
+        .chain((2..).map(|n| format!("search_{n}")))
+        .find(|region| !region_taken(region))
+        .unwrap_or_else(|| "search".to_string());
+    let position = embed.get("position");
+    let coord = |axis: &str| {
+        position
+            .and_then(|p| p.get(axis))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let entry = serde_json::json!({
+        "id": entry_id,
+        "type": "rag_subqueries",
+        "label": "Rozbicie pytania (agent)",
+        "region": region,
+        "config": {"agent_id": RAG_SUBQUERIES_AGENT_ID, "loop_max_iterations": 4},
+        "position": {"x": coord("x"), "y": coord("y") - 200.0}
+    });
+    let chain: Vec<String> = chain.iter().map(|id| id.to_string()).collect();
+    let embed_id = embed_id.to_string();
+    let accumulate_id = accumulate_id.to_string();
+
+    let mut new_nodes = nodes.clone();
+    for node in &mut new_nodes {
+        if node_id(node).is_some_and(|id| chain.iter().any(|c| c == id)) {
+            node["region"] = serde_json::json!(region);
+        }
+    }
+    new_nodes.push(entry);
+    let mut new_edges = edges;
+    let feed_edge = &mut new_edges[feed];
+    for key in TO {
+        if feed_edge.get(key).is_some() {
+            feed_edge[key] = serde_json::json!(entry_id);
+        }
+    }
+    feed_edge["to_port"] = serde_json::json!("in");
+    new_edges.push(serde_json::json!({
+        "from_node": entry_id,
+        "to_node": embed_id,
+        "from_port": "full",
+        "to_port": "in",
+        "data_type": "text"
+    }));
+    new_edges.push(serde_json::json!({
+        "from_node": accumulate_id,
+        "to_node": entry_id,
+        "from_port": "full",
+        "to_port": "in",
+        "data_type": "any",
+        "kind": "loop_back"
+    }));
+    flow["nodes"] = serde_json::Value::Array(new_nodes);
+    flow["edges"] = serde_json::Value::Array(new_edges);
+    true
+}
+
+/// The call deadline the factory ingest flow gave `tentagraf_openie` before a
+/// reasoning model needed longer, and the one it gives now.
+const OPENIE_SEEDED_TIMEOUT_SECS: u64 = 600;
+const OPENIE_TIMEOUT_SECS: u64 = 1000;
+
+/// Every `tentagraf_openie` block still holding the deadline the factory flow
+/// wrote gets the new one; a deadline the operator chose stays.
+fn tentagraf_openie_timeout(flow: &mut serde_json::Value) -> bool {
+    let Some(nodes) = flow.get_mut("nodes").and_then(|n| n.as_array_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for node in nodes {
+        if node_type(node) != Some("tentagraf_openie") {
+            continue;
+        }
+        let Some(config) = node.get_mut("config").and_then(|c| c.as_object_mut()) else {
+            continue;
+        };
+        if config.get("call_timeout_secs").and_then(|v| v.as_u64()) == Some(OPENIE_SEEDED_TIMEOUT_SECS) {
+            config.insert("call_timeout_secs".into(), serde_json::json!(OPENIE_TIMEOUT_SECS));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Endpoint of a stored edge under any of the names `FlowEdge` accepts.
+fn edge_end<'a>(edge: &'a serde_json::Value, names: [&str; 3]) -> Option<&'a str> {
+    names.iter().find_map(|name| edge.get(*name).and_then(|v| v.as_str()))
+}
+
+fn node_type(node: &serde_json::Value) -> Option<&str> {
+    node.get("type").and_then(|v| v.as_str())
+}
+
+fn node_id(node: &serde_json::Value) -> Option<&str> {
+    node.get("id").and_then(|v| v.as_str())
+}
+
+/// An ingest graph holding the removed graph blocks gets the TentaGraf chain
+/// instead: the old blocks and their edges go, and `tentagraf_openie` →
+/// `tentagraf_build` stand behind the one `store` block, as in the factory
+/// flow. Everything else the operator changed stays. The rewrite happens only
+/// where it is plainly safe - the removed blocks fed nothing but each other,
+/// none sits in a loop region, and there is exactly one `store` outside a
+/// region; otherwise the graph is left alone and validation names the removed
+/// block and the way back to the factory version. A graph that already has
+/// the TentaGraf blocks only loses the removed ones.
+fn tentagraf_ingest_flow(flow: &mut serde_json::Value) -> bool {
+    const FROM: [&str; 3] = ["from_node", "from", "source"];
+    const TO: [&str; 3] = ["to_node", "to", "target"];
+    let Some(nodes) = flow.get("nodes").and_then(|n| n.as_array()) else {
+        return false;
+    };
+    let retired: Vec<String> = nodes
+        .iter()
+        .filter(|node| {
+            node_type(node).is_some_and(|t| RETIRED_PROJECT_GRAPH_NODE_TYPES.contains(&t))
+        })
+        .filter_map(|node| node_id(node).map(str::to_string))
+        .collect();
+    if retired.is_empty() {
+        return false;
+    }
+    let is_retired = |id: Option<&str>| id.is_some_and(|id| retired.iter().any(|r| r == id));
+    let in_region = |node: &serde_json::Value| node.get("region").is_some_and(|r| !r.is_null());
+    if nodes
+        .iter()
+        .any(|node| is_retired(node_id(node)) && in_region(node))
+    {
+        return false;
+    }
+    let edges: Vec<serde_json::Value> = flow
+        .get("edges")
+        .and_then(|e| e.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let feeds_a_live_block = edges
+        .iter()
+        .any(|edge| is_retired(edge_end(edge, FROM)) && !is_retired(edge_end(edge, TO)));
+    if feeds_a_live_block {
+        return false;
+    }
+    let has_tentagraf = nodes.iter().any(|node| {
+        matches!(node_type(node), Some("tentagraf_openie" | "tentagraf_build"))
+    });
+    let stores: Vec<&serde_json::Value> = nodes
+        .iter()
+        .filter(|node| node_type(node) == Some("store") && !in_region(node))
+        .collect();
+    let store = match stores.as_slice() {
+        [store] => Some(*store),
+        _ => None,
+    };
+    if !has_tentagraf && store.is_none() {
+        return false;
+    }
+    let chain = store.filter(|_| !has_tentagraf).and_then(|store| {
+        let store_id = node_id(store)?.to_string();
+        let taken = |id: &str| nodes.iter().any(|node| node_id(node) == Some(id));
+        let free_id = |base: &str| {
+            std::iter::once(base.to_string())
+                .chain((2..).map(|n| format!("{base}_{n}")))
+                .find(|id| !taken(id))
+                .unwrap_or_else(|| base.to_string())
+        };
+        let position = store.get("position");
+        let coord = |axis: &str| {
+            position
+                .and_then(|p| p.get(axis))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+        };
+        Some((
+            store_id,
+            free_id("tentagraf_openie"),
+            free_id("tentagraf_build"),
+            coord("x"),
+            coord("y"),
+        ))
+    });
+
+    let kept_nodes: Vec<serde_json::Value> = nodes
+        .iter()
+        .filter(|node| !is_retired(node_id(node)))
+        .cloned()
+        .collect();
+    let mut kept_edges: Vec<serde_json::Value> = edges
+        .into_iter()
+        .filter(|edge| !is_retired(edge_end(edge, FROM)) && !is_retired(edge_end(edge, TO)))
+        .collect();
+    let mut new_nodes = kept_nodes;
+    if let Some((store_id, openie_id, build_id, x, y)) = chain {
+        new_nodes.extend(tentagraf_ingest_nodes(&openie_id, &build_id, x, y));
+        for (from, to) in [(store_id.as_str(), openie_id.as_str()), (openie_id.as_str(), build_id.as_str())] {
+            kept_edges.push(serde_json::json!({
+                "from_node": from,
+                "to_node": to,
+                "from_port": "full",
+                "to_port": "in",
+                "data_type": "json"
+            }));
+        }
+    }
+    flow["nodes"] = serde_json::Value::Array(new_nodes);
+    flow["edges"] = serde_json::Value::Array(kept_edges);
+    true
+}
+
+/// The factory search flow's retrieval block takes part in the TentaGraf
+/// search, as the factory graph's does. Only the one dense search over
+/// `passages` that has never carried the `tentagraf` setting changes; an
+/// operator who set it (even to false) decided, and a graph with several such
+/// searches is not guessed at.
+fn tentagraf_search_flow(flow: &mut serde_json::Value) -> bool {
+    let Some(nodes) = flow.get_mut("nodes").and_then(|n| n.as_array_mut()) else {
+        return false;
+    };
+    let mut retrieval = nodes.iter_mut().filter(|node| {
+        node_type(node) == Some("vector")
+            && node.get("config").is_some_and(|config| {
+                config.get("op").and_then(|v| v.as_str()) == Some("search")
+                    && config.get("namespace").and_then(|v| v.as_str()) == Some("passages")
+                    && config.get("tentagraf").is_none()
+            })
+    });
+    let (Some(node), None) = (retrieval.next(), retrieval.next()) else {
+        return false;
+    };
+    let Some(config) = node.get_mut("config").and_then(|c| c.as_object_mut()) else {
+        return false;
+    };
+    config.insert("tentagraf".into(), serde_json::Value::Bool(true));
+    config
+        .entry("tentagraf_filter_agent_id")
+        .or_insert_with(|| serde_json::json!(TENTAGRAF_FILTER_AGENT_ID));
+    config
+        .entry("tentagraf_weight")
+        .or_insert_with(|| serde_json::json!(0.5));
+    true
 }
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -15889,6 +16412,406 @@ mod tests {
 
         rename_knowledge_tools(&conn).unwrap();
         assert_eq!(snapshot(&conn), after, "a second pass changes nothing");
+    }
+
+    /// The ingest flow an operator saved before TentaGraf: the factory graph of
+    /// that time (graph blocks branching off `chunk`), with an edit of their own.
+    fn pre_tentagraf_ingest_flow() -> serde_json::Value {
+        let mut flow: serde_json::Value = serde_json::from_str(
+            &crate::db::seed::factory_flow_json(crate::db::seed::RAG_INGEST_FLOW_ID).unwrap(),
+        )
+        .unwrap();
+        let is_tentagraf = |id: &str| id.starts_with("tentagraf_");
+        flow["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|n| !is_tentagraf(n["id"].as_str().unwrap()));
+        flow["edges"].as_array_mut().unwrap().retain(|e| {
+            !is_tentagraf(e["from_node"].as_str().unwrap()) && !is_tentagraf(e["to_node"].as_str().unwrap())
+        });
+        for node in flow["nodes"].as_array_mut().unwrap() {
+            if node["id"] == "chunk" {
+                node["config"] = serde_json::json!({"max_chars": 900});
+            }
+        }
+        let nodes = flow["nodes"].as_array_mut().unwrap();
+        nodes.push(serde_json::json!({"id": "graph_extract", "type": "graph_extract", "position": {"x": 2520, "y": 200},
+            "config": {"agent_id": "00000000-0000-4000-8000-000000000092", "model_meta_key": "project_model", "collection": "kg_active"}}));
+        nodes.push(serde_json::json!({"id": "graph_conflicts", "type": "graph_conflicts", "position": {"x": 2880, "y": 200}, "config": {}}));
+        nodes.push(serde_json::json!({"id": "graph_fact_vectors", "type": "graph_fact_vectors", "position": {"x": 3240, "y": 200}, "config": {"namespace": "facts"}}));
+        let edges = flow["edges"].as_array_mut().unwrap();
+        for (from, to) in [("chunk", "graph_extract"), ("graph_extract", "graph_conflicts"), ("graph_conflicts", "graph_fact_vectors")] {
+            edges.push(serde_json::json!({"from_node": from, "to_node": to, "from_port": "full", "to_port": "in", "data_type": "json"}));
+        }
+        flow
+    }
+
+    /// The search flow an operator saved before the TentaGraf search: the
+    /// retrieval block without the `tentagraf` setting, with an edit of their own.
+    fn pre_tentagraf_search_flow() -> serde_json::Value {
+        let mut flow: serde_json::Value = serde_json::from_str(
+            &crate::db::seed::factory_flow_json(RAG_AGENTIC_FLOW_ID).unwrap(),
+        )
+        .unwrap();
+        // The search as it stood before the rework: one plain chain, no
+        // sub-query loop, no stated reserve, a research failure fails the turn.
+        let nodes = flow["nodes"].as_array_mut().unwrap();
+        nodes.retain(|node| node["type"] != "rag_subqueries");
+        for node in nodes.iter_mut() {
+            node.as_object_mut().unwrap().remove("region");
+            let id = node["id"].as_str().unwrap().to_string();
+            let config = node["config"].as_object_mut().unwrap();
+            if id == "retrieve" {
+                for key in ["tentagraf", "tentagraf_filter_agent_id", "tentagraf_weight"] {
+                    config.remove(key);
+                }
+                config.insert("top_k".into(), serde_json::json!(40));
+            }
+            if id == "rerank" {
+                config.remove("tentagraf_reserve");
+                config.remove("tentagraf_reserve_rank");
+                config.insert("top_n".into(), serde_json::json!(9));
+            }
+            if id == "researcher" {
+                config.remove("on_error");
+            }
+        }
+        let edges = flow["edges"].as_array_mut().unwrap();
+        edges.retain(|edge| edge["from_node"] != "subqueries" && edge.get("kind").is_none());
+        for edge in edges.iter_mut() {
+            if edge["to_node"] == "subqueries" {
+                edge["to_node"] = serde_json::json!("embed_query");
+            }
+        }
+        flow
+    }
+
+    fn compile(flow_id: &str, flow_json: &str) -> Result<(), String> {
+        let registry = crate::flow_engine::dispatcher::build_registry_for_test();
+        crate::flow_engine::cache::CompiledFlow::from_json(flow_id, flow_json, &registry)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// v221 on a node whose operator saved both factory RAG flows before the
+    /// TentaGraf rework: the ingest flow gets the TentaGraf chain behind
+    /// `store` in place of the removed blocks and compiles again, the search
+    /// flow's retrieval block takes part in the TentaGraf search, and the
+    /// operator's own edits stay - in `flows` and in the saved version alike.
+    #[test]
+    fn migration_v221_rewires_saved_rag_flows_for_tentagraf() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        let ingest_id = crate::db::seed::RAG_INGEST_FLOW_ID;
+        let ingest = pre_tentagraf_ingest_flow().to_string();
+        let search = pre_tentagraf_search_flow().to_string();
+        let unsafe_graph = r#"{"nodes":[{"id":"t","type":"trigger","config":{}},{"id":"s","type":"store","config":{}},{"id":"g","type":"graph_extract","config":{}},{"id":"o","type":"flow_result","config":{}}],"edges":[{"from":"t","to":"s"},{"from":"s","to":"g"},{"from":"g","to":"o"}]}"#;
+        let elsewhere = r#"{"nodes":[{"id":"r","type":"vector","config":{"op":"search","namespace":"passages"}}],"edges":[]}"#;
+        let declined = r#"{"nodes":[{"id":"r","type":"vector","config":{"op":"search","namespace":"passages","tentagraf":false}}],"edges":[]}"#;
+        for (id, json) in [
+            (ingest_id, ingest.as_str()),
+            (RAG_AGENTIC_FLOW_ID, search.as_str()),
+            ("f-unsafe", unsafe_graph),
+            ("f-other-search", elsewhere),
+            ("f-own-ingest", ingest.as_str()),
+        ] {
+            conn.execute(
+                "INSERT INTO flows (id, name, flow_json, status, is_default) VALUES (?1, ?1, ?2, 'active', 0)",
+                rusqlite::params![id, json],
+            )
+            .unwrap();
+        }
+        // A copy whose operator chose no reserve, and one whose search
+        // chain feeds a second block: its search is not made a loop.
+        let mut no_reserve = pre_tentagraf_search_flow();
+        for node in no_reserve["nodes"].as_array_mut().unwrap() {
+            if node["id"] == "rerank" {
+                node["config"]["tentagraf_reserve"] = serde_json::json!(0);
+            }
+        }
+        let no_reserve = no_reserve.to_string();
+        let mut branched = pre_tentagraf_search_flow();
+        branched["edges"].as_array_mut().unwrap().push(serde_json::json!(
+            {"from_node": "retrieve", "to_node": "join", "from_port": "full", "to_port": "in"}
+        ));
+        let branched = branched.to_string();
+        for (id, flow_id, num, json) in [
+            ("ingest-v2", ingest_id, 2, ingest.as_str()),
+            ("ingest-v3", ingest_id, 3, unsafe_graph),
+            ("search-v2", RAG_AGENTIC_FLOW_ID, 2, search.as_str()),
+            ("search-v3", RAG_AGENTIC_FLOW_ID, 3, declined),
+            ("search-v4", RAG_AGENTIC_FLOW_ID, 4, no_reserve.as_str()),
+            ("search-v5", RAG_AGENTIC_FLOW_ID, 5, branched.as_str()),
+        ] {
+            conn.execute(
+                "INSERT INTO flow_versions (id, flow_id, version_num, flow_json, name) VALUES (?1, ?2, ?3, ?4, 'v')",
+                rusqlite::params![id, flow_id, num, json],
+            )
+            .unwrap();
+        }
+        assert!(
+            compile(ingest_id, &ingest).unwrap_err().contains("Restore factory version"),
+            "before the rung the saved ingest flow is dead and says how to restore it"
+        );
+
+        rewire_saved_rag_flows(&conn).unwrap();
+
+        let read = |sql: &str, id: &str| -> serde_json::Value {
+            let raw: String = conn.query_row(sql, [id], |r| r.get(0)).unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        for flow in [
+            read("SELECT flow_json FROM flows WHERE id = ?1", ingest_id),
+            read("SELECT flow_json FROM flow_versions WHERE id = ?1", "ingest-v2"),
+        ] {
+            compile(ingest_id, &flow.to_string()).expect("the rewired ingest flow compiles");
+            let nodes = flow["nodes"].as_array().unwrap();
+            let types: Vec<&str> = nodes.iter().map(|n| n["type"].as_str().unwrap()).collect();
+            assert!(!types.iter().any(|t| t.starts_with("graph_")), "{types:?}");
+            let has_edge = |from: &str, to: &str| {
+                flow["edges"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["from_node"] == from && e["to_node"] == to)
+            };
+            assert!(has_edge("store", "tentagraf_openie"));
+            assert!(has_edge("tentagraf_openie", "tentagraf_build"));
+            assert!(!has_edge("chunk", "graph_extract"));
+            assert!(has_edge("store", "result"), "the rest of the graph stays");
+            let node = |id: &str| nodes.iter().find(|n| n["id"] == id).unwrap();
+            assert_eq!(node("chunk")["config"], serde_json::json!({"max_chars": 900}));
+            assert_eq!(node("tentagraf_openie")["config"]["knowledge_model"], true);
+            assert_eq!(node("tentagraf_openie")["config"]["call_timeout_secs"], 1000);
+            assert_eq!(node("tentagraf_build")["config"]["model"], "rag-embeddings");
+        }
+
+        for flow in [
+            read("SELECT flow_json FROM flows WHERE id = ?1", RAG_AGENTIC_FLOW_ID),
+            read("SELECT flow_json FROM flow_versions WHERE id = ?1", "search-v2"),
+        ] {
+            let retrieve = flow["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == "retrieve")
+                .unwrap();
+            assert_eq!(retrieve["config"]["tentagraf"], true);
+            assert_eq!(retrieve["config"]["tentagraf_filter_agent_id"], TENTAGRAF_FILTER_AGENT_ID);
+            assert_eq!(retrieve["config"]["tentagraf_weight"], 0.5);
+            assert_eq!(retrieve["config"]["top_k"], 40, "the operator's edit stays");
+            compile(RAG_AGENTIC_FLOW_ID, &flow.to_string()).expect("the search flow compiles");
+
+            let node = |id: &str| {
+                flow["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|n| n["id"] == id)
+                    .unwrap_or_else(|| panic!("node {id}"))
+                    .clone()
+            };
+            let rerank = node("rerank");
+            assert_eq!(rerank["config"]["tentagraf_reserve"], 2);
+            assert_eq!(rerank["config"]["tentagraf_reserve_rank"], 5);
+            assert_eq!(rerank["config"]["top_n"], 9, "the operator's edit stays");
+            assert_eq!(node("researcher")["config"]["on_error"], "continue");
+
+            // The search became the sub-query loop, wired as the factory's.
+            let entry = node("subqueries");
+            assert_eq!(entry["type"], "rag_subqueries");
+            assert_eq!(entry["config"]["agent_id"], RAG_SUBQUERIES_AGENT_ID);
+            for id in ["subqueries", "embed_query", "retrieve", "rerank", "accumulate"] {
+                assert_eq!(node(id)["region"], "search", "{id}");
+            }
+            let edges = flow["edges"].as_array().unwrap();
+            let edge = |from: &str, to: &str| {
+                edges
+                    .iter()
+                    .find(|e| e["from_node"] == from && e["to_node"] == to)
+                    .cloned()
+            };
+            assert!(edge("followup_gate", "subqueries").is_some());
+            assert!(edge("followup_gate", "embed_query").is_none());
+            assert!(edge("subqueries", "embed_query").is_some());
+            assert_eq!(edge("accumulate", "subqueries").unwrap()["kind"], "loop_back");
+            let compiled = crate::flow_engine::cache::CompiledFlow::from_json(
+                RAG_AGENTIC_FLOW_ID,
+                &flow.to_string(),
+                &crate::flow_engine::dispatcher::build_registry_for_test(),
+            )
+            .unwrap();
+            assert_eq!(compiled.regions.len(), 1);
+            assert!(compiled.regions[0].gated, "the loop ends after the last sub-query");
+        }
+        let version = |id: &str| read("SELECT flow_json FROM flow_versions WHERE id = ?1", id);
+        let rerank_of = |flow: &serde_json::Value| {
+            flow["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == "rerank")
+                .unwrap()["config"]
+                .clone()
+        };
+        let kept = rerank_of(&version("search-v4"));
+        assert_eq!(kept["tentagraf_reserve"], 0, "a reserve the operator chose stays");
+        assert_eq!(kept["tentagraf_reserve_rank"], 5);
+        let branched = version("search-v5");
+        assert!(
+            !branched["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["type"] == "rag_subqueries" || n.get("region").is_some()),
+            "a search chain that feeds another block is not made a loop"
+        );
+        assert_eq!(rerank_of(&branched)["tentagraf_reserve"], 2);
+        compile(RAG_AGENTIC_FLOW_ID, &branched.to_string()).expect("the branched copy compiles");
+        let raw = |sql: &str, id: &str| -> String { conn.query_row(sql, [id], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            raw("SELECT flow_json FROM flow_versions WHERE id = ?1", "search-v3"),
+            declined,
+            "an operator who switched the setting off decided"
+        );
+        assert_eq!(
+            raw("SELECT flow_json FROM flows WHERE id = ?1", "f-other-search"),
+            elsewhere,
+            "only the factory search flow's copies are touched"
+        );
+        assert_eq!(
+            raw("SELECT flow_json FROM flows WHERE id = ?1", "f-unsafe"),
+            unsafe_graph,
+            "an operator's own flow is not rewritten"
+        );
+        assert_eq!(
+            raw("SELECT flow_json FROM flow_versions WHERE id = ?1", "ingest-v3"),
+            unsafe_graph,
+            "a removed block that feeds a live one is not guessed at"
+        );
+        assert_eq!(
+            raw("SELECT flow_json FROM flows WHERE id = ?1", "f-own-ingest"),
+            ingest,
+            "an operator's own ingest flow holding the removed blocks is theirs to change"
+        );
+
+        let before: Vec<String> = conn
+            .prepare("SELECT flow_json FROM flows UNION ALL SELECT flow_json FROM flow_versions")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        rewire_saved_rag_flows(&conn).unwrap();
+        let after: Vec<String> = conn
+            .prepare("SELECT flow_json FROM flows UNION ALL SELECT flow_json FROM flow_versions")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(before, after, "a second pass changes nothing");
+    }
+
+    /// v221 gives a saved factory ingest flow's `tentagraf_openie` the 1000 s
+    /// call deadline when it still holds the 600 s the factory wrote, in
+    /// `flows` and in a saved version; a deadline the operator chose, and an
+    /// operator's own flow, stay as they are.
+    #[test]
+    fn migration_v221_raises_the_seeded_openie_call_deadline() {
+        let conn = Connection::open_in_memory().unwrap();
+        run(&conn).unwrap();
+        let ingest_id = crate::db::seed::RAG_INGEST_FLOW_ID;
+        let with_timeout = |secs: u64| {
+            serde_json::json!({
+                "nodes": [
+                    {"id": "s", "type": "store", "config": {}},
+                    {"id": "o", "type": "tentagraf_openie", "config": {"concurrency": 3, "call_timeout_secs": secs}},
+                    {"id": "b", "type": "tentagraf_build", "config": {"call_timeout_secs": 600}}
+                ],
+                "edges": [{"from_node": "s", "to_node": "o"}, {"from_node": "o", "to_node": "b"}]
+            })
+            .to_string()
+        };
+        let seeded = with_timeout(600);
+        let chosen = with_timeout(900);
+        for (id, json) in [(ingest_id, seeded.as_str()), ("f-own-ingest", seeded.as_str())] {
+            conn.execute(
+                "INSERT INTO flows (id, name, flow_json, status, is_default) VALUES (?1, ?1, ?2, 'active', 0)",
+                rusqlite::params![id, json],
+            )
+            .unwrap();
+        }
+        for (id, num, json) in [("ingest-v2", 2, seeded.as_str()), ("ingest-v3", 3, chosen.as_str())] {
+            conn.execute(
+                "INSERT INTO flow_versions (id, flow_id, version_num, flow_json, name) VALUES (?1, ?2, ?3, ?4, 'v')",
+                rusqlite::params![id, ingest_id, num, json],
+            )
+            .unwrap();
+        }
+
+        rewire_saved_rag_flows(&conn).unwrap();
+
+        let read = |sql: &str, id: &str| -> String { conn.query_row(sql, [id], |r| r.get(0)).unwrap() };
+        for raw in [
+            read("SELECT flow_json FROM flows WHERE id = ?1", ingest_id),
+            read("SELECT flow_json FROM flow_versions WHERE id = ?1", "ingest-v2"),
+        ] {
+            let flow: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            let mut expected: serde_json::Value = serde_json::from_str(&seeded).unwrap();
+            expected["nodes"][1]["config"]["call_timeout_secs"] = serde_json::json!(1000);
+            assert_eq!(flow, expected, "only the openie deadline changes");
+        }
+        assert_eq!(
+            read("SELECT flow_json FROM flow_versions WHERE id = ?1", "ingest-v3"),
+            chosen,
+            "a deadline the operator chose stays"
+        );
+        assert_eq!(
+            read("SELECT flow_json FROM flows WHERE id = ?1", "f-own-ingest"),
+            seeded,
+            "an operator's own flow is not rewritten"
+        );
+    }
+
+    /// An untouched flow and its factory row are rewritten alike, so the seed
+    /// still sees the flow as untouched and hands it the new factory graph.
+    #[test]
+    fn migration_v221_keeps_an_untouched_flow_equal_to_its_factory_row() {
+        let pool = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let conn = pool.write().unwrap();
+        let ingest_id = crate::db::seed::RAG_INGEST_FLOW_ID;
+        let old = pre_tentagraf_ingest_flow().to_string();
+        conn.execute("UPDATE flows SET flow_json = ?2 WHERE id = ?1", rusqlite::params![ingest_id, old])
+            .unwrap();
+        conn.execute(
+            "UPDATE flow_versions SET flow_json = ?2 WHERE id = ?1 || '-factory'",
+            rusqlite::params![ingest_id, old],
+        )
+        .unwrap();
+        let old_search = pre_tentagraf_search_flow().to_string();
+        conn.execute(
+            "UPDATE flows SET flow_json = ?2 WHERE id = ?1",
+            rusqlite::params![RAG_AGENTIC_FLOW_ID, old_search],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE flow_versions SET flow_json = ?2 WHERE id = ?1 || '-factory'",
+            rusqlite::params![RAG_AGENTIC_FLOW_ID, old_search],
+        )
+        .unwrap();
+        rewire_saved_rag_flows(&conn).unwrap();
+        crate::db::seed::seed_defaults(&conn).unwrap();
+        for flow_id in [ingest_id, RAG_AGENTIC_FLOW_ID] {
+            let current: String = conn
+                .query_row("SELECT flow_json FROM flows WHERE id = ?1", [flow_id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                current,
+                crate::db::seed::factory_flow_json(flow_id).unwrap().as_ref(),
+                "the untouched flow follows the factory graph"
+            );
+        }
     }
 
     /// v72 upgrades a v71-shaped "Agent Run" row (inline region, blocking

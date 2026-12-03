@@ -121,19 +121,35 @@ impl ChatModel for RouterChatModel {
             crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
         );
         rctx.org_id = Some(self.org_id.clone());
+        // A timeout or a failure of this one call costs only its fragment;
+        // an outage, or a timeout spent waiting for the engine to take the
+        // call, stays an error the ingest waits for. A call here has no
+        // run deadline or cancellation of its own (a job stops between files),
+        // so no failure is the run's.
+        let turn = crate::inference::call_turn::CallTurn::new();
         let response = tokio::time::timeout(
             CALL_TIMEOUT,
-            crate::routing::direct_run::execute_chat_recorded(
-                &executor,
-                completion,
-                &mut rctx,
-                self.router.db.as_ref(),
-                None,
+            crate::inference::call_turn::scope(
+                turn.clone(),
+                crate::routing::direct_run::execute_chat_recorded(
+                    &executor,
+                    completion,
+                    &mut rctx,
+                    self.router.db.as_ref(),
+                    None,
+                ),
             ),
         )
         .await
-        .map_err(|_| anyhow!("model call exceeded {} s", CALL_TIMEOUT.as_secs()))?
-        .map_err(|e| anyhow!("TentaGraf model ({model}): {e}"))?;
+        .map_err(|_| {
+            crate::flow_engine::node_adapters::model_call::call_timeout_error(
+                "TentaGraf",
+                CALL_TIMEOUT,
+                &turn,
+            )
+        })
+        .and_then(|result| result.map_err(|e| anyhow!("TentaGraf model ({model}): {e}")))
+        .map_err(|e| tentagraf::fragment_call_error(e, false))?;
         let truncated = response
             .choices
             .first()

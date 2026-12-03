@@ -78,9 +78,13 @@ pub const CRITIC_GATE_NODE_TYPE: &str = "critic_gate";
 /// spins until the plan has no open task left.
 pub const TASK_GATE_NODE_TYPE: &str = "task_gate";
 
-/// Does this block decide when a loop region ends?
+/// Does this block decide when a loop region ends? The search's sub-query
+/// entry (`rag_subqueries`) does too: its region runs once per sub-query and
+/// stops after the last, with no assistant turn to read a stop from.
 pub fn is_loop_gate(node_type: &str) -> bool {
-    node_type == CRITIC_GATE_NODE_TYPE || node_type == TASK_GATE_NODE_TYPE
+    node_type == CRITIC_GATE_NODE_TYPE
+        || node_type == TASK_GATE_NODE_TYPE
+        || node_type == crate::flow_engine::node_adapters::rag_subqueries::NODE_TYPE
 }
 
 /// Klucz `envelope.meta`: model uderzyl w sufit tokenow w TEJ turze.

@@ -53,7 +53,8 @@ _Bool tentaflow_mobile_push_camera_h264(const unsigned char* ptr, int len);
 
 // Callback wolany przez Swift dla kazdego wygenerowanego tokena. Sygnatura musi
 // zgadzac sie z TokenCallbackFn w mlx_swift_bridge.rs i z MLXSwiftEngine.swift.
-typedef void (*tentaflow_token_callback_t)(
+// Returns whether the generation should go on (false = stop at this token).
+typedef _Bool (*tentaflow_token_callback_t)(
     const char* token_text,
     _Bool is_final,
     unsigned int prompt_tokens,
@@ -89,7 +90,10 @@ typedef int (*tentaflow_generate_fn_t)(
 typedef char* (*tentaflow_model_info_fn_t)(const char* model_path, void* context);
 
 // Rejestracja callbackow MLX - wywolywane z Swift przy starcie aplikacji
-void tentaflow_register_mlx_swift(
+// abi_version = MLXBridge_abiVersion(); false = the core refused a bridge of
+// another contract version and MLX stays unavailable.
+_Bool tentaflow_register_mlx_swift(
+    unsigned int abi_version,
     tentaflow_load_model_fn_t load_fn,
     tentaflow_unload_model_fn_t unload_fn,
     tentaflow_generate_fn_t generate_fn,

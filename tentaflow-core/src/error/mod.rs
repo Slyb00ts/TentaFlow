@@ -28,8 +28,12 @@ pub enum CoreError {
         source: anyhow::Error,
     },
 
-    /// Blad komunikacji z backendem LLM (niepoprawna odpowiedz, odmowa 4xx)
-    #[error("Błąd backendu '{backend_url}': {message}")]
+    /// Blad komunikacji z backendem LLM (niepoprawna odpowiedz, odmowa 4xx).
+    ///
+    /// The backend refused or garbled THIS request; the text starts with the
+    /// stable code [`MODEL_REQUEST_FAILED_CODE`], so a caller above a flow can
+    /// tell it from an outage once the error has been flattened to text.
+    #[error("model.request_failed: backend '{backend_url}': {message}")]
     BackendError {
         backend_url: String,
         message: String,
@@ -60,27 +64,30 @@ pub enum CoreError {
     #[error("Model '{model_name}' nie został znaleziony w konfiguracji")]
     ModelNotFound { model_name: String },
 
-    /// Wszystkie backendy dla danego modelu sa niedostepne (circuit breaker OPEN lub health check failed)
-    #[error("Wszystkie backendy dla modelu '{model_name}' są niedostępne")]
+    /// Wszystkie backendy dla danego modelu sa niedostepne (circuit breaker OPEN lub health check failed).
+    /// Opens with [`BACKEND_UNAVAILABLE_CODE`]: waiting can cure it.
+    #[error("backend.unavailable: every backend of model '{model_name}' is unavailable")]
     AllBackendsUnavailable { model_name: String },
 
     /// No running STT service row (embedded or HTTP) is registered on this node.
     #[error("No STT service is running - deploy and start an STT engine in Services")]
     SttServiceUnavailable,
 
-    /// Przekroczono limit requestow (rate limiting)
-    #[error("Przekroczono limit requestów: {message}")]
+    /// Przekroczono limit requestow (rate limiting). Opens with
+    /// [`BACKEND_BUSY_CODE`]: the same request is allowed again later.
+    #[error("backend.busy: rate limit exceeded: {message}")]
     RateLimitExceeded { message: String },
 
-    /// Kolejka requestow jest pelna (backpressure)
-    #[error("Kolejka requestów jest pełna dla modelu '{model_name}'")]
+    /// Kolejka requestow jest pelna (backpressure). Opens with [`BACKEND_BUSY_CODE`].
+    #[error("backend.busy: the request queue of model '{model_name}' is full")]
     QueueFull { model_name: String },
 
     /// An SLA policy refused the call: the service is at its concurrency or
     /// call limit. `reason` is the stable refusal code (`calls_limit`,
     /// `concurrency_queue_full`, `concurrency_queue_timeout`); the edge answers
-    /// 429 and tells the caller when to come back.
-    #[error("Service overloaded ({reason}), retry after {retry_after_ms} ms")]
+    /// 429 and tells the caller when to come back. Opens with
+    /// [`BACKEND_BUSY_CODE`].
+    #[error("backend.busy: service overloaded ({reason}), retry after {retry_after_ms} ms")]
     Overloaded { reason: String, retry_after_ms: u64 },
 
     /// A model service already serves `max_concurrent` requests and none ended
@@ -97,8 +104,9 @@ pub enum CoreError {
         retry_after_ms: u64,
     },
 
-    /// Timeout podczas oczekiwania na odpowiedz z backendu
-    #[error("Timeout podczas komunikacji z backendem '{backend_url}': {timeout_ms}ms")]
+    /// Timeout podczas oczekiwania na odpowiedz z backendu. Opens with
+    /// [`MODEL_CALL_TIMEOUT_CODE`]: this one request ran out of time.
+    #[error("model.timeout: backend '{backend_url}' did not answer within {timeout_ms} ms")]
     Timeout {
         backend_url: String,
         timeout_ms: u64,
@@ -209,6 +217,9 @@ impl CoreError {
                 "Service is busy. Please try again later.".to_string()
             }
             CoreError::InternalError { message, .. } => format!("Internal error: {message}"),
+            CoreError::RateLimitExceeded { message } => {
+                format!("Przekroczono limit requestów: {message}")
+            }
             _ => self.to_string(),
         }
     }
@@ -252,15 +263,37 @@ pub const BACKEND_UNAVAILABLE_CODE: &str = "backend.unavailable";
 /// Stable code that opens the text of [`CoreError::BackendBusy`].
 pub const BACKEND_BUSY_CODE: &str = "backend.busy";
 
+/// Stable code that opens the text of a model call that ran out of its own
+/// time ([`CoreError::Timeout`], a block's per-call timer).
+pub const MODEL_CALL_TIMEOUT_CODE: &str = "model.timeout";
+
+/// Stable code that opens the text of a model call the backend refused or
+/// failed for that one request ([`CoreError::BackendError`], an engine that
+/// failed one generation).
+pub const MODEL_REQUEST_FAILED_CODE: &str = "model.request_failed";
+
+fn carries_code(text: &str, codes: &[&str]) -> bool {
+    codes.iter().any(|code| text.contains(&format!("{code}:")))
+}
+
 /// Whether a failure reported as text came from a model backend that was down
 /// or saturated, i.e. a failure that waiting can cure. The typed variants do
 /// not survive a flow run (a block's error reaches the run's caller as its
 /// text), so this reads the stable codes those variants open their text with -
 /// never free wording, which would turn a document's own failure into a wait.
 pub fn is_backend_unavailable_text(text: &str) -> bool {
-    [BACKEND_UNAVAILABLE_CODE, BACKEND_BUSY_CODE]
-        .iter()
-        .any(|code| text.contains(&format!("{code}:")))
+    carries_code(text, &[BACKEND_UNAVAILABLE_CODE, BACKEND_BUSY_CODE])
+}
+
+/// Whether a failed model call failed for that one request alone: it ran out
+/// of its own time, or the backend refused or failed exactly this request.
+/// An allowlist read from the stable codes, like
+/// [`is_backend_unavailable_text`]: anything without one (a missing model, a
+/// model that is not loaded, a configuration error) is not the request's own
+/// failure. An outage code wins, because a wrapped outage is still an outage.
+pub fn is_request_scoped_failure_text(text: &str) -> bool {
+    !is_backend_unavailable_text(text)
+        && carries_code(text, &[MODEL_CALL_TIMEOUT_CODE, MODEL_REQUEST_FAILED_CODE])
 }
 
 #[cfg(test)]

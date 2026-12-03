@@ -1048,12 +1048,34 @@ mod tests {
             on_hits.iter().all(|h| h["fields"]["text"].is_string()),
             "a graph passage carries the fields of the vector index"
         );
+        // The hits the graph ranked carry their place in its list, 1-based and
+        // distinct, so the reranker can reserve slots for the best of them.
+        let mut ranks: Vec<u64> = on_hits
+            .iter()
+            .filter_map(|h| h.get(crate::flow_engine::node_adapters::vector::HIT_GRAPH_RANK))
+            .map(|r| r.as_u64().expect("a rank is a number"))
+            .collect();
+        ranks.sort_unstable();
+        assert!(ranks.first() == Some(&1), "the graph's best passage is marked: {ranks:?}");
+        assert!(ranks.len() as u64 <= graph_passages);
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
 
         let off = search(false).await.expect("search without the graph");
         assert_eq!(model.calls(), calls + 1, "no filter call with the switch off");
         for key in ["tentagraf_skipped", "tentagraf_facts", "tentagraf_passages", "tentagraf_candidates"] {
             assert!(!off.meta.contains_key(key), "{key} without the graph");
         }
+        let FlowValue::Json(off_payload) = &off.payload else {
+            panic!("search hits");
+        };
+        assert!(
+            off_payload["hits"]
+                .as_array()
+                .expect("hits")
+                .iter()
+                .all(|h| h.get(crate::flow_engine::node_adapters::vector::HIT_GRAPH_RANK).is_none()),
+            "no graph rank without the graph"
+        );
         assert_ne!(
             off.payload, on.payload,
             "the graph list changes the fused scores"

@@ -1084,9 +1084,9 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "service",
             "TentaGraf - encje i trójki",
             "Stoi za blokiem zapisu do bazy wektorowej i czyta zapisane przez niego fragmenty. Dla każdego fragmentu agent encji wypisuje encje nazwane, a agent trójek - fakty między nimi (podmiot, relacja, obiekt). Odpowiedzi trafiają do pamięci podręcznej według treści fragmentu, więc ponowne indeksowanie niezmienionego tekstu nie wywołuje modelu. Działa tylko przy zapisie do źródła wiedzy (np. projektu) i gdy TentaGraf nie jest wyłączony (`tentagraf_enabled=false`).",
-            r#"{"ner_agent_id":"00000000-0000-4000-8000-00000000009b","triple_agent_id":"00000000-0000-4000-8000-00000000009c","model":"","knowledge_model":true,"model_fallback":"rag-llm","concurrency":2,"call_timeout_secs":600}"#,
+            r#"{"ner_agent_id":"00000000-0000-4000-8000-00000000009b","triple_agent_id":"00000000-0000-4000-8000-00000000009c","model":"","knowledge_model":true,"model_fallback":"rag-llm","concurrency":2,"call_timeout_secs":1000}"#,
             "share-2",
-            r#"{"properties":{"ner_agent_id":{"type":"string","title":"Agent encji","description":"Agent, którego prompt, przykład, model, temperatura i limit tokenów obowiązują przy wypisywaniu encji. Puste = wbudowany prompt z przykładem","dynamic_enum":{"source":"agents"}},"triple_agent_id":{"type":"string","title":"Agent trójek","description":"Agent, który dostaje fragment z listą jego encji i wypisuje trójki (podmiot, relacja, obiekt). Puste = wbudowany prompt z przykładem","dynamic_enum":{"source":"agents"}},"model":{"type":"string","title":"Model / alias (nadpisuje agentów)","description":"Puste = model agenta, potem model źródła wiedzy, a gdy go brak - model zapasowy","dynamic_enum":{"source":"models","category":"chat"}},"knowledge_model":{"type":"boolean","title":"Model źródła wiedzy","description":"Użyj modelu wskazanego przez źródło wiedzy, do którego trafia dokument (np. „Model projektu”)","default":true},"model_fallback":{"type":"string","title":"Model zapasowy","dynamic_enum":{"source":"models","category":"chat"},"default":"rag-llm"},"concurrency":{"type":"integer","title":"Fragmenty naraz","description":"Ile fragmentów jednego dokumentu czyta model równocześnie","minimum":1,"maximum":8,"default":2},"call_timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","description":"Ile najdłużej może trwać JEDNO wywołanie modelu; czas całego bloku rośnie z długością dokumentu","minimum":60,"maximum":3600,"default":600},"max_items":{"type":"integer","title":"Maks. encji i trójek z odpowiedzi","description":"Więcej jest odrzucane - zabezpieczenie przed odpowiedzią, która próbuje zalać graf","minimum":1,"maximum":2048,"default":128},"max_element_chars":{"type":"integer","title":"Maks. znaków elementu trójki","description":"Dłuższy element jest odrzucany razem z trójką, nie przycinany","minimum":20,"maximum":1000,"default":200},"unreadable_limit":{"type":"number","title":"Próg nieczytelnych odpowiedzi","description":"Udział fragmentów z nieczytelną odpowiedzią modelu, powyżej którego budowa grafu dokumentu kończy się błędem (plik pozostaje wyszukiwalny po treści)","minimum":0,"maximum":1,"default":0.2},"tentagraf_enabled":{"type":"boolean","title":"TentaGraf włączony","description":"Wyłączenie sprawia, że blok przepuszcza dane bez ani jednego wywołania modelu; puste = decyduje wywołujący (np. ustawienie projektu)"}},"order":["ner_agent_id","triple_agent_id","model","knowledge_model","model_fallback","concurrency","call_timeout_secs","max_items","max_element_chars","unreadable_limit","tentagraf_enabled"]}"#,
+            r#"{"properties":{"ner_agent_id":{"type":"string","title":"Agent encji","description":"Agent, którego prompt, przykład, model, temperatura i limit tokenów obowiązują przy wypisywaniu encji. Puste = wbudowany prompt z przykładem","dynamic_enum":{"source":"agents"}},"triple_agent_id":{"type":"string","title":"Agent trójek","description":"Agent, który dostaje fragment z listą jego encji i wypisuje trójki (podmiot, relacja, obiekt). Puste = wbudowany prompt z przykładem","dynamic_enum":{"source":"agents"}},"model":{"type":"string","title":"Model / alias (nadpisuje agentów)","description":"Puste = model agenta, potem model źródła wiedzy, a gdy go brak - model zapasowy","dynamic_enum":{"source":"models","category":"chat"}},"knowledge_model":{"type":"boolean","title":"Model źródła wiedzy","description":"Użyj modelu wskazanego przez źródło wiedzy, do którego trafia dokument (np. „Model projektu”)","default":true},"model_fallback":{"type":"string","title":"Model zapasowy","dynamic_enum":{"source":"models","category":"chat"},"default":"rag-llm"},"concurrency":{"type":"integer","title":"Fragmenty naraz","description":"Ile fragmentów jednego dokumentu czyta model równocześnie","minimum":1,"maximum":8,"default":2},"call_timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","description":"Ile najdłużej może trwać JEDNO wywołanie modelu; czas całego bloku rośnie z długością dokumentu","minimum":60,"maximum":3600,"default":1000},"max_items":{"type":"integer","title":"Maks. encji i trójek z odpowiedzi","description":"Więcej jest odrzucane - zabezpieczenie przed odpowiedzią, która próbuje zalać graf","minimum":1,"maximum":2048,"default":128},"max_element_chars":{"type":"integer","title":"Maks. znaków elementu trójki","description":"Dłuższy element jest odrzucany razem z trójką, nie przycinany","minimum":20,"maximum":1000,"default":200},"unreadable_limit":{"type":"number","title":"Próg nieczytelnych odpowiedzi","description":"Udział fragmentów z nieczytelną odpowiedzią modelu, powyżej którego budowa grafu dokumentu kończy się błędem (plik pozostaje wyszukiwalny po treści)","minimum":0,"maximum":1,"default":0.2},"tentagraf_enabled":{"type":"boolean","title":"TentaGraf włączony","description":"Wyłączenie sprawia, że blok przepuszcza dane bez ani jednego wywołania modelu; puste = decyduje wywołujący (np. ustawienie projektu)"}},"order":["ner_agent_id","triple_agent_id","model","knowledge_model","model_fallback","concurrency","call_timeout_secs","max_items","max_element_chars","unreadable_limit","tentagraf_enabled"]}"#,
         ),
         (
             "tentagraf_build",
@@ -1095,7 +1095,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Ostatni krok gałęzi TentaGrafu. Normalizuje encje i fakty, liczy wektory tylko tych, których graf jeszcze nie ma, łączy encje podobne znaczeniowo (synonimy) i jedną krótką transakcją zastępuje wkład dokumentu w grafie źródła wiedzy. Wektorem fragmentu jest jego wektor z bloku embeddingów, więc graf i wyszukiwanie po znaczeniu dzielą jedną przestrzeń.",
             r#"{"model":"rag-embeddings","embed_batch":64,"synonym_threshold":0.8,"synonym_max":100,"align_inflected_ends":true,"call_timeout_secs":600}"#,
             "database",
-            r#"{"properties":{"model":{"type":"string","title":"Model embeddingów / alias","description":"Musi być ten sam model, którym blok embeddingów liczy wektory fragmentów","dynamic_enum":{"source":"models","category":"embeddings"},"default":"rag-embeddings"},"embed_batch":{"type":"integer","title":"Tekstów na wywołanie","description":"Ile nazw encji i tekstów faktów idzie w jednym wywołaniu modelu embeddingów","minimum":1,"maximum":512,"default":64},"synonym_threshold":{"type":"number","title":"Próg synonimii","description":"Minimalne podobieństwo (kosinus) dwóch encji, od którego graf je łączy","minimum":0,"maximum":1,"default":0.8},"synonym_max":{"type":"integer","title":"Maks. synonimów encji","minimum":1,"maximum":2047,"default":100},"synonym_min_alnum":{"type":"integer","title":"Min. znaków encji szukającej synonimów","description":"Krótsza encja nie szuka synonimów (może jednak zostać czyimś synonimem)","minimum":1,"maximum":10,"default":3},"align_inflected_ends":{"type":"boolean","title":"Dopasowuj odmienione końce trójek","description":"Koniec trójki w innej formie gramatycznej niż encja z listy fragmentu trafia do tej encji","default":true},"call_timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","minimum":60,"maximum":3600,"default":600},"tentagraf_enabled":{"type":"boolean","title":"TentaGraf włączony","description":"Wyłączenie sprawia, że blok przepuszcza dane bez zapisu; puste = decyduje wywołujący"}},"order":["model","embed_batch","synonym_threshold","synonym_max","synonym_min_alnum","align_inflected_ends","call_timeout_secs","tentagraf_enabled"]}"#,
+            r#"{"properties":{"model":{"type":"string","title":"Model embeddingów / alias","description":"Musi być ten sam model, którym blok embeddingów liczy wektory fragmentów","dynamic_enum":{"source":"models","category":"embeddings"},"default":"rag-embeddings"},"embed_batch":{"type":"integer","title":"Tekstów na wywołanie","description":"Ile nazw encji i tekstów faktów idzie w jednym wywołaniu modelu embeddingów","minimum":1,"maximum":512,"default":64},"synonym_threshold":{"type":"number","title":"Próg synonimii","description":"Minimalne podobieństwo (kosinus) dwóch encji, od którego graf je łączy","minimum":0,"maximum":1,"default":0.8},"synonym_max":{"type":"integer","title":"Maks. synonimów encji","minimum":1,"maximum":2047,"default":100},"synonym_min_alnum":{"type":"integer","title":"Min. znaków encji szukającej synonimów","description":"Krótsza encja nie szuka synonimów (może jednak zostać czyimś synonimem)","minimum":1,"maximum":10,"default":3},"align_inflected_ends":{"type":"boolean","title":"Dopasowuj odmienione końce trójek","description":"Koniec trójki w innej formie gramatycznej niż encja z listy fragmentu trafia do tej encji","default":true},"call_timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","minimum":60,"maximum":3600,"default":1000},"tentagraf_enabled":{"type":"boolean","title":"TentaGraf włączony","description":"Wyłączenie sprawia, że blok przepuszcza dane bez zapisu; puste = decyduje wywołujący"}},"order":["model","embed_batch","synonym_threshold","synonym_max","synonym_min_alnum","align_inflected_ends","call_timeout_secs","tentagraf_enabled"]}"#,
         ),
         (
             "flow_result",
@@ -1125,13 +1125,22 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             r#"{"properties":{"agent_id":{"type":"string","title":"Agent decyzji","title_key":"flows_config.followup_agent","description":"Agent, którego prompt, przykłady, model i limit odpowiedzi obowiązują przy decyzji. Puste = wbudowany prompt z przykładami","description_key":"flows_config.followup_agent_hint","dynamic_enum":{"source":"agents"}},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000},"timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","minimum":5,"maximum":1800,"default":120}},"order":["agent_id","context_tokens","timeout_secs"]}"#,
         ),
         (
+            "rag_subqueries",
+            "transform",
+            "Rozbicie pytania",
+            "Wejście pętli wyszukiwania (region): w pierwszym przebiegu agent rozbija pytanie łączące kilka osobnych spraw na samodzielne zapytania (najwyżej cztery, pierwsze to zawsze pytanie w całości), a każdy przebieg przekazuje dalej kolejne zapytanie, więc każda sprawa ma własne wyszukiwanie i własną ocenę rerankera. Pętla kończy się po ostatnim zapytaniu. Proste pytanie, nieczytelna odpowiedź albo błąd wywołania dają samo pytanie i jeden przebieg.",
+            r#"{"agent_id":"00000000-0000-4000-8000-00000000009f","loop_max_iterations":4}"#,
+            "git-branch",
+            r#"{"properties":{"agent_id":{"type":"string","title":"Agent rozbicia","description":"Agent, którego prompt, przykłady, model i limit odpowiedzi obowiązują przy rozbiciu. Puste = wbudowany prompt z przykładami","dynamic_enum":{"source":"agents"}},"timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","minimum":5,"maximum":1800,"default":600},"loop_max_iterations":{"type":"integer","title":"Maks. przebiegów","description":"Górna granica przebiegów pętli; pętla i tak kończy się po ostatnim zapytaniu","minimum":1,"maximum":4,"default":4}},"order":["agent_id","timeout_secs","loop_max_iterations"]}"#,
+        ),
+        (
             "vector",
             "service",
             "Baza wektorowa",
             "Operacja na przestrzeni wektorowej wywołującego (projektu, instancji addona). „Szukaj”: zwraca fragmenty najbliższe wektorowi pytania. „Szukaj hybrydowo”: łączy wyszukiwanie po znaczeniu i po słowach. „Zapisz”: dodaje lub nadpisuje wektory. Bez modelu.",
-            r#"{"op":"search","namespace":"passages","metric":"cosine"}"#,
+            r#"{"op":"search","namespace":"passages","metric":"cosine","tentagraf":true,"tentagraf_weight":0.5}"#,
             "database",
-            r#"{"properties":{"op":{"type":"string","title":"Operacja","enum":[{"value":"search","label":"Szukaj"},{"value":"hybrid","label":"Szukaj hybrydowo"},{"value":"upsert","label":"Zapisz"}],"default":"search"},"namespace":{"type":"string","title":"Przestrzeń wektorowa","description":"Nazwa przestrzeni w zakresie wywołującego; fragmenty dokumentów są w „passages”","default":"passages"},"metric":{"type":"string","title":"Metryka","enum":[{"value":"cosine","label":"Cosine"},{"value":"euclidean","label":"Euclidean"},{"value":"dot","label":"Dot product"}],"default":"cosine"},"top_k":{"type":"integer","title":"Ile wyników","description":"Ile najbliższych fragmentów zwraca wyszukiwanie. Puste = wartość podana przez wywołującego, a gdy jej nie ma - 10","minimum":1,"maximum":1000,"default":10},"lexical":{"type":"boolean","title":"Szukaj też po słowach","description":"Dotyczy operacji „Szukaj”. Włączone: obok podobieństwa znaczenia liczy się zgodność słów pytania z tekstem fragmentu (numery artykułów, kwoty, nazwy własne), a obie listy są łączone w jedną. Działa dla przestrzeni zapisanej z indeksem słów; starsza jest przeszukiwana tylko po znaczeniu, dopóki jej dokumenty nie zostaną wgrane od nowa","default":false},"lookup_places":{"type":"integer","title":"Fragmenty wskazane z nazwy miejsca","description":"Dotyczy operacji „Szukaj”. Gdy pytanie wskazuje miejsce w dokumencie po oznaczeniu (art. 31, § 5, rozdział 3), tyle fragmentów stojących w tym miejscu trafia na początek listy wyników - niezależnie od podobieństwa treści. 0 = wyłączone","minimum":0,"maximum":20,"default":0},"output_fields":{"type":"string","title":"Pola zwracane","description":"Pola zapisane przy fragmencie, które wracają z wynikiem, po przecinku (np. text, doc_id, chunk_index, path)"}},"order":["op","namespace","metric","top_k","lexical","lookup_places","output_fields"],"required":["op","namespace"]}"#,
+            r#"{"properties":{"op":{"type":"string","title":"Operacja","enum":[{"value":"search","label":"Szukaj"},{"value":"hybrid","label":"Szukaj hybrydowo"},{"value":"upsert","label":"Zapisz"}],"default":"search"},"namespace":{"type":"string","title":"Przestrzeń wektorowa","description":"Nazwa przestrzeni w zakresie wywołującego; fragmenty dokumentów są w „passages”","default":"passages"},"metric":{"type":"string","title":"Metryka","enum":[{"value":"cosine","label":"Cosine"},{"value":"euclidean","label":"Euclidean"},{"value":"dot","label":"Dot product"}],"default":"cosine"},"top_k":{"type":"integer","title":"Ile wyników","description":"Ile najbliższych fragmentów zwraca wyszukiwanie. Puste = wartość podana przez wywołującego, a gdy jej nie ma - 10","minimum":1,"maximum":1000,"default":10},"lexical":{"type":"boolean","title":"Szukaj też po słowach","description":"Dotyczy operacji „Szukaj”. Włączone: obok podobieństwa znaczenia liczy się zgodność słów pytania z tekstem fragmentu (numery artykułów, kwoty, nazwy własne), a obie listy są łączone w jedną. Działa dla przestrzeni zapisanej z indeksem słów; starsza jest przeszukiwana tylko po znaczeniu, dopóki jej dokumenty nie zostaną wgrane od nowa","default":false},"lookup_places":{"type":"integer","title":"Fragmenty wskazane z nazwy miejsca","description":"Dotyczy operacji „Szukaj”. Gdy pytanie wskazuje miejsce w dokumencie po oznaczeniu (art. 31, § 5, rozdział 3), tyle fragmentów stojących w tym miejscu trafia na początek listy wyników - niezależnie od podobieństwa treści. 0 = wyłączone","minimum":0,"maximum":20,"default":0},"tentagraf":{"type":"boolean","title":"Szukaj też w TentaGrafie","description":"Dotyczy operacji „Szukaj”. Gdy źródło wiedzy (projekt) ma włączone „Wyszukiwanie z TentaGrafem”, do wyników dochodzą fragmenty, do których prowadzą fakty grafu pasujące do pytania. Przy wyłączonym przełączniku projektu graf nie jest czytany","default":true},"tentagraf_weight":{"type":"number","title":"Waga listy TentaGrafu","description":"Waga listy fragmentów z grafu przy łączeniu z wyszukiwaniem po znaczeniu i po słowach (każde ma wagę 1)","minimum":0.05,"maximum":5,"step":0.05,"default":0.5},"output_fields":{"type":"string","title":"Pola zwracane","description":"Pola zapisane przy fragmencie, które wracają z wynikiem, po przecinku (np. text, doc_id, chunk_index, path)"}},"order":["op","namespace","metric","top_k","lexical","lookup_places","tentagraf","tentagraf_weight","output_fields"],"required":["op","namespace"]}"#,
         ),
         (
             "reranker",
@@ -1140,7 +1149,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Porządkuje znalezione fragmenty od najbardziej do najmniej pasującego do pytania i odcina słabe. Tryb „model” ocenia każdą parę pytanie–fragment modelem rerankującym. Tryb „kolejność z wyszukiwania” nie woła modelu: zostawia kolejność z bazy wektorowej i stosuje tylko próg.",
             r#"{"mode":"model","model":"rag-reranker"}"#,
             "list-ordered",
-            r#"{"properties":{"mode":{"type":"string","title":"Tryb","enum":[{"value":"model","label":"Model rerankujący"},{"value":"vector","label":"Kolejność z wyszukiwania"}],"default":"model"},"model":{"type":"string","title":"Model rerankujący / alias","description":"Używany tylko w trybie „model”; domyślnie alias rag-reranker","dynamic_enum":{"source":"models","category":"reranker"},"default":"rag-reranker"},"top_n":{"type":"integer","title":"Ile zostawić","description":"Ile najlepszych fragmentów przechodzi dalej. Puste = wszystkie","minimum":1,"maximum":200,"default":5},"min_score_ratio":{"type":"number","title":"Próg odcięcia","description":"Fragment odpada, gdy jego wynik jest niższy niż ta część wyniku najlepszego fragmentu (0–1). Puste = bez progu","minimum":0,"maximum":1,"step":0.05},"keep_top":{"type":"integer","title":"Zawsze zostaw pierwsze z wyszukiwania","description":"Tyle pierwszych trafień wyszukiwania przechodzi dalej bez względu na ocenę modelu rerankującego (tryb „model”). Model ocenia prozę i potrafi odrzucić tabelę albo samą stawkę, o którą było pytanie. 0 = decyduje tylko model","minimum":0,"maximum":20,"default":2}},"order":["mode","model","top_n","keep_top","min_score_ratio"]}"#,
+            r#"{"properties":{"mode":{"type":"string","title":"Tryb","enum":[{"value":"model","label":"Model rerankujący"},{"value":"vector","label":"Kolejność z wyszukiwania"}],"default":"model"},"model":{"type":"string","title":"Model rerankujący / alias","description":"Używany tylko w trybie „model”; domyślnie alias rag-reranker","dynamic_enum":{"source":"models","category":"reranker"},"default":"rag-reranker"},"top_n":{"type":"integer","title":"Ile zostawić","description":"Ile najlepszych fragmentów przechodzi dalej. Puste = wszystkie","minimum":1,"maximum":200,"default":5},"min_score_ratio":{"type":"number","title":"Próg odcięcia","description":"Fragment odpada, gdy jego wynik jest niższy niż ta część wyniku najlepszego fragmentu (0–1). Puste = bez progu","minimum":0,"maximum":1,"step":0.05},"keep_top":{"type":"integer","title":"Zawsze zostaw pierwsze z wyszukiwania","description":"Tyle pierwszych trafień wyszukiwania przechodzi dalej bez względu na ocenę modelu rerankującego (tryb „model”). Model ocenia prozę i potrafi odrzucić tabelę albo samą stawkę, o którą było pytanie. 0 = decyduje tylko model","minimum":0,"maximum":20,"default":2},"tentagraf_reserve":{"type":"integer","title":"Miejsca dla TentaGrafu","description":"Gdy wyszukiwanie korzystało z TentaGrafu, tyle najlepszych fragmentów grafu, których model rerankujący nie zostawił, i tak trafia do kontekstu - za wybranymi, z własną oceną modelu. Graf dochodzi do fragmentu przez powiązane rzeczy, a model ocenia tylko podobieństwo do pytania. 0 = wyłączone","minimum":0,"maximum":10,"default":2},"tentagraf_reserve_rank":{"type":"integer","title":"Miejsce na liście TentaGrafu","description":"Fragment dostaje zarezerwowane miejsce tylko wtedy, gdy na liście grafu stoi najwyżej na tej pozycji","minimum":1,"maximum":50,"default":5}},"order":["mode","model","top_n","keep_top","tentagraf_reserve","tentagraf_reserve_rank","min_score_ratio"]}"#,
         ),
         (
             "rag_accumulate",
@@ -2281,6 +2290,35 @@ pub const TENTAGRAF_FILTER_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009
 /// conversation or needs a search, and completes the question from it.
 pub const RAG_FOLLOWUP_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009e";
 
+/// Fixed id of the agent the search loop's entry names (`rag_subqueries`): it
+/// splits a question that joins several matters into self-contained
+/// sub-queries, each searched and reranked on its own.
+pub const RAG_SUBQUERIES_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009f";
+
+/// `params_json` of the sub-query agent: sampling off, room for a reasoning
+/// model to think before its short list, and the examples the block replays.
+fn rag_subqueries_agent_params() -> String {
+    use crate::flow_engine::node_adapters::rag_subqueries;
+    let examples: Vec<serde_json::Value> = rag_subqueries::factory_examples()
+        .into_iter()
+        .map(|e| serde_json::json!({ "user": e.user, "assistant": e.assistant }))
+        .collect();
+    serde_json::json!({
+        "temperature": 0,
+        "max_tokens": rag_subqueries::DEFAULT_MAX_TOKENS,
+        "examples": examples,
+    })
+    .to_string()
+}
+
+/// Answer limit of the research agent: a reasoning model spent the earlier
+/// limits thinking and the whole turn failed before its first search.
+pub const RAG_RESEARCH_AGENT_MAX_TOKENS: u32 = 16_000;
+
+/// Research agent limits this seed wrote before; a row still holding one is
+/// the seed's, not an admin's.
+const RAG_RESEARCH_AGENT_SEEDED_MAX_TOKENS: &[u32] = &[256];
+
 /// `params_json` of the follow-up agent. Reasoning is off: a model left to
 /// think (Gemma) reasoned until the token limit and returned no decision.
 fn rag_followup_agent_params() -> String {
@@ -2310,21 +2348,25 @@ fn tentagraf_agent_params(max_tokens: u32, example_user: String, example_answer:
 }
 
 fn seed_rag_agents(conn: &Connection) -> Result<()> {
-    use crate::services::tentagraf::prompts;
+    use crate::services::tentagraf::{openie, prompts};
     let entity_params = tentagraf_agent_params(
-        2048,
+        openie::NER_MAX_TOKENS,
         prompts::ner_user_turn(prompts::EXAMPLE_FRAGMENT),
         prompts::NER_EXAMPLE_ANSWER,
     );
     let triple_params = tentagraf_agent_params(
-        4096,
+        openie::TRIPLES_MAX_TOKENS,
         prompts::triples_user_turn(prompts::EXAMPLE_FRAGMENT, prompts::EXAMPLE_ENTITIES),
         prompts::TRIPLES_EXAMPLE_ANSWER,
     );
     let filter_example = crate::services::tentagraf::retrieve::factory_example();
-    let filter_params =
-        tentagraf_agent_params(512, filter_example.user, &filter_example.assistant);
+    let filter_params = tentagraf_agent_params(
+        crate::services::tentagraf::retrieve::FILTER_MAX_TOKENS,
+        filter_example.user,
+        &filter_example.assistant,
+    );
     let followup_params = rag_followup_agent_params();
+    let subqueries_params = rag_subqueries_agent_params();
     let agents: &[(&str, &str, &str, &str, &str, &str)] = &[
         (
             TENTAGRAF_ENTITY_AGENT_ID,
@@ -2357,6 +2399,14 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             "Pierwszy krok czatu z bazą wiedzy w trwającej rozmowie: czyta dotychczasową rozmowę i decyduje, czy nowa wiadomość tylko przerabia wcześniejsze odpowiedzi (wtedy bez wyszukiwania), czy potrzebuje wyszukiwania - i uzupełnia z rozmowy pytanie, które tylko się do niej odwołuje.",
             crate::flow_engine::node_adapters::rag_followup::FOLLOWUP_SYSTEM_PROMPT,
             followup_params.as_str(),
+        ),
+        (
+            RAG_SUBQUERIES_AGENT_ID,
+            "rag-rozbicie",
+            "RAG Rozbicie pytania",
+            "Pierwszy krok wyszukiwania w bazie wiedzy: pytanie, które łączy kilka osobnych spraw, rozbija na samodzielne zapytania (najwyżej cztery, zawsze z pytaniem w całości), żeby każda sprawa miała własne wyszukiwanie i własną ocenę fragmentów. Proste pytanie zostaje jednym zapytaniem.",
+            crate::flow_engine::node_adapters::rag_subqueries::SUBQUERIES_SYSTEM_PROMPT,
+            subqueries_params.as_str(),
         ),
         (
             RAG_PAGE_READER_AGENT_ID,
@@ -2410,14 +2460,15 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
              skills_json, params_json, max_iterations, timeout_secs, max_subagents, \
              max_spawn_depth, flow_id, routable, is_enabled) \
          SELECT ?1, 'rag-badacz', 'RAG Badacz', ?2, ?3, NULL, ?4, '{}', \
-                '{\"temperature\":0,\"max_tokens\":256}', 3, 1800, 0, 1, ?5, 0, 1 \
+                json_object('temperature', 0, 'max_tokens', ?6), 3, 1800, 0, 1, ?5, 0, 1 \
          WHERE NOT EXISTS (SELECT 1 FROM agents WHERE id = ?1 OR name = 'rag-badacz')",
         rusqlite::params![
             RAG_RESEARCH_AGENT_ID,
             "Zbiera fragmenty do odpowiedzi w przepływie „RAG - wyszukiwanie przez agenta”: sam układa zapytania, wywołuje wyszukiwanie w bazie projektu tyle razy, ile potrzebuje, i sięga po streszczenia plików. Nie pisze odpowiedzi.",
             RAG_RESEARCH_AGENT_PROMPT,
             RAG_RESEARCH_AGENT_TOOLS,
-            RAG_TOOL_AGENT_FLOW_ID
+            RAG_TOOL_AGENT_FLOW_ID,
+            RAG_RESEARCH_AGENT_MAX_TOKENS
         ],
     )?;
 
@@ -2445,6 +2496,55 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
         )?;
         if upgraded > 0 {
             info!("seed: RAG research agent prompt upgraded to the current factory text");
+        }
+    }
+
+    // The triple step keeps negations and exceptions in the relation. Same
+    // rule: only a prompt the seed itself wrote is replaced.
+    for seeded in prompts::TRIPLES_SEEDED_PROMPTS {
+        let upgraded = conn.execute(
+            "UPDATE agents SET system_prompt = ?2, updated_at = datetime('now') \
+             WHERE id = ?1 AND system_prompt = ?3",
+            rusqlite::params![
+                TENTAGRAF_TRIPLE_AGENT_ID,
+                prompts::TRIPLES_SYSTEM_PROMPT,
+                seeded
+            ],
+        )?;
+        if upgraded > 0 {
+            info!("seed: TentaGraf triple agent now keeps negations in relations");
+        }
+    }
+
+    // A reasoning model spends the earlier limits thinking and is cut off
+    // before its answer. Only a limit the seed itself wrote is raised: an
+    // admin's own value stays.
+    let limits = [
+        (
+            RAG_RESEARCH_AGENT_ID,
+            RAG_RESEARCH_AGENT_MAX_TOKENS,
+            RAG_RESEARCH_AGENT_SEEDED_MAX_TOKENS,
+        ),
+        (TENTAGRAF_ENTITY_AGENT_ID, openie::NER_MAX_TOKENS, openie::NER_SEEDED_MAX_TOKENS),
+        (TENTAGRAF_TRIPLE_AGENT_ID, openie::TRIPLES_MAX_TOKENS, openie::TRIPLES_SEEDED_MAX_TOKENS),
+        (
+            TENTAGRAF_FILTER_AGENT_ID,
+            crate::services::tentagraf::retrieve::FILTER_MAX_TOKENS,
+            crate::services::tentagraf::retrieve::FILTER_SEEDED_MAX_TOKENS,
+        ),
+    ];
+    for (agent_id, limit, seeded) in limits {
+        for old in seeded {
+            let raised = conn.execute(
+                "UPDATE agents SET params_json = json_set(params_json, '$.max_tokens', ?2), \
+                        updated_at = datetime('now') \
+                 WHERE id = ?1 AND json_valid(params_json) \
+                   AND json_extract(params_json, '$.max_tokens') = ?3",
+                rusqlite::params![agent_id, limit, old],
+            )?;
+            if raised > 0 {
+                info!("seed: RAG agent {agent_id} answer limit raised from {old} to {limit}");
+            }
         }
     }
     Ok(())
@@ -4475,6 +4575,54 @@ mod tests {
         );
     }
 
+    /// The three TentaGraf agents get the 16000-token limit a reasoning model
+    /// needs on a node that still holds a limit an earlier seed wrote (every
+    /// such value), keeping the rest of their params; a limit an admin set is
+    /// left alone.
+    #[test]
+    fn tentagraf_limits_are_raised_unless_an_admin_set_one() {
+        use crate::services::tentagraf::{openie, retrieve};
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let params_of = |agent_id: &str| -> serde_json::Value {
+            let raw: String = conn
+                .query_row(
+                    "SELECT params_json FROM agents WHERE id = ?1",
+                    rusqlite::params![agent_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let set_limit = |agent_id: &str, limit: u32| {
+            conn.execute(
+                "UPDATE agents SET params_json = json_set(params_json, '$.max_tokens', ?2) \
+                 WHERE id = ?1",
+                rusqlite::params![agent_id, limit],
+            )
+            .unwrap();
+        };
+        assert_eq!(openie::NER_MAX_TOKENS, 16_000);
+        assert_eq!(openie::TRIPLES_MAX_TOKENS, 16_000);
+        assert_eq!(retrieve::FILTER_MAX_TOKENS, 16_000);
+        for (agent_id, seeded) in [
+            (super::TENTAGRAF_ENTITY_AGENT_ID, openie::NER_SEEDED_MAX_TOKENS),
+            (super::TENTAGRAF_TRIPLE_AGENT_ID, openie::TRIPLES_SEEDED_MAX_TOKENS),
+            (super::TENTAGRAF_FILTER_AGENT_ID, retrieve::FILTER_SEEDED_MAX_TOKENS),
+        ] {
+            let fresh = params_of(agent_id);
+            assert_eq!(fresh["max_tokens"], 16_000, "{agent_id}");
+            for old in seeded {
+                set_limit(agent_id, *old);
+                super::seed_rag_agents(&conn).unwrap();
+                assert_eq!(params_of(agent_id), fresh, "{agent_id}: only {old} changes back");
+            }
+            set_limit(agent_id, 3000);
+            super::seed_rag_agents(&conn).unwrap();
+            assert_eq!(params_of(agent_id)["max_tokens"], 3000, "{agent_id}: the admin's value");
+        }
+    }
+
     /// The answer agent learns to follow the question's language on a node
     /// that still runs a prompt the seed wrote before; a prompt an admin
     /// rewrote is left alone.
@@ -4567,6 +4715,41 @@ mod tests {
             super::seed_rag_agents(&conn).unwrap();
             assert_eq!(prompt_of(id), "Mój prompt.");
         }
+    }
+
+    /// The triple agent gets the negation rule on a node that still runs the
+    /// prompt an earlier seed wrote; an edited prompt is left alone.
+    #[test]
+    fn tentagraf_triple_prompt_keeps_negations_unless_edited() {
+        use crate::services::tentagraf::prompts;
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let prompt_of = || -> String {
+            conn.query_row(
+                "SELECT system_prompt FROM agents WHERE id = ?1",
+                rusqlite::params![super::TENTAGRAF_TRIPLE_AGENT_ID],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert!(prompts::TRIPLES_SYSTEM_PROMPT.contains("\"nie podlega\""));
+        for seeded in prompts::TRIPLES_SEEDED_PROMPTS {
+            assert_ne!(*seeded, prompts::TRIPLES_SYSTEM_PROMPT);
+            conn.execute(
+                "UPDATE agents SET system_prompt = ?2 WHERE id = ?1",
+                rusqlite::params![super::TENTAGRAF_TRIPLE_AGENT_ID, seeded],
+            )
+            .unwrap();
+            super::seed_rag_agents(&conn).unwrap();
+            assert_eq!(prompt_of(), prompts::TRIPLES_SYSTEM_PROMPT);
+        }
+        conn.execute(
+            "UPDATE agents SET system_prompt = 'Własne trójki.' WHERE id = ?1",
+            rusqlite::params![super::TENTAGRAF_TRIPLE_AGENT_ID],
+        )
+        .unwrap();
+        super::seed_rag_agents(&conn).unwrap();
+        assert_eq!(prompt_of(), "Własne trójki.");
     }
 
     /// The search flow's answer node must not pin a model: its harness takes
@@ -5064,6 +5247,7 @@ mod tests {
                 "rag_query_seed",
                 "rag_followup",
                 "condition",
+                "rag_subqueries",
                 "embeddings",
                 "vector",
                 "reranker",
@@ -5076,7 +5260,7 @@ mod tests {
                 "agent",
                 "output",
             ],
-            16,
+            18,
         );
         assert_eq!(st_q.as_deref(), Some("chat"));
         assert_eq!(def_q, 0);
@@ -5454,6 +5638,7 @@ mod tests {
                 "rag-czytnik-stron",
                 "rag-dopytanie",
                 "rag-odpowiedz",
+                "rag-rozbicie",
                 "researcher",
                 "tentagraf-encje",
                 "tentagraf-filtr",
@@ -6817,6 +7002,75 @@ mod tests {
             .find(|n| n["type"] == "rag_followup")
             .expect("the search flow routes follow-ups");
         assert_eq!(router["config"]["agent_id"], super::RAG_FOLLOWUP_AGENT_ID);
+    }
+
+    /// The sub-query agent of the search loop is seeded with the block's
+    /// factory prompt and examples and the limit a reasoning model needs, and
+    /// the factory search flow's loop entry names it.
+    #[test]
+    fn the_subquery_agent_is_seeded_and_named_by_the_search_loop() {
+        use crate::flow_engine::node_adapters::rag_subqueries;
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let agent = crate::db::repository::get_agent(&pool, super::RAG_SUBQUERIES_AGENT_ID)
+            .unwrap()
+            .expect("sub-query agent seeded");
+        assert_eq!(agent.name, "rag-rozbicie");
+        let block = crate::flow_engine::node_adapters::BlockAgent::from_row(&agent);
+        assert_eq!(block.prompt.as_deref(), Some(rag_subqueries::SUBQUERIES_SYSTEM_PROMPT));
+        assert_eq!(block.max_tokens, Some(16_000));
+        assert_eq!(block.temperature, Some(0.0));
+        assert_eq!(block.examples, rag_subqueries::factory_examples());
+        assert!(block.model.is_none(), "it runs on the project's model");
+
+        let flow: serde_json::Value =
+            serde_json::from_str(&super::factory_flow_json(super::RAG_AGENTIC_FLOW_ID).unwrap())
+                .unwrap();
+        let nodes = flow["nodes"].as_array().unwrap();
+        let entry = nodes
+            .iter()
+            .find(|n| n["type"] == rag_subqueries::NODE_TYPE)
+            .expect("the search flow splits questions");
+        assert_eq!(entry["config"]["agent_id"], super::RAG_SUBQUERIES_AGENT_ID);
+        let researcher = nodes
+            .iter()
+            .find(|n| n["config"]["agent_id"] == super::RAG_RESEARCH_AGENT_ID)
+            .expect("the research agent");
+        assert_eq!(researcher["config"]["on_error"], "continue");
+    }
+
+    /// The research agent gets the 16000-token limit on a node that still
+    /// holds the limit an earlier seed wrote, keeping the rest of its params;
+    /// a limit an admin set is left alone.
+    #[test]
+    fn the_research_agent_limit_is_raised_unless_an_admin_set_one() {
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        let params_of = || -> serde_json::Value {
+            let raw: String = conn
+                .query_row(
+                    "SELECT params_json FROM agents WHERE id = ?1",
+                    rusqlite::params![super::RAG_RESEARCH_AGENT_ID],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str(&raw).unwrap()
+        };
+        let set_limit = |limit: u32| {
+            conn.execute(
+                "UPDATE agents SET params_json = json_set(params_json, '$.max_tokens', ?2) \
+                 WHERE id = ?1",
+                rusqlite::params![super::RAG_RESEARCH_AGENT_ID, limit],
+            )
+            .unwrap();
+        };
+        let fresh = params_of();
+        assert_eq!(fresh, serde_json::json!({"temperature": 0, "max_tokens": 16_000}));
+        set_limit(256);
+        super::seed_rag_agents(&conn).unwrap();
+        assert_eq!(params_of(), fresh, "the seeded 256 is raised");
+        set_limit(1024);
+        super::seed_rag_agents(&conn).unwrap();
+        assert_eq!(params_of()["max_tokens"], 1024, "an admin's value stays");
     }
 
     #[test]

@@ -33,22 +33,24 @@ type GenerateFn = unsafe extern "C" fn(
     repeat_penalty: f32,
     max_context_tokens: i32,
     memory_budget_mb: i32,
-    token_callback: extern "C" fn(*const c_char, bool, u32, u32, f32, f32, *mut c_void),
+    token_callback: extern "C" fn(*const c_char, bool, u32, u32, f32, f32, *mut c_void) -> bool,
     callback_context: *mut c_void,
     context: *mut c_void,
 ) -> i32;
 type ModelInfoFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> *mut c_char;
 type GetContextFn = unsafe extern "C" fn() -> *mut c_void;
+type AbiVersionFn = unsafe extern "C" fn() -> u32;
 
 // tentaflow-core eksportuje to po wlaczeniu feature inference-mlx.
 unsafe extern "C" {
     fn tentaflow_register_mlx_swift(
+        abi_version: u32,
         load_fn: LoadModelFn,
         unload_fn: UnloadModelFn,
         generate_fn: GenerateFn,
         model_info_fn: ModelInfoFn,
         context: *mut c_void,
-    );
+    ) -> bool;
 }
 
 /// Lokalizuje libMLXBridge.dylib w typowych miejscach. Zwraca pierwsza
@@ -118,8 +120,34 @@ pub fn init() -> Result<()> {
         anyhow::bail!("Swift singleton context jest NULL");
     }
 
-    unsafe {
-        tentaflow_register_mlx_swift(*load_fn, *unload_fn, *generate_fn, *model_info_fn, context);
+    // A dylib built before the bridge carried a contract version has no such
+    // symbol; one from another build may call the token callback through
+    // another signature. Either is refused instead of being used silently.
+    let abi_version_fn: Symbol<'static, AbiVersionFn> =
+        unsafe { lib.get(b"MLXBridge_abiVersion\0") }.with_context(|| {
+            format!(
+                "{} has no MLXBridge_abiVersion - it predates the current bridge contract, \
+                 rebuild the MLX bridge",
+                dylib_path.display()
+            )
+        })?;
+    let abi_version = unsafe { abi_version_fn() };
+    let registered = unsafe {
+        tentaflow_register_mlx_swift(
+            abi_version,
+            *load_fn,
+            *unload_fn,
+            *generate_fn,
+            *model_info_fn,
+            context,
+        )
+    };
+    if !registered {
+        anyhow::bail!(
+            "{} implements MLX bridge contract version {abi_version}, which this binary does \
+             not accept - rebuild the MLX bridge together with the binary",
+            dylib_path.display()
+        );
     }
 
     info!("[mlx-swift] Bridge zarejestrowany - MLX inferencja idzie przez mlx-swift");
