@@ -858,13 +858,19 @@ pub fn delete_api_key_with_policies(
     pool: &DbPool,
     uid: &str,
 ) -> Result<(usize, Vec<(String, String, String)>, usize)> {
-    let conn = acquire(pool)?;
-    let tx = conn.unchecked_transaction()?;
-    if bus_bridges::key_is_bridge_key_tx(&tx, uid)? {
-        return Err(bus_bridges::BridgeRepoError::KeyProtected.into());
-    }
-    let (affected, rights, policies) = delete_api_key_in_tx(&tx, uid)?;
-    tx.commit()?;
+    let (affected, rights, policies) = {
+        let conn = acquire(pool)?;
+        let tx = conn.unchecked_transaction()?;
+        if bus_bridges::key_is_bridge_key_tx(&tx, uid)? {
+            return Err(bus_bridges::BridgeRepoError::KeyProtected.into());
+        }
+        let deleted = delete_api_key_in_tx(&tx, uid)?;
+        tx.commit()?;
+        deleted
+    };
+    // The connection is released here: publishing a tombstone takes it again,
+    // and holding it would leave this thread waiting on itself (every write of
+    // the node behind it) whenever a sync runtime records the capture.
     // The delete is committed: that is the outcome. A consumer holding a handle
     // under the key re-checks its rights first, then the rules' tombstones are
     // published; a failure there is logged, never reported as a failed delete.
@@ -36395,6 +36401,65 @@ mod bus_repository_tests {
             "the purge's capture must carry a strictly newer HLC than the create's \
              (before this fix, the watermark never moved past `after_create` at all: \
              after_create={after_create:?} after_delete={after_delete:?})"
+        );
+    }
+
+    /// Deleting an API key that owns field-policy rules while a sync runtime
+    /// records captures: the rules' tombstones are published after the commit
+    /// and take the connection again, so the delete must have released it. It
+    /// used to hold it, and the thread waited on itself with every other write
+    /// of the node queued behind it.
+    #[test]
+    fn deleting_a_key_with_rules_publishes_their_tombstones_without_deadlocking() {
+        let _guard = locked_ledger_fixture();
+        let db = fresh_db();
+        let org = "org-key-delete";
+        let name = "orders.key-delete";
+        // `topic_row`'s raw "none" is not a validation mode the topic reader
+        // accepts, and the rule is checked against the parsed topic.
+        let mut topic = topic_row(T1, org, name);
+        topic.validation = "off".to_string();
+        bus_topic_create(&db, &topic).expect("topic");
+        let key = create_api_key(&db, &"ab".repeat(32), "sk-...x", "svc", "general", None, 60)
+            .expect("key")
+            .1;
+        crate::bus::field_policies::set_policy(
+            &db,
+            T1,
+            org,
+            name,
+            "api_key",
+            &key,
+            crate::bus::field_policies::Direction::Read,
+            &["id".to_string()].into_iter().collect(),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            crate::bus::field_policies::BusFieldPolicyExpect::Any,
+        )
+        .expect("rule");
+        let parts = [T1, org, name, "api_key", key.as_str(), "read"];
+        let before = resource_watermark(&db, "core.bus_field_policy", &parts)
+            .expect("setting the rule records its own capture");
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker_db = db.clone();
+        let worker_key = key.clone();
+        std::thread::spawn(move || {
+            let outcome = delete_api_key_with_policies(&worker_db, &worker_key)
+                .map(|(affected, _, removed)| (affected, removed))
+                .map_err(|e| e.to_string());
+            let _ = sender.send(outcome);
+        });
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the delete must not wait on the connection it holds itself");
+        assert_eq!(outcome.expect("delete"), (1, 1));
+        let after = resource_watermark(&db, "core.bus_field_policy", &parts)
+            .expect("the rule's tombstone is recorded");
+        assert!(
+            after > before,
+            "the tombstone carries a newer HLC: {before:?} -> {after:?}"
         );
     }
 
