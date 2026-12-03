@@ -844,6 +844,113 @@ async fn futures_that_are_ready_at_the_first_poll_are_collected_by_the_pass() {
 }
 
 // ---------------------------------------------------------------------------
+// A wait for the broker ends when the connection is down
+// ---------------------------------------------------------------------------
+
+mod lost_connection {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    const TICK: Duration = Duration::from_millis(250);
+    const GRACE: Duration = Duration::from_secs(1);
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_that_finishes_is_done_and_never_severs() {
+        let severed = AtomicUsize::new(0);
+        let waited = wait_unless_lost(
+            async { 5 },
+            Instant::now() + Duration::from_secs(30),
+            || true,
+            || {
+                severed.fetch_add(1, Ordering::SeqCst);
+            },
+            TICK,
+            GRACE,
+        )
+        .await;
+        assert_eq!(waited, Waited::Done(5));
+        assert_eq!(severed.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_live_connection_waits_for_the_deadline_and_no_longer() {
+        let started = Instant::now();
+        let waited = wait_unless_lost(
+            std::future::pending::<()>(),
+            started + Duration::from_secs(30),
+            || true,
+            || panic!("a live connection is never severed"),
+            TICK,
+            GRACE,
+        )
+        .await;
+        assert_eq!(waited, Waited::Deadline);
+        assert_eq!(started.elapsed(), Duration::from_secs(30));
+    }
+
+    /// The case that was lost against a frozen broker: lapin says the
+    /// connection is down, and the calls it holds are never failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_down_connection_ends_the_wait_a_tick_and_a_grace_later_not_at_the_deadline() {
+        let started = Instant::now();
+        let down = AtomicBool::new(false);
+        let severed = AtomicUsize::new(0);
+        let watching = wait_unless_lost(
+            std::future::pending::<()>(),
+            started + Duration::from_secs(30),
+            || !down.load(Ordering::SeqCst),
+            || {
+                severed.fetch_add(1, Ordering::SeqCst);
+            },
+            TICK,
+            GRACE,
+        );
+        let flip = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            down.store(true, Ordering::SeqCst);
+        };
+        let (waited, ()) = tokio::join!(watching, flip);
+        assert_eq!(waited, Waited::Lost);
+        assert_eq!(severed.load(Ordering::SeqCst), 1, "severed once");
+        let took = started.elapsed();
+        assert!(
+            took >= Duration::from_secs(10) + GRACE
+                && took <= Duration::from_secs(10) + TICK + GRACE,
+            "ended {took:?} after the start, not at the 30 s deadline"
+        );
+    }
+
+    /// Severing wakes lapin, which fails its calls: the wait then ends with
+    /// their answer, at once, not after the grace.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_that_fails_after_the_sever_returns_its_own_answer() {
+        let started = Instant::now();
+        let down = AtomicBool::new(false);
+        let woken = tokio::sync::Notify::new();
+        let watching = wait_unless_lost(
+            async {
+                woken.notified().await;
+                "the connection was aborted"
+            },
+            started + Duration::from_secs(30),
+            || !down.load(Ordering::SeqCst),
+            || woken.notify_one(),
+            TICK,
+            GRACE,
+        );
+        let flip = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            down.store(true, Ordering::SeqCst);
+        };
+        let (waited, ()) = tokio::join!(watching, flip);
+        assert_eq!(waited, Waited::Done("the connection was aborted"));
+        assert!(started.elapsed() <= Duration::from_secs(10) + TICK);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Out: what is built for a message
 // ---------------------------------------------------------------------------
 

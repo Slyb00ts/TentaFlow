@@ -68,6 +68,12 @@ const MAX_PREFETCH: u64 = 2000;
 const SHORTSTR_MAX: usize = 255;
 /// How long a closing connection gets to say goodbye.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
+/// How often a wait for the broker looks at whether the connection is still up.
+const LIVENESS_TICK: Duration = Duration::from_millis(250);
+/// What a wait gives lapin, once the connection is down and its socket shut, to
+/// fail the calls it still holds with their own error before the wait ends on
+/// its own.
+const SEVER_GRACE: Duration = Duration::from_secs(1);
 /// How long `send` waits for a channel it gives up on to close.
 const RETIRE_CLOSE_BOUND: Duration = Duration::from_millis(500);
 /// The header that carries the bridge message id (the receiver's dedup key).
@@ -806,6 +812,11 @@ impl Dial {
 /// One AMQP connection.
 struct Live {
     connection: Connection,
+    /// A duplicate of the connection's socket (see `ConnectAbort`), kept so
+    /// that a connection lapin has given up on can be shut down from here.
+    socket: parking_lot::Mutex<Option<std::net::TcpStream>>,
+    /// `sever` ran: this connection was ended from here, not by the broker.
+    severed: AtomicBool,
 }
 
 impl Live {
@@ -821,6 +832,26 @@ impl Live {
     /// arrive.
     fn blocked(&self) -> bool {
         self.connection.status().blocked()
+    }
+
+    /// Shuts the socket down for both directions.
+    ///
+    /// lapin ends a connection that went quiet (a missed heartbeat) by raising
+    /// its kill switch, but its IO thread only acts on that when the socket
+    /// next does something. Against a frozen broker it never does, the thread
+    /// stays parked, and the calls waiting on that connection (the confirms of
+    /// a batch, an acknowledgement) are not failed until the peer comes back.
+    /// Shutting the socket from here is local and takes effect at once: the
+    /// thread reads the end of the stream, fails everything it holds and exits.
+    fn sever(&self) {
+        self.severed.store(true, Ordering::SeqCst);
+        if let Some(socket) = self.socket.lock().as_ref() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn severed(&self) -> bool {
+        self.severed.load(Ordering::SeqCst)
     }
 
     /// `Connection.Close` and wait for the answer, for a moment.
@@ -860,10 +891,11 @@ impl ConnectAbort {
         Ok(())
     }
 
-    /// The attempt is over, one way or the other: the duplicate is of no more
-    /// use (the connection's own handle lives on in lapin).
-    fn release(&self) {
-        self.socket.lock().take();
+    /// The attempt is over, one way or the other. The duplicate is handed
+    /// back: a connection that was opened keeps it (`Live::sever`), a failed
+    /// attempt drops it (the connection's own handle lives on in lapin).
+    fn release(&self) -> Option<std::net::TcpStream> {
+        self.socket.lock().take()
     }
 
     /// Gives up: whatever the attempt is waiting for ends with an error.
@@ -952,10 +984,11 @@ async fn open_connection(
     );
     let result = tokio::time::timeout(connect_timeout, connecting).await;
     match result {
-        Ok(Ok(connection)) => {
-            abort.release();
-            Ok(Live { connection })
-        }
+        Ok(Ok(connection)) => Ok(Live {
+            connection,
+            socket: parking_lot::Mutex::new(abort.release()),
+            severed: AtomicBool::new(false),
+        }),
         Ok(Err(e)) => {
             abort.release();
             Err(FaultKind::from_lapin(&e, Phase::Connect))
@@ -1215,17 +1248,66 @@ pub(crate) async fn poll_each_once<T>(
     done
 }
 
+/// How `wait_unless_lost` ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Waited<T> {
+    Done(T),
+    /// The deadline passed with the connection still up.
+    Deadline,
+    /// The connection went down while waiting and its calls were not failed
+    /// within `grace` of the socket being shut.
+    Lost,
+}
+
+/// Waits for `future` up to `deadline`, and watches the connection meanwhile.
+///
+/// When `alive` says the connection is down (lapin's own verdict, a missed
+/// heartbeat or a read error), `sever` is called once and the wait is given
+/// `grace` more: lapin then fails the calls it holds, which ends `future` with
+/// their error. Only when it does not is the wait ended as `Lost`.
+pub(crate) async fn wait_unless_lost<T>(
+    future: impl Future<Output = T>,
+    deadline: tokio::time::Instant,
+    alive: impl Fn() -> bool,
+    sever: impl Fn(),
+    tick: Duration,
+    grace: Duration,
+) -> Waited<T> {
+    let mut future = std::pin::pin!(future);
+    let mut limit = std::pin::pin!(tokio::time::sleep_until(deadline));
+    let mut lost = false;
+    loop {
+        tokio::select! {
+            biased;
+            out = &mut future => return Waited::Done(out),
+            () = &mut limit => return if lost { Waited::Lost } else { Waited::Deadline },
+            () = tokio::time::sleep(tick), if !lost => {
+                if !alive() {
+                    sever();
+                    lost = true;
+                    limit
+                        .as_mut()
+                        .reset(deadline.min(tokio::time::Instant::now() + grace));
+                }
+            }
+        }
+    }
+}
+
 /// What `publish_batch` found out.
 struct BatchResult {
     views: Vec<ConfirmView>,
     /// The error that closed the channel, if one did.
     error: Option<lapin::Error>,
     deadline_hit: bool,
+    /// The connection went down while the confirms were awaited.
+    connection_lost: bool,
 }
 
 /// Publishes `messages` on `channel` (in confirm mode), all in one pass, and
 /// waits for every confirm up to `deadline`.
 async fn publish_batch(
+    live: &Live,
     channel: &lapin::Channel,
     messages: &[Prepared<'_>],
     mandatory: bool,
@@ -1261,17 +1343,22 @@ async fn publish_batch(
             pending.push(async move { (index, future.await) });
         }
     }
-    let mut deadline_hit = false;
-    loop {
-        match tokio::time::timeout_at(deadline, pending.next()).await {
-            Ok(Some((index, result))) => results[index] = Some(result),
-            Ok(None) => break,
-            Err(_) => {
-                deadline_hit = true;
-                break;
-            }
+    let collect = async {
+        while let Some((index, result)) = pending.next().await {
+            results[index] = Some(result);
         }
-    }
+    };
+    let waited = wait_unless_lost(
+        collect,
+        deadline,
+        || live.alive(),
+        || live.sever(),
+        LIVENESS_TICK,
+        SEVER_GRACE,
+    )
+    .await;
+    let deadline_hit = waited == Waited::Deadline;
+    let connection_lost = waited == Waited::Lost;
     drop(pending);
 
     let mut error: Option<lapin::Error> = None;
@@ -1323,6 +1410,7 @@ async fn publish_batch(
         views,
         error,
         deadline_hit,
+        connection_lost,
     }
 }
 
@@ -1881,8 +1969,7 @@ impl AmqpDriver {
         let ops = open.planner.plan(&tags);
         let channel = open.channel.clone();
         // All the acknowledgements are queued before the first wait.
-        let sent = tokio::time::timeout(
-            self.settings.request_timeout,
+        let sent = wait_unless_lost(
             futures::future::join_all(ops.iter().map(|op| {
                 let channel = &channel;
                 async move {
@@ -1908,10 +1995,15 @@ impl AmqpDriver {
                     }
                 }
             })),
+            tokio::time::Instant::now() + self.settings.request_timeout,
+            || self.control.alive(),
+            || self.control.sever(),
+            LIVENESS_TICK,
+            SEVER_GRACE,
         )
         .await;
         match sent {
-            Ok(results) if results.iter().all(Result::is_ok) => Ok(()),
+            Waited::Done(results) if results.iter().all(Result::is_ok) => Ok(()),
             _ => {
                 state.open = None;
                 Err(self.route_closed())
@@ -1987,20 +2079,28 @@ impl BridgeDriver for AmqpDriver {
             }
         }
         if !prepared.is_empty() {
-            let result = publish_batch(&channel, &prepared, settings.mandatory, deadline).await;
+            let result =
+                publish_batch(&live, &channel, &prepared, settings.mandatory, deadline).await;
             let fates = attribute(&ids, &result.views);
             let channel_fault = result
                 .error
                 .as_ref()
                 .map(|e| FaultKind::from_lapin(e, Phase::Publish));
             let end = match (channel_fault, result.deadline_hit) {
+                // The connection was ended from here because the broker went
+                // quiet: whatever lapin then said is a consequence.
+                _ if live.severed() => BatchEnd::ChannelClosed(FaultKind::Timeout),
                 (Some(fault), _) => BatchEnd::ChannelClosed(fault),
+                // Down, and lapin never said why.
+                (None, false) if result.connection_lost => {
+                    BatchEnd::ChannelClosed(FaultKind::Timeout)
+                }
                 (None, true) => BatchEnd::Deadline {
                     blocked: live.blocked(),
                 },
                 (None, false) => BatchEnd::Complete,
             };
-            if channel_fault.is_some() || result.deadline_hit {
+            if channel_fault.is_some() || result.deadline_hit || result.connection_lost {
                 self.retire_out_channel(&route.route_id).await;
             }
             for (index, outcome) in indices.into_iter().zip(outcomes_of(&fates, end)?) {
