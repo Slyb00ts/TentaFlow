@@ -264,33 +264,108 @@
   line-height: 1.4;
 }
 
-.tf-aa-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-bottom: 0.25rem;
+/* The question of an agent, laid out as Code Studio's (`.cs-answer` in
+   code-studio.css): an amber head naming who asks, the question, the
+   suggested answers as numbered rows. */
+.tf-aa-ask {
+  margin-top: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+  overflow: hidden;
 }
+
+.tf-aa-ask-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  background: color-mix(in srgb, var(--warning) 11%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 20%, transparent);
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--warning);
+}
+
+.tf-aa-ask-head .icon { width: 13px; height: 13px; flex: none; }
+
+.tf-aa-ask-who {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.tf-aa-ask-q {
+  padding: 11px 12px 9px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tf-aa-ask-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px;
+  max-height: 38dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.tf-aa-ask-opt .tf-option-row {
+  align-items: flex-start;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+
+.tf-aa-ask-opt .tf-option-row:hover {
+  border-color: var(--warning);
+  background: var(--bg-card-hover);
+  transform: translateX(2px);
+}
+
+.tf-aa-ask-opt .tf-option-row__marker {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tf-aa-ask-opt .tf-option-row:hover .tf-option-row__marker {
+  background: var(--warning);
+  color: var(--bg-1, #1a1200);
+  border-color: transparent;
+}
+
+.tf-aa-ask-opt .tf-option-row__label { font-size: 12.5px; color: var(--text); font-weight: 600; }
 
 .tf-aa-q-free {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+  padding: 0 10px 10px;
 }
 
-.tf-aa-q-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.375rem 0.625rem;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  color: var(--text-1);
-}
-
-.tf-aa-q-input:focus {
-  outline: none;
-  border-color: var(--accent-1);
-}
+.tf-aa-q-free tf-input { flex: 1; min-width: 0; }
+.tf-aa-q-free .tf-input-group { margin: 0; }
 
 .tf-aa-perm-actions {
   display: flex;

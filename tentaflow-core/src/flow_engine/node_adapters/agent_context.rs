@@ -91,6 +91,12 @@ pub const TURN_OWNED_RUN_META: &str = "agent_run_turn_owned";
 /// refusal `tool_exec` answers a call to it with.
 pub const WITHHELD_TOOLS_META: &str = "harness_withheld_tools";
 
+/// Tools a delegate-first agent keeps on the turn it delegates although a
+/// delegate holds them too. They list what exists and look nothing up: the
+/// agent needs the list of projects to tell whether a project the user named
+/// exists before it delegates, or to ask which one was meant.
+const KEPT_WHILE_DELEGATING: [&str; 1] = ["core.knowledge_list"];
+
 const DELEGATE_WITHHELD_NOTE: &str = "this work goes to a sub-agent first: delegate it with \
 core.agent_spawn to the agent whose description fits; the tool is yours again once the delegated \
 results are back";
@@ -527,6 +533,7 @@ impl NodeAdapter for AgentContextNodeAdapter {
         {
             tool_specs.retain(|spec| {
                 let kept = spec.name.starts_with("core.agent_")
+                    || KEPT_WHILE_DELEGATING.contains(&spec.name.as_str())
                     || !delegates.iter().any(|delegate| {
                         crate::agents::tool_in_allowlist(&delegate.tools_json, &spec.name, None)
                     });
@@ -1598,7 +1605,8 @@ mod tests {
     }
 
     /// A delegate-first agent is offered a tool its delegate also holds only on
-    /// the turn that carries delegated results; its other tools stay.
+    /// the turn that carries delegated results; its other tools stay, and so
+    /// does the list of projects, which looks nothing up.
     #[tokio::test]
     async fn a_delegate_first_agent_gets_its_delegates_tools_back_with_the_results() {
         const BOSS: &str = "66666666-0000-0000-0000-000000000001";
@@ -1608,7 +1616,7 @@ mod tests {
             "66666666-0000-0000-0000-000000000002",
             "worker",
             "Looks things up in projects.",
-            r#"["core.knowledge_list"]"#,
+            r#"["core.knowledge_list","core.knowledge_sources"]"#,
             "{}",
             0,
             None,
@@ -1618,7 +1626,7 @@ mod tests {
             BOSS,
             "boss",
             "Leads.",
-            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.knowledge_list"]"#,
+            r#"["core.skill_view","core.agent_spawn","core.agent_wait","core.knowledge_list","core.knowledge_sources"]"#,
             r#"{"delegate_first":true}"#,
             2,
             Some(r#"["worker"]"#),
@@ -1648,9 +1656,10 @@ mod tests {
 
         let first = offered(Some("sess-1")).await;
         assert!(
-            !first.contains(&"core.knowledge_list".to_owned()),
+            !first.contains(&"core.knowledge_sources".to_owned()),
             "{first:?}"
         );
+        assert!(first.contains(&"core.knowledge_list".to_owned()), "{first:?}");
         assert!(first.contains(&"core.agent_spawn".to_owned()), "{first:?}");
         assert!(first.contains(&"core.skill_view".to_owned()), "{first:?}");
 
@@ -1658,7 +1667,7 @@ mod tests {
         // nothing is withheld.
         let no_session = offered(None).await;
         assert!(
-            no_session.contains(&"core.knowledge_list".to_owned()),
+            no_session.contains(&"core.knowledge_sources".to_owned()),
             "{no_session:?}"
         );
 
@@ -1675,7 +1684,7 @@ mod tests {
         .expect("enqueue");
         let with_results = offered(Some("sess-1")).await;
         assert!(
-            with_results.contains(&"core.knowledge_list".to_owned()),
+            with_results.contains(&"core.knowledge_sources".to_owned()),
             "{with_results:?}"
         );
         assert!(

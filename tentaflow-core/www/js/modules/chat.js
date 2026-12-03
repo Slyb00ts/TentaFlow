@@ -66,6 +66,9 @@ let defaultChatFlow = null;
 
 // One generation at a time: { conv, msg, meter, sampler, unsub, cancelled, kind }.
 let turn = null;
+// The question an agent of this conversation waits on (the activity widget's
+// `pendingQuestion()`), or null. While it waits, the composer is its answer.
+let pendingAsk = null;
 // Decode/TTFT series per conversation, seeded from the answers already stored.
 const metricsByConv = new Map();
 // Files picked for the next message.
@@ -1036,19 +1039,54 @@ function sendMessage() {
   vlist?.scrollToBottom();
 }
 
-// One button is both Send and Stop: while a turn runs it stops it.
+// One button is both Send and Stop: while a turn runs it stops it. While an
+// agent waits on a question it is the Answer button, as in Code Studio.
 function setSendMode(generating) {
   const btn = byId('chat-send');
   if (!btn) return;
+  btn.dataset.generating = String(generating);
+  if (pendingAsk) {
+    const label = I18n.t('agent_activity.answer');
+    btn.setAttribute('icon', 'check');
+    btn.setAttribute('label', label);
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+    return;
+  }
+  // An empty label re-renders the icon-only button; removing the attribute
+  // would leave the Answer text in place.
+  btn.setAttribute('label', '');
   btn.setAttribute('icon', generating ? 'stop' : 'send');
   const label = t(generating ? 'stop' : 'send');
   btn.setAttribute('aria-label', label);
   btn.setAttribute('title', label);
-  btn.dataset.generating = String(generating);
+}
+
+// The composer turns into the answer of a waiting question and back.
+function onQuestionChange(pending) {
+  pendingAsk = pending;
+  const input = byId('chat-input');
+  const placeholder = !pending
+    ? t('placeholder')
+    : I18n.t(pending.choices.length ? 'agent_activity.question_placeholder_choices' : 'agent_activity.question_placeholder');
+  input?.setAttribute('placeholder', placeholder);
+  byId('chat-composer')?.classList.toggle('asking', !!pending);
+  setSendMode(!!turn);
+  if (pending) input?.focus();
+}
+
+function answerQuestion() {
+  const text = currentInputValue().trim();
+  if (!text) {
+    byId('chat-input')?.focus();
+    return;
+  }
+  if (byId('chat-agent-activity')?.answerQuestion(text)) setInputValue('');
 }
 
 function onSendClick() {
-  if (turn) stopTurn();
+  if (pendingAsk) answerQuestion();
+  else if (turn) stopTurn();
   else sendMessage();
 }
 
@@ -1585,7 +1623,7 @@ const ChatScreen = {
               <div class="chat-body" id="chat-body"></div>
               <div class="chat-new-pill" id="chat-new-pill">${sprite('chevron-down')}<span>${escapeHtml(t('new_messages'))}</span></div>
               <div class="chat-composer-wrap" id="chat-composer-wrap">
-                <div class="chat-activity"><tf-agent-activity id="chat-agent-activity" variant="chat" background-only></tf-agent-activity></div>
+                <div class="chat-activity"><tf-agent-activity id="chat-agent-activity" variant="chat" background-only answer-in="host"></tf-agent-activity></div>
                 <div class="chat-attachments" id="chat-attachments"></div>
                 <div class="chat-composer" id="chat-composer">
                   <tf-file-input id="chat-attach" variant="icon" icon="paperclip" multiple accept="${ATTACH_ACCEPT}"
@@ -1703,6 +1741,7 @@ const ChatScreen = {
     });
 
     byId('chat-send')?.addEventListener('click', onSendClick);
+    byId('chat-agent-activity')?.addEventListener('question-change', (e) => onQuestionChange(e.detail));
     byId('chat-attach')?.addEventListener('change', (e) => onFilesPicked(e.detail?.files));
     byId('chat-attachments')?.addEventListener('remove', (e) => {
       const idx = Number(e.target.closest('[data-file]')?.dataset.file);
@@ -1719,7 +1758,8 @@ const ChatScreen = {
       const { key, shiftKey, altKey, original } = e.detail;
       if (original?.isComposing || key !== 'Enter' || shiftKey || altKey) return;
       original?.preventDefault();
-      sendMessage();
+      if (pendingAsk) answerQuestion();
+      else sendMessage();
     });
     byId('chat-input')?.addEventListener('input', updateInputCounter);
 
