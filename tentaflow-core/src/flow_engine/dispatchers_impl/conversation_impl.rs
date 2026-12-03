@@ -13,7 +13,7 @@ use async_trait::async_trait;
 
 use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatchers::conversation::{
-    row_to_message, ConversationHistoryStore, EncodedMessage,
+    row_to_message, ConversationHistoryStore, EncodedMessage, StoredMessage,
 };
 use crate::flow_engine::envelope::ChatMessage;
 
@@ -46,6 +46,32 @@ impl ConversationHistoryStore for ConversationHistoryImpl {
         tokio::task::spawn_blocking(move || repository::count_conversation_messages(&db, &session))
             .await
             .map_err(|e| anyhow!("conversation count join: {e}"))?
+    }
+
+    async fn conversation(&self, session_id: &str, newest: u32) -> Result<Vec<StoredMessage>> {
+        let db = self.db.clone();
+        let session = session_id.to_string();
+        let rows = tokio::task::spawn_blocking(move || {
+            repository::conversation_messages_with_first(&db, &session, newest)
+        })
+        .await
+        .map_err(|e| anyhow!("conversation read join: {e}"))??;
+        rows.iter()
+            .map(|row| {
+                // An unreadable citations column costs the message its
+                // sources, never the conversation.
+                let citations = row
+                    .citations_json
+                    .as_deref()
+                    .filter(|raw| !raw.is_empty())
+                    .and_then(|raw| serde_json::from_str(raw).ok());
+                Ok(StoredMessage {
+                    seq: row.seq,
+                    message: row_to_message(row)?,
+                    citations,
+                })
+            })
+            .collect()
     }
 
     async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()> {

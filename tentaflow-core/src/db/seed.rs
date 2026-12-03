@@ -689,7 +689,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Zarządzanie historią konwersacji - wstrzykuje poprzednie wiadomości do kontekstu",
             r#"{"max_messages":20}"#,
             "message-circle",
-            r#"{"properties":{"max_messages":{"type":"integer","title":"Maks. wiadomości","description":"Ile ostatnich wiadomości rozmowy trafia do kontekstu","minimum":1,"maximum":200,"default":20},"max_message_chars":{"type":"integer","title":"Maks. znaków na wiadomość","description":"Dłuższa wiadomość z historii jest przycinana. Puste = bez limitu","minimum":100,"maximum":200000,"default":4000},"max_chars":{"type":"integer","title":"Maks. znaków historii","description":"Łączny limit historii; najstarsze wiadomości odpadają pierwsze. Puste = bez limitu","minimum":500,"maximum":1000000,"default":12000},"require_session":{"type":"boolean","title":"Wymagaj rozmowy","description":"Włączone: brak identyfikatora rozmowy to błąd. Wyłączone: flow działa też bez historii (jednorazowe pytanie)","default":true},"session_id":{"type":"string","title":"Session ID (opcjonalnie)","description":"Pomiń aby użyć ctx.session_id"}},"order":["max_messages","max_message_chars","max_chars","require_session","session_id"]}"#,
+            r#"{"properties":{"max_messages":{"type":"integer","title":"Maks. wiadomości","description":"Ile ostatnich wiadomości rozmowy trafia do kontekstu","minimum":1,"maximum":200,"default":20},"max_message_chars":{"type":"integer","title":"Maks. znaków na wiadomość","description":"Dłuższa wiadomość z historii jest przycinana. Puste = bez limitu, a przy udziale w oknie modelu - jedna trzecia historii","minimum":100,"maximum":200000},"max_chars":{"type":"integer","title":"Maks. znaków historii","description":"Łączny limit historii; najstarsze wiadomości odpadają pierwsze. Puste = bez limitu, a przy udziale w oknie modelu - tyle, ile wynika z okna","minimum":500,"maximum":1000000},"require_session":{"type":"boolean","title":"Wymagaj rozmowy","description":"Włączone: brak identyfikatora rozmowy to błąd. Wyłączone: flow działa też bez historii (jednorazowe pytanie)","default":true},"session_id":{"type":"string","title":"Session ID (opcjonalnie)","description":"Pomiń aby użyć ctx.session_id"},"window_agent_id":{"type":"string","title":"Agent, którego okno dzieli blok","title_key":"flows_config.window_agent","description":"Agent, do którego trafia wynik bloku: jego model, limit odpowiedzi i prompt wyznaczają, ile tekstu zmieści się w oknie","description_key":"flows_config.window_agent_hint","dynamic_enum":{"source":"agents"}},"window_share":{"type":"number","title":"Udział w oknie modelu","title_key":"flows_config.window_share","description":"Jaką część okna agenta (po odjęciu promptu i odpowiedzi) blok może wypełnić. Puste = stałe limity bloku; ustawione = limity bloku są tylko górną granicą","description_key":"flows_config.window_share_hint","minimum":0,"maximum":1},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000}},"order":["max_messages","max_message_chars","max_chars","require_session","session_id","window_agent_id","window_share","context_tokens"]}"#,
         ),
         (
             "persist_turn",
@@ -1116,6 +1116,15 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             r#"{"properties":{},"order":[]}"#,
         ),
         (
+            "rag_followup",
+            "transform",
+            "Dopytanie w rozmowie",
+            "Gdy wiadomość przychodzi w trwającej rozmowie, agent czyta całą dotychczasową rozmowę i decyduje: wiadomość, która tylko przerabia to, co rozmowa już ma (tabela, skrót, tłumaczenie, podsumowanie, pytanie o źródło), dostaje za kontekst wcześniejsze odpowiedzi i cytowane w nich fragmenty (meta rag_followup = continue); każda inna idzie do wyszukiwania z pytaniem uzupełnionym z rozmowy, a odpowiedź nadal odnosi się do słów użytkownika. Bez rozmowy albo przy pytaniu do kilku źródeł naraz blok niczego nie wywołuje.",
+            r#"{"agent_id":"00000000-0000-4000-8000-00000000009e"}"#,
+            "git-branch",
+            r#"{"properties":{"agent_id":{"type":"string","title":"Agent decyzji","title_key":"flows_config.followup_agent","description":"Agent, którego prompt, przykłady, model i limit odpowiedzi obowiązują przy decyzji. Puste = wbudowany prompt z przykładami","description_key":"flows_config.followup_agent_hint","dynamic_enum":{"source":"agents"}},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000},"timeout_secs":{"type":"integer","title":"Limit czasu wywołania (s)","minimum":5,"maximum":1800,"default":120}},"order":["agent_id","context_tokens","timeout_secs"]}"#,
+        ),
+        (
             "vector",
             "service",
             "Baza wektorowa",
@@ -1149,7 +1158,7 @@ fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
             "Po wyszukiwaniu składa końcowy kontekst dla modelu odpowiadającego: pytanie użytkownika i ponumerowane fragmenty z nazwami plików. Te same fragmenty stają się listą źródeł odpowiedzi i miarą dla liczb, które odpowiedź podaje.",
             r#"{"max_passages":20,"max_context_chars":32000,"unconfirmed_notice":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."}"#,
             "file-text",
-            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000},"unconfirmed_notice":{"type":"string","format":"textarea","title":"Komunikat przy niepotwierdzonych liczbach","description":"Czat sprawdza każdą liczbę odpowiedzi (kwoty, stawki, lata, numery artykułów) z fragmentami, które dostał model, i z pytaniem. Gdy któraś nie występuje w żadnym z nich, zamiast odpowiedzi pokazuje ten tekst; {figures} zastępuje lista takich liczb. Puste = bez sprawdzania","default":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."}}},"order":["max_passages","max_context_chars","unconfirmed_notice"]}"#,
+            r#"{"properties":{"max_passages":{"type":"integer","title":"Maks. fragmentów","description":"Ile najlepszych fragmentów blok zostawia w zebranym kontekście; słabsze odpadają","minimum":1,"maximum":200,"default":20},"max_context_chars":{"type":"integer","title":"Maks. znaków kontekstu","description":"Limit długości tekstu z fragmentami przekazywanego dalej (ok. 3 znaki na token). Najlepszy fragment zostaje zawsze","minimum":1000,"maximum":400000,"default":32000},"unconfirmed_notice":{"type":"string","format":"textarea","title":"Komunikat przy niepotwierdzonych liczbach","description":"Czat sprawdza każdą liczbę odpowiedzi (kwoty, stawki, lata, numery artykułów) z fragmentami, które dostał model, i z pytaniem. Gdy któraś nie występuje w żadnym z nich, zamiast odpowiedzi pokazuje ten tekst; {figures} zastępuje lista takich liczb. Puste = bez sprawdzania","default":"Nie potrafię potwierdzić odpowiedzi w źródłach: {figures} nie występuje w żadnym fragmencie, na którym odpowiedź miała się opierać. Zadaj pytanie bardziej szczegółowo albo sprawdź dokument."},"window_agent_id":{"type":"string","title":"Agent, którego okno dzieli blok","title_key":"flows_config.window_agent","description":"Agent, do którego trafia wynik bloku: jego model, limit odpowiedzi i prompt wyznaczają, ile tekstu zmieści się w oknie","description_key":"flows_config.window_agent_hint","dynamic_enum":{"source":"agents"}},"window_share":{"type":"number","title":"Udział w oknie modelu","title_key":"flows_config.window_share","description":"Jaką część okna agenta (po odjęciu promptu i odpowiedzi) blok może wypełnić. Puste = stałe limity bloku; ustawione = limity bloku są tylko górną granicą","description_key":"flows_config.window_share_hint","minimum":0,"maximum":1},"context_tokens":{"type":"integer","title":"Okno modelu (tokeny)","title_key":"flows_config.context_tokens","description":"Rozmiar okna w tokenach, dla którego blok liczy swój budżet. Puste = okno modelu, który wykonuje krok (limit wdrożenia, natywne okno modelu albo to, co zgłasza serwer). Podana wartość obowiązuje dokładnie, także gdy jest większa od okna modelu","description_key":"flows_config.context_tokens_hint","minimum":512,"maximum":10000000}},"order":["max_passages","max_context_chars","unconfirmed_notice","window_agent_id","window_share","context_tokens"]}"#,
         ),
         // `commit_mode` deliberately offers no "explicit" option: no flow node
         // commits offsets, so `ConsumeConfig::from_config` rejects that value.
@@ -2262,6 +2271,28 @@ pub const TENTAGRAF_TRIPLE_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009
 /// the TentaGraf (the `vector` block of the agentic search flow names it).
 pub const TENTAGRAF_FILTER_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009d";
 
+/// Fixed id of the agent the follow-up router of the search flow names
+/// (`rag_followup`): it decides whether a chat message reworks the
+/// conversation or needs a search, and completes the question from it.
+pub const RAG_FOLLOWUP_AGENT_ID: &str = "00000000-0000-4000-8000-00000000009e";
+
+/// `params_json` of the follow-up agent. Reasoning is off: a model left to
+/// think (Gemma) reasoned until the token limit and returned no decision.
+fn rag_followup_agent_params() -> String {
+    use crate::flow_engine::node_adapters::rag_followup;
+    let examples: Vec<serde_json::Value> = rag_followup::factory_examples()
+        .into_iter()
+        .map(|e| serde_json::json!({ "user": e.user, "assistant": e.assistant }))
+        .collect();
+    serde_json::json!({
+        "temperature": 0,
+        "max_tokens": 512,
+        "reasoning_effort": "none",
+        "examples": examples,
+    })
+    .to_string()
+}
+
 /// `params_json` of a TentaGraf agent: sampling off, the answer limit, and the
 /// example the block replays as a real user/assistant exchange.
 fn tentagraf_agent_params(max_tokens: u32, example_user: String, example_answer: &str) -> String {
@@ -2288,6 +2319,7 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
     let filter_example = crate::services::tentagraf::retrieve::factory_example();
     let filter_params =
         tentagraf_agent_params(512, filter_example.user, &filter_example.assistant);
+    let followup_params = rag_followup_agent_params();
     let agents: &[(&str, &str, &str, &str, &str, &str)] = &[
         (
             TENTAGRAF_ENTITY_AGENT_ID,
@@ -2312,6 +2344,14 @@ fn seed_rag_agents(conn: &Connection) -> Result<()> {
             "Przy wyszukiwaniu z TentaGrafem dostaje pytanie i kilka faktów z grafu najbliższych pytaniu, i zostawia tylko te, które pomagają na nie odpowiedzieć. Od zostawionych faktów zaczyna się przejście po grafie.",
             prompts::FILTER_SYSTEM_PROMPT,
             filter_params.as_str(),
+        ),
+        (
+            RAG_FOLLOWUP_AGENT_ID,
+            "rag-dopytanie",
+            "RAG Dopytanie",
+            "Pierwszy krok czatu z bazą wiedzy w trwającej rozmowie: czyta dotychczasową rozmowę i decyduje, czy nowa wiadomość tylko przerabia wcześniejsze odpowiedzi (wtedy bez wyszukiwania), czy potrzebuje wyszukiwania - i uzupełnia z rozmowy pytanie, które tylko się do niej odwołuje.",
+            crate::flow_engine::node_adapters::rag_followup::FOLLOWUP_SYSTEM_PROMPT,
+            followup_params.as_str(),
         ),
         (
             RAG_PAGE_READER_AGENT_ID,
@@ -4921,6 +4961,8 @@ mod tests {
             &[
                 "trigger",
                 "rag_query_seed",
+                "rag_followup",
+                "condition",
                 "embeddings",
                 "vector",
                 "reranker",
@@ -4933,7 +4975,7 @@ mod tests {
                 "agent",
                 "output",
             ],
-            13,
+            16,
         );
         assert_eq!(st_q.as_deref(), Some("chat"));
         assert_eq!(def_q, 0);
@@ -5309,6 +5351,7 @@ mod tests {
                 "project-researcher",
                 "rag-badacz",
                 "rag-czytnik-stron",
+                "rag-dopytanie",
                 "rag-odpowiedz",
                 "researcher",
                 "tentagraf-encje",
@@ -6579,6 +6622,37 @@ mod tests {
 
     /// The TentaGraf agents carry their example as data the block replays as
     /// real turns, and the example's user turn is the runtime frame.
+    /// The follow-up agent of the search flow is seeded with the router's
+    /// factory prompt and examples, reasoning off, and the block reads it the
+    /// way it reads any block agent.
+    #[test]
+    fn the_follow_up_agent_is_seeded_without_reasoning() {
+        use crate::flow_engine::node_adapters::rag_followup;
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let agent = crate::db::repository::get_agent(&pool, super::RAG_FOLLOWUP_AGENT_ID)
+            .unwrap()
+            .expect("follow-up agent seeded");
+        assert_eq!(agent.name, "rag-dopytanie");
+        let block = crate::flow_engine::node_adapters::BlockAgent::from_row(&agent);
+        assert_eq!(block.prompt.as_deref(), Some(rag_followup::FOLLOWUP_SYSTEM_PROMPT));
+        assert_eq!(block.reasoning_effort.as_deref(), Some("none"));
+        assert_eq!(block.max_tokens, Some(512));
+        assert_eq!(block.examples, rag_followup::factory_examples());
+        assert!(block.model.is_none(), "it runs on the project's model");
+
+        // The factory search flow names it.
+        let flow: serde_json::Value =
+            serde_json::from_str(&super::factory_flow_json(super::RAG_AGENTIC_FLOW_ID).unwrap())
+                .unwrap();
+        let router = flow["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["type"] == "rag_followup")
+            .expect("the search flow routes follow-ups");
+        assert_eq!(router["config"]["agent_id"], super::RAG_FOLLOWUP_AGENT_ID);
+    }
+
     #[test]
     fn tentagraf_agents_are_seeded_with_their_examples() {
         use crate::services::tentagraf::prompts;

@@ -54,6 +54,7 @@ pub mod pdf_rasterize;
 pub mod persist_turn;
 pub mod pii_filter;
 pub mod platform_switch;
+pub mod rag_followup;
 pub mod rag_multihop;
 pub mod reranker;
 pub mod sentence_buffer;
@@ -127,6 +128,7 @@ pub use pdf_rasterize::PdfRasterizeNodeAdapter;
 pub use persist_turn::PersistTurnNodeAdapter;
 pub use pii_filter::PiiFilterNodeAdapter;
 pub use platform_switch::PlatformSwitchNodeAdapter;
+pub use rag_followup::RagFollowupNodeAdapter;
 pub use rag_multihop::{RagAccumulateNodeAdapter, RagFinalizeNodeAdapter, RagQuerySeedNodeAdapter};
 pub use reranker::RerankerNodeAdapter;
 pub use sentence_buffer::SentenceBufferNodeAdapter;
@@ -296,10 +298,122 @@ pub(crate) async fn context_window_tokens(
         .get("model")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    model_window_tokens(ctx, model).await
+}
+
+/// Context window, in tokens, of `model` (a model or an alias) as the run's
+/// dispatcher reports it.
+pub(crate) async fn model_window_tokens(
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+    model: &str,
+) -> usize {
     match ctx.llm.context_tokens(model).await {
         Some(n) if n > 0 => n as usize,
         _ => UNKNOWN_CONTEXT_TOKENS,
     }
+}
+
+/// Block setting: the window, in tokens, the block budgets for. Set, it is
+/// used as given - smaller or larger than what the model reports, the flow's
+/// author decides; absent, the window of the model the budget is for applies.
+pub(crate) const CONTEXT_TOKENS_SETTING: &str = "context_tokens";
+
+/// Block setting: the agent whose model call the block's output feeds; its
+/// model, reply limit and prompt size what the block may fill.
+pub(crate) const WINDOW_AGENT_SETTING: &str = "window_agent_id";
+
+/// Block setting: the share (0-1] of that agent's input the block may fill.
+/// Without it the block keeps its fixed limits.
+pub(crate) const WINDOW_SHARE_SETTING: &str = "window_share";
+
+/// Model a RAG step runs on when neither its agent nor its knowledge source
+/// names one.
+pub(crate) const RAG_MODEL_FALLBACK: &str = "rag-llm";
+
+/// Characters kept for what a harness puts around a system prompt (the
+/// anti-injection note, message framing) when a budget subtracts the prompt.
+const PROMPT_FRAMING_CHARS: usize = 2000;
+
+/// The window a block budgets for: its own `context_tokens` when set, else
+/// the window of `model`.
+pub(crate) async fn block_window_tokens(
+    node: &crate::flow_engine::types::FlowNode,
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+    model: &str,
+) -> usize {
+    match node
+        .config
+        .get(CONTEXT_TOKENS_SETTING)
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0)
+    {
+        Some(n) => n as usize,
+        None => model_window_tokens(ctx, model).await,
+    }
+}
+
+/// Characters of input one model call may carry in a window of
+/// `window_tokens`: the window less the reply limit and the system prompt.
+/// A call without a reply limit keeps a quarter of the window for the reply;
+/// a limit above half the window is counted as half, or a small window would
+/// leave nothing to read.
+pub(crate) fn input_chars(window_tokens: usize, reply_tokens: Option<u32>, prompt_chars: usize) -> usize {
+    let reply = reply_tokens
+        .map(|n| n as usize)
+        .unwrap_or(window_tokens / 4)
+        .min(window_tokens / 2);
+    (window_tokens.saturating_sub(reply) * CONTEXT_CHARS_PER_TOKEN)
+        .saturating_sub(prompt_chars + PROMPT_FRAMING_CHARS)
+}
+
+/// The model a block's agent runs on: the agent's own, else the one the
+/// run's knowledge source names, else the RAG alias - the order the RAG agent
+/// harness resolves it in.
+pub(crate) fn agent_model(
+    agent: Option<&BlockAgent>,
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+) -> String {
+    agent
+        .and_then(|a| a.model.clone())
+        .or_else(|| source_model_hint(ctx).map(str::to_string))
+        .unwrap_or_else(|| RAG_MODEL_FALLBACK.to_string())
+}
+
+/// Characters a block may fill in the input of the agent it feeds, when the
+/// block sets `window_share`: that share of what the agent's model can read
+/// besides its prompt and reply. `None` when the block sets no share.
+pub(crate) async fn shared_window_chars(
+    node: &crate::flow_engine::types::FlowNode,
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+) -> anyhow::Result<Option<usize>> {
+    let Some(share) = node
+        .config
+        .get(WINDOW_SHARE_SETTING)
+        .and_then(|v| v.as_f64())
+        .filter(|s| *s > 0.0)
+        .map(|s| s.min(1.0))
+    else {
+        return Ok(None);
+    };
+    let agent = block_agent_at(node, WINDOW_AGENT_SETTING)?;
+    let model = agent_model(agent.as_ref(), ctx);
+    let window = block_window_tokens(node, ctx, &model).await;
+    let prompt = agent
+        .as_ref()
+        .and_then(|a| a.prompt.as_deref())
+        .map_or(0, |p| p.chars().count());
+    let input = input_chars(window, agent.as_ref().and_then(|a| a.max_tokens), prompt);
+    Ok(Some((input as f64 * share) as usize))
+}
+
+/// A block's own integer limit, when the flow sets one; with a budget derived
+/// from the window it is an upper bound on that budget.
+pub(crate) fn explicit_limit(node: &crate::flow_engine::types::FlowNode, key: &str) -> Option<usize> {
+    node.config
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
 }
 
 /// Boolean setting of a block; anything but an explicit boolean yields `default`.
@@ -328,6 +442,13 @@ pub(crate) fn knowledge_model<'a>(
     if !setting_bool(node, KNOWLEDGE_MODEL_SETTING, false) {
         return None;
     }
+    source_model_hint(ctx)
+}
+
+/// The model the run's knowledge source (or every source of its set) names.
+pub(crate) fn source_model_hint(
+    ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+) -> Option<&str> {
     // A run over several sources takes their model only when all name the same.
     ctx.knowledge
         .as_deref()

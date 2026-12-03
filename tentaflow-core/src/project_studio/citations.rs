@@ -96,13 +96,17 @@ pub fn settle(answer: &str, citations: Option<&Value>) -> Settled {
 /// and a flow called as an agent tool both end here, so an answer reads the
 /// same whichever of them asked.
 pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, Value>) -> Settled {
-    use crate::flow_engine::node_adapters::rag_multihop::{META_FILE_NOTES, META_ORIGINAL_QUESTION};
+    use crate::flow_engine::node_adapters::rag_multihop::{
+        META_EARLIER_ANSWERS, META_FILE_NOTES, META_ORIGINAL_QUESTION, META_SEARCH_QUERY,
+    };
     let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default();
     let given = meta.get("rag_citations");
     let settled = settle(streamed, given);
     // A figure may come from any fragment the model was given, from the line
-    // describing a file (its date) or from the question itself; one that stands
-    // in none of them was made up.
+    // describing a file (its date), from the question itself or the question
+    // the conversation completed it to, or from an earlier answer a follow-up
+    // reworks (checked against its own fragments when it was given); one that
+    // stands in none of them was made up.
     let mut sources: Vec<&str> = given
         .and_then(|v| v.as_array())
         .map(|fragments| {
@@ -113,7 +117,11 @@ pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, V
         })
         .unwrap_or_default();
     sources.push(text(META_ORIGINAL_QUESTION));
+    sources.push(text(META_SEARCH_QUERY));
     sources.push(text(META_FILE_NOTES));
+    if let Some(answers) = meta.get(META_EARLIER_ANSWERS).and_then(|v| v.as_array()) {
+        sources.extend(answers.iter().filter_map(|a| a.get("text")?.as_str()));
+    }
     confirm_figures(settled, text(UNCONFIRMED_NOTICE_META), &sources)
 }
 

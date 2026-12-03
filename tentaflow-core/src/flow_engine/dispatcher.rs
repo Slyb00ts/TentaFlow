@@ -54,7 +54,7 @@ use crate::flow_engine::node_adapters::{
     PageDetectPagesNodeAdapter, PatchReviewNodeAdapter, PdfRasterizeNodeAdapter,
     PersistTurnNodeAdapter, PiiFilterNodeAdapter, PlatformSwitchNodeAdapter,
     PptxExtractNodeAdapter, KnowledgeSearchNodeAdapter, RagAccumulateNodeAdapter,
-    RagFinalizeNodeAdapter, RagQuerySeedNodeAdapter, RerankerNodeAdapter, SessionContextNodeAdapter, SpawnNodeAdapter,
+    RagFinalizeNodeAdapter, RagFollowupNodeAdapter, RagQuerySeedNodeAdapter, RerankerNodeAdapter, SessionContextNodeAdapter, SpawnNodeAdapter,
     SpeakerContextNodeAdapter, StoreNodeAdapter, SttNodeAdapter, SubagentStatusNodeAdapter,
     SubflowNodeAdapter, TableStructureNodeAdapter, TaskGateNodeAdapter, TextExtractNodeAdapter,
     ToolExecNodeAdapter, TriggerNodeAdapter, TtsCleanNodeAdapter, TtsNodeAdapter,
@@ -2604,6 +2604,7 @@ fn build_registry(
         // RAG answer context: the question, the deduplicated passages and the
         // answer's source list.
         Arc::new(RagQuerySeedNodeAdapter::new()),
+        Arc::new(RagFollowupNodeAdapter::new()),
         Arc::new(RagAccumulateNodeAdapter::new()),
         Arc::new(RagFinalizeNodeAdapter::new()),
         // RAG E1.0 - węzeł retrievalu scoped do (org, addon_instance, namespace).

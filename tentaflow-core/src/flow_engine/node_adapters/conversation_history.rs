@@ -192,11 +192,22 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
                 .and_then(|v| v.as_u64())
                 .map(|n| n as usize)
         };
-        fit_history(
-            &mut history,
-            config_chars("max_message_chars"),
-            config_chars("max_chars"),
-        );
+        // With `window_share` the history is a share of what the model it
+        // feeds can read, so a larger window keeps more of the conversation;
+        // a limit the flow sets still caps it. The budget depends on the
+        // model only, never on the turn, so the replayed prefix stays the
+        // same from turn to turn and the model server can reuse it.
+        let (per_message, total) = match super::shared_window_chars(node, ctx).await? {
+            Some(share) => {
+                let total = config_chars("max_chars").map_or(share, |limit| limit.min(share));
+                (
+                    config_chars("max_message_chars").or(Some(total / 3)),
+                    Some(total),
+                )
+            }
+            None => (config_chars("max_message_chars"), config_chars("max_chars")),
+        };
+        fit_history(&mut history, per_message, total);
         let orphaned = history
             .iter()
             .take_while(|m| m.role == ChatRole::Tool)
@@ -268,6 +279,13 @@ mod tests {
         }
         async fn count(&self, _: &str) -> Result<u64> {
             Ok(self.messages.len() as u64)
+        }
+        async fn conversation(
+            &self,
+            _: &str,
+            _: u32,
+        ) -> Result<Vec<crate::flow_engine::dispatchers::StoredMessage>> {
+            panic!("conversation_history replays a window, never the whole conversation");
         }
         async fn append(&self, _: &str, _: ChatMessage) -> Result<()> {
             *self.appended.lock().unwrap() += 1;
@@ -398,6 +416,41 @@ mod tests {
             Some(&serde_json::Value::from(0usize))
         );
         assert_eq!(out.payload.as_text(), Some("question"));
+    }
+
+    /// With `window_share` the replayed history grows with the window of the
+    /// model it feeds; a window the flow sets wins over the reported one.
+    #[tokio::test]
+    async fn a_shared_window_scales_the_replayed_history() {
+        use crate::flow_engine::node_adapter::test_support::WindowLlm;
+        async fn replayed(window: Option<u32>, config: serde_json::Value) -> usize {
+            let mut ctx = stub_ctx();
+            ctx.session_id = Some("s".into());
+            ctx.llm = WindowLlm::new(window, "");
+            ctx.history = Arc::new(FakeHistory {
+                messages: (0..20)
+                    .map(|i| ChatMessage::assistant(format!("{i} {}", "x".repeat(5000))))
+                    .collect(),
+                appended: Mutex::new(0),
+            });
+            let out = ConversationHistoryNodeAdapter::new()
+                .execute(&node(config), &[input(FlowEnvelope::empty())], &ctx)
+                .await
+                .unwrap();
+            out.context.messages.iter().map(message_chars).sum()
+        }
+        let share = json!({"window_share": 0.25});
+        let small = replayed(Some(8192), share.clone()).await;
+        let large = replayed(Some(131_072), share.clone()).await;
+        assert!(small > 0 && small < 5000, "{small}");
+        assert!(large > 10 * small, "{small} vs {large}");
+        let set_large = json!({"window_share": 0.25, "context_tokens": 131_072});
+        assert_eq!(replayed(Some(8192), set_large).await, large);
+        let set_small = json!({"window_share": 0.25, "context_tokens": 8192});
+        assert_eq!(replayed(Some(131_072), set_small).await, small);
+        // A limit the flow sets still caps the scaled history.
+        let capped = json!({"window_share": 0.25, "max_chars": 9000});
+        assert!(replayed(Some(131_072), capped).await <= 9000);
     }
 
     #[test]

@@ -27057,6 +27057,7 @@ fn row_to_conversation_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbCo
         payload_kind: row.get(10)?,
         node_id: row.get(11)?,
         created_at: row.get(12)?,
+        citations_json: row.get(13)?,
     })
 }
 
@@ -27120,7 +27121,8 @@ pub fn recent_conversation_messages(
     // so the caller receives oldest-first without loading the whole session.
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
-                tool_call_id, name, payload_ref, payload_kind, node_id, created_at
+                tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
+                citations_json
          FROM (
             SELECT * FROM conversation_messages
             WHERE session_id = ?1
@@ -27132,6 +27134,36 @@ pub fn recent_conversation_messages(
     let rows = stmt
         .query_map(
             rusqlite::params![session_id, limit],
+            row_to_conversation_message,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The first message of a session and its newest `newest` messages, oldest
+/// first: what a reader of a whole conversation needs when the conversation
+/// may be longer than it can read. The first message is the question the
+/// conversation started from, so it is never left out.
+pub fn conversation_messages_with_first(
+    pool: &DbPool,
+    session_id: &str,
+    newest: u32,
+) -> Result<Vec<DbConversationMessage>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
+                tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
+                citations_json
+         FROM conversation_messages
+         WHERE session_id = ?1
+           AND (seq IN (SELECT seq FROM conversation_messages WHERE session_id = ?1
+                        ORDER BY seq DESC LIMIT ?2)
+                OR seq = (SELECT MIN(seq) FROM conversation_messages WHERE session_id = ?1))
+         ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![session_id, newest],
             row_to_conversation_message,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
