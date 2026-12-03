@@ -602,6 +602,16 @@ required-features = ["inference-vision-gpu", "inference-supertonic"]
 name = "agent_run_inline_region_e2e"
 required-features = ["test-support"]
 
+# Uses `flow_engine::node_adapter::test_support` (stub dispatchers), which only
+# compiles under `test-support` for integration tests.
+[[test]]
+name = "chat_run_events"
+required-features = ["test-support"]
+
+[[test]]
+name = "run_finished_event"
+required-features = ["test-support"]
+
 # W1 (SUM/tentabus/PLAN-APP-PLATFORM.md §2): native-app platform lifecycle
 # tests. Needs `native_apps::test_support` (the generic enable/disable hook
 # fixture), which only compiles under `test-support` for integration tests
