@@ -21,7 +21,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use super::addr_guard;
 use super::driver::{DriverFactory, DriverSpec, ErrorClass, ResolvedHost};
 use super::mapping::RouteMapping;
-use super::model::{BridgeConfig, BridgeSecret};
+use super::model::{BridgeConfig, BridgeKind, BridgeSecret};
 use super::supervisor::parse_hosts;
 use super::tls::{self, TlsSettings};
 
@@ -63,6 +63,14 @@ fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         super::model::BridgeKind::Mqtt => {
             super::mqtt::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        super::model::BridgeKind::Amqp => {
+            super::amqp::validate_config(config).map_err(|e| ConfigFault::Driver {
                 field: e.field,
                 code: e.code,
                 message: e.message,
@@ -383,7 +391,8 @@ async fn run_within(
             };
             // The handshake goes to an address: no server name is sent. A
             // failure that may be that is flagged so the screen can say so.
-            let detail = if e.code == "tls_handshake" {
+            // AMQP sends the name, so only MQTT can be missing it.
+            let detail = if e.code == "tls_handshake" && config.kind == BridgeKind::Mqtt {
                 "sni=none".to_string()
             } else {
                 String::new()
@@ -593,6 +602,28 @@ mod tests {
         let last = steps.last().unwrap();
         assert_eq!(last.message_code, "connect_failed");
         assert!(!format!("{last:?}").contains("10.0.0.1"));
+    }
+
+    #[tokio::test]
+    async fn only_mqtt_flags_a_failed_handshake_as_a_possible_missing_server_name() {
+        let handshake = || Err(DriverError::config("tls_handshake", "no"));
+        let mut details = Vec::new();
+        for kind in [BridgeKind::Mqtt, BridgeKind::Amqp] {
+            let mut cfg = config("192.0.2.10");
+            cfg.kind = kind;
+            let steps = run(
+                Factory::new(vec![kind], handshake()),
+                NodeEnvironment::Dev,
+                "b1",
+                &cfg,
+                BTreeMap::new(),
+            )
+            .await;
+            let last = steps.last().unwrap();
+            assert_eq!(last.message_code, "tls_invalid");
+            details.push(last.detail.clone());
+        }
+        assert_eq!(details, vec!["sni=none".to_string(), String::new()]);
     }
 
     #[tokio::test]

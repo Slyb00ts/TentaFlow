@@ -428,6 +428,11 @@ wgpu = { workspace = true, default-features = true }
 rumqttc = { workspace = true, features = ["use-rustls-no-provider"] }
 # System trust roots for bridge TLS (`tls.mode = server` without a custom CA).
 rustls-native-certs = { workspace = true }
+# TentaBus AMQP 0-9-1 bridge driver (bus/bridge/amqp.rs). The features come from
+# the workspace entry: `rustls--ring` (never aws-lc) and `rustls-native-certs`, the
+# only path that turns on the async TLS upgrade (`AsyncTcpStream::into_rustls`).
+# The TLS stream is built with our own connector, so lapin's own TLS setup is unused.
+lapin = { workspace = true }
 # Off by default. Enabled only by the `wasmi-runtime-test` feature so a Desktop
 # test can instantiate a .NET `wasm32-wasip1` module through the real mobile
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop

@@ -293,8 +293,17 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
 
     // Inicjalizacja tracing
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,iroh::net_report=error,iroh_relay=error,noq_proto=error,mdns_sd=off"));
+    // lapin logs a returned message with its payload and, at trace, whole
+    // frames: bridge payloads are medical data. These directives come after
+    // RUST_LOG so that even RUST_LOG=trace cannot bring them back.
+    const LAPIN_FILTER: &str = "lapin=warn,lapin::returned_messages=error";
+    let base = std::env::var("RUST_LOG")
+        .ok()
+        .filter(|value| EnvFilter::try_new(value).is_ok())
+        .unwrap_or_else(|| {
+            "info,iroh::net_report=error,iroh_relay=error,noq_proto=error,mdns_sd=off".to_string()
+        });
+    let filter = EnvFilter::new(format!("{base},{LAPIN_FILTER}"));
 
     tracing_subscriber::fmt()
         .with_env_filter(filter)

@@ -186,6 +186,7 @@ ndk-context = "0.1.1"
 js-sys = "0.3.102"
 jsonwebtoken = "10.4.0"
 junction = "2.0.0"
+lapin = {version = "=4.12.3", default-features = false, features = ["tokio", "rustls--ring", "rustls-native-certs"]}
 libc = "0.2.189"
 libfuzzer-sys = "0.4"
 libloading = "0.9.0"

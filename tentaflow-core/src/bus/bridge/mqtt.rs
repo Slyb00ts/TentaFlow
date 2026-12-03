@@ -53,6 +53,7 @@ use super::driver::{
     OutMessage, ReceiveLimits, SendOutcome,
 };
 use super::model::{BridgeConfig, BridgeKind, RouteDirection};
+use super::net::{self, NetFault};
 use super::pump::PumpLimits;
 use super::supervisor::parse_hosts;
 
@@ -203,20 +204,7 @@ fn number(
     range: std::ops::RangeInclusive<u64>,
     default: u64,
 ) -> Result<u64, MqttConfigError> {
-    match map.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(value) => match value.as_u64().filter(|n| range.contains(n)) {
-            Some(n) => Ok(n),
-            None => bad(
-                format!("{section}.{key}"),
-                format!(
-                    "must be a whole number from {} to {}",
-                    range.start(),
-                    range.end()
-                ),
-            ),
-        },
-    }
+    net::number(map, section, key, range, default).or_else(|e| bad(e.field, e.message))
 }
 
 impl MqttSettings {
@@ -836,57 +824,23 @@ impl FaultKind {
     }
 }
 
-/// The rustls error somewhere in the source chain of an I/O error.
-fn rustls_error(error: &std::io::Error) -> Option<&rustls::Error> {
-    error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+impl From<NetFault> for FaultKind {
+    fn from(fault: NetFault) -> Self {
+        match fault {
+            NetFault::Certificate => FaultKind::TlsCertificate,
+            NetFault::Handshake => FaultKind::TlsHandshake,
+            NetFault::Network => FaultKind::Network,
+            NetFault::Timeout => FaultKind::Timeout,
+        }
+    }
 }
 
 fn classify_rustls(error: &rustls::Error) -> FaultKind {
-    use rustls::AlertDescription as A;
-    match error {
-        rustls::Error::InvalidCertificate(_)
-        | rustls::Error::NoCertificatesPresented
-        | rustls::Error::InvalidCertRevocationList(_) => FaultKind::TlsCertificate,
-        // The pin verifier of `tls.rs` says so in these words.
-        rustls::Error::General(text) if text.contains("pinned") || text.contains("certificate") => {
-            FaultKind::TlsCertificate
-        }
-        rustls::Error::AlertReceived(
-            A::BadCertificate
-            | A::UnsupportedCertificate
-            | A::CertificateRevoked
-            | A::CertificateExpired
-            | A::CertificateUnknown
-            | A::UnknownCA
-            | A::AccessDenied
-            | A::CertificateRequired,
-        ) => FaultKind::TlsCertificate,
-        // The peer cannot agree with us on versions or ciphers: a setting,
-        // which retrying does not change.
-        rustls::Error::PeerIncompatible(_)
-        | rustls::Error::AlertReceived(
-            A::HandshakeFailure
-            | A::ProtocolVersion
-            | A::InsufficientSecurity
-            | A::NoApplicationProtocol
-            | A::UnrecognisedName,
-        ) => FaultKind::TlsHandshake,
-        // Any other alert or failure may pass: a broker that is starting up, a
-        // load balancer that resets a connection.
-        _ => FaultKind::Network,
-    }
+    net::classify_rustls(error).into()
 }
 
 fn classify_io(error: &std::io::Error) -> FaultKind {
-    if let Some(tls) = rustls_error(error) {
-        return classify_rustls(tls);
-    }
-    match error.kind() {
-        std::io::ErrorKind::TimedOut => FaultKind::Timeout,
-        _ => FaultKind::Network,
-    }
+    net::classify_io(error).into()
 }
 
 fn classify_tls_error(error: &rumqttc::TlsError) -> FaultKind {
@@ -951,7 +905,7 @@ pub(crate) fn classify_v4(error: &rumqttc::ConnectionError) -> FaultKind {
         // taken here: any other read failure of the decoder stays a protocol
         // error, which is what lets `auto` fall back to MQTT 3.1.1.
         E::MqttState(rumqttc::StateError::Deserialization(rumqttc::Error::Io(io)))
-            if rustls_error(io).is_some() =>
+            if net::rustls_error(io).is_some() =>
         {
             classify_io(io)
         }
@@ -975,7 +929,7 @@ pub(crate) fn classify_v5(error: &rumqttc::v5::ConnectionError) -> FaultKind {
         E::Tls(tls) => classify_tls_error(tls),
         E::MqttState(S::Io(io)) => classify_io(io),
         E::MqttState(S::Deserialization(rumqttc::v5::mqttbytes::Error::Io(io)))
-            if rustls_error(io).is_some() =>
+            if net::rustls_error(io).is_some() =>
         {
             classify_io(io)
         }
@@ -3080,10 +3034,7 @@ impl MqttDriverFactory {
 
 /// The more telling of two failures: one that retrying cannot fix wins.
 fn worse(current: Option<FaultKind>, next: FaultKind) -> FaultKind {
-    match current {
-        Some(kind) if kind.is_fatal() && !next.is_fatal() => kind,
-        _ => next,
-    }
+    net::worse(current, next, FaultKind::is_fatal)
 }
 
 async fn connect_driver(spec: &DriverSpec) -> Result<MqttDriver, DriverError> {
@@ -3109,28 +3060,10 @@ async fn connect_driver(spec: &DriverSpec) -> Result<MqttDriver, DriverError> {
         _ => None,
     };
 
-    // The addresses the runtime approved, in the order the hosts are listed.
     // rumqttc takes the TCP target and the TLS name from one string, so an
     // IPv6 address (which cannot be both) is left to plain connections.
-    let mut candidates: Vec<(String, SocketAddr)> = Vec::new();
-    for resolved in &spec.addresses {
-        for addr in &resolved.addrs {
-            if spec.tls.is_some() && addr.is_ipv6() {
-                continue;
-            }
-            candidates.push((resolved.host.clone(), *addr));
-        }
-    }
-    if candidates.is_empty() {
-        return Err(DriverError::config(
-            "address_not_allowed",
-            if spec.addresses.is_empty() {
-                "the connection has no approved address"
-            } else {
-                "only IPv6 addresses were found; TLS connections need IPv4"
-            },
-        ));
-    }
+    let candidates = net::candidates(&spec.addresses, spec.tls.is_some())
+        .map_err(|e| DriverError::config("address_not_allowed", e))?;
 
     let ident = format!("{}|{}", spec.instance_id, spec.bridge_id);
     let seen_key = format!(

@@ -518,10 +518,24 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
         wgpu_hal=error,\
         wgpu_core=error,\
         mainline=error,\
-        rumqttc::v5::state=error";
+        rumqttc::v5::state=error,\
+        lapin=warn,\
+        lapin::returned_messages=error";
     // `rumqttc::v5::state` warns "UnsubAck ... NoSubscriptionExisted" for every
     // wake-up UNSUBSCRIBE of the MQTT bridge (tf-wake/..., by design). Only
     // that module is lowered; the rest of rumqttc keeps its warnings.
+    //
+    // lapin (the AMQP bridge) logs a message the broker returned WITH its
+    // payload and headers (`returned_messages.rs`: `warn!(?message, ..)`), and
+    // at trace level whole frames (`channels.rs`: `trace!(frame=?f, ..)`, the
+    // writes of `io_loop.rs`), bodies included. Bridge payloads are medical
+    // data, so lapin is held at `warn` and its returned-message module at
+    // `error` (nothing in lapin logs there above `warn`, so it goes silent; the
+    // driver reports an unroutable message itself, without its content).
+    // RUST_LOG=trace, or `lapin=trace`, WOULD expose the bodies: that is why
+    // these directives are appended after RUST_LOG below, where they win.
+    // lapin's info and debug lines (connection closed, channel created,
+    // heartbeat) are not used by anything here.
     // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED

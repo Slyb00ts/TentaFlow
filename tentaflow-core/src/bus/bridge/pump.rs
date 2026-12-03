@@ -146,11 +146,24 @@ fn external_label(external: &serde_json::Value) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     } else {
-        ["filter", "topic", "topic_template"]
+        let text_of = |k: &str| {
+            external
+                .get(k)
+                .and_then(|v| v.as_str())
+                .filter(|t| !t.is_empty())
+        };
+        match ["filter", "topic", "topic_template", "queue"]
             .iter()
-            .find_map(|k| external.get(*k).and_then(|v| v.as_str()))
-            .unwrap_or_default()
-            .to_string()
+            .find_map(|k| text_of(k))
+        {
+            Some(found) => found.to_string(),
+            // AMQP out: `exchange` and `routing_key` together.
+            None => [text_of("exchange"), text_of("routing_key")]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" / "),
+        }
     };
     text.chars().filter(|c| !c.is_control()).take(120).collect()
 }
