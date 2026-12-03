@@ -20,6 +20,8 @@
 #   ./scripts/bus-gates.sh                              # wszystko, domyslny profil release
 #   BUS_GATES_PROFILE=release-fast ./scripts/bus-gates.sh   # mniej pamieci przy budowie (patrz CLAUDE.md, macOS trap)
 #   BUS_GATES_SKIP_FUNCTIONAL=1 ./scripts/bus-gates.sh   # tylko bramki wydajnosciowe
+#   BUS_GATES_SKIP_BRIDGES=1 ./scripts/bus-gates.sh      # bez sekcji `bridge` (mostki do brokerow,
+#                                                         # potrzebuje Dockera; patrz bus-bridge-gates.sh)
 #   BUS_GATES_RUN_ALL_BENCHES=1 ./scripts/bus-gates.sh   # odpal tez pelne przebiegi
 #                                                         # benchow, ktore domyslnie
 #                                                         # sa tylko kompilowane (--no-run)
@@ -51,6 +53,7 @@ TARGET_DIR="$ROOT/target_shared/$CARGO_PROFILE_DIR"
 
 BUS_GATES_SKIP_FUNCTIONAL="${BUS_GATES_SKIP_FUNCTIONAL:-0}"
 BUS_GATES_RUN_ALL_BENCHES="${BUS_GATES_RUN_ALL_BENCHES:-0}"
+BUS_GATES_SKIP_BRIDGES="${BUS_GATES_SKIP_BRIDGES:-0}"
 
 # ---- natywne biblioteki dynamiczne (whisper/zvec) --------------------------
 # `tentaflow/build.rs` kopiuje swiezy `.so`/`.dylib` obok BINARKI APLIKACJI
@@ -112,11 +115,18 @@ run_gate_by_exit_code() {
     local logfile="$LOG_DIR/${name//[^A-Za-z0-9_.-]/_}.log"
     log "running: $name"
     log "  \$ $*"
-    if "$@" >"$logfile" 2>&1; then
+    "$@" >"$logfile" 2>&1
+    local exit_code=$?
+    if [[ $exit_code -eq 0 ]]; then
         record "$name" PASS
         if [[ "$show_numbers" == "1" ]]; then
             grep -E "$PERF_NUMBER_PATTERN" "$logfile" | sed 's/^/    /' || true
         fi
+    elif [[ $exit_code -eq 3 ]]; then
+        # Exit code 3 is the repository convention for "could not be measured"
+        # (a missing tool, a gate without a reading): not a pass, not a failure.
+        record "$name" BLOCKED
+        tail -n 10 "$logfile" | sed 's/^/    /'
     else
         record "$name" FAIL
         if [[ "$show_numbers" == "1" ]]; then
@@ -388,6 +398,31 @@ if [[ -f "$ROOT/tentaflow-core/examples/bus_e2e_bench.rs" ]]; then
 else
     record "example: bus_e2e_bench" BLOCKED
     echo "  (tentaflow-core/examples/bus_e2e_bench.rs does not exist yet)"
+fi
+
+# =============================================================================
+# 7. Bridge section (PLAN-M5-MOSTKI.md sekcja 7): testy integracyjne, chaos i
+#    bramki wydajnosci mostkow na prawdziwych brokerach w Dockerze. Caly
+#    przebieg robi scripts/bus-bridge-gates.sh (docker compose up --wait,
+#    cargo test --ignored, bench, down -v); tu jest jedna pozycja na wynik.
+#    Docker-brokery tylko na Linuksie (macOS: BUS_GATES_BRIDGES_ANY_OS=1).
+#    BUS_GATES_SKIP_BRIDGES=1 pomija sekcje.
+# =============================================================================
+echo ""
+echo "-- Bridge: MQTT brokers in Docker (integration, chaos, G-M1/G-M2/G-0/G-R) --"
+if [[ "$BUS_GATES_SKIP_BRIDGES" == "1" ]]; then
+    log "BUS_GATES_SKIP_BRIDGES=1 - skipping the bridge section"
+elif [[ "$UNAME_S" != "Linux" && "${BUS_GATES_BRIDGES_ANY_OS:-0}" != "1" ]]; then
+    record "bridge: bus-bridge-gates.sh" BLOCKED
+    echo "  (the Docker brokers run on Linux; BUS_GATES_BRIDGES_ANY_OS=1 to try elsewhere)"
+elif ! command -v docker >/dev/null 2>&1; then
+    record "bridge: bus-bridge-gates.sh" BLOCKED
+    echo "  (missing: docker)"
+else
+    mkdir -p "$LOG_DIR/bridge"
+    run_gate_by_exit_code "bridge: bus-bridge-gates.sh (MQTT)" 1 \
+        env "LOG_DIR=$LOG_DIR/bridge" "BUS_GATES_PROFILE=$BUS_GATES_PROFILE" \
+        "$SCRIPT_DIR/bus-bridge-gates.sh"
 fi
 
 # =============================================================================

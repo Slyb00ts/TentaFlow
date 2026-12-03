@@ -79,6 +79,10 @@ gpu-metal = ["inference-llamacpp"]
 # on every platform (see below), so this only gates the optional Milvus client.
 vector-milvus = ["dep:milvus-sdk-rust"]
 
+[lints.rust]
+# Set by RUSTFLAGS="--cfg bridge_dhat" for the heap profile of the bridge soak.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bridge_dhat)'] }
+
 [dependencies]
 # Protocol (zawsze)
 tentaflow-protocol = { workspace = true }
@@ -538,6 +542,14 @@ harness = false
 # `tentaflow-bus/benches/meta_perf.rs` used to benchmark for this workload.
 [[bench]]
 name = "bus_dedup_perf"
+harness = false
+
+# TentaBus M5-T (SUM/tentabus/PLAN-M5-MOSTKI.md section 7, "Bramki wydajnosci":
+# G-M1, G-M2, G-0, G-R): the MQTT bridge against the mosquitto of
+# `tests/bridges/docker-compose.yml`. Plain `main`; needs the brokers, run it
+# through `scripts/bus-bridge-gates.sh`.
+[[bench]]
+name = "bus_bridge_perf"
 harness = false
 
 [[example]]

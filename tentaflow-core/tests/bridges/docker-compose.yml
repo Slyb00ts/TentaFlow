@@ -1,0 +1,81 @@
+# =============================================================================
+# Brokers for the TentaBus bridge gates (scripts/bus-bridge-gates.sh).
+#
+#   BRIDGE_CERT_DIR=<dir made by tests/bridges/gen-certs.sh> \
+#       docker compose -f tests/bridges/docker-compose.yml up --wait
+#
+# Host ports (all on 127.0.0.1, override with the BRIDGE_PORT_* variables):
+#   19883  mosquitto plain, user "tf", password "tfpass"
+#   19884  mosquitto TLS (server certificate), user and password
+#   19885  mosquitto mTLS (client certificate required)
+#   19886  toxiproxy in front of the plain listener (chaos)
+#   18474  toxiproxy API
+#   19887  mosquitto TLS, expired server certificate
+#   19888  mosquitto TLS, server certificate for another host name
+#   19890  EMQX 5 (profile "emqx": `--profile emqx`), anonymous
+#
+# Kafka and AMQP brokers join this file when their drivers exist.
+# =============================================================================
+name: tf-bridge-gates
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine
+    container_name: tf-bridge-mosquitto
+    # The password file is made at start from the words below: no secret and
+    # no hash sits in the repository. User "rot" is the one the chaos tests
+    # rotate the password of (docker exec + SIGHUP) without touching "tf".
+    command:
+      - sh
+      - -c
+      - >-
+        rm -f /mosquitto/passwd && mosquitto_passwd -b -c /mosquitto/passwd tf tfpass &&
+        mosquitto_passwd -b /mosquitto/passwd rot rot1 &&
+        chmod 644 /mosquitto/passwd &&
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT_MQTT:-19883}:1883"
+      - "127.0.0.1:${BRIDGE_PORT_MQTT_TLS:-19884}:8883"
+      - "127.0.0.1:${BRIDGE_PORT_MQTT_MTLS:-19885}:8884"
+      - "127.0.0.1:${BRIDGE_PORT_MQTT_EXPIRED:-19887}:8885"
+      - "127.0.0.1:${BRIDGE_PORT_MQTT_OTHERNAME:-19888}:8886"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ${BRIDGE_CERT_DIR:?run tests/bridges/gen-certs.sh and set BRIDGE_CERT_DIR}:/certs:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mosquitto_sub -h 127.0.0.1 -p 1883 -u tf -P tfpass -i tf-healthcheck -t '$$SYS/broker/uptime' -C 1 -W 3
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    container_name: tf-bridge-toxiproxy
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY:-19886}:21883"
+      - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}:8474"
+    volumes:
+      - ./toxiproxy.json:/config/toxiproxy.json:ro
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  emqx:
+    profiles: ["emqx"]
+    image: emqx/emqx:5.8.6
+    container_name: tf-bridge-emqx
+    ports:
+      - "127.0.0.1:${BRIDGE_PORT_EMQX:-19890}:1883"
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 3s
+      timeout: 5s
+      retries: 30

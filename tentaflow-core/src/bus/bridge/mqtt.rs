@@ -65,7 +65,11 @@ const DEFAULT_KEEPALIVE_S: u64 = 30;
 const DEFAULT_SESSION_EXPIRY_S: u64 = 3600;
 const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 30_000;
-const DEFAULT_MAX_INFLIGHT: u64 = 100;
+/// A broker that keeps Nagle on (Mosquitto's default) holds its acks until our
+/// delayed ACK, about 40 ms per full window, so the window bounds QoS 1/2
+/// throughput at roughly `window / 40 ms` (100: 2.5k msg/s, 1000: 18-26k on
+/// the M5-T gate host). MQTT 5 brokers lower it with Receive Maximum.
+const DEFAULT_MAX_INFLIGHT: u64 = 1000;
 /// Publishes the driver holds unacknowledged at once; `send` waits for room.
 const TRACKER_LIMIT: usize = 4096;
 /// Capacity of the request channel of a client (never the limiting factor:
@@ -941,6 +945,16 @@ pub(crate) fn classify_v4(error: &rumqttc::ConnectionError) -> FaultKind {
         E::Io(io) => classify_io(io),
         E::Tls(tls) => classify_tls_error(tls),
         E::MqttState(rumqttc::StateError::Io(io)) => classify_io(io),
+        // TLS 1.3: the client finishes its handshake before the server has
+        // judged the client certificate, so that alert arrives with the first
+        // read of the session, inside the packet decoder. Only a TLS error is
+        // taken here: any other read failure of the decoder stays a protocol
+        // error, which is what lets `auto` fall back to MQTT 3.1.1.
+        E::MqttState(rumqttc::StateError::Deserialization(rumqttc::Error::Io(io)))
+            if rustls_error(io).is_some() =>
+        {
+            classify_io(io)
+        }
         E::MqttState(rumqttc::StateError::ConnectionAborted) => FaultKind::Closed,
         E::RequestsDone => FaultKind::Network,
         E::MqttState(rumqttc::StateError::Deserialization(
@@ -960,6 +974,11 @@ pub(crate) fn classify_v5(error: &rumqttc::v5::ConnectionError) -> FaultKind {
         E::Io(io) => classify_io(io),
         E::Tls(tls) => classify_tls_error(tls),
         E::MqttState(S::Io(io)) => classify_io(io),
+        E::MqttState(S::Deserialization(rumqttc::v5::mqttbytes::Error::Io(io)))
+            if rustls_error(io).is_some() =>
+        {
+            classify_io(io)
+        }
         E::MqttState(S::ConnectionAborted) => FaultKind::Closed,
         E::RequestsDone => FaultKind::Network,
         E::MqttState(S::Deserialization(
@@ -1087,6 +1106,11 @@ pub(crate) struct Tracker<T> {
     wake_id: u16,
     /// Where rumqttc's counter wraps to 1.
     counter_max: u16,
+    /// A caller gave up since the last sweep, so a queued publish may have lost
+    /// its waiter. Looking for those only then keeps an event of the loop from
+    /// walking the whole queue: with a batch larger than the window that was
+    /// quadratic in the batch.
+    abandoned: bool,
 }
 
 impl<T> Tracker<T> {
@@ -1102,6 +1126,7 @@ impl<T> Tracker<T> {
             cursor: 0,
             wake_id: 0,
             counter_max: max_pkid,
+            abandoned: false,
         }
     }
 
@@ -1259,6 +1284,21 @@ impl<T> Tracker<T> {
             slot.stage = Stage::Queued;
             self.queued.insert(*seq);
         }
+    }
+
+    /// A caller of a queued publish may have gone away: the next
+    /// `drop_abandoned` looks.
+    pub fn note_abandoned(&mut self) {
+        self.abandoned = true;
+    }
+
+    /// `drop_queued`, but only when `note_abandoned` was called since the last
+    /// sweep (`dead` is not even asked otherwise). Returns how many dropped.
+    pub fn drop_abandoned(&mut self, dead: impl FnMut(&T) -> bool) -> usize {
+        if !std::mem::take(&mut self.abandoned) {
+            return 0;
+        }
+        self.drop_queued(dead)
     }
 
     /// Drops the publishes that were never handed to the client and that
@@ -1990,6 +2030,32 @@ struct OutShared {
     window: AtomicUsize,
 }
 
+/// Marks the queue for a sweep when a `send` ends without every message
+/// answered: it gave up on a message (timeout), failed early, or was dropped.
+/// A `send` that completed normally leaves nothing nobody waits for, so it
+/// does not ask for a sweep (`finished`).
+struct SweepOnDrop<'a> {
+    out: &'a OutShared,
+    finished: bool,
+}
+
+impl<'a> SweepOnDrop<'a> {
+    fn new(out: &'a OutShared) -> Self {
+        Self {
+            out,
+            finished: false,
+        }
+    }
+}
+
+impl Drop for SweepOnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.out.tracker.lock().note_abandoned();
+        }
+    }
+}
+
 enum OutFlow {
     Continue,
     Stop,
@@ -2093,7 +2159,7 @@ impl OutShared {
         // Nobody waits for a publish that was never handed over (its caller
         // gave up): it is not sent, so a retry by the pump cannot be reordered
         // behind it. One that is on the wire stays until it is answered.
-        tracker.drop_queued(|data| data.done.is_closed());
+        tracker.drop_abandoned(|data| data.done.is_closed());
         tracker.dispatch(window, |data, _qos, pkid| link.inject(&data.message, pkid));
     }
 
@@ -2796,6 +2862,8 @@ impl BridgeDriver for MqttDriver {
         // not delivered the rest are not even submitted: the pump retries from
         // that message on, in order, and a later message that got through
         // ahead of it would be reordered (and sent twice).
+        let mut sweep = SweepOnDrop::new(&self.out);
+        let mut gave_up = false;
         let deadline = tokio::time::Instant::now() + self.settings.request_timeout;
         let mut outcomes: Vec<Option<SendOutcome>> = vec![None; batch.len()];
         let mut waiting: Vec<(usize, oneshot::Receiver<SendOutcome>)> = Vec::new();
@@ -2818,6 +2886,7 @@ impl BridgeDriver for MqttDriver {
                     Ok(Ok(permit)) => permit,
                     Ok(Err(_)) => return Err(self.out.closed_error()),
                     Err(_) => {
+                        gave_up = true;
                         stopped_at = Some(index);
                         outcomes[index] = Some(SendOutcome::Transient(
                             "the broker did not take the earlier messages in time".to_string(),
@@ -2835,11 +2904,13 @@ impl BridgeDriver for MqttDriver {
                 // a publish already on the wire is answered all the same and
                 // its slot is kept until then.
                 Err(_) => receiver.try_recv().unwrap_or_else(|_| {
+                    gave_up = true;
                     SendOutcome::Transient("the broker did not acknowledge in time".to_string())
                 }),
             };
             outcomes[index] = Some(outcome);
         }
+        sweep.finished = !gave_up;
         Ok(outcomes
             .into_iter()
             .map(|o| {

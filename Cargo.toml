@@ -439,3 +439,6 @@ path = "vendor/crates/whisper-rs-sys"
 
 [patch.crates-io.pdfium-render]
 path = "vendor/crates/pdfium-render"
+
+[patch.crates-io.rumqttc]
+path = "vendor/crates/rumqttc"

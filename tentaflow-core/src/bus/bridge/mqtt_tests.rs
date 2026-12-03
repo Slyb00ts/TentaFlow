@@ -69,7 +69,7 @@ fn a_minimal_config_is_accepted_and_defaults_apply() {
     let settings = MqttSettings::parse(&cfg.endpoint, &cfg.auth).unwrap();
     assert_eq!(settings.version, VersionChoice::Auto);
     assert_eq!(settings.keepalive, Duration::from_secs(30));
-    assert_eq!(settings.max_inflight, 100);
+    assert_eq!(settings.max_inflight, 1000);
 }
 
 #[test]
@@ -200,6 +200,45 @@ fn io_errors_are_network_and_timeouts_are_timeouts() {
     );
 }
 
+/// TLS 1.3: a server that refuses the client certificate says so after the
+/// client's handshake is done, so the alert surfaces from the packet decoder.
+#[test]
+fn a_tls_alert_read_by_the_packet_decoder_keeps_its_class() {
+    let alert = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(rustls::AlertDescription::UnknownCA),
+        )
+    };
+    assert_eq!(
+        classify_v4(&rumqttc::ConnectionError::MqttState(
+            rumqttc::StateError::Deserialization(rumqttc::Error::Io(alert()))
+        )),
+        FaultKind::TlsCertificate
+    );
+    assert_eq!(
+        classify_v5(&rumqttc::v5::ConnectionError::MqttState(
+            rumqttc::v5::StateError::Deserialization(rumqttc::v5::mqttbytes::Error::Io(alert()))
+        )),
+        FaultKind::TlsCertificate
+    );
+    // A decoder read that failed for any other reason is still a protocol
+    // error (what makes `auto` fall back to MQTT 3.1.1).
+    let plain = || std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
+    assert_eq!(
+        classify_v4(&rumqttc::ConnectionError::MqttState(
+            rumqttc::StateError::Deserialization(rumqttc::Error::Io(plain()))
+        )),
+        FaultKind::Protocol
+    );
+    assert_eq!(
+        classify_v5(&rumqttc::v5::ConnectionError::MqttState(
+            rumqttc::v5::StateError::Deserialization(rumqttc::v5::mqttbytes::Error::Io(plain()))
+        )),
+        FaultKind::Protocol
+    );
+}
+
 #[test]
 fn v5_acknowledgement_reasons_split_into_transient_and_permanent() {
     use rumqttc::v5::mqttbytes::v5::PubAckReason as R;
@@ -268,6 +307,61 @@ fn a_publish_nobody_waits_for_any_more_keeps_its_slot_so_later_acks_do_not_shift
     t.push(1, "c");
     assert_eq!(t.drop_queued(|d| *d == "c"), 1);
     assert!(hand_out(&mut t, 10).is_empty());
+}
+
+#[test]
+fn the_queue_is_swept_for_abandoned_publishes_only_after_a_caller_went_away() {
+    let mut t: Tracker<u32> = Tracker::new(2000);
+    for n in 0..1000 {
+        t.push(1, n);
+    }
+    // Nothing was abandoned: the sweep does not even ask, however often the
+    // loop calls it (it used to walk the whole queue every time).
+    let mut asked = 0usize;
+    for _ in 0..100 {
+        assert_eq!(
+            t.drop_abandoned(|_| {
+                asked += 1;
+                true
+            }),
+            0
+        );
+    }
+    assert_eq!(asked, 0);
+    // One caller left: the next sweep drops the queued publishes nobody waits
+    // for, keeps the others in order, and the one after it is free again.
+    t.note_abandoned();
+    assert_eq!(t.drop_abandoned(|n| n % 100 == 0), 10);
+    assert_eq!(
+        t.drop_abandoned(|_| {
+            asked += 1;
+            true
+        }),
+        0
+    );
+    assert_eq!(asked, 0);
+    let mut handed = Vec::new();
+    t.dispatch(2000, |n, _qos, _pkid| handed.push(*n));
+    assert_eq!(handed.len(), 990);
+    assert!(handed.windows(2).all(|w| w[0] < w[1]));
+    assert!(handed.iter().all(|n| n % 100 != 0));
+}
+
+#[test]
+fn a_publish_on_the_wire_survives_a_sweep_and_a_dropped_one_is_not_resent() {
+    let mut t: Tracker<&str> = Tracker::new(100);
+    t.push(1, "wire");
+    assert_eq!(hand_out(&mut t, 1), vec![("wire", 1)]);
+    t.push(1, "gone");
+    t.push(1, "kept");
+    t.note_abandoned();
+    assert_eq!(t.drop_abandoned(|_| true), 2);
+    // Everything not on the wire went; what is on the wire is answered later.
+    assert!(hand_out(&mut t, 10).is_empty());
+    assert_eq!(
+        t.acked(Ack::PubAck, 1, Verdict::Accepted).unwrap().data,
+        "wire"
+    );
 }
 
 #[test]
@@ -811,6 +905,37 @@ async fn out_qos1_delivers_in_order_for_v5_and_v3() {
         assert_eq!(payloads, vec!["one", "two", "three"], "{version}");
         driver.close().await;
     }
+}
+
+/// The driver hands publishes to rumqttc through its `pending` queue. rumqttc
+/// 0.25.1 slept for `pending_throttle` (zero) before each of them, which in
+/// tokio costs about a millisecond: 4000 messages took about five seconds. The
+/// vendored rumqttc (vendor/crates/rumqttc, PATCHES.md) does not sleep for a
+/// zero throttle. The bound is far above what a slow machine needs (about a
+/// second) and far below the old time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn four_thousand_qos1_publishes_do_not_pay_a_timer_each() {
+    let broker = broker_or_skip!("allow_anonymous true");
+    let listener = listen(broker.port, "burst/#");
+    let driver = connect(&spec(
+        broker.port,
+        json!({"version": "v5", "max_inflight": 1000}),
+    ))
+    .await
+    .unwrap();
+    let r = drv_route("o1", json!({"topic": "burst/a", "qos": 1}));
+    let batch: Vec<_> = (0..4000).map(|n| out(&n.to_string())).collect();
+    let started = std::time::Instant::now();
+    let outcomes = driver.send(&r, batch).await.unwrap();
+    let took = started.elapsed();
+    assert_eq!(outcomes.len(), 4000);
+    assert!(outcomes.iter().all(|o| *o == SendOutcome::Delivered));
+    assert!(
+        took < Duration::from_secs(3),
+        "4000 QoS 1 publishes took {took:?}"
+    );
+    assert_eq!(listener.wait_for(4000).await.len(), 4000);
+    driver.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1852,7 +1977,7 @@ fn a_tracker_of_one_identifier_does_not_reserve_it() {
 }
 
 #[test]
-fn the_tracker_handles_a_long_queue_without_walking_it_on_every_event() {
+fn a_long_queue_is_dispatched_and_acknowledged_in_order_within_a_time_bound() {
     let mut t: Tracker<u32> = Tracker::with_wake(101);
     for n in 0..20_000u32 {
         t.push(1, n);
@@ -1966,4 +2091,90 @@ async fn a_message_for_a_filter_the_route_no_longer_has_is_dropped_and_counted()
         .await
         .unwrap();
     node_b.close().await;
+}
+
+/// A broker that completes the MQTT handshake and then never reads again, the
+/// way a frozen process with open sockets behaves. The number of connections
+/// it has accepted is how a test sees the client give up and reconnect.
+async fn deaf_after_connack() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            count.fetch_add(1, SeqCst);
+            tokio::spawn(async move {
+                if let Some((_, body)) = read_packet(&mut stream).await {
+                    let reply: &[u8] = if body.get(6) == Some(&5) {
+                        &[0x20, 0x03, 0x00, 0x00, 0x00]
+                    } else {
+                        &[0x20, 0x02, 0x00, 0x00]
+                    };
+                    let _ = stream.write_all(reply).await;
+                }
+                // Hold the socket open and unread until the test ends.
+                std::future::pending::<()>().await;
+            });
+        }
+    });
+    (port, accepted)
+}
+
+/// vendored rumqttc, patch 3 (PATCHES.md): a write that cannot finish because
+/// the peer reads nothing ends with the network timeout and the client
+/// reconnects. Without it the event loop sits in the write for good (keep-alive
+/// cannot run inside it) and only the route's own request timeout, set far
+/// higher here, would end the wait. The connect timeout is also the network
+/// timeout of the event loop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_that_stops_reading_ends_a_stuck_write_with_the_network_timeout() {
+    for version in ["v5", "v3"] {
+        let (port, accepted) = deaf_after_connack().await;
+        let driver = connect(&spec(
+            port,
+            json!({
+                "version": version,
+                "connect_timeout_ms": 1000,
+                "request_timeout_ms": 60_000,
+            }),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let route = drv_route("o0", json!({"topic": "deaf/a", "qos": 0}));
+        // 100 messages of 256 KiB: far more than the socket buffers of both
+        // ends hold, so a write blocks.
+        let batch: Vec<_> = (0..100)
+            .map(|n| {
+                let mut m = out(&n.to_string());
+                m.payload = Bytes::from(vec![7u8; 256 * 1024]);
+                m
+            })
+            .collect();
+        let sender = {
+            let driver = driver.clone();
+            tokio::spawn(async move { driver.send(&route, batch).await })
+        };
+        let started = std::time::Instant::now();
+        while accepted.load(std::sync::atomic::Ordering::SeqCst) < 2
+            && started.elapsed() < Duration::from_secs(15)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            accepted.load(std::sync::atomic::Ordering::SeqCst) >= 2,
+            "{version}: the client never reconnected after {:?}",
+            started.elapsed()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{version}: reconnected only after {:?}",
+            started.elapsed()
+        );
+        sender.abort();
+        driver.close().await;
+    }
 }

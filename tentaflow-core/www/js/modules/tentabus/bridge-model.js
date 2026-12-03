@@ -320,7 +320,7 @@ export const ADVANCED_ENDPOINT = [
   ['session_expiry_s', 'sessionExpiryS', 60, 604_800, 3600],
   ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
   ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
-  ['max_inflight', 'maxInflight', 1, 10_000, 100],
+  ['max_inflight', 'maxInflight', 1, 10_000, 1000],
 ];
 /** `limits`: whole numbers, in bytes or messages. */
 export const LIMIT_KEYS = [['max_inflight_bytes', 'maxInflightBytes'], ['max_inflight_msgs', 'maxInflightMsgs'], ['max_msg_bytes', 'maxMsgBytes']];

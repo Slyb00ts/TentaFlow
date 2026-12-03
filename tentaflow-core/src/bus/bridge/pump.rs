@@ -21,7 +21,7 @@ pub const MIN_INFLIGHT_BYTES: usize = 1024 * 1024;
 pub const MAX_INFLIGHT_BYTES: usize = 64 * 1024 * 1024;
 /// The largest fetch of an out pump.
 pub const FETCH_MAX_BYTES: usize = 4 * 1024 * 1024;
-pub const DEFAULT_MAX_BATCH_MSGS: usize = 500;
+pub const DEFAULT_MAX_BATCH_MSGS: usize = 1000;
 pub const DEFAULT_MAX_MSG_BYTES: usize = 8 * 1024 * 1024;
 /// How long the role of partition 0 must have been stable before an `in`
 /// pump starts (two bridges reading one MQTT session would fight over it).

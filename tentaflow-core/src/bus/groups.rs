@@ -39,6 +39,11 @@ use super::BusServiceError;
 
 pub const OFFSETS_KEYSPACE: &str = "offsets";
 const SEP: u8 = 0;
+/// Every commit rewrites a handful of hot keys, so the memtable fills with
+/// superseded versions that only a flush drops; at fjall's 64 MiB default that
+/// is resident memory growing for hours (M5-T soak). fjall stores this option
+/// when the keyspace is created, so it applies to new bus directories only.
+const OFFSETS_MEMTABLE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitMode {
@@ -99,7 +104,9 @@ impl GroupOffsetStore {
     pub fn open(db: &Database) -> Result<Self, BusServiceError> {
         Ok(Self {
             db: db.clone(),
-            keyspace: db.keyspace(OFFSETS_KEYSPACE, KeyspaceCreateOptions::default)?,
+            keyspace: db.keyspace(OFFSETS_KEYSPACE, || {
+                KeyspaceCreateOptions::default().max_memtable_size(OFFSETS_MEMTABLE_BYTES)
+            })?,
         })
     }
 
