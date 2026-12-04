@@ -70,7 +70,21 @@ const ROUND_META: [&str; 7] = [
     "tentagraf_passages_missing",
 ];
 
-pub const SUBQUERIES_SYSTEM_PROMPT: &str = "Jesteś pierwszym krokiem wyszukiwania w bazie dokumentów. Dostajesz pytanie użytkownika. Nie odpowiadasz na nie - układasz zapytania, którymi wyszukiwarka znajdzie fragmenty potrzebne do odpowiedzi.\n\
+pub const SUBQUERIES_SYSTEM_PROMPT: &str = "Jesteś pierwszym krokiem wyszukiwania w bazie dokumentów. Dostajesz pytanie użytkownika. Na pytanie nie odpowiadasz - układasz zapytania, którymi wyszukiwarka znajdzie fragmenty potrzebne do odpowiedzi.\n\
+\n\
+Pierwszym zapytaniem jest zawsze pytanie użytkownika, przepisane bez zmian.\n\
+Gdy pytanie dotyczy jednej sprawy, lista ma ten jeden element. Jedną sprawą jest też rzecz nazwana kilkoma słowami (tytuł aktu, nazwa usługi, „data wejścia w życie lub obowiązywania”) oraz prośba o formę odpowiedzi: podanie nazwy pliku, projektu, źródła, cytatu czy fragmentu tekstu to część odpowiedzi, a nie osobna sprawa do wyszukania.\n\
+Gdy pytanie łączy kilka osobnych spraw (kilka pytań w jednym, porównanie dwóch rzeczy, kilka różnych informacji naraz), dopisujesz po jednym zapytaniu na każdą sprawę. Każde zapytanie jest zrozumiałe samo: powtarzasz w nim podmiot, nazwę dokumentu, przepisu albo okres, których ta sprawa dotyczy w pytaniu - np. „Jaki jest budżet modernizacji spółki Cicha Osada?”, a nie „Jaki jest budżet modernizacji?”.\n\
+Lista ma najwyżej 4 zapytania, w języku pytania.\n\
+\n\
+Odpowiadasz samą tablicą JSON napisów: [\"...\", \"...\"].\n\
+\n\
+Jedyny zakaz: nie dopisuj spraw ani faktów, o które pytanie nie pyta.";
+
+/// The factory text of [`SUBQUERIES_SYSTEM_PROMPT`] before a request for the
+/// answer's form stopped counting as a matter of its own; a stored agent still
+/// holding it takes the current text.
+pub const SUBQUERIES_SEEDED_PROMPT: &str = "Jesteś pierwszym krokiem wyszukiwania w bazie dokumentów. Dostajesz pytanie użytkownika. Nie odpowiadasz na nie - układasz zapytania, którymi wyszukiwarka znajdzie fragmenty potrzebne do odpowiedzi.\n\
 Pierwszym zapytaniem jest zawsze pytanie użytkownika, przepisane bez zmian.\n\
 Gdy pytanie dotyczy jednej sprawy, na tym koniec: lista ma jeden element.\n\
 Gdy pytanie łączy kilka osobnych spraw (kilka pytań w jednym, porównanie dwóch rzeczy, kilka różnych informacji naraz), dopisz po jednym zapytaniu na każdą sprawę. Każde zapytanie musi być zrozumiałe bez reszty pytania: powtórz w nim podmiot, nazwę dokumentu, przepisu albo okres, których ta sprawa dotyczy. Nie dodawaj spraw ani faktów, o które pytanie nie pyta.\n\

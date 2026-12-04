@@ -26,11 +26,14 @@ const NODE_TYPE: &str = "llm";
 /// What the grace iteration (`loop_final_pass`) tells the model. Phrased like
 /// the other harness notes the model reads (`sanitize_tool_calls`); it names
 /// the answer language explicitly so a Polish note does not pull an answer to
-/// an English question into Polish.
+/// an English question into Polish. It defers to the agent's own output form:
+/// an agent whose instruction ends in a fixed word (the RAG researcher's
+/// GOTOWE) wrote a whole answer nobody reads when told to "answer finally".
 pub(crate) const FINAL_PASS_NOTE: &str = "[System] Limit rund z narzędziami został \
 wyczerpany. W tej odpowiedzi narzędzia nie są już dostępne i żadne wywołanie narzędzia nie \
-zostanie wykonane. Odpowiedz teraz, ostatecznie, na podstawie tego, co już masz, w języku \
-pytania użytkownika. Jeśli czegoś nie udało się ustalić, powiedz to wprost.";
+zostanie wykonane. Kończysz teraz pracę na podstawie tego, co już masz, w formie, której \
+wymaga twoja instrukcja. Gdy instrukcja każe ci odpowiedzieć użytkownikowi, piszesz w języku \
+jego pytania i mówisz wprost, czego nie udało się ustalić.";
 
 pub struct LlmNodeAdapter;
 
