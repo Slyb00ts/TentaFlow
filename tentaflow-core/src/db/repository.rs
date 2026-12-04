@@ -10379,6 +10379,20 @@ pub fn mark_mailbox_delivered(pool: &DbPool, id: &str) -> Result<bool> {
     Ok(rows > 0)
 }
 
+/// Stamps every undelivered entry of one finished run delivered: its result
+/// reached the parent through `core.agent_wait`, so a later turn must not be
+/// handed it a second time, and an entry addressed to an agent must not reach
+/// the next, unrelated run of that agent. Returns how many rows it stamped.
+pub fn mark_mailbox_delivered_for_run(pool: &DbPool, run_id: &str) -> Result<usize> {
+    let conn = acquire(pool)?;
+    let rows = conn.execute(
+        "UPDATE agent_mailbox SET delivered_at = datetime('now') \
+         WHERE run_id = ?1 AND delivered_at IS NULL",
+        rusqlite::params![run_id],
+    )?;
+    Ok(rows)
+}
+
 /// Redacts a single run's PII columns past its retention term (§3.3): clears
 /// `run_log`/`prompt`/`result`, leaving the statistical row (status, counters,
 /// timestamps) for audit. Returns true when a row was redacted.

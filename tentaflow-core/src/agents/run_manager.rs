@@ -909,6 +909,21 @@ impl AgentRunManager {
             map
         };
 
+        // A result handed back here has reached the caller; left in the mailbox
+        // it would come back in the conversation's next turn, or reach the next
+        // run of the parent agent when the caller had no conversation.
+        for (id, entry) in &results {
+            let settled = entry
+                .get("status")
+                .and_then(|s| s.as_str())
+                .is_some_and(repository::agent_run_status_is_terminal);
+            if settled {
+                if let Err(error) = repository::mark_mailbox_delivered_for_run(&self.db, id) {
+                    tracing::warn!(run_id = %id, "agent_wait: cannot mark the result delivered: {error:#}");
+                }
+            }
+        }
+
         // Reacquire a permit before resuming (the caller's flow keeps running
         // after agent_wait returns). If the pool is saturated this blocks, which
         // is the intended back-pressure; the deadline already bounded the wait.
@@ -1668,7 +1683,6 @@ async fn run_task(ctx: TaskContext) {
     } else {
         (final_status, exit_reason)
     };
-    let _ = status.send(final_status);
     close_session_run(
         code_session.as_ref(),
         &run_id,
@@ -1710,6 +1724,10 @@ async fn run_task(ctx: TaskContext) {
             );
         }
     }
+
+    // A parent parked in agent_wait wakes on this channel and stamps the
+    // result it collected delivered, so the mailbox row must already exist.
+    let _ = status.send(final_status);
 
     // Notify both the child's own scope and the parent's scope that this child
     // settled (the parent flow subscribes to its own run id; the dashboard may
@@ -2385,6 +2403,15 @@ mod tests {
         assert_eq!(
             result[&child_id]["result"].as_str(),
             Some(&*format!("result-of-{child_id}"))
+        );
+
+        // The caller has no conversation, so the result was addressed to the
+        // parent agent. Collected here, it must not reach the next run of that
+        // agent - possibly another user's.
+        let left = repository::list_undelivered_mailbox_for_agent(&pool, "parent").unwrap();
+        assert!(
+            left.iter().all(|e| e.run_id != child_id),
+            "a result collected by agent_wait stayed in the mailbox: {left:?}"
         );
     }
 
