@@ -11610,7 +11610,18 @@ mod model_alias_tests {
         let db = fresh_db();
         let id = repository::create_model_alias_with_chain_check(&db, "keep-id", "m1", None, None)
             .unwrap();
-        apply_core_operation(&db, &upsert("keep-id", "m2", i64::MAX / 2)).unwrap();
+        // The create stamped the row with the process-global HLC, which other
+        // tests may have pushed far ahead, so the update must beat that stamp.
+        let created_wall: i64 = repository::acquire_for_baseline(&db)
+            .unwrap()
+            .query_row(
+                "SELECT hlc_wall FROM core_resource_versions \
+                 WHERE resource_type = 'core.model_alias' AND resource_id = 'keep-id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        apply_core_operation(&db, &upsert("keep-id", "m2", created_wall + 1)).unwrap();
         let row = repository::get_model_alias(&db, id).unwrap().unwrap();
         assert_eq!(row.target_model, "m2");
     }

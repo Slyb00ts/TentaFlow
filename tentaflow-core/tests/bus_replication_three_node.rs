@@ -5534,8 +5534,12 @@ async fn a_commit_above_the_high_watermark_but_inside_the_log_is_retryable() {
         wait_until(Duration::from_secs(10), || high_watermark(a, 0) >= 1).await,
         "the first record never became readable"
     );
-    registry.break_replication("A", "B");
-    registry.break_replication("A", "C");
+    // The followers stay in the in-sync set but acknowledge nothing. Cutting
+    // the streams would shrink the set below the quorum, and `preflight` then
+    // refuses the write before it reaches the log, which is not the state under
+    // test.
+    registry.stall_acks("A", "B", true);
+    registry.stall_acks("A", "C", true);
     // Accepted into the leader's log, never acknowledged by a quorum: the
     // call may fail, the record stays written.
     let _ = publish_records(a, Some(0), vec![binary_record("k-2", b"two".to_vec())]).await;
@@ -5554,6 +5558,8 @@ async fn a_commit_above_the_high_watermark_but_inside_the_log_is_retryable() {
     })
     .await
     .expect("commit task");
+    registry.stall_acks("A", "B", false);
+    registry.stall_acks("A", "C", false);
     shutdown_all(&nodes);
     assert_eq!(outcome.0.expect("at the committed offset"), vec![(0, 0)]);
     assert!(

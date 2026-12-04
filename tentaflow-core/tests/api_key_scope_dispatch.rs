@@ -454,17 +454,64 @@ fn bus_topic(instance_id: &str, org_id: &str, name: &str) -> repository::DbBusTo
     }
 }
 
+/// Installs a TentaBus instance, grants `user_id` the bus permissions and
+/// enables it, so its engine runs and the app gate lets `user_id` through.
+/// Returns the instance id.
+fn start_bus_instance(ctx: &HandlerContext, user_id: &str) -> String {
+    let db = &ctx.state.db;
+    tentaflow_core::addon::bundled::install_native_packages(db).expect("native package reconcile");
+    let instance_id = tentaflow_core::addon::lifecycle::install_instance(
+        db,
+        "tentabus",
+        "1.0.0",
+        "scope",
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("install the bus instance");
+    for permission in ["bus.read", "bus.write", "bus.admin"] {
+        repository::upsert_permission(db, &instance_id, "user", user_id, permission, "allow", None)
+            .expect("grant the bus permission");
+    }
+    ctx.state
+        .permission_checker
+        .as_ref()
+        .expect("test state has a permission checker")
+        .refresh_addon(&instance_id);
+    tentaflow_core::api::dashboard::handlers_addon_lifecycle::addon_toggle(
+        &MessageBody::AddonToggleRequestBody(tentaflow_protocol::AddonToggleRequest {
+            addon_id: instance_id.clone(),
+            enabled: true,
+        }),
+        ctx,
+    )
+    .expect("enable the bus instance");
+    instance_id
+}
+
 /// A topic rule written ahead of its topic would vanish, without an error or
 /// an audit row, when the topic is created - a deny silently turning into the
 /// default allow. Every path that writes one refuses a topic that does not
 /// exist; clearing needs no topic.
 #[tokio::test]
 async fn topic_rules_need_an_existing_topic_on_every_write_path() {
+    let home = tempfile::tempdir().expect("tempdir");
+    std::env::set_var("HOME", home.path());
+    std::env::set_var("TENTAFLOW_HOME", home.path());
     let state = AppState::for_test();
-    let ctx = admin_ctx(state.clone());
+    let mut ctx = admin_ctx(state.clone());
+    // A key's topic right is written through the same gates as a topic entry:
+    // an installed, running instance, `bus.admin` on it and the organisation's
+    // admin role. Without them every write is refused for the gate, not for
+    // the missing topic this test is about.
+    ctx.org_context
+        .as_mut()
+        .expect("org context")
+        .permissions
+        .insert("org.admin".to_string());
+    let instance_id = start_bus_instance(&ctx, "user-admin");
     let uid = create_general_key(&ctx, "svc-topic", vec![]).await;
     let missing = tentaflow_core::services::bus_authorizer::topic_acl_resource_id(
-        "tentabus-00000001",
+        &instance_id,
         "org-test",
         "not.yet",
     );
@@ -473,11 +520,15 @@ async fn topic_rules_need_an_existing_topic_on_every_write_path() {
         resource_type: "topic".into(),
         resource_id,
         access_level: "deny".into(),
-        action: None,
+        action: Some("read".into()),
     };
 
-    let (_resp, is_err) = dispatch(&scope_set(missing.clone()), &ctx).await;
+    let (resp, is_err) = dispatch(&scope_set(missing.clone()), &ctx).await;
     assert!(is_err, "an API-key topic scope needs its topic");
+    assert!(
+        matches!(&resp, MessageBody::Error(e) if e.code == tentaflow_protocol::ProtocolErrorCode::NotFound),
+        "refused for the missing topic, not for a gate in front of it: {resp:?}"
+    );
 
     let (_resp, is_err) = dispatch(
         &MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqSetPermission {
@@ -499,7 +550,7 @@ async fn topic_rules_need_an_existing_topic_on_every_write_path() {
         scope_resources: vec![ResourceRef {
             resource_type: "topic".into(),
             resource_id: missing.clone(),
-            action: None,
+            action: Some("read".into()),
         }],
     });
     let (_resp, is_err) = dispatch(&req, &ctx).await;
@@ -515,7 +566,7 @@ async fn topic_rules_need_an_existing_topic_on_every_write_path() {
     // Once the topic exists the same scope is accepted, and it can be cleared.
     repository::bus_topic_create(
         &state.db,
-        &bus_topic("tentabus-00000001", "org-test", "not.yet"),
+        &bus_topic(&instance_id, "org-test", "not.yet"),
     )
     .unwrap();
     let (resp, is_err) = dispatch(&scope_set(missing.clone()), &ctx).await;
@@ -531,7 +582,7 @@ async fn topic_rules_need_an_existing_topic_on_every_write_path() {
             key_uid: uid.clone(),
             resource_type: "topic".into(),
             resource_id: missing.clone(),
-            action: None,
+            action: Some("read".into()),
         },
         &ctx,
     )

@@ -2034,7 +2034,7 @@ mod tests {
         let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
         crate::bus::db::migrate(&local_conn).expect("migrate local db");
         let local_db: DbPool = Arc::new(crate::db::Db::from_connection(local_conn));
-        let svc = crate::bus::init_instance(crate::bus::BusInitConfig {
+        let svc = crate::bus::init_instance_without_rollup_timer(crate::bus::BusInitConfig {
             instance_id: id,
             local_db,
             bus_dir: dir.path().join("bus"),
