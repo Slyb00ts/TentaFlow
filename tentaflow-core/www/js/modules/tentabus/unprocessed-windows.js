@@ -20,7 +20,7 @@ import { parseBlobRefJson } from '/js/modules/tentabus/payload.js';
 import { payloadHtml } from '/js/modules/tentabus/payload-view.js';
 import { recordSchemaHtml, wireRecordSchema } from '/js/modules/tentabus/record-schema.js';
 import { TB } from '/js/modules/tentabus/bridge-model.js';
-import { reasonLabel, bridgeOriginText, bridgeWhyText, sourceText, attemptsText, receiversText, plainCheckError, RETRY_ALL_MAX } from '/js/modules/tentabus/unprocessed.js';
+import { reasonLabel, bridgeOriginText, bridgeWhyText, sourceText, attemptsText, receiversText, plainCheckError, groupLabel, RETRY_ALL_MAX } from '/js/modules/tentabus/unprocessed.js';
 import { windowEl, openConfirmWindow } from '/js/modules/tentabus/windows.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -34,8 +34,10 @@ function reasonHtml(rec) {
   return escapeHtml(bridgeWhyText(rec.bridge) || reasonLabel(rec.reason));
 }
 
-function consumerHtml(rec) {
-  return rec.group ? `<span class="mono">${escapeHtml(rec.group)}</span>` : escapeHtml(T('unprocessed.view.no_consumer'));
+function consumerHtml(rec, bridges = null) {
+  if (!rec.group) return escapeHtml(T('unprocessed.view.no_consumer'));
+  const { text, raw } = groupLabel(rec.group, bridges);
+  return `<span class="mono" title="${escapeAttr(raw)}">${escapeHtml(text)}</span>`;
 }
 
 /** The title a window gives one message: where it sits, or when it was rejected. */
@@ -45,14 +47,14 @@ export function recordTitle(rec, nowMs = Date.now()) {
 }
 
 /** The "label - value" lines of "Pokaż". */
-export function recordFacts(rec, maxAttempts, nowMs = Date.now()) {
+export function recordFacts(rec, maxAttempts, nowMs = Date.now(), bridges = null) {
   const when = (ms) => (ms == null ? '-' : escapeHtml(fmtWhen(ms, nowMs)));
   // A message refused on write never reached the topic: there is no partition, number or attempt to name.
   const facts = [
     rec.atWrite
       ? [T('unprocessed.view.k_state'), escapeHtml(T('unprocessed.view.state_at_write'))]
       : [T('unprocessed.view.k_source'), escapeHtml(sourceText(rec))],
-    [T('unprocessed.view.k_consumer'), consumerHtml(rec)],
+    [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges)],
     [T('unprocessed.view.k_reason'), reasonHtml(rec)],
   ];
   if (rec.bridge) facts.push([TB('dlq_origin.k_bridge'), escapeHtml(bridgeOriginText(rec.bridge) || '-')]);
@@ -85,11 +87,11 @@ function recordPayloadHtml(rec) {
  * this reader may see it. `onRetry`/`onDiscard` (an administrator's) open
  * the matching window in its place; `null` leaves the button out.
  */
-export function openUnprocessedView({ rec, maxAttempts, onRetry = null, onDiscard = null, loadRecordSchema = null, binaryTopic = false, describeError = (e) => String(e?.message || e), nowMs = Date.now() }) {
+export function openUnprocessedView({ rec, maxAttempts, onRetry = null, onDiscard = null, loadRecordSchema = null, binaryTopic = false, describeError = (e) => String(e?.message || e), nowMs = Date.now(), bridges = null }) {
   const win = windowEl({ title: recordTitle(rec, nowMs), icon: 'eye', width: 720, cls: 'tb-unp-view' });
   win.innerHTML = `
     <div slot="body" class="stack">
-      ${kv(recordFacts(rec, maxAttempts, nowMs))}
+      ${kv(recordFacts(rec, maxAttempts, nowMs, bridges))}
       <div class="tb-unp-body-head"><b>${escapeHtml(T('unprocessed.view.k_body'))}</b>${rec.truncated ? ` <tf-chip size="sm" variant="outline" status="warn" label="${escapeAttr(T('unprocessed.view.truncated'))}"></tf-chip>` : ''}</div>
       ${recordPayloadHtml(rec)}
       ${loadRecordSchema && !rec.isBlobRef ? recordSchemaHtml(rec, { empty: !rec.payload?.length, binary: binaryTopic }) : ''}
@@ -135,13 +137,13 @@ export function retryAllImpact({ topic, consumers, plan, maxAttempts }) {
 }
 
 /** "Ponów" of one message. `retry()` answers the server's `accepted`. */
-export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, describeError, describeDetail, onDone, nowMs = Date.now() }) {
+export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, describeError, describeDetail, onDone, nowMs = Date.now(), bridges = null }) {
   return openConfirmWindow({
     title: T('unprocessed.retry.title'),
     icon: 'refresh',
     lead: kv([
       [T('unprocessed.view.k_from'), `<span class="mono">${escapeHtml(topic)}</span> · ${escapeHtml(sourceText(rec))}`],
-      [T('unprocessed.view.k_consumer'), consumerHtml(rec)],
+      [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges)],
       [T('unprocessed.view.k_reason'), reasonHtml(rec)],
       [T('unprocessed.view.k_when'), escapeHtml(fmtWhen(rec.arrivalMs, nowMs))],
     ]),
@@ -158,9 +160,9 @@ export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, descri
 }
 
 /** "Odrzuć" of one message. */
-export function openDiscardOne({ rec, topic, discard, describeError, onDone }) {
+export function openDiscardOne({ rec, topic, discard, describeError, onDone, bridges = null }) {
   const lead = [
-    `<div class="tb-explain-box">${escapeHtml(rec.group ? T('unprocessed.discard.lead_consumer', { group: rec.group }) : T('unprocessed.discard.lead'))}</div>`,
+    `<div class="tb-explain-box">${escapeHtml(rec.group ? T('unprocessed.discard.lead_consumer', { group: groupLabel(rec.group, bridges).text }) : T('unprocessed.discard.lead'))}</div>`,
     kv([
       [T('unprocessed.view.k_from'), `<span class="mono">${escapeHtml(topic)}</span> · ${escapeHtml(sourceText(rec))}`],
       [T('unprocessed.view.k_reason'), reasonHtml(rec)],

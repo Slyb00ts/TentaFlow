@@ -97,14 +97,14 @@ test('out route and in route map confirmations, retain and on_reject as JSON tex
 });
 
 test('editing a route keeps its id and the mapping keys the form does not show', () => {
-  const stored = { routeId: 'r-1', direction: 'out', topic: 't', enabled: true, externalJson: '{"topic":"a","qos":1,"retain":"never"}', mappingJson: '{"key":"expr","headers":{"copy":"all","extra":{"x":"1"}}}', loopGuardJson: '{}', onRejectJson: '' };
+  const stored = { routeId: 'r-1', direction: 'out', topic: 't', enabled: true, externalJson: '{"topic":"a","qos":1,"retain":"never"}', mappingJson: '{"key":"expr","headers":{"copy":"all","extra":{"x":{"cel":"1"}}}}', loopGuardJson: '{}', onRejectJson: '' };
   const d = M.routeToDraft(stored);
   assert.equal(d.routeId, 'r-1');
   d.headers = 'none';
   const [route] = M.routesFromDraft(d, { out: stored });
   assert.equal(route.routeId, 'r-1');
   assert.equal(route.mapping.key, 'expr');
-  assert.deepEqual(route.mapping.headers, { copy: 'none', extra: { x: '1' } });
+  assert.deepEqual(route.mapping.headers, { copy: 'none', extra: { x: { cel: '1' } } });
 });
 
 test('loop rule: v5 only the same place, other versions any matching filter, allow_echo waives', () => {
@@ -165,6 +165,28 @@ test('test rows word the steps and skipped ones', () => {
   assert.equal(M.testSummary({ ok: false, steps: [{ step: 'address', ok: false, messageCode: 'x' }] }).step, 'address');
 });
 
+test('the places step words a missing place, a refused one, a queue to create and a kind with no places', () => {
+  assert.equal(M.TEST_STEPS.at(-1), 'places');
+  const row = (over) => M.testRows([{ step: 'places', ok: true, ms: 3, messageCode: 'ok', detail: '', ...over }])[0];
+  const missing = row({ ok: false, messageCode: 'place_missing', hintCode: 'check_places', detail: 'route=r1' });
+  assert.equal(missing.result, 'err');
+  assert.equal(missing.text, M.TB('test.msg.place_missing'));
+  assert.equal(missing.hint, M.TB('test.hint.check_places'));
+  assert.equal(missing.label, M.TB('test.step.places'));
+  const refused = row({ ok: false, messageCode: 'place_refused', hintCode: 'check_places', detail: 'route=r1' });
+  assert.equal(refused.text, M.TB('test.msg.place_refused'));
+  assert.notEqual(refused.text, M.TB('test.msg.unknown'));
+  for (const [detail, key] of [['places=2', 'test.ok.places'], ['create', 'test.ok.places_create']]) {
+    const ok = row({ detail });
+    assert.equal(ok.result, 'ok');
+    assert.equal(ok.text, M.TB(key));
+  }
+  const none = row({ detail: 'none' });
+  assert.equal(none.result, 'skip');
+  assert.notEqual(none.text, M.TB('test.ok.places'));
+  assert.equal(M.testSummary({ ok: false, steps: [{ step: 'connect', ok: true }, { step: 'places', ok: false, messageCode: 'place_missing' }] }).step, 'places');
+});
+
 test('group of figures sums routes of fresh nodes only', () => {
   const f = M.routeFigures([
     { stale: false, routes: [{ routeId: 'r', msgs: 2, lag: 1, state: 'running' }] },
@@ -173,4 +195,240 @@ test('group of figures sums routes of fresh nodes only', () => {
   ]);
   assert.equal(f.get('r').msgs, 5);
   assert.equal(f.get('r').state, 'running');
+});
+
+// ---------------------------------------------------------------------------
+// RabbitMQ (AMQP 0-9-1)
+// ---------------------------------------------------------------------------
+
+const amqpDraft = (over = {}) => Object.assign(M.newConnectionDraft('amqp'), { host: 'rabbit.lab.local', username: 'tentaflow', ...over });
+
+test('a RabbitMQ draft starts on 5671 with the virtual host "/" and a name and password login', () => {
+  const d = M.newConnectionDraft('amqp');
+  assert.deepEqual([d.kind, d.port, d.vhost, d.login, d.version], ['amqp', '5671', '/', 'plain', '']);
+  assert.deepEqual(M.loginModes('amqp'), ['plain', 'external']);
+  assert.deepEqual(M.loginModes('mqtt'), ['none', 'plain', 'external']);
+  assert.deepEqual(M.advancedEndpoint('amqp').map((a) => a[0]), ['heartbeat_s', 'connect_timeout_ms', 'request_timeout_ms']);
+  assert.equal(M.newConnectionDraft('mqtt').port, '8883');
+});
+
+test('the port follows the security: 5671 and 5672 for RabbitMQ, 8883 and 1883 for MQTT, a typed port stays', () => {
+  assert.equal(M.portAfterSecurity('amqp', 'off', '5671'), '5672');
+  assert.equal(M.portAfterSecurity('amqp', 'server', '5672'), '5671');
+  assert.equal(M.portAfterSecurity('amqp', 'mutual', '5672'), '5671');
+  assert.equal(M.portAfterSecurity('amqp', 'off', '8883'), null);
+  assert.equal(M.portAfterSecurity('amqp', 'off', '5700'), null);
+  assert.equal(M.portAfterSecurity('mqtt', 'off', '8883'), '1883');
+  assert.equal(M.portAfterSecurity('mqtt', 'off', '5671'), null);
+});
+
+test('RabbitMQ endpoint: the virtual host, the heartbeat, and never a protocol version', () => {
+  const d = amqpDraft({ vhost: '/lab', keepaliveS: '15', connectTimeoutMs: '5000', requestTimeoutMs: '20000' });
+  const s = M.connectionSections(d);
+  assert.deepEqual(s.endpoint, { hosts: ['rabbit.lab.local'], port: 5671, vhost: '/lab', heartbeat_s: 15, connect_timeout_ms: 5000, request_timeout_ms: 20000 });
+  assert.equal('version' in s.endpoint, false);
+  assert.deepEqual(s.auth, { mechanism: 'plain', username: 'tentaflow' });
+  assert.deepEqual(M.connectionSections(amqpDraft()).endpoint, { hosts: ['rabbit.lab.local'], port: 5671, vhost: '/' });
+});
+
+test('RabbitMQ connection problems: the virtual host, the heartbeat range, no MQTT-only setting is judged', () => {
+  const d = amqpDraft({ secrets: { password: 'p', clientKeyPem: '', clientKeyPassword: '' } });
+  assert.deepEqual(M.connectionProblems(d), {});
+  assert.equal(M.connectionProblems({ ...d, vhost: '' }).vhost, 'invalid');
+  assert.equal(M.connectionProblems({ ...d, vhost: 'a\nb' }).vhost, 'invalid');
+  assert.equal(M.connectionProblems({ ...d, vhost: 'é'.repeat(128) }).vhost, 'invalid', '256 bytes');
+  assert.equal(M.connectionProblems({ ...d, keepaliveS: '4' }).keepaliveS, 'range');
+  assert.equal(M.connectionProblems({ ...d, sessionExpiryS: '1' }).sessionExpiryS, undefined);
+  assert.equal(M.connectionProblems({ ...d, login: 'external' }).login, 'needs_mutual');
+  assert.equal(M.hostProblem('amqp://h'), 'invalid');
+  assert.equal(M.hostProblem('guest@h'), 'invalid');
+});
+
+test('a RabbitMQ connection round-trips through the stored config and back', () => {
+  const d = amqpDraft({ vhost: '/lab', security: 'mutual', certPem: 'CERT', caPem: 'CA', login: 'external', username: '', keepaliveS: '20', maxMsgBytes: '1048576' });
+  const s = M.connectionSections(d);
+  const config = { kind: 'amqp', endpointJson: JSON.stringify(s.endpoint), tlsJson: JSON.stringify(s.tls), authJson: JSON.stringify(s.auth), limitsJson: JSON.stringify(s.limits) };
+  const back = M.connectionDraftFromConfig(config);
+  for (const field of ['kind', 'host', 'port', 'vhost', 'security', 'certPem', 'caPem', 'login', 'username', 'keepaliveS', 'maxMsgBytes']) assert.equal(back[field], d[field], field);
+  assert.equal(back.version, '');
+  assert.deepEqual(M.connectionSections(back, config), s);
+  const plain = M.connectionDraftFromConfig({ kind: 'amqp', endpointJson: '{"hosts":["h:5672"]}', tlsJson: '{"mode":"off"}', authJson: '{"mechanism":"plain","username":"u"}' });
+  assert.deepEqual([plain.host, plain.port, plain.vhost, plain.login], ['h', '5672', '/', 'plain']);
+  assert.equal(M.connectionDraftFromConfig({ kind: 'amqp', endpointJson: '{"hosts":["h"]}', authJson: '{"mechanism":"none"}' }).login, 'plain', 'AMQP has no login-less mode');
+});
+
+const amqpRoute = (over = {}) => Object.assign(M.newRouteDraft('out', 'amqp'), { topic: 'wyniki', ...over });
+
+test('RabbitMQ out and in routes map to exchange, key, mandatory, queue, prefetch and queue type', () => {
+  const d = amqpRoute({ direction: 'both', exchange: ' orders ', routingKey: 'created', mandatory: false, queue: 'in.q', createQueue: true, queueType: 'classic', prefetch: '200', onReject: 'drop' });
+  const [out, inn] = M.routesFromDraft(d);
+  assert.deepEqual(out.external, { exchange: 'orders', routing_key: 'created', mandatory: false });
+  assert.deepEqual(inn.external, { queue: 'in.q', prefetch: 200, create_queue: true, queue_type: 'classic' });
+  assert.equal(inn.onReject, '"drop"');
+  assert.deepEqual(out.loopGuard, { hops_max: 3, allow_echo: false });
+  const [plain] = M.routesFromDraft(amqpRoute({ direction: 'in', queue: 'q', queueType: 'classic' }));
+  assert.deepEqual(plain.external, { queue: 'q', prefetch: 500, create_queue: false }, 'a type is sent only with the creation');
+  assert.deepEqual(M.routesFromDraft(amqpRoute({ routingKey: 'k' }))[0].external, { exchange: '', routing_key: 'k', mandatory: true });
+});
+
+test('a stored RabbitMQ route becomes a draft and back without losing the rest of its mapping', () => {
+  const inn = { routeId: 'r-2', direction: 'in', topic: 't', enabled: true, externalJson: '{"queue":"in.q","prefetch":50,"create_queue":true,"queue_type":"classic"}', mappingJson: '{"key":"record_key","headers":{"copy":"none"}}', loopGuardJson: '{"hops_max":5}', onRejectJson: '"drop"' };
+  const d = M.routeToDraft(inn, 'amqp');
+  assert.deepEqual([d.kind, d.queue, d.prefetch, d.createQueue, d.queueType, d.onReject, d.hopsMax, d.headers], ['amqp', 'in.q', '50', true, 'classic', 'drop', '5', 'none']);
+  d.prefetch = '60';
+  const [route] = M.routesFromDraft(d, { in: inn });
+  assert.equal(route.routeId, 'r-2');
+  assert.equal(route.mapping.key, 'record_key');
+  assert.deepEqual(route.external, { queue: 'in.q', prefetch: 60, create_queue: true, queue_type: 'classic' });
+  const out = M.routeToDraft({ routeId: 'r-3', direction: 'out', topic: 't', externalJson: '{"exchange":"","routing_key":"q","mandatory":false}' }, 'amqp');
+  assert.deepEqual([out.exchange, out.routingKey, out.mandatory], ['', 'q', false]);
+  assert.equal(M.routeToDraft({ direction: 'out', externalJson: '{"routing_key":"q"}' }, 'amqp').mandatory, true, 'unroutable messages are set aside unless switched off');
+});
+
+test('RabbitMQ route problems: names, the default exchange, reserved and duplicate queues, prefetch range', () => {
+  const problems = (over, ctx) => M.routeProblems(amqpRoute(over), ctx);
+  assert.deepEqual(problems({}), { routingKey: 'empty' });
+  assert.deepEqual(problems({ exchange: 'orders' }), {}, 'a named exchange may take an empty key');
+  assert.deepEqual(problems({ routingKey: 'q' }), {});
+  assert.equal(problems({ exchange: 'x'.repeat(256) }).exchange, 'invalid');
+  assert.equal(problems({ exchange: 'é'.repeat(128) }).exchange, 'invalid', 'bytes, not characters');
+  assert.equal(problems({ routingKey: 'a\tb' }).routingKey, 'invalid');
+  assert.equal(problems({ routingKey: 'q', topic: '' }).topic, 'empty');
+  const inbound = (over, ctx) => problems({ direction: 'in', queue: 'q', ...over }, ctx);
+  assert.deepEqual(inbound({}), {});
+  assert.equal(inbound({ queue: ' ' }).queue, 'empty');
+  assert.equal(inbound({ queue: 'q\nx' }).queue, 'invalid');
+  assert.equal(inbound({ queue: 'amq.x', createQueue: true }).queue, 'reserved');
+  assert.equal(inbound({ queue: 'amq.x' }).queue, undefined, 'reading an existing broker queue is fine');
+  assert.equal(inbound({}, { queues: ['q'] }).queue, 'duplicate');
+  for (const bad of ['0', '2001', '1.5', '', 'x']) assert.equal(inbound({ prefetch: bad }).prefetch, 'range', bad);
+  for (const good of ['1', '2000', '500']) assert.equal(inbound({ prefetch: good }).prefetch, undefined, good);
+  assert.deepEqual(Object.keys(inbound({ queue: '', prefetch: '0', hopsMax: '0' })), ['queue', 'prefetch', 'hopsMax']);
+  assert.equal(problems({ direction: 'in', queue: 'q', routingKey: '' }).routingKey, undefined, 'an in route has no routing key to judge');
+});
+
+test('RabbitMQ route errors name the field in words', () => {
+  const draft = amqpRoute();
+  assert.equal(M.routeErrorKey('routingKey', 'empty'), 'routing_key_empty');
+  assert.equal(M.routeErrorKey('queue', 'invalid'), 'name_invalid');
+  assert.equal(M.routeErrorKey('hopsMax', 'range'), 'hopsMax_range');
+  assert.equal(M.routeErrorKey('place', 'invalid'), 'place_invalid');
+  assert.equal(M.routeLackText(draft, 'routingKey', 'empty'), 'Podaj klucz trasowania.');
+  assert.equal(M.routeLackText(draft, 'queue', 'empty'), 'Podaj kolejkę.');
+  assert.match(M.routeLackText(draft, 'queue', 'duplicate'), /Inna trasa tego mostka/);
+  assert.match(M.routeLackText(draft, 'queue', 'reserved'), /amq\./);
+  assert.match(M.routeLackText(draft, 'exchange', 'invalid'), /255 bajtów/);
+  assert.equal(M.routeLackText(draft, 'prefetch', 'range'), 'Podaj liczbę od 1 do 2000.');
+  assert.equal(M.routeLackText(M.newRouteDraft('out'), 'place', 'empty'), 'Podaj miejsce w drugim systemie.');
+  assert.deepEqual(M.routeFieldNames('amqp').slice(0, 5), ['topic', 'exchange', 'routingKey', 'queue', 'prefetch']);
+});
+
+test('RabbitMQ loop: only the default exchange sending to a queue another route reads', () => {
+  const out = (external, guard = '{}') => ({ direction: 'out', enabled: true, externalJson: JSON.stringify(external), loopGuardJson: guard });
+  const inn = (queue, guard = '{}') => ({ direction: 'in', enabled: true, externalJson: JSON.stringify({ queue }), loopGuardJson: guard });
+  assert.ok(M.routeLoop([out({ exchange: '', routing_key: 'q' }), inn('q')], 'v5'));
+  assert.equal(M.routeLoop([out({ exchange: '', routing_key: 'q' }), inn('other')]), null);
+  assert.equal(M.routeLoop([out({ exchange: 'orders', routing_key: 'q' }), inn('q')]), null, 'a named exchange: the headers stop a real loop at run time');
+  assert.equal(M.routeLoop([out({ exchange: '', routing_key: 'q' }, '{"allow_echo":true}'), inn('q')]), null);
+  assert.equal(M.routeLoop([out({ exchange: '', routing_key: 'q' }), { ...inn('q'), enabled: false }]), null);
+  assert.equal(M.routeLoop([out({ exchange: '', routing_key: '' }), inn('')]), null);
+  assert.equal(M.draftLoop(amqpRoute({ direction: 'both', routingKey: 'q', queue: 'q' })), true);
+  assert.equal(M.draftLoop(amqpRoute({ direction: 'both', exchange: 'e', routingKey: 'q', queue: 'q' })), false);
+  assert.equal(M.draftLoop(amqpRoute({ direction: 'both', routingKey: 'q', queue: 'q', allowEcho: true })), false);
+  assert.equal(M.draftLoop(amqpRoute({ direction: 'out', routingKey: 'q', queue: 'q' })), false);
+});
+
+test('RabbitMQ places, confirmations and protocol are said in words', () => {
+  const route = (direction, external) => ({ direction, topic: 't', externalJson: JSON.stringify(external) });
+  assert.equal(M.routePlace(route('out', { exchange: 'orders', routing_key: 'created' })), 'orders → created');
+  assert.equal(M.routePlace(route('out', { exchange: '', routing_key: 'q' })), '(giełda domyślna) → q');
+  assert.equal(M.routePlace(route('out', { exchange: 'fanout', routing_key: '' })), 'fanout');
+  assert.equal(M.routePlace(route('in', { queue: 'in.q' })), 'in.q');
+  assert.equal(M.routePlace({ direction: 'in', external: { queue: 'q2' } }), 'q2', 'a wire route too');
+  assert.equal(M.routePlace(route('out', { topic: 'a/b' })), 'a/b');
+  assert.equal(M.routeLine(route('in', { queue: 'in.q' })), '↓ t ← in.q');
+  assert.equal(M.confirmText(route('out', { exchange: 'e', routing_key: 'k' })), 'co najmniej raz');
+  assert.equal(M.confirmText(route('in', { queue: 'q' })), 'po zapisie w topiku');
+  assert.equal(M.protocolLabel('amqp 0-9-1'), 'AMQP 0-9-1');
+  assert.equal(M.protocolLabel('mqtt 3.1.1'), 'MQTT 3.1.1');
+  assert.equal(M.routeDraftPlace(amqpRoute({ direction: 'both', exchange: 'orders', routingKey: 'created', queue: 'in.q' })), 'orders → created / in.q');
+});
+
+test('the new broker refusals are known error codes with their own words', () => {
+  for (const code of ['exchange_not_found', 'queue_not_found', 'declare_mismatch', 'vhost_not_allowed', 'queue_locked', 'broker_blocked']) {
+    assert.ok(M.KNOWN_ERRORS.has(code), code);
+    assert.notEqual(M.errorText(code), M.errorText('something_new'), code);
+  }
+  assert.equal(M.errorText('exchange_not_found'), 'Serwer nie ma takiej giełdy');
+});
+
+test('an MQTT draft and its routes are unchanged by the RabbitMQ fields', () => {
+  const d = M.newRouteDraft('out');
+  assert.equal(d.kind, 'mqtt');
+  d.topic = 't'; d.place = 'a/b';
+  assert.deepEqual(M.routeProblems(d), {});
+  assert.deepEqual(M.routesFromDraft(d)[0].external, { topic: 'a/b', qos: 1, retain: 'never' });
+  assert.deepEqual(M.connectionSections(Object.assign(M.newConnectionDraft('mqtt'), { host: 'h' })).endpoint, { hosts: ['h'], port: 8883, version: 'auto' });
+});
+
+test('the key of an in route: absent is the default, none and an expression are written, and they come back', () => {
+  for (const kind of ['mqtt', 'amqp']) {
+    const base = Object.assign(M.newRouteDraft('in', kind), { topic: 't', queue: 'q', filters: 'a/b' });
+    assert.equal(base.keyMode, 'record', `${kind}: the default is what the server does without the setting`);
+    assert.equal('key' in M.routesFromDraft(base)[0].mapping, false, `${kind}: the default is not written`);
+    const cel = M.routesFromDraft({ ...base, keyMode: 'cel', keyExpr: ' payload.patient ' })[0];
+    assert.deepEqual(cel.mapping.key, { cel: 'payload.patient' });
+    const stored = { routeId: 'r', direction: 'in', topic: 't', externalJson: JSON.stringify(cel.external), mappingJson: JSON.stringify(cel.mapping), loopGuardJson: '{}', onRejectJson: '"quarantine"' };
+    const back = M.routeToDraft(stored, kind);
+    assert.deepEqual([back.keyMode, back.keyExpr], ['cel', 'payload.patient']);
+    assert.deepEqual(M.routesFromDraft(back, { in: stored })[0].mapping.key, { cel: 'payload.patient' });
+  }
+  const none = M.routesFromDraft(Object.assign(M.newRouteDraft('in', 'amqp'), { topic: 't', queue: 'q', keyMode: 'none' }))[0];
+  assert.equal(none.mapping.key, 'none');
+  assert.equal(M.routeToDraft({ direction: 'in', externalJson: '{"queue":"q"}', mappingJson: '{"key":"none"}' }, 'amqp').keyMode, 'none');
+  assert.equal(M.routeToDraft({ direction: 'in', externalJson: '{"queue":"q"}', mappingJson: '{"key":"record_key"}' }, 'amqp').keyMode, 'record');
+  assert.deepEqual(M.keyModes('mqtt'), ['record', 'cel'], 'MQTT messages have no key: "record" already means none');
+  assert.deepEqual(M.keyModes('amqp'), ['record', 'none', 'cel']);
+});
+
+test('an expression key needs the expression, and an out route has no key to judge', () => {
+  const draft = Object.assign(M.newRouteDraft('in', 'amqp'), { topic: 't', queue: 'q', keyMode: 'cel' });
+  assert.equal(M.routeProblems(draft).keyExpr, 'empty');
+  assert.equal(M.routeProblems({ ...draft, keyExpr: 'payload.id' }).keyExpr, undefined);
+  assert.equal(M.routeProblems({ ...draft, direction: 'out', routingKey: 'k' }).keyExpr, undefined);
+  assert.equal(M.routeLackText(draft, 'keyExpr', 'empty'), 'Podaj wyrażenie klucza.');
+  assert.equal(M.routeProblems({ ...M.newRouteDraft('in', 'mqtt'), topic: 't', filters: 'a', keyMode: 'cel' }).keyExpr, 'empty');
+});
+
+test('the places step says a queue to be created is not an existing place', () => {
+  const rows = M.testRows([
+    { step: 'places', ok: true, ms: 1, messageCode: 'ok', detail: 'places=2' },
+    { step: 'places', ok: true, ms: 1, messageCode: 'ok', detail: 'create' },
+    { step: 'places', ok: true, ms: 1, messageCode: 'ok', detail: 'none' },
+  ]);
+  // The test looks at the switched-on routes only: the sentence must not vouch for the place of a route that is off.
+  assert.equal(rows[0].text, 'Miejsca włączonych tras istnieją.');
+  assert.match(rows[1].text, /^Miejsca włączonych tras są gotowe\./);
+  assert.match(rows[1].text, /Brakującą kolejkę mostek utworzy/);
+  assert.equal(rows[2].result, 'skip');
+  assert.equal(rows[2].text, 'Nie ma miejsc do sprawdzenia.', 'not "skipped because a step failed"');
+});
+
+test('a changed address names only the secrets the bridge holds, and asks again only for those not typed in this window', () => {
+  const mutual = (secrets) => ({ ...M.connectionDraftFromConfig({ kind: 'mqtt', endpointJson: '{"hosts":["h"],"port":8883}', tlsJson: '{"mode":"mutual"}', authJson: '{"mechanism":"plain","username":"u"}' }), secrets });
+  const plain = (secrets) => ({ ...mutual(secrets), security: 'server' });
+  const text = (lines) => lines.join(' | ');
+  // Only a password held and typed again: nothing is left to set, and no key is named.
+  const onlyPassword = M.connectionClearLines(['password'], plain({ password: 'x', clientKeyPem: '', clientKeyPassword: '' }));
+  assert.equal(onlyPassword.length, 1);
+  assert.match(onlyPassword[0], /: hasło\.$/);
+  assert.doesNotMatch(text(onlyPassword), /klucz/);
+  // Password and key held, only the password typed: the key is named as the one to set again.
+  const keyLeft = M.connectionClearLines(['password', 'client_key_pem'], mutual({ password: 'x', clientKeyPem: '', clientKeyPassword: '' }));
+  assert.match(keyLeft[0], /: hasło, klucz klienta\.$/);
+  assert.equal(keyLeft[1], 'Po zapisaniu ustaw ponownie: klucz klienta.');
+  // Both typed: both removed, nothing to set again.
+  assert.equal(M.connectionClearLines(['password', 'client_key_pem'], mutual({ password: 'x', clientKeyPem: '-----BEGIN PRIVATE KEY-----', clientKeyPassword: '' })).length, 1);
+  // A key held but no longer used (security dropped to server-only): removed, not asked for again.
+  assert.equal(M.connectionClearLines(['password', 'client_key_pem'], plain({ password: 'x', clientKeyPem: '', clientKeyPassword: '' })).length, 1);
 });

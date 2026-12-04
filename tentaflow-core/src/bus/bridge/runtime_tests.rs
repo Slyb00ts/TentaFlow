@@ -425,6 +425,7 @@ async fn three_auth_refusals_put_the_bridge_in_access_refused() {
     let task = tokio::spawn(pump_out::run(env));
 
     assert!(eventually(WAIT, || stats.state().0 == BridgeState::AccessRefused).await);
+    assert!(stats.last_error().is_some_and(|e| e.code == "auth_refused"));
     // The next try is ten minutes away on the injected clock: nothing is sent
     // and no further connect is made.
     let connects = fx.factory.connects();
@@ -434,6 +435,91 @@ async fn three_auth_refusals_put_the_bridge_in_access_refused() {
 
     fx.clock.advance(Duration::from_secs(601));
     assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    // Running again, the route no longer reports the refusal it got over.
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Running).await);
+    assert!(stats.last_error().is_none(), "{:?}", stats.last_error());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_error_is_dropped_when_the_route_connects_again_without_traffic() {
+    let fx = Fixture::new(&[("t.login", 1)], vec![RouteSpec::out("t.login")], true);
+    fx.factory
+        .fail_connects(DriverError::auth("bad credentials"), 3);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::AccessRefused).await);
+    assert_eq!(stats.last_error().unwrap().code, "auth_refused");
+
+    // The operator fixed the password; nothing is published.
+    fx.clock.advance(Duration::from_secs(601));
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::Running).await);
+    assert!(eventually(WAIT, || stats.last_error().is_none()).await);
+    assert!(fx.driver.sent().is_empty());
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 3, "the count stays");
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_error_that_persists_never_reads_as_running_without_it() {
+    let fx = Fixture::new(&[("t.403", 1)], vec![RouteSpec::out("t.403")], true);
+    for _ in 0..40 {
+        fx.driver.script_send(SendScript::Fail(
+            DriverError::transient("topic_not_authorized", "no write right").for_route(),
+        ));
+    }
+    fx.publish("t.403", Some(0), &["x"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || stats.last_error().is_some()).await);
+    // Several fetch, connect and send cycles: the pump sets `Running` after
+    // every fetch, and the error must stay through all of them.
+    let first_call = fx.driver.send_calls();
+    let mut polls = 0;
+    while fx.driver.send_calls() < first_call + 8 && polls < 4000 {
+        let error = stats.last_error();
+        assert_eq!(
+            error.as_ref().map(|e| e.code.as_str()),
+            Some("topic_not_authorized"),
+            "state {:?}",
+            stats.state()
+        );
+        polls += 1;
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_micros(200)).await;
+    }
+    assert!(fx.driver.send_calls() >= first_call + 8, "cycles ran");
+    assert!(fx.driver.sent().is_empty());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_route_error_is_dropped_by_the_next_delivered_send() {
+    let fx = Fixture::new(&[("t.fix", 1)], vec![RouteSpec::out("t.fix")], true);
+    fx.driver.script_send(SendScript::Fail(
+        DriverError::transient("topic_not_authorized", "no write right").for_route(),
+    ));
+    fx.publish("t.fix", Some(0), &["x"]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 1).await);
+    assert!(eventually(WAIT, || stats.last_error().is_none()).await);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 1, "the count stays");
 
     cancel.cancel();
     task.await.expect("pump ends");
@@ -894,6 +980,61 @@ async fn a_transport_error_of_an_in_route_reconnects_but_a_subscription_error_do
         connects,
         "no reconnect for a route fault"
     );
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// A source that connects in the background (MQTT) answers an empty batch
+/// while its client is still connecting. That says nothing about a refusal
+/// the route had before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_receive_from_a_route_that_is_not_established_keeps_the_error() {
+    let fx = Fixture::new(&[("t.flick", 1)], vec![RouteSpec::inbound("t.flick")], true);
+    fx.driver.set_route_ready(false);
+    for _ in 0..12 {
+        fx.driver
+            .fail_next_receive(DriverError::transient("network", "the login was refused"));
+        fx.driver.empty_next_receive();
+    }
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || stats.last_error().is_some()).await);
+    let mut polls = 0;
+    while fx.driver.receive_calls() < 30 && polls < 6000 {
+        assert_eq!(
+            stats.last_error().map(|e| e.code),
+            Some("network".to_string()),
+            "state {:?}",
+            stats.state()
+        );
+        polls += 1;
+        tokio::time::sleep(Duration::from_micros(200)).await;
+    }
+    assert!(fx.driver.receive_calls() >= 30, "cycles ran");
+
+    // Connected and subscribed at last: the same idle route lets go of it.
+    fx.driver.set_route_ready(true);
+    assert!(eventually(WAIT, || stats.last_error().is_none()).await);
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_established_idle_in_route_drops_a_stale_connection_error() {
+    let fx = Fixture::new(&[("t.idle", 1)], vec![RouteSpec::inbound("t.idle")], true);
+    fx.driver
+        .fail_next_receive(DriverError::transient("network", "the connection failed"));
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 3).await);
+    assert!(eventually(WAIT, || stats.last_error().is_none()).await);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 1, "the count stays");
     cancel.cancel();
     task.await.expect("pump ends");
 }

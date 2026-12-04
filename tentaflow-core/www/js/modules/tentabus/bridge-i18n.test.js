@@ -85,11 +85,11 @@ test('every refusal code, state, journal action and test word has text', () => {
   for (const [group, values] of [['route.out', M.CONFIRM_OUT], ['route.in', M.CONFIRM_IN], ['route.reject', M.REJECT_MODES]]) for (const v of values) need.push(`${group}.${v}`, `${group}.${v}_desc`, `${group}.label`);
   for (const v of M.MQTT_VERSIONS) need.push(`form.version_${v}`);
   for (const v of M.SECURITY_MODES) need.push(`form.security_${v}`, `form.security_${v}_desc`);
-  for (const v of M.LOGIN_MODES) need.push(`form.login_${v}`, `form.login_${v}_desc`);
+  for (const v of Object.values(M.LOGIN_MODES).flat()) need.push(`form.login_${v}`, `form.login_${v}_desc`);
   for (const v of M.RETAIN_MODES) need.push(`route.retain_opt.${v}`);
   for (const v of M.RETAINED_MODES) need.push(`route.retained_opt.${v}`);
   for (const v of M.HEADER_MODES) need.push(`route.headers_opt.${v}`);
-  for (const [, field] of [...M.ADVANCED_ENDPOINT, ...M.LIMIT_KEYS]) need.push(`form.adv.${field}`, `form.adv.${field}_hint`);
+  for (const [, field] of [...Object.values(M.ADVANCED_ENDPOINT).flat(), ...M.LIMIT_KEYS]) need.push(`form.adv.${field}`, `form.adv.${field}_hint`);
   for (const o of ['out', 'in']) for (const k of ['none', 'once', 'exact', 'stored']) if (o === 'out' ? k !== 'stored' : k === 'stored' || k === 'none') need.push(`confirm.${o}.${k}`);
   for (const s of ['kind', 'connection', 'routes', 'access', 'summary']) need.push(`wizard.${s}_title`, `wizard.${s}_sub`, `wizard.step_${s}`);
   need.push('wizard.step_created', 'wizard.name_invalid', 'wizard.name_taken');
@@ -110,4 +110,42 @@ test('every refusal code, state, journal action and test word has text', () => {
   for (const k of [1, 2, 3]) need.push(`denied.step${k}_label`, `denied.step${k}_value`, `denied.step${k}_hint`);
   for (const k of ['out', 'in', 'access']) need.push(`empty.${k}_label`, `empty.${k}_value`, `empty.${k}_hint`);
   for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
+});
+
+test('every word the RabbitMQ screens ask for has text, and the new refusals are known errors', () => {
+  const need = [];
+  for (const k of ['host_hint_amqp', 'vhost', 'vhost_hint', 'err.host_invalid_amqp', 'err.vhost_invalid']) need.push(`form.${k}`);
+  for (const k of ['exchange', 'exchange_hint', 'routing_key', 'routing_key_hint', 'mandatory', 'mandatory_desc', 'queue', 'queue_hint', 'create_queue', 'create_queue_desc', 'queue_type', 'queue_type_hint', 'prefetch', 'prefetch_hint', 'default_exchange']) need.push(`route.${k}`);
+  for (const t of M.QUEUE_TYPES) need.push(`route.queue_type_opt.${t}`);
+  for (const k of ['name_invalid', 'routing_key_empty', 'queue_empty', 'queue_reserved', 'queue_duplicate', 'prefetch_range']) need.push(`route.err.${k}`);
+  for (const k of ['queue', 'routingKey', 'prefetch']) need.push(`route.lacks.${k}`);
+  for (const code of ['exchange_not_found', 'queue_not_found', 'declare_mismatch', 'vhost_not_allowed', 'queue_locked', 'broker_blocked']) {
+    assert.ok(M.KNOWN_ERRORS.has(code), code);
+    need.push(`last_error.${code}`);
+  }
+  for (const k of ['key', 'key_hint_amqp', 'key_hint_mqtt', 'key_opt.record_amqp', 'key_opt.record_mqtt', 'key_opt.none', 'key_opt.cel', 'key_expr', 'key_expr_hint', 'err.keyExpr_empty', 'lacks.keyExpr']) need.push(`route.${k}`);
+  need.push('wizard.probe', 'test.ok.places_none', 'test.ok.places_create', 'test.step.places', 'test.ok.places', 'test.msg.place_missing', 'test.msg.place_refused', 'test.hint.check_places');
+  for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
+});
+
+test('every error key a route field can produce has text', () => {
+  const fields = [['exchange', 'invalid'], ['routingKey', 'invalid'], ['routingKey', 'empty'], ['queue', 'empty'], ['queue', 'invalid'], ['queue', 'reserved'], ['queue', 'duplicate'], ['prefetch', 'range']];
+  for (const [field, code] of fields) assert.ok(texts.pl.has(`route.err.${M.routeErrorKey(field, code)}`), `${field} ${code}`);
+});
+
+test('every word of the host list, the TLS version, the route destination, added headers and the new codes has text in all locales', () => {
+  const need = [];
+  for (const k of ['extra_host', 'extra_host_hint', 'hosts_add', 'hosts_lead', 'hosts_remove', 'hosts_remove_short', 'err.extra_host_empty', 'err.extra_host_invalid', 'err.extra_host_invalid_amqp', 'min_version', 'min_version_hint', 'min_version_opt.default', 'min_version_opt.1_2', 'min_version_opt.1_3']) need.push(`form.${k}`);
+  need.push('connection.lacks.extraHosts', 'connection.row_addresses', 'connection.row_addresses_hint');
+  for (const k of ['destination', 'destination_hint_mqtt', 'destination_hint_amqp', 'extra_headers', 'extra_headers_hint_mqtt', 'extra_headers_hint_amqp', 'include_provenance', 'include_provenance_hint', 'err.extraHeaders_format', 'err.extraHeaders_reserved', 'err.extraHeaders_duplicate', 'lacks.extraHeaders', 'by_destination', 'extra_destination', 'extra_headers_line', 'extra_provenance', 'enable_resumes']) need.push(`route.${k}`);
+  need.push('delete.impact_queues', 'test.route_named', 'test.hint.check_rights', 'test.msg.queue_locked', 'wizard.route_pending');
+  for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
+  for (const code of ['queue_locked']) assert.ok(M.KNOWN_ERRORS.has(code), code);
+});
+
+test('the AMQP key hint says the message id comes from the publisher and that no id means no key, in every locale', () => {
+  for (const lang of LOCALES) assert.doesNotMatch(texts[lang].get('route.key_hint_amqp'), /nadany w RabbitMQ|assigned in RabbitMQ|vergebene|asignado en RabbitMQ|attribué dans RabbitMQ/, lang);
+  assert.match(texts.pl.get('route.key_hint_amqp'), /ustawiony przez nadawcę/);
+  assert.match(texts.pl.get('route.key_hint_amqp'), /bez identyfikatora nie dostaje klucza/);
+  assert.match(texts.en.get('route.key_hint_amqp'), /no key|gets no key/);
 });

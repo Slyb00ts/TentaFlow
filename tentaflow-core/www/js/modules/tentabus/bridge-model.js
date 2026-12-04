@@ -160,6 +160,7 @@ export const KNOWN_ERRORS = new Set([
   'topic_not_authorized', 'subscribe_refused', 'subscribe_downgraded', 'message_too_large', 'payload_too_large', 'source_dropped', 'route_invalid',
   'connect', 'closed', 'io', 'ack', 'config_invalid', 'tls_invalid', 'address_not_allowed', 'address_unresolved',
   'bridge_rejected', 'mapping', 'bridge_delivery_failed',
+  'exchange_not_found', 'queue_not_found', 'declare_mismatch', 'vhost_not_allowed', 'queue_locked', 'broker_blocked',
   'driver_unavailable', 'topic_missing', 'topic', 'offset_gap', 'access_denied', 'environment', 'open_consumer', 'fetch', 'send', 'delivery', 'delivery_failure', 'publish',
 ]);
 
@@ -298,13 +299,49 @@ export function endpointAddresses(endpoint) {
   return { hosts, port: e.port == null ? null : num(e.port) };
 }
 
-/** Whether two endpoints name the same servers: a changed address makes the server drop the stored secrets. */
+/** `model::MAX_HOSTS`: the connection tries the hosts in order, the first that answers wins. */
+export const MAX_HOSTS = 16;
+
+/** Whether a host line names its own port ("h:1883", "[::1]:1883"); an IPv6 address without brackets has several colons and none. */
+export const hostHasPort = (host) => /^\[[^\]]+\]:\d+$/.test(String(host).trim()) || (/^[^:]+:\d+$/.test(String(host).trim()));
+
+/**
+ * The `host:port` pairs an endpoint names as the server compares them (`supervisor::parse_hosts`: a host without its
+ * own port takes the endpoint's, case ignored, order ignored); an endpoint that does not parse compares by its raw text.
+ */
+function endpointTargets(endpoint) {
+  const e = object(endpoint);
+  const defaultPort = Number.isInteger(e.port) && e.port > 0 && e.port <= 65535 ? e.port : null;
+  const hosts = Array.isArray(e.hosts) ? e.hosts : [];
+  const targets = [];
+  for (const entry of hosts) {
+    const text = typeof entry === 'string' ? entry.trim() : '';
+    let host = text;
+    let port = null;
+    const bracket = /^\[([^\]]*)\](?::(.*))?$/.exec(text);
+    if (bracket) { host = bracket[1]; port = bracket[2] ?? null; } else if (text.split(':').length === 2) { [host, port] = text.split(':'); }
+    const resolved = port == null ? defaultPort : /^\d+$/.test(port) && Number(port) <= 65535 ? Number(port) : null;
+    if (!text || resolved == null) return [`raw:${JSON.stringify(e.hosts ?? null)}:${JSON.stringify(e.port ?? null)}`];
+    targets.push(`${host.toLowerCase()}:${resolved}`);
+  }
+  return targets.sort();
+}
+
+/** The endpoint section of a stored config as it is held (never rebuilt from a draft: a draft may not carry everything in it). */
+export const endpointOf = (config) => object(parseJson(config?.endpointJson));
+
+/** Whether two endpoints name different servers: the server then drops the stored secrets (`endpoint_targets` in `bus_bridge.rs`). */
 export function hostsChanged(before, after) {
-  const norm = (endpoint) => {
-    const { hosts, port } = endpointAddresses(endpoint);
-    return JSON.stringify([hosts.map((h) => h.trim().toLowerCase()), port]);
-  };
-  return norm(before) !== norm(after);
+  return JSON.stringify(endpointTargets(before)) !== JSON.stringify(endpointTargets(after));
+}
+
+/** The problem of each extra host row (`null` = fine): the same check as the first host. */
+export const extraHostProblems = (draft) => (draft.extraHosts || []).map((h) => hostProblem(h));
+
+/** The addresses a draft names, as the form shows them: the first host and the extra ones, each with the port it will use. */
+export function draftAddresses(draft) {
+  const withPort = (h) => (hostHasPort(h) ? String(h).trim() : hostPort(String(h).trim(), draft.port));
+  return [draft.host, ...(draft.extraHosts || [])].map((h) => String(h || '').trim()).filter(Boolean).map(withPort);
 }
 
 // ---------------------------------------------------------------------------
@@ -313,20 +350,45 @@ export function hostsChanged(before, after) {
 
 export const SECURITY_MODES = ['off', 'server', 'mutual'];
 export const MQTT_VERSIONS = ['auto', 'v5', 'v3'];
-export const LOGIN_MODES = ['none', 'plain', 'external'];
-/** The five settings the plan accepts but the mockups do not show: `[key, draft field, min, max, default]`. */
-export const ADVANCED_ENDPOINT = [
-  ['keepalive_s', 'keepaliveS', 5, 1200, 30],
-  ['session_expiry_s', 'sessionExpiryS', 60, 604_800, 3600],
-  ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
-  ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
-  ['max_inflight', 'maxInflight', 1, 10_000, 1000],
-];
-/** `limits`: whole numbers, in bytes or messages: `[key, draft field, default]` (defaults of `bus/bridge/pump.rs`). */
+/** `tls.min_version`: not set (TLS 1.2 or 1.3), "1.2" (the same, written out) or "1.3" (TLS 1.3 only). */
+export const TLS_MIN_VERSIONS = ['', '1.2', '1.3'];
+/** The logins a kind offers: AMQP has no "bez logowania" (`none` is refused by the server). */
+export const LOGIN_MODES = { mqtt: ['none', 'plain', 'external'], amqp: ['plain', 'external'] };
+/** The settings the plan accepts but the mockups do not show, per kind: `[key, draft field, min, max, default]`. The AMQP heartbeat reuses the keep-alive field. */
+export const ADVANCED_ENDPOINT = {
+  mqtt: [
+    ['keepalive_s', 'keepaliveS', 5, 1200, 30],
+    ['session_expiry_s', 'sessionExpiryS', 60, 604_800, 3600],
+    ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
+    ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
+    ['max_inflight', 'maxInflight', 1, 10_000, 1000],
+  ],
+  amqp: [
+    ['heartbeat_s', 'keepaliveS', 5, 1200, 30],
+    ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
+    ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
+  ],
+};
+export const loginModes = (kind) => LOGIN_MODES[kind] || LOGIN_MODES.mqtt;
+export const advancedEndpoint = (kind) => ADVANCED_ENDPOINT[kind] || ADVANCED_ENDPOINT.mqtt;
+/** The default ports of a kind: encrypted first, then plain. */
+const DEFAULT_PORTS = { mqtt: ['8883', '1883'], amqp: ['5671', '5672'] };
+/** The port a new connection of a kind starts on for a security choice. */
+export const defaultPort = (kind, security) => (DEFAULT_PORTS[kind] || DEFAULT_PORTS.mqtt)[security === 'off' ? 1 : 0];
+/** The port a security choice moves a default port to: 8883 <-> 1883, 5671 <-> 5672; `null` when the port is not a default. */
+export function portAfterSecurity(kind, security, port) {
+  const [secure, plain] = DEFAULT_PORTS[kind] || DEFAULT_PORTS.mqtt;
+  if (security === 'off') return port === secure ? plain : null;
+  return port === plain ? secure : null;
+}
+/**
+ * `limits`: whole numbers, in bytes or messages: `[key, draft field, default, min, max]` (`PumpLimits::from_json` in
+ * `bus/bridge/pump.rs`, which clamps a value out of range without a word: the form refuses it instead).
+ */
 export const LIMIT_KEYS = [
-  ['max_inflight_bytes', 'maxInflightBytes', 8 * 1024 * 1024],
-  ['max_inflight_msgs', 'maxInflightMsgs', 1000],
-  ['max_msg_bytes', 'maxMsgBytes', 8 * 1024 * 1024],
+  ['max_inflight_bytes', 'maxInflightBytes', 8 * 1024 * 1024, 1024 * 1024, 64 * 1024 * 1024],
+  ['max_inflight_msgs', 'maxInflightMsgs', 1000, 1, 10_000],
+  ['max_msg_bytes', 'maxMsgBytes', 8 * 1024 * 1024, 1, 64 * 1024 * 1024],
 ];
 
 /** A new connection draft. Secrets live in `secrets` only while the form is open. */
@@ -334,8 +396,11 @@ export function newConnectionDraft(kind = 'mqtt') {
   return {
     kind,
     host: '',
-    port: '8883',
-    version: 'auto',
+    // The other servers of the connection, tried in order when the first does not answer (`endpoint.hosts` after the first).
+    extraHosts: [],
+    port: defaultPort(kind, 'server'),
+    version: kind === 'amqp' ? '' : 'auto',
+    vhost: kind === 'amqp' ? '/' : '',
     security: 'server',
     caPem: '',
     caName: '',
@@ -343,6 +408,8 @@ export function newConnectionDraft(kind = 'mqtt') {
     certName: '',
     serverName: '',
     pin: '',
+    // `tls.min_version`: '' (not set: TLS 1.2 or 1.3), '1.2' or '1.3'.
+    minVersion: '',
     login: 'plain',
     username: '',
     keepaliveS: '',
@@ -357,6 +424,9 @@ export function newConnectionDraft(kind = 'mqtt') {
     secrets: { password: '', clientKeyPem: '', clientKeyPassword: '' },
   };
 }
+
+/** A name the AMQP server takes (`amqp::plain_name`): at most 255 bytes, no control character. */
+export const amqpName = (text) => new TextEncoder().encode(String(text)).length <= 255 && !/[\u0000-\u001f\u007f-\u009f]/.test(String(text));
 
 const advancedNumber = (raw, min, max) => {
   const text = String(raw ?? '').trim();
@@ -376,7 +446,13 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
   const out = {};
   const host = hostProblem(draft.host);
   if (host) out.host = host;
-  if (portValue(draft.port) == null) out.port = 'invalid';
+  const extras = extraHostProblems(draft);
+  if (extras.some(Boolean)) out.extraHosts = extras.find(Boolean);
+  else if (1 + extras.length > MAX_HOSTS) out.extraHosts = 'too_many';
+  // A port is only needed by a host that names none.
+  const everyHostHasPort = [draft.host, ...(draft.extraHosts || [])].every((h) => hostHasPort(h));
+  if (portValue(draft.port) == null && !(String(draft.port ?? '').trim() === '' && everyHostHasPort)) out.port = 'invalid';
+  if (draft.kind === 'amqp' && (!draft.vhost || !amqpName(draft.vhost))) out.vhost = 'invalid';
   if (draft.login === 'plain' && !String(draft.username || '').trim()) out.username = 'empty';
   if (draft.login === 'plain' && !secretsSet.includes('password') && !draft.secrets?.password) out.password = 'empty';
   if (draft.login === 'external' && draft.security !== 'mutual') out.login = 'needs_mutual';
@@ -385,15 +461,19 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
     if (!secretsSet.includes('client_key_pem') && !draft.secrets?.clientKeyPem) out.clientKey = 'empty';
   }
   if (draft.pin && draft.security !== 'off' && !/^(sha256\/)?[0-9a-fA-F:]{64,95}$/.test(String(draft.pin).trim())) out.pin = 'invalid';
-  for (const [, field, min, max] of ADVANCED_ENDPOINT) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
-  for (const [, field] of LIMIT_KEYS) if (advancedNumber(draft[field], 0, Number.MAX_SAFE_INTEGER).bad) out[field] = 'range';
+  for (const [, field, min, max] of advancedEndpoint(draft.kind)) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
+  for (const [, field, , min, max] of LIMIT_KEYS) if (advancedNumber(draft[field], min, max).bad) out[field] = 'range';
   return out;
 }
 
 /** `endpoint` of the config: only what the draft sets, over what the server already holds (`base`). */
 export function buildEndpoint(draft, base = {}) {
-  const out = { ...object(base), hosts: [String(draft.host).trim()], port: portValue(draft.port), version: draft.version };
-  for (const [key, field, min, max] of ADVANCED_ENDPOINT) {
+  const out = { ...object(base), hosts: [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim()), port: portValue(draft.port) };
+  if (out.port == null) delete out.port;
+  // The AMQP endpoint is strict: it has a virtual host and no protocol version.
+  if (draft.kind === 'amqp') out.vhost = draft.vhost;
+  else out.version = draft.version;
+  for (const [key, field, min, max] of advancedEndpoint(draft.kind)) {
     const n = advancedNumber(draft[field], min, max);
     if (n.value != null) out[key] = n.value;
     else if (n.empty) delete out[key];
@@ -405,7 +485,8 @@ export function buildEndpoint(draft, base = {}) {
 export function buildTls(draft, base = {}) {
   const out = { ...object(base) };
   out.mode = draft.security;
-  for (const key of ['ca_pem', 'client_cert_pem', 'server_name', 'pin_sha256']) delete out[key];
+  for (const key of ['ca_pem', 'client_cert_pem', 'server_name', 'pin_sha256', 'min_version']) delete out[key];
+  if (draft.minVersion) out.min_version = draft.minVersion;
   if (draft.security === 'off') return { ...out, mode: 'off' };
   if (String(draft.caPem || '').trim()) out.ca_pem = draft.caPem;
   if (String(draft.serverName || '').trim()) out.server_name = String(draft.serverName).trim();
@@ -426,8 +507,8 @@ export function buildAuth(draft, base = {}) {
 /** `limits` of the config, or `null` when nothing is set. */
 export function buildLimits(draft, base = null) {
   const out = { ...object(base) };
-  for (const [key, field] of LIMIT_KEYS) {
-    const n = advancedNumber(draft[field], 0, Number.MAX_SAFE_INTEGER);
+  for (const [key, field, , min, max] of LIMIT_KEYS) {
+    const n = advancedNumber(draft[field], min, max);
     if (n.value != null) out[key] = n.value;
     else if (n.empty) delete out[key];
   }
@@ -444,19 +525,24 @@ export function connectionDraftFromConfig(config) {
   const { hosts, port } = endpointAddresses(endpoint);
   const first = String(hosts[0] || '');
   const at = first.lastIndexOf(':');
-  const embedded = at > 0 && /^\d+$/.test(first.slice(at + 1)) && !first.endsWith(']') && first.indexOf(':') === at;
+  // With several hosts the first keeps its own port as written: splitting it off would move the others to that port.
+  const embedded = hosts.length === 1 && at > 0 && /^\d+$/.test(first.slice(at + 1)) && !first.endsWith(']') && first.indexOf(':') === at;
   draft.host = embedded ? first.slice(0, at) : first;
+  draft.extraHosts = hosts.slice(1);
   draft.port = embedded ? first.slice(at + 1) : port != null ? String(port) : '';
-  draft.version = { v5: 'v5', 5: 'v5', '5.0': 'v5', v3: 'v3', 3: 'v3', '3.1.1': 'v3', 'v3.1.1': 'v3' }[endpoint.version] || 'auto';
+  if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
+  else draft.version = { v5: 'v5', 5: 'v5', '5.0': 'v5', v3: 'v3', 3: 'v3', '3.1.1': 'v3', 'v3.1.1': 'v3' }[endpoint.version] || 'auto';
   draft.security = SECURITY_MODES.includes(tls.mode) ? tls.mode : 'off';
   draft.caPem = String(tls.ca_pem || '');
   draft.certPem = String(tls.client_cert_pem || '');
   draft.serverName = String(tls.server_name || '');
   draft.pin = String(tls.pin_sha256 || '');
-  const mechanism = auth.mechanism || (auth.username ? 'plain' : 'none');
-  draft.login = LOGIN_MODES.includes(mechanism) ? mechanism : 'none';
+  draft.minVersion = ['1.2', '1.3'].includes(tls.min_version) ? tls.min_version : '';
+  const mechanism = auth.mechanism || (auth.username || draft.kind === 'amqp' ? 'plain' : 'none');
+  const modes = loginModes(draft.kind);
+  draft.login = modes.includes(mechanism) ? mechanism : modes.includes('none') ? 'none' : 'plain';
   draft.username = String(auth.username || '');
-  for (const [key, field] of ADVANCED_ENDPOINT) draft[field] = endpoint[key] == null ? '' : String(endpoint[key]);
+  for (const [key, field] of advancedEndpoint(draft.kind)) draft[field] = endpoint[key] == null ? '' : String(endpoint[key]);
   for (const [key, field] of LIMIT_KEYS) draft[field] = limits[key] == null ? '' : String(limits[key]);
   return draft;
 }
@@ -491,6 +577,22 @@ export function draftSecrets(draft) {
   if (draft.security === 'mutual' && s.clientKeyPem) out.push({ name: 'client_key_pem', value: s.clientKeyPem });
   if (draft.security === 'mutual' && s.clientKeyPassword) out.push({ name: 'client_key_password', value: s.clientKeyPassword });
   return out;
+}
+
+const SECRET_NAME_KEYS = ['password', 'client_key_pem', 'client_key_password', 'sasl_password'];
+const secretNameText = (name) => TB(`secret.name_${SECRET_NAME_KEYS.includes(name) ? name : 'other'}`);
+
+/**
+ * What a changed server address says about the stored secrets (`held` = the names the bridge holds): the sentence naming the ones
+ * that are removed, and, only when the connection still needs some that are not typed in this window, the one naming those left to set.
+ */
+export function connectionClearLines(held, draft) {
+  const typed = draftSecrets(draft).map((s) => s.name);
+  const needed = (name) => (name === 'password' ? draft.login === 'plain' : name.startsWith('client_key') ? draft.security === 'mutual' : true);
+  const left = held.filter((n) => needed(n) && !typed.includes(n));
+  const lines = [TB('connection.will_clear', { secrets: held.map(secretNameText).join(', ') })];
+  if (left.length) lines.push(TB('connection.will_clear_again', { secrets: left.map(secretNameText).join(', ') }));
+  return lines;
 }
 
 /** Reads the secret text out of a typed value once: a PEM key that is encrypted is refused here, with the reason (`BEGIN ENCRYPTED PRIVATE KEY`). */
@@ -528,14 +630,34 @@ export const REJECT_MODES = ['quarantine', 'drop'];
 export const HOPS_DEFAULT = 3;
 export const MAX_FILTERS = 32;
 
-/** A new route draft. */
-export function newRouteDraft(direction = 'out') {
+export const QUEUE_TYPES = ['quorum', 'classic'];
+/**
+ * The key an in route gives a message (`mapping.key`): `record` is what the server does when the setting is absent (the key
+ * the other system sent: the AMQP message id; MQTT has none), `none` drops it, `cel` computes it from the message.
+ */
+export const KEY_MODES = { mqtt: ['record', 'cel'], amqp: ['record', 'none', 'cel'] };
+export const keyModes = (kind) => KEY_MODES[kind] || KEY_MODES.mqtt;
+export const PREFETCH_DEFAULT = 500;
+export const PREFETCH_MAX = 2000;
+
+/** A new route draft. `kind` picks the fields of the other system: topic and filters (MQTT) or exchange and queue (AMQP). */
+export function newRouteDraft(direction = 'out', kind = 'mqtt') {
   return {
+    kind,
     routeId: '',
     direction,
     topic: '',
     enabled: true,
     place: '',
+    exchange: '',
+    routingKey: '',
+    mandatory: true,
+    keyMode: 'record',
+    keyExpr: '',
+    queue: '',
+    createQueue: false,
+    queueType: 'quorum',
+    prefetch: String(PREFETCH_DEFAULT),
     filters: '',
     confirmOut: 'once',
     retain: 'no',
@@ -545,6 +667,11 @@ export function newRouteDraft(direction = 'out') {
     headerList: '',
     contentType: 'topic',
     contentFixed: '',
+    // Out routes only: `mapping.destination` (a CEL expression, empty = not set), `mapping.headers.extra` (one "name = expression" per line)
+    // and `mapping.include_provenance`.
+    destination: '',
+    extraHeaders: '',
+    includeProvenance: false,
     hopsMax: String(HOPS_DEFAULT),
     allowEcho: false,
     onReject: 'quarantine',
@@ -580,20 +707,67 @@ export const filtersOf = (text) => String(text || '').split(/[\n,]/).map((s) => 
 /** The names typed in the header list: one per line or comma. */
 export const headerNamesOf = (text) => String(text || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
 
+/** Headers the bridge writes itself (`mapping::is_managed`) and the prefix of the provenance ones: an added header cannot use them. */
+const MANAGED_HEADERS = ['tf-msg-id', 'tf-bridge-origin', 'tf-hops'];
+export const reservedHeader = (name) => name.startsWith('tf.') || MANAGED_HEADERS.includes(name.toLowerCase());
+
+/**
+ * The added headers typed as one "name = expression" per line (`mapping.headers.extra`), read as `{ headers: { name: { cel } }, problem }`.
+ * `problem`: `format` (a line without a name or without an expression), `reserved` (a name the bridge keeps for itself) or `duplicate`.
+ * The text of a CEL expression is not parsed here: the server checks its syntax when the route is saved.
+ */
+export function parseExtraHeaders(text) {
+  const headers = {};
+  let problem = null;
+  for (const line of String(text || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const at = line.indexOf('=');
+    const name = at > 0 ? line.slice(0, at).trim() : '';
+    const cel = at > 0 ? line.slice(at + 1).trim() : '';
+    if (!name || /\s/.test(name) || !cel) problem = problem || 'format';
+    else if (reservedHeader(name)) problem = problem || 'reserved';
+    else if (name in headers) problem = problem || 'duplicate';
+    else headers[name] = { cel };
+  }
+  return { headers, problem };
+}
+
+/** The destination expression a draft sets: trimmed, empty = none. */
+export const destinationOf = (draft) => String(draft.destination || '').trim();
+
 /**
  * What a route draft still lacks, as `{ field: code }`. `topics` = the topics
  * of the instance a route can name (`null` = not known: the name is not judged).
  */
-export function routeProblems(draft, { topics = null } = {}) {
+export function routeProblems(draft, { topics = null, queues = [] } = {}) {
   const out = {};
   if (!draft.topic) out.topic = 'empty';
   else if (String(draft.topic).startsWith('__')) out.topic = 'reserved';
   else if (topics && !topics.includes(draft.topic)) out.topic = 'unknown';
   const dir = draft.direction;
+  if (draft.kind === 'amqp') {
+    if (dir === 'out' || dir === 'both') {
+      const exchange = String(draft.exchange || '').trim();
+      const key = String(draft.routingKey || '').trim();
+      if (!amqpName(exchange)) out.exchange = 'invalid';
+      if (!amqpName(key)) out.routingKey = 'invalid';
+      // A destination expression names the routing key of each message, so the route's own may stay empty.
+      else if (!exchange && !key && !destinationOf(draft)) out.routingKey = 'empty';
+    }
+    if (dir === 'in' || dir === 'both') {
+      const queue = String(draft.queue || '').trim();
+      if (!queue) out.queue = 'empty';
+      else if (!amqpName(queue)) out.queue = 'invalid';
+      else if (draft.createQueue && queue.startsWith('amq.')) out.queue = 'reserved';
+      else if (queues.includes(queue)) out.queue = 'duplicate';
+      const prefetch = String(draft.prefetch ?? '').trim();
+      if (!/^\d+$/.test(prefetch) || Number(prefetch) < 1 || Number(prefetch) > PREFETCH_MAX) out.prefetch = 'range';
+    }
+    return commonRouteProblems(draft, out);
+  }
   if (dir === 'out' || dir === 'both') {
     const place = String(draft.place || '').trim();
-    if (!place) out.place = 'empty';
-    else if (!validMqttTopic(place)) out.place = 'invalid';
+    // A destination expression names the topic of each message, so the route's own may stay empty.
+    if (!place) { if (!destinationOf(draft)) out.place = 'empty'; } else if (!validMqttTopic(place)) out.place = 'invalid';
   }
   if (dir === 'in' || dir === 'both') {
     const filters = filtersOf(draft.filters);
@@ -602,12 +776,43 @@ export function routeProblems(draft, { topics = null } = {}) {
     else if (filters.some((f) => f.startsWith('$share/'))) out.filters = 'shared';
     else if (!filters.every(validMqttFilter)) out.filters = 'invalid';
   }
+  return commonRouteProblems(draft, out);
+}
+
+/** The problems of the fields every kind's route has: the header list, the fixed content type, the hop limit. */
+function commonRouteProblems(draft, out) {
+  if (draft.direction !== 'out' && draft.keyMode === 'cel' && !String(draft.keyExpr || '').trim()) out.keyExpr = 'empty';
   if (draft.headers === 'list' && !headerNamesOf(draft.headerList).length) out.headerList = 'empty';
+  if (draft.direction !== 'in') {
+    const extra = parseExtraHeaders(draft.extraHeaders).problem;
+    if (extra) out.extraHeaders = extra;
+  }
   if (draft.contentType === 'fixed' && !String(draft.contentFixed || '').trim()) out.contentFixed = 'empty';
   const hops = String(draft.hopsMax ?? '').trim();
   if (!/^\d+$/.test(hops) || Number(hops) < 1 || Number(hops) > 32) out.hopsMax = 'range';
   return out;
 }
+
+/** The fields of a route form that can have a problem, in the order the form shows them (the first one is the one said). */
+export const routeFieldNames = (kind) => (kind === 'amqp'
+  ? ['topic', 'exchange', 'routingKey', 'queue', 'prefetch', 'keyExpr', 'headerList', 'destination', 'extraHeaders', 'contentFixed', 'hopsMax']
+  : ['topic', 'place', 'filters', 'keyExpr', 'headerList', 'destination', 'extraHeaders', 'contentFixed', 'hopsMax']);
+
+/** The text key (under `route.err.`) of a route field's problem. */
+export function routeErrorKey(field, code) {
+  if (['exchange', 'routingKey', 'queue'].includes(field) && code === 'invalid') return 'name_invalid';
+  return `${field === 'routingKey' ? 'routing_key' : field}_${code}`;
+}
+
+/** What a route still lacks, in words: a field left empty says what to enter, any other refusal says why. */
+export function routeLackText(draft, field, code) {
+  const saysWhatToEnter = draft.kind !== 'amqp' || ['topic', 'prefetch', 'keyExpr', 'headerList', 'extraHeaders', 'contentFixed', 'hopsMax'].includes(field) || (code === 'empty' && ['queue', 'routingKey'].includes(field));
+  return saysWhatToEnter ? TB(`route.lacks.${field}`) : TB(`route.err.${routeErrorKey(field, code)}`);
+}
+
+const AMQP_EXTERNAL_KEYS = ['exchange', 'routing_key', 'mandatory', 'queue', 'prefetch', 'create_queue', 'queue_type'];
+/** Whether the `external` section of a route is an AMQP one (an MQTT one has a topic, a topic template or filters). */
+export const isAmqpExternal = (external) => AMQP_EXTERNAL_KEYS.some((key) => key in object(external));
 
 /**
  * The loop rule of the saved bridge (`mqtt::validate_config`): with MQTT 5 the
@@ -621,14 +826,27 @@ export function routeLoop(routes, version = 'auto') {
   const live = (routes || []).filter((r) => r.enabled !== false);
   for (const out of live.filter((r) => r.direction === 'out')) {
     const outExt = object(parseJson(out.externalJson));
+    const hasDestination = Boolean(object(parseJson(out.mappingJson)).destination);
+    if (isAmqpExternal(outExt)) {
+      // The default exchange sends to the queue named by the routing key: that is a place an in route can read.
+      // The server does not look for a loop through a destination expression with AMQP: the key is only known per message.
+      const key = String(outExt.routing_key || '');
+      if (outExt.exchange || !key || hasDestination) continue;
+      for (const input of live.filter((r) => r.direction === 'in')) {
+        const echo = Boolean(object(parseJson(out.loopGuardJson)).allow_echo) || Boolean(object(parseJson(input.loopGuardJson)).allow_echo);
+        if (!echo && object(parseJson(input.externalJson)).queue === key) return { out, in: input };
+      }
+      continue;
+    }
     const outTopic = String(outExt.topic || outExt.topic_template || '');
-    if (!outTopic) continue;
+    if (!outTopic && !hasDestination) continue;
     for (const input of live.filter((r) => r.direction === 'in')) {
       const inExt = object(parseJson(input.externalJson));
       const filters = Array.isArray(inExt.filters) ? inExt.filters : inExt.filter ? [inExt.filter] : [];
       const echo = Boolean(object(parseJson(out.loopGuardJson)).allow_echo) || Boolean(object(parseJson(input.loopGuardJson)).allow_echo);
       if (echo) continue;
-      const meets = version === 'v5' ? filters.includes(outTopic) : filters.some((f) => filterMatches(f, outTopic));
+      // A destination expression can name any topic, so with MQTT 3.1.1 (no headers to stop a loop) it may land on anything an in route reads.
+      const meets = version === 'v5' ? Boolean(outTopic) && filters.includes(outTopic) : hasDestination || filters.some((f) => filterMatches(f, outTopic));
       if (meets) return { out, in: input };
     }
   }
@@ -638,8 +856,13 @@ export function routeLoop(routes, version = 'auto') {
 /** The loop a draft would make with itself ("w obie strony" on one place), before it is even added. */
 export function draftLoop(draft, version = 'auto') {
   if (draft.direction !== 'both' || draft.allowEcho) return false;
+  if (draft.kind === 'amqp') {
+    const key = String(draft.routingKey || '').trim();
+    return !destinationOf(draft) && !String(draft.exchange || '').trim() && key !== '' && key === String(draft.queue || '').trim();
+  }
   const place = String(draft.place || '').trim();
   const filters = filtersOf(draft.filters);
+  if (destinationOf(draft) && version !== 'v5') return filters.length > 0;
   if (!place) return false;
   return version === 'v5' ? filters.includes(place) : filters.some((f) => filterMatches(f, place));
 }
@@ -666,19 +889,45 @@ export function routesFromDraft(draft, originals = {}) {
   if (draft.direction === 'out' || draft.direction === 'both') {
     const { original, mapping, loopGuard } = base('out', ids);
     const external = { ...object(parseJson(original?.externalJson)) };
-    delete external.topic_template;
-    external.topic = String(draft.place).trim();
-    external.qos = QOS_OF_OUT[draft.confirmOut] ?? 1;
-    external.retain = RETAIN_VALUE[draft.retain] || 'never';
+    if (draft.kind === 'amqp') {
+      external.exchange = String(draft.exchange).trim();
+      external.routing_key = String(draft.routingKey).trim();
+      external.mandatory = draft.mandatory !== false;
+    } else {
+      delete external.topic_template;
+      external.topic = String(draft.place).trim();
+      external.qos = QOS_OF_OUT[draft.confirmOut] ?? 1;
+      external.retain = RETAIN_VALUE[draft.retain] || 'never';
+    }
+    // What only an out route has: where each message goes, the headers added to it and the provenance headers.
+    const destination = destinationOf(draft);
+    if (destination) mapping.destination = { cel: destination }; else delete mapping.destination;
+    const extra = parseExtraHeaders(draft.extraHeaders).headers;
+    if (Object.keys(extra).length) mapping.headers = { ...mapping.headers, extra }; else if (mapping.headers.extra !== undefined) { mapping.headers = { ...mapping.headers }; delete mapping.headers.extra; }
+    if (draft.includeProvenance) mapping.include_provenance = true; else if (mapping.include_provenance !== undefined) mapping.include_provenance = false;
     routes.push({ routeId: original?.routeId || (draft.direction === 'out' ? draft.routeId : ''), direction: 'out', topic: draft.topic, enabled: draft.enabled !== false, external, mapping, loopGuard });
   }
   if (draft.direction === 'in' || draft.direction === 'both') {
     const { original, mapping, loopGuard } = base('in', ids);
     const external = { ...object(parseJson(original?.externalJson)) };
-    delete external.filter;
-    external.filters = filtersOf(draft.filters);
-    external.qos = draft.confirmIn === 'none' ? 0 : 1;
-    external.retained = draft.retained;
+    if (draft.kind === 'amqp') {
+      external.queue = String(draft.queue).trim();
+      external.prefetch = Number(String(draft.prefetch).trim());
+      external.create_queue = Boolean(draft.createQueue);
+      // The server refuses a queue type for a queue the bridge does not create.
+      if (draft.createQueue) external.queue_type = draft.queueType === 'classic' ? 'classic' : 'quorum';
+      else delete external.queue_type;
+    } else {
+      delete external.filter;
+      external.filters = filtersOf(draft.filters);
+      external.qos = draft.confirmIn === 'none' ? 0 : 1;
+      external.retained = draft.retained;
+    }
+    // Absent is the server's default (`record`): it is written only when the choice differs from it.
+    if (draft.keyMode === 'cel') mapping.key = { cel: String(draft.keyExpr).trim() };
+    else if (draft.keyMode === 'none' && draft.kind === 'amqp') mapping.key = 'none';
+    // An MQTT message has no key, so "none" and the default read the same: a stored "none" stays when the choice was not changed.
+    else if (mapping.key !== 'record_key' && !(draft.kind !== 'amqp' && mapping.key === 'none')) delete mapping.key;
     routes.push({
       routeId: original?.routeId || (draft.direction === 'in' ? draft.routeId : ''),
       direction: 'in',
@@ -695,15 +944,27 @@ export function routesFromDraft(draft, originals = {}) {
 }
 
 /** The draft of a stored route (one direction). */
-export function routeToDraft(route) {
-  const draft = newRouteDraft(route.direction === 'in' ? 'in' : 'out');
+export function routeToDraft(route, kind = 'mqtt') {
+  const draft = newRouteDraft(route.direction === 'in' ? 'in' : 'out', kind);
   draft.routeId = route.routeId || '';
   draft.topic = route.topic || '';
   draft.enabled = route.enabled !== false;
   const external = object(parseJson(route.externalJson));
   const mapping = object(parseJson(route.mappingJson));
   const guard = object(parseJson(route.loopGuardJson));
-  if (route.direction === 'in') {
+  if (kind === 'amqp') {
+    if (route.direction === 'in') {
+      draft.queue = String(external.queue || '');
+      draft.prefetch = String(external.prefetch ?? PREFETCH_DEFAULT);
+      draft.createQueue = external.create_queue === true;
+      draft.queueType = external.queue_type === 'classic' ? 'classic' : 'quorum';
+      draft.onReject = parseJson(route.onRejectJson) === 'drop' ? 'drop' : 'quarantine';
+    } else {
+      draft.exchange = String(external.exchange || '');
+      draft.routingKey = String(external.routing_key || '');
+      draft.mandatory = external.mandatory !== false;
+    }
+  } else if (route.direction === 'in') {
     draft.filters = (Array.isArray(external.filters) ? external.filters : external.filter ? [external.filter] : []).join('\n');
     draft.confirmIn = external.qos === 0 ? 'none' : 'stored';
     draft.retained = external.retained === 'ignore' ? 'ignore' : 'deliver';
@@ -712,6 +973,17 @@ export function routeToDraft(route) {
     draft.place = String(external.topic || external.topic_template || '');
     draft.confirmOut = OUT_OF_QOS[external.qos] || 'once';
     draft.retain = RETAIN_CHOICE[external.retain] || 'no';
+  }
+  if (route.direction === 'out') {
+    const cel = (value) => (value && typeof value === 'object' && typeof value.cel === 'string' ? value.cel : '');
+    draft.destination = cel(mapping.destination);
+    draft.extraHeaders = Object.entries(object(object(mapping.headers).extra)).filter(([, v]) => cel(v)).map(([name, v]) => `${name} = ${cel(v)}`).join('\n');
+    draft.includeProvenance = mapping.include_provenance === true;
+  }
+  if (route.direction === 'in') {
+    const key = mapping.key;
+    if (key && typeof key === 'object' && typeof key.cel === 'string') { draft.keyMode = 'cel'; draft.keyExpr = key.cel; }
+    else if (key === 'none' && kind === 'amqp') draft.keyMode = 'none';
   }
   const copy = object(mapping.headers).copy;
   if (Array.isArray(copy)) { draft.headers = 'list'; draft.headerList = copy.join('\n'); } else draft.headers = copy === 'none' ? 'none' : 'all';
@@ -750,11 +1022,62 @@ export function storedWireRoute(route) {
   };
 }
 
-/** The place a route names outside, as a line: "szpital/wyniki" or the filters. */
+/**
+ * The place a route names outside, as a line: "szpital/wyniki" or the filters. A destination expression replaces the
+ * MQTT topic and the routing key of an out route (they are never used then), so the line names the expression instead.
+ */
 export function routePlace(route) {
   const external = object(parseJson(route.externalJson ?? JSON.stringify(route.external || {})));
+  const mapping = object(parseJson(route.mappingJson ?? JSON.stringify(route.mapping || {})));
+  const byExpression = route.direction !== 'in' && mapping.destination ? TB('route.by_destination') : '';
+  if (isAmqpExternal(external)) {
+    if (route.direction === 'in') return String(external.queue || '');
+    return exchangeLine(external.exchange, byExpression || external.routing_key);
+  }
   if (route.direction === 'in') return (Array.isArray(external.filters) ? external.filters : external.filter ? [external.filter] : []).join(', ');
-  return String(external.topic || external.topic_template || '');
+  return byExpression || String(external.topic || external.topic_template || '');
+}
+
+/**
+ * What an out route sets beyond its place, as short lines for the route's row and window: the destination expression, the
+ * added headers and the provenance headers. Empty for a route that sets none of them.
+ */
+export function routeExtras(route) {
+  if (route.direction === 'in') return [];
+  const mapping = object(parseJson(route.mappingJson ?? JSON.stringify(route.mapping || {})));
+  const cel = (value) => (value && typeof value === 'object' && typeof value.cel === 'string' ? value.cel : '');
+  const lines = [];
+  if (cel(mapping.destination)) lines.push(TB('route.extra_destination', { expr: cel(mapping.destination) }));
+  const names = Object.keys(object(object(mapping.headers).extra));
+  if (names.length) lines.push(TB('route.extra_headers_line', { names: names.join(', ') }));
+  if (mapping.include_provenance === true) lines.push(TB('route.extra_provenance'));
+  return lines;
+}
+
+/** Whether a route form has been started: something typed that "Dodaj trasę" has not taken yet. */
+export function routeDraftStarted(draft) {
+  const typed = [draft.topic, draft.destination, draft.extraHeaders, draft.kind === 'amqp' ? draft.exchange || draft.routingKey || draft.queue : draft.place || draft.filters];
+  return typed.some((v) => String(v || '').trim() !== '');
+}
+
+/** "orders → created": the exchange (or the default one) and the routing key an out route sends with. */
+const exchangeLine = (exchange, key) => {
+  const name = String(exchange || '') || TB('route.default_exchange');
+  return key ? `${name} → ${key}` : name;
+};
+
+/** The place of a route draft as a line, for the lists that show a draft before it is saved. */
+export function routeDraftPlace(draft) {
+  const byExpression = destinationOf(draft) ? TB('route.by_destination') : '';
+  if (draft.kind === 'amqp') {
+    const exchange = String(draft.exchange || '').trim();
+    const key = String(draft.routingKey || '').trim();
+    const out = exchangeLine(exchange, byExpression || key);
+    const inn = String(draft.queue || '').trim();
+    return draft.direction === 'in' ? inn : draft.direction === 'out' ? out : `${out} / ${inn}`;
+  }
+  const place = byExpression || String(draft.place || '').trim();
+  return draft.direction === 'in' ? filtersOf(draft.filters).join(', ') : draft.direction === 'out' ? place : `${place} / ${filtersOf(draft.filters).join(', ')}`;
 }
 
 /** "↑ wyniki-badan → szpital/wyniki" */
@@ -764,6 +1087,7 @@ export function routeLine(route) {
 
 /** How a route confirms, in the words of the mockup (never "QoS"). */
 export function confirmText(route) {
+  // An AMQP route has no QoS: it publishes with confirms (`once`) and acknowledges after the write (`stored`), which is what an absent QoS reads as.
   const external = object(parseJson(route.externalJson));
   if (route.direction === 'in') return TB(`confirm.in.${external.qos === 0 ? 'none' : 'stored'}`);
   return TB(`confirm.out.${OUT_OF_QOS[external.qos] || 'once'}`);
@@ -954,9 +1278,9 @@ export const newerPoints = (points, lastX) => points.filter((p) => p.x > lastX);
 // The connection test
 // ---------------------------------------------------------------------------
 
-export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect'];
-const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed']);
-const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server']);
+export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect', 'places'];
+const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'queue_locked']);
+const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
 
 /** Splits a step's `key=value` facts. */
 export function stepFacts(detail) {
@@ -970,26 +1294,38 @@ export function stepFacts(detail) {
 
 /**
  * The rows of the result: `{ step, label, result: 'ok'|'err'|'skip', ms, text, hint }`.
- * The server's words are tokens: they are worded here, never shown raw.
+ * The server's words are tokens: they are worded here, never shown raw. `routes` = the routes the test was run on
+ * (`routeId` and the route's own fields): a failing `places` step names its route by `route=<id>`, and the row says which one.
  */
-export function testRows(steps, fmtDate = (ms) => String(ms)) {
+export function testRows(steps, fmtDate = (ms) => String(ms), routes = []) {
   return (steps || []).map((s) => {
     const facts = stepFacts(s.detail);
-    const result = s.messageCode === 'skipped' ? 'skip' : s.ok ? 'ok' : 'err';
+    // A kind with no places to check (MQTT) answers `none`: shown as not tried, never as "exist".
+    const notApplicable = s.step === 'places' && s.ok && String(s.detail || '').trim() === 'none';
+    const result = s.messageCode === 'skipped' || notApplicable ? 'skip' : s.ok ? 'ok' : 'err';
     let text = TB(`test.msg.${TEST_CODES.has(s.messageCode) ? s.messageCode : 'unknown'}`);
-    if (s.ok) {
+    if (notApplicable) text = TB('test.ok.places_none');
+    else if (s.ok) {
       if (s.step === 'driver' && facts.kind) text = TB('test.ok_driver', { kind: kindLabel(facts.kind) });
       else if (s.step === 'address' && facts.hosts) text = TB('test.ok_address', { hosts: facts.hosts, h: facts.hosts, addresses: facts.addresses || '0', a: facts.addresses || '0' });
       else if (s.step === 'tls') text = facts.mode === 'off' ? TB('test.ok_tls_off') : facts.not_after_ms ? TB('test.ok_tls_until', { date: fmtDate(Number(facts.not_after_ms)) }) : TB('test.ok_tls');
+      // A missing queue the bridge will create is not an existing place: it is said so.
+      else if (s.step === 'places' && String(s.detail || '').trim() === 'create') text = TB('test.ok.places_create');
       else text = TB(`test.ok.${s.step}`);
     } else if (result === 'err') {
       if (s.step === 'config' && facts.section) text = TB(`test.config_section.${['tls', 'mapping', 'driver'].includes(facts.section) ? facts.section : 'other'}`);
+      // A refused setting the server names by its code ("code=vhost_not_allowed") says which one.
+      if (s.step === 'connect' && facts.code && facts.code !== 'config_invalid' && KNOWN_ERRORS.has(facts.code)) text = `${text} ${errorText(facts.code)}.`;
       if (facts.timeout) text = `${text} ${TB('test.timeout')}`;
+      // The route the places step stopped at: said by its line (topic and place), never by an id.
+      const named = s.step === 'places' && facts.route ? (routes || []).find((r) => r.routeId === facts.route) : null;
+      if (named) text = `${text} ${TB('test.route_named', { route: routeLine(named) })}`;
     }
     let hint = s.hintCode && TEST_HINTS.has(s.hintCode) ? TB(`test.hint.${s.hintCode}`) : '';
     // An address the security rules refuse (loopback outside Dev, a metadata or link-local address) is not an address "the node cannot see".
     if (s.messageCode === 'address_not_allowed' && result === 'err') hint = TB(facts.reason === 'loopback_dev_only' ? 'test.loopback_dev_only' : 'test.hint.address_not_allowed');
     if (facts.sni === 'none' && result === 'err') hint = `${hint} ${TB('test.sni_none')}`.trim();
+    if (facts.code === 'vhost_not_allowed' && result === 'err') hint = TB('test.hint.check_vhost');
     return { step: s.step, label: TB(`test.step.${TEST_STEPS.includes(s.step) ? s.step : 'other'}`), result, ms: num(s.ms), text, hint };
   });
 }
@@ -1078,6 +1414,18 @@ export const envWord = (v) => {
   const word = I18n.t(key);
   return word && word !== key ? word : String(v || '-');
 };
+
+/**
+ * A route topic of another environment than the bridge runs in: `{ topic, bridge }` (the two environments, lowercase)
+ * or `null`, also when either one is not known. The engine fences such a topic, so the route never moves and the bridge
+ * reports `environment_mismatch` (`supervisor`: `topic_environment_mismatch`). `topicEnvironment(name)` names a topic's.
+ */
+export function topicEnvironmentClash(topic, topicEnvironment, bridgeEnvironment) {
+  if (!topic || typeof topicEnvironment !== 'function') return null;
+  const t = String(topicEnvironment(topic) || '').toLowerCase();
+  const b = String(bridgeEnvironment || '').toLowerCase();
+  return t && b && t !== b ? { topic: t, bridge: b } : null;
+}
 
 /**
  * The sentence of a coded detail, or `null` when the server sent none (free text is not shown: it may name the
@@ -1191,9 +1539,10 @@ export function asStored(route) {
   };
 }
 
-/** "MQTT 5" / "MQTT 3.1.1" from what a node reports for the live connection; `null` when none. */
+/** "MQTT 5" / "MQTT 3.1.1" / "AMQP 0-9-1" from what a node reports for the live connection; `null` when none. */
 export function protocolLabel(protocol) {
   if (!protocol) return null;
+  if (/amqp/i.test(String(protocol))) return 'AMQP 0-9-1';
   return /3/.test(String(protocol)) ? 'MQTT 3.1.1' : 'MQTT 5';
 }
 

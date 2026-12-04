@@ -25,20 +25,23 @@ const STEPS = ['kind', 'connection', 'routes', 'access', 'summary', 'created'];
 /**
  * Opens the wizard. `api` = `bridge-api.js`; `kinds` = `bridge_kinds` of the
  * capabilities; `topics` = names of the user topics a route can name;
+ * `topicEnvironment(name)` = a topic's environment and `nodeEnvironment` = this
+ * node's, which the new bridge takes (a topic of another one is warned about);
  * `existingNames` = bridges that exist; `blockers` = the list's blockers (a
  * node that cannot run a bridge). `onCreated(detail)` runs when the bridge
  * exists (the list reloads); `onOpen(detail)` opens its page.
  */
-export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding }) {
+export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvironment = null, nodeEnvironment = '', existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding }) {
+  const firstKind = (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt';
   const draft = {
-    kind: (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt',
+    kind: firstKind,
     name: '',
-    connection: M.newConnectionDraft('mqtt'),
+    connection: M.newConnectionDraft(firstKind),
     routes: [],
-    routeDraft: M.newRouteDraft('out'),
+    routeDraft: M.newRouteDraft('out', firstKind),
     visibility: 'everyone',
   };
-  const st = { step: 0, editing: null, busy: false, error: '', nameTouched: false, test: null, created: null, secretFault: false, discard: false };
+  const st = { step: 0, editing: null, busy: false, error: '', nameTouched: false, test: null, created: null, secretFault: false, discard: false, testTurn: 0 };
   const blocked = M.blockingBlockers(blockers);
 
   const win = document.createElement('tf-window');
@@ -55,7 +58,9 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
 
   const nameProblem = () => M.bridgeNameProblem(draft.name, existingNames);
   const wireRoutes = () => draft.routes.flatMap((r) => r.wire);
-  const loop = () => M.routeLoop(wireRoutes().map(M.asStored), draft.connection.version);
+  // Only MQTT has a protocol version, and the loop rule of AMQP does not look at one.
+  const versionNow = () => (draft.kind === 'amqp' ? undefined : draft.connection.version);
+  const loop = () => M.routeLoop(wireRoutes().map(M.asStored), versionNow());
   const connProblems = () => M.connectionProblems(draft.connection);
   const hasProblems = () => Object.keys(connProblems()).length > 0;
 
@@ -97,7 +102,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     <div data-role="test-result"></div>`;
 
   const arrowOf = (d) => (d === 'in' ? '←' : d === 'out' ? '→' : '↔');
-  const placeOf = (r) => (r.draft.direction === 'in' ? M.filtersOf(r.draft.filters).join(', ') : r.draft.direction === 'out' ? r.draft.place : `${r.draft.place} / ${M.filtersOf(r.draft.filters).join(', ')}`);
+  const placeOf = (r) => M.routeDraftPlace(r.draft);
   const routeListHtml = () => (draft.routes.length
     ? `<table class="tb-rights tb-table--cards"><thead><tr><th>${escapeHtml(TB('list.col_direction'))}</th><th>${escapeHtml(TB('route.topic'))}</th><th>${escapeHtml(TB('route.place'))}</th><th></th></tr></thead>
       <tbody>${draft.routes.map((r, i) => `<tr><td>${escapeHtml(TB(`route.dir_${r.draft.direction}`))}</td><td class="mono">${escapeHtml(r.draft.topic)}</td><td class="mono">${escapeHtml(placeOf(r))}</td>
@@ -111,7 +116,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     <div class="section-card"><div class="section-card-head"><div class="title">${escapeHtml(TB(st.editing ? 'wizard.route_change_title' : 'wizard.route_add_title'))}</div></div>
       <div class="stack" data-role="route-form">${routeFieldsHtml(draft.routeDraft)}</div>
       <div data-role="route-lack" aria-live="polite"></div>
-      <div class="tb-form-actions">${st.editing ? `<tf-button variant="ghost" data-act="route-cancel">${escapeHtml(TB('wizard.route_cancel_edit'))}</tf-button> ` : ''}<tf-button variant="secondary" icon="${st.editing ? 'check' : 'plus'}" data-act="route-add" disabled>${escapeHtml(TB(st.editing ? 'wizard.route_save' : 'wizard.route_add'))}</tf-button></div>
+      <div class="tb-form-actions">${st.editing ? `<tf-button variant="ghost" data-act="route-cancel">${escapeHtml(TB('wizard.route_cancel_edit'))}</tf-button> ` : ''}<tf-button variant="secondary" icon="${st.editing ? 'check' : 'plus'}" data-act="route-add" disabled>${escapeHtml(TB(st.editing ? 'wizard.route_save' : 'wizard.route_add'))}</tf-button>${draft.kind === 'amqp' ? ` <tf-button variant="ghost" icon="refresh" data-act="probe" ${draft.routes.length && !st.editing ? '' : 'disabled'}>${escapeHtml(TB('wizard.probe'))}</tf-button>` : ''}</div>
+      <div data-role="probe-result"></div>
     </div>`;
 
   const visibilityHtml = () => `
@@ -141,7 +147,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     const rows = [
       [TB('summary.name'), draft.name],
       [TB('summary.kind'), M.kindLabel(draft.kind)],
-      [TB('summary.address'), `${M.hostPort(c.host, c.port)} · ${TB(`form.version_${c.version}`)} · ${TB(`form.security_${c.security}`)}`],
+      [TB('summary.address'), `${M.draftAddresses(c).join(', ')} · ${draft.kind === 'amqp' ? c.vhost : TB(`form.version_${c.version}`)} · ${TB(`form.security_${c.security}`)}`],
       [TB('summary.login'), c.login === 'plain' ? TB('summary.login_plain', { user: c.username }) : TB(`form.login_${c.login}`)],
       [TB('summary.routes'), draft.routes.map((r) => `${r.draft.direction === 'in' ? '↓' : r.draft.direction === 'out' ? '↑' : '↕'} ${r.draft.topic} ${arrowOf(r.draft.direction)} ${placeOf(r)}`).join('\n')],
       [TB('summary.key'), TB('summary.key_value', { name: draft.name })],
@@ -153,7 +159,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     ${title('summary')}
     <div class="tb-will-happen">${sprite('info')}<div><b>${escapeHtml(TB('summary.will_happen'))}</b> ${escapeHtml(TB('summary.will_text'))}</div></div>
     <div class="tb-kv-grid">${rows.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>`).join('')}</div>
-    ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('summary.leaves_title'))}" message="${escapeAttr(TB('summary.leaves_text', { topics: outs.join(', '), host: c.host }))}"></tf-alert>` : ''}
+    ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('summary.leaves_title'))}" message="${escapeAttr(TB('summary.leaves_text', { topics: outs.join(', '), host: M.draftAddresses(c).join(', ') }))}"></tf-alert>` : ''}
     <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
   };
 
@@ -213,9 +219,20 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     wire();
   };
 
+  // The connection and the routes are made of the fields of one kind: another kind starts them over.
+  function chooseKind(kind) {
+    if (kind === draft.kind) return;
+    draft.kind = kind;
+    draft.connection = M.newConnectionDraft(kind);
+    draft.routes = [];
+    draft.routeDraft = M.newRouteDraft('out', kind);
+    st.editing = null;
+    st.test = null;
+  }
+
   function wire() {
     if (st.step === 0) {
-      win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { draft.kind = e.detail.value; syncNext(); });
+      win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { chooseKind(e.detail.value); syncNext(); });
       const name = win.querySelector('[data-role="name"]');
       const read = () => {
         draft.name = name.value.trim();
@@ -234,7 +251,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
       name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && canNext()) advance(); });
     } else if (st.step === 1) {
       const form = win.querySelector('.install-step-body');
-      wireConnectionFields(form, draft.connection, { portFollowsSecurity: true, onChange: () => { st.test = null; syncNext(); } });
+      // A result shown for the connection as it was says nothing about the one that is typed now: it goes with the first change.
+      wireConnectionFields(form, draft.connection, { portFollowsSecurity: true, onChange: () => { clearTest(); syncNext(); } });
     } else if (st.step === 3) {
       win.querySelector('[data-role="visibility"]')?.addEventListener('change', (e) => { draft.visibility = e.detail.value; draw(); });
     } else if (st.step === 2) {
@@ -243,24 +261,29 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
       const lackEl = win.querySelector('[data-role="route-lack"]');
       // Why "Dodaj trasę" waits: a loop with a route already added, or the first thing the form still lacks.
       const lack = () => {
-        const version = draft.connection.version;
+        const version = versionNow();
         if (!M.draftLoop(draft.routeDraft, version) && M.routeLoop([...wireRoutes(), ...M.routesFromDraft(draft.routeDraft)].map(M.asStored), version)) return { kind: 'loop' };
-        const started = draft.routeDraft.topic || draft.routeDraft.place || draft.routeDraft.filters;
-        const first = ['topic', 'place', 'filters', 'headerList', 'contentFixed', 'hopsMax'].find((name) => fields.problems()[name]);
-        return first && started ? { kind: 'field', name: first } : null;
+        const d = draft.routeDraft;
+        const started = d.topic || (d.kind === 'amqp' ? d.exchange || d.routingKey || d.queue : d.place || d.filters);
+        const problems = fields.problems();
+        const first = M.routeFieldNames(d.kind).find((name) => problems[name]);
+        return first && started ? { kind: 'field', name: first, code: problems[first] } : null;
       };
       const paintLack = () => {
         const why = lack();
         const html = !why ? '' : why.kind === 'loop'
           ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_cross_text'))}"></tf-alert>`
-          : `<div class="muted">${sprite('info')} ${escapeHtml(TB(`route.lacks.${why.name}`))}</div>`;
+          : `<div class="muted">${sprite('info')} ${escapeHtml(M.routeLackText(draft.routeDraft, why.name, why.code))}</div>`;
         if (lackEl.__html !== html) { lackEl.__html = html; lackEl.innerHTML = html; }
       };
-      const routeAddable = () => Object.keys(fields.problems()).length === 0 && lack()?.kind !== 'loop' && !M.draftLoop(draft.routeDraft, draft.connection.version);
+      const routeAddable = () => Object.keys(fields.problems()).length === 0 && lack()?.kind !== 'loop' && !M.draftLoop(draft.routeDraft, versionNow());
       const fields = wireRouteFields(formRoot, draft.routeDraft, {
         topics,
-        version: () => draft.connection.version,
-        onChange: () => { addBtn.toggleAttribute('disabled', !routeAddable()); paintLack(); },
+        topicEnvironment,
+        environment: () => nodeEnvironment,
+        queues: () => draft.routes.filter((r) => r.draft.direction !== 'out').map((r) => String(r.draft.queue).trim()),
+        version: versionNow,
+        onChange: () => { addBtn.toggleAttribute('disabled', !routeAddable()); paintLack(); if (st.error === TB('wizard.route_pending')) showError(''); },
       });
       addBtn.toggleAttribute('disabled', !routeAddable());
       paintLack();
@@ -269,13 +292,13 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
         const entry = { draft: { ...draft.routeDraft }, wire: M.routesFromDraft(draft.routeDraft) };
         draft.routes.splice(st.editing ? st.editing.index : draft.routes.length, 0, entry);
         st.editing = null;
-        draft.routeDraft = M.newRouteDraft(entry.draft.direction);
+        draft.routeDraft = M.newRouteDraft(entry.draft.direction, draft.kind);
         draw();
       });
       win.querySelector('[data-act="route-cancel"]')?.addEventListener('click', () => {
         if (st.editing) draft.routes.splice(st.editing.index, 0, st.editing.route);
         st.editing = null;
-        draft.routeDraft = M.newRouteDraft('out');
+        draft.routeDraft = M.newRouteDraft('out', draft.kind);
         draw();
       });
       win.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => { draft.routes.splice(Number(b.dataset.remove), 1); draw(); }));
@@ -290,9 +313,19 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     }
   }
 
+  const showError = (text) => {
+    st.error = text;
+    const el = win.querySelector('[data-role="error"]');
+    if (!el) return;
+    el.querySelector('span').textContent = text;
+    el.hidden = !text;
+  };
+
   const advance = async () => {
     if (!canNext()) return;
     st.error = '';
+    // What is typed in the route form and not added yet would be lost: it is said, not dropped.
+    if (st.step === 2 && M.routeDraftStarted(draft.routeDraft)) { showError(TB('wizard.route_pending')); return; }
     if (st.step < 4) { st.step += 1; draw(); return; }
     await create();
   };
@@ -318,18 +351,44 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
     draw();
   }
 
+  // Forgets the shown test result, and any test still on its way (it was asked about the connection as it was).
+  const clearTest = () => {
+    st.testTurn += 1;
+    st.test = null;
+    const out = win.querySelector('[data-role="test-result"]');
+    if (out) out.textContent = '';
+  };
+
   const runTest = async () => {
     const out = win.querySelector('[data-role="test-result"]');
     const c = draft.connection;
     if (hasProblems()) { out.textContent = TB('wizard.test_incomplete'); return; }
     out.textContent = TB('wizard.testing');
+    const mine = ++st.testTurn;
     const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: [] });
     try {
       const result = await api.test({ draft: config, secrets: M.draftSecrets(c) });
+      if (mine !== st.testTurn) return;
       st.test = result;
       out.innerHTML = renderTestResult(result);
       labelCells(out);
       syncTestWarn();
+    } catch (err) {
+      if (mine === st.testTurn) out.textContent = describeError(err);
+    }
+  };
+
+  // The destinations of the routes added so far (an exchange or a queue the other system must have), asked of the other system.
+  const runProbe = async () => {
+    const out = win.querySelector('[data-role="probe-result"]');
+    const c = draft.connection;
+    out.textContent = TB('wizard.testing');
+    // The routes have no id yet (the server gives one at the create): the test gets stable ones so that a failure can name its route.
+    const probed = wireRoutes().map((r, i) => ({ ...r, routeId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` }));
+    const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: probed });
+    try {
+      out.innerHTML = renderTestResult(await api.test({ draft: config, secrets: M.draftSecrets(c) }), probed);
+      labelCells(out);
     } catch (err) {
       out.textContent = describeError(err);
     }
@@ -355,6 +414,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, existingNa
       case 'back': st.error = ''; st.step -= 1; draw(); break;
       case 'next': await advance(); break;
       case 'test': await runTest(); break;
+      case 'probe': await runProbe(); break;
       case 'open': win.close(true); onOpen?.(st.created); break;
       case 'hiding': win.close(true); onHiding?.(M.outTopics(wireRoutes())[0], st.created); break;
       case 'enable':

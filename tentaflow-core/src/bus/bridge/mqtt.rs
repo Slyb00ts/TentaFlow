@@ -2977,6 +2977,13 @@ impl BridgeDriver for MqttDriver {
         }
     }
 
+    fn route_ready(&self, route: &DriverRoute) -> bool {
+        self.routes
+            .lock()
+            .get(&route.route_id)
+            .is_some_and(|r| r.shared.state.lock().ready)
+    }
+
     fn take_dropped(&self, route: &DriverRoute) -> u64 {
         self.routes
             .lock()

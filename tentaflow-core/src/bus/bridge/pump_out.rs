@@ -40,7 +40,7 @@ use crate::bus::{
 };
 
 use super::backoff::Backoff;
-use super::driver::{DriverError, SendOutcome};
+use super::driver::{DriverError, ErrorScope, SendOutcome};
 use super::mapping::{map_out, record_loop_verdict, LoopVerdict};
 use super::pump::{blocking, PumpEnv, FETCH_MAX_BYTES};
 use super::status::BridgeState;
@@ -181,6 +181,7 @@ pub async fn run(env: PumpEnv) {
             }
         };
         backoff.note_connected(env.clock.now());
+        env.stats.clear_error_if(ErrorScope::Connection);
 
         if open.as_ref().is_some_and(|o| o.led != led) {
             // The lead moved: another node may have read and committed.
@@ -465,6 +466,9 @@ async fn send_batch(
         match driver.send(route, messages).await {
             Ok(outcomes) if outcomes.len() == indices.len() => {
                 env.conn.note_ok();
+                if outcomes.iter().any(|o| matches!(o, SendOutcome::Delivered)) {
+                    env.stats.clear_error_if(ErrorScope::Route);
+                }
                 for (i, outcome) in indices.into_iter().zip(outcomes) {
                     fates[i] = Some(match outcome {
                         SendOutcome::Delivered => Fate::Delivered,
@@ -477,7 +481,13 @@ async fn send_batch(
                     });
                 }
                 if let Some(Fate::Transient(message)) = indices_first_transient(&fates) {
-                    env.stats.record_error("send", &message, env.now_ms());
+                    let scope = if suspect {
+                        ErrorScope::Connection
+                    } else {
+                        ErrorScope::Route
+                    };
+                    env.stats
+                        .record_fault("send", &message, scope, env.now_ms());
                     env.set_state(BridgeState::Reconnecting, Some(&message));
                 }
             }
@@ -493,7 +503,7 @@ async fn send_batch(
                 }
             }
             Err(e) => {
-                suspect = e.scope == super::driver::ErrorScope::Connection;
+                suspect = e.scope == ErrorScope::Connection;
                 env.note_driver_error(&e);
                 for i in indices {
                     fates[i] = Some(Fate::Transient(e.message.clone()));

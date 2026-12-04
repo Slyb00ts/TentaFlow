@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
+if (typeof globalThis.FileReader === 'undefined' && window.FileReader) globalThis.FileReader = window.FileReader;
 
 const { openBridgeWizard } = await import('./bridge-wizard.js');
 window.__bridgeForms = await import('./bridge-forms.js');
@@ -134,4 +135,290 @@ test('the advanced connection fields show the defaults the server uses when they
     ['30', '3600', '10000', '30000', '1000', '8388608', '1000', '8388608'],
   );
   assert.equal(host.querySelector('[data-field="maxInflight"]').getAttribute('value'), '');
+});
+
+// ---------------------------------------------------------------------------
+// RabbitMQ (AMQP 0-9-1)
+// ---------------------------------------------------------------------------
+
+const change = (el, detail) => el.dispatchEvent(new window.CustomEvent('change', { detail }));
+const PEM_CERT = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n';
+const pickFile = async (win, role, text, name) => {
+  change(win.querySelector(`[data-role="${role}"]`), { files: [new window.File([text], name)] });
+  await new Promise((r) => setTimeout(r, 20));
+};
+
+function openAmqp(over = {}) {
+  const made = open({ kinds: ['mqtt', 'amqp'], ...over });
+  typeInto(made.win.querySelector('[data-role="name"]'), 'rabbit-lab');
+  change(made.win.querySelector('[data-role="kind"]'), { value: 'amqp' });
+  click(made.win, 'next');
+  return made;
+}
+
+/** Walks the wizard to the end with one out route and one in route; `external` = the EXTERNAL login with a client certificate. */
+async function createAmqp({ external = false } = {}) {
+  const { win, calls } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'rabbit.lab.local');
+  if (external) {
+    change(win.querySelector('[data-role="security"]'), { value: 'mutual' });
+    await pickFile(win, 'cert', PEM_CERT, 'client.pem');
+    await pickFile(win, 'key', PEM_KEY, 'client.key');
+    change(win.querySelector('[data-role="login"]'), { value: 'external' });
+  } else {
+    typeInto(win.querySelector('[data-field="username"]'), 'tentaflow');
+    typeInto(win.querySelector('[data-field="password"]'), 'tajne');
+  }
+  assert.equal(next(win).hasAttribute('disabled'), false);
+  click(win, 'next');
+  const form = () => win.querySelector('[data-role="route-form"]');
+  change(form().querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  typeInto(form().querySelector('[data-field="exchange"]'), 'orders');
+  typeInto(form().querySelector('[data-field="routingKey"]'), 'created');
+  click(win, 'route-add');
+  change(form().querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  change(form().querySelector('[data-role="direction"]'), { value: 'in' });
+  typeInto(form().querySelector('[data-field="queue"]'), 'in.q');
+  change(form().querySelector('[data-role="createQueue"]'), { checked: true });
+  typeInto(form().querySelector('[data-field="prefetch"]'), '200');
+  click(win, 'route-add');
+  click(win, 'next');
+  click(win, 'next');
+  click(win, 'next');
+  await tick();
+  await tick();
+  return { win, calls, config: calls[0][1] };
+}
+
+test('RabbitMQ with TLS and a name and password: the config the server accepts, and no protocol version', async () => {
+  const { calls, config } = await createAmqp();
+  assert.deepEqual(config.endpoint, { hosts: ['rabbit.lab.local'], port: 5671, vhost: '/' });
+  assert.equal('version' in config.endpoint, false);
+  assert.deepEqual(config.tls, { mode: 'server' });
+  assert.deepEqual(config.auth, { mechanism: 'plain', username: 'tentaflow' });
+  assert.equal(config.kind, 'amqp');
+  assert.equal(config.limits, null);
+  const [out, inn] = config.routes;
+  assert.deepEqual([out.direction, out.external, out.onReject], ['out', { exchange: 'orders', routing_key: 'created', mandatory: true }, undefined]);
+  assert.deepEqual([inn.direction, inn.external, inn.onReject], ['in', { queue: 'in.q', prefetch: 200, create_queue: true, queue_type: 'quorum' }, '"quarantine"']);
+  assert.deepEqual(calls[1], ['secret', 'b9', 'password', 'tajne']);
+  assert.equal(JSON.stringify(config).includes('tajne'), false);
+});
+
+test('RabbitMQ with the client certificate login: EXTERNAL has no name, the key goes apart', async () => {
+  const { calls, config } = await createAmqp({ external: true });
+  assert.deepEqual(config.auth, { mechanism: 'external' });
+  assert.deepEqual(config.tls, { mode: 'mutual', client_cert_pem: PEM_CERT });
+  assert.deepEqual(config.endpoint, { hosts: ['rabbit.lab.local'], port: 5671, vhost: '/' });
+  assert.deepEqual(calls.filter((c) => c[0] === 'secret').map((c) => c[2]), ['client_key_pem']);
+  assert.equal(JSON.stringify(config).includes('PRIVATE KEY'), false);
+});
+
+test('RabbitMQ connection step: a virtual host, no protocol version, no login without a name, the port follows the security', () => {
+  const { win } = openAmqp();
+  assert.equal(win.querySelector('[data-role="version"]'), null);
+  assert.equal(win.querySelector('[data-field="vhost"]').getAttribute('value'), '/');
+  assert.match(norm(win.textContent), /Sama nazwa lub adres IP, bez amqp:\/\//);
+  assert.deepEqual([...win.querySelector('[data-role="login"]').querySelectorAll('option')].map((o) => o.value), ['plain', 'external']);
+  const port = win.querySelector('[data-field="port"]');
+  assert.equal(port.getAttribute('value'), '5671');
+  change(win.querySelector('[data-role="security"]'), { value: 'off' });
+  assert.equal(port.value, '5672');
+  change(win.querySelector('[data-role="security"]'), { value: 'server' });
+  assert.equal(port.value, '5671');
+  typeInto(port, '5700');
+  change(win.querySelector('[data-role="security"]'), { value: 'off' });
+  assert.equal(port.value, '5700', 'a port somebody typed stays');
+});
+
+test('RabbitMQ: a wrong host is told with the AMQP words, an empty virtual host is refused', () => {
+  const { win } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'amqp://h');
+  assert.match(win.querySelector('[data-field="host"]').getAttribute('error'), /bez amqp:\/\/, loginu i ścieżki/);
+  typeInto(win.querySelector('[data-field="vhost"]'), '');
+  assert.match(win.querySelector('[data-field="vhost"]').getAttribute('error'), /Od 1 do 255 bajtów/);
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  assert.equal(next(win).hasAttribute('disabled'), true, 'no virtual host');
+  typeInto(win.querySelector('[data-field="vhost"]'), '/lab');
+  assert.equal(next(win).hasAttribute('disabled'), false);
+});
+
+test('RabbitMQ route form: exchange, key and the unroutable switch for out; queue, creation, type and prefetch for in', () => {
+  const { win } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  const form = win.querySelector('[data-role="route-form"]');
+  for (const gone of ['place', 'filters']) assert.equal(form.querySelector(`[data-field="${gone}"]`), null, gone);
+  for (const gone of ['retain', 'retained', 'confirmOut', 'confirmIn']) assert.equal(form.querySelector(`[data-role="${gone}"]`), null, gone);
+  assert.equal(form.querySelector('[data-role="mandatory"]').hasAttribute('checked'), true);
+  assert.equal(form.querySelector('[data-field="prefetch"]').getAttribute('value'), '500');
+  const queueType = form.querySelector('[data-role="queueType"]');
+  assert.equal(queueType.hidden, true, 'the type needs a queue the bridge creates');
+  change(form.querySelector('[data-role="createQueue"]'), { checked: true });
+  assert.equal(queueType.hidden, false);
+  change(form.querySelector('[data-role="createQueue"]'), { checked: false });
+  assert.equal(queueType.hidden, true);
+});
+
+test('RabbitMQ routes: each problem stops "Dodaj trasę" and says why', () => {
+  const { win } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  const form = () => win.querySelector('[data-role="route-form"]');
+  const add = () => win.querySelector('[data-act="route-add"]');
+  const lack = () => norm(win.querySelector('[data-role="route-lack"]').textContent);
+  change(form().querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  assert.equal(add().hasAttribute('disabled'), true, 'the default exchange needs a key');
+  assert.match(lack(), /Podaj klucz trasowania/);
+  typeInto(form().querySelector('[data-field="routingKey"]'), 'k'.repeat(256));
+  assert.match(lack(), /Najwyżej 255 bajtów/);
+  typeInto(form().querySelector('[data-field="routingKey"]'), 'created');
+  assert.equal(add().hasAttribute('disabled'), false);
+  change(form().querySelector('[data-role="direction"]'), { value: 'in' });
+  assert.equal(add().hasAttribute('disabled'), true);
+  assert.match(lack(), /Podaj kolejkę/);
+  typeInto(form().querySelector('[data-field="queue"]'), 'amq.gen');
+  change(form().querySelector('[data-role="createQueue"]'), { checked: true });
+  assert.match(lack(), /Nazw zaczynających się od amq\./);
+  change(form().querySelector('[data-role="createQueue"]'), { checked: false });
+  assert.equal(add().hasAttribute('disabled'), false, 'a broker queue may be read, only not created');
+  typeInto(form().querySelector('[data-field="prefetch"]'), '2001');
+  assert.equal(add().hasAttribute('disabled'), true);
+  assert.match(lack(), /liczbę od 1 do 2000/);
+  typeInto(form().querySelector('[data-field="prefetch"]'), '2000');
+  click(win, 'route-add');
+  change(form().querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  change(form().querySelector('[data-role="direction"]'), { value: 'in' });
+  typeInto(form().querySelector('[data-field="queue"]'), 'amq.gen');
+  assert.equal(add().hasAttribute('disabled'), true, 'a queue is read by one route only');
+  assert.match(lack(), /Inna trasa tego mostka odbiera już z tej kolejki/);
+});
+
+test('RabbitMQ: the default exchange sending to the queue another route reads is a loop', () => {
+  const { win } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  const form = win.querySelector('[data-role="route-form"]');
+  change(form.querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  change(form.querySelector('[data-role="direction"]'), { value: 'both' });
+  typeInto(form.querySelector('[data-field="routingKey"]'), 'q1');
+  typeInto(form.querySelector('[data-field="queue"]'), 'q1');
+  assert.equal(form.querySelector('[data-role="loop-alert"]').hidden, false);
+  assert.equal(win.querySelector('[data-act="route-add"]').hasAttribute('disabled'), true);
+  typeInto(form.querySelector('[data-field="exchange"]'), 'orders');
+  assert.equal(form.querySelector('[data-role="loop-alert"]').hidden, true, 'a named exchange is judged by the headers at run time');
+  assert.equal(win.querySelector('[data-act="route-add"]').hasAttribute('disabled'), false);
+});
+
+test('changing the kind starts the connection and the routes over', () => {
+  const { win } = open({ kinds: ['mqtt', 'amqp'] });
+  typeInto(win.querySelector('[data-role="name"]'), 'rabbit-lab');
+  click(win, 'next');
+  typeInto(win.querySelector('[data-field="host"]'), 'mqtt.local');
+  typeInto(win.querySelector('[data-field="port"]'), '9999');
+  click(win, 'back');
+  change(win.querySelector('[data-role="kind"]'), { value: 'amqp' });
+  click(win, 'next');
+  assert.equal(win.querySelector('[data-field="host"]').getAttribute('value'), '');
+  assert.equal(win.querySelector('[data-field="port"]').getAttribute('value'), '5671');
+  click(win, 'back');
+  change(win.querySelector('[data-role="kind"]'), { value: 'amqp' });
+  click(win, 'next');
+  typeInto(win.querySelector('[data-field="host"]'), 'rabbit.local');
+  click(win, 'back');
+  change(win.querySelector('[data-role="kind"]'), { value: 'amqp' });
+  click(win, 'next');
+  assert.equal(win.querySelector('[data-field="host"]').getAttribute('value'), 'rabbit.local', 'the same kind keeps what was typed');
+  click(win, 'back');
+  change(win.querySelector('[data-role="kind"]'), { value: 'mqtt' });
+  click(win, 'next');
+  assert.equal(win.querySelector('[data-field="host"]').getAttribute('value'), '');
+  assert.ok(win.querySelector('[data-role="version"]'));
+  assert.equal(win.querySelector('[data-field="port"]').getAttribute('value'), '8883');
+});
+
+test('the advanced RabbitMQ fields show the defaults the server uses when they stay empty', () => {
+  const { connectionFieldsHtml } = window.__bridgeForms;
+  const { newConnectionDraft } = window.__bridgeModel;
+  const host = window.document.createElement('div');
+  host.innerHTML = connectionFieldsHtml(newConnectionDraft('amqp'));
+  const placeholder = (field) => host.querySelector(`[data-field="${field}"]`).getAttribute('placeholder');
+  assert.deepEqual(['keepaliveS', 'connectTimeoutMs', 'requestTimeoutMs', 'maxInflightBytes', 'maxInflightMsgs', 'maxMsgBytes'].map(placeholder), ['30', '10000', '30000', '8388608', '1000', '8388608']);
+  for (const gone of ['sessionExpiryS', 'maxInflight']) assert.equal(host.querySelector(`[data-field="${gone}"]`), null, gone);
+});
+
+test('the in route form has the message key: a default, an expression that appears on demand, per kind', () => {
+  const { win } = openAmqp();
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  const form = win.querySelector('[data-role="route-form"]');
+  const mode = form.querySelector('[data-role="keyMode"]');
+  assert.deepEqual([...mode.querySelectorAll('option')].map((o) => o.textContent), ['Identyfikator wiadomości', 'Bez klucza', 'Wyliczony z wiadomości (wyrażenie)']);
+  assert.equal(mode.value, 'record');
+  assert.equal(form.querySelector('[data-field="keyExpr"]').hidden, true);
+  change(form.querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  change(form.querySelector('[data-role="direction"]'), { value: 'in' });
+  typeInto(form.querySelector('[data-field="queue"]'), 'in.q');
+  change(mode, { value: 'cel' });
+  assert.equal(form.querySelector('[data-field="keyExpr"]').hidden, false);
+  assert.equal(win.querySelector('[data-act="route-add"]').hasAttribute('disabled'), true);
+  typeInto(form.querySelector('[data-field="keyExpr"]'), 'payload.id');
+  assert.equal(win.querySelector('[data-act="route-add"]').hasAttribute('disabled'), false);
+});
+
+test('an MQTT in route offers the key without "message id": MQTT has none', () => {
+  const { win } = open();
+  typeInto(win.querySelector('[data-role="name"]'), 'mqtt-nowy');
+  click(win, 'next');
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  const mode = win.querySelector('[data-role="route-form"] [data-role="keyMode"]');
+  assert.deepEqual([...mode.querySelectorAll('option')].map((o) => o.textContent), ['Bez klucza', 'Wyliczony z wiadomości (wyrażenie)']);
+});
+
+test('"Sprawdź miejsca docelowe" asks the server about the routes added so far, with the password beside the config', async () => {
+  const asked = [];
+  const { win } = openAmqp({ api: { test: async (req) => { asked.push(req); return { ok: true, steps: [{ step: 'places', ok: true, ms: 4, messageCode: 'ok', detail: 'create' }] }; } } });
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'tajne');
+  click(win, 'next');
+  const probe = () => win.querySelector('[data-act="probe"]');
+  assert.equal(probe().hasAttribute('disabled'), true, 'no route yet');
+  const form = win.querySelector('[data-role="route-form"]');
+  change(form.querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  typeInto(form.querySelector('[data-field="exchange"]'), 'orders');
+  click(win, 'route-add');
+  assert.equal(probe().hasAttribute('disabled'), false);
+  probe().click();
+  await tick();
+  await tick();
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].draft.routes[0].external.exchange, 'orders');
+  assert.deepEqual(asked[0].secrets, [{ name: 'password', value: 'tajne' }]);
+  assert.match(norm(win.querySelector('[data-role="probe-result"]').textContent), /Brakującą kolejkę mostek utworzy/);
+});
+
+test('an MQTT bridge has no destinations button', () => {
+  const { win } = open();
+  typeInto(win.querySelector('[data-role="name"]'), 'mqtt-nowy');
+  click(win, 'next');
+  typeInto(win.querySelector('[data-field="host"]'), 'h');
+  typeInto(win.querySelector('[data-field="username"]'), 'u');
+  typeInto(win.querySelector('[data-field="password"]'), 'p');
+  click(win, 'next');
+  assert.equal(win.querySelector('[data-act="probe"]'), null);
 });

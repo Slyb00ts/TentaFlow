@@ -148,6 +148,12 @@ impl RouteMapping {
                 }
                 if let Some(Value::Object(extra)) = h.get("extra") {
                     for (name, value) in extra {
+                        if name.is_empty() {
+                            return Err(bad("an extra header has no name"));
+                        }
+                        if is_reserved_extra_header(name) {
+                            return Err(bad(format!("extra header '{name}' is reserved")));
+                        }
                         out.extra_headers
                             .push((name.clone(), cel_of(value, "mapping.headers.extra")?));
                     }
@@ -355,6 +361,13 @@ fn is_managed(name: &str) -> bool {
         .any(|m| name.eq_ignore_ascii_case(m))
 }
 
+/// The header names a route's `headers.extra` may not set: the ones the bridge
+/// writes itself (message id, origin and hop count of the loop guard), and the
+/// `tf.` provenance of the record.
+pub fn is_reserved_extra_header(name: &str) -> bool {
+    is_managed(name) || name.starts_with("tf.")
+}
+
 /// The headers of a fetched record as text pairs (non-UTF-8 names dropped).
 fn text_headers(record: &FetchedRecordMeta) -> Vec<(String, Bytes)> {
     record
@@ -421,9 +434,6 @@ pub fn map_out(
         }
     }
     for (name, expression) in &mapping.extra_headers {
-        if is_managed(name) || name.starts_with("tf.") {
-            return Err(bad(format!("header '{name}' is reserved")));
-        }
         headers.push((name.clone(), Bytes::from(eval_text(expression, &scope)?)));
     }
 
@@ -725,9 +735,30 @@ mod tests {
     }
 
     #[test]
-    fn reserved_extra_headers_are_refused_at_mapping_time() {
-        let mapping = parse(json!({ "headers": { "extra": { "tf-hops": { "cel": "'0'" } } } }));
-        assert!(map_out(&record(vec![]), &identity(), &mapping).is_err());
+    fn reserved_extra_headers_are_refused_when_the_mapping_is_saved() {
+        for name in [
+            "tf-hops",
+            "TF-Hops",
+            "tf-msg-id",
+            "tf-bridge-origin",
+            "tf.actor",
+            "tf.content_type",
+            "",
+        ] {
+            let mapping = json!({ "headers": { "extra": { name: { "cel": "'0'" } } } });
+            let error = RouteMapping::parse(&mapping, &Value::Null, &Value::Null)
+                .expect_err(name)
+                .to_string();
+            assert!(
+                error.contains("reserved") || error.contains("no name"),
+                "{name}: {error}"
+            );
+        }
+        // Other names, even close ones, are the route's own.
+        let ok = parse(json!({ "headers": { "extra": {
+            "tf-site": { "cel": "'a'" }, "tfx": { "cel": "'b'" }, "x-tf.y": { "cel": "'c'" }
+        } } }));
+        assert_eq!(ok.extra_headers.len(), 3);
     }
 
     #[test]

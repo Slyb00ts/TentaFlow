@@ -1,17 +1,21 @@
 # TentaBus: mostki do zewnętrznych brokerów
 
 Dokument dla administratorów, którzy łączą topiki TentaBus z systemem poza
-TentaFlow. Dziś działają mostki **MQTT** (3.1.1 i 5). Mostki AMQP i Kafka są
-planowane (ostatni rozdział). Opisane jest to, co jest w kodzie i w interfejsie
-w dniu pisania; liczby i nazwy z ekranów są cytowane dosłownie. Integracja
-klientów przez REST jest w osobnym dokumencie: `docs/BUS_REST_INTEGRACJA.md`.
+TentaFlow. Dziś działają mostki **MQTT** (3.1.1 i 5) i **RabbitMQ** (AMQP
+0-9-1). Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
+w kodzie i w interfejsie w dniu pisania; liczby i nazwy z ekranów są cytowane
+dosłownie. Zakres wspólny dla obu rodzajów opisują rozdziały ogólne, a to, co
+dotyczy tylko jednego z nich, jest oznaczone („MQTT”, „RabbitMQ”) albo ma
+własny podrozdział. Integracja klientów przez REST jest w osobnym dokumencie:
+`docs/BUS_REST_INTEGRACJA.md`.
 
 ## Czym jest mostek
 
-Mostek to połączenie TentaBus z zewnętrznym serwerem wiadomości (adres,
-szyfrowanie, logowanie) oraz lista **tras**. Trasa łączy jeden topik TentaBus
+Mostek to połączenie TentaBus z zewnętrznym serwerem wiadomości (adres albo
+kilka adresów, szyfrowanie, logowanie) oraz lista **tras**. Trasa łączy jeden topik TentaBus
 z jednym miejscem po drugiej stronie (dla MQTT: nazwą tematu albo filtrami
-tematów) i ma jeden kierunek:
+tematów; dla RabbitMQ: giełdą i kluczem trasowania albo kolejką) i ma jeden
+kierunek:
 
 - „Na zewnątrz” (`out`): mostek czyta topik jak odbiorca i wysyła wiadomości
   do zewnętrznego serwera,
@@ -22,9 +26,10 @@ tematów) i ma jeden kierunek:
 
 Jeden mostek ma do 64 tras.
 
-Mostek **nie jest brokerem MQTT**: TentaBus nie nasłuchuje na porcie MQTT.
-Łączy się jako klient z brokerem, który już masz (Mosquitto, EMQX i podobne).
-Mostek przenosi bajty, klucz, nagłówki i typ treści. Nie zamienia formatów
+Mostek **nie jest brokerem MQTT ani AMQP**: TentaBus nie nasłuchuje na porcie
+MQTT ani AMQP. Łączy się jako klient z brokerem, który już masz (Mosquitto,
+EMQX, RabbitMQ i podobne). Mostek przenosi bajty, klucz, nagłówki i typ treści.
+Nie zamienia formatów
 (JSON na XML, HL7 i tym podobne): do tego służą bloki `bus_transform` w
 przepływach, na topiku pośrednim.
 
@@ -86,9 +91,11 @@ Kreator „Nowy mostek” ma sześć kroków: „Rodzaj i nazwa”, „Połącze
 
 ### Krok 1: „Z czym łączysz TentaFlow?”
 
-- Wybierz rodzaj systemu. Dostępny jest **MQTT** („Czujniki, urządzenia i
-  systemy przemysłowe. Najczęstszy wybór.”). Kafka i RabbitMQ są widoczne jako
-  nieaktywne kafelki z napisem „wkrótce”.
+- Wybierz rodzaj systemu. Dostępne są **MQTT** („Czujniki, urządzenia i
+  systemy przemysłowe. Najczęstszy wybór.”) i **RabbitMQ** („Kolejki RabbitMQ
+  i inne brokery AMQP.”). Kafelek rodzaju jest aktywny tylko wtedy, gdy ten node
+  ma jego sterownik; Kafka jest widoczna jako nieaktywny kafelek z napisem
+  „wkrótce”.
 - „Nazwa mostka”: małe litery, cyfry i myślniki, 1-48 znaków, bez myślnika na
   początku i na końcu (na przykład `mqtt-szpital`). **Nazwy i rodzaju nie da
   się potem zmienić.** Nazwa musi być unikalna w instancji i organizacji.
@@ -97,11 +104,39 @@ Kreator „Nowy mostek” ma sześć kroków: „Rodzaj i nazwa”, „Połącze
 
 | Pole | Wartości i znaczenie |
 | --- | --- |
-| „Adres serwera” | Sama nazwa lub adres IP, bez `mqtt://`, loginu, ścieżki i znaku `@`. |
-| „Port” | 1-65535. Kreator podpowiada 8883. |
-| „Wersja protokołu” | „Automatycznie” (`auto`), „MQTT 5” (`v5`), „MQTT 3.1.1” (`v3`). |
+| „Adres serwera” | Sama nazwa lub adres IP, bez `mqtt://` (RabbitMQ: `amqp://`), loginu, ścieżki i znaku `@`. Kolejne serwery dodaje się przyciskiem „Dodaj serwer” (patrz „Kilka serwerów”). |
+| „Port” | 1-65535. Kreator podpowiada 8883 (MQTT) albo 5671 (RabbitMQ); przy „Bez szyfrowania” podpowiada 1883 albo 5672, o ile port nie został wpisany ręcznie. |
+| „Host wirtualny” | Tylko RabbitMQ. Domyślnie `/`; 1-255 bajtów, bez znaków sterujących. |
+| „Wersja protokołu” | Tylko MQTT: „Automatycznie” (`auto`), „MQTT 5” (`v5`), „MQTT 3.1.1” (`v3`). RabbitMQ mówi wyłącznie AMQP 0-9-1 i nie ma tego pola. |
 | „Zabezpieczenie połączenia” | „Bez szyfrowania” (`off`), „Szyfrowane” (`server`), „Szyfrowane z certyfikatem klienta” (`mutual`). |
-| „Logowanie” | „Bez logowania” (`none`), „Login i hasło” (`plain`), „Certyfikat klienta” (`external`). |
+| „Logowanie” | MQTT: „Bez logowania” (`none`), „Login i hasło” (`plain`), „Certyfikat klienta” (`external`). RabbitMQ: tylko „Login i hasło” (`plain`) albo „Certyfikat klienta” (`external`); logowania anonimowego nie ma. |
+
+**Kilka serwerów.** Pod „Adres serwera” i „Port” przycisk „Dodaj serwer” dodaje
+wiersze „Serwer zapasowy 2”, „Serwer zapasowy 3” i dalej, każdy z przyciskiem
+„Usuń”. Wiersz przyjmuje sam adres, opcjonalnie z portem (`host:1883`,
+`[::1]:1883`); bez portu obowiązuje „Port” z formularza (jeśli każdy adres ma
+własny port, pole „Port” może zostać puste). Lista ma najwyżej **16** serwerów
+łącznie z pierwszym; przy 16 przycisk „Dodaj serwer” jest nieaktywny.
+
+- Kolejność listy jest kolejnością prób: mostek rozwiązuje wszystkie adresy,
+  zachowuje kolejność z listy i przy każdym nowym połączeniu próbuje ich od
+  początku, aż któryś odpowie. Zaczyna więc od pierwszego serwera, także
+  wtedy, gdy poprzednie połączenie szło przez zapasowy.
+- Wszystkie serwery dostają to samo logowanie, te same ustawienia
+  szyfrowania i (RabbitMQ) ten sam host wirtualny, więc powinny być węzłami
+  tego samego systemu (klastra, pary HA), a nie różnymi systemami. Bez pola „Nazwa
+  serwera w certyfikacie” każdy serwer jest weryfikowany względem własnego
+  adresu.
+- **Zmiana listy serwerów usuwa zapisane hasło i klucz** (zasada jak dla
+  zmiany adresu, rozdział „Strona mostka”). Zmianą jest dodanie, usunięcie lub
+  podmiana serwera albo zmiana portu; sama zmiana kolejności jej nie jest
+  (porównywane są pary `host:port`, bez wielkości liter i bez kolejności). W
+  oknie „Zmień połączenie” okno ostrzega „Zmienił się adres serwera, więc zapisane
+  hasło i klucz zostaną usunięte. Ustawisz je ponownie.” (gdy coś było zapisane)
+  i prosi o ponowne podanie hasła (przy „Szyfrowane z certyfikatem klienta”
+  także klucza prywatnego klienta): bez tego zapis nie jest możliwy.
+- Test połączenia sprawdza adresy wszystkich serwerów (krok „Adres”: „Znaleziono
+  <n> adresów dla <m> serwerów.”), a cały test nadal mieści się w 30 s.
 
 **Wersja protokołu.** „Automatycznie” łączy się najpierw przez MQTT 5 i wraca
 do 3.1.1 tylko wtedy, gdy serwer pokazuje, że nie zna MQTT 5 (odrzuca wersję
@@ -109,7 +144,9 @@ protokołu albo zamyka połączenie zaraz po CONNECT). Nie wraca po odmowie
 logowania, odmowie TCP ani po ciszy. Serwer, który raz odpowiedział na MQTT 5,
 nie jest już cofany do 3.1.1 do końca życia procesu. Wybrana wersja zostaje w
 konfiguracji jako `auto`; faktycznie użyty protokół („mqtt 5” albo „mqtt 3.1.1”)
-widać w sekcji „Stan” i „Połączenie” („Teraz działa jako …”).
+widać w sekcji „Stan” i „Połączenie” („Teraz działa jako …”). Dla RabbitMQ
+protokół to zawsze „AMQP 0-9-1”, a sekcja „Połączenie” pokazuje dodatkowo
+wiersz „Host wirtualny”.
 
 **Zabezpieczenie połączenia.**
 
@@ -127,27 +164,106 @@ widać w sekcji „Stan” i „Połączenie” („Teraz działa jako …”).
 - „Szyfrowane z certyfikatem klienta”: jak wyżej, plus „Certyfikat klienta”
   (PEM) i „Klucz prywatny klienta” (PEM). Klucz musi być **bez hasła**
   (`openssl pkcs8 -topk8 -nocrypt`); zaszyfrowany klucz jest odrzucany.
-- Nie ma opcji „nie weryfikuj certyfikatu”. Minimalna wersja TLS to 1.2.
+- Nie ma opcji „nie weryfikuj certyfikatu”. „Najniższa wersja TLS” (w
+  „Zaawansowane ustawienia połączenia”, widoczna tylko przy szyfrowaniu) ma trzy
+  wartości: „Domyślnie (TLS 1.2 lub 1.3)”, „TLS 1.2 lub nowszy” (to samo co
+  domyślnie, zapisane wprost, `tls.min_version` = `1.2`) i „Tylko TLS 1.3”
+  (`1.3`), która odrzuca serwery nieznające TLS 1.3. Niżej niż 1.2 nie da się
+  zejść. Ustawienie dotyczy MQTT i RabbitMQ, także połączeń z przypiętym
+  odciskiem.
+- Dla RabbitMQ obowiązują te same trzy tryby, te same pola (CA, nazwa
+  serwera, odcisk SHA-256) i ta sama weryfikacja co dla MQTT. Różnica: mostek
+  RabbitMQ **wysyła SNI** (nazwa z pola „Nazwa serwera w certyfikacie”, a gdy
+  puste, adres z konfiguracji; adres IP nie daje SNI i jest sprawdzany względem
+  IP SAN certyfikatu), a połączenia IPv6 z TLS działają.
 
 **Logowanie.** „Login i hasło” wymaga pól „Login” i „Hasło”. „Certyfikat
 klienta” (serwer rozpoznaje mostek po certyfikacie) wymaga zabezpieczenia
-„Szyfrowane z certyfikatem klienta”. Hasło i klucz są zapisywane **tylko do
-zapisu**: po zapisaniu nie da się ich odczytać ani z interfejsu, ani z żadnej
-odpowiedzi serwera.
+„Szyfrowane z certyfikatem klienta”; w RabbitMQ to mechanizm SASL EXTERNAL, więc
+broker musi mieć włączony mechanizm uwierzytelniania po certyfikacie
+(w testowym brokerze repozytorium: wtyczka `rabbitmq_auth_mechanism_ssl`), a
+użytkownik odpowiadający certyfikatowi musi istnieć. Login z hasłem w RabbitMQ
+nie może zaczynać się ani kończyć spacją (zapis jest odrzucany, żeby nie
+zalogować się jako inny użytkownik niż wpisany). Hasło i klucz są zapisywane
+**tylko do zapisu**: po zapisaniu nie da się ich odczytać ani z interfejsu, ani
+z żadnej odpowiedzi serwera.
 
-**Zaawansowane ustawienia połączenia** (zwinięte): „Sprawdzanie połączenia
-(s)”, „Czas pamiętania sesji (s)”, „Czas na połączenie (ms)”, „Czas na
-odpowiedź (ms)”, „Wiadomości w drodze”, „Limit wiadomości w drodze”, „Bajty w
-drodze”, „Największa wiadomość (bajty)”. Zakresy i wartości domyślne są w
-rozdziale „Wartości domyślne i limity”.
+**Zaawansowane ustawienia połączenia** (zwinięte). MQTT: „Sprawdzanie
+połączenia (s)”, „Czas pamiętania sesji (s)”, „Czas na połączenie (ms)”, „Czas
+na odpowiedź (ms)”, „Wiadomości w drodze”, „Wiadomości w jednej porcji”, „Bajty w
+drodze”, „Największa wiadomość (bajty)”. RabbitMQ: „Sprawdzanie połączenia
+(s)” (to jest heartbeat AMQP, klucz `heartbeat_s`), „Czas na połączenie (ms)”,
+„Czas na odpowiedź (ms)”, „Wiadomości w jednej porcji”, „Bajty w drodze”,
+„Największa wiadomość (bajty)”. RabbitMQ nie ma pól „Czas pamiętania sesji
+(s)” ani „Wiadomości w drodze”. Przy szyfrowaniu obie sekcje (MQTT i RabbitMQ)
+mają dodatkowo „Nazwa serwera w certyfikacie”, „Odcisk certyfikatu serwera
+(SHA-256)” i „Najniższa wersja TLS”. Zakresy i wartości domyślne są w rozdziale
+„Wartości domyślne i limity”.
 
 **„Sprawdź połączenie”.** Przycisk uruchamia test z tego noda, krok po kroku.
 Test niczego nie zmienia i nie wysyła żadnej wiadomości. Kroki: „Ustawienia”,
 „Obsługa rodzaju”, „Adres”, „Certyfikaty”, „Połączenie” (połączenie i logowanie
-do serwera). Cały test ma limit 30 s. Wynik pokazuje dla kroku: „w porządku”,
-„błąd” albo „pominięto” (gdy poprzedni krok się nie udał), czas i podpowiedź
-(na przykład „Sprawdź login i hasło.”). Nieudany test nie blokuje „Dalej”:
-mostek i tak powstanie wstrzymany, a obok przycisku pojawia się ostrzeżenie.
+do serwera) i „Miejsca tras” (szósty, patrz niżej). Cały test ma limit 30 s.
+Wynik pokazuje dla kroku: „w porządku”, „błąd” albo „pominięto” (gdy poprzedni
+krok się nie udał), czas i podpowiedź (na przykład „Sprawdź login i hasło.”).
+Nieudany test nie blokuje „Dalej”: mostek i tak powstanie wstrzymany, a obok
+przycisku pojawia się ostrzeżenie.
+
+**Szósty krok, „Miejsca tras”.** Po udanym połączeniu test sprawdza w drugim
+systemie, czy miejsca tras istnieją. Dla RabbitMQ jest to deklaracja pasywna
+(nic nie powstaje i nic się nie zmienia). Sprawdzane są **tylko włączone trasy**
+(trasa wyłączona przełącznikiem „Trasa włączona” nie może oblać testu). Co jest
+sprawdzane:
+
+- trasa „na zewnątrz” z nazwaną giełdą: giełda,
+- trasa „na zewnątrz” z giełdą domyślną (puste pole „Giełda (exchange)”) i
+  kluczem trasowania: **kolejka, którą nazywa ten klucz**. Sama giełda domyślna
+  istnieje zawsze, ale wiadomość dla nieistniejącej kolejki byłaby
+  niedostarczalna, więc test to wyłapuje. Kolejki nie tworzy,
+- trasa „z zewnątrz”: kolejka z pola „Kolejka”,
+- trasa „na zewnątrz” z „Wyrażeniem miejsca docelowego”: jej statyczny klucz
+  trasowania nie jest sprawdzany, bo wyrażenie go zastępuje. Przy giełdzie
+  domyślnej nie zostaje więc nic do sprawdzenia, przy nazwanej giełdzie
+  sprawdzana jest sama giełda.
+
+Wyniki:
+
+- „Wszystkie miejsca tras istnieją.” - każde miejsce jest na serwerze,
+- „Miejsca tras są gotowe. Brakującą kolejkę mostek utworzy przy pierwszym
+  uruchomieniu trasy.” - brakuje kolejki trasy z włączonym „Utwórz kolejkę,
+  jeśli jej nie ma (trwała)”, to nie jest błąd,
+- „Nie ma miejsc do sprawdzenia.” - brak tras do sprawdzenia; tak kończy się
+  zawsze test mostka MQTT (tematy MQTT nie muszą wcześniej istnieć) oraz test
+  w kroku „Połączenie” kreatora, który idzie bez tras,
+- kod `place_missing`: „Brakuje miejsca trasy w drugim systemie.” (giełda albo
+  kolejka nie istnieje), podpowiedź „Utwórz brakującą giełdę lub kolejkę albo
+  popraw trasę.”,
+- kod `place_refused`: „Serwer nie pozwala na miejsce trasy.” (login nie ma
+  prawa do tej giełdy lub kolejki), z **własną podpowiedzią o prawach**: „Sprawdź
+  w RabbitMQ, czy login ma prawo zapisu do giełdy lub odczytu kolejki
+  (uprawnienia hosta wirtualnego).” RabbitMQ sprawdza uprawnienia także przy
+  deklaracji pasywnej (sprawdzone na RabbitMQ 4.4.1: login bez żadnych praw w
+  vhoście dostaje `place_refused` i dla giełdy, i dla kolejki); patrz
+  „Uprawnienia w RabbitMQ”,
+- kod `queue_locked`: „Kolejkę trzyma na wyłączność inne połączenie.” (RabbitMQ
+  odpowiada 405: kolejka jest wyłączna, `exclusive`, i należy do innego
+  połączenia), podpowiedź jak przy `place_missing` („Utwórz brakującą giełdę lub
+  kolejkę albo popraw trasę.”). Ten kod wynika z mapowania odpowiedzi 405 w
+  kodzie i z testów jednostkowych; nie był wywołany na prawdziwym brokerze,
+- w szczegółach błędu jest `route=<identyfikator trasy>` pierwszej trasy, która
+  nie przeszła; test zatrzymuje się na niej. **Okno wyniku nazywa tę trasę**
+  słowami, nie identyfikatorem: do tekstu błędu dopisuje „Trasa: ↑ <topik> →
+  <miejsce>” dla trasy „na zewnątrz” albo „Trasa: ↓ <topik> ← <miejsce>” dla
+  trasy „z zewnątrz”. Trasa z
+  nieprawidłowymi ustawieniami daje „Ustawienia są błędne.”, a inny błąd
+  sprawdzenia (na przykład przerwane połączenie) „Nie udało się połączyć.”; przy
+  przekroczeniu czasu kroku do tego tekstu dochodzi „Przekroczono czas.”.
+
+W kreatorze test w kroku „Połączenie” idzie bez tras, więc szósty krok mówi
+„Nie ma miejsc do sprawdzenia.”. W kroku „Trasy” kreator RabbitMQ ma dodatkowy
+przycisk **„Sprawdź miejsca docelowe”**, który uruchamia ten sam test z trasami
+dodanymi do tej pory. Na stronie mostka „Sprawdź połączenie” sprawdza zapisane
+trasy.
 
 Adresy podlegają regułom bezpieczeństwa: adres usługi metadanych chmury i
 adresy lokalne łącza (`169.254.0.0/16`, `fe80::/10`) są zawsze odrzucane,
@@ -155,6 +271,55 @@ adresy loopback i `localhost` tylko w środowisku Dev („Adresy loopback i
 localhost są dozwolone tylko w środowisku Dev.”). Adresy sieci prywatnych są
 dozwolone. Nazwa jest rozwiązywana przy każdym połączeniu - adresy są sprawdzane regułami,
 a połączenie idzie po adresie IP.
+
+#### RabbitMQ: połączenie, czasy i dwa połączenia mostka
+
+- **Host wirtualny.** Giełdy, kolejki i uprawnienia RabbitMQ leżą w hoście
+  wirtualnym (vhost). Użytkownik mostka musi mieć do niego dostęp; gdy
+  vhost nie istnieje albo użytkownik nie ma do niego prawa, broker odmawia już
+  przy otwieraniu połączenia, a mostek zgłasza `vhost_not_allowed` (patrz
+  „Błędy trasy”). Hasło zostało przy tym przyjęte, więc to nie jest „Odmowa
+  logowania” i nie liczy się do trzech odmów z rzędu.
+- **Heartbeat** („Sprawdzanie połączenia (s)”, domyślnie 30, zakres 5-1200;
+  0 jest odrzucane, bo heartbeat to jedyny sposób wykrycia martwego serwera).
+  Wartość jest proponowana brokerowi przy otwieraniu połączenia; jak broker
+  uzgodni ją z własnym ustawieniem, zależy od brokera i nie było sprawdzane.
+  Zamrożony broker (proces zatrzymany, połączenie TCP nadal otwarte) mostek
+  wykrywa w ciągu około dwóch heartbeatów (test chaosu: granica 2 × heartbeat
+  plus 3 s). Trasy zgłaszają wtedy `timeout` („Serwer nie odpowiedział na
+  czas”), stan „Ponawia połączenie”, a po odmrożeniu brokera wracają same.
+- **Czasy.** „Czas na połączenie (ms)” (domyślnie 10000, 1000-120000) obejmuje
+  całe nawiązanie: TCP, TLS, logowanie i otwarcie vhosta. „Czas na odpowiedź
+  (ms)” (domyślnie 30000, 1000-300000) to limit na jedną partię wysyłki
+  (czekanie na potwierdzenia brokera), na jedną deklarację, subskrypcję lub
+  otwarcie kanału i na potwierdzenie odebranych wiadomości. Partia wysłana, ale
+  niepotwierdzona w tym czasie, jest ponawiana, a mostek otwiera nowe
+  połączenie (ostatni błąd „Nie udało się wysłać wiadomości”).
+- **Dwa połączenia na mostek i node.** Mostek RabbitMQ otwiera na każdym
+  nodzie, który go obsługuje, do dwóch połączeń AMQP. W panelu RabbitMQ mają
+  nazwy `tf-<8 znaków id instancji>-<8 znaków id mostka>-ctl` i `-pub`:
+  - `-ctl` (sterujące) otwiera się od razu. Niesie kanały tras „z zewnątrz”
+    (po jednym na trasę: odbiór i potwierdzenia), deklaracje pasywne i
+    tworzenie kolejek. Nigdy nie publikuje.
+  - `-pub` (publikujące) otwiera się dopiero przy pierwszej wysyłce, więc mostek
+    tylko z trasami „z zewnątrz” trzyma jedno połączenie. Niesie po jednym
+    kanale z potwierdzeniami wydawcy na trasę „na zewnątrz”.
+  - Powód podziału: gdy RabbitMQ ma alarm pamięci albo dysku, blokuje
+    połączenia, które publikują, i przestaje z nich czytać. Gdyby trasy „z
+    zewnątrz” siedziały na tym samym połączeniu, ich potwierdzenia przestałyby
+    płynąć. Dzięki osobnemu połączeniu sterującemu potwierdzenia odbioru idą
+    dalej, gdy publikowanie jest zablokowane.
+- **Zablokowany serwer (`broker_blocked`).** Mostek zna stan blokady
+  połączenia publikującego (RabbitMQ wysyła `connection.blocked` przy alarmie
+  pamięci lub dysku i `connection.unblocked` po jego zdjęciu). Dopóki blokada
+  trwa, trasy „na zewnątrz” niczego nie publikują i zgłaszają `broker_blocked`
+  („Serwer wstrzymał przyjmowanie (mało pamięci lub dysku)”). Połączenie
+  zostaje, nie ma pętli rozłączeń; stan trasy to „Ponawia połączenie”, a
+  wysyłka rusza sama po zdjęciu alarmu. Wiadomości z topiku czekają w TentaBus
+  (zaległość rośnie, pamiętaj o retencji). Jeśli blokada pojawi się w trakcie
+  wysyłki partii, niepotwierdzone wiadomości są ponawiane z tym samym kodem. Trasy „z
+  zewnątrz” nie są dotknięte. Co zrobić: zdjąć alarm w RabbitMQ (zwolnić
+  pamięć lub miejsce na dysku); po stronie mostka nic nie trzeba zmieniać.
 
 ### Krok 3: „Którędy płyną wiadomości?”
 
@@ -177,8 +342,10 @@ włączenia, więc włącz mostek dopiero po ustawieniu reguły. Bez niej mostek
 dane według reguły „Wszyscy”, a jeśli topik ma reguły tylko dla osób, grup lub
 addonów, odczyt jest odrzucany.
 
-Opcji „pełne dane” nie ma w interfejsie (sekcja „Zaawansowane”: „Przesuwanie
-czytania i pełne dane nie są jeszcze dostępne.”).
+Opcja „pełne dane” (mostek widzący wszystkie pola mimo reguł ukrywania) **nie
+jest zaimplementowana**: nie ma jej w kreatorze, na stronie mostka ani w
+serwerze. Dostępne są wyłącznie dwa wybory powyżej, więc to, co wychodzi na
+zewnątrz, zawsze podlega regułom ukrywania pól.
 
 ### Krok 5: „Sprawdź i utwórz”
 
@@ -216,47 +383,100 @@ albo „Włącz”.
   tego noda**; raporty starsze niż minuta są oznaczone jako nieaktualne.
 - „Połączenie”: wartości tylko do odczytu oraz przyciski „Zmień połączenie”,
   „Zmień…” przy haśle („Zmień hasło”) i przy certyfikacie („Zmień
-  certyfikat”). Hasła i klucze pokazują wyłącznie „ustawione <data> przez <kto>”
-  albo „nie ustawiono”.
-- „Trasy”: lista z przyciskami „Dodaj trasę”, „Zmień”, „Usuń”.
+  certyfikat”). Przy kilku serwerach wiersz nazywa się „Adresy” i wylicza je w
+  kolejności prób („Serwery w kolejności, w jakiej mostek je próbuje: kolejny
+  jest używany, gdy wcześniejsze nie odpowiadają.”); przy jednym to „Adres”.
+  Ustawiona „Najniższa wersja TLS” ma własny wiersz. Hasła i klucze pokazują
+  wyłącznie „ustawione <data> przez <kto>” albo „nie ustawiono”.
+- „Trasy”: tabela z kolumnami „Trasa”, „Potwierdzanie”, „Nagłówki”, „Włączona”
+  („tak” albo „nie”) i „Wiadomości”, z przyciskami „Dodaj trasę”, „Zmień”,
+  „Usuń”. Pod linią trasy „na zewnątrz” widać to, co ustawia ponad miejscem:
+  „Miejsce docelowe: <wyrażenie>”, „Dodane nagłówki: <nazwy>” i „Wysyła
+  nagłówki pochodzenia”; trasa z wyrażeniem miejsca docelowego zamiast
+  stałego miejsca pokazuje „(wg wyrażenia miejsca docelowego)”.
 - „Dane i dostęp”: karta „Klucz mostka”, tabela „Prawa do topików” z przyciskami
   „Podgląd jak widzi mostek” i „Reguły”.
 - „Nieprzetworzone”: topiki tras z liczbą wiadomości i przyciskiem „Otwórz”.
 - „Dziennik”: 50 najnowszych zmian i zdarzeń mostka.
 - „Zaawansowane”: identyfikator, środowisko, daty, „Wersja konfiguracji” oraz
-  „Strefa zagrożenia” z przyciskiem „Usuń mostek”.
+  „Strefa zagrożenia” z przyciskiem „Usuń mostek”. Pod nimi jest podpowiedź:
+  „Miejsce, od którego trasy na zewnątrz czytają topik, zmienisz w zakładce
+  Odbiorcy, w grupie tego mostka.” Ta sekcja sama niczego nie przesuwa; jak to
+  zrobić, opisuje rozdział „Od czego startuje trasa „na zewnątrz””.
 
-Zmiana połączenia: **zmiana adresu lub portu serwera usuwa zapisane hasło i
-klucz** („Zmienił się adres serwera, więc zapisane hasło i klucz zostaną
-usunięte. Ustawisz je ponownie.”). To zabezpieczenie przed wysłaniem sekretu do
-obcego serwera. Zapis oparty na starej kopii konfiguracji (ktoś zmienił mostek
+Zmiana połączenia: **zmiana adresu lub portu serwera, a także dodanie,
+usunięcie lub podmiana serwera na liście usuwa zapisane hasło i klucz**
+(„Zmienił się adres serwera, więc zapisane hasło i klucz zostaną usunięte.
+Ustawisz je ponownie.”; sama zmiana kolejności serwerów ich nie usuwa). To
+zabezpieczenie przed wysłaniem sekretu do obcego serwera. Zapis oparty na starej kopii konfiguracji (ktoś zmienił mostek
 w międzyczasie) jest odrzucany z komunikatem „Ktoś zmienił ten mostek w
 międzyczasie” (`bus.bridge_changed`); strona odświeża się.
 
 ## Trasy
 
-Okno „Dodaj trasę do <nazwa>” (w kreatorze: „Nowa trasa”) ma pola:
+Okno „Dodaj trasę do <nazwa>” (w kreatorze: „Nowa trasa”) ma pola wspólne i
+pola zależne od rodzaju mostka. Pola wspólne:
 
 | Pole | Dla kierunku | Wartości |
 | --- | --- | --- |
 | „Kierunek” | wszystkie | „Na zewnątrz”, „Z zewnątrz”, „W obie strony” |
 | „Topik” | wszystkie | topik tej instancji |
-| „Miejsce w drugim systemie” | na zewnątrz | nazwa tematu MQTT, np. `szpital/wyniki`; bez `+`, `#` i bez `$` na początku |
+| „Klucz wiadomości” | z zewnątrz | MQTT: „Bez klucza” (domyślnie), „Wyliczony z wiadomości (wyrażenie)”. RabbitMQ: „Identyfikator wiadomości” (domyślnie), „Bez klucza”, „Wyliczony z wiadomości (wyrażenie)”. Przy wyrażeniu pojawia się pole „Wyrażenie klucza”, np. `payload.patient`; wynik musi być tekstem albo liczbą |
+| „Nagłówki wiadomości” | wszystkie | „Wszystkie”, „Tylko wskazane” (pole „Nazwy nagłówków”, jedna w linii), „Żadne” |
+| „Gdy topik odrzuci wiadomość” | z zewnątrz | „Odłóż do Nieprzetworzonych” (domyślnie), „Porzuć” |
+
+Pola MQTT:
+
+| Pole | Dla kierunku | Wartości |
+| --- | --- | --- |
+| „Miejsce w drugim systemie” | na zewnątrz | nazwa tematu MQTT, np. `szpital/wyniki`; bez `+`, `#` i bez `$` na początku; może być puste, gdy trasa ma „Wyrażenie miejsca docelowego” |
 | „Filtry tematów” | z zewnątrz | jeden w linii, 1-32; wolno `+` i `#`; `$share/` jest odrzucane |
 | „Potwierdzanie dostarczenia” | na zewnątrz | „Bez potwierdzania”, „Co najmniej raz”, „Dokładnie raz” |
 | „Wiadomości zapamiętywane przez serwer” | na zewnątrz | „Nie zapamiętuj”, „Zawsze zapamiętuj”, „Według nagłówka wiadomości” |
 | „Potwierdzanie zapisu” | z zewnątrz | „Bez potwierdzania”, „Po zapisie w topiku” |
 | „Wiadomości zapamiętane na serwerze” | z zewnątrz | „Przyjmuj”, „Pomijaj” |
-| „Nagłówki wiadomości” | wszystkie | „Wszystkie”, „Tylko wskazane” (pole „Nazwy nagłówków”, jedna w linii), „Żadne” |
-| „Gdy topik odrzuci wiadomość” | z zewnątrz | „Odłóż do Nieprzetworzonych” (domyślnie), „Porzuć” |
 
-W „Zaawansowane ustawienia trasy”: „Typ treści” („Taki jak w topiku” albo
-„Stały” z polem „Stały typ treści”), „Największa liczba przejść” (1-32,
-domyślnie 3) i „Zezwól na echo”.
+Pola RabbitMQ:
+
+| Pole | Dla kierunku | Wartości |
+| --- | --- | --- |
+| „Giełda (exchange)” | na zewnątrz | nazwa giełdy; puste = giełda domyślna, która kieruje do kolejki o nazwie równej kluczowi trasowania; do 255 bajtów |
+| „Klucz trasowania (routing key)” | na zewnątrz | do 255 bajtów; przy pustej giełdzie wymagany (albo wyrażenie miejsca docelowego), przy nazwanej może być pusty |
+| „Odkładaj wiadomość, której żadna kolejka nie przyjmie” | na zewnątrz | pole wyboru, domyślnie zaznaczone (`mandatory`) |
+| „Kolejka” | z zewnątrz | nazwa kolejki, z której mostek odbiera; do 255 bajtów; jedna kolejka na jedną trasę „z zewnątrz” w mostku („Inna trasa tego mostka odbiera już z tej kolejki.”) |
+| „Utwórz kolejkę, jeśli jej nie ma (trwała)” | z zewnątrz | pole wyboru, domyślnie wyłączone; nazwy zaczynające się od `amq.` nie mogą być tworzone |
+| „Rodzaj tworzonej kolejki” | z zewnątrz, tylko z „Utwórz kolejkę…” | „Replikowana (quorum)” (domyślnie), „Klasyczna” |
+| „Ile wiadomości mostek pobiera naraz” | z zewnątrz | 1-2000, domyślnie 500 (prefetch) |
+
+Trasa RabbitMQ nie ma wyboru potwierdzania (QoS): trasa „na zewnątrz” zawsze
+publikuje z potwierdzeniami brokera, a trasa „z zewnątrz” potwierdza „Po zapisie
+w topiku” (kreator pokazuje to jako tekst, nie jako pole).
+
+W „Zaawansowane ustawienia trasy” (zwinięte; rozwijają się same, gdy trasa
+„na zewnątrz” ma któreś z trzech pierwszych pól):
+
+| Pole | Dla kierunku | Wartości |
+| --- | --- | --- |
+| „Wyrażenie miejsca docelowego” | na zewnątrz | opcjonalne wyrażenie CEL; MQTT: temat każdej wiadomości, RabbitMQ: jej klucz trasowania; ma pierwszeństwo przed polem miejsca (rozdział „Mapowanie i wyrażenia”) |
+| „Dodane nagłówki” | na zewnątrz | opcjonalnie, jeden w linii: `nazwa = wyrażenie CEL`, np. `zrodlo = 'tentaflow'` |
+| „Wysyłaj nagłówki pochodzenia” | na zewnątrz | pole wyboru, domyślnie wyłączone |
+| „Typ treści” | na zewnątrz | „Taki jak w topiku” albo „Stały” z polem „Stały typ treści” |
+| „Największa liczba przejść” | wszystkie | 1-32, domyślnie 3 |
+| „Zezwól na echo” | wszystkie | pole wyboru, domyślnie wyłączone |
+
+Poza tą sekcją, na końcu okna „Zmień trasę w <nazwa>” (tylko dla zapisanej
+trasy; nowa trasa jest zawsze włączona), jest pole wyboru „Trasa włączona”
+(podpowiedź: „Wyłączona trasa nie przesyła wiadomości, a pozostałe trasy mostka
+działają dalej.”). Opisuje je podrozdział „Włączanie i wyłączanie trasy”.
 
 ### Trasa „na zewnątrz”
 
-- **Miejsce.** Wiadomość jest publikowana na wskazany temat MQTT.
+- **Miejsce.** Wiadomość jest publikowana na wskazany temat MQTT. Jeśli trasa
+  ma „Wyrażenie miejsca docelowego”, temat każdej wiadomości wylicza to wyrażenie
+  (ma pierwszeństwo przed polem „Miejsce w drugim systemie”; gdy pole jest
+  puste, wyrażenie jest jedynym źródłem tematu). Wynik, który nie jest
+  poprawnym tematem (znaki `+`, `#`, `$` na początku, pusty), jest błędem
+  trwałym tej jednej wiadomości.
 - **Potwierdzanie** to poziom QoS MQTT: „Bez potwierdzania” = QoS 0, „Co
   najmniej raz” = QoS 1 (domyślnie), „Dokładnie raz” = QoS 2. Mostek przesuwa
   offset odbiorcy w TentaBus dopiero po potwierdzeniu przez serwer: dla QoS 1
@@ -272,8 +492,11 @@ domyślnie 3) i „Zezwól na echo”.
   użytkownika (tekst; bajty nie będące UTF-8 jako `base64:<base64>`), typ
   treści jako „content type”, `correlation-id` jako „correlation data”. **W MQTT
   3.1.1 nagłówków nie ma w ogóle** (ani `tf-msg-id`, ani typu treści).
-- Nagłówki proweniencji `tf.*` (kto, organizacja, pochodzenie) nie wychodzą na
-  zewnątrz. Mostek dopisuje własne: `tf-msg-id`, `tf-bridge-origin`, `tf-hops`.
+- Nagłówki proweniencji `tf.*` (kto, organizacja, pochodzenie) **domyślnie** nie
+  wychodzą na zewnątrz; wychodzą tylko z włączonym polem „Wysyłaj nagłówki
+  pochodzenia” (rozdział „Mapowanie i wyrażenia”). Mostek zawsze dopisuje
+  własne: `tf-msg-id`, `tf-bridge-origin`, `tf-hops`. „Dodane nagłówki” też
+  idą jako właściwości użytkownika MQTT 5.
 
 ### Trasa „z zewnątrz”
 
@@ -306,6 +529,141 @@ domyślnie 3) i „Zezwól na echo”.
   topiku (od co najmniej sekundy stabilnej roli). Na pozostałych nodach ma stan
   „Gotowy”. Trasa „na zewnątrz” działa na każdym nodzie, który prowadzi
   jakąkolwiek partycję topiku, i czyta tylko te partycje.
+- **Klucz wiadomości** (pole „Klucz wiadomości”, także dla MQTT): wiadomość z
+  MQTT nie ma klucza, więc domyślnie („Bez klucza”) trafia do topiku bez klucza.
+  „Wyliczony z wiadomości (wyrażenie)” wylicza klucz wyrażeniem CEL nad
+  `{payload, key, headers, topic, partition, offset}`; wynik musi być tekstem
+  albo liczbą, a wyrażenie, którego wynik nie jest ani jednym, ani drugim (na
+  przykład brakujące pole), jest błędem mapowania tej wiadomości
+  (`dlq.bridge_reason=mapping`).
+
+### Trasa RabbitMQ „na zewnątrz”
+
+- **Miejsce.** Wiadomość jest publikowana na giełdę z „Giełda (exchange)” z
+  kluczem trasowania z „Klucz trasowania (routing key)”. Puste pole giełdy to
+  giełda domyślna (`""`): RabbitMQ kieruje wtedy wiadomość do kolejki o nazwie
+  równej kluczowi trasowania, więc klucz jest wymagany („Przy giełdzie domyślnej
+  podaj klucz trasowania (nazwę kolejki) albo wyrażenie miejsca docelowego.”).
+  „Wyrażenie miejsca docelowego” (zaawansowane ustawienia trasy), jeśli jest
+  ustawione, wylicza klucz trasowania każdej wiadomości i ma pierwszeństwo
+  przed polem „Klucz trasowania (routing key)”; giełda zostaje ta z pola.
+  Wynik dłuższy niż 255 bajtów albo z bajtem NUL jest błędem trwałym tej jednej
+  wiadomości. Giełdy mostek nie tworzy i z niczym nie wiąże.
+- **Potwierdzenia wydawcy.** Kanał trasy działa w trybie potwierdzeń: mostek
+  przesuwa offset odbiorcy w TentaBus dopiero po potwierdzeniu (`basic.ack`) od
+  brokera. Wiadomości są trwałe (`delivery_mode=2`). Partia idzie jednym
+  przebiegiem w kolejności topiku, a wynik jest oceniany dla każdej wiadomości:
+  - **ack bez zwrotu** - dostarczona, offset może iść dalej,
+  - **nack** od brokera (np. wewnętrzny błąd brokera albo kolejka z
+    przepełnieniem `reject-publish`) - **ponowienie**: wiadomość i wszystkie
+    po niej w tej partycji czekają, mostek ponawia z odstępem w pierwotnej
+    kolejności, połączenie zostaje, trasa pokazuje stan „Ponawia połączenie”
+    i ostatni błąd „Nie udało się wysłać wiadomości” (`send`), nic nie trafia
+    do „Nieprzetworzonych”,
+  - **zwrot (unroutable)** - patrz „Odkładaj wiadomość…” niżej,
+  - brak potwierdzenia w „Czasie na odpowiedź” albo zamknięcie kanału -
+    ponowienie z nowym kanałem; zamknięcie kanału przez błąd trasy
+    (`exchange_not_found`, `topic_not_authorized` i podobne) dotyczy tylko tej
+    trasy, a nie połączenia ani innych tras.
+- **„Odkładaj wiadomość, której żadna kolejka nie przyjmie”** (`mandatory`,
+  domyślnie włączone). Wiadomość, do której giełda nie znalazła żadnej kolejki
+  (zła nazwa kolejki przy giełdzie domyślnej, brak powiązania giełdy z
+  kolejką), broker zwraca nadawcy (`basic.return`, kod 312). Mostek traktuje to
+  jako błąd trwały tej wiadomości: liczy próby według ustawień topiku
+  (`max_delivery_attempts` i odstęp, jak dla innych błędów trwałych), a po ich
+  wyczerpaniu odkłada kopię do **„Nieprzetworzonych”** (`dlq.reason=
+  bridge_delivery_failed`, w szczegółach błędu jest `unroutable: no queue took
+  the message (312)`) i idzie dalej. Zwrot jest przypisywany do
+  wiadomości po jej `message_id`, nie po kolejności potwierdzeń; zwrot, którego
+  nie da się przypisać do żadnej wiadomości partii, powoduje ponowienie
+  potwierdzonych wiadomości (`unverified_return`), a nie uznanie ich za
+  dostarczone. **Po wyłączeniu pola RabbitMQ po cichu wyrzuca takie
+  wiadomości, a mostek uznaje je za dostarczone**: przy giełdzie domyślnej
+  literówka w nazwie kolejki oznacza wtedy utratę danych bez śladu.
+- **Nagłówek `message_id` i deduplikacja.** Każda wiadomość dostaje
+  `message_id` (właściwość AMQP) oraz nagłówek `tf-msg-id` o tej samej
+  wartości: `<8 znaków id instancji>/<topik>/<partycja>/<offset>`. Wartość jest
+  stała dla danej wiadomości, więc odbiorca deduplikuje po niej duplikaty
+  powstałe po zerwaniu połączenia lub zmianie lidera partycji. Pozostałe
+  właściwości: `content_type` (według „Typu treści”), `correlation_id` (gdy
+  dłuższy niż 255 bajtów, idzie tylko jako nagłówek `correlation-id`),
+  nagłówki według „Nagłówków wiadomości” jako ciągi bajtów bez zmian
+  (bez base64). „Dodane nagłówki” idą tak samo, jako ciągi bajtów. Nagłówki
+  proweniencji `tf.*` domyślnie nie wychodzą na zewnątrz (wychodzą z polem
+  „Wysyłaj nagłówki pochodzenia”); mostek zawsze dopisuje `tf-bridge-origin` i
+  `tf-hops` (ochrona przed pętlą).
+- **Kolejność** jest zachowana w obrębie partycji topiku: jedna trasa używa
+  jednego kanału, offset przesuwa się tylko do końca nieprzerwanego prefiksu
+  potwierdzonych wiadomości, a wiadomości dostarczone już za wiadomością, która
+  zatrzymała partycję, nie są wysyłane drugi raz po ponowieniu. Między
+  partycjami kolejności nie ma.
+- **Wiadomość, której nie da się wysłać** (nazwa giełdy, klucz trasowania,
+  typ treści, nazwa nagłówka albo `message_id` dłuższe niż 255 bajtów lub z
+  bajtem NUL) jest błędem trwałym tej jednej wiadomości (próby, potem
+  „Nieprzetworzone”). Wiadomość większa niż limit brokera (`max_message_size`)
+  zamyka kanał błędem 406 i trasa zgłasza `message_too_large`; ustaw wtedy
+  „Największa wiadomość (bajty)” na wartość nie większą niż limit brokera, a
+  większe wiadomości trafią do „Nieprzetworzonych” przed wysłaniem.
+
+### Trasa RabbitMQ „z zewnątrz”
+
+- **Kolejka.** Mostek odbiera z kolejki z pola „Kolejka” jednym konsumentem na
+  trasę, na kanale połączenia sterującego, z ustawieniem „Ile wiadomości mostek
+  pobiera naraz” (`prefetch`, 1-2000, domyślnie 500): broker nie wysyła więcej
+  niepotwierdzonych wiadomości. Pamięć trasy rośnie z prefetchem i rozmiarem
+  wiadomości (prefetch × wiadomość), a RabbitMQ nie ogranicza prefetchu w
+  bajtach; przy dużych wiadomościach zmniejsz prefetch.
+- **„Utwórz kolejkę, jeśli jej nie ma (trwała)”.** Bez tego kolejka musi już
+  istnieć (brak: `queue_not_found`). Z tą opcją mostek najpierw sprawdza
+  deklaracją pasywną, czy kolejka jest, i **tylko gdy broker odpowie, że jej
+  nie ma**, tworzy ją jako trwałą (`durable`, bez auto-usuwania, nie
+  wyłączną) z argumentami `x-queue-type` (**„Replikowana (quorum)”** albo
+  **„Klasyczna”** z pola „Rodzaj tworzonej kolejki”, domyślnie quorum) i
+  `x-single-active-consumer=true`. Istniejącej kolejki mostek **nigdy** nie
+  deklaruje ponownie ani nie zmienia, więc inne argumenty istniejącej kolejki
+  nie powodują błędu. Pojedynczy aktywny konsument zachowuje kolejność, gdy
+  przez chwilę dwa nody miałyby tę samą trasę (zmiana lidera); na kolejce
+  istniejącej, utworzonej bez tej opcji, taka chwila może przemieszać kolejność
+  (zasada „co najmniej raz” pozostaje).
+- **Klucz wiadomości** (pole „Klucz wiadomości”): „Identyfikator wiadomości”
+  (domyślnie) daje wiadomości w topiku klucz równy `message_id` nadanemu przez
+  nadawcę w RabbitMQ (bez `message_id` klucza nie ma), „Bez klucza” pomija
+  klucz, „Wyliczony z wiadomości (wyrażenie)” liczy go wyrażeniem jak w MQTT.
+  `ext.src_id` to `message_id` nadawcy, a gdy go brak, `<kolejka>#<czas
+  startu>-<licznik>`, unikalne dla dostarczenia.
+- **Nagłówki wiadomości z zewnątrz**: nagłówki AMQP (ciągi bez zmian, liczby,
+  logiczne, znaczniki czasu i dziesiętne jako tekst, tablice i tabele, w tym
+  `x-death`, jako JSON), `content-type`, `amqp.exchange`, `amqp.routing_key`
+  oraz `amqp.redelivered=1`, gdy broker oznaczył wiadomość jako powtórzoną.
+  Nagłówki zaczynające się od `tf` dostają przedrostek `ext.`; `ext.source` to
+  `amqp://<serwer>` + vhost + `/<kolejka>`, np. `amqp://rabbit/tf/kolejka` dla
+  vhosta `/tf` i `amqp://rabbit//kolejka` dla `/`; `correlation-id` pochodzi z
+  właściwości `correlation_id`. Nagłówki `tf.*` stempluje TentaBus, jak dla
+  MQTT.
+- **Potwierdzenie po zapisie (co najmniej raz).** Mostek potwierdza wiadomość
+  brokerowi (`basic.ack`) dopiero, gdy TentaBus ma ją zapisaną w topiku albo
+  odłożoną do „Nieprzetworzonych”. Potwierdzenia idą w kolejności odbioru
+  (jedno zbiorcze dla nieprzerwanego początku, inaczej pojedyncze). Przerwane
+  połączenie przed potwierdzeniem oznacza, że broker odda wiadomość ponownie
+  (z `amqp.redelivered`), a w topiku powstanie **duplikat**; mostek nie ma
+  własnego klucza idempotencji, więc w razie potrzeby ustaw w topiku
+  `idempotency_key` po stabilnym polu treści. Po utracie prowadzenia partycji 0
+  trasa kończy konsumenta i zamyka kanał, a broker kolejkuje niepotwierdzone
+  wiadomości z powrotem.
+- **Odrzucenie przez topik.** Przy „Odłóż do Nieprzetworzonych” mostek zapisuje
+  kopię w „Nieprzetworzonych”, po czym odrzuca wiadomość w brokerze
+  (`basic.nack` bez ponownego kolejkowania). **Wiadomość znika wtedy z kolejki
+  RabbitMQ** albo idzie do jej giełdy martwych listów (DLX), jeśli kolejka ją
+  ma; zachowaj kopię z „Nieprzetworzonych”. Przy „Porzuć” wiadomość jest
+  potwierdzana i liczona jako porzucona.
+- **Mostek nigdy nie usuwa kolejek** ani giełd, także tych, które sam utworzył:
+  usunięcie trasy lub mostka zostawia kolejkę w RabbitMQ z jej wiadomościami;
+  odbiorca kończy tylko swój konsument. Usuń kolejkę ręcznie, gdy jej nie
+  potrzebujesz.
+- **Zniknięcie kolejki w trakcie pracy** (usunięta w RabbitMQ): trasa zgłasza
+  `queue_not_found`, ponawia sama i rusza po ponownym utworzeniu kolejki.
+- **Placement.** Jak dla MQTT: jeden node, lider partycji 0 topiku. Dwie trasy
+  „z zewnątrz” jednego mostka nie mogą odbierać z tej samej kolejki.
 
 ### Od czego startuje trasa „na zewnątrz”
 
@@ -316,7 +674,7 @@ topiku.” Dokładnie:
 - Odbiorca trasy (grupa) zaczyna od pierwszej wiadomości zapisanej od chwili
   dodania trasy minus 5 s zapasu na rozbieżność zegarów. Wiadomości
   opublikowane po dodaniu trasy są wysłane także wtedy, gdy mostek jest
-  wstrzymany albo jego klucz wyłączony.
+  wstrzymany, jego klucz wyłączony albo sama trasa wyłączona.
 - Jeśli żadna taka wiadomość jeszcze nie istnieje, start jest na końcu topiku.
 - To samo dotyczy **zmiany topiku lub kierunku** istniejącej trasy: trasa dostaje
   nową chwilę startu i nowego odbiorcę.
@@ -328,6 +686,48 @@ topiku.” Dokładnie:
   zaczęła się przed chwilą startu (poza zapasem 5 s), jest pominięta w całości.
   Kilka sekund wiadomości może zostać odczytanych dwa razy (duplikaty), a nie
   zgubionych.
+
+**Zmiana miejsca, od którego trasa czyta.** Robi się to w zakładce
+**„Odbiorcy”** TentaBus, nie na stronie mostka (sekcja „Zaawansowane” mostka
+tylko o tym przypomina). Grupa trasy jest tam widoczna jako „Mostek <mostek> ·
+trasa <topik> → <miejsce>” (rozdział „Nazwy grup odbiorców trasy „na
+zewnątrz””). Po otwarciu odbiorcy sekcja „Miejsce czytania” pokazuje partycje,
+a przycisk „Przesuń” w wierszu partycji otwiera okno „Przesuń miejsce czytania”
+z wyborem: „Od najstarszej zachowanej wiadomości”, „Od najnowszej wiadomości”,
+„Od wybranego numeru” albo „Od wybranej chwili”. Okno przed zapisem liczy, ile
+wiadomości zostanie przeczytanych ponownie albo pominiętych. Przesuwać może
+administrator topiku trasy (bez osobnych zasad dostępu topiku: administrator
+instancji), a na nodzie, który prowadzi topik. Odbiorca trasy jest zwykłą
+grupą, więc to jest to samo okno co dla każdego innego odbiorcy; jego skutek na
+działającej trasie mostka nie był sprawdzany osobno.
+
+### Włączanie i wyłączanie trasy
+
+Pojedynczą trasę wyłącza się w oknie „Zmień trasę w <nazwa>” polem „Trasa
+włączona” (tabela „Trasy” pokazuje to w kolumnie „Włączona”). Zapis działa
+od razu, ale jak każda zmiana konfiguracji mostka restartuje jego pompy i
+połączenie, więc także pozostałe trasy mostka na chwilę się przełączają.
+
+- Wyłączona trasa nie ma pompy: nic nie wysyła ani nie odbiera, a jej stan w
+  raporcie to „Wstrzymany” (`bridge_disabled`) przy włączonym mostku.
+  Pozostałe trasy mostka i jego połączenie działają dalej. Okno zmiany trasy
+  przypomina o tym przy wyłączaniu.
+- **Trasa „na zewnątrz” włączona z powrotem wznawia od miejsca, w którym
+  stanęła**: jej odbiorca (grupa) zostaje, razem z zapisanym offsetem, a
+  chwila startu trasy się nie zmienia. Zostanie więc wysłane wszystko, co w
+  topiku opublikowano w czasie wyłączenia („Włączenie trasy wznawia ją od
+  ostatniej potwierdzonej wiadomości: zostanie wysłane wszystko, co
+  opublikowano w topiku, gdy była wyłączona.” - ten tekst pokazuje okno przy
+  włączaniu). Zaległość rośnie w TentaBus, więc obowiązuje retencja topiku:
+  przy dłuższym wyłączeniu brakujące wiadomości są pomijane jako `data_gap`.
+- Trasa „z zewnątrz” wyłączona nie odbiera; wiadomości czekają po stronie
+  zewnętrznego serwera (RabbitMQ: w kolejce, MQTT: tak długo, jak trwa sesja
+  serwera, „Czas pamiętania sesji (s)”). Mostek nie kasuje wtedy sesji MQTT, w
+  przeciwieństwie do usunięcia trasy.
+- Wyłączona trasa nie jest sprawdzana w teście połączenia (krok „Miejsca tras”)
+  i nie bierze udziału w wykrywaniu pętli. Liczy się jednak przy unikalności
+  kolejki: „Inna trasa tego mostka odbiera już z tej kolejki.” dotyczy także
+  wyłączonych tras.
 
 ### Nazwy grup odbiorców trasy „na zewnątrz”
 
@@ -370,11 +770,52 @@ Mostek chroni przed wysłaniem wiadomości z powrotem do tego samego topiku:
 
 ### Mapowanie i wyrażenia
 
-Pola „Nagłówki wiadomości” i „Typ treści” to całe mapowanie dostępne w
-interfejsie. Silnik zna też wyrażenia CEL dla klucza, miejsca docelowego i
-dodatkowych nagłówków, ale interfejs nie ma dla nich pól; edycja trasy w GUI
-zachowuje je, jeśli już istnieją w konfiguracji. Przekształcanie treści jest
-poza mostkiem (rozdział „Ograniczenia”).
+Mapowanie w interfejsie tworzą pola: „Nagłówki wiadomości”, „Typ treści”, (dla
+tras „z zewnątrz”, w MQTT i w RabbitMQ) „Klucz wiadomości” z „Wyrażeniem
+klucza” oraz (dla tras „na zewnątrz”) „Wyrażenie miejsca docelowego”, „Dodane
+nagłówki” i „Wysyłaj nagłówki pochodzenia”. Bez pola w interfejsie zostaje tylko
+wyrażenie klucza trasy „na zewnątrz” (`mapping.key`); edycja trasy w GUI
+zachowuje je, jeśli istnieje w konfiguracji. Przekształcanie treści jest poza
+mostkiem (rozdział „Ograniczenia”).
+
+Wyrażenia (CEL, ten sam silnik co `idempotency_key` topiku) są liczone dla każdej
+wiadomości z danych `{payload, key, headers, topic, partition, offset}`:
+`payload` to JSON, a gdy treść nim nie jest, tekst; `headers` to nagłówki
+rekordu jako tekst. Składnię wyrażenia sprawdza zapis trasy (błędne wyrażenie:
+`bus.bridge_mapping_invalid`, „Ustawienia przenoszenia danych w trasie są
+niepoprawne.”). Wynik musi być tekstem albo liczbą; inny (brak pola, wartość
+logiczna, obiekt) jest błędem mapowania tej jednej wiadomości (dla trasy „na
+zewnątrz” błąd trwały: próby, potem „Nieprzetworzone”). Błąd wyrażenia pokazuje
+samo wyrażenie i rodzaj błędu, nigdy wartości z wiadomości.
+
+- **„Wyrażenie miejsca docelowego”** (`mapping.destination`). MQTT: wynik to
+  temat wiadomości; RabbitMQ: jej klucz trasowania (giełda zostaje z pola
+  trasy). Ma pierwszeństwo przed polem miejsca (temat, klucz trasowania); gdy
+  jest puste, obowiązuje pole. Przykłady z podpowiedzi w oknie:
+  `'wyniki/' + payload.oddzial` (MQTT), `'wyniki.' + payload.oddzial` (RabbitMQ).
+  Trasa z wyrażeniem nie wymaga stałego miejsca: formularz przyjmuje puste pole
+  miejsca (MQTT) albo pusty klucz przy giełdzie domyślnej (RabbitMQ). Test
+  połączenia nie sprawdza wtedy statycznego klucza trasowania (krok „Miejsca
+  tras” w rozdziale „Krok 2”).
+- **„Dodane nagłówki”** (`mapping.headers.extra`). Jeden nagłówek w linii:
+  `nazwa = wyrażenie`. Wartość to wynik wyrażenia jako tekst. Nagłówki są
+  dopisywane niezależnie od wyboru „Nagłówki wiadomości” (także przy „Żadne”).
+  **Zastrzeżone nazwy** (`tf.*`, `tf-msg-id`, `tf-bridge-origin`, `tf-hops`)
+  formularz odrzuca („Te nazwy są zarezerwowane: tf.*, tf-msg-id,
+  tf-bridge-origin, tf-hops.”), tak samo powtórzoną nazwę („Nazwa nagłówka
+  występuje dwa razy.”) i linię w złym formacie („Każda linia ma postać: nazwa =
+  wyrażenie.”). Serwer przy zapisie sprawdza tylko składnię wyrażeń; gdyby
+  zastrzeżona nazwa trafiła do konfiguracji inną drogą, każda wiadomość tej trasy
+  byłaby błędem trwałym. W MQTT 3.1.1 nagłówków nie ma, więc dodane nagłówki
+  idą tylko przez MQTT 5.
+- **„Wysyłaj nagłówki pochodzenia”** (`mapping.include_provenance`, domyślnie
+  wyłączone). Włączone, dołącza do wiadomości nagłówki o nazwach zaczynających się
+  od `tf.`, które stempluje TentaBus przy zapisie do topiku (m.in. `tf.actor`
+  i `tf.actor_kind`: kto opublikował, `tf.org`: organizacja, `tf.origin`: skąd).
+  Idą wtedy niezależnie od wyboru „Nagłówki wiadomości”. Wyłączone, zostają
+  wewnątrz TentaFlow. To dane o ludziach i organizacji, więc włączaj je
+  świadomie (rozdział „Bezpieczeństwo i RODO”). W MQTT 3.1.1 nie ma ich jak
+  przenieść.
 
 ## Dane i dostęp: co widzi mostek
 
@@ -452,10 +893,30 @@ raz”, także przy QoS 2 na odcinku do serwera MQTT.
 - Po utracie prowadzenia partycji 0 trasa nie potwierdza niczego i oddaje sesję
   serwerowi, który ponowi wiadomości nowemu liderowi.
 
-**Co zbadano.** Zero strat i zero naruszeń kolejności w testach chaosu
+**RabbitMQ.** Te same zasady „co najmniej raz”, z tymi różnicami, że:
+
+- potwierdzeniem trasy „na zewnątrz” jest `basic.ack` z trybu potwierdzeń
+  wydawcy, a zwrot niepotrafiącej trafić do żadnej kolejki wiadomości
+  (`mandatory`) i nack mają osobne skutki (podrozdział o trasie RabbitMQ na
+  zewnątrz),
+- klucz deduplikacji `tf-msg-id` (i `message_id`) jest **zawsze**, bo AMQP ma
+  nagłówki,
+- zerwanie połączenia w trakcie partii powoduje ponowienie niepotwierdzonych
+  wiadomości (duplikaty możliwe), a przy awarii lidera partycji obowiązuje to
+  samo okno powtórek co w MQTT,
+- trasa „z zewnątrz” potwierdza w brokerze po zapisie w topiku; zerwane
+  połączenie oznacza powtórne dostarczenie przez RabbitMQ z
+  `amqp.redelivered`.
+
+**Co zbadano.** Zero strat i zero naruszeń kolejności w testach chaosu MQTT
 (restarty brokera, `kill -9`, utrata pakietów, opóźnienia, zamrożony broker);
-duplikaty były obecne i oczekiwane. Liczby są w rozdziale „Wydajność i
-gwarancje (pomiary)”.
+duplikaty były obecne i oczekiwane. Dla RabbitMQ istnieją analogiczne testy
+chaosu (restarty brokera, zabicie połączenia sterującego i publikującego,
+zamrożony broker, opóźnienia i reset połączenia, alarm pamięci, kolejka i
+giełda usunięte pod trasą, przeniesienie prowadzenia partycji; plik
+`tentaflow-core/tests/bus_bridge_amqp_chaos.rs`, uruchamiane przez
+`scripts/bus-bridge-gates.sh`); ich wyniki nie są zapisane w tym dokumencie.
+Liczby są w rozdziale „Wydajność i gwarancje (pomiary)”.
 
 ## Nieprzetworzone wiadomości (kolejka błędów)
 
@@ -474,7 +935,7 @@ Nagłówki kopii:
 | `dlq.bridge_id` | identyfikator mostka |
 | `dlq.bridge_route` | identyfikator trasy |
 | `dlq.bridge_direction` | `in` albo `out` |
-| `dlq.bridge_external` | miejsce trasy po drugiej stronie (filtry MQTT trasy „z zewnątrz” połączone przecinkiem albo temat trasy „na zewnątrz”; do 120 znaków; brak, gdy puste) |
+| `dlq.bridge_external` | miejsce trasy po drugiej stronie (MQTT: filtry trasy „z zewnątrz” połączone przecinkiem albo temat trasy „na zewnątrz”; RabbitMQ: kolejka trasy „z zewnątrz” albo `giełda / klucz trasowania` trasy „na zewnątrz”, przy giełdzie domyślnej sam klucz; do 120 znaków; brak, gdy puste) |
 | `dlq.bridge_reason` | tylko przy `bridge_rejected`, patrz niżej |
 | `dlq.error_message` | szczegół (do 4 KiB) |
 | `dlq.source_topic` | topik, z którego (lub do którego) szła wiadomość |
@@ -562,7 +1023,14 @@ przez broker; szczegóły to identyfikatory, nazwy topików, kody stanów i licz
   mostek <nazwa>”): wymaga przepisania nazwy. Usuwa mostek, jego klucz, prawa,
   reguły ukrywania pól dla klucza, zapisane hasła, odbiorców tras (w ciągu
   kilku sekund) i lokalną historię. Topiki i ich wiadomości zostają. Nie da się
-  tego cofnąć.
+  tego cofnąć. **Dla mostka RabbitMQ okno dodaje linię „Kolejki, które mostek
+  utworzył w RabbitMQ, zostają tam: mostek nigdy nie usuwa kolejek.”**: kolejki
+  utworzone przez trasy „z zewnątrz” z „Utwórz kolejkę, jeśli jej nie ma
+  (trwała)” zostają w RabbitMQ razem z wiadomościami (usuń je tam ręcznie, gdy
+  są zbędne); to samo dotyczy usunięcia samej trasy.
+- **Wyłączenie trasy** (pole „Trasa włączona” w oknie „Zmień trasę w <nazwa>”):
+  zatrzymuje tylko tę trasę, bez usuwania odbiorcy ani sesji; patrz „Włączanie
+  i wyłączanie trasy”.
 - **Usunięcie trasy** (okno „Usuń trasę topiku <topik>”): mostek przestaje
   przenosić wiadomości tej trasy; zapisane zostają, a już wysłane zostają u
   odbiorcy. Odbiorca trasy znika. Dla trasy „z zewnątrz” mostek kasuje jej
@@ -589,12 +1057,26 @@ wartość domyślna; wartość spoza zakresu jest odrzucana przy zapisie):
 | „Czas na odpowiedź (ms)” (`request_timeout_ms`) | 30000 | 1000-300000 |
 | „Wiadomości w drodze” (`max_inflight`) | **1000** | 1-10000 |
 
+Ustawienia połączenia RabbitMQ (tabela wyżej dotyczy MQTT; RabbitMQ ma tylko
+trzy z nich, a zakresy są te same):
+
+| Ustawienie (klucz) | Domyślnie | Zakres |
+| --- | --- | --- |
+| „Host wirtualny” (`vhost`) | `/` | 1-255 bajtów, bez znaków sterujących |
+| „Sprawdzanie połączenia (s)” (`heartbeat_s`) | 30 | 5-1200 |
+| „Czas na połączenie (ms)” (`connect_timeout_ms`) | 10000 | 1000-120000 |
+| „Czas na odpowiedź (ms)” (`request_timeout_ms`) | 30000 | 1000-300000 |
+
+Ustawienie spoza zakresu jest odrzucane przy zapisie. Okno potwierdzeń
+wydawcy RabbitMQ to partia trasy „na zewnątrz” („Wiadomości w jednej porcji”,
+domyślnie 1000), a pole „Wiadomości w drodze” nie istnieje.
+
 Limity trasy (pole puste = wartość domyślna; wartość spoza zakresu jest
 **przycinana** do zakresu, nie odrzucana; wymagana liczba całkowita):
 
 | Ustawienie (klucz) | Domyślnie | Zakres |
 | --- | --- | --- |
-| „Limit wiadomości w drodze” (`max_inflight_msgs`, partia) | **1000** | 1-10000 |
+| „Wiadomości w jednej porcji” (`max_inflight_msgs`, partia) | **1000** | 1-10000 |
 | „Bajty w drodze” (`max_inflight_bytes`, w bajtach) | 8 MiB | 1-64 MiB |
 | „Największa wiadomość (bajty)” (`max_msg_bytes`) | 8 MiB | 1 bajt - 64 MiB |
 
@@ -603,7 +1085,7 @@ Co to oznacza:
 - „Wiadomości w drodze” to okno potwierdzeń: ile wiadomości QoS 1 i 2 czeka
   jednocześnie na potwierdzenie. W MQTT 5 jest zmniejszane do „Receive Maximum”
   zgłoszonego przez serwer.
-- „Limit wiadomości w drodze” to największa partia wiadomości czytana z topiku
+- „Wiadomości w jednej porcji” to największa partia wiadomości czytana z topiku
   i wysyłana jednym obrotem pompy.
 - „Bajty w drodze” to twardy budżet pamięci jednej pompy (odczyt z topiku i
   odbiór z serwera nie przekroczą go).
@@ -628,7 +1110,10 @@ Inne limity:
 | Trasy „na zewnątrz” | każda zajmuje jedną grupę odbiorców z limitu grup organizacji (domyślnie 1000); po przekroczeniu trasa zgłasza błąd `open_consumer` |
 | Nazwa mostka | 1-48 znaków `a-z`, `0-9`, `-` |
 | Adresów serwera w mostku | 16 |
-| Filtrów tematów w trasie „z zewnątrz” | 32 |
+| Filtrów tematów w trasie „z zewnątrz” (MQTT) | 32 |
+| „Ile wiadomości mostek pobiera naraz” (RabbitMQ, `prefetch`) | 1-2000, domyślnie 500 |
+| Nazwa giełdy, klucz trasowania, kolejka, vhost (RabbitMQ) | 255 bajtów, bez znaków sterujących; ten sam limit 255 bajtów mają nazwa nagłówka, typ treści i `message_id` wysyłanej wiadomości |
+| Połączeń AMQP na mostek i node (RabbitMQ) | 2 (sterujące i publikujące; publikujące dopiero po pierwszej wysyłce) |
 | Rozmiar konfiguracji (jedna sekcja) | 256 KiB |
 | Rozmiar hasła lub klucza | 64 KiB |
 | „Największa liczba przejść” | 1-32 (domyślnie 3) |
@@ -654,23 +1139,33 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
 - **Sekrety w klastrze** nie idą księgą zmian (ledgerem), tylko osobno, zapieczętowane
   dla każdego odbiorcy, i trafiają wyłącznie na nody, które trzymają jakąkolwiek
   partycję instancji mostka (lider, replika albo ISR). Node bez partycji instancji
-  nie dostaje sekretu i nie uruchomi pompy. Zmiana adresu serwera usuwa
-  zapisane sekrety (rozdział „Strona mostka”).
-- **TLS**: biblioteka rustls z dostawcą `ring`, minimum TLS 1.2. Bez odcisku
+  nie dostaje sekretu i nie uruchomi pompy. Zmiana adresu serwera lub listy
+  serwerów usuwa zapisane sekrety (rozdziały „Strona mostka” i „Kilka
+  serwerów”).
+- **TLS**: biblioteka rustls z dostawcą `ring`, minimum TLS 1.2, które
+  administrator może podnieść do 1.3 polem „Najniższa wersja TLS” (to samo dla
+  MQTT i RabbitMQ, w tym odcisk klucza publicznego). Bez odcisku
   serwer jest weryfikowany (łańcuch i nazwa) względem podanego CA, a bez niego
   względem urzędów systemu. Z odciskiem i bez CA mostek sprawdza wyłącznie klucz
   publiczny serwera - łańcuch i nazwa nie są wtedy sprawdzane. Z odciskiem i CA
-  sprawdzane jest jedno i drugie. Mostek nie wysyła SNI (łączy się po adresie IP
-  po sprawdzeniu adresów); weryfikacja używa skonfigurowanej nazwy. Serwer,
-  który wybiera certyfikat po SNI, odpowie certyfikatem domyślnym; jeśli nie
-  pasuje do nazwy, test pokaże „Certyfikaty są nieprawidłowe.” (bez podpowiedzi
-  o SNI). Podpowiedź o SNI pojawia się tylko, gdy serwer zerwie samo
-  uzgadnianie TLS.
+  sprawdzane jest jedno i drugie. **MQTT:** mostek nie wysyła SNI (łączy się po
+  adresie IP po sprawdzeniu adresów); weryfikacja używa skonfigurowanej nazwy.
+  Serwer, który wybiera certyfikat po SNI, odpowie certyfikatem domyślnym;
+  jeśli nie pasuje do nazwy, test pokaże „Certyfikaty są nieprawidłowe.” (bez
+  podpowiedzi o SNI). Podpowiedź o SNI pojawia się tylko, gdy serwer zerwie samo
+  uzgadnianie TLS. **RabbitMQ:** mostek wysyła SNI z nazwą serwera z konfiguracji
+  (pole „Nazwa serwera w certyfikacie”, a gdy puste, adres), więc to ograniczenie
+  go nie dotyczy, a test nie dodaje podpowiedzi o SNI. Hasło loginu jest
+  przekazywane bibliotece klienta AMQP w pamięci procesu na czas życia
+  połączenia; mostek nie ma jak wyzerować tej kopii po rozłączeniu.
 - **Dane opuszczają system.** Trasa „na zewnątrz” wysyła treść wiadomości do
   zewnętrznego serwera; po stronie administratora jest podstawa prawna tego
   przekazania i zabezpieczenie po drugiej stronie. Użyj reguł ukrywania pól dla
   klucza mostka (maska, hasz, ukrycie) zamiast „widzi wszystko”. Pamiętaj, że
-  topik bez żadnych reguł ukrywania pól wysyła mostkowi pełne dane.
+  topik bez żadnych reguł ukrywania pól wysyła mostkowi pełne dane. Z włączonym
+  „Wysyłaj nagłówki pochodzenia” poza TentaFlow wychodzą też nagłówki `tf.*`
+  (kto i z jakiej organizacji opublikował wiadomość); domyślnie zostają w
+  środku.
 - **Nieprzetworzone** zawierają kopię treści wiadomości (z regułami ukrywania
   topiku źródłowego). Traktuj je jak dane źródłowe: retencja, dostęp i
   usuwanie według polityki topiku. Wyjątek: wiadomość z zewnątrz większa niż
@@ -678,7 +1173,13 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
 - **Logi i audyt** nie zawierają treści wiadomości ani sekretów. Teksty błędów
   są budowane ze stałych kodów, nie z tego, co odesłał serwer (serwer mógłby
   zacytować wysłane dane). Błąd wyrażenia mapowania pokazuje wyrażenie i rodzaj
-  błędu, ale nie wartości z wiadomości.
+  błędu, ale nie wartości z wiadomości. **Logi nie zawierają treści wiadomości
+  RabbitMQ.** Biblioteka klienta AMQP (`lapin`) potrafi zapisać w logu
+  zwróconą przez broker wiadomość z treścią i nagłówkami, a na poziomie `trace`
+  całe ramki; dlatego serwer ustawia na stałe `lapin=warn` i
+  `lapin::returned_messages=error`, a te dyrektywy są dopisywane po `RUST_LOG` i
+  wygrywają z nim (także przy `RUST_LOG=trace` albo `lapin=trace`). Wiadomość
+  niedostarczalna sterownik zgłasza sam, bez jej treści.
 - **Środowisko Prod**: połączenie bez szyfrowania wymaga potwierdzenia, zapisanego w audycie.
 - **Adresy**: reguły z rozdziału „Krok 2” chronią przed użyciem mostka do
   skanowania sieci i dostępu do usług metadanych chmury.
@@ -734,7 +1235,7 @@ mostka ma pierwszeństwo przed stanem trasy.
 | „Brak klucza mostka” (`key_missing`) | klucz zniknął albo nie jest kluczem mostka; usuń mostek i utwórz od nowa |
 | „Wstrzymany przez administratora” (`paused_by_admin`) | odbiorca trasy wstrzymany w „Odbiorcach”; wznów go |
 | „Inne środowisko” (`environment_mismatch`) | kody `bridge_environment_mismatch` („Mostek jest ze środowiska „<…>”, a ten node działa w środowisku „<…>”.”) albo `topic_environment_mismatch` („Topik jest ze środowiska …”) |
-| „Błędna konfiguracja” (`config_invalid`) | popraw ustawienia; także „Klucz mostka nie ma prawa do topiku” (`access_denied`) |
+| „Błędna konfiguracja” (`config_invalid`) | popraw ustawienia; także „Klucz mostka nie ma prawa do topiku” (`access_denied`) oraz błędy RabbitMQ, których ponawianie nie naprawi: `vhost_not_allowed`, `exchange_not_found`, `queue_not_found`, `declare_mismatch`, `topic_not_authorized`, `message_too_large`, `route_invalid` (patrz „Błędy trasy”). Trasa ponawia próbę sama i rusza, gdy naprawisz brakujące miejsce lub prawo po stronie brokera |
 | „Brak obsługi rodzaju” (`driver_unavailable`) | ten node nie ma sterownika tego rodzaju; zaktualizuj aplikację |
 | „Czeka na kopie topiku” (`waiting_for_replication`) | replikacja jeszcze nie ruszyła albo topiki tras nie mają kompletu kopii |
 | „Brak raportu” | żaden node nie zgłosił stanu w ostatniej minucie |
@@ -750,10 +1251,10 @@ mostka ma pierwszeństwo przed stanem trasy.
 | „Nie udało się nawiązać szyfrowanego połączenia” | `tls_handshake` | strony nie uzgodniły parametrów (brak SNI, wersja) |
 | „Ustawienia certyfikatów są nieprawidłowe” | `tls_invalid` | błędny PEM, klucz zaszyfrowany hasłem, brak zaufanych urzędów |
 | „Serwer jest niedostępny”, „Błąd sieci”, „Serwer nie odpowiedział na czas”, „Połączenie zostało zamknięte” | `server_unavailable`, `network`, `timeout`, `closed` | problemy sieci lub serwera; mostek ponawia sam |
-| „Serwer nie pozwala na to miejsce” | `topic_not_authorized` | ACL brokera odrzuca temat lub filtr |
+| „Serwer nie pozwala na to miejsce” | `topic_not_authorized` | MQTT: ACL brokera odrzuca temat lub filtr. RabbitMQ: użytkownik nie ma prawa do giełdy lub kolejki (zapis, odczyt albo tworzenie; patrz „Uprawnienia w RabbitMQ”); dotyczy tylko tej trasy, nie liczy się do „Odmowy logowania” |
 | „Serwer odrzucił subskrypcję” | `subscribe_refused` | filtr odrzucony |
 | „Serwer przyznał słabsze potwierdzanie niż trzeba” | `subscribe_downgraded` | broker obniżył QoS subskrypcji |
-| „Wiadomość jest za duża dla serwera” | `message_too_large` | wiadomość większa niż limit pakietu (MQTT 3.1.1 nie pozwala jej pominąć: trasa stoi, dopóki nie usuniesz jej na serwerze) |
+| „Wiadomość jest za duża dla serwera” | `message_too_large` | MQTT: wiadomość większa niż limit pakietu (MQTT 3.1.1 nie pozwala jej pominąć: trasa stoi, dopóki nie usuniesz jej na serwerze). RabbitMQ: wiadomość większa niż `max_message_size` brokera; ustaw „Największa wiadomość (bajty)” na wartość nie większą niż limit brokera |
 | „Wiadomości zostały pominięte, bo nie dało się ich wysłać” | `source_dropped` | QoS 0 przepełnił skrzynkę albo wiadomości z filtru, którego trasa już nie ma |
 | „Klucz mostka nie ma prawa do topiku” | `access_denied` | prawa klucza wynikają z tras; sprawdź trasę i reguły |
 | „Topik nie istnieje” | `topic_missing` | topik usunięty |
@@ -772,6 +1273,69 @@ mostka ma pierwszeństwo przed stanem trasy.
 
 Nieznany kod jest pokazywany jako „Błąd połączenia”.
 
+#### Kiedy „Ostatni błąd” znika
+
+Ostatni błąd trasy znika dopiero wtedy, gdy mostek ma dowód, że jego przyczyna
+ustała; sam powrót stanu do „Działa” błędu nie kasuje. Błędy dzielą się na trzy
+rodzaje:
+
+| Rodzaj | Przykłady | Kiedy znika |
+| --- | --- | --- |
+| Błąd połączenia | logowanie (`auth_refused`), sieć (`network`, `server_unavailable`), TLS, host wirtualny (`vhost_not_allowed`), `protocol`, `timeout`, `closed`; `send`, gdy sterownik uznał połączenie za podejrzane | gdy trasa znów łączy się z serwerem. Trasa „na zewnątrz” kasuje go po udanym połączeniu, jeszcze przed odczytem z topiku, więc **także bez żadnego ruchu** (pusty topik, brak nowych wiadomości). Trasa „z zewnątrz” kasuje go po pierwszym udanym odbiorze (także pustym) |
+| Błąd trasy | brak prawa do giełdy lub kolejki (`topic_not_authorized`), brak giełdy lub kolejki (`exchange_not_found`, `queue_not_found`), `declare_mismatch`, `queue_locked`, `broker_blocked`, `message_too_large`, `route_invalid`, `send` w pozostałych przypadkach, błąd zapisu do topiku (`publish`) | tylko gdy trasa pokaże, że działa. Trasa „na zewnątrz”: po dostarczeniu wiadomości (serwer ją przyjął). Trasa „z zewnątrz”: po udanym odbiorze (kolejka lub subskrypcja otwarta, trasa odbiera; nie musi przyjść żadna wiadomość) albo po zapisaniu wiadomości do topiku. Samo odnowione połączenie go nie kasuje, bo serwer mógł nadal odmawiać dostępu do tego miejsca |
+| Zdarzenie | `bridge_rejected`, `bridge_delivery_failed`, `mapping`, `payload_too_large`, `source_dropped`, `delivery`, `delivery_failure`, `fetch`, `open_consumer`, `topic`, `topic_missing`, `access_denied`, `environment` | nie znika po powrocie połączenia ani po dostarczeniu wiadomości: zostaje jako ostatni błąd, dopóki nie zastąpi go nowszy. Tak jak dotąd |
+
+Dostarczenie wiadomości jest też dowodem, że połączenie działa, więc kasuje błędy
+obu pierwszych rodzajów. Podział błędów MQTT na połączenie i trasę nie jest tu
+wyliczony: dotyczy go ta sama zasada, ale tabela wymienia tylko kody, które
+sprawdzono w kodzie RabbitMQ i we wspólnych pompach.
+
+#### Nowe kody RabbitMQ i co zrobić
+
+Kod i napis w kolumnie „Ostatni błąd”; stan trasy w nawiasie.
+
+| Kod i napis | Znaczenie i co zrobić |
+| --- | --- |
+| `vhost_not_allowed`: „Brak dostępu do hosta wirtualnego” (stan „Błędna konfiguracja”) | Broker odmówił otwarcia vhosta (kod 530): vhost z pola „Host wirtualny” nie istnieje albo użytkownik nie ma do niego żadnego prawa. Login i hasło zostały przyjęte. Popraw nazwę vhosta albo nadaj użytkownikowi prawa w tym vhoście; mostek ponawia sam. Test połączenia pokazuje ten błąd w kroku „Połączenie” jako „Ustawienia są błędne.” |
+| `exchange_not_found`: „Serwer nie ma takiej giełdy” (stan „Błędna konfiguracja”) | Trasa „na zewnątrz” publikuje na giełdę, której nie ma w vhoście (broker zamyka kanał trasy, kod 404). Utwórz giełdę albo popraw nazwę w trasie. Dotyczy tylko tej trasy; inne trasy i połączenie działają. Trasa rusza sama po utworzeniu giełdy. Mostek nie tworzy giełd |
+| `queue_not_found`: „Serwer nie ma takiej kolejki” (stan „Błędna konfiguracja”) | Trasa „z zewnątrz” nie znajduje kolejki (404), a „Utwórz kolejkę, jeśli jej nie ma (trwała)” jest wyłączone; albo kolejkę usunięto w trakcie pracy. Utwórz kolejkę, popraw nazwę albo włącz tworzenie. Trasa rusza sama |
+| `declare_mismatch`: „Kolejka istnieje z innymi ustawieniami” (stan „Błędna konfiguracja”) | Broker odpowiedział 406 na utworzenie kolejki. Mostek nie deklaruje ponownie istniejącej kolejki (najpierw sprawdza ją deklaracją pasywną), więc to się zdarza tylko wtedy, gdy kolejka pojawiła się w RabbitMQ między sprawdzeniem a utworzeniem, z innymi argumentami niż `x-queue-type` i `x-single-active-consumer`. Wyłącz „Utwórz kolejkę…” i użyj kolejki, która już jest, albo usuń rozbieżną kolejkę w RabbitMQ |
+| `queue_locked`: „Kolejkę trzyma na wyłączność inne połączenie” (stan „Ponawia połączenie”) | Kolejka jest wyłączna (`exclusive`) i należy do innego połączenia (405). Mostek ponawia z odstępem; zwolnij kolejkę albo wskaż inną. Mostek nie tworzy kolejek wyłącznych. Test połączenia zgłasza to samo w kroku „Miejsca tras” jako `queue_locked` („Kolejkę trzyma na wyłączność inne połączenie.”). Kod wynika z mapowania odpowiedzi 405 i z testów jednostkowych; nie był wywołany na prawdziwym brokerze |
+| `broker_blocked`: „Serwer wstrzymał przyjmowanie (mało pamięci lub dysku)” (stan „Ponawia połączenie”) | RabbitMQ ma alarm pamięci lub dysku i zablokował połączenie publikujące. Trasy „na zewnątrz” czekają bez rozłączania, trasy „z zewnątrz” działają. Zdejmij alarm w RabbitMQ; patrz „RabbitMQ: połączenie, czasy i dwa połączenia mostka” |
+| `timeout`: „Serwer nie odpowiedział na czas” (stan „Ponawia połączenie”) | Broker przestał odpowiadać: nie przyszły heartbeaty (zamrożony proces, odcięta sieć bez zamknięcia połączenia) albo nie dokończył nawiązywania połączenia w „Czasie na połączenie”. Mostek zamyka oba połączenia i otwiera nowe, z odstępem do 60 s. Zamrożony broker jest wykrywany w ciągu około 2 × „Sprawdzanie połączenia (s)” (domyślnie ok. 60 s). Sprawdź stan i sieć brokera |
+| `protocol`: „Serwer odpowiedział w nieoczekiwany sposób” (stan „Błędna konfiguracja”, po nawiązaniu połączenia „Ponawia połączenie”) | Broker wysłał coś, czego klient nie rozumie; najczęściej zwykłe AMQP na porcie TLS albo odwrotnie. Sprawdź port i „Zabezpieczenie połączenia” (5671 z TLS, 5672 bez) |
+| `topic_not_authorized`: „Serwer nie pozwala na to miejsce” | Brak prawa do giełdy lub kolejki trasy; patrz „Uprawnienia w RabbitMQ” |
+
+### Uprawnienia w RabbitMQ
+
+Użytkownik mostka (login z mostka albo użytkownik odpowiadający certyfikatowi
+przy EXTERNAL) potrzebuje w vhoście mostka praw `configure`, `write` i `read`
+(wyrażenia regularne nazw zasobów, `rabbitmqctl set_permissions`). Ile z nich
+jest potrzebne, zależy od tras:
+
+| Co robi mostek | Prawo | Do czego |
+| --- | --- | --- |
+| Otwarcie połączenia | wpis uprawnień użytkownika dla vhosta (`set_permissions`) | bez wpisu broker odmawia otwarcia vhosta (`vhost_not_allowed`); użytkownik z `^$` w trzech prawach vhost otwiera (sprawdzone) |
+| Trasa „na zewnątrz” (publikacja) | `write` na giełdzie trasy (przy giełdzie domyślnej, wg dokumentacji RabbitMQ, na `amq.default`) | bez niego `topic_not_authorized`, ostatni błąd w trasie; sprawdzone na brokerze: użytkownik tylko z `read` nie publikuje |
+| Trasa „z zewnątrz” (odbiór i potwierdzanie) | `read` na kolejce trasy | konsument i `basic.ack` |
+| Trasa „z zewnątrz” z „Utwórz kolejkę…”, gdy kolejki nie ma | `configure` na kolejce | utworzenie trwałej kolejki; jeśli kolejka już jest, mostek jej nie deklaruje |
+| „Miejsca tras” w teście połączenia | prawo do sprawdzanego zasobu | deklaracja pasywna giełdy lub kolejki (dla trasy „na zewnątrz” przez giełdę domyślną: kolejki z klucza trasowania). RabbitMQ sprawdza uprawnienia także przy deklaracji pasywnej: sprawdzone na RabbitMQ 4.4.1, login z dostępem do vhosta, ale bez żadnych praw na zasobach, dostaje `place_refused` dla giełdy i dla kolejki; które pojedyncze prawo wystarcza do samej deklaracji pasywnej, nie zostało sprawdzone |
+
+Mostek nigdy nie usuwa kolejek ani giełd i nie tworzy giełd ani powiązań, więc
+nie potrzebuje do tego żadnych uprawnień. Przykład (hipotetyczny, do
+dostosowania) dla vhosta `/lab`, giełdy `wyniki` i kolejki `zlecenia`:
+
+```text
+rabbitmqctl set_permissions -p /lab mostek "^zlecenia$" "^wyniki$" "^zlecenia$"
+```
+
+Pierwsze wyrażenie to `configure`, drugie `write`, trzecie `read`. Dla trasy
+„na zewnątrz” przez giełdę domyślną dodaj `amq.default` do wyrażenia `write`.
+To założenie wynika z dokumentacji RabbitMQ, nie było sprawdzane na brokerze
+testowym (tam użytkownik `tf` ma `.*` we wszystkich trzech prawach). Odmowa
+prawa na zasobie trasy to `topic_not_authorized` tej trasy, a nie „Odmowa
+logowania”: błędne uprawnienia nie wstrzymują mostka na 10 minut.
+
 ### Test połączenia
 
 Kody wyniku kroków: `ok`, `config_invalid` („Ustawienia są błędne.”, z
@@ -779,7 +1343,15 @@ rozróżnieniem „Ustawienia certyfikatów są błędne.”, „Ustawienia poł
 błędne.” i „Ustawienia przenoszenia danych są błędne.”), `driver_unavailable`, `address_unresolved` („Nie znaleziono
 adresu serwera.”), `address_not_allowed`, `tls_invalid` („Certyfikaty są
 nieprawidłowe.”), `auth_refused` („Serwer odmówił logowania.”),
-`connect_failed` („Nie udało się połączyć.”), `skipped`. Test jest wykonywany z
+`connect_failed` („Nie udało się połączyć.”), `place_missing` („Brakuje miejsca
+trasy w drugim systemie.”, krok „Miejsca tras”, podpowiedź „Utwórz brakującą
+giełdę lub kolejkę albo popraw trasę.”), `place_refused` („Serwer nie pozwala
+na miejsce trasy.”, podpowiedź o prawach: „Sprawdź w RabbitMQ, czy login ma
+prawo zapisu do giełdy lub odczytu kolejki (uprawnienia hosta
+wirtualnego).”), `queue_locked` („Kolejkę trzyma na wyłączność inne
+połączenie.”, podpowiedź jak przy `place_missing`), `skipped`. Przy
+niepowodzeniu kroku „Miejsca tras” okno dopisuje do tekstu „Trasa: …” z
+topikiem i miejscem trasy, która nie przeszła. Test jest wykonywany z
 noda, który obsługuje żądanie (okno mówi: „Sprawdzono z node <node>.”), więc
 wynik może się różnić od widoku innego noda (inna zapora, inny DNS).
 
@@ -801,6 +1373,16 @@ wynik może się różnić od widoku innego noda (inna zapora, inny DNS).
 | „Tego klucza nie da się obrócić ani usunąć …” | `bus.bridge_key_protected` |
 | „Topiku <topik> nie można usunąć: ma trasę w mostku <mostek>. …” | `bus.topic_used_by_bridge` |
 
+Przy `bus.bridge_invalid` mostek RabbitMQ wskazuje pole i kod, a formularz
+pokazuje je przy polu. Kody RabbitMQ: `routing_key_empty` („Przy giełdzie
+domyślnej podaj klucz trasowania (nazwę kolejki) albo wyrażenie miejsca
+docelowego.”), `queue_duplicate` („Inna trasa tego mostka odbiera już z tej
+kolejki.”; liczą się także wyłączone trasy), `queue_reserved` („Nazw
+zaczynających się od amq. nie można tworzyć.”). Zapis odrzuca też
+nieznane klucze w `endpoint`, `auth` i trasach, `prefetch` poza 1-2000,
+„Rodzaj tworzonej kolejki” bez „Utwórz kolejkę…” i logowanie „Certyfikat
+klienta” bez zabezpieczenia „Szyfrowane z certyfikatem klienta”.
+
 ### Najczęstsze objawy
 
 - **Trasa „na zewnątrz” nic nie wysyła, stan „Działa”.** Sprawdź, czy wiadomości
@@ -814,9 +1396,21 @@ wynik może się różnić od widoku innego noda (inna zapora, inny DNS).
 - **Brakuje wiadomości na trasie „z zewnątrz”.** Zobacz „Nieprzetworzone”
   (`dlq.bridge_reason`), liczniki „odrzucone”, QoS 0, oraz czy czas pamiętania sesji
   nie minął podczas przerwy.
+- **RabbitMQ: trasa „na zewnątrz” działa, a wiadomości nie ma w kolejce.**
+  Sprawdź, czy „Odkładaj wiadomość, której żadna kolejka nie przyjmie” jest
+  zaznaczone. Bez tego RabbitMQ po cichu wyrzuca wiadomość, której giełda nie
+  skieruje do żadnej kolejki (zła nazwa kolejki przy giełdzie domyślnej,
+  brak powiązania), a mostek liczy ją jako dostarczoną. Z zaznaczonym polem
+  takie wiadomości trafiają do „Nieprzetworzonych”.
+- **RabbitMQ: trasa stoi z błędem miejsca.** `exchange_not_found`,
+  `queue_not_found`, `topic_not_authorized`: uruchom „Sprawdź połączenie” i
+  sprawdź krok „Miejsca tras” (`place_missing`, `place_refused`).
+- **RabbitMQ: wiadomości z kolejki znikają po odrzuceniu przez topik.**
+  Odrzucona wiadomość jest odrzucana w brokerze bez ponownego kolejkowania;
+  kopia jest w „Nieprzetworzonych”.
 - **Stan „Odmowa logowania” po zmianie serwera.** Komunikat „Brakuje sekretu
-  „hasło”, bez którego mostek się nie połączy.” Zmiana adresu usunęła sekrety -
-  ustaw je ponownie.
+  „hasło”, bez którego mostek się nie połączy.” Zmiana adresu albo listy
+  serwerów usunęła sekrety - ustaw je ponownie.
 
 ## Monitorowanie (Zabbix)
 
@@ -897,7 +1491,7 @@ Wyniki pełnego przebiegu na rig26:
 | Testy integracyjne z prawdziwymi brokerami | wszystkie | 14 z 14 |
 | Testy chaosu (m.in. restarty brokera, `kill -9`, zamrożony broker, utrata pakietów, opóźnienie 500 ms, zmiana hasła w trakcie) | zero strat | 12 scenariuszy z 12, zero strat, zero naruszeń kolejności |
 | Na zewnątrz, QoS 1 (okno 1000, partia 10 000) | ≥ 20 000 wiad./s | 26 320 |
-| Na zewnątrz, QoS 0 (okno 1000, partia 10 000) | ≥ 80 000 wiad./s | **61 410, bramka nie przeszła** |
+| Na zewnątrz, QoS 0 (okno 1000, partia 10 000) | w tym pomiarze: ≥ 80 000 wiad./s (dziś: ≥ 80 % surowego sufitu, patrz niżej) | **61 410, bramka nie przeszła** przy progu stałym |
 | Z zewnątrz, QoS 1 | ≥ 20 000 wiad./s | 50 067 |
 | 1 mln wiadomości, 3 restarty brokera i 1 `kill -9` | zero strat | zero strat w obu kierunkach, 151,5 s, duplikaty obecne |
 | Pamięć na trasę | ≤ 64 MiB | 5 MiB |
@@ -906,9 +1500,12 @@ Wyniki pełnego przebiegu na rig26:
 
 Uwagi:
 
-- Bramka QoS 0 (80 000) nie przeszła na rig26, a na Macu ta sama konfiguracja
-  daje ok. 268 tys. wiad./s. Mosquitto jest jednowątkowy i przy 61 tys. wiad./s
-  zużywa ok. 77 % rdzenia. Bramki nie osłabiono.
+- Bramka QoS 0 (stałe 80 000) nie przeszła na rig26, a na Macu ta sama
+  konfiguracja daje ok. 268 tys. wiad./s. Mosquitto jest jednowątkowy i przy
+  61 tys. wiad./s zużywa ok. 77 % rdzenia. Stały próg dla tej bramki został
+  potem zastąpiony progiem względnym (rozdział „Bramki względem sufitu brokera”
+  niżej); wynik pełnego przebiegu z nowym progiem nie jest zapisany w tym
+  dokumencie.
 - Wpływ okna (QoS 1, rig26, Mosquitto z Nagle): okno/partia 100/100: 2 565 wiad./s;
   1000/1000: 18 464; 1000/10 000: 26 320.
 - Soak 60-minutowy wykonany przed zmianą limitu pamięci offsetów grup z 8 do
@@ -918,8 +1515,35 @@ Uwagi:
 - Utrata lidera i przekazanie prowadzenia były mierzone w jednoprocesowym
   środowisku z trzema nodami; prawdziwa sieć doda opóźnienia. Prawdziwa elekcja
   i wielu nadzorców w teście 3-nodowym nie zostały sprawdzone.
-- Nie uruchomiono: AMQP i Kafka (nie istnieją), chaos na EMQX, bramek na
-  Windows.
+- Nie uruchomiono: Kafka (nie istnieje), chaos na EMQX, bramek na Windows.
+  Wyników pełnego przebiegu bramek RabbitMQ (testy integracyjne i chaos) nie
+  ma w tym dokumencie.
+
+### Bramki względem sufitu brokera i RabbitMQ
+
+Skrypt `scripts/bus-bridge-gates.sh` mierzy dwie bramki jako **część surowego
+sufitu**, a nie liczbę bezwzględną: po każdym przebiegu mostka ten sam proces
+mierzy publikację bez mostka, na tym samym hoście, z tym samym rozmiarem i
+liczbą wiadomości (rumqttc QoS 0 z oknem 1000 dla MQTT; lapin, jedno
+połączenie, jeden kanał, potwierdzenia, okno 1000 dla RabbitMQ). Próg to 0,80
+(zmienne `TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO` i
+`TENTAFLOW_BRIDGE_GATE_A1_OUT_RATIO`), werdykt bierze się z przebiegu o medianie
+ilorazu, a bramka bez zmierzonego sufitu to `BLOCKED`, nigdy zaliczenie. Pozostałe
+bramki mają progi bezwzględne; dla RabbitMQ „z zewnątrz” (prefetch 500, 1 KiB)
+to ≥ 30 000 wiad./s.
+
+Wynik bramki RabbitMQ „na zewnątrz” na hoście testowym: surowy sufit ok. 24 tys.
+wiad./s, mostek osiągnął 0,84 tego sufitu (próg 0,80). Te liczby podano przy
+pisaniu dokumentu; w repozytorium nie ma ich zapisanych poza kodem bramki.
+
+**Ograniczenie przepustowości trasy RabbitMQ „na zewnątrz”.** Trasa używa
+jednego kanału AMQP z potwierdzeniami (jeden kanał na trasę, kolejność w
+partycji wymaga jednego potoku), więc przepustowość pojedynczej partycji jest
+ograniczona tym, ile potrafi jeden kanał do brokera: to jest ten surowy sufit
+(jedno połączenie, jeden kanał), względem którego mierzona jest bramka. Mostek
+nie obiecuje więcej niż ok. 0,8 tej wartości na brokerze i sprzęcie, na których
+ją zmierzono, a sam sufit zależy od brokera, sieci i rozmiaru wiadomości.
+
 
 ## Ograniczenia
 
@@ -935,8 +1559,25 @@ Uwagi:
   nagłówkach); uwierzytelnianie rozszerzone MQTT 5 nie jest obsługiwane;
   klucze klienta zaszyfrowane hasłem są odrzucane; połączenia IPv6 z TLS są
   pomijane; brak SNI (rozdział „Bezpieczeństwo i RODO”).
-- **GUI**: brak pól dla wyrażeń CEL mapowania, dla „pełnych danych” i dla
-  przesuwania miejsca czytania.
+- **RabbitMQ**:
+  - mostek **nie tworzy giełd ani powiązań** (tworzy tylko kolejki trasy „z
+    zewnątrz” z „Utwórz kolejkę…”) i **nigdy nie usuwa** kolejek ani giełd,
+  - nie ma priorytetów, TTL wiadomości, transakcji (`tx.*`), kolejek typu stream
+    ani AMQP 1.0; automatyczne odtwarzanie połączenia biblioteki klienta jest
+    wyłączone (połączenie otwiera ponownie mostek, rozwiązując adresy od nowa),
+  - klucze klienta zaszyfrowane hasłem są odrzucane (jak w MQTT),
+  - przepustowość trasy „na zewnątrz” ogranicza jeden kanał (rozdział
+    „Bramki względem sufitu brokera i RabbitMQ”),
+  - trasa „z zewnątrz” trzyma w pamięci do prefetch × rozmiar wiadomości,
+  - przy „Odłóż do Nieprzetworzonych” wiadomość jest odrzucana w brokerze bez
+    ponownego kolejkowania (kopia jest w „Nieprzetworzonych”),
+  - błąd 406 „za duża wiadomość” zamyka kanał trasy, a trasa stoi, dopóki
+    „Największa wiadomość (bajty)” nie zostanie ustawiona nie wyżej niż limit
+    brokera; pojedynczej wiadomości nie da się wyłączyć z partii.
+- **GUI**: brak pola dla wyrażenia klucza trasy „na zewnątrz” (`mapping.key`;
+  edycja trasy zachowuje je, jeśli istnieje w konfiguracji). Opcja „pełne dane”
+  dla klucza mostka nie jest zaimplementowana. Miejsce czytania trasy „na
+  zewnątrz” przesuwa się w zakładce „Odbiorcy”, nie na stronie mostka.
 - **Wykres 24 h** pokazuje tylko ten node.
 - **Liczniki** wiadomości restartują się z procesem.
 - **Sesja po usunięciu trasy** bywa zostawiona na serwerze (rozdział „Wstrzymanie,
@@ -945,10 +1586,10 @@ Uwagi:
   zapisie do topiku, może przeżyć krótko limit zamknięcia; następca trasy czeka
   na jej zakończenie, więc trasy nie nakładają się.
 
-## Planowane: AMQP i Kafka
+## Planowane: Kafka
 
-Mostki **AMQP 0-9-1** (RabbitMQ) i **Kafka** nie są jeszcze zaimplementowane. W
-kreatorze są widoczne jako nieaktywne kafelki „wkrótce”. Mają dojść w kolejnych
-pakietach (M5-A dla AMQP, M5-K dla Kafki) w tym samym interfejsie i modelu
-(mostek, trasy, klucz bez tokenu). Ten dokument zostanie uzupełniony, gdy będą
-działać; do tego czasu nie należy zakładać ich zachowania.
+Mostek **Kafka** nie jest jeszcze zaimplementowany. W kreatorze jest widoczny
+jako nieaktywny kafelek „wkrótce”. Ma dojść w kolejnym pakiecie (M5-K) w tym
+samym interfejsie i modelu (mostek, trasy, klucz bez tokenu). Ten dokument
+zostanie uzupełniony, gdy będzie działał; do tego czasu nie należy zakładać
+jego zachowania.

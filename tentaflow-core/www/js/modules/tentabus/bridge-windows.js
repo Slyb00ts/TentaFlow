@@ -25,7 +25,8 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 // A typed password or a picked key file is a change too, though its value never goes into the draft that is compared.
 const flat = (draft) => {
   const { secrets, ...rest } = draft;
-  return { ...rest, passwordTyped: Boolean(secrets?.password), keyPicked: Boolean(secrets?.clientKeyPem) };
+  // The comparison is by value of each key: the list of servers is compared as the text it makes.
+  return { ...rest, extraHosts: (rest.extraHosts || []).join('\n'), passwordTyped: Boolean(secrets?.password), keyPicked: Boolean(secrets?.clientKeyPem) };
 };
 
 // ---------------------------------------------------------------------------
@@ -33,8 +34,8 @@ const flat = (draft) => {
 // ---------------------------------------------------------------------------
 
 /** The result of a test as markup: one row per step with the verdict, the time and what to do about it. */
-export function renderTestResult(result) {
-  const rows = M.testRows(result?.steps, (ms) => fmtDayTime(ms));
+export function renderTestResult(result, routes = []) {
+  const rows = M.testRows(result?.steps, (ms) => fmtDayTime(ms), routes);
   const summary = M.testSummary(result);
   const where = result?.nodeLabel ? TB('test.where', { node: result.nodeLabel }) : '';
   const head = summary.step
@@ -68,7 +69,7 @@ export function openTestWindow({ api, detail, describeError }) {
     out.innerHTML = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(TB('wizard.testing'))}</div>`;
     try {
       const result = await api.test({ bridgeId: detail.bridgeId });
-      if (mine === turn && win.isConnected) { out.innerHTML = renderTestResult(result); labelCells(out); }
+      if (mine === turn && win.isConnected) { out.innerHTML = renderTestResult(result, detail.config.routes); labelCells(out); }
     } catch (err) {
       if (mine === turn && win.isConnected) out.innerHTML = `<div class="tb-window-error" role="alert">${sprite('alert')}<span>${escapeHtml(describeError(err))}</span></div>`;
     }
@@ -97,7 +98,9 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
   // The names of the secrets that ARE set (`secretNames` lists every name a secret can have). A changed address clears them all.
   const held = (detail.secrets || []).map((s) => s.name);
   const before = M.connectionSections(stored, detail.config);
-  const hostsMoved = () => M.hostsChanged(before.endpoint, M.connectionSections(draft, detail.config).endpoint);
+  // The servers are compared with what the server holds, not with a rebuilt draft: the server decides on its own copy whether the secrets go.
+  const storedEndpoint = M.endpointOf(detail.config);
+  const hostsMoved = () => M.hostsChanged(storedEndpoint, M.connectionSections(draft, detail.config).endpoint);
   const secretsSet = () => (hostsMoved() ? [] : held);
   let form = null;
   return openChangeWindow({
@@ -119,7 +122,7 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
     impact: () => {
       const after = M.connectionSections(draft, detail.config);
       const lines = [TB('connection.will_reconnect')];
-      if (M.hostsChanged(before.endpoint, after.endpoint) && held.length) lines.push(TB('connection.will_clear'));
+      if (M.hostsChanged(storedEndpoint, after.endpoint) && held.length) lines.push(...M.connectionClearLines(held, draft));
       return lines;
     },
     saveLabel: TB('connection.save'),
@@ -149,7 +152,7 @@ export function openConnectionWindow({ api, detail, describeError, onDone }) {
     onSaved: (_d, result) => onDone?.(result),
   });
 }
-const LACKS = { host: 1, port: 1, username: 1, password: 1, login: 1, cert: 1, clientKey: 1, pin: 1 };
+const LACKS = { host: 1, extraHosts: 1, port: 1, username: 1, password: 1, login: 1, cert: 1, clientKey: 1, pin: 1 };
 
 /** "Zmień hasło": write-only. */
 export function openPasswordWindow({ api, detail, describeError, onDone }) {
@@ -275,8 +278,8 @@ export function openEnableWindow({ api, detail, describeError, onDone }) {
     icon: 'play',
     lead: `<div class="muted">${escapeHtml(TB('enable.lead'))}</div>`,
     impactTitle: TB('enable.impact_title'),
-    // A route that sends out starts from the newest messages, not from the start of the topic.
-    impact: [TB('enable.impact_1'), TB('enable.impact_2'), ...((detail.config.routes || []).some((r) => r.direction === 'out') ? [TB('route.from_newest')] : [])],
+    // A route that has run goes on where it stood; one that never ran starts at the moment it was added (`created_at_ms`), not at the start of the topic.
+    impact: [TB('enable.impact_1'), TB('enable.impact_2'), ...((detail.config.routes || []).some((r) => r.direction === 'out') ? [TB('enable.impact_new_out')] : [])],
     info: unencrypted ? TB('enable.plain') : null,
     audit: TB('enable.audit'),
     button: TB('enable.button'),
@@ -309,6 +312,7 @@ export function openDeleteWindow({ api, detail, describeError, onDone }) {
         <li>${escapeHtml(TB('delete.impact_secrets'))}</li>
         <li>${escapeHtml(TB('delete.impact_consumers'))}</li>
         <li>${escapeHtml(TB('delete.impact_topics'))}</li>
+        ${detail.config.kind === 'amqp' ? `<li>${escapeHtml(TB('delete.impact_queues'))}</li>` : ''}
       </ul>`,
     retypeLabel: `${escapeHtml(TB('delete.retype'))} <code class="tb-retype-name">${escapeHtml(name)}</code>`,
     confirmLabel: TB('delete.confirm', { name }),
@@ -324,7 +328,7 @@ export function openDeleteWindow({ api, detail, describeError, onDone }) {
 // Routes
 // ---------------------------------------------------------------------------
 
-const routeSummary = (draft) => (draft.direction === 'in' ? M.filtersOf(draft.filters).join(', ') : draft.place);
+const routeSummary = (draft) => (draft.kind === 'amqp' ? M.routeDraftPlace(draft) : draft.direction === 'in' ? M.filtersOf(draft.filters).join(', ') : M.routeDraftPlace({ ...draft, direction: 'out' }));
 
 /**
  * "Dodaj trasę" (`route` null) and "Zmień trasę" (`route` = the stored route;
@@ -332,12 +336,15 @@ const routeSummary = (draft) => (draft.direction === 'in' ? M.filtersOf(draft.fi
  * other. A route that would make a loop with another one is refused before it
  * is sent.
  */
-export function openRouteWindow({ api, detail, route = null, topics, describeError, onDone }) {
+export function openRouteWindow({ api, detail, route = null, topics, topicEnvironment = null, nodeEnvironment = '', describeError, onDone }) {
   const editing = Boolean(route);
-  const draft = editing ? M.routeToDraft(route) : M.newRouteDraft('out');
+  const kind = detail.config.kind;
+  const draft = editing ? M.routeToDraft(route, kind) : M.newRouteDraft('out', kind);
   const initial = { ...draft };
   const version = () => M.connectionDraftFromConfig(detail.config).version;
   const others = (detail.config.routes || []).filter((r) => !editing || r.routeId !== route.routeId);
+  // The queues the other routes of this bridge read: a queue is read by one route only.
+  const otherQueues = others.filter((r) => r.direction === 'in').map((r) => M.routePlace(r));
   const wireRoutes = () => M.routesFromDraft(draft, editing ? { [route.direction]: route } : {});
   let form = null;
   return openChangeWindow({
@@ -345,13 +352,14 @@ export function openRouteWindow({ api, detail, route = null, topics, describeErr
     icon: 'share',
     width: 760,
     cls: 'tb-change-window tb-bridge-window',
-    fields: () => routeFieldsHtml(draft, { directions: editing ? [route.direction] : ['out', 'in', 'both'] }),
-    wire: (win, sync) => { form = wireRouteFields(win.querySelector('[slot="body"]'), draft, { topics, version, onChange: sync, lockDirection: editing }); },
+    fields: () => routeFieldsHtml(draft, { directions: editing ? [route.direction] : ['out', 'in', 'both'], switchable: editing }),
+    wire: (win, sync) => { form = wireRouteFields(win.querySelector('[slot="body"]'), draft, { topics, queues: otherQueues, version, onChange: sync, lockDirection: editing, topicEnvironment, environment: () => nodeEnvironment }); },
     draft: () => ({ ...draft }),
     current: initial,
     problem: (d) => {
-      const first = Object.keys(form?.problems() || {})[0];
-      if (first) return TB(`route.lacks.${first}`);
+      const problems = form?.problems() || {};
+      const first = M.routeFieldNames(kind).find((name) => problems[name]);
+      if (first) return M.routeLackText(draft, first, problems[first]);
       if (M.routeLoop([...others, ...wireRoutes().map(M.asStored)], version()) || M.draftLoop(d, version())) return TB('route.lacks.loop');
       return null;
     },
@@ -359,6 +367,9 @@ export function openRouteWindow({ api, detail, route = null, topics, describeErr
       TB(editing ? 'route.will_change' : 'route.will_add', { topic: d.topic, place: routeSummary(d) }),
       // A new route, or one moved to another topic, sends only what is published after it is saved.
       ...((d.direction === 'out' || d.direction === 'both') && (!editing || d.topic !== initial.topic) ? [TB('route.from_newest')] : []),
+      ...(d.enabled === false && initial.enabled !== false ? [TB('route.enabled_desc')] : []),
+      // A route that was off resumes where its last confirmed message stood: everything published while it was off goes out.
+      ...(editing && d.enabled !== false && initial.enabled === false && d.direction !== 'in' ? [TB('route.enable_resumes')] : []),
     ],
     saveLabel: TB(editing ? 'route.save_change' : 'route.save_add'),
     save: async () => setRoutesSequentially(api, detail, wireRoutes()),

@@ -617,3 +617,9 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-root .tb-chart--lone .tf-chart__series-line { stroke-width: 8; stroke-linecap: round; }
 .tb-root .tb-table th { white-space: nowrap; }
 .tb-root .tb-table td.tb-nowrap { white-space: nowrap; }
+
+/* The servers of a bridge connection after the first: one row each, with its own remove button. */
+.tb-window .tb-host-row { display: flex; gap: 8px; align-items: flex-start; }
+.tb-window .tb-host-row tf-input { flex: 1 1 auto; min-width: 0; }
+.tb-window .tb-host-row tf-button { flex: none; margin-top: 22px; }
+.tb-window .tb-host-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

@@ -151,7 +151,8 @@ export function modeDescription(mode, place) {
 }
 
 /**
- * Opens the window for one consumer, on `partition`. `places` = one
+ * Opens the window for one consumer, on `partition`. `group` = the name the
+ * window shows for the consumer (its label, not the group id); `places` = one
  * `partitionPlace` per partition; `resolveTimestamp(partition, tsMs)`
  * answers the number of the first message at that time or later; `move({
  * partition, mode, offset?, tsMs? })` sends the move and answers the number

@@ -193,14 +193,17 @@ test('the enable and route windows say a new out route starts from the newest me
   const sentence = /zaczną wychodzić na zewnątrz od najnowszych, a nie od początku topiku/;
   const d = detail();
   d.config.routes = [route({ direction: 'out' })];
+  // Enabling again goes on where the routes stood; only a route that never ran starts at the moment it was added.
+  const neverRan = /Trasa na zewnątrz, która jeszcze nie działała, wyśle wiadomości zapisane od chwili jej dodania/;
   let win = W.openEnableWindow({ api: {}, detail: d, describeError: String, onDone: () => {} });
   assert.match(norm(win.textContent), /od miejsca, w którym stanęły/);
-  assert.match(norm(win.textContent), sentence);
+  assert.match(norm(win.textContent), neverRan);
+  assert.doesNotMatch(norm(win.textContent), sentence, 'no "from the newest" next to "where they stood"');
   closeWindows();
   const inOnly = detail();
   inOnly.config.routes = [route({ direction: 'in' })];
   win = W.openEnableWindow({ api: {}, detail: inOnly, describeError: String, onDone: () => {} });
-  assert.doesNotMatch(norm(win.textContent), sentence);
+  assert.doesNotMatch(norm(win.textContent), neverRan);
   closeWindows();
   win = W.openRouteWindow({ api: {}, detail: d, topics: ['wyniki', 'inne'], describeError: String, onDone: () => {} });
   win.querySelector('[data-role="topic"]').dispatchEvent(new window.CustomEvent('change', { detail: { value: 'wyniki' } }));
