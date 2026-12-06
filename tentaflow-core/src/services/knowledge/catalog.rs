@@ -9,7 +9,7 @@ use anyhow::Result;
 use super::scope::{KnowledgeKind, KnowledgeScope};
 use crate::db::DbPool;
 use crate::project_studio::summary::{self, StoredSummary};
-use crate::project_studio::{knowledge, project_db};
+use crate::project_studio::{knowledge, project_db, repository};
 
 /// Read access to the documents of one knowledge source.
 pub trait KnowledgeCatalog: Send + Sync {
@@ -26,6 +26,9 @@ pub trait KnowledgeCatalog: Send + Sync {
     ) -> Result<(Vec<StoredSummary>, u32)>;
     /// `count` ready summaries picked at random.
     fn random_summaries(&self, source_ids: &[String], count: u32) -> Result<Vec<StoredSummary>>;
+    /// Every ready document as `(file_id, path)`; `file_id` is the `doc_id`
+    /// its fragments are stored under.
+    fn ready_files(&self) -> Result<Vec<(String, String)>>;
 }
 
 struct ProjectCatalog {
@@ -53,6 +56,10 @@ impl KnowledgeCatalog for ProjectCatalog {
 
     fn random_summaries(&self, source_ids: &[String], count: u32) -> Result<Vec<StoredSummary>> {
         summary::random_summaries(&self.pool, source_ids, count)
+    }
+
+    fn ready_files(&self) -> Result<Vec<(String, String)>> {
+        repository::ready_file_paths(&self.pool)
     }
 }
 

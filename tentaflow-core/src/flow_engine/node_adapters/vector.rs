@@ -113,10 +113,13 @@ struct StoreSearch<'a> {
 /// A search hit with its 1-based place in the TentaGraf's passage list of its
 /// own store; `None` when the graph did not rank it or took no part. Kept
 /// beside the hit, not keyed by `ref_id`, because a search over several
-/// sources returns the same id from different projects.
+/// sources returns the same id from different projects. `pinned` marks a
+/// fragment the question pointed at by name (a place or a file): it heads the
+/// merged list of a search over several sources too.
 struct RankedHit {
     hit: crate::services::vector::backend::SearchHit,
     graph_rank: Option<usize>,
+    pinned: bool,
 }
 
 /// Counter keys of the TentaGraf list that a search over several sources sums.
@@ -189,7 +192,22 @@ fn tag_source(hit: &mut crate::services::vector::backend::SearchHit, source: &Kn
 ///
 /// A hit leaves with the distance its fused score gives against the best one,
 /// the scale `search_namespace` returns.
+///
+/// Fragments a question named (`pinned`) come before all the others, merged
+/// the same way among themselves: a project whose file the question names
+/// must not wait behind the best fragment of every other project.
 fn merge_source_lists(lists: Vec<Vec<RankedHit>>, top_k: usize) -> Vec<RankedHit> {
+    let (pinned, rest): (Vec<_>, Vec<_>) = lists
+        .into_iter()
+        .map(|list| list.into_iter().partition::<Vec<_>, _>(|hit| hit.pinned))
+        .unzip();
+    let mut merged = interleave_by_rank(pinned, top_k);
+    let room = top_k - merged.len();
+    merged.extend(interleave_by_rank(rest, room));
+    merged
+}
+
+fn interleave_by_rank(lists: Vec<Vec<RankedHit>>, top_k: usize) -> Vec<RankedHit> {
     let rank_constant = f64::from(crate::services::vector::doc_vectors::RRF_RANK_CONSTANT);
     let best = 1.0 / (rank_constant + 1.0);
     let mut lists: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
@@ -296,6 +314,61 @@ fn u64_to_u32(n: u64, what: &str) -> Result<u32> {
 const MAX_LOOKUP_PLACES: usize = 20;
 /// Documents read for a named place: the ones the search itself ranked first.
 const MAX_LOOKUP_DOCUMENTS: usize = 4;
+
+/// Shortest file stem a question may name without its extension. A stem must
+/// also hold something besides letters ("umowa-2024", "raport_q3"): a stem
+/// that is a plain word ("regulamin") names a subject in a question as often
+/// as it names the file.
+const MIN_NAMED_STEM_CHARS: usize = 6;
+
+/// The ids of the files `question` names, by their whole name or by their
+/// name without the extension, standing as a word of their own; at most
+/// `MAX_LOOKUP_DOCUMENTS`, the longest names first, so "umowa-2024-aneks.pdf"
+/// is preferred to "umowa-2024.pdf" when the question names the first.
+fn files_named(question: &str, files: &[(String, String)]) -> Vec<String> {
+    let question = question.to_lowercase();
+    let mut named: Vec<(usize, &str)> = Vec::new();
+    for (file_id, path) in files {
+        let name = path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .to_lowercase();
+        let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(&name);
+        let hit = stands_alone(&question, &name)
+            || (stem.chars().count() >= MIN_NAMED_STEM_CHARS
+                && !stem.chars().all(char::is_alphabetic)
+                && stands_alone(&question, stem));
+        if hit {
+            named.push((name.chars().count(), file_id));
+        }
+    }
+    named.sort_by(|a, b| b.0.cmp(&a.0));
+    named
+        .into_iter()
+        .take(MAX_LOOKUP_DOCUMENTS)
+        .map(|(_, id)| id.to_string())
+        .collect()
+}
+
+/// `needle` occurs in `text` with no more name glued to either end: neither a
+/// letter or digit nor a `-`/`_` joining one ("umowa-2024" inside
+/// "umowa-2024-aneks" is part of another name).
+fn stands_alone(text: &str, needle: &str) -> bool {
+    fn glued(mut next: impl Iterator<Item = char>) -> bool {
+        match next.next() {
+            Some(c) if c.is_alphanumeric() => true,
+            Some('-' | '_') => next.next().is_some_and(char::is_alphanumeric),
+            _ => false,
+        }
+    }
+    if needle.is_empty() {
+        return false;
+    }
+    text.match_indices(needle).any(|(at, _)| {
+        !glued(text[..at].chars().rev()) && !glued(text[at + needle.len()..].chars())
+    })
+}
 
 pub struct VectorNodeAdapter;
 
@@ -960,21 +1033,61 @@ impl VectorNodeAdapter {
             0,
             MAX_LOOKUP_PLACES,
         );
+        let mut pinned = Vec::new();
         if let Some(question) = search.question.filter(|_| lookup > 0) {
+            // A question that names a document ("w regulaminie-a.docx") is
+            // answered from it, and in a source of many near-identical
+            // documents the same sentence of the others outranks it.
+            if let Some(source) = source {
+                let files = files_named(question, &source.catalog()?.ready_files()?);
+                for file_id in files {
+                    let of_file = Filter::Eq("doc_id".to_string(), FieldValue::Str(file_id));
+                    let scoped = match search.filter {
+                        Some(outer) => Filter::And(vec![outer.clone(), of_file]),
+                        None => of_file,
+                    };
+                    let found = crate::services::vector::doc_vectors::search_namespace(
+                        &ctx.vectors,
+                        org,
+                        scope,
+                        namespace,
+                        search.query,
+                        Some(question)
+                            .filter(|_| by_words)
+                            .map(crate::services::vector::lexical::encode_query)
+                            .as_ref(),
+                        &[],
+                        lookup,
+                        Some(&scoped),
+                        search.output_fields,
+                        true,
+                    )
+                    .map_err(|e| anyhow!("vector adapter: file lookup: {e}"))?;
+                    pinned.extend(found);
+                }
+            }
             let places = crate::services::document::outline::places_named(question);
             if !places.is_empty() {
                 let found = Self::fragments_at(
                     ctx, org, scope, namespace, search.query, search.filter,
                     search.output_fields, &hits, &places, lookup,
                 )?;
-                hits.retain(|hit| found.iter().all(|f| f.ref_id != hit.ref_id));
-                hits.splice(0..0, found);
+                for fragment in found {
+                    if pinned.iter().all(|p| p.ref_id != fragment.ref_id) {
+                        pinned.push(fragment);
+                    }
+                }
             }
+            hits.retain(|hit| pinned.iter().all(|p| p.ref_id != hit.ref_id));
         }
-        Ok(hits
+        let pinned_count = pinned.len();
+        Ok(pinned
             .into_iter()
-            .map(|hit| RankedHit {
+            .chain(hits)
+            .enumerate()
+            .map(|(place, hit)| RankedHit {
                 graph_rank: graph_ranks.get(&hit.ref_id).copied(),
+                pinned: place < pinned_count,
                 hit,
             })
             .collect())
@@ -1142,7 +1255,7 @@ impl VectorNodeAdapter {
 
         let hits = hits
             .into_iter()
-            .map(|hit| RankedHit { hit, graph_rank: None })
+            .map(|hit| RankedHit { hit, graph_rank: None, pinned: false })
             .collect();
         out.payload = FlowValue::Json(hits_to_json(&namespace, "hybrid", hits));
         Ok(())
@@ -1344,7 +1457,7 @@ fn parse_filter_list(v: &serde_json::Value) -> Result<Vec<Filter>> {
 fn hits_to_json(namespace: &str, op: &str, hits: Vec<RankedHit>) -> serde_json::Value {
     let hits_json: Vec<serde_json::Value> = hits
         .into_iter()
-        .map(|RankedHit { hit: h, graph_rank }| {
+        .map(|RankedHit { hit: h, graph_rank, .. }| {
             let fields: serde_json::Map<String, serde_json::Value> = h
                 .fields
                 .into_iter()
@@ -2165,6 +2278,7 @@ mod tests {
         let hit = |ref_id: u64| RankedHit {
             hit: SearchHit { ref_id, score: 0.0, fields: Vec::new() },
             graph_rank: None,
+            pinned: false,
         };
         let merged = merge_source_lists(
             vec![vec![hit(1), hit(2)], vec![], vec![hit(3), hit(4)], vec![hit(5)]],
@@ -2175,6 +2289,60 @@ mod tests {
         assert_eq!(merged[0].hit.score, 0.0);
         assert_eq!(merged[1].hit.score, 0.0, "the best of each project shares rank one");
         assert!(merged[3].hit.score > 0.0);
+    }
+
+    /// A fragment the question named heads the merged list, ahead of the
+    /// best fragment of every other project.
+    #[test]
+    fn a_named_fragment_heads_the_merged_list() {
+        use crate::services::vector::backend::SearchHit;
+        let hit = |ref_id: u64, pinned: bool| RankedHit {
+            hit: SearchHit {
+                ref_id,
+                score: 0.0,
+                fields: Vec::new(),
+            },
+            graph_rank: None,
+            pinned,
+        };
+        let merged = merge_source_lists(
+            vec![
+                vec![hit(1, false), hit(2, false)],
+                vec![hit(3, true), hit(4, false)],
+                vec![hit(5, false)],
+            ],
+            4,
+        );
+        let ids: Vec<u64> = merged.iter().map(|h| h.hit.ref_id).collect();
+        assert_eq!(ids, [3, 1, 4, 5]);
+    }
+
+    #[test]
+    fn a_question_names_a_file_by_its_name_or_its_stem() {
+        let files = vec![
+            ("f1".to_string(), "docs/syn-org12-regulamin-a.docx".to_string()),
+            ("f2".to_string(), "syn-org12-regulamin-b.docx".to_string()),
+            ("f3".to_string(), "regulamin.pdf".to_string()),
+            ("f4".to_string(), "umowa-2024.pdf".to_string()),
+            ("f5".to_string(), "umowa-2024-aneks.pdf".to_string()),
+        ];
+        assert_eq!(
+            files_named("Ile wynosi kaucja w syn-org12-regulamin-a.docx?", &files),
+            ["f1"]
+        );
+        assert_eq!(
+            files_named("Kaucja w SYN-ORG12-REGULAMIN-B?", &files),
+            ["f2"]
+        );
+        // A plain word is a subject, not a file name; the whole name still is.
+        assert!(files_named("Co mówi regulamin o kaucji?", &files).is_empty());
+        assert_eq!(
+            files_named("Co mówi regulamin.pdf o kaucji?", &files),
+            ["f3"]
+        );
+        // A stem glued to more letters or digits is another name.
+        assert_eq!(files_named("Zmiany w umowa-2024-aneks", &files), ["f5"]);
+        assert!(files_named("syn-org12-regulamin-ab.docx", &files).is_empty());
     }
 
     /// A block that works on one store cannot run over a set: it would read
