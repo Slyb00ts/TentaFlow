@@ -140,6 +140,28 @@ async function install(packageId, over = {}) {
   return win;
 }
 
+test('the first instance is offered the package name, a further one starts empty', async () => {
+  stubTransport(fixtures({}));
+  document.body.innerHTML = '<div id="main"></div>';
+  document.getElementById('main').innerHTML = AddonsScreen.render();
+  await AddonsScreen.mount({ install: 'tentaquant' });
+  await flush();
+  const first = [...document.querySelectorAll('tf-window')].at(-1);
+  assert.equal(first.querySelector('#inst-name').value, 'TentaQuant');
+  first.remove();
+
+  stubTransport(fixtures({
+    addonsListRequest: { addons: [{ addonId: 'tentaquant-1a2b3c4d', name: 'TentaQuant', displayName: 'TentaQuant', packageId: 'tentaquant', isEnabled: true, runtime: 'native' }] },
+    addonCatalogListRequest: { packages: [{ ...pkg('tentaquant', 'TentaQuant'), installedInstances: 1 }] },
+  }));
+  document.body.innerHTML = '<div id="main"></div>';
+  document.getElementById('main').innerHTML = AddonsScreen.render();
+  await AddonsScreen.mount({ install: 'tentaquant' });
+  await flush();
+  const second = [...document.querySelectorAll('tf-window')].at(-1);
+  assert.equal(second.querySelector('#inst-name').value, '');
+});
+
 test('installing TentaNas hands the admin straight to the privilege channel setup step', async () => {
   await install('tentanas');
 
@@ -267,7 +289,7 @@ test('a robot package fills its connection params from the vendor account', asyn
   assert.equal(field('ip'), '192.168.50.250');
   assert.equal(field('serial'), 'B42D2000TEST0001');
   assert.equal(field('aes_key'), '00112233445566778899aabbccddeeff');
-  assert.equal(installWin.querySelector('#inst-name').value, 'Pies', 'an empty name takes the robot alias');
+  assert.equal(installWin.querySelector('#inst-name').value, 'Pies', 'a name the admin did not type takes the robot alias');
 
   installWin.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'confirm' }, cancelable: true }));
   for (let i = 0; i < 6; i += 1) await flush();

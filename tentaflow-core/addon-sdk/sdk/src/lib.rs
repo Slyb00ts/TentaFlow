@@ -1995,6 +1995,10 @@ const MAX_OUT_CAP_BUS_CONTROL: usize = 4 * 1024;
 /// records / 8 MiB per call).
 const MAX_OUT_CAP_BUS_BATCH: usize = 8 * 1024 * 1024;
 
+/// `web_research` responses carry the text of every page read (up to
+/// `read_limit` pages of `max_chars_per_page` each).
+const MAX_OUT_CAP_WEB_RESEARCH: usize = 8 * 1024 * 1024;
+
 /// Maksymalna liczba prob retry (bez bedu) na pojedynczym callu.
 /// W praktyce 1 attempt = sukces, 2 attempt = sukces po znalezieniu rozmiaru.
 /// Trzecia proba sugeruje host bug - zwracamy OutputBufferTooSmall.
@@ -2062,25 +2066,25 @@ fn call_sql_with_one_input(
     call_sql_with_one_input_capped(host_fn, a, MAX_OUT_CAP)
 }
 
-/// Single-attempt call, buffer pre-sized to the FULL cap - no
-/// start-small-then-retry. `bus_consume_next_v1` wraps `ConsumerHandle::
-/// fetch`, which advances the consumer's read cursor as a side effect of
-/// the engine read itself, before the host even attempts to encode a
-/// response. `call_sql_with_one_input_capped`'s retry pattern (safe for an
-/// idempotent call like a SQL SELECT, and never actually exercised by the
-/// other tiny-response bus control calls) would be actively dangerous here:
-/// an undersized first attempt fetches the batch (moving the cursor past
-/// it) but fails to deliver it (`OutputBufferTooSmall`); the SDK's retry
-/// then calls `bus_consume_next_v1` again, which calls `fetch` a SECOND
-/// time on a cursor already past that batch, silently losing it - the
-/// caller never sees those records. Allocating `PayloadKind::BusBatch`'s
-/// own ceiling up front makes a too-small first attempt impossible, since
-/// the host itself never writes more than that many bytes for this kind.
-fn call_bus_consume_next(
+/// Single-attempt call, buffer pre-sized to `cap` - no start-small-then-retry,
+/// for a host call that must not run twice:
+///
+/// - `bus_consume_next_v1` wraps `ConsumerHandle::fetch`, which advances the
+///   consumer's read cursor as a side effect of the engine read itself, before
+///   the host even attempts to encode a response. An undersized first attempt
+///   would fetch the batch (moving the cursor past it) but fail to deliver it
+///   (`OutputBufferTooSmall`); a retry would then fetch on a cursor already past
+///   that batch, silently losing it. `PayloadKind::BusBatch`'s own ceiling up
+///   front makes a too-small first attempt impossible.
+/// - `web_research_v1` searches and reads live pages on every call: a retry
+///   repeats all of that work, and the pages it reads a second time differ
+///   from the first ones (a rendered page shows "published 4 hours ago"), so
+///   the size the first attempt reported no longer fits and the call fails.
+fn call_once_with_cap(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32) -> i32,
     a: &[u8],
+    cap: usize,
 ) -> Result<Vec<u8>, AbiError> {
-    let cap = MAX_OUT_CAP_BUS_BATCH;
     let mut buffer = vec![0u8; cap];
     let mut out_len: u32 = 0;
     let rc = unsafe {
@@ -2268,7 +2272,7 @@ fn default_web_read_chars() -> usize {
 
 pub fn web_research(request: &serde_json::Value) -> Result<serde_json::Value, AbiError> {
     let payload = serde_json::to_vec(request).map_err(|_| AbiError::Operation)?;
-    let bytes = call_sql_with_one_input_capped(web_research_v1, &payload, 8 * 1024 * 1024)?;
+    let bytes = call_once_with_cap(web_research_v1, &payload, MAX_OUT_CAP_WEB_RESEARCH)?;
     serde_json::from_slice(&bytes).map_err(|_| AbiError::Operation)
 }
 
@@ -3643,7 +3647,7 @@ pub fn bus_consume_next(
         max_wait_ms: timeout_ms,
     };
     let payload = encode_cbor_input(&input)?;
-    let bytes = call_bus_consume_next(bus_consume_next_v1, &payload)?;
+    let bytes = call_once_with_cap(bus_consume_next_v1, &payload, MAX_OUT_CAP_BUS_BATCH)?;
     let out: tentaflow_sdk_spec::BusConsumeNextOutput = decode_cbor(&bytes)?;
     Ok(out
         .records
