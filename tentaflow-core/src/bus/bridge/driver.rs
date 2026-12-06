@@ -175,6 +175,15 @@ pub struct DriverRoute {
 // Driver
 // ---------------------------------------------------------------------------
 
+/// What `BridgeDriver::probe` found for one route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceState {
+    /// The place exists and may be used.
+    Exists,
+    /// The place is missing and the route is set to create it.
+    WillCreate,
+}
+
 #[async_trait]
 pub trait BridgeDriver: Send + Sync {
     /// Sends `batch` in order. The answer has one outcome per message, in
@@ -215,11 +224,31 @@ pub trait BridgeDriver: Send + Sync {
     /// a queue binding) may be dropped. Default: nothing to drop.
     async fn discard(&self, _route: &DriverRoute) {}
 
+    /// Whether `route` is established at the source right now (connected and
+    /// subscribed). An empty `receive` proves the route works only when this
+    /// is true: a source that connects in the background answers an empty
+    /// batch while it is still connecting. Default: a `receive` that returned
+    /// at all has an established route (AMQP: the consumer exists).
+    fn route_ready(&self, _route: &DriverRoute) -> bool {
+        true
+    }
+
     /// How many received messages of `route` the driver had to drop since the
     /// last call because the pump did not keep up (only sources that cannot
     /// hold them back, like MQTT QoS 0). Default: none.
     fn take_dropped(&self, _route: &DriverRoute) -> u64 {
         0
+    }
+
+    /// Checks where each route's messages go or come from, without sending
+    /// or reading any: the answer has one entry per route that has such a
+    /// place, in the order of `routes`. Default: nothing to check (the source
+    /// has no places that can be missing, like MQTT topics).
+    async fn probe(
+        &self,
+        _routes: &[DriverRoute],
+    ) -> Vec<(String, Result<PlaceState, DriverError>)> {
+        Vec::new()
     }
 
     /// Ends the connection (the bridge is retired or the node stops).
@@ -510,7 +539,9 @@ pub(crate) mod mock {
         acked: Vec<AckToken>,
         rejected: Vec<AckToken>,
         ack_fail: VecDeque<DriverError>,
-        receive_fail: VecDeque<DriverError>,
+        /// `Some`: that receive fails; `None`: it answers an empty batch.
+        receive_fail: VecDeque<Option<DriverError>>,
+        route_unready: bool,
         received_calls: usize,
         closed: bool,
         discarded: Vec<String>,
@@ -536,7 +567,15 @@ pub(crate) mod mock {
             self.state.lock().ack_fail.push_back(error);
         }
         pub fn fail_next_receive(&self, error: DriverError) {
-            self.state.lock().receive_fail.push_back(error);
+            self.state.lock().receive_fail.push_back(Some(error));
+        }
+        /// The next receive answers an empty batch, whatever is waiting.
+        pub fn empty_next_receive(&self) {
+            self.state.lock().receive_fail.push_back(None);
+        }
+        /// Whether `route_ready` says the route is established (default yes).
+        pub fn set_route_ready(&self, ready: bool) {
+            self.state.lock().route_unready = !ready;
         }
         /// Every message delivered so far, in order.
         pub fn sent(&self) -> Vec<OutMessage> {
@@ -606,12 +645,21 @@ pub(crate) mod mock {
             _route: &DriverRoute,
             limits: ReceiveLimits,
         ) -> Result<Vec<InMessage>, DriverError> {
-            {
+            let scripted = {
                 let mut state = self.state.lock();
                 state.received_calls += 1;
-                if let Some(e) = state.receive_fail.pop_front() {
-                    return Err(e);
+                state.receive_fail.pop_front()
+            };
+            match scripted {
+                Some(Some(e)) => return Err(e),
+                Some(None) => {
+                    tokio::time::sleep(limits.wait.min(Duration::from_millis(5))).await;
+                    return Ok(Vec::new());
                 }
+                None => {}
+            }
+            {
+                let mut state = self.state.lock();
                 let mut out = Vec::new();
                 let mut bytes = 0usize;
                 while out.len() < limits.max_messages {
@@ -648,6 +696,10 @@ pub(crate) mod mock {
         ) -> Result<(), DriverError> {
             self.state.lock().rejected.extend_from_slice(tokens);
             Ok(())
+        }
+
+        fn route_ready(&self, _route: &DriverRoute) -> bool {
+            !self.state.lock().route_unready
         }
 
         async fn release(&self, _route: &DriverRoute) {
@@ -733,6 +785,9 @@ pub(crate) mod mock {
             tokens: &[AckToken],
         ) -> Result<(), DriverError> {
             self.0.reject(route, tokens).await
+        }
+        fn route_ready(&self, route: &DriverRoute) -> bool {
+            self.0.route_ready(route)
         }
         async fn release(&self, route: &DriverRoute) {
             self.0.release(route).await

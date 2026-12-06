@@ -2178,3 +2178,34 @@ async fn a_peer_that_stops_reading_ends_a_stuck_write_with_the_network_timeout()
         driver.close().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_in_route_is_ready_only_once_it_is_connected_and_subscribed() {
+    let broker = broker_or_skip!("allow_anonymous true");
+    let driver = connect(&spec(broker.port, json!({"version": "v3"})))
+        .await
+        .unwrap();
+    let route = drv_route("rdy", json!({"filters": ["s/rdy"], "qos": 1}));
+    assert!(!driver.route_ready(&route), "no client yet");
+    // A first receive starts the client; once the broker granted the
+    // subscription the route says so, with nothing received.
+    let mut ready = false;
+    for _ in 0..40 {
+        assert!(driver
+            .receive(&route, limits(100))
+            .await
+            .unwrap()
+            .is_empty());
+        if driver.route_ready(&route) {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "the subscription was never granted");
+    driver.release(&route).await;
+    assert!(
+        !driver.route_ready(&route),
+        "a released route has no client"
+    );
+    driver.close().await;
+}

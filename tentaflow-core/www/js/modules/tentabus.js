@@ -971,7 +971,7 @@ function setTab(id) {
   if (id === 'replication') refreshLeaderReturn(state.instanceId).then(() => { if (state.tab === 'replication' && !state.view) renderPanel(); });
   // The list is asked again on every entry: a consumer that was swept since (a deleted route's group) must not stay on screen.
   if (id === 'groups') { loadGroups(); ensureBridgeDetails(); }
-  if (id === 'dlq') ensureUnprocessed();
+  if (id === 'dlq') { ensureBridgeDetails(); ensureUnprocessed(); }
 }
 
 // Persistent per-view container inside `#tb-panel`, keyed by `VIEW_SLOTS`
@@ -1594,6 +1594,7 @@ const detailContext = {
       justMoved: state.justMoved,
       unprocessed: state.unprocessed.byTopic.get(state.view.name) ?? null,
       unprocessedShown: state.unprocessed.sectionShown,
+      groupBridges: bridgesWithRoutes(),
       accessData: state.access.topic === state.view.name ? state.access : null,
       bridges: state.bridges.denied ? null : state.bridges.list,
       bridgeDetails: state.bridgeDetails,
@@ -2461,7 +2462,8 @@ function openConsumerMove(partition) {
   const key = consumerKey(group, topic);
   const live = (state.stats?.groups || []).find((g) => g.group === group && g.topic === topic);
   openOffsetMove({
-    group,
+    // The window names the consumer as its page does ("Mostek x · trasa ..."), never by the raw group id.
+    group: consumerLabel(Bridge.groupsWithBridgeLabels([{ ...data.detail, group }], bridgesWithRoutes())[0]),
     places: positionRows({ detail: data.detail, topicPartitions: data.topicDetail.partitions }),
     partition,
     paused: live ? Boolean(live.paused) : Boolean(data.detail.paused),
@@ -2605,6 +2607,7 @@ const unprocessedContext = {
       error: sh.statsError,
       errorKind: sh.statsError ? loadErrorKind(sh.statsError) : null,
       instanceLabel: state.instanceLabel,
+      groupBridges: bridgesWithRoutes(),
       nowMs: Date.now(),
     };
   },
@@ -2689,6 +2692,7 @@ function openUnprocessedWindow(kind, topic, key) {
       describeError: describeBusError,
       maxAttempts,
       nowMs,
+      bridges: bridgesWithRoutes(),
       onRetry: canAdmin && !rec.atWrite ? () => openUnprocessedWindow('retry', topic, key) : null,
       onDiscard: canAdmin ? () => openUnprocessedWindow('discard', topic, key) : null,
     });
@@ -2705,6 +2709,7 @@ function openUnprocessedWindow(kind, topic, key) {
       consumers,
       maxAttempts,
       nowMs,
+      bridges: bridgesWithRoutes(),
       retry: async () => Number((await busCall('busDlqRetryRequest', coords))?.accepted),
       describeError: describeBusError,
       describeDetail: describeBusDetail,
@@ -2717,6 +2722,7 @@ function openUnprocessedWindow(kind, topic, key) {
       rec,
       topic,
       discard: () => busCall('busDlqDiscardRequest', coords),
+      bridges: bridgesWithRoutes(),
       describeError: describeBusError,
       onDone: () => afterUnprocessedChange(topic, surface, { tone: 'success', title: T('unprocessed.discard.done_title'), text: T('unprocessed.discard.done_text', { what }) }),
     });
@@ -2939,7 +2945,7 @@ async function loadBridges() {
   }
   bridges.loaded = true;
   paintShell();
-  if (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || state.tab === 'groups' || state.tab === 'overview') ensureBridgeDetails();
+  if (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || state.tab === 'groups' || state.tab === 'overview' || state.tab === 'dlq') ensureBridgeDetails();
   if (state.view?.kind === 'bridge-detail' && !state.bridge.detail) loadBridgeDetail();
   else if ((state.tab === 'bridges' && !state.view) || state.tab === 'overview') renderPanel();
 }
@@ -2955,7 +2961,7 @@ async function ensureBridgeDetails() {
       if (state.instanceId === instanceId) state.bridgeDetails.set(b.bridgeId, detail);
     } catch { /* the row shows no routes until the next poll */ }
   }));
-  if (state.instanceId === instanceId && (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || ((state.tab === 'groups' || state.tab === 'overview') && !state.view))) renderPanel();
+  if (state.instanceId === instanceId && (state.view?.kind === 'topic-detail' || state.view?.kind === 'consumer-detail' || ((state.tab === 'groups' || state.tab === 'overview' || state.tab === 'dlq') && !state.view))) renderPanel();
 }
 
 // The list's bridges with the routes of their stored configs (known once the detail has been read): a bridge's consumer is named by its route.
@@ -2988,12 +2994,24 @@ const bridgesContext = {
   },
 };
 
-function openBridgeCreator() {
+// The environment of each topic as the list said it: a route to a topic of another environment never runs.
+const bridgeTopicEnvironment = (name) => (state.topics || []).find((t) => t.name === name)?.environment || '';
+
+// This node's environment, which a bridge created here takes: asked once per opening, never guessed.
+async function nodeEnvironmentNow() {
+  const resp = await ApiBinary.one('environmentGetKindRequest').catch(() => null);
+  return String(resp?.kind || '');
+}
+
+async function openBridgeCreator() {
+  const nodeEnvironment = await nodeEnvironmentNow();
   openBridgeWizard({
     instanceLabel: state.instanceLabel,
     api: bridgeCall,
     kinds: state.capabilities.bridgeKinds || [],
     topics: userTopics(state.topics).map((t) => t.name).sort(),
+    topicEnvironment: bridgeTopicEnvironment,
+    nodeEnvironment,
     existingNames: (state.bridges.list || []).map((b) => b.name),
     blockers: state.bridges.blockers,
     nodeName: bridgeNodeName,
@@ -3177,10 +3195,11 @@ const bridgeContext = {
     } else if (kind === 'connection') openConnectionWindow({ ...common, onDone: done('connection') });
     else if (kind === 'password') openPasswordWindow({ ...common, onDone: done('password') });
     else if (kind === 'certificate') openCertificateWindow({ ...common, onDone: done('certificate') });
-    else if (kind === 'route-add') openRouteWindow({ ...common, topics: bridgeTopicNames(), onDone: done('route_added') });
+    // The engine compares a topic's environment with the node's own, so the route window is told that one.
+    else if (kind === 'route-add') nodeEnvironmentNow().then((nodeEnvironment) => openRouteWindow({ ...common, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment, onDone: done('route_added') }));
     else if (kind === 'route-edit') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
-      if (route) openRouteWindow({ ...common, route, topics: bridgeTopicNames(), onDone: done('route_changed') });
+      if (route) nodeEnvironmentNow().then((nodeEnvironment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment, onDone: done('route_changed') }));
     } else if (kind === 'route-remove') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
       if (route) openRouteRemoveWindow({ ...common, route, onDone: done('route_removed') });
@@ -3469,6 +3488,6 @@ function openSchemaDeleteWindow(name) {
 }
 
 // What the page tests reach into: the screen's state and the contexts its two detail pages are drawn from.
-export const pageInternals = { state, detailContext, consumerContext, consumerLoaderContext, paintCrumbs };
+export const pageInternals = { state, detailContext, consumerContext, consumerLoaderContext, paintCrumbs, openConsumerMove };
 
 export default TentaBusScreen;

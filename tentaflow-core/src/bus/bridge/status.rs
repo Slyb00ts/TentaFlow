@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::DbPool;
 
+use super::driver::ErrorScope;
 use super::metrics::BridgeLedger;
 use super::model::RouteDirection;
 
@@ -90,6 +91,9 @@ struct StateCell {
     since_ms: i64,
     detail: Option<String>,
     last_error: Option<LastError>,
+    /// What has to work again before `last_error` is dropped: `None` for an
+    /// error that records an event (a rejected message, a gap) and stays.
+    error_scope: Option<ErrorScope>,
 }
 
 /// The counters and the state of one pump, shared with the supervisor that
@@ -180,6 +184,7 @@ impl PumpStats {
                 since_ms: now_ms,
                 detail: None,
                 last_error: None,
+                error_scope: None,
             }),
             tracking,
         }
@@ -221,13 +226,45 @@ impl PumpStats {
         self.cell.lock().last_error.clone()
     }
 
+    /// An error that stays as the last one until another replaces it.
     pub fn record_error(&self, code: &str, text: &str, now_ms: i64) {
+        self.record(code, text, None, now_ms);
+    }
+
+    /// A fault of the connection (`Connection`) or of this route alone
+    /// (`Route`). It is dropped by `clear_error_if` once the proof for its
+    /// scope arrives, so a route that works again stops naming it, and one
+    /// that keeps failing never loses it.
+    pub fn record_fault(&self, code: &str, text: &str, scope: ErrorScope, now_ms: i64) {
+        self.record(code, text, Some(scope), now_ms);
+    }
+
+    fn record(&self, code: &str, text: &str, scope: Option<ErrorScope>, now_ms: i64) {
         self.errors.fetch_add(1, Ordering::Relaxed);
-        self.cell.lock().last_error = Some(LastError {
+        let mut cell = self.cell.lock();
+        cell.last_error = Some(LastError {
             code: code.to_string(),
             text: clip(text),
             ms: now_ms,
         });
+        cell.error_scope = scope;
+    }
+
+    /// Drops the last error when `proof` shows its cause is gone.
+    /// `Connection`: the connection or the route's open succeeded, which
+    /// clears connection faults only. `Route`: messages went through (a
+    /// delivery, a receive, a store), which proves the connection as well and
+    /// clears both kinds. Errors recorded as events are never dropped here.
+    pub fn clear_error_if(&self, proof: ErrorScope) {
+        let mut cell = self.cell.lock();
+        let gone = match cell.error_scope {
+            Some(scope) => proof == ErrorScope::Route || scope == ErrorScope::Connection,
+            None => false,
+        };
+        if gone {
+            cell.last_error = None;
+            cell.error_scope = None;
+        }
     }
 
     /// A message the topic refused (it went to the unprocessed ones): counted
@@ -235,11 +272,13 @@ impl PumpStats {
     /// event of the connection.
     pub fn note_rejection(&self, code: &str, text: &str, now_ms: i64) {
         self.rejected.fetch_add(1, Ordering::Relaxed);
-        self.cell.lock().last_error = Some(LastError {
+        let mut cell = self.cell.lock();
+        cell.last_error = Some(LastError {
             code: code.to_string(),
             text: clip(text),
             ms: now_ms,
         });
+        cell.error_scope = None;
     }
 
     /// Messages the topic's retention removed before the pump read them: lost
@@ -247,11 +286,13 @@ impl PumpStats {
     /// and shown as the last error `offset_gap`.
     pub fn note_data_gap(&self, skipped: u64, text: &str, now_ms: i64) {
         self.gap_msgs.fetch_add(skipped, Ordering::Relaxed);
-        self.cell.lock().last_error = Some(LastError {
+        let mut cell = self.cell.lock();
+        cell.last_error = Some(LastError {
             code: "offset_gap".to_string(),
             text: clip(text),
             ms: now_ms,
         });
+        cell.error_scope = None;
     }
 
     pub fn record_ok(&self, msgs: u64, bytes: u64, now_ms: i64) {
@@ -594,6 +635,59 @@ mod tests {
         assert_eq!(stats.state(), (BridgeState::Running, 20));
         stats.set_state(BridgeState::Reconnecting, None, 40);
         assert_eq!(stats.state(), (BridgeState::Reconnecting, 40));
+    }
+
+    #[test]
+    fn a_fault_is_dropped_only_by_the_proof_for_its_scope() {
+        let stats = PumpStats::new(1);
+        stats.record_fault(
+            "auth_refused",
+            "bad user name or password",
+            ErrorScope::Connection,
+            2,
+        );
+        stats.set_state(BridgeState::AccessRefused, None, 2);
+        // Running again by itself proves nothing.
+        stats.set_state(BridgeState::Running, None, 3);
+        assert_eq!(stats.last_error().unwrap().code, "auth_refused");
+        stats.restart(4);
+        stats.set_state(BridgeState::Running, None, 5);
+        assert_eq!(stats.last_error().unwrap().code, "auth_refused");
+        // The connection works again.
+        stats.clear_error_if(ErrorScope::Connection);
+        assert!(stats.last_error().is_none(), "the refusal is over");
+        assert_eq!(stats.errors.load(Ordering::Relaxed), 1, "the count stays");
+
+        // A route fault survives a reconnect and falls to a delivery.
+        stats.record_fault(
+            "topic_not_authorized",
+            "no write right",
+            ErrorScope::Route,
+            6,
+        );
+        stats.clear_error_if(ErrorScope::Connection);
+        assert_eq!(stats.last_error().unwrap().code, "topic_not_authorized");
+        stats.clear_error_if(ErrorScope::Route);
+        assert!(stats.last_error().is_none());
+
+        // A delivery also proves the connection.
+        stats.record_fault("network", "connection reset", ErrorScope::Connection, 7);
+        stats.clear_error_if(ErrorScope::Route);
+        assert!(stats.last_error().is_none());
+
+        // An event stays, whatever works again.
+        stats.record_error("mapping", "not JSON", 8);
+        stats.clear_error_if(ErrorScope::Route);
+        assert_eq!(stats.last_error().unwrap().code, "mapping");
+        stats.note_rejection("bridge_rejected", "refused", 9);
+        stats.clear_error_if(ErrorScope::Route);
+        assert_eq!(stats.last_error().unwrap().code, "bridge_rejected");
+
+        // A newer event replaces a fault and takes its scope with it.
+        stats.record_fault("network", "reset", ErrorScope::Connection, 10);
+        stats.record_error("mapping", "not JSON", 11);
+        stats.clear_error_if(ErrorScope::Connection);
+        assert_eq!(stats.last_error().unwrap().code, "mapping");
     }
 
     #[test]

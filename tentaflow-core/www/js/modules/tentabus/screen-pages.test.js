@@ -72,3 +72,17 @@ test('the consumer crumb names a key group by its key once loaded, the raw group
   assert.equal(crumbs().at(-1), 'Klucz Portal');
   bar.remove();
 });
+
+test('the move window names the consumer as its page does, never by the raw group id', async () => {
+  const group = 'k:6f1c0b52-4e1a-4b3a-9a57-1d2e3f4a5b6c';
+  state.instanceId = INSTANCE;
+  state.view = { kind: 'consumer-detail', group, topic: 'orders', section: 'position' };
+  state.consumer = { detail: { group, topic: 'orders', keyName: 'Portal', paused: false, partitions: [{ partition: 0, committedOffset: 1, lag: 2 }] }, topicDetail, dlq: null, samples: [], sla: null };
+  pageInternals.openConsumerMove(0);
+  const win = document.querySelector('tf-window.tb-move-window');
+  assert.ok(win, 'the move window opened');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(win._titleEl.textContent, /Klucz Portal, partycja 0/);
+  assert.doesNotMatch(win.textContent, /6f1c0b52/);
+  win.remove();
+});

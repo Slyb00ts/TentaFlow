@@ -37,7 +37,8 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use lapin::options::{
     BasicAckOptions, BasicCancelOptions, BasicConsumeOptions, BasicNackOptions,
-    BasicPublishOptions, BasicQosOptions, ConfirmSelectOptions, QueueDeclareOptions,
+    BasicPublishOptions, BasicQosOptions, ConfirmSelectOptions, ExchangeDeclareOptions,
+    QueueDeclareOptions,
 };
 use lapin::tcp::{AsyncTcpStream, RustlsConnector};
 use lapin::types::{AMQPValue, FieldTable, LongString, ShortString};
@@ -52,7 +53,7 @@ use zeroize::Zeroizing;
 
 use super::driver::{
     AckToken, BridgeDriver, DriverError, DriverFactory, DriverRoute, DriverSpec, InMessage,
-    OutMessage, ReceiveLimits, SendOutcome,
+    OutMessage, PlaceState, ReceiveLimits, SendOutcome,
 };
 use super::model::{BridgeConfig, BridgeKind, RouteDirection};
 use super::net::{self, NetFault};
@@ -493,6 +494,39 @@ pub fn validate_config(config: &BridgeConfig) -> Result<(), AmqpConfigError> {
         }
     }
     Ok(())
+}
+
+/// What the connection test looks at for one route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ProbeTarget {
+    Queue { name: String, create: bool },
+    Exchange(String),
+}
+
+/// The place a route's `external` settings name: an in route's queue, an out
+/// route's exchange, or with the default exchange the queue its key names.
+/// `None` when the route names none (its destination expression decides).
+pub(super) fn probe_target(external: &Value) -> Result<Option<ProbeTarget>, DriverError> {
+    let invalid =
+        |e: AmqpConfigError| DriverError::config("route_invalid", e.to_string()).for_route();
+    if external.get("queue").is_some() {
+        let settings = InSettings::parse(external).map_err(invalid)?;
+        return Ok(Some(ProbeTarget::Queue {
+            name: settings.queue,
+            create: settings.create_queue,
+        }));
+    }
+    let out = OutSettings::parse(external, true).map_err(invalid)?;
+    Ok(if !out.exchange.is_empty() {
+        Some(ProbeTarget::Exchange(out.exchange))
+    } else if !out.routing_key.is_empty() {
+        Some(ProbeTarget::Queue {
+            name: out.routing_key,
+            create: false,
+        })
+    } else {
+        None
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1868,6 +1902,71 @@ impl AmqpDriver {
         }
     }
 
+    /// A passive declare of what a route uses: the queue of an in route, the
+    /// exchange of an out route, or, for an out route on the default exchange,
+    /// the queue its routing key names (that exchange itself always exists,
+    /// and a message for a missing queue would be unroutable). A route with
+    /// neither an exchange nor a key (its destination expression decides)
+    /// has no place to check.
+    async fn probe_place(&self, external: &Value) -> Result<PlaceState, DriverError> {
+        let timeout = self.settings.request_timeout;
+        let Some(target) = probe_target(external)? else {
+            return Ok(PlaceState::Exists);
+        };
+        let channel = self.scratch_channel().await?;
+        let (phase, create_queue, result) = match &target {
+            ProbeTarget::Queue { name, create } => (
+                Phase::Queue,
+                *create,
+                tokio::time::timeout(
+                    timeout,
+                    channel.queue_declare(
+                        ShortString::from(name.as_str()),
+                        QueueDeclareOptions {
+                            passive: true,
+                            ..QueueDeclareOptions::default()
+                        },
+                        FieldTable::default(),
+                    ),
+                )
+                .await
+                .map(|r| r.map(|_| ())),
+            ),
+            ProbeTarget::Exchange(name) => (
+                Phase::Publish,
+                false,
+                tokio::time::timeout(
+                    timeout,
+                    channel.exchange_declare(
+                        ShortString::from(name.as_str()),
+                        lapin::ExchangeKind::Direct,
+                        ExchangeDeclareOptions {
+                            passive: true,
+                            ..ExchangeDeclareOptions::default()
+                        },
+                        FieldTable::default(),
+                    ),
+                )
+                .await,
+            ),
+        };
+        if channel.status().connected() {
+            let _ = tokio::time::timeout(CLOSE_GRACE, channel.close(200, "done".into())).await;
+        }
+        match result {
+            Ok(Ok(())) => Ok(PlaceState::Exists),
+            Ok(Err(e)) => {
+                let fault = FaultKind::from_lapin(&e, phase);
+                if fault == FaultKind::QueueNotFound && create_queue {
+                    Ok(PlaceState::WillCreate)
+                } else {
+                    Err(fault.into_error_after_connect())
+                }
+            }
+            Err(_) => Err(FaultKind::Timeout.into_error()),
+        }
+    }
+
     /// Opens the channel of an in route: channel, prefetch, the queue when the
     /// route creates it, the consumer.
     async fn open_route(
@@ -2258,6 +2357,20 @@ impl BridgeDriver for AmqpDriver {
                 Self::leave(open).await;
             }
         }
+    }
+
+    async fn probe(
+        &self,
+        routes: &[DriverRoute],
+    ) -> Vec<(String, Result<PlaceState, DriverError>)> {
+        // Every check has its own channel: a 404 closes the one it ran on.
+        futures::future::join_all(routes.iter().map(|route| async move {
+            (
+                route.route_id.clone(),
+                self.probe_place(&route.external).await,
+            )
+        }))
+        .await
     }
 
     async fn close(&self) {

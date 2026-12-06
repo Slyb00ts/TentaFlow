@@ -137,9 +137,22 @@ pub fn out_group(key_uid: &str, route_id: &str) -> String {
 }
 
 /// A short text for where a route points in the external system: the filters
-/// of an in route or the topic of an out route. Empty when there is none.
-fn external_label(external: &serde_json::Value) -> String {
-    let text = if let Some(filters) = external.get("filters").and_then(|v| v.as_array()) {
+/// of an in route or the topic of an out route. Empty when there is none. An
+/// out route whose destination expression picks the place per message is named
+/// by that expression (after its exchange on AMQP), not by the fixed topic or
+/// routing key the expression replaces.
+fn external_label(external: &serde_json::Value, destination: Option<&str>) -> String {
+    let text = if let Some(cel) = destination {
+        let exchange = external
+            .get("exchange")
+            .and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty());
+        exchange
+            .into_iter()
+            .chain(std::iter::once(cel))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else if let Some(filters) = external.get("filters").and_then(|v| v.as_array()) {
         filters
             .iter()
             .filter_map(|f| f.as_str())
@@ -176,7 +189,15 @@ impl PumpEnv {
             bridge: self.bridge_name.clone(),
             route_id: self.route.route_id.clone(),
             direction,
-            external: external_label(&self.route.external),
+            external: external_label(
+                &self.route.external,
+                // Only an out route sends by the expression; an in route ignores it.
+                self.route
+                    .mapping
+                    .destination
+                    .as_deref()
+                    .filter(|_| direction == "out"),
+            ),
         }
     }
 
@@ -243,7 +264,7 @@ impl PumpEnv {
             ErrorClass::Unsupported => BridgeState::DriverUnavailable,
         };
         self.stats
-            .record_error(&error.code, &error.message, self.now_ms());
+            .record_fault(&error.code, &error.message, error.scope, self.now_ms());
         self.set_state(state, Some(&error.message));
     }
 }
@@ -257,4 +278,31 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     tokio::task::spawn_blocking(work).await.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::external_label;
+    use serde_json::json;
+
+    #[test]
+    fn an_out_route_sending_by_expression_is_named_by_the_expression() {
+        let amqp = json!({ "exchange": "tf.out", "routing_key": "static.key" });
+        assert_eq!(external_label(&amqp, None), "tf.out / static.key");
+        assert_eq!(
+            external_label(&amqp, Some("'dest.' + payload.dept")),
+            "tf.out / 'dest.' + payload.dept"
+        );
+        let default_exchange = json!({ "exchange": "", "routing_key": "q" });
+        assert_eq!(
+            external_label(&default_exchange, Some("payload.q")),
+            "payload.q"
+        );
+        let mqtt = json!({ "topic": "static/topic" });
+        assert_eq!(
+            external_label(&mqtt, Some("'lab/' + payload.p")),
+            "'lab/' + payload.p"
+        );
+        assert_eq!(external_label(&mqtt, None), "static/topic");
+    }
 }

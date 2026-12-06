@@ -72,13 +72,16 @@ const vrow = (label, value, hint = '', action = '') => `
 const button = (act, label, { variant = 'secondary', icon = '', data = '', disabled = false } = {}) =>
   `<tf-button variant="${variant}" size="sm" ${icon ? `icon="${icon}"` : ''} data-act="${act}" ${data} ${disabled ? 'disabled' : ''}>${escapeHtml(label)}</tf-button>`;
 
-/** "MQTT · mqtt.szpital.local:8883 · 3 trasy": what the bridge is, under its name. */
+/** "MQTT · mqtt.szpital.local:8883 · 3 trasy" (or "... :8883 +2 · ..." with more servers): what the bridge is, under its name. */
 export function subtitleText(view) {
   const d = view.detail;
   if (!d) return '';
   const c = M.connectionDraftFromConfig(d.config);
   const routes = (d.config.routes || []).length;
-  return [M.kindLabel(d.config.kind), M.hostPort(c.host, c.port), TB('detail.subtitle_routes', { count: routes, n: routes })].filter(Boolean).join(' · ');
+  // The first server and how many more, as the list row says it ("127.0.0.1:1 +2"): the card names them all.
+  const addresses = M.draftAddresses(c);
+  const address = addresses.length > 1 ? `${addresses[0]} +${addresses.length - 1}` : M.hostPort(c.host, c.port);
+  return [M.kindLabel(d.config.kind), address, TB('detail.subtitle_routes', { count: routes, n: routes })].filter(Boolean).join(' · ');
 }
 
 function titleActions(view) {
@@ -89,6 +92,11 @@ function titleActions(view) {
     d.enabled ? button('pause', TB('detail.act_pause'), { icon: 'pause' }) : button('enable', TB('detail.act_enable'), { icon: 'play', variant: 'primary' }),
   ].join('');
 }
+
+// The route errors that put a bridge in "Błędna konfiguracja" although its settings are fine: the other system lacks a
+// route's place or refuses it to the bridge's login. The fix is the route or the rights, not the connection.
+const PLACE_ERRORS = new Set(['exchange_not_found', 'queue_not_found', 'topic_not_authorized', 'declare_mismatch', 'route_invalid']);
+const routePlaceRefused = (figures) => [...(figures || new Map()).values()].some((f) => PLACE_ERRORS.has(f.lastError?.code));
 
 /** What the page's alerts say: the state that needs a person, with what to do. */
 export function attentionAlerts(view, nodeName = (id) => id) {
@@ -105,9 +113,15 @@ export function attentionAlerts(view, nodeName = (id) => id) {
   else if (state === 'key_disabled') add('danger', 'key_disabled', {}, [['key-enable', TB('attention.act_enable_key')]]);
   else if (state === 'key_missing') add('danger', 'key_missing', {}, []);
   else if (state === 'reconnecting') add('warning', 'reconnecting', { since, detail: coded || '' }, [['test', TB('detail.act_test')]]);
+  else if (state === 'config_invalid' && routePlaceRefused(view.figures)) add('danger', 'config_route', {}, [['goto-routes', TB('attention.act_routes')]]);
   else if (state === 'config_invalid') add('danger', 'config_invalid', {}, [['connection', TB('attention.act_connection')]]);
   else if (state === 'driver_unavailable') add('danger', 'driver', {}, []);
-  else if (state === 'environment_mismatch') { add('warning', 'environment', {}, []); if (coded) out[out.length - 1].text = `${out[out.length - 1].text} ${coded}`; }
+  else if (state === 'environment_mismatch') {
+    // A route's topic of another environment stops that route only; a bridge of another environment does not start at all.
+    const topicOnly = view.summary?.stateDetailCode === 'topic_environment_mismatch';
+    add('warning', topicOnly ? 'environment_topic' : 'environment', {}, topicOnly ? [['goto-routes', TB('attention.act_routes')]] : []);
+    if (coded) out[out.length - 1].text = `${out[out.length - 1].text} ${coded}`;
+  }
   else if (state === 'waiting_for_replication') add('info', 'replication', {}, []);
   else if (state === 'paused_by_admin') add('warning', 'admin', {}, [['open_consumers', TB('attention.act_consumers')]]);
   else if (!d.enabled) add('info', 'disabled', {}, [['enable', TB('detail.act_enable')]]);
@@ -294,22 +308,36 @@ function paintConnection(root, view) {
   const secrets = M.secretsByName(d.secrets);
   const w = view.canWrite;
   const protocol = view.protocolText;
+  const addresses = M.draftAddresses(c);
   const rows = [
     vrow(TB('connection.row_kind'), escapeHtml(M.kindLabel(d.config.kind))),
-    vrow(TB('connection.row_address'), `<span class="mono">${escapeHtml(M.hostPort(c.host, c.port))}</span>`, TB('connection.row_address_hint')),
-    vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : ''),
+    // Every server of the connection, in the order the bridge tries them.
+    vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
+    d.config.kind === 'amqp'
+      ? vrow(TB('form.vhost'), `<span class="mono">${escapeHtml(c.vhost)}</span>`, protocol ? TB('connection.row_version_running', { protocol }) : '')
+      : vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : ''),
     vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
     vrow(TB('connection.row_login'), escapeHtml(c.login === 'plain' ? TB('summary.login_plain', { user: c.username }) : TB(`form.login_${c.login}`))),
+    c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
+    c.security !== 'off' && c.pin ? vrow(TB('form.pin'), `<span class="mono">${escapeHtml(c.pin)}</span>`) : '',
+    c.security !== 'off' && c.minVersion ? vrow(TB('form.min_version'), escapeHtml(TB(`form.min_version_opt.${c.minVersion.replace('.', '_')}`))) : '',
+    vrow(TB('connection.row_advanced'), escapeHtml(advancedText(c))),
   ].join('');
   const secretRows = [
     c.login === 'plain' ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
     c.security === 'mutual' ? vrow(TB('connection.row_cert'), escapeHtml(c.certPem ? TB('connection.cert_set') : TB('connection.cert_missing')), '', '') : '',
     c.security === 'mutual' ? vrow(TB('form.key'), escapeHtml(M.secretLine(secrets.get('client_key_pem'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('certificate', TB('connection.change_secret')) : '') : '',
-    c.security === 'server' && c.caPem ? vrow(TB('form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
+    c.security !== 'off' && c.caPem ? vrow(TB('form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
   ].join('');
   patchHtml(root, `
     ${card('network', TB('connection.card'), `<div class="tb-vrows">${rows}</div>`, w ? button('connection', TB('connection.edit'), { icon: 'edit' }) : '')}
     ${card('lock', TB('connection.secrets_card'), `<div class="tb-vrows">${secretRows || `<div class="muted">${escapeHtml(TB('connection.no_secrets'))}</div>`}</div>`)}`);
+}
+
+/** The advanced settings a connection sets ("Sprawdzanie połączenia (s): 60 · ..."), or that it keeps the defaults. */
+export function advancedText(c) {
+  const set = [...M.advancedEndpoint(c.kind), ...M.LIMIT_KEYS].map((a) => a[1]).filter((field) => String(c[field] ?? '').trim() !== '');
+  return set.length ? set.map((field) => `${TB(`form.adv.${field}`)}: ${String(c[field]).trim()}`).join(' · ') : TB('connection.advanced_default');
 }
 
 function paintRoutes(root, view) {
@@ -318,7 +346,8 @@ function paintRoutes(root, view) {
   const w = view.canWrite;
   const figures = view.figures || new Map();
   const rows = routes.map((r) => {
-    return `<tr data-route="${escapeAttr(r.routeId)}"><td class="mono">${escapeHtml(M.routeLine(r))}</td>
+    const extras = M.routeExtras(r).map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join('');
+    return `<tr data-route="${escapeAttr(r.routeId)}"><td><span class="mono">${escapeHtml(M.routeLine(r))}</span>${extras}</td>
       <td>${escapeHtml(M.confirmText(r))}</td>
       <td>${escapeHtml(M.headersText(r))}</td>
       <td>${r.enabled === false ? chip('neutral', TB('routes.off')) : chip('ok', TB('routes.on'))}</td>

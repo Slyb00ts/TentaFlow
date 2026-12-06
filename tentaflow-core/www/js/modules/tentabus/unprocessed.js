@@ -20,7 +20,7 @@ import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, patchKeyedList, setAttr, setText, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtDayTime, readablePath } from '/js/modules/tentabus/format.js';
-import { TB } from '/js/modules/tentabus/bridge-model.js';
+import { TB, groupsWithBridgeLabels } from '/js/modules/tentabus/bridge-model.js';
 import { headerText } from '/js/modules/tentabus/payload.js';
 import { isInternalTopic } from '/js/modules/tentabus/model.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
@@ -452,16 +452,27 @@ function reasonCell(rec) {
   return escapeHtml(bridgeWhyText(rec.bridge) || reasonLabel(rec.reason)) + (from ? `<div class="tf-table__cell-sub">${escapeHtml(from)}</div>` : '');
 }
 
-function consumerCell(rec) {
-  return rec.group ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(rec.group)}</span></span>` : '-';
+/**
+ * How the consumer group of a record reads: a bridge's group (`k:<key uid>.br-<route id>`) as "Mostek x · trasa ...", any
+ * other group as it is. `raw` is the group itself (for a `title`); `bridges` = the bridge list with routes, `null` while unknown.
+ */
+export function groupLabel(group, bridges) {
+  const label = groupsWithBridgeLabels([{ group }], bridges)[0].displayLabel;
+  return { text: label || group, raw: group };
+}
+
+function consumerCell(rec, bridges) {
+  if (!rec.group) return '-';
+  const { text, raw } = groupLabel(rec.group, bridges);
+  return `<span class="tf-table__cell--mono" title="${escapeAttr(raw)}"><span class="tf-table__cell-title">${escapeHtml(text)}</span></span>`;
 }
 
 /** A row of the instance list: the topic above where the message sits. */
-export function instanceRow(rec, maxAttempts, nowMs) {
+export function instanceRow(rec, maxAttempts, nowMs, bridges = null) {
   return {
     when: whenCell(rec, nowMs),
     source: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(rec.topic)}</span></span><div class="tf-table__cell-sub">${escapeHtml(sourceText(rec))}</div>`,
-    consumer: consumerCell(rec),
+    consumer: consumerCell(rec, bridges),
     reason: reasonCell(rec),
     attempts: attemptsText(rec, maxAttempts),
     _key: rec.key,
@@ -470,11 +481,11 @@ export function instanceRow(rec, maxAttempts, nowMs) {
 }
 
 /** A row of a topic's section. */
-export function sectionRow(rec, maxAttempts, nowMs) {
+export function sectionRow(rec, maxAttempts, nowMs, bridges = null) {
   return {
     when: whenCell(rec, nowMs),
     source: escapeHtml(sourceText(rec)),
-    consumer: consumerCell(rec),
+    consumer: consumerCell(rec, bridges),
     reason: reasonCell(rec),
     attempts: attemptsText(rec, maxAttempts),
     _key: rec.key,
@@ -663,7 +674,7 @@ function paintInstance(body, view, topics) {
   else if (failed && !shownRows.length) stateHtml = `<div class="tb-state tb-state--error">${sprite('alert')}<span>${escapeHtml(failed)}</span><tf-button variant="secondary" size="sm" icon="refresh" data-go="retry">${escapeHtml(T('unprocessed.retry_load'))}</tf-button></div>`;
   patchHtml(stateHost, stateHtml);
   table.hidden = shownRows.length === 0;
-  setRowsIfChanged(table, shownRows.map((r) => instanceRow(r, access.get(r.topic)?.maxAttempts ?? null, nowMs)));
+  setRowsIfChanged(table, shownRows.map((r) => instanceRow(r, access.get(r.topic)?.maxAttempts ?? null, nowMs, view.groupBridges)));
   const count = body.querySelector('[data-role="list-count"]');
   patchHtml(count, '<tf-chip size="sm" variant="outline" status="neutral"></tf-chip>');
   setAttr(count.firstElementChild, 'label', fmtCount(total));
@@ -765,7 +776,7 @@ export function paintUnprocessedSection(host, view, ctx) {
     };
     table.__tfRowsSig = null;
   }
-  setRowsIfChanged(table, shownRows.map((r) => sectionRow(r, maxAttempts, nowMs)));
+  setRowsIfChanged(table, shownRows.map((r) => sectionRow(r, maxAttempts, nowMs, view.groupBridges)));
   host.querySelector('[data-role="footer-row"]').hidden = shownRows.length === 0;
   patchHtml(host.querySelector('[data-role="footer"]'), shownRows.length ? footerHtml(shownRows.length, Math.max(total, records.length)) : '');
   const more = host.querySelector('[data-role="more"]');

@@ -19,9 +19,11 @@ use std::time::{Duration, Instant};
 use tentaflow_protocol::environment::NodeEnvironment;
 
 use super::addr_guard;
-use super::driver::{DriverFactory, DriverSpec, ErrorClass, ResolvedHost};
+use super::driver::{
+    DriverError, DriverFactory, DriverRoute, DriverSpec, ErrorClass, PlaceState, ResolvedHost,
+};
 use super::mapping::RouteMapping;
-use super::model::{BridgeConfig, BridgeKind, BridgeSecret};
+use super::model::{BridgeConfig, BridgeKind, BridgeSecret, RouteDirection};
 use super::supervisor::parse_hosts;
 use super::tls::{self, TlsSettings};
 
@@ -96,6 +98,7 @@ pub const STEP_DRIVER: &str = "driver";
 pub const STEP_ADDRESS: &str = "address";
 pub const STEP_TLS: &str = "tls";
 pub const STEP_CONNECT: &str = "connect";
+pub const STEP_PLACES: &str = "places";
 
 /// One step of the test.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +164,7 @@ fn skipped_after(done: &[TestStep]) -> Vec<TestStep> {
         STEP_ADDRESS,
         STEP_TLS,
         STEP_CONNECT,
+        STEP_PLACES,
     ]
     .into_iter()
     .filter(|step| !done.iter().any(|d| d.step == *step))
@@ -378,8 +382,13 @@ async fn run_within(
     };
     match tokio::time::timeout(budget(), factory.connect(&spec)).await {
         Ok(Ok(driver)) => {
-            driver.close().await;
             steps.push(TestStep::ok(STEP_CONNECT, started, String::new()));
+            let started = Instant::now();
+            let routes = probe_routes(config);
+            let probed = tokio::time::timeout(budget(), driver.probe(&routes)).await;
+            driver.close().await;
+            steps.push(places_step(probed, started));
+            return steps;
         }
         Ok(Err(e)) => {
             let (code, hint) = match (e.class, e.code.as_str()) {
@@ -394,6 +403,11 @@ async fn run_within(
             // AMQP sends the name, so only MQTT can be missing it.
             let detail = if e.code == "tls_handshake" && config.kind == BridgeKind::Mqtt {
                 "sni=none".to_string()
+            } else if e.class == ErrorClass::Config && !e.code.starts_with("tls_") {
+                // A refused setting is named by its fixed code (a virtual host
+                // the login cannot open, an address the rules refuse), never
+                // by what the server said.
+                format!("code={}", e.code)
             } else {
                 String::new()
             };
@@ -407,7 +421,87 @@ async fn run_within(
             "timeout=1".to_string(),
         )),
     }
+    steps.extend(skipped_after(&steps));
     steps
+}
+
+/// The routes whose places the test looks at: the enabled ones only, so a
+/// route that is switched off cannot fail the test. An out route with a
+/// destination expression loses its static routing key: the expression
+/// overrides it, so the key names no place that has to exist.
+fn probe_routes(config: &BridgeConfig) -> Vec<DriverRoute> {
+    config
+        .routes
+        .iter()
+        .filter(|route| route.enabled)
+        .map(|route| {
+            let mut external = route.external.clone();
+            let has_destination = route.direction == RouteDirection::Out
+                && route
+                    .mapping
+                    .get("destination")
+                    .is_some_and(|v| !v.is_null());
+            if has_destination {
+                if let Some(map) = external.as_object_mut() {
+                    map.remove("routing_key");
+                }
+            }
+            DriverRoute {
+                route_id: route.route_id.clone(),
+                external,
+            }
+        })
+        .collect()
+}
+
+/// The `places` step from what the driver's `probe` found. The first route
+/// that cannot be used names the failure (`route=<id>`); a driver with no
+/// places to check (MQTT) answers with an empty list: ok, detail `none`.
+fn places_step(
+    probed: Result<Vec<(String, Result<PlaceState, DriverError>)>, tokio::time::error::Elapsed>,
+    started: Instant,
+) -> TestStep {
+    let Ok(found) = probed else {
+        return TestStep::failed(
+            STEP_PLACES,
+            started,
+            "connect_failed",
+            "check_server",
+            "timeout=1".to_string(),
+        );
+    };
+    if found.is_empty() {
+        return TestStep::ok(STEP_PLACES, started, "none".to_string());
+    }
+    let mut will_create = false;
+    for (route_id, state) in &found {
+        match state {
+            Ok(PlaceState::Exists) => {}
+            Ok(PlaceState::WillCreate) => will_create = true,
+            Err(e) => {
+                let (code, hint) = match e.code.as_str() {
+                    "exchange_not_found" | "queue_not_found" => ("place_missing", "check_places"),
+                    "topic_not_authorized" => ("place_refused", "check_rights"),
+                    "queue_locked" => ("queue_locked", "check_places"),
+                    "route_invalid" => ("config_invalid", "fix_configuration"),
+                    _ => ("connect_failed", "check_server"),
+                };
+                return TestStep::failed(
+                    STEP_PLACES,
+                    started,
+                    code,
+                    hint,
+                    format!("route={route_id}"),
+                );
+            }
+        }
+    }
+    let detail = if will_create {
+        "create".to_string()
+    } else {
+        format!("places={}", found.len())
+    };
+    TestStep::ok(STEP_PLACES, started, detail)
 }
 
 #[cfg(test)]
@@ -419,7 +513,9 @@ mod tests {
     use async_trait::async_trait;
     use serde_json::json;
 
-    struct Closing(Arc<std::sync::atomic::AtomicBool>);
+    type Probed = Vec<(String, Result<PlaceState, DriverError>)>;
+
+    struct Closing(Arc<std::sync::atomic::AtomicBool>, Probed);
 
     #[async_trait]
     impl BridgeDriver for Closing {
@@ -444,6 +540,9 @@ mod tests {
             Ok(())
         }
         async fn release(&self, _: &DriverRoute) {}
+        async fn probe(&self, _: &[DriverRoute]) -> Probed {
+            self.1.clone()
+        }
         async fn close(&self) {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -453,15 +552,25 @@ mod tests {
         kinds: Vec<BridgeKind>,
         outcome: Result<(), DriverError>,
         closed: Arc<std::sync::atomic::AtomicBool>,
+        probed: Probed,
         saw_password: parking_lot::Mutex<Option<bool>>,
     }
 
     impl Factory {
         fn new(kinds: Vec<BridgeKind>, outcome: Result<(), DriverError>) -> Arc<Self> {
+            Self::probing(kinds, outcome, Vec::new())
+        }
+
+        fn probing(
+            kinds: Vec<BridgeKind>,
+            outcome: Result<(), DriverError>,
+            probed: Probed,
+        ) -> Arc<Self> {
             Arc::new(Self {
                 kinds,
                 outcome,
                 closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                probed,
                 saw_password: parking_lot::Mutex::new(None),
             })
         }
@@ -471,9 +580,9 @@ mod tests {
     impl DriverFactory for Factory {
         async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
             *self.saw_password.lock() = Some(spec.secrets.contains_key("password"));
-            self.outcome
-                .clone()
-                .map(|()| Arc::new(Closing(self.closed.clone())) as Arc<dyn BridgeDriver>)
+            self.outcome.clone().map(|()| {
+                Arc::new(Closing(self.closed.clone(), self.probed.clone())) as Arc<dyn BridgeDriver>
+            })
         }
         fn kinds(&self) -> Vec<BridgeKind> {
             self.kinds.clone()
@@ -519,6 +628,7 @@ mod tests {
                 ("address", "skipped"),
                 ("tls", "skipped"),
                 ("connect", "skipped"),
+                ("places", "skipped"),
             ]
         );
         assert!(steps.iter().all(|s| s.step == "config" || !s.ok));
@@ -580,7 +690,7 @@ mod tests {
             BTreeMap::new(),
         )
         .await;
-        let last = steps.last().unwrap();
+        let last = steps.iter().find(|s| s.step == "connect").unwrap();
         assert_eq!(
             (last.step, last.message_code, last.hint_code),
             ("connect", "auth_refused", "check_login")
@@ -599,8 +709,38 @@ mod tests {
             BTreeMap::new(),
         )
         .await;
-        let last = steps.last().unwrap();
+        let last = steps.iter().find(|s| s.step == "connect").unwrap();
         assert_eq!(last.message_code, "connect_failed");
+        assert!(!format!("{last:?}").contains("10.0.0.1"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_setting_is_named_by_its_code_and_never_by_the_server_s_words() {
+        let mut cfg = config("192.0.2.10");
+        cfg.kind = BridgeKind::Amqp;
+        let steps = run(
+            Factory::new(
+                vec![BridgeKind::Amqp],
+                Err(DriverError::config(
+                    "vhost_not_allowed",
+                    "NOT_ALLOWED - vhost /x not found on 10.0.0.1",
+                )),
+            ),
+            NodeEnvironment::Dev,
+            "b1",
+            &cfg,
+            BTreeMap::new(),
+        )
+        .await;
+        let last = steps.iter().find(|s| s.step == "connect").unwrap();
+        assert_eq!(
+            (last.message_code, last.hint_code, last.detail.as_str()),
+            (
+                "config_invalid",
+                "fix_configuration",
+                "code=vhost_not_allowed"
+            )
+        );
         assert!(!format!("{last:?}").contains("10.0.0.1"));
     }
 
@@ -619,7 +759,7 @@ mod tests {
                 BTreeMap::new(),
             )
             .await;
-            let last = steps.last().unwrap();
+            let last = steps.iter().find(|s| s.step == "connect").unwrap();
             assert_eq!(last.message_code, "tls_invalid");
             details.push(last.detail.clone());
         }
@@ -702,12 +842,13 @@ mod tests {
         )
         .await;
         assert!(started.elapsed() < Duration::from_secs(5));
-        let last = steps.last().unwrap();
+        let last = steps.iter().find(|s| s.step == "connect").unwrap();
         assert_eq!(
             (last.step, last.message_code),
             ("connect", "connect_failed")
         );
         assert_eq!(last.detail, "timeout=1");
+        assert_eq!(codes(&steps).last(), Some(&("places", "skipped")));
     }
 
     #[test]
@@ -753,5 +894,147 @@ mod tests {
             ("config_invalid", "section=tls")
         );
         assert!(steps[1..].iter().all(|s| s.message_code == "skipped"));
+    }
+
+    async fn places_of(probed: Probed) -> TestStep {
+        let factory = Factory::probing(vec![BridgeKind::Amqp], Ok(()), probed);
+        let mut cfg = config("192.0.2.10");
+        cfg.kind = BridgeKind::Amqp;
+        let steps = run(
+            factory.clone(),
+            NodeEnvironment::Dev,
+            "b1",
+            &cfg,
+            BTreeMap::new(),
+        )
+        .await;
+        assert_eq!(steps.len(), 6, "{steps:?}");
+        assert!(factory.closed.load(std::sync::atomic::Ordering::SeqCst));
+        steps.into_iter().last().unwrap()
+    }
+
+    fn missing(code: &str) -> DriverError {
+        DriverError::config(code, "the broker said 10.0.0.1")
+    }
+
+    #[tokio::test]
+    async fn a_driver_with_no_places_to_check_passes_the_places_step_with_none() {
+        let step = places_of(Vec::new()).await;
+        assert_eq!(
+            (step.step, step.ok, step.detail.as_str()),
+            ("places", true, "none")
+        );
+    }
+
+    #[tokio::test]
+    async fn places_that_all_exist_pass_and_a_queue_to_create_says_so() {
+        let step = places_of(vec![
+            ("r1".into(), Ok(PlaceState::Exists)),
+            ("r2".into(), Ok(PlaceState::Exists)),
+        ])
+        .await;
+        assert_eq!((step.ok, step.detail.as_str()), (true, "places=2"));
+        let step = places_of(vec![
+            ("r1".into(), Ok(PlaceState::Exists)),
+            ("r2".into(), Ok(PlaceState::WillCreate)),
+        ])
+        .await;
+        assert_eq!((step.ok, step.detail.as_str()), (true, "create"));
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_refused_place_names_its_route_and_the_first_failure_wins() {
+        for code in ["exchange_not_found", "queue_not_found"] {
+            let step = places_of(vec![
+                ("r1".into(), Ok(PlaceState::Exists)),
+                ("r2".into(), Err(missing(code))),
+                ("r3".into(), Err(missing("topic_not_authorized"))),
+            ])
+            .await;
+            assert_eq!(
+                (
+                    step.ok,
+                    step.message_code,
+                    step.hint_code,
+                    step.detail.as_str()
+                ),
+                (false, "place_missing", "check_places", "route=r2"),
+                "{code}"
+            );
+            assert!(!format!("{step:?}").contains("10.0.0.1"));
+        }
+        let step = places_of(vec![("r9".into(), Err(missing("topic_not_authorized")))]).await;
+        assert_eq!(
+            (step.message_code, step.hint_code, step.detail.as_str()),
+            ("place_refused", "check_rights", "route=r9")
+        );
+        let step = places_of(vec![("r1".into(), Err(missing("queue_locked")))]).await;
+        assert_eq!(
+            (step.message_code, step.hint_code, step.detail.as_str()),
+            ("queue_locked", "check_places", "route=r1")
+        );
+        let step = places_of(vec![("r1".into(), Err(missing("closed")))]).await;
+        assert_eq!(step.message_code, "connect_failed");
+    }
+
+    #[test]
+    fn only_enabled_routes_are_probed_and_a_destination_expression_drops_the_static_key() {
+        let route = |id: &str, enabled: bool, direction, external, mapping| {
+            crate::bus::bridge::model::BridgeRoute {
+                route_id: id.to_string(),
+                direction,
+                topic: "t".to_string(),
+                enabled,
+                external,
+                mapping,
+                loop_guard: serde_json::Value::Null,
+                on_reject: serde_json::Value::Null,
+                created_at_ms: None,
+            }
+        };
+        let mut cfg = config("192.0.2.10");
+        cfg.routes = vec![
+            route(
+                "off",
+                false,
+                RouteDirection::Out,
+                json!({"exchange": "gone"}),
+                json!({}),
+            ),
+            route(
+                "plain",
+                true,
+                RouteDirection::Out,
+                json!({"routing_key": "q1"}),
+                json!({}),
+            ),
+            route(
+                "dest",
+                true,
+                RouteDirection::Out,
+                json!({"routing_key": "q2", "exchange": "ex"}),
+                json!({"destination": {"cel": "'q3'"}}),
+            ),
+            route(
+                "in",
+                true,
+                RouteDirection::In,
+                json!({"queue": "q4"}),
+                json!({"destination": {"cel": "'x'"}}),
+            ),
+        ];
+        let probed = probe_routes(&cfg);
+        let seen: Vec<(&str, &serde_json::Value)> = probed
+            .iter()
+            .map(|r| (r.route_id.as_str(), &r.external))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("plain", &json!({"routing_key": "q1"})),
+                ("dest", &json!({"exchange": "ex"})),
+                ("in", &json!({"queue": "q4"})),
+            ]
+        );
     }
 }

@@ -35,7 +35,7 @@ use bytes::Bytes;
 use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, RejectMode};
 
 use super::backoff::Backoff;
-use super::driver::{AckToken, BridgeDriver, DriverRoute, InMessage, ReceiveLimits};
+use super::driver::{AckToken, BridgeDriver, DriverRoute, ErrorScope, InMessage, ReceiveLimits};
 use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
 use super::pump::PumpEnv;
 use super::status::BridgeState;
@@ -138,6 +138,12 @@ pub async fn run(env: PumpEnv) {
             match driver.receive(&route, limits).await {
                 Ok(messages) => {
                     env.conn.note_ok();
+                    // Messages, or a route the source says is established,
+                    // prove the cause of an old error is gone; an empty batch
+                    // from a client that is still connecting proves nothing.
+                    if !messages.is_empty() || driver.route_ready(&route) {
+                        env.stats.clear_error_if(ErrorScope::Route);
+                    }
                     env.set_state(BridgeState::Running, None);
                     // The route holds a session from its first receive on,
                     // empty or not: it is given back when the lead goes or the
@@ -165,7 +171,7 @@ pub async fn run(env: PumpEnv) {
                 Err(e) => {
                     // A failure of this route alone (a refused subscription)
                     // leaves the connection and the other routes running.
-                    if e.scope == super::driver::ErrorScope::Connection {
+                    if e.scope == ErrorScope::Connection {
                         env.conn.invalidate(&driver).await;
                     }
                     holding = None;
@@ -216,7 +222,7 @@ pub async fn run(env: PumpEnv) {
                 // Written but not acknowledged: the source redelivers and the
                 // topic sees a duplicate (at-least-once). The tokens of this
                 // connection are void with it.
-                if e.scope == super::driver::ErrorScope::Connection {
+                if e.scope == ErrorScope::Connection {
                     env.conn.invalidate(&driver).await;
                 }
                 holding = None;
@@ -397,6 +403,7 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                     match fate {
                         RecordFate::Accepted => {
                             written += 1;
+                            env.stats.clear_error_if(ErrorScope::Route);
                             resolved.push(Resolved::Ack);
                         }
                         RecordFate::Dropped => {
@@ -434,8 +441,12 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
 }
 
 fn note_publish_error(env: &PumpEnv, error: &BusServiceError) {
-    env.stats
-        .record_error("publish", &error.to_string(), env.now_ms());
+    env.stats.record_fault(
+        "publish",
+        &error.to_string(),
+        ErrorScope::Route,
+        env.now_ms(),
+    );
 }
 
 async fn quarantine(

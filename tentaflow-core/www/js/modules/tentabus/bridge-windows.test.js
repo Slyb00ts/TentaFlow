@@ -59,7 +59,8 @@ test('changing the address says the secrets go, and saves with the stored time',
   assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /Podaj hasło/);
   assert.equal(save.hasAttribute('disabled'), true);
   typeInto(win.querySelector('[data-field="password"]'), 'nowe');
-  assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /zapisane hasło i klucz zostaną usunięte/);
+  assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /zapisane dane zostaną usunięte: hasło\./);
+  assert.doesNotMatch(norm(win.querySelector('[data-role="impact"]').textContent), /klucz|ponownie/, 'only the password is held, and it was just typed');
   assert.equal(save.hasAttribute('disabled'), false);
   save.click();
   await tick();
@@ -134,4 +135,52 @@ test('delete asks for the exact name', async () => {
   await tick();
   assert.deepEqual(calls[0], ['remove', 'b1', 'mqtt-szpital']);
   assert.equal(removal.rightsRemoved, 2);
+});
+
+const amqpDetail = () => {
+  const d = detail();
+  d.config = { ...d.config, name: 'rabbit-lab', kind: 'amqp', endpointJson: '{"hosts":["rabbit.lab"],"port":5671,"vhost":"/lab"}', authJson: '{"mechanism":"plain","username":"most"}', routes: [
+    { routeId: 'q1', direction: 'in', topic: 'wyniki', enabled: true, externalJson: '{"queue":"in.q","prefetch":200,"create_queue":false}', mappingJson: '{"key":"record_key","headers":{"copy":"all"}}', loopGuardJson: '{}', onRejectJson: '"quarantine"' },
+  ] };
+  return d;
+};
+const change = (el, value) => el.dispatchEvent(new window.CustomEvent('change', { detail: value }));
+
+test('changing a RabbitMQ route keeps its id, its queue settings and the key rule', async () => {
+  const { api, calls } = fakeApi();
+  const d = amqpDetail();
+  const win = W.openRouteWindow({ api, detail: d, route: d.config.routes[0], topics: ['wyniki'], describeError: String, onDone: () => {} });
+  assert.equal(win.querySelector('[data-field="queue"]').getAttribute('value'), 'in.q');
+  typeInto(win.querySelector('[data-field="prefetch"]'), '300');
+  win.querySelector('[data-act="save"]').click();
+  await tick();
+  const [, route] = calls[0];
+  assert.equal(route.routeId, 'q1');
+  assert.deepEqual(route.external, { queue: 'in.q', prefetch: 300, create_queue: false });
+  assert.equal(route.mapping.key, 'record_key');
+});
+
+test('a new RabbitMQ route cannot read a queue another route of the bridge already reads', async () => {
+  const { api, calls } = fakeApi();
+  const win = W.openRouteWindow({ api, detail: amqpDetail(), topics: ['wyniki'], describeError: String, onDone: () => {} });
+  change(win.querySelector('[data-role="direction"]'), { value: 'in' });
+  change(win.querySelector('[data-role="topic"]'), { value: 'wyniki' });
+  typeInto(win.querySelector('[data-field="queue"]'), 'in.q');
+  assert.equal(win.querySelector('[data-act="save"]').hasAttribute('disabled'), true);
+  assert.match(norm(win.textContent), /Inna trasa tego mostka odbiera już z tej kolejki/);
+  typeInto(win.querySelector('[data-field="queue"]'), 'other.q');
+  win.querySelector('[data-act="save"]').click();
+  await tick();
+  assert.equal(calls[0][1].external.queue, 'other.q');
+});
+
+test('the RabbitMQ connection window has the virtual host and no protocol version, and saves no version', async () => {
+  const { api, calls } = fakeApi();
+  const win = W.openConnectionWindow({ api, detail: amqpDetail(), describeError: String, onDone: () => {} });
+  assert.equal(win.querySelector('[data-role="version"]'), null);
+  assert.equal(win.querySelector('[data-field="vhost"]').getAttribute('value'), '/lab');
+  typeInto(win.querySelector('[data-field="vhost"]'), '/prod');
+  win.querySelector('[data-act="save"]').click();
+  await tick();
+  assert.deepEqual(calls[0][1].endpoint, { hosts: ['rabbit.lab'], port: 5671, vhost: '/prod' });
 });

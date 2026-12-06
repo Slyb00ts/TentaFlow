@@ -642,3 +642,27 @@ test('on a narrow window the 8-byte view replaces the 16-byte one: both are in t
   assert.equal(win.querySelector('[data-role="payload-narrow"]').hasAttribute('hidden'), false);
   win.close(true);
 });
+
+test('a bridge route\'s consumer reads as the bridge and the route in both lists and in "Pokaż", the raw group stays in the title', () => {
+  const group = 'k:K1.br-r1';
+  const rec = unprocessedRecord('wizyty', consumerFailure({ offset: 3, atMs: NOW - MIN, group }));
+  const bridges = [{ bridgeId: 'b1', name: 'Szpital <A>', keyUid: 'K1', routesKnown: true, routes: [{ routeId: 'r1', direction: 'out', topic: 'wizyty', external: { exchange: 'x' } }] }];
+  for (const row of [sectionRow(rec, 5, NOW, bridges), instanceRow(rec, 5, NOW, bridges)]) {
+    assert.match(row.consumer, /Mostek Szpital &lt;A&gt; · trasa wizyty →/);
+    assert.match(row.consumer, /title="k:K1\.br-r1"/);
+    assert.doesNotMatch(row.consumer, /<A>/);
+  }
+  const win = openUnprocessedView({ rec, maxAttempts: 5, nowMs: NOW, bridges });
+  const cell = win.querySelector('.tb-kv-grid .v .mono[title="k:K1.br-r1"]');
+  assert.match(cell.textContent, /^Mostek Szpital <A> · trasa wizyty/);
+  win.close(true);
+});
+
+test('without the bridge list, or for a group that is not a bridge\'s, the consumer cell keeps the plain group', () => {
+  const bridgeRec = unprocessedRecord('wizyty', consumerFailure({ offset: 3, atMs: NOW - MIN, group: 'k:K1.br-0123456789ab' }));
+  const unknown = sectionRow(bridgeRec, 5, NOW, null).consumer;
+  assert.match(unknown, /Odbiorca mostka \(trasa 01234567\)/, 'the list is unknown (no right): the short route id, never the raw group as the text');
+  const plain = unprocessedRecord('wizyty', consumerFailure({ offset: 4, atMs: NOW - MIN }));
+  assert.match(sectionRow(plain, 5, NOW, [{ bridgeId: 'b1', name: 'x', keyUid: 'K1', routes: [] }]).consumer, />aplikacja-lekarza</);
+  assert.match(instanceRow(plain, 5, NOW).consumer, /title="aplikacja-lekarza"/);
+});

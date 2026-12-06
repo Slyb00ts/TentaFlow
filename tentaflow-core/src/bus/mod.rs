@@ -190,6 +190,23 @@ static INIT_INSTANCE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// registry returns the existing `Arc` and does not construct a new
 /// `BusService` (mirrors `bus::init`'s own single-instance idempotency).
 pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceError> {
+    init_instance_inner(cfg, true)
+}
+
+/// Same as `init_instance` but without the metrics rollup timer, whose
+/// once-a-second `__bus.metrics` append would otherwise change the topic list
+/// and the on-disk size that a test is measuring.
+#[cfg(test)]
+pub(crate) fn init_instance_without_rollup_timer(
+    cfg: BusInitConfig,
+) -> Result<Arc<BusService>, BusServiceError> {
+    init_instance_inner(cfg, false)
+}
+
+fn init_instance_inner(
+    cfg: BusInitConfig,
+    with_rollup_timer: bool,
+) -> Result<Arc<BusService>, BusServiceError> {
     let id = cfg.instance_id.clone();
     let _construction_guard = INIT_INSTANCE_LOCK.lock();
     if let Some(existing) = instances().get(&id) {
@@ -204,7 +221,9 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
         spawn_background_sweeper(Arc::clone(&service), interval);
     }
     spawn_audit_flush_timer(Arc::clone(&service));
-    spawn_metrics_rollup_timer(Arc::clone(&service));
+    if with_rollup_timer {
+        spawn_metrics_rollup_timer(Arc::clone(&service));
+    }
     spawn_lag_history_sampler(Arc::clone(&service));
     *BUS_SERVICE.write() = Some(service.clone());
     Ok(service)

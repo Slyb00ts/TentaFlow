@@ -425,13 +425,25 @@ async fn a_user_without_write_permission_is_topic_not_authorized_and_not_an_auth
     // refused write must never count as one: watch the state through more
     // than three retry cycles, sampling it all the time.
     let mut refused_at = None;
+    let mut seen_error = false;
+    let mut lost_error = false;
     let reached = wait_until(Duration::from_secs(90), || {
         if route_state(&sup, &bridge, 0) == Some(BridgeState::AccessRefused) {
             refused_at = Some(route_errors(&sup, &bridge, 0));
         }
+        // A route fault that persists stays named between the retry cycles.
+        match route_error_code(&sup, &bridge, 0) {
+            Some(_) => seen_error = true,
+            None => lost_error |= seen_error,
+        }
         refused_at.is_some() || route_errors(&sup, &bridge, 0) >= 6
     })
     .await;
+    assert!(
+        !lost_error,
+        "the error flickered away: {:?}",
+        snapshot_of(&sup, &bridge)
+    );
     assert!(
         reached,
         "six retry cycles did not pass: {:?}",
@@ -729,7 +741,19 @@ async fn in_acknowledges_after_the_durable_publish_and_carries_the_origin() {
         b.queue_info(&queue).await
     );
     // The prefetch of the route is what the broker was told.
-    let info = b.queue_info(&queue).await;
+    // The management API refreshes its consumer list every few seconds, so a
+    // fast run can read it before the consumer shows up.
+    let mut info = b.queue_info(&queue).await;
+    for _ in 0..30 {
+        if !info["consumer_details"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        info = b.queue_info(&queue).await;
+    }
     assert_eq!(info["consumer_details"][0]["prefetch_count"], 100, "{info}");
     sup.close(Duration::from_secs(3)).await;
     b.delete_queue(&queue).await;
@@ -1764,7 +1788,8 @@ async fn test_connection_passes_every_step_and_names_a_refused_login() {
             ("driver", true),
             ("address", true),
             ("tls", true),
-            ("connect", true)
+            ("connect", true),
+            ("places", true)
         ],
         "{steps:?}"
     );
@@ -1795,4 +1820,192 @@ async fn test_connection_passes_every_step_and_names_a_refused_login() {
         connect.message_code.starts_with("tls"),
         "a certificate failure is named as one: {connect:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Test connection: the `places` step
+// ---------------------------------------------------------------------------
+
+fn place_route(
+    direction: tentaflow_core::bus::bridge::model::RouteDirection,
+    external: serde_json::Value,
+) -> tentaflow_core::bus::bridge::model::BridgeRoute {
+    tentaflow_core::bus::bridge::model::BridgeRoute {
+        route_id: uuid::Uuid::new_v4().to_string(),
+        direction,
+        topic: "places.t".into(),
+        enabled: true,
+        external,
+        mapping: serde_json::Value::Null,
+        loop_guard: serde_json::Value::Null,
+        on_reject: serde_json::Value::Null,
+        created_at_ms: None,
+    }
+}
+
+fn out_to(exchange: &str) -> tentaflow_core::bus::bridge::model::BridgeRoute {
+    use tentaflow_core::bus::bridge::model::RouteDirection::Out;
+    place_route(Out, json!({"exchange": exchange, "routing_key": "k"}))
+}
+
+fn in_from(queue: &str, create: bool) -> tentaflow_core::bus::bridge::model::BridgeRoute {
+    use tentaflow_core::bus::bridge::model::RouteDirection::In;
+    place_route(In, json!({"queue": queue, "create_queue": create}))
+}
+
+fn places_of(steps: &[test_connection::TestStep]) -> &test_connection::TestStep {
+    assert_eq!(steps.len(), 6, "{steps:?}");
+    let places = steps.last().unwrap();
+    assert_eq!(places.step, "places", "{steps:?}");
+    places
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a RabbitMQ; scripts/bus-bridge-gates.sh"]
+async fn the_places_step_passes_when_every_exchange_and_queue_exists() {
+    let b = amqp_brokers();
+    let run = run_id();
+    let (exchange, queue) = place(&b, &run).await;
+    // Two in routes may not read one queue.
+    let other = format!("tf.q2.{run}");
+    b.declare_queue(&other, json!({})).await;
+    let mut config = amqp_config(&b, &b.plain, json!({}));
+    config.routes = vec![
+        out_to(&exchange),
+        // The default exchange always exists.
+        place_route(
+            tentaflow_core::bus::bridge::model::RouteDirection::Out,
+            json!({"routing_key": queue}),
+        ),
+        in_from(&queue, false),
+        in_from(&other, true),
+    ];
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert!(places.ok, "{steps:?}");
+    assert_eq!(places.detail, "places=4");
+    assert!(steps.iter().all(|s| s.ok), "{steps:?}");
+    b.delete_queue(&queue).await;
+    b.delete_queue(&other).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a RabbitMQ; scripts/bus-bridge-gates.sh"]
+async fn the_places_step_names_the_route_with_a_missing_exchange_or_queue() {
+    let b = amqp_brokers();
+    let run = run_id();
+    let (exchange, queue) = place(&b, &run).await;
+
+    let missing_exchange = out_to(&format!("no.such.exchange.{run}"));
+    let mut config = amqp_config(&b, &b.plain, json!({}));
+    config.routes = vec![out_to(&exchange), missing_exchange.clone()];
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert_eq!(
+        (places.ok, places.message_code, places.hint_code),
+        (false, "place_missing", "check_places"),
+        "{steps:?}"
+    );
+    assert_eq!(
+        places.detail,
+        format!("route={}", missing_exchange.route_id)
+    );
+
+    let missing_queue = in_from(&format!("no.such.queue.{run}"), false);
+    // Every route is checked, each on its own channel: the first 404 closed
+    // only its own, so the route after it is still told apart.
+    config.routes = vec![missing_queue.clone(), in_from(&queue, false)];
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert_eq!(places.message_code, "place_missing", "{steps:?}");
+    assert_eq!(places.detail, format!("route={}", missing_queue.route_id));
+    assert_eq!(steps[4].message_code, "ok", "the connection itself is fine");
+    b.delete_queue(&queue).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a RabbitMQ; scripts/bus-bridge-gates.sh"]
+async fn the_places_step_says_a_missing_queue_will_be_created_and_does_not_create_it() {
+    let b = amqp_brokers();
+    let run = run_id();
+    let queue = format!("tf.new.{run}");
+    let mut config = amqp_config(&b, &b.plain, json!({}));
+    config.routes = vec![in_from(&queue, true)];
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert!(places.ok, "{steps:?}");
+    assert_eq!(places.detail, "create");
+    let again = probe(&config, &b.pass).await;
+    assert_eq!(
+        places_of(&again).detail,
+        "create",
+        "the test creates nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a RabbitMQ; scripts/bus-bridge-gates.sh"]
+async fn the_places_step_says_refused_for_a_place_the_login_may_not_touch() {
+    let b = amqp_brokers();
+    let run = run_id();
+    let (exchange, queue) = place(&b, &run).await;
+    // `blind` may open the vhost and has no right on any resource in it.
+    let mut config = amqp_config(&b, &b.plain, json!({}));
+    config.auth = json!({"mechanism": "plain", "username": "blind"})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let refused = in_from(&queue, false);
+    config.routes = vec![refused.clone()];
+    let steps = probe(&config, "blindpass").await;
+    let places = places_of(&steps);
+    assert_eq!(
+        (places.ok, places.message_code, places.hint_code),
+        (false, "place_refused", "check_rights"),
+        "{steps:?}"
+    );
+    assert_eq!(places.detail, format!("route={}", refused.route_id));
+
+    let refused = out_to(&exchange);
+    config.routes = vec![refused.clone()];
+    let steps = probe(&config, "blindpass").await;
+    let places = places_of(&steps);
+    assert_eq!(places.message_code, "place_refused", "{steps:?}");
+    assert_eq!(places.detail, format!("route={}", refused.route_id));
+    b.delete_queue(&queue).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a RabbitMQ; scripts/bus-bridge-gates.sh"]
+async fn the_places_step_checks_the_queue_of_a_default_exchange_route_and_skips_disabled_routes() {
+    use tentaflow_core::bus::bridge::model::RouteDirection::Out;
+    let b = amqp_brokers();
+    let run = run_id();
+    let (_, queue) = place(&b, &run).await;
+    let mut config = amqp_config(&b, &b.plain, json!({}));
+
+    let lost = place_route(Out, json!({"routing_key": format!("no.such.queue.{run}")}));
+    config.routes = vec![
+        place_route(Out, json!({"routing_key": queue})),
+        lost.clone(),
+    ];
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert_eq!(
+        (places.ok, places.message_code, places.hint_code),
+        (false, "place_missing", "check_places"),
+        "{steps:?}"
+    );
+    assert_eq!(places.detail, format!("route={}", lost.route_id));
+
+    // A route that is switched off cannot fail the test.
+    let mut off = lost;
+    off.enabled = false;
+    config.routes = vec![off, out_to(&format!("no.such.exchange.{run}"))];
+    config.routes[1].enabled = false;
+    let steps = probe(&config, &b.pass).await;
+    let places = places_of(&steps);
+    assert!(places.ok, "{steps:?}");
+    assert_eq!(places.detail, "none");
+    b.delete_queue(&queue).await;
 }

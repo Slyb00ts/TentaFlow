@@ -6,13 +6,70 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
-### Mostki TentaBus do zewnętrznych brokerów: MQTT (M5)
+### Mostki TentaBus do zewnętrznych brokerów: MQTT i RabbitMQ (M5)
 
 - Nowa zakładka „Mostki” w TentaBus: połączenie z zewnętrznym brokerem MQTT
   (3.1.1 i 5, TLS, logowanie hasłem lub certyfikatem klienta) i do 64 tras
   „na zewnątrz” / „z zewnątrz” na mostek. Wymaga roli administratora
-  organizacji i uprawnienia `bus.bridge`. AMQP i Kafka są planowane
-  (M5-A, M5-K). Opis dla operatorów: `docs/BUS_MOSTKI.md`.
+  organizacji i uprawnienia `bus.bridge`. Kafka jest planowana (M5-K). Opis
+  dla operatorów: `docs/BUS_MOSTKI.md`.
+- Mostek RabbitMQ (AMQP 0-9-1, M5-A): host wirtualny, TLS i przypięcie klucza
+  jak w MQTT (z SNI), logowanie hasłem albo certyfikatem klienta (SASL
+  EXTERNAL), bez logowania anonimowego. Dwa połączenia na mostek i node:
+  sterujące (trasy „z zewnątrz”) i publikujące (trasy „na zewnątrz”), żeby
+  potwierdzenia płynęły, gdy RabbitMQ blokuje publikujących (`broker_blocked`).
+  Trasa „na zewnątrz”: giełda, klucz trasowania, `mandatory`, potwierdzenia
+  wydawcy; wiadomość niesie `message_id` i `tf-msg-id`. Trasa „z zewnątrz”:
+  kolejka, opcjonalne utworzenie (quorum albo klasyczna, single active
+  consumer), prefetch 1-2000 (domyślnie 500), potwierdzenie po zapisie w
+  topiku. Mostek nigdy nie usuwa kolejek. Nowe kody błędów: `vhost_not_allowed`,
+  `exchange_not_found`, `queue_not_found`, `declare_mismatch`, `queue_locked`,
+  `broker_blocked`; zamrożony broker jest wykrywany w ciągu ok. dwóch
+  heartbeatów (`timeout`).
+- Sprawdzanie połączenia ma szósty krok „Miejsca tras”: deklaracja pasywna
+  giełd tras „na zewnątrz” i kolejek tras „z zewnątrz” (kody `place_missing`,
+  `place_refused` i `queue_locked`; brakująca kolejka z włączonym tworzeniem nie
+  jest błędem). Sprawdzane są tylko włączone trasy, a trasa „na zewnątrz” przez
+  giełdę domyślną z kluczem trasowania sprawdza kolejkę, którą ten klucz nazywa.
+  `place_refused` ma własną podpowiedź o prawach (RabbitMQ sprawdza uprawnienia
+  także przy deklaracji pasywnej; sprawdzone na RabbitMQ 4.4.1), a przy
+  niepowodzeniu okno nazywa trasę („Trasa: ↑ topik → miejsce”). Dla MQTT krok
+  kończy się „Nie ma miejsc do sprawdzenia”. Kreator RabbitMQ ma przycisk
+  „Sprawdź miejsca docelowe”.
+- Kilka serwerów w jednym mostku (formularz: „Dodaj serwer”, do 16 z kolejnością
+  prób; mostek przy każdym nowym połączeniu próbuje ich od pierwszego). Zmiana
+  listy serwerów (dodanie, usunięcie, podmiana, zmiana portu) usuwa zapisane
+  hasło i klucz; okno „Zmień połączenie” ostrzega i prosi o ponowne podanie
+  hasła, a sama zmiana kolejności sekretów nie usuwa.
+- Pole „Najniższa wersja TLS” (`tls.min_version`: „Domyślnie (TLS 1.2 lub 1.3)”,
+  „TLS 1.2 lub nowszy”, „Tylko TLS 1.3”) w zaawansowanych ustawieniach
+  połączenia, dla MQTT i RabbitMQ.
+- Trasa „na zewnątrz” ma w zaawansowanych ustawieniach trasy pola, które były
+  wcześniej tylko w konfiguracji: „Wyrażenie miejsca docelowego”
+  (`mapping.destination`: temat MQTT albo klucz trasowania RabbitMQ liczony dla
+  każdej wiadomości, z pierwszeństwem przed polem miejsca), „Dodane nagłówki”
+  (`mapping.headers.extra`, `nazwa = wyrażenie`; nazwy `tf.*`, `tf-msg-id`,
+  `tf-bridge-origin`, `tf-hops` są zastrzeżone) i „Wysyłaj nagłówki pochodzenia”
+  (`mapping.include_provenance`, domyślnie wyłączone: bez niego nagłówki `tf.*`
+  nie opuszczają TentaFlow). Bez pola w formularzu zostaje klucz trasy „na
+  zewnątrz”.
+- Trasę zapisanej konfiguracji można wyłączyć i włączyć polem „Trasa włączona”
+  (okno „Zmień trasę”). Trasa „na zewnątrz” włączona z powrotem wznawia od
+  ostatniej potwierdzonej wiadomości i wysyła wszystko, co opublikowano w topiku,
+  gdy była wyłączona (w granicach retencji topiku). Wyłączona trasa nie jest
+  sprawdzana w teście połączenia.
+- Błąd trasy znika, gdy jego przyczyna ustała. Błąd połączenia (logowanie,
+  sieć, TLS, host wirtualny) znika, gdy trasa znów się łączy, także bez ruchu.
+  Błąd trasy (brak praw, giełdy lub kolejki) znika po dostarczeniu wiadomości
+  (trasa „na zewnątrz”) albo po udanym odbiorze lub zapisie (trasa „z
+  zewnątrz”). Błędy będące zdarzeniami zostają jak dotąd, aż zastąpi je nowszy.
+- Okno usuwania mostka RabbitMQ mówi, że kolejki utworzone przez mostek zostają
+  w RabbitMQ. Miejsce, od którego trasa „na zewnątrz” czyta topik, zmienia się
+  w zakładce „Odbiorcy” (grupa „Mostek <mostek> · trasa …”, „Miejsce czytania”,
+  „Przesuń”). Opcja „pełne dane” dla klucza mostka nie jest zaimplementowana.
+- Trasa „z zewnątrz” ma wybór „Klucz wiadomości” także dla MQTT: „Bez klucza”
+  (domyślnie) albo klucz wyliczony wyrażeniem. Dla RabbitMQ dochodzi
+  „Identyfikator wiadomości” (domyślnie).
 - Każdy mostek ma własny klucz API bez tokenu („Mostek: <nazwa>”). Jego prawa
   wynikają z tras (`bus.bridge_key_managed`), nie da się go obrócić ani usunąć
   osobno (`bus.bridge_key_protected`), można go tylko wyłączyć. Hasła i klucze
@@ -51,6 +108,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Nowy skrypt bramek `scripts/bus-bridge-gates.sh` (etapy `tests`, `chaos`,
   `perf`; brokery w Dockerze z `tentaflow-core/tests/bridges/docker-compose.yml`),
   włączony do `scripts/bus-gates.sh` jako sekcja `bridge`.
+- Bramki G-M1 (MQTT QoS 0, na zewnątrz) i G-A1 (RabbitMQ, na zewnątrz) mierzą
+  mostek względem surowego sufitu brokera z tego samego przebiegu (próg 0,80),
+  a nie względem stałej liczby; bez zmierzonego sufitu bramka jest `BLOCKED`.
+  Na hoście testowym sufit RabbitMQ to ok. 24 tys. wiad./s, a mostek osiągnął
+  0,84 sufitu. Przepustowość jednej partycji ogranicza jeden kanał AMQP.
+  Dodano testy chaosu RabbitMQ i bramkę G-A1 (`BRIDGE_PROTOCOLS=amqp`).
+- Poprawka: pompa tras „na zewnątrz” nie wysyła ponownie rekordów, które
+  zostały już dostarczone za rekordem zatrzymującym partycję (ponowienie
+  partii dotyczy teraz tylko niedostarczonych).
+- Poprawka: usunięcie klucza API z regułami ukrywania pól na węźle klastra nie
+  blokuje już zapisów do bazy węzła (zakleszczenie).
 - Aktualizacja: migracja bazy rdzenia 216 (`bus_bridges`; przebudowa tabeli
   reguł ukrywania pól o podmiot `api_key`) i nowy zasób księgi `core.bus_bridge`.
   Zaktualizuj wszystkie nody klastra razem: tworzenie mostka jest blokowane

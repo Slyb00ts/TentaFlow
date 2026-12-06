@@ -10,7 +10,7 @@
 // other than the input's own value.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TB, kindLabel, MQTT_VERSIONS, SECURITY_MODES, LOGIN_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, connectionProblems, routeProblems, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, LIMIT_KEYS } from '/js/modules/tentabus/bridge-model.js';
+import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-select.js';
@@ -22,7 +22,7 @@ import '/js/components/tf-disclosure.js';
 import '/js/components/tf-alert.js';
 
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
-const RANGE_FIELDS = new Set([...ADVANCED_ENDPOINT.map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])]);
+const RANGE_FIELDS = new Set([...Object.values(ADVANCED_ENDPOINT).flat().map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])]);
 const q = (root, role) => root.querySelector(`[data-role="${role}"]`);
 
 const readFile = (file) => new Promise((resolve, reject) => {
@@ -52,6 +52,7 @@ export function kindCardsHtml(draftKind, availableKinds) {
  */
 export function connectionFieldsHtml(draft, opts = {}) {
   const { secrets = true, files = true } = opts;
+  const amqp = draft.kind === 'amqp';
   const choice = (role, value, items, labelKey) => `
     <tf-choice-group data-role="${role}" value="${escapeAttr(value)}" columns="${items.length}" aria-label="${escapeAttr(TB(labelKey))}">
       ${items.map(([v, icon]) => `<tf-choice-card value="${v}" icon="${icon}" heading="${escapeAttr(TB(`form.${role}_${v}`))}" description="${escapeAttr(TB(`form.${role}_${v}_desc`))}"></tf-choice-card>`).join('')}
@@ -59,10 +60,11 @@ export function connectionFieldsHtml(draft, opts = {}) {
   const advanced = `
     <tf-disclosure data-role="advanced" label="${escapeAttr(TB('form.advanced'))}">
       <div class="form-grid-2">
-        ${ADVANCED_ENDPOINT.map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
+        ${advancedEndpoint(draft.kind).map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
         ${LIMIT_KEYS.map(([, field, dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
         <tf-input data-field="serverName" label="${escapeAttr(TB('form.server_name'))}" hint="${escapeAttr(TB('form.server_name_hint'))}" value="${escapeAttr(draft.serverName)}"></tf-input>
         <tf-input data-field="pin" label="${escapeAttr(TB('form.pin'))}" hint="${escapeAttr(TB('form.pin_hint'))}" value="${escapeAttr(draft.pin)}"></tf-input>
+        <tf-select data-role="minVersion" label="${escapeAttr(TB('form.min_version'))}" hint="${escapeAttr(TB('form.min_version_hint'))}"></tf-select>
       </div>
     </tf-disclosure>`;
   const fileRow = (role, labelKey, hintKey, accept) => `
@@ -72,10 +74,16 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>`;
   return `
     <div class="form-grid-2">
-      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="mqtt.szpital.local" hint="${escapeAttr(TB('form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${amqp ? 'rabbitmq.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(amqp ? 'form.host_hint_amqp' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-field="port" label="${escapeAttr(TB('form.port'))}" inputmode="numeric" value="${escapeAttr(draft.port)}"></tf-input>
     </div>
-    <tf-select data-role="version" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>
+    <div class="stack" data-role="extra-hosts" style="margin-top:12px">
+      <div class="stack" data-role="host-rows"></div>
+      <div class="tb-host-add"><tf-button variant="ghost" size="sm" icon="plus" data-role="host-add">${escapeHtml(TB('form.hosts_add'))}</tf-button><span class="muted" data-role="hosts-note">${escapeHtml(TB('form.hosts_lead', { max: MAX_HOSTS }))}</span></div>
+    </div>
+    ${amqp
+    ? `<tf-input data-field="vhost" style="margin-top:12px" label="${escapeAttr(TB('form.vhost'))}" placeholder="/" hint="${escapeAttr(TB('form.vhost_hint'))}" value="${escapeAttr(draft.vhost)}" autocomplete="off" spellcheck="false"></tf-input>`
+    : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
     <div class="wizard-section-sub">${escapeHtml(TB('form.security'))}</div>
     ${choice('security', draft.security, [['off', 'unlock'], ['server', 'lock'], ['mutual', 'key']], 'form.security')}
     <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(TB('form.plain_title'))}" message="${escapeAttr(TB('form.plain_text'))}"></tf-alert>
@@ -109,25 +117,81 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   const touched = new Set();
   const field = (name) => root.querySelector(`[data-field="${name}"]`);
   const version = q(root, 'version');
-  version.setOptions(MQTT_VERSIONS.map((v) => ({ value: v, label: TB(`form.version_${v}`) })), draft.version);
-  version.addEventListener('change', (e) => { draft.version = e.detail.value; onChange(); });
+  if (version) {
+    version.setOptions(MQTT_VERSIONS.map((v) => ({ value: v, label: TB(`form.version_${v}`) })), draft.version);
+    version.addEventListener('change', (e) => { draft.version = e.detail.value; onChange(); });
+  }
+  const minVersion = q(root, 'minVersion');
+  if (minVersion) {
+    minVersion.setOptions(TLS_MIN_VERSIONS.map((v) => ({ value: v || 'default', label: TB(`form.min_version_opt.${v ? v.replace('.', '_') : 'default'}`) })), draft.minVersion || 'default');
+    minVersion.addEventListener('change', (e) => { draft.minVersion = e.detail.value === 'default' ? '' : e.detail.value; onChange(); });
+  }
+  const advancedFields = [...advancedEndpoint(draft.kind).map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])];
   const login = q(root, 'login');
-  login.setOptions(LOGIN_MODES.map((v) => ({ value: v, label: TB(`form.login_${v}`) })), draft.login);
+  login.setOptions(loginModes(draft.kind).map((v) => ({ value: v, label: TB(`form.login_${v}`) })), draft.login);
   login.addEventListener('change', (e) => { draft.login = e.detail.value; show(); onChange(); });
 
   const held = () => (typeof secretsSet === 'function' ? secretsSet() : secretsSet);
   const problemsNow = () => connectionProblems(draft, { secretsSet: held() });
   const mark = () => {
     const p = problemsNow();
-    for (const name of ['host', 'port', 'username', 'password', 'pin', ...ADVANCED_ENDPOINT.map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])]) {
+    for (const name of ['host', 'port', 'vhost', 'username', 'password', 'pin', ...advancedFields]) {
       const el = field(name);
       if (!el) continue;
       const code = p[name];
-      if (code && touched.has(name)) el.setAttribute('error', TB(RANGE_FIELDS.has(name) ? 'form.err.range' : `form.err.${name}_${code}`));
+      const key = RANGE_FIELDS.has(name) ? 'range' : name === 'host' && draft.kind === 'amqp' && code === 'invalid' ? 'host_invalid_amqp' : `${name}_${code}`;
+      if (code && touched.has(name)) el.setAttribute('error', TB(`form.err.${key}`));
       else el.removeAttribute('error');
     }
   };
-  for (const name of ['host', 'port', 'username', 'password', 'serverName', 'pin', ...ADVANCED_ENDPOINT.map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])]) {
+  // The servers after the first: a row each, drawn again when one is added or removed (typing in a row does not redraw it).
+  const hostRows = q(root, 'host-rows');
+  const hostAdd = q(root, 'host-add');
+  const touchedHosts = new Set();
+  const markHosts = () => {
+    const problems = extraHostProblems(draft);
+    hostRows.querySelectorAll('[data-extra-host]').forEach((el) => {
+      const i = Number(el.dataset.extraHost);
+      const code = problems[i];
+      if (code && touchedHosts.has(i)) el.setAttribute('error', TB(`form.err.extra_host_${code === 'invalid' && draft.kind === 'amqp' ? 'invalid_amqp' : code}`));
+      else el.removeAttribute('error');
+    });
+  };
+  const drawHosts = () => {
+    const hosts = draft.extraHosts || [];
+    hostRows.innerHTML = hosts.map((h, i) => `
+      <div class="tb-host-row" data-host-row="${i}">
+        <tf-input data-extra-host="${i}" label="${escapeAttr(TB('form.extra_host', { n: i + 2 }))}" hint="${escapeAttr(TB('form.extra_host_hint'))}" value="${escapeAttr(h)}" autocomplete="off" spellcheck="false"></tf-input>
+        <tf-button variant="ghost" size="sm" data-host-remove="${i}" aria-label="${escapeAttr(TB('form.hosts_remove', { n: i + 2 }))}">${escapeHtml(TB('form.hosts_remove_short'))}</tf-button>
+      </div>`).join('');
+    hostAdd.toggleAttribute('disabled', 1 + hosts.length >= MAX_HOSTS);
+    hostRows.querySelectorAll('[data-extra-host]').forEach((el) => {
+      const i = Number(el.dataset.extraHost);
+      const read = () => { draft.extraHosts[i] = (el.value ?? '').trim(); touchedHosts.add(i); markHosts(); show(); onChange(); };
+      el.addEventListener('input', read);
+      el.addEventListener('change', read);
+    });
+    hostRows.querySelectorAll('[data-host-remove]').forEach((btn) => btn.addEventListener('click', () => {
+      draft.extraHosts.splice(Number(btn.dataset.hostRemove), 1);
+      touchedHosts.clear();
+      drawHosts();
+      show();
+      onChange();
+    }));
+    markHosts();
+  };
+  draft.extraHosts = draft.extraHosts || [];
+  hostAdd.addEventListener('click', () => {
+    if (hostAdd.hasAttribute('disabled') || 1 + draft.extraHosts.length >= MAX_HOSTS) return;
+    draft.extraHosts.push('');
+    drawHosts();
+    show();
+    hostRows.querySelector(`[data-extra-host="${draft.extraHosts.length - 1}"]`)?.focus?.();
+    onChange();
+  });
+  drawHosts();
+
+  for (const name of ['host', 'port', 'vhost', 'username', 'password', 'serverName', 'pin', ...advancedFields]) {
     const el = field(name);
     if (!el) continue;
     const read = () => {
@@ -146,9 +210,9 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   const security = q(root, 'security');
   security.addEventListener('change', (e) => {
     draft.security = e.detail.value;
-    // A new bridge's port follows the choice while nobody has typed one: 8883 is the encrypted default, 1883 the plain one.
+    // A new bridge's port follows the choice while nobody has typed one: the encrypted default (8883, 5671) or the plain one (1883, 5672).
     if (portFollowsSecurity && !touched.has('port')) {
-      const next = draft.security === 'off' ? (draft.port === '8883' ? '1883' : null) : (draft.port === '1883' ? '8883' : null);
+      const next = portAfterSecurity(draft.kind, draft.security, draft.port);
       if (next) { draft.port = next; const portEl = field('port'); if (portEl) portEl.value = next; }
     }
     if (draft.security !== 'mutual' && draft.login === 'external') { draft.login = 'plain'; login.value = 'plain'; }
@@ -202,6 +266,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     if (pin) pin.hidden = draft.security === 'off';
     const serverName = field('serverName');
     if (serverName) serverName.hidden = draft.security === 'off';
+    if (minVersion) minVersion.hidden = draft.security === 'off';
     // A password the server already holds stays when the field is left empty (until the address changes and clears it).
     const pw = field('password');
     if (pw) pw.setAttribute('hint', TB(held().includes('password') ? 'form.password_kept' : 'form.password_hint'));
@@ -209,7 +274,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     if (ext) ext.hidden = draft.security !== 'mutual';
   }
   show();
-  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'username', 'password']) touched.add(n); mark(); } };
+  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'username', 'password']) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
 }
 
 
@@ -222,7 +287,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
  * instance); `directions` = the choosable directions (a stored route keeps its
  * own: its direction is not changed in place).
  */
-export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'] } = {}) {
+export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], switchable = false } = {}) {
   const dirIcon = { out: 'arrow-up', in: 'download', both: 'refresh' };
   const radio = (role, value, items, keyPrefix) => `
     <tf-radio-group cards data-role="${role}" name="tb-br-${role}" value="${escapeAttr(value)}" aria-label="${escapeAttr(TB(`${keyPrefix}.label`))}">
@@ -231,50 +296,81 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'] } = 
   // A stored route keeps its direction: only the half of the form that its direction uses is drawn.
   const hasOut = directions.some((d) => d !== 'in');
   const hasIn = directions.some((d) => d !== 'out');
+  const amqp = draft.kind === 'amqp';
+  const outPart = amqp ? `
+      <tf-input data-field="exchange" label="${escapeAttr(TB('route.exchange'))}" hint="${escapeAttr(TB('route.exchange_hint'))}" value="${escapeAttr(draft.exchange)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="routingKey" label="${escapeAttr(TB('route.routing_key'))}" hint="${escapeAttr(TB('route.routing_key_hint'))}" value="${escapeAttr(draft.routingKey)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-checkbox data-role="mandatory" label="${escapeAttr(TB('route.mandatory'))}" description="${escapeAttr(TB('route.mandatory_desc'))}" ${draft.mandatory ? 'checked' : ''}></tf-checkbox>` : `
+      <tf-input data-field="place" label="${escapeAttr(TB('route.place'))}" placeholder="szpital/wyniki" hint="${escapeAttr(TB('route.place_hint'))}" value="${escapeAttr(draft.place)}" spellcheck="false"></tf-input>
+      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_out_title'))}</div>
+      ${radio('confirmOut', draft.confirmOut, CONFIRM_OUT, 'route.out')}
+      <tf-select data-role="retain" label="${escapeAttr(TB('route.retain'))}" hint="${escapeAttr(TB('route.retain_hint'))}"></tf-select>`;
+  const keyPart = `
+      <tf-select data-role="keyMode" label="${escapeAttr(TB('route.key'))}" hint="${escapeAttr(TB(amqp ? 'route.key_hint_amqp' : 'route.key_hint_mqtt'))}"></tf-select>
+      <tf-input data-field="keyExpr" data-role="key-expr" label="${escapeAttr(TB('route.key_expr'))}" placeholder="payload.patient" hint="${escapeAttr(TB('route.key_expr_hint'))}" value="${escapeAttr(draft.keyExpr)}" autocomplete="off" spellcheck="false"></tf-input>`;
+  const inPart = amqp ? `
+      <tf-input data-field="queue" label="${escapeAttr(TB('route.queue'))}" hint="${escapeAttr(TB('route.queue_hint'))}" value="${escapeAttr(draft.queue)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-checkbox data-role="createQueue" label="${escapeAttr(TB('route.create_queue'))}" description="${escapeAttr(TB('route.create_queue_desc'))}" ${draft.createQueue ? 'checked' : ''}></tf-checkbox>
+      <tf-select data-role="queueType" label="${escapeAttr(TB('route.queue_type'))}" hint="${escapeAttr(TB('route.queue_type_hint'))}"></tf-select>
+      <tf-input data-field="prefetch" label="${escapeAttr(TB('route.prefetch'))}" hint="${escapeAttr(TB('route.prefetch_hint'))}" inputmode="numeric" value="${escapeAttr(draft.prefetch)}"></tf-input>
+      ${keyPart}
+      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_in_title'))}</div>
+      <div class="muted">${escapeHtml(TB('route.in.stored_desc'))}</div>
+      <div class="wizard-section-sub">${escapeHtml(TB('route.reject_title'))}</div>
+      ${radio('onReject', draft.onReject, REJECT_MODES, 'route.reject')}` : `
+      <tf-textarea data-field="filters" label="${escapeAttr(TB('route.filters'))}" rows="3" hint="${escapeAttr(TB('route.filters_hint'))}" spellcheck="false" value="${escapeAttr(draft.filters)}"></tf-textarea>
+      ${keyPart}
+      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_in_title'))}</div>
+      ${radio('confirmIn', draft.confirmIn, CONFIRM_IN, 'route.in')}
+      <tf-select data-role="retained" label="${escapeAttr(TB('route.retained'))}" hint="${escapeAttr(TB('route.retained_hint'))}"></tf-select>
+      <div class="wizard-section-sub">${escapeHtml(TB('route.reject_title'))}</div>
+      ${radio('onReject', draft.onReject, REJECT_MODES, 'route.reject')}`;
   return `
     <tf-choice-group data-role="direction" value="${escapeAttr(draft.direction)}" columns="${directions.length}" aria-label="${escapeAttr(TB('route.direction'))}">
       ${directions.map((d) => `<tf-choice-card value="${d}" icon="${dirIcon[d]}" heading="${escapeAttr(TB(`route.dir_${d}`))}" description="${escapeAttr(TB(`route.dir_${d}_desc`))}"></tf-choice-card>`).join('')}
     </tf-choice-group>
     <div data-role="loop-alert" hidden><tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_text'))}"></tf-alert></div>
     <tf-select data-role="topic" label="${escapeAttr(TB('route.topic'))}" hint="${escapeAttr(TB('route.topic_hint'))}" searchable></tf-select>
-    ${hasOut ? `<div data-role="out-part" class="stack">
-      <tf-input data-field="place" label="${escapeAttr(TB('route.place'))}" placeholder="szpital/wyniki" hint="${escapeAttr(TB('route.place_hint'))}" value="${escapeAttr(draft.place)}" spellcheck="false"></tf-input>
-      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_out_title'))}</div>
-      ${radio('confirmOut', draft.confirmOut, CONFIRM_OUT, 'route.out')}
-      <tf-select data-role="retain" label="${escapeAttr(TB('route.retain'))}" hint="${escapeAttr(TB('route.retain_hint'))}"></tf-select>
+    <div data-role="topic-env" hidden></div>
+    ${hasOut ? `<div data-role="out-part" class="stack">${outPart}
     </div>` : ''}
-    ${hasIn ? `<div data-role="in-part" class="stack">
-      <tf-textarea data-field="filters" label="${escapeAttr(TB('route.filters'))}" rows="3" hint="${escapeAttr(TB('route.filters_hint'))}" spellcheck="false" value="${escapeAttr(draft.filters)}"></tf-textarea>
-      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_in_title'))}</div>
-      ${radio('confirmIn', draft.confirmIn, CONFIRM_IN, 'route.in')}
-      <tf-select data-role="retained" label="${escapeAttr(TB('route.retained'))}" hint="${escapeAttr(TB('route.retained_hint'))}"></tf-select>
-      <div class="wizard-section-sub">${escapeHtml(TB('route.reject_title'))}</div>
-      ${radio('onReject', draft.onReject, REJECT_MODES, 'route.reject')}
+    ${hasIn ? `<div data-role="in-part" class="stack">${inPart}
     </div>` : ''}
     <tf-select data-role="headers" label="${escapeAttr(TB('route.headers'))}" hint="${escapeAttr(TB('route.headers_hint'))}"></tf-select>
     <tf-textarea data-field="headerList" data-role="header-list" label="${escapeAttr(TB('route.header_list'))}" rows="2" hint="${escapeAttr(TB('route.header_list_hint'))}" value="${escapeAttr(draft.headerList)}"></tf-textarea>
-    <tf-disclosure data-role="route-advanced" label="${escapeAttr(TB('route.advanced'))}">
+    <tf-disclosure data-role="route-advanced" label="${escapeAttr(TB('route.advanced'))}" ${hasOut && (draft.destination || draft.extraHeaders || draft.includeProvenance) ? 'open' : ''}>
+      ${hasOut ? `<div data-role="out-advanced" class="stack">
+        <tf-input data-field="destination" label="${escapeAttr(TB('route.destination'))}" placeholder="'results/' + payload.ward" hint="${escapeAttr(TB(amqp ? 'route.destination_hint_amqp' : 'route.destination_hint_mqtt'))}" value="${escapeAttr(draft.destination)}" autocomplete="off" spellcheck="false"></tf-input>
+        <tf-textarea data-field="extraHeaders" label="${escapeAttr(TB('route.extra_headers'))}" rows="2" placeholder="source = 'tentaflow'" hint="${escapeAttr(TB(amqp ? 'route.extra_headers_hint_amqp' : 'route.extra_headers_hint_mqtt'))}" spellcheck="false" value="${escapeAttr(draft.extraHeaders)}"></tf-textarea>
+        <tf-checkbox data-role="include-provenance" label="${escapeAttr(TB('route.include_provenance'))}" description="${escapeAttr(TB('route.include_provenance_hint'))}" ${draft.includeProvenance ? 'checked' : ''}></tf-checkbox>
+      </div>` : ''}
       <div class="form-grid-2">
-        <tf-select data-role="contentType" label="${escapeAttr(TB('route.content_type'))}"></tf-select>
+        <tf-select data-role="contentType" label="${escapeAttr(TB('route.content_type'))}" ${hasOut ? '' : 'hidden'}></tf-select>
         <tf-input data-field="contentFixed" data-role="content-fixed" label="${escapeAttr(TB('route.content_fixed'))}" placeholder="application/json" value="${escapeAttr(draft.contentFixed)}"></tf-input>
         <tf-input data-field="hopsMax" label="${escapeAttr(TB('route.hops_max'))}" hint="${escapeAttr(TB('route.hops_max_hint'))}" inputmode="numeric" value="${escapeAttr(draft.hopsMax)}"></tf-input>
       </div>
       <tf-checkbox data-role="allow-echo" label="${escapeAttr(TB('route.allow_echo'))}" description="${escapeAttr(TB('route.allow_echo_hint'))}" ${draft.allowEcho ? 'checked' : ''}></tf-checkbox>
-    </tf-disclosure>`;
+    </tf-disclosure>
+    ${switchable ? `<tf-checkbox data-role="enabled" label="${escapeAttr(TB('route.enabled'))}" description="${escapeAttr(TB('route.enabled_desc'))}" ${draft.enabled !== false ? 'checked' : ''}></tf-checkbox>` : ''}`;
 }
 
 /**
  * Wires the route fields. `ctx`: `topics` (names), `version` (the connection's
- * MQTT version, for the loop warning), `onChange`, `lockDirection`.
+ * MQTT version, for the loop warning), `onChange`, `lockDirection`,
+ * `topicEnvironment(name)` and `environment()` (the environment the bridge runs
+ * in): a topic of another environment is said at the choice, not hidden.
  * Returns `{ problems(), show() }`.
  */
 export function wireRouteFields(root, draft, ctx = {}) {
-  const { onChange = () => {}, topics = [], version = () => 'auto', lockDirection = false } = ctx;
+  const { onChange = () => {}, topics = [], queues = [], version = () => 'auto', lockDirection = false, topicEnvironment = null, environment = () => '' } = ctx;
+  const fieldNames = routeFieldNames(draft.kind).filter((name) => name !== 'topic');
+  // What "Dodaj trasę" marks when it is pressed too early: the place of the route.
+  const firstFields = draft.kind === 'amqp' ? ['exchange', 'routingKey', 'queue', 'prefetch'] : ['place', 'filters'];
   const field = (name) => root.querySelector(`[data-field="${name}"]`);
   const touched = new Set();
   const topicSel = q(root, 'topic');
   topicSel.setOptions(topics.map((t) => ({ value: t, label: t })), draft.topic);
-  topicSel.addEventListener('change', (e) => { draft.topic = e.detail.value; touched.add('topic'); mark(); onChange(); });
+  topicSel.addEventListener('change', (e) => { draft.topic = e.detail.value; touched.add('topic'); mark(); show(); onChange(); });
 
   const select = (role, key, values, prefix, mapTo = (v) => v) => {
     const el = q(root, role);
@@ -286,6 +382,14 @@ export function wireRouteFields(root, draft, ctx = {}) {
   select('retained', 'retained', RETAINED_MODES, 'route.retained_opt');
   select('headers', 'headers', HEADER_MODES, 'route.headers_opt');
   select('contentType', 'contentType', ['topic', 'fixed'], 'route.content_opt');
+  select('queueType', 'queueType', QUEUE_TYPES, 'route.queue_type_opt');
+  const keyMode = q(root, 'keyMode');
+  if (keyMode) {
+    // `record` reads as the message id for AMQP and as "no key" for MQTT, whose messages carry none.
+    const word = (v) => TB(v === 'record' ? `route.key_opt.record_${draft.kind === 'amqp' ? 'amqp' : 'mqtt'}` : `route.key_opt.${v}`);
+    keyMode.setOptions(keyModes(draft.kind).map((v) => ({ value: v, label: word(v) })), draft.keyMode);
+    keyMode.addEventListener('change', (e) => { draft.keyMode = e.detail.value; show(); mark(); onChange(); });
+  }
 
   for (const role of ['confirmOut', 'confirmIn', 'onReject']) {
     q(root, role)?.addEventListener('change', (e) => { draft[role] = e.detail.value; onChange(); });
@@ -294,36 +398,57 @@ export function wireRouteFields(root, draft, ctx = {}) {
   if (lockDirection) direction.setAttribute('disabled', '');
   direction.addEventListener('change', (e) => { draft.direction = e.detail.value; show(); mark(); onChange(); });
 
-  for (const name of ['place', 'filters', 'headerList', 'contentFixed', 'hopsMax']) {
+  for (const name of fieldNames) {
     const el = field(name);
     if (!el) continue;
     const read = () => { draft[name] = el.value ?? ''; touched.add(name); mark(); show(); onChange(); };
     el.addEventListener('input', read);
     el.addEventListener('change', read);
   }
+  q(root, 'include-provenance')?.addEventListener('change', (e) => { draft.includeProvenance = Boolean(e.detail?.checked ?? e.target.checked); onChange(); });
   q(root, 'allow-echo').addEventListener('change', (e) => { draft.allowEcho = Boolean(e.detail?.checked ?? e.target.checked); show(); onChange(); });
+  q(root, 'enabled')?.addEventListener('change', (e) => { draft.enabled = Boolean(e.detail?.checked ?? e.target.checked); onChange(); });
+  for (const [role, key] of [['mandatory', 'mandatory'], ['createQueue', 'createQueue']]) {
+    q(root, role)?.addEventListener('change', (e) => { draft[key] = Boolean(e.detail?.checked ?? e.target.checked); show(); mark(); onChange(); });
+  }
 
-  const problemsNow = () => routeProblems(draft, { topics });
+  const problemsNow = () => routeProblems(draft, { topics, queues: typeof queues === 'function' ? queues() : queues });
   function mark() {
     const p = problemsNow();
     const apply = (el, name) => {
-      if (p[name] && touched.has(name)) el.setAttribute('error', TB(`route.err.${name}_${p[name]}`));
+      if (p[name] && touched.has(name)) el.setAttribute('error', TB(`route.err.${routeErrorKey(name, p[name])}`));
       else el.removeAttribute('error');
     };
     apply(topicSel, 'topic');
-    for (const name of ['place', 'filters', 'headerList', 'contentFixed', 'hopsMax']) if (field(name)) apply(field(name), name);
+    for (const name of fieldNames) if (field(name)) apply(field(name), name);
   }
   function show() {
     const outPart = q(root, 'out-part');
     const inPart = q(root, 'in-part');
     if (outPart) outPart.hidden = draft.direction === 'in';
     if (inPart) inPart.hidden = draft.direction === 'out';
+    const keyExpr = field('keyExpr');
+    if (keyExpr) keyExpr.hidden = draft.keyMode !== 'cel';
+    const queueType = q(root, 'queueType');
+    if (queueType) queueType.hidden = !draft.createQueue;
     q(root, 'header-list').hidden = draft.headers !== 'list';
-    q(root, 'content-fixed').hidden = draft.contentType !== 'fixed';
+    // The content type is set on what leaves for the other system: an in route has none to set.
+    q(root, 'contentType').hidden = draft.direction === 'in';
+    q(root, 'content-fixed').hidden = draft.direction === 'in' || draft.contentType !== 'fixed';
+    const outAdvanced = q(root, 'out-advanced');
+    if (outAdvanced) outAdvanced.hidden = draft.direction === 'in';
     q(root, 'loop-alert').hidden = !draftLoop(draft, version());
+    paintTopicEnvironment();
+  }
+  function paintTopicEnvironment() {
+    const el = q(root, 'topic-env');
+    const clash = topicEnvironmentClash(draft.topic, topicEnvironment, environment());
+    const html = clash ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.env_clash_title'))}" message="${escapeAttr(TB('route.env_clash_text', { name: draft.topic, topic: envWord(clash.topic), bridge: envWord(clash.bridge), state: stateLabel('environment_mismatch') }))}"></tf-alert>` : '';
+    if (el.__html !== html) { el.__html = html; el.innerHTML = html; }
+    el.hidden = !clash;
   }
   show();
-  return { problems: problemsNow, show, touch: () => { for (const n of ['topic', 'place', 'filters']) touched.add(n); mark(); } };
+  return { problems: problemsNow, show, touch: () => { for (const n of ['topic', ...firstFields]) touched.add(n); mark(); } };
 }
 
 /**

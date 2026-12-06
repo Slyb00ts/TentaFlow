@@ -1572,6 +1572,25 @@ mod io_threads_left_behind {
         (port, held)
     }
 
+    /// Waits until the count has not changed for half a second. A test that
+    /// held the lock before this one may have left a thread that is still
+    /// shutting down: counted in `before` and gone mid-attempt, it would hide
+    /// the thread this attempt starts.
+    async fn settled_io_threads() -> usize {
+        let mut count = io_threads();
+        let mut unchanged = 0;
+        for _ in 0..200 {
+            if unchanged >= 10 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let now = io_threads();
+            unchanged = if now == count { unchanged + 1 } else { 0 };
+            count = now;
+        }
+        count
+    }
+
     async fn the_thread_comes_and_goes(tls: Option<serde_json::Value>) {
         let _serial = LAPIN_CONNECTIONS.lock().await;
         let (port, held) = silent_peer().await;
@@ -1581,7 +1600,7 @@ mod io_threads_left_behind {
         spec.endpoint
             .insert("connect_timeout_ms".to_string(), json!(1000));
         let spec = std::sync::Arc::new(spec);
-        let before = io_threads();
+        let before = settled_io_threads().await;
         for attempt in 0..3 {
             let spec = spec.clone();
             let connecting = tokio::spawn(async move {
@@ -1628,4 +1647,39 @@ mod io_threads_left_behind {
         let server = pki("silent.example.test");
         the_thread_comes_and_goes(Some(json!({"mode": "server", "ca_pem": server.cert_pem}))).await;
     }
+}
+
+#[test]
+fn a_probe_names_the_place_its_route_needs() {
+    let queue = |name: &str, create: bool| {
+        Ok(Some(ProbeTarget::Queue {
+            name: name.to_string(),
+            create,
+        }))
+    };
+    // An in route: its queue, created when the route says so.
+    assert_eq!(
+        probe_target(&json!({"queue": "q-in"})),
+        queue("q-in", false)
+    );
+    assert_eq!(
+        probe_target(&json!({"queue": "q-in", "create_queue": true})),
+        queue("q-in", true)
+    );
+    // An out route: its exchange, or on the default exchange the queue of its key.
+    assert_eq!(
+        probe_target(&json!({"exchange": "ex", "routing_key": "k"})),
+        Ok(Some(ProbeTarget::Exchange("ex".to_string())))
+    );
+    assert_eq!(
+        probe_target(&json!({"routing_key": "q-out"})),
+        queue("q-out", false)
+    );
+    // Nothing to check when a destination expression decides.
+    assert_eq!(probe_target(&json!({})), Ok(None));
+    let bad = probe_target(&json!({"routing_key": 7})).unwrap_err();
+    assert_eq!(
+        (bad.code.as_str(), bad.scope),
+        ("route_invalid", ErrorScope::Route)
+    );
 }
