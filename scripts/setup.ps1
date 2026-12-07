@@ -175,8 +175,9 @@ function Install-VisualStudio {
         return
     }
     # The VCTools workload brings MSVC and, with recommended components, the
-    # Windows SDK. Visual Studio 2022 is what the CUDA toolkit pinned in
-    # versions.env supports; any newer VS already installed is accepted above.
+    # Windows SDK. Visual Studio 2022 is the VISUAL_STUDIO_VERSION_RANGE of
+    # versions.env, the line the pinned CUDA toolkit supports; a newer Visual
+    # Studio already installed does not count.
     Install-WingetPackage -Id 'Microsoft.VisualStudio.2022.BuildTools' -Label 'Visual Studio 2022 Build Tools' `
         -Override '--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
     if (-not (Get-VsInstallPath)) {

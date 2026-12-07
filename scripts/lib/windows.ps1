@@ -140,12 +140,17 @@ function Get-VsWherePath {
     return $null
 }
 
-# Newest Visual Studio 2022+ (any edition, Build Tools included) that has the
-# x64 C++ toolset. Found through vswhere, so the install location is irrelevant.
+# Newest Visual Studio of VISUAL_STUDIO_VERSION_RANGE (versions.env; any
+# edition, Build Tools included) that has the x64 C++ toolset. Found through
+# vswhere, so the install location is irrelevant; a newer Visual Studio beside
+# it is passed over.
 function Get-VsInstallPath {
+    if (-not $env:VISUAL_STUDIO_VERSION_RANGE) {
+        throw 'VISUAL_STUDIO_VERSION_RANGE is not set - call Import-TentaflowVersions first.'
+    }
     $vswhere = Get-VsWherePath
     if (-not $vswhere) { return $null }
-    $path = & $vswhere -latest -products * -version '[17.0,)' `
+    $path = & $vswhere -latest -products * -version $env:VISUAL_STUDIO_VERSION_RANGE `
         -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
         -property installationPath 2>$null | Select-Object -First 1
     if ($path -and (Test-Path $path)) { return $path }
@@ -162,7 +167,7 @@ function Enter-VsDevEnvironment {
     }
     $vs = Get-VsInstallPath
     if (-not $vs) {
-        throw 'No Visual Studio 2022+ with the C++ x64 toolset found. Run scripts\setup.ps1.'
+        throw "No Visual Studio $env:VISUAL_STUDIO_VERSION_RANGE with the C++ x64 toolset found. Run scripts\setup.ps1."
     }
     $launcher = Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1'
     if (-not (Test-Path $launcher)) { throw "Missing $launcher" }
