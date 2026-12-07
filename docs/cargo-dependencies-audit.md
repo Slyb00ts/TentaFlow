@@ -41,7 +41,7 @@ wersje i bezpośrednich odbiorców w rozwiązanym grafie.
 | Biblioteka | Pozostałe wersje | Powód |
 | --- | --- | --- |
 | `reqwest` | 0.12.28 i 0.13.3 | Własny kod używa 0.13.3; `hf-hub`, `tokio-rustls-acme` i narzędzia LLVM wymagają 0.12 |
-| `sha2` | 0.10.9 i 0.11.0 | Własny kod używa 0.11; m.in. Ed25519 2.x, Cozo i WebRTC nadal wymagają wcześniejszego API kryptograficznego |
+| `sha2` | 0.10.9 i 0.11.0 | Własny kod używa 0.11; m.in. Ed25519 2.x i WebRTC nadal wymagają wcześniejszego API kryptograficznego |
 | `rand` | 0.8.5, 0.9.2, 0.10.1 | Zależności kryptograficzne, WebRTC/Candle oraz iroh/Burn wymagają różnych generacji API |
 | `rand_core` | 0.6.4, 0.9.5, 0.10.1 | Pozostają wyłącznie pośrednio jako wymagane interfejsy generatorów losowych |
 | `getrandom` | 0.2.17, 0.3.4, 0.4.3 | Starsze interfejsy są wymagane m.in. przez `ring`, `rand_core`, `ahash`, `jobserver` i tokenizery; własny kod używa 0.4.3 |

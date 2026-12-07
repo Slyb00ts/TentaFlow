@@ -81,6 +81,17 @@ jobs:
       - name: cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Free disk before the native build
+        run: |
+          # The swap file, the native libraries and the Rust target tree outgrow
+          # the hosted image's free space; when the disk fills, the runner itself
+          # dies (exit 143) before any failure step can report. The Android SDK
+          # and NDK under /usr/local/lib/android stay, the build needs them.
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/powershell /usr/local/share/chromium || true
+          df -h /
+
       - name: Increase build swap capacity
         run: |
           set -euo pipefail
