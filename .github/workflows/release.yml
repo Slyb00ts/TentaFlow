@@ -736,6 +736,14 @@ jobs:
 
       - name: Build
         working-directory: tentaflow
+        env:
+          # The hosted macOS runner has 3 cores and 7 GB of RAM. Four large
+          # codegen units plus ThinLTO took the compile from 2 to almost 5 hours
+          # and the job hit GitHub's 6-hour cap; smaller units without LTO fit
+          # in memory, like the Android build. MLX, llama.cpp and the other
+          # native engines are not Rust and are unaffected.
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: python3 ../scripts/cargo-build.py build --release --locked --target "$TENTAFLOW_TARGET" --features gpu-metal
 
       - name: Stage archive
