@@ -16,11 +16,10 @@
 //   * payload helpers that make a message id out of (partition, sequence).
 //
 // AMQP and Kafka live in their own sections at the end (`AmqpBrokers`,
-// `BridgeDef::amqp`, `AmqpTap`, `amqp_feed`; `KafkaBrokers`, `BridgeDef::kafka`):
-// a test of one protocol needs only that protocol's broker. Kafka still lacks
-// its factory in the `KindRouter` of `Rig::supervisor_with` and the produce and
-// peek helpers (they come with the driver and the vendored rskafka); the rest
-// (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
+// `BridgeDef::amqp`, `AmqpTap`, `amqp_feed`; `KafkaBrokers`, `BridgeDef::kafka`,
+// `KafkaBrokers::read_all`): a test of one protocol needs only that protocol's
+// broker. Kafka still lacks the produce helper of the in routes (wave K4); the
+// rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
 // =============================================================================
 #![allow(dead_code, clippy::too_many_arguments)]
 
@@ -39,6 +38,7 @@ use serde_json::{json, Map, Value};
 use tentaflow_core::auth::actor::ActorKind;
 use tentaflow_core::bus::bridge::amqp::AmqpDriverFactory;
 use tentaflow_core::bus::bridge::backoff::SystemClock;
+use tentaflow_core::bus::bridge::kafka::KafkaDriverFactory;
 use tentaflow_core::bus::bridge::model::{
     BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection,
 };
@@ -850,6 +850,7 @@ impl Rig {
             Arc::new(KindRouter::new(vec![
                 (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
                 (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
+                (BridgeKind::Kafka, Arc::new(KafkaDriverFactory::new())),
             ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),
@@ -2450,7 +2451,7 @@ pub async fn amqp_feed(
 }
 
 // ---------------------------------------------------------------------------
-// Kafka: where the brokers are (no client here yet)
+// Kafka: where the brokers are, and what landed in them
 // ---------------------------------------------------------------------------
 
 /// How the chaos tests stop, freeze and kill a Kafka broker
@@ -2575,6 +2576,191 @@ impl KafkaBrokers {
             .expect("TENTAFLOW_BRIDGE_TEST_CERT_DIR is not set");
         std::fs::read_to_string(dir.join(file))
             .unwrap_or_else(|e| panic!("certificate file {file}: {e}"))
+    }
+}
+
+/// A record read back from a Kafka topic.
+#[derive(Debug, Clone)]
+pub struct KafkaRecord {
+    pub partition: i32,
+    pub offset: i64,
+    pub key: Option<Vec<u8>>,
+    pub value: Vec<u8>,
+    pub headers: BTreeMap<String, Vec<u8>>,
+}
+
+impl KafkaRecord {
+    pub fn header(&self, name: &str) -> Option<&[u8]> {
+        self.headers.get(name).map(Vec::as_slice)
+    }
+}
+
+impl KafkaBrokers {
+    /// A plain client of the PLAINTEXT listener (the admin channel).
+    pub async fn client(&self) -> rskafka::client::Client {
+        rskafka::client::ClientBuilder::new(vec![self.plain.hostport()])
+            .build()
+            .await
+            .expect("kafka client")
+    }
+
+    /// Runs a Kafka tool (`kafka-topics`, `kafka-console-producer`) against the
+    /// PLAINTEXT listener, on the host (`bin`) or in the broker's container,
+    /// with `input` on its standard input. Returns what it printed.
+    pub fn tool(&self, tool: &str, args: &[String], input: Option<&str>) -> std::process::Output {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut command = if let Some(bin) = &self.bin {
+            let mut command = Command::new(bin.join(format!("{tool}.sh")));
+            command
+                .args(args)
+                .args(["--bootstrap-server", &self.plain.hostport()]);
+            command
+        } else if let Some(container) = &self.container {
+            let mut command = Command::new("docker");
+            command
+                .args([
+                    "exec",
+                    "-i",
+                    container,
+                    &format!("/opt/kafka/bin/{tool}.sh"),
+                ])
+                .args(args)
+                .args([
+                    "--bootstrap-server",
+                    &format!("localhost:{}", self.plain.port),
+                ]);
+            command
+        } else {
+            panic!("no Kafka tools: TENTAFLOW_BRIDGE_TEST_KAFKA_BIN or _CONTAINER is not set")
+        };
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("run {tool}: {e}"));
+        let mut stdin = child.stdin.take().expect("stdin");
+        if let Some(input) = input {
+            stdin
+                .write_all(input.as_bytes())
+                .expect("write to the tool");
+        }
+        drop(stdin);
+        let output = child.wait_with_output().expect("wait for the tool");
+        assert!(
+            output.status.success(),
+            "{tool} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
+    /// Makes a topic of `partitions` with the topic `configs` (`key=value`),
+    /// through the Kafka tools: the client library cannot set topic configs.
+    pub fn create_topic(&self, name: &str, partitions: u32, configs: &[&str]) {
+        let mut args: Vec<String> = ["--create", "--topic", name, "--replication-factor", "1"]
+            .map(String::from)
+            .into();
+        args.extend(["--partitions".to_string(), partitions.to_string()]);
+        for config in configs {
+            args.extend(["--config".to_string(), (*config).to_string()]);
+        }
+        self.tool("kafka-topics", &args, None);
+    }
+
+    /// Writes `key:value` lines to `topic` with the producer of the Kafka
+    /// tools, that is with the partitioner of the Java client.
+    pub fn java_produce(&self, topic: &str, lines: &[String]) {
+        let args: Vec<String> = [
+            "--topic",
+            topic,
+            "--property",
+            "parse.key=true",
+            "--property",
+            "key.separator=:",
+        ]
+        .map(String::from)
+        .into();
+        self.tool("kafka-console-producer", &args, Some(&lines.join("\n")));
+    }
+
+    /// The names of the topics of the cluster.
+    pub async fn topic_names(&self) -> Vec<String> {
+        let client = self.client().await;
+        client
+            .list_topics()
+            .await
+            .expect("list topics")
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    /// Everything in `topic` (every partition, from the start to the end as it
+    /// is now), partition by partition, in log order. Empty for a topic that
+    /// does not exist.
+    pub async fn read_all(&self, topic: &str) -> Vec<KafkaRecord> {
+        use rskafka::client::partition::{OffsetAt, UnknownTopicHandling};
+        let client = self.client().await;
+        let Some(listed) = client
+            .list_topics()
+            .await
+            .expect("list topics")
+            .into_iter()
+            .find(|t| t.name == topic)
+        else {
+            return Vec::new();
+        };
+        let mut records = Vec::new();
+        for partition in listed.partitions {
+            let reader = client
+                .partition_client(topic, partition, UnknownTopicHandling::Retry)
+                .await
+                .expect("partition client");
+            let end = reader
+                .get_offset(OffsetAt::Latest)
+                .await
+                .expect("end offset");
+            let mut next = reader
+                .get_offset(OffsetAt::Earliest)
+                .await
+                .expect("start offset");
+            while next < end {
+                let (batch, _) = reader
+                    .fetch_records(next, 1..16 * 1024 * 1024, 500)
+                    .await
+                    .expect("fetch");
+                for fetched in batch {
+                    next = fetched.offset + 1;
+                    records.push(KafkaRecord {
+                        partition,
+                        offset: fetched.offset,
+                        key: fetched.record.key,
+                        value: fetched.record.value.unwrap_or_default(),
+                        headers: fetched.record.headers,
+                    });
+                }
+            }
+        }
+        records
+    }
+
+    /// Waits until `topic` holds `count` records and returns them.
+    pub async fn wait_records(
+        &self,
+        topic: &str,
+        count: usize,
+        within: Duration,
+    ) -> Vec<KafkaRecord> {
+        let started = Instant::now();
+        loop {
+            let records = self.read_all(topic).await;
+            if records.len() >= count || started.elapsed() > within {
+                return records;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 }
 

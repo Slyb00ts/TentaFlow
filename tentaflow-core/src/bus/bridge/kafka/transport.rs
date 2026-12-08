@@ -216,20 +216,30 @@ pub fn server_failure(code: ProtocolError) -> Failure {
         E::UnsupportedSaslMechanism => Failure::UnsupportedSaslMechanism,
         E::IllegalSaslState => Failure::IllegalSaslState,
         E::UnsupportedVersion => Failure::UnsupportedVersion,
+        // Answers to a request this client wrote that no retry can change: it
+        // is the protocol (we send `acks=all` and a record format every
+        // broker of the versions we speak takes).
+        E::InvalidRequiredAcks | E::InvalidRequest | E::UnsupportedForMessageFormat => {
+            Failure::Protocol
+        }
         E::NotLeaderOrFollower => Failure::NotLeaderOrFollower,
         E::LeaderNotAvailable => Failure::LeaderNotAvailable,
         E::RequestTimedOut => Failure::RequestTimedOut,
         E::NotEnoughReplicas | E::NotEnoughReplicasAfterAppend => Failure::NotEnoughReplicas,
         E::KafkaStorageError => Failure::KafkaStorageError,
         E::ThrottlingQuotaExceeded => Failure::Throttled,
-        E::TopicAuthorizationFailed => Failure::TopicAuthorizationFailed,
-        E::UnknownTopicOrPartition => Failure::UnknownTopicOrPartition,
-        E::InvalidTopicException | E::PolicyViolation | E::UnsupportedCompressionType => {
-            Failure::TopicRefused
+        E::TopicAuthorizationFailed | E::ClusterAuthorizationFailed => {
+            Failure::TopicAuthorizationFailed
         }
+        E::UnknownTopicOrPartition => Failure::UnknownTopicOrPartition,
+        E::InvalidTopicException
+        | E::PolicyViolation
+        | E::UnsupportedCompressionType
+        | E::InvalidConfig => Failure::TopicRefused,
         E::MessageTooLarge => Failure::MessageTooLarge,
         E::RecordListTooLarge => Failure::RecordListTooLarge,
         E::CorruptMessage => Failure::CorruptMessage,
+        E::InvalidRecord => Failure::InvalidRecord,
         E::InvalidTimestamp => Failure::InvalidTimestamp,
         _ => Failure::Other,
     }

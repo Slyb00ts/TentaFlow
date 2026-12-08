@@ -510,6 +510,7 @@ fn out_message(destination: Option<&str>, headers: Vec<(&str, &str)>) -> OutMess
     OutMessage {
         destination: destination.map(str::to_string),
         key: None,
+        partition: 0,
         headers: headers
             .into_iter()
             .map(|(k, v)| (k.to_string(), Bytes::from(v.to_string())))
@@ -846,6 +847,7 @@ fn out(payload: &str) -> OutMessage {
     OutMessage {
         destination: None,
         key: None,
+        partition: 0,
         headers: vec![("tf-hops".into(), Bytes::from_static(b"1"))],
         payload: Bytes::from(payload.to_string()),
         content_type: None,

@@ -10,9 +10,10 @@ use serde_json::{json, Map, Value};
 
 use super::driver::{ErrorClass, ErrorScope};
 use super::kafka::errors::{
-    classify, PERMANENT_CORRUPT_MESSAGE, PERMANENT_INVALID_TIMESTAMP, PERMANENT_MESSAGE_TOO_LARGE,
-    PERMANENT_RECORD_LIST_TOO_LARGE, PERMANENT_TOPIC_NOT_AUTHORIZED, PERMANENT_TOPIC_NOT_FOUND,
-    PERMANENT_TOPIC_REFUSED, SOURCE_GAP_CODE,
+    classify, PERMANENT_CORRUPT_MESSAGE, PERMANENT_INVALID_RECORD, PERMANENT_INVALID_TOPIC_NAME,
+    PERMANENT_MESSAGE_TOO_LARGE, PERMANENT_PARTITION_NOT_FOUND, PERMANENT_RECORD_LIST_TOO_LARGE,
+    PERMANENT_TOPIC_NOT_AUTHORIZED, PERMANENT_TOPIC_NOT_FOUND, PERMANENT_TOPIC_REFUSED,
+    SOURCE_GAP_CODE,
 };
 use super::kafka::murmur2::{murmur2, partition_for_key, to_positive};
 use super::kafka::settings::{
@@ -771,6 +772,7 @@ fn each_fault_kind_has_the_code_class_and_scope_of_the_plan() {
         (K::SourceReset, "source_reset", Config, Route),
         (K::CursorLost, "cursor_lost", Config, Route),
         (K::CursorWrite, "cursor_write", Transient, Route),
+        (K::ClockSkew, "clock_skew", Config, Route),
     ];
     for (kind, code, class, scope) in table {
         let error = kind.into_error();
@@ -882,7 +884,9 @@ fn a_topic_from_an_expression_fails_the_message_and_a_fixed_topic_fails_the_rout
         PERMANENT_MESSAGE_TOO_LARGE,
         PERMANENT_RECORD_LIST_TOO_LARGE,
         PERMANENT_CORRUPT_MESSAGE,
-        PERMANENT_INVALID_TIMESTAMP,
+        PERMANENT_INVALID_RECORD,
+        PERMANENT_PARTITION_NOT_FOUND,
+        PERMANENT_INVALID_TOPIC_NAME,
     ] {
         let (code, sentence) = reason.split_once(": ").expect("code: sentence");
         assert!(
@@ -899,13 +903,22 @@ fn request_refusals_are_permanent_and_marked_for_bisection() {
         Failure::MessageTooLarge,
         Failure::RecordListTooLarge,
         Failure::CorruptMessage,
-        Failure::InvalidTimestamp,
+        Failure::InvalidRecord,
     ] {
         assert!(failure.is_batch_permanent());
         assert!(matches!(
             classify(&failure, TopicSource::Fixed),
             Verdict::Permanent(_)
         ));
+    }
+    // The time is the same on every record: splitting cannot find a culprit,
+    // and the clock of this node is a fault of the route.
+    assert!(!Failure::InvalidTimestamp.is_batch_permanent());
+    for source in [TopicSource::Fixed, TopicSource::Expression] {
+        assert_eq!(
+            classify(&Failure::InvalidTimestamp, source),
+            Verdict::Fault(FaultKind::ClockSkew)
+        );
     }
     assert!(!Failure::NotLeaderOrFollower.is_batch_permanent());
     assert!(!Failure::TopicRefused.is_batch_permanent());
@@ -957,7 +970,7 @@ fn nested_retry_errors_come_down_to_the_cause() {
 
 mod connection {
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -972,9 +985,10 @@ mod connection {
 
     use super::super::driver::{
         BridgeDriver, DriverError, DriverFactory, DriverRoute, DriverSpec, ErrorClass, ErrorScope,
-        PlaceState,
+        OutMessage, PlaceState, SendOutcome,
     };
     use super::super::kafka::conn::driver_error;
+    use super::super::kafka::errors::PERMANENT_MESSAGE_TOO_LARGE;
     use super::super::kafka::transport::{broker_label, failure_of, server_failure};
     use super::super::kafka::{Failure, KafkaDriverFactory};
     use super::super::model::{BridgeKind, BridgeSecret};
@@ -1039,6 +1053,16 @@ mod connection {
             (E::RecordListTooLarge, Failure::RecordListTooLarge),
             (E::CorruptMessage, Failure::CorruptMessage),
             (E::InvalidTimestamp, Failure::InvalidTimestamp),
+            (E::InvalidRecord, Failure::InvalidRecord),
+            // Answers to a request we wrote that no retry changes.
+            (E::InvalidRequiredAcks, Failure::Protocol),
+            (E::InvalidRequest, Failure::Protocol),
+            (E::UnsupportedForMessageFormat, Failure::Protocol),
+            (
+                E::ClusterAuthorizationFailed,
+                Failure::TopicAuthorizationFailed,
+            ),
+            (E::InvalidConfig, Failure::TopicRefused),
             (E::NotController, Failure::Other),
         ];
         for (code, expected) in table {
@@ -1197,6 +1221,15 @@ mod connection {
         accepted: Arc<AtomicUsize>,
         /// Once set, a Metadata request is never answered.
         hang_metadata: Arc<AtomicBool>,
+        /// What a Produce request is answered with: the error code of the
+        /// partition (0 takes the records), or `HANG` for no answer at all.
+        produce_answer: Arc<AtomicI32>,
+        /// The Produce requests received.
+        produced: Arc<AtomicUsize>,
+        /// The `throttle_time_ms` a Produce answer carries.
+        produce_throttle: Arc<AtomicI32>,
+        /// How long a Produce answer is held back, in milliseconds.
+        produce_delay: Arc<AtomicU64>,
         task: tokio::task::JoinHandle<()>,
     }
 
@@ -1211,11 +1244,14 @@ mod connection {
         out.extend(text.as_bytes());
     }
 
+    /// The answer of a mock broker that never answers a Produce request.
+    const HANG: i32 = i32::MIN;
+
     fn api_versions_response(metadata_max: i16) -> Vec<u8> {
         // v3: error, compact array of (key, min, max, tags), throttle, tags.
         let mut body = 0i16.to_be_bytes().to_vec();
-        body.push(3); // two entries, compact length is count + 1
-        for (key, min, max) in [(18i16, 0i16, 3i16), (3, 0, metadata_max)] {
+        body.push(4); // three entries, compact length is count + 1
+        for (key, min, max) in [(18i16, 0i16, 3i16), (3, 0, metadata_max), (0, 3, 7)] {
             for n in [key, min, max] {
                 body.extend(n.to_be_bytes());
             }
@@ -1281,7 +1317,7 @@ mod connection {
             for index in 0..partitions {
                 body.extend(0i16.to_be_bytes());
                 body.extend(index.to_be_bytes());
-                body.extend(brokers[0].0.to_be_bytes()); // leader
+                body.extend(brokers[index as usize % brokers.len()].0.to_be_bytes()); // leader
                 if version >= 7 {
                     body.extend(0i32.to_be_bytes()); // leader epoch
                 }
@@ -1300,11 +1336,45 @@ mod connection {
         body
     }
 
+    /// The answer to a Produce request (v7) for its one topic and partition.
+    fn produce_response(request: &[u8], error: i16, throttle: i32) -> Vec<u8> {
+        // Header v1, then: transactional id, acks, timeout, topics.
+        let client_id = i16::from_be_bytes([request[8], request[9]]).max(0) as usize;
+        let mut at = 10 + client_id;
+        let transactional = i16::from_be_bytes([request[at], request[at + 1]]).max(0) as usize;
+        at += 2 + transactional + 2 + 4 + 4; // id, acks, timeout, topic count
+        let name_len = i16::from_be_bytes([request[at], request[at + 1]]) as usize;
+        let name = String::from_utf8_lossy(&request[at + 2..at + 2 + name_len]).to_string();
+        at += 2 + name_len + 4; // name, partition count
+        let index = i32::from_be_bytes(request[at..at + 4].try_into().unwrap());
+
+        let mut body = 1i32.to_be_bytes().to_vec();
+        put_string(&mut body, &name);
+        body.extend(1i32.to_be_bytes());
+        body.extend(index.to_be_bytes());
+        body.extend(error.to_be_bytes());
+        body.extend(0i64.to_be_bytes()); // base offset
+        body.extend((-1i64).to_be_bytes()); // log append time
+        body.extend(0i64.to_be_bytes()); // log start offset
+        body.extend(throttle.to_be_bytes());
+        body
+    }
+
+    /// What a mock broker does with the Produce requests it gets.
+    #[derive(Clone)]
+    struct ProduceBehavior {
+        answer: Arc<AtomicI32>,
+        throttle: Arc<AtomicI32>,
+        delay: Arc<AtomicU64>,
+        count: Arc<AtomicUsize>,
+    }
+
     async fn serve_connection(
         mut stream: TcpStream,
         brokers: Vec<(i32, String, i32)>,
         topics: Vec<MockTopic>,
         hang_metadata: Arc<AtomicBool>,
+        produce: ProduceBehavior,
         metadata_max: i16,
     ) {
         loop {
@@ -1323,6 +1393,24 @@ mod connection {
                     return;
                 }
                 3 => metadata_response(&request, metadata_max, &brokers, &topics),
+                0 => {
+                    produce.count.fetch_add(1, Ordering::SeqCst);
+                    let delay = produce.delay.load(Ordering::SeqCst);
+                    if delay > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                    }
+                    match produce.answer.load(Ordering::SeqCst) {
+                        HANG => {
+                            std::future::pending::<()>().await;
+                            return;
+                        }
+                        error => produce_response(
+                            &request,
+                            error as i16,
+                            produce.throttle.load(Ordering::SeqCst),
+                        ),
+                    }
+                }
                 _ => return,
             };
             let mut frame = ((body.len() + 4) as i32).to_be_bytes().to_vec();
@@ -1350,9 +1438,29 @@ mod connection {
     ) -> Mock {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let brokers = brokers(port);
+        serve(listener, brokers(port), topics, metadata_max)
+    }
+
+    /// Serves the brokers `brokers` on `listener`.
+    fn serve(
+        listener: TcpListener,
+        brokers: Vec<(i32, String, i32)>,
+        topics: Vec<MockTopic>,
+        metadata_max: i16,
+    ) -> Mock {
+        let port = listener.local_addr().unwrap().port();
         let accepted = Arc::new(AtomicUsize::new(0));
         let hang_metadata = Arc::new(AtomicBool::new(false));
+        let produce_answer = Arc::new(AtomicI32::new(0));
+        let produced = Arc::new(AtomicUsize::new(0));
+        let produce_throttle = Arc::new(AtomicI32::new(0));
+        let produce_delay = Arc::new(AtomicU64::new(0));
+        let behavior = ProduceBehavior {
+            answer: produce_answer.clone(),
+            throttle: produce_throttle.clone(),
+            delay: produce_delay.clone(),
+            count: produced.clone(),
+        };
         let task = tokio::spawn({
             let (accepted, hang) = (accepted.clone(), hang_metadata.clone());
             async move {
@@ -1363,6 +1471,7 @@ mod connection {
                         brokers.clone(),
                         topics.clone(),
                         hang.clone(),
+                        behavior.clone(),
                         metadata_max,
                     ));
                 }
@@ -1372,6 +1481,10 @@ mod connection {
             port,
             accepted,
             hang_metadata,
+            produce_answer,
+            produced,
+            produce_throttle,
+            produce_delay,
             task,
         }
     }
@@ -2092,26 +2205,23 @@ mod connection {
         assert_eq!(fault.error.code, "timeout");
     }
 
-    // ---- the driver before sending and receiving exist ----------------------
+    // ---- the driver before receiving exists ----------------------------------
 
     #[tokio::test]
-    async fn the_routes_that_carry_messages_say_they_are_not_ready() {
+    async fn the_in_route_calls_say_they_are_not_ready() {
         let broker = mock(itself, cluster()).await;
         let driver = connect(&plain_spec(broker.port)).await.unwrap();
         let r = out_route("r", json!({"topic": "orders"}));
-        let sent = driver.send(&r, Vec::new()).await.unwrap_err();
         let limits = super::super::driver::ReceiveLimits {
             max_messages: 1,
             max_bytes: 1,
             wait: Duration::from_millis(1),
         };
-        let received = driver.receive(&r, limits).await.unwrap_err();
-        for error in [sent, received] {
-            assert_eq!(
-                (error.class, error.code.as_str(), error.scope),
-                (ErrorClass::Config, "kafka_not_ready", ErrorScope::Route)
-            );
-        }
+        let error = driver.receive(&r, limits).await.unwrap_err();
+        assert_eq!(
+            (error.class, error.code.as_str(), error.scope),
+            (ErrorClass::Config, "kafka_not_ready", ErrorScope::Route)
+        );
         assert!(driver.ack(&r, &[]).await.is_ok());
     }
 
@@ -2254,6 +2364,1304 @@ mod connection {
         let address = step(&steps, "address");
         assert_eq!(address.message_code, "address_not_allowed");
         assert_eq!(step(&steps, "connect").message_code, "skipped");
+    }
+
+    // ---- produce on the wire ------------------------------------------------
+
+    fn wire_message(value: &str) -> OutMessage {
+        OutMessage {
+            destination: None,
+            key: None,
+            partition: 0,
+            headers: vec![(
+                "tf-msg-id".to_string(),
+                bytes::Bytes::from_static(b"n/t/0/1"),
+            )],
+            payload: bytes::Bytes::from(value.to_string()),
+            content_type: Some("text/plain".to_string()),
+            correlation_id: None,
+            msg_id: "n/t/0/1".to_string(),
+        }
+    }
+
+    fn orders_route() -> DriverRoute {
+        out_route("r", json!({"topic": "orders"}))
+    }
+
+    #[tokio::test]
+    async fn a_produce_is_answered_by_the_wire_and_a_refused_batch_leaves_the_connection_alone() {
+        let broker = mock(itself, cluster()).await;
+        let driver = connect(&plain_spec(broker.port)).await.unwrap();
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("a")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+        assert_eq!(broker.produced.load(Ordering::SeqCst), 1);
+
+        // MESSAGE_TOO_LARGE for the only record: permanent, and nothing about
+        // the connection is wrong.
+        let connections = broker.accepted.load(Ordering::SeqCst);
+        broker.produce_answer.store(10, Ordering::SeqCst);
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("b")])
+            .await
+            .unwrap();
+        assert_eq!(
+            sent,
+            vec![SendOutcome::Permanent(
+                PERMANENT_MESSAGE_TOO_LARGE.to_string()
+            )]
+        );
+        assert_eq!(broker.accepted.load(Ordering::SeqCst), connections);
+
+        // NOT_LEADER_OR_FOLLOWER: the pump retries in order.
+        broker.produce_answer.store(6, Ordering::SeqCst);
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("c")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Retry("not_leader".to_string())]);
+
+        // TOPIC_AUTHORIZATION_FAILED for the topic of the route is a fault of the route.
+        broker.produce_answer.store(29, Ordering::SeqCst);
+        let error = driver
+            .send(&orders_route(), vec![wire_message("d")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.scope, error.code.as_str()),
+            (ErrorScope::Route, "topic_not_authorized")
+        );
+        broker.produce_answer.store(0, Ordering::SeqCst);
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("e")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+        driver.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_produce_without_an_answer_times_out_and_the_next_one_gets_a_new_connection() {
+        let broker = mock(itself, cluster()).await;
+        let driver = connect(&plain_spec(broker.port)).await.unwrap();
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("a")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+        let connections = broker.accepted.load(Ordering::SeqCst);
+
+        broker.produce_answer.store(HANG, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        let error = driver
+            .send(&orders_route(), vec![wire_message("b")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // The mock holds the old connection stuck on the request it never
+        // answered: only a new connection can be answered.
+        broker.produce_answer.store(0, Ordering::SeqCst);
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("c")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+        assert!(broker.accepted.load(Ordering::SeqCst) > connections);
+        driver.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_throttled_produce_is_stored_once_and_the_next_one_waits() {
+        let broker = mock(itself, cluster()).await;
+        // The broker took the records and says: slow down (KIP-219).
+        broker.produce_throttle.store(300, Ordering::SeqCst);
+        let driver = connect(&plain_spec(broker.port)).await.unwrap();
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("a")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+
+        // The throttle is kept for the next produce of the partition.
+        let started = std::time::Instant::now();
+        driver
+            .send(&orders_route(), vec![wire_message("b")])
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(200));
+
+        // Long enough for a resend after a throttle (patch P11).
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(broker.produced.load(Ordering::SeqCst), 2);
+        driver.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_hung_leader_does_not_take_the_requests_of_another_broker_with_it() {
+        let (la, lb) = (
+            TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        );
+        let brokers = vec![
+            (
+                1,
+                "127.0.0.1".to_string(),
+                i32::from(la.local_addr().unwrap().port()),
+            ),
+            (
+                2,
+                "127.0.0.1".to_string(),
+                i32::from(lb.local_addr().unwrap().port()),
+            ),
+        ];
+        let topics = vec![topic("orders", 2, READ | WRITE | DESCRIBE)];
+        // Partition 0 is led by broker 1, partition 1 by broker 2.
+        let a = serve(la, brokers.clone(), topics.clone(), 8);
+        let b = serve(lb, brokers, topics, 8);
+        let mut spec = plain_spec(a.port);
+        spec.endpoint.insert("batch_bytes".into(), json!(1024));
+        let driver = connect(&spec).await.unwrap();
+
+        // Broker 1 never answers. Broker 2 answers slowly: its second request
+        // is still in flight when the first group times out (1 s).
+        a.produce_answer.store(HANG, Ordering::SeqCst);
+        b.produce_delay.store(700, Ordering::SeqCst);
+        let big = |n: u8| {
+            let mut m = wire_message(&"x".repeat(1000));
+            m.partition = i32::from(n);
+            m
+        };
+        let sent = driver
+            .send(
+                &out_route("r", json!({"topic": "orders"})),
+                vec![big(0), big(1), big(1)],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            sent,
+            vec![
+                SendOutcome::Transient("timeout".to_string()),
+                SendOutcome::Delivered,
+                SendOutcome::Delivered
+            ]
+        );
+        assert_eq!(b.produced.load(Ordering::SeqCst), 2);
+        driver.close().await;
+    }
+}
+
+// =============================================================================
+// Out routes against a scripted cluster (wave K3)
+// =============================================================================
+
+mod out_routes {
+    use std::collections::{BTreeMap, HashMap, VecDeque};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use bytes::Bytes;
+    use parking_lot::Mutex;
+    use rskafka::client::partition::Compression;
+    use rskafka::record::Record;
+    use serde_json::{json, Value};
+
+    use super::super::driver::{
+        DriverError, DriverRoute, ErrorClass, ErrorScope, OutMessage, SendOutcome,
+    };
+    use super::super::kafka::conn::TopicView;
+    use super::super::kafka::errors::{
+        PERMANENT_INVALID_RECORD, PERMANENT_INVALID_TOPIC_NAME, PERMANENT_MESSAGE_TOO_LARGE,
+        PERMANENT_PARTITION_NOT_FOUND, PERMANENT_RECORD_LIST_TOO_LARGE,
+        PERMANENT_TOPIC_NOT_AUTHORIZED, PERMANENT_TOPIC_NOT_FOUND,
+    };
+    use super::super::kafka::murmur2::partition_for_key;
+    use super::super::kafka::out::{Cluster, OutLimits, OutState, NEGATIVE_TTL};
+    use super::super::kafka::Failure;
+    use super::super::net::NetFault;
+
+    /// One request the cluster took: where it went and the records of it.
+    #[derive(Debug, Clone)]
+    struct Request {
+        topic: String,
+        partition: i32,
+        records: Vec<Record>,
+    }
+
+    impl Request {
+        fn values(&self) -> Vec<String> {
+            self.records
+                .iter()
+                .map(|r| String::from_utf8(r.value.clone().unwrap()).unwrap())
+                .collect()
+        }
+    }
+
+    /// A cluster that knows some topics, takes what it is sent and fails as
+    /// told: a request with a record whose value is in `poison` is refused as
+    /// `MessageTooLarge`, a request over `max_bytes` as `RecordListTooLarge`,
+    /// and `scripted` decides the answers of a partition first (`None` is a
+    /// request that goes through).
+    #[derive(Default)]
+    struct Fake {
+        topics: Mutex<HashMap<String, usize>>,
+        denied: Mutex<Vec<String>>,
+        poison: Mutex<Vec<String>>,
+        /// What the broker says of a request with poison (default: too large).
+        poison_failure: Mutex<Option<Failure>>,
+        max_bytes: Mutex<Option<usize>>,
+        scripted: Mutex<HashMap<i32, VecDeque<Option<Failure>>>>,
+        metadata_failure: Mutex<Option<Failure>>,
+        accepted: Mutex<Vec<Request>>,
+        refused: AtomicUsize,
+        asked: Mutex<Vec<Vec<String>>>,
+        in_flight: Mutex<HashMap<i32, usize>>,
+        most_in_a_partition: AtomicUsize,
+        in_flight_all: AtomicUsize,
+        most_in_all: AtomicUsize,
+    }
+
+    impl Fake {
+        fn with(topics: &[(&str, usize)]) -> Self {
+            let fake = Self::default();
+            *fake.topics.lock() = topics.iter().map(|(t, n)| (t.to_string(), *n)).collect();
+            fake
+        }
+
+        fn poison(&self, values: &[&str]) {
+            *self.poison.lock() = values.iter().map(|v| v.to_string()).collect();
+        }
+
+        fn script(&self, partition: i32, answers: Vec<Option<Failure>>) {
+            self.scripted.lock().insert(partition, answers.into());
+        }
+
+        fn metadata_requests(&self) -> usize {
+            self.asked.lock().len()
+        }
+
+        /// The values of every request taken for one partition, in order.
+        fn log(&self, partition: i32) -> Vec<String> {
+            self.requests_to(partition).into_iter().flatten().collect()
+        }
+
+        fn requests_to(&self, partition: i32) -> Vec<Vec<String>> {
+            self.accepted
+                .lock()
+                .iter()
+                .filter(|r| r.partition == partition)
+                .map(Request::values)
+                .collect()
+        }
+
+        /// Requests the cluster saw in all, taken or refused.
+        fn requests(&self) -> usize {
+            self.accepted.lock().len() + self.refused.load(Ordering::SeqCst)
+        }
+
+        fn answer(&self, partition: i32, records: &[Record]) -> Result<(), Failure> {
+            if let Some(Some(failure)) = self
+                .scripted
+                .lock()
+                .get_mut(&partition)
+                .and_then(VecDeque::pop_front)
+            {
+                return Err(failure);
+            }
+            let poison = self.poison.lock();
+            let poisoned = records.iter().any(|r| {
+                poison
+                    .iter()
+                    .any(|p| r.value.as_deref() == Some(p.as_bytes()))
+            });
+            if poisoned {
+                // The way rskafka reports it: inside the retry nesting.
+                let cause = self
+                    .poison_failure
+                    .lock()
+                    .clone()
+                    .unwrap_or(Failure::MessageTooLarge);
+                return Err(Failure::Retried(vec![cause]));
+            }
+            if let Some(max) = *self.max_bytes.lock() {
+                if records.iter().map(Record::approximate_size).sum::<usize>() > max {
+                    return Err(Failure::RecordListTooLarge);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl Cluster for Fake {
+        async fn topics(&self, topics: Vec<String>) -> Result<Vec<TopicView>, Failure> {
+            self.asked.lock().push(topics.clone());
+            if let Some(failure) = self.metadata_failure.lock().clone() {
+                return Err(failure);
+            }
+            Ok(topics
+                .into_iter()
+                .map(|topic| {
+                    let partitions = self.topics.lock().get(&topic).copied().unwrap_or(0);
+                    let failure = if self.denied.lock().contains(&topic) {
+                        Some(Failure::TopicAuthorizationFailed)
+                    } else if partitions == 0 {
+                        Some(Failure::UnknownTopicOrPartition)
+                    } else {
+                        None
+                    };
+                    TopicView {
+                        topic,
+                        failure,
+                        partitions,
+                        rights: None,
+                    }
+                })
+                .collect())
+        }
+
+        async fn produce(
+            &self,
+            topic: &str,
+            partition: i32,
+            records: Vec<Record>,
+            _compression: Compression,
+        ) -> Result<(), Failure> {
+            let mine = {
+                let mut flying = self.in_flight.lock();
+                let count = flying.entry(partition).or_default();
+                *count += 1;
+                *count
+            };
+            self.most_in_a_partition.fetch_max(mine, Ordering::SeqCst);
+            let all = self.in_flight_all.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most_in_all.fetch_max(all, Ordering::SeqCst);
+            // Let the other groups run: they must not be waiting for this one.
+            tokio::task::yield_now().await;
+            *self.in_flight.lock().get_mut(&partition).unwrap() -= 1;
+            self.in_flight_all.fetch_sub(1, Ordering::SeqCst);
+
+            let result = self.answer(partition, &records);
+            match &result {
+                Ok(()) => self.accepted.lock().push(Request {
+                    topic: topic.to_string(),
+                    partition,
+                    records,
+                }),
+                Err(_) => {
+                    self.refused.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            result
+        }
+    }
+
+    fn state(batch_bytes: usize) -> OutState {
+        OutState::new(OutLimits {
+            compression: Compression::NoCompression,
+            batch_bytes,
+            metadata_refresh: Duration::from_secs(60),
+        })
+    }
+
+    fn route(external: Value) -> DriverRoute {
+        DriverRoute {
+            route_id: "route".to_string(),
+            external,
+        }
+    }
+
+    fn fixed_topic(topic: &str) -> DriverRoute {
+        route(json!({"topic": topic}))
+    }
+
+    /// A route whose topics come from the destination expression.
+    fn expression_route() -> DriverRoute {
+        route(json!({"topic": ""}))
+    }
+
+    fn message(value: &str) -> OutMessage {
+        OutMessage {
+            destination: None,
+            key: None,
+            partition: 0,
+            headers: Vec::new(),
+            payload: Bytes::from(value.to_string()),
+            content_type: None,
+            correlation_id: None,
+            msg_id: format!("n/t/0/{value}"),
+        }
+    }
+
+    fn keyed(key: &str, value: &str) -> OutMessage {
+        OutMessage {
+            key: Some(Bytes::from(key.to_string())),
+            ..message(value)
+        }
+    }
+
+    fn on(partition: i32, value: &str) -> OutMessage {
+        OutMessage {
+            partition,
+            ..message(value)
+        }
+    }
+
+    fn to(topic: &str, value: &str) -> OutMessage {
+        OutMessage {
+            destination: Some(topic.to_string()),
+            ..message(value)
+        }
+    }
+
+    /// `m000`, `m001`, ...: values that sort in the order they are sent.
+    fn numbered(range: std::ops::Range<usize>) -> Vec<String> {
+        range.map(|n| format!("m{n:03}")).collect()
+    }
+
+    /// A value of 100 bytes.
+    fn hundred(n: usize) -> String {
+        format!("{n:03}{}", "x".repeat(97))
+    }
+
+    fn batch(values: &[String]) -> Vec<OutMessage> {
+        values.iter().map(|v| message(v)).collect()
+    }
+
+    fn all_delivered(count: usize) -> Vec<SendOutcome> {
+        vec![SendOutcome::Delivered; count]
+    }
+
+    fn retry(code: &str) -> SendOutcome {
+        SendOutcome::Retry(code.to_string())
+    }
+
+    fn permanent(text: &str) -> SendOutcome {
+        SendOutcome::Permanent(text.to_string())
+    }
+
+    // ---- partitioning -----------------------------------------------------
+
+    #[tokio::test]
+    async fn a_key_goes_to_the_partition_the_java_client_picks() {
+        let fake = Fake::with(&[("orders", 6)]);
+        let keys = [
+            "a",
+            "order-17",
+            "",
+            "a-much-longer-key-of-sixty-bytes-0123456789-0123456789-0123",
+        ];
+        let messages: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(n, k)| keyed(k, &format!("v{n}")))
+            .collect();
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), messages)
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(keys.len()));
+        for (n, key) in keys.iter().enumerate() {
+            let partition = partition_for_key(key.as_bytes(), 6).unwrap() as i32;
+            assert_eq!(
+                fake.log(partition)
+                    .iter()
+                    .filter(|v| **v == format!("v{n}"))
+                    .count(),
+                1,
+                "key {key:?} must be on partition {partition}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_without_a_key_keeps_the_partition_of_the_source_modulo_the_count() {
+        let fake = Fake::with(&[("orders", 3)]);
+        let out = state(1_000_000)
+            .send(
+                &fake,
+                &fixed_topic("orders"),
+                vec![on(0, "p0"), on(1, "p1"), on(2, "p2"), on(7, "p7")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(4));
+        assert_eq!(fake.log(0), ["p0"]);
+        assert_eq!(fake.log(1), ["p1", "p7"]);
+        assert_eq!(fake.log(2), ["p2"]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_key_is_hashed_and_an_empty_payload_is_a_record() {
+        let fake = Fake::with(&[("orders", 5)]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![keyed("", "")])
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(1));
+        let accepted = fake.accepted.lock();
+        // A key that is present but empty is a key: the hash of nothing, not
+        // the partition of the source.
+        assert_eq!(
+            accepted[0].partition,
+            partition_for_key(b"", 5).unwrap() as i32
+        );
+        assert_eq!(accepted[0].records[0].key.as_deref(), Some(&b""[..]));
+        assert_eq!(accepted[0].records[0].value.as_deref(), Some(&b""[..]));
+    }
+
+    #[tokio::test]
+    async fn the_round_partitioner_sticks_to_a_partition_for_a_batch_and_moves_on() {
+        let fake = Fake::with(&[("orders", 3)]);
+        let out = state(1_000_000);
+        let round = route(json!({"topic": "orders", "partitioner": "round"}));
+        for turn in 0..4usize {
+            let values = numbered(turn * 3..turn * 3 + 3);
+            out.send(&fake, &round, batch(&values)).await.unwrap();
+            let partition = (turn % 3) as i32;
+            assert_eq!(
+                fake.log(partition).len(),
+                3 * (turn / 3 + 1),
+                "batch {turn} sticks to partition {partition}"
+            );
+        }
+        // Each batch was one request.
+        assert_eq!(fake.requests(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_fixed_partitioner_uses_the_partition_of_the_route_or_fails_the_route() {
+        let fake = Fake::with(&[("orders", 3)]);
+        let out = state(1_000_000);
+        let fixed = |partition: u32| {
+            route(json!({"topic": "orders", "partitioner": "fixed", "partition": partition}))
+        };
+        let delivered = out
+            .send(&fake, &fixed(2), vec![keyed("k", "a"), message("b")])
+            .await
+            .unwrap();
+        assert_eq!(delivered, all_delivered(2));
+        assert_eq!(fake.log(2), ["a", "b"]);
+
+        let error = out
+            .send(&fake, &fixed(3), vec![message("c")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Config, ErrorScope::Route, "partition_not_found")
+        );
+    }
+
+    // ---- grouping -----------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_messages_of_a_partition_keep_their_order_and_the_groups_run_side_by_side() {
+        let fake = Fake::with(&[("orders", 4)]);
+        let values = numbered(0..40);
+        let messages: Vec<_> = values
+            .iter()
+            .enumerate()
+            .map(|(n, v)| keyed(&format!("key-{}", n % 7), v))
+            .collect();
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), messages)
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(40));
+        let mut seen = 0;
+        for partition in 0..4 {
+            let log = fake.log(partition);
+            let mut sorted = log.clone();
+            sorted.sort();
+            assert_eq!(log, sorted, "partition {partition} is in the order sent");
+            assert_eq!(
+                fake.requests_to(partition).len(),
+                usize::from(!log.is_empty()),
+                "one request for the group of partition {partition}"
+            );
+            seen += log.len();
+        }
+        assert_eq!(seen, 40);
+        assert!(fake.most_in_all.load(Ordering::SeqCst) > 1);
+    }
+
+    #[tokio::test]
+    async fn a_group_is_cut_into_requests_of_batch_bytes_and_sent_one_at_a_time() {
+        let fake = Fake::with(&[("orders", 2)]);
+        // Three values of 100 bytes fit in 350, a fourth does not.
+        let values: Vec<String> = (0..7).map(hundred).collect();
+        let out = state(500)
+            .send(
+                &fake,
+                &route(json!({"topic": "orders", "partitioner": "fixed", "partition": 1})),
+                batch(&values),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(7));
+        let sizes: Vec<usize> = fake.requests_to(1).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [3, 3, 1]);
+        assert_eq!(fake.log(1), values);
+        assert_eq!(fake.most_in_a_partition.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_message_larger_than_batch_bytes_goes_in_a_request_of_its_own() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let big = "b".repeat(500);
+        let out = state(100)
+            .send(
+                &fake,
+                &fixed_topic("orders"),
+                vec![message("small-0"), message(&big), message("small-1")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(3));
+        let sizes: Vec<usize> = fake.requests_to(0).iter().map(Vec::len).collect();
+        assert_eq!(sizes, [1, 1, 1]);
+    }
+
+    #[tokio::test]
+    async fn the_failure_of_a_request_stops_its_group_and_leaves_the_others_alone() {
+        let fake = Fake::with(&[("orders", 2)]);
+        // Two values per request: three requests for each partition. The
+        // second request of partition 0 fails.
+        let messages: Vec<OutMessage> = (0..12)
+            .map(|n| on(i32::from(n % 2 == 1), &hundred(n)))
+            .collect();
+        fake.script(0, vec![None, Some(Failure::NotLeaderOrFollower)]);
+        let out = state(400)
+            .send(&fake, &fixed_topic("orders"), messages)
+            .await
+            .unwrap();
+        for (n, outcome) in out.iter().enumerate() {
+            // Partition 0 holds the even numbers: its first two messages are
+            // taken, the other four come back in order.
+            let expected = if n % 2 == 0 && n >= 4 {
+                retry("not_leader")
+            } else {
+                SendOutcome::Delivered
+            };
+            assert_eq!(*outcome, expected, "message {n}");
+        }
+        assert_eq!(fake.log(0), [hundred(0), hundred(2)]);
+        assert_eq!(fake.log(1).len(), 6);
+        // The third request of partition 0 was never sent.
+        assert_eq!(fake.requests(), 3 + 2);
+    }
+
+    // ---- bisection ----------------------------------------------------------
+
+    fn permanent_at(out: &[SendOutcome], positions: &[usize]) {
+        for (n, outcome) in out.iter().enumerate() {
+            if positions.contains(&n) {
+                assert_eq!(
+                    *outcome,
+                    permanent(PERMANENT_MESSAGE_TOO_LARGE),
+                    "message {n}"
+                );
+            } else {
+                assert_eq!(*outcome, SendOutcome::Delivered, "message {n}");
+            }
+        }
+    }
+
+    fn ceil_log2(n: usize) -> usize {
+        (usize::BITS - (n.max(1) - 1).leading_zeros()) as usize
+    }
+
+    #[tokio::test]
+    async fn one_poisoned_record_is_found_wherever_it_is_and_its_successors_are_delivered() {
+        for n in [1usize, 2, 3, 8, 16, 33] {
+            for position in [0, n / 2, n - 1] {
+                let fake = Fake::with(&[("orders", 1)]);
+                let values = numbered(0..n);
+                fake.poison(&[&values[position]]);
+                let out = state(1_000_000)
+                    .send(&fake, &fixed_topic("orders"), batch(&values))
+                    .await
+                    .unwrap();
+                permanent_at(&out, &[position]);
+                // Everything but the poison is in the log once and in order.
+                let expected: Vec<String> = values
+                    .iter()
+                    .enumerate()
+                    .filter(|(m, _)| *m != position)
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                assert_eq!(fake.log(0), expected, "n={n} poison at {position}");
+                assert!(
+                    fake.requests() <= 2 * ceil_log2(n) + 1,
+                    "n={n}: {} requests",
+                    fake.requests()
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn two_poisoned_records_and_a_batch_of_only_poison_are_settled() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let values = numbered(0..10);
+        fake.poison(&[&values[1], &values[8]]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), batch(&values))
+            .await
+            .unwrap();
+        permanent_at(&out, &[1, 8]);
+        assert_eq!(fake.log(0).len(), 8);
+        assert!(fake.requests() <= 2 * (2 * ceil_log2(10) + 1));
+
+        let all = Fake::with(&[("orders", 1)]);
+        all.poison(&values.iter().map(String::as_str).collect::<Vec<_>>());
+        let out = state(1_000_000)
+            .send(&all, &fixed_topic("orders"), batch(&values))
+            .await
+            .unwrap();
+        assert_eq!(out, vec![permanent(PERMANENT_MESSAGE_TOO_LARGE); 10]);
+        assert!(all.log(0).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_poison_in_the_second_request_of_a_group_does_not_hold_back_the_third() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let values: Vec<String> = (0..6).map(hundred).collect();
+        fake.poison(&[&values[3]]);
+        let out = state(400)
+            .send(&fake, &fixed_topic("orders"), batch(&values))
+            .await
+            .unwrap();
+        permanent_at(&out, &[3]);
+        assert_eq!(
+            fake.requests_to(0),
+            [
+                vec![hundred(0), hundred(1)],
+                vec![hundred(2)],
+                vec![hundred(4), hundred(5)],
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_batch_that_is_too_large_only_as_a_whole_is_halved_until_it_fits() {
+        let fake = Fake::with(&[("orders", 1)]);
+        *fake.max_bytes.lock() = Some(1_000);
+        let values: Vec<String> = (0..20).map(hundred).collect();
+        // 2000 bytes in one request is over the limit of the broker, while
+        // batch_bytes is larger than that limit, as the plan says it may be.
+        let out = state(10_000)
+            .send(&fake, &fixed_topic("orders"), batch(&values))
+            .await
+            .unwrap();
+        assert_eq!(out, all_delivered(20));
+        assert_eq!(fake.log(0), values);
+        assert!(fake.requests_to(0).iter().all(|r| r.len() <= 10));
+    }
+
+    #[tokio::test]
+    async fn a_record_the_broker_will_not_take_alone_is_permanent_with_the_reason() {
+        let fake = Fake::with(&[("orders", 1)]);
+        *fake.max_bytes.lock() = Some(150);
+        let out = state(1_000_000)
+            .send(
+                &fake,
+                &fixed_topic("orders"),
+                vec![
+                    message("small"),
+                    message(&"y".repeat(400)),
+                    message("after"),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                SendOutcome::Delivered,
+                permanent(PERMANENT_RECORD_LIST_TOO_LARGE),
+                SendOutcome::Delivered
+            ]
+        );
+    }
+
+    // ---- topics and the cache of them ----------------------------------------
+
+    #[tokio::test]
+    async fn the_topic_of_an_expression_is_checked_before_the_broker_is_asked() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let out = state(1_000_000)
+            .send(
+                &fake,
+                &expression_route(),
+                vec![
+                    to("orders", "ok"),
+                    to("bad topic", "space"),
+                    to("__consumer_offsets", "reserved"),
+                    to("..", "dots"),
+                    to(&"t".repeat(250), "long"),
+                    to("", "empty"),
+                ],
+            )
+            .await
+            .unwrap();
+        let mut expected = vec![permanent(PERMANENT_INVALID_TOPIC_NAME); 6];
+        expected[0] = SendOutcome::Delivered;
+        assert_eq!(out, expected);
+        assert_eq!(fake.log(0), ["ok"]);
+        assert_eq!(fake.asked.lock().clone(), vec![vec!["orders".to_string()]]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_topic_of_an_expression_is_one_dead_letter_remembered_for_30_seconds() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let out = state(1_000_000);
+        let route = expression_route();
+        let send = |value: &'static str| {
+            out.send(
+                &fake,
+                &route,
+                vec![to("ghost", value), to("orders", "fine")],
+            )
+        };
+        let first = send("a").await.unwrap();
+        assert_eq!(
+            first,
+            vec![permanent(PERMANENT_TOPIC_NOT_FOUND), SendOutcome::Delivered]
+        );
+        assert_eq!(fake.metadata_requests(), 1);
+
+        // Within the time the broker is not asked again.
+        tokio::time::advance(NEGATIVE_TTL - Duration::from_secs(1)).await;
+        let second = send("b").await.unwrap();
+        assert_eq!(second[0], first[0]);
+        assert_eq!(fake.metadata_requests(), 1);
+
+        // After it the broker is asked, and a topic made in the meantime works.
+        fake.topics.lock().insert("ghost".to_string(), 1);
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let third = send("c").await.unwrap();
+        assert_eq!(third, all_delivered(2));
+        assert_eq!(fake.metadata_requests(), 2);
+        assert_eq!(fake.asked.lock()[1], ["ghost"]);
+    }
+
+    #[tokio::test]
+    async fn a_topic_without_rights_is_a_dead_letter_for_an_expression_and_a_fault_for_the_route() {
+        let fake = Fake::with(&[("secret", 1)]);
+        fake.denied.lock().push("secret".to_string());
+        let out = state(1_000_000);
+        let by_expression = out
+            .send(&fake, &expression_route(), vec![to("secret", "a")])
+            .await
+            .unwrap();
+        assert_eq!(
+            by_expression,
+            vec![permanent(PERMANENT_TOPIC_NOT_AUTHORIZED)]
+        );
+        let error = out
+            .send(&fake, &fixed_topic("secret"), vec![message("b")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (
+                ErrorClass::Config,
+                ErrorScope::Route,
+                "topic_not_authorized"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_topic_of_the_route_is_a_fault_that_is_looked_at_again_every_time() {
+        let fake = Fake::with(&[]);
+        let out = state(1_000_000);
+        for _ in 0..2 {
+            let error = out
+                .send(&fake, &fixed_topic("orders"), vec![message("a")])
+                .await
+                .unwrap_err();
+            assert_eq!(
+                (error.scope, error.code.as_str()),
+                (ErrorScope::Route, "topic_not_found")
+            );
+        }
+        assert_eq!(fake.metadata_requests(), 2);
+        // Made since: the route works at once, with no wait for a timer.
+        fake.topics.lock().insert("orders".to_string(), 1);
+        let delivered = out
+            .send(&fake, &fixed_topic("orders"), vec![message("a")])
+            .await
+            .unwrap();
+        assert_eq!(delivered, all_delivered(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_partition_count_is_refreshed_after_the_interval_and_after_a_leader_error() {
+        let fake = Fake::with(&[("orders", 2)]);
+        let out = state(1_000_000);
+        let route = fixed_topic("orders");
+        out.send(&fake, &route, vec![message("a")]).await.unwrap();
+        out.send(&fake, &route, vec![message("b")]).await.unwrap();
+        assert_eq!(fake.metadata_requests(), 1);
+
+        tokio::time::advance(Duration::from_secs(61)).await;
+        fake.topics.lock().insert("orders".to_string(), 4);
+        // A key of the fourth partition: one the old count could not reach.
+        let key = (0..)
+            .map(|n| format!("k{n}"))
+            .find(|k| partition_for_key(k.as_bytes(), 4) == Some(3))
+            .unwrap();
+        out.send(&fake, &route, vec![keyed(&key, "c")])
+            .await
+            .unwrap();
+        assert_eq!(fake.metadata_requests(), 2);
+        assert_eq!(fake.log(3), ["c"]);
+
+        // A leader error: the next send asks again.
+        fake.script(0, vec![Some(Failure::NotLeaderOrFollower)]);
+        let retried = out.send(&fake, &route, vec![message("d")]).await.unwrap();
+        assert_eq!(retried, vec![retry("not_leader")]);
+        out.send(&fake, &route, vec![message("d")]).await.unwrap();
+        assert_eq!(fake.metadata_requests(), 3);
+    }
+
+    // ---- outcomes -----------------------------------------------------------
+
+    async fn outcome_of(failure: Failure, route: &DriverRoute) -> Result<SendOutcome, DriverError> {
+        let fake = Fake::with(&[("orders", 1)]);
+        fake.script(0, vec![Some(failure)]);
+        let out = state(1_000_000)
+            .send(&fake, route, vec![message("a")])
+            .await?;
+        assert_eq!(out.len(), 1);
+        Ok(out.into_iter().next().unwrap())
+    }
+
+    #[tokio::test]
+    async fn answers_about_the_leader_the_replicas_and_the_quota_are_retried_in_order() {
+        let route = fixed_topic("orders");
+        for (failure, code) in [
+            (Failure::NotLeaderOrFollower, "not_leader"),
+            (Failure::LeaderNotAvailable, "leader_not_available"),
+            (Failure::RequestTimedOut, "request_timed_out"),
+            (Failure::NotEnoughReplicas, "not_enough_replicas"),
+            (Failure::KafkaStorageError, "storage_error"),
+            (Failure::Other, "broker_error"),
+            (
+                Failure::Retried(vec![Failure::NotLeaderOrFollower]),
+                "not_leader",
+            ),
+        ] {
+            assert_eq!(
+                outcome_of(failure.clone(), &route).await.unwrap(),
+                retry(code),
+                "{failure:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_is_a_connection_fault_when_nothing_was_answered() {
+        let route = fixed_topic("orders");
+        for (failure, code) in [
+            (Failure::Net(NetFault::Timeout), "timeout"),
+            (Failure::Net(NetFault::Network), "network"),
+            (Failure::Closed, "closed"),
+        ] {
+            let error = outcome_of(failure.clone(), &route).await.unwrap_err();
+            assert_eq!(
+                (error.class, error.scope, error.code.as_str()),
+                (ErrorClass::Transient, ErrorScope::Connection, code),
+                "{failure:?}"
+            );
+        }
+        let error = outcome_of(Failure::UnsupportedVersion, &route)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.code.as_str()),
+            (ErrorClass::Config, "protocol")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_fault_of_one_group_is_transient_for_its_messages_only() {
+        let fake = Fake::with(&[("orders", 2)]);
+        fake.script(1, vec![Some(Failure::Net(NetFault::Timeout))]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                SendOutcome::Delivered,
+                SendOutcome::Transient("timeout".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broker_that_cannot_answer_the_metadata_fails_the_call() {
+        let fake = Fake::with(&[("orders", 1)]);
+        *fake.metadata_failure.lock() = Some(Failure::Net(NetFault::Network));
+        let error = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![message("a")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "network")
+        );
+        assert_eq!(fake.requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_topic_that_goes_away_under_a_route_is_a_dead_letter_only_for_an_expression() {
+        let route = fixed_topic("orders");
+        let error = outcome_of(Failure::UnknownTopicOrPartition, &route)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.scope, error.code.as_str()),
+            (ErrorScope::Route, "topic_not_found")
+        );
+        let error = outcome_of(Failure::TopicRefused, &route).await.unwrap_err();
+        assert_eq!(
+            (error.scope, error.code.as_str()),
+            (ErrorScope::Route, "route_invalid")
+        );
+
+        let fake = Fake::with(&[("orders", 1)]);
+        fake.script(0, vec![Some(Failure::UnknownTopicOrPartition)]);
+        let out = state(1_000_000)
+            .send(
+                &fake,
+                &expression_route(),
+                vec![to("orders", "a"), to("orders", "b")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, vec![permanent(PERMANENT_TOPIC_NOT_FOUND); 2]);
+    }
+
+    // ---- the record -----------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_record_carries_key_value_headers_content_type_and_correlation_id() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let message = OutMessage {
+            key: Some(Bytes::from_static(b"k1")),
+            headers: vec![
+                ("tf-msg-id".to_string(), Bytes::from_static(b"inst/t/0/5")),
+                ("x-bin".to_string(), Bytes::from_static(&[0, 255, 1, 0x80])),
+                ("dup".to_string(), Bytes::from_static(b"first")),
+                ("dup".to_string(), Bytes::from_static(b"last")),
+            ],
+            content_type: Some("application/json".to_string()),
+            correlation_id: Some("corr-1".to_string()),
+            ..self::message("payload")
+        };
+        let before = rskafka::chrono::Utc::now();
+        state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![message])
+            .await
+            .unwrap();
+        let accepted = fake.accepted.lock();
+        let record = &accepted[0].records[0];
+        assert_eq!(record.key.as_deref(), Some(&b"k1"[..]));
+        assert_eq!(record.value.as_deref(), Some(&b"payload"[..]));
+        let expected: BTreeMap<String, Vec<u8>> = [
+            ("tf-msg-id", b"inst/t/0/5".to_vec()),
+            ("x-bin", vec![0, 255, 1, 0x80]),
+            ("dup", b"last".to_vec()),
+            ("content-type", b"application/json".to_vec()),
+            ("correlation-id", b"corr-1".to_vec()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        assert_eq!(record.headers, expected);
+        assert!(record.timestamp >= before);
+    }
+
+    // ---- review of K3 ------------------------------------------------------------
+
+    #[tokio::test]
+    async fn a_fixed_partition_the_topic_of_an_expression_lacks_is_one_dead_letter() {
+        let fake = Fake::with(&[("small", 2), ("big", 8)]);
+        let route = route(json!({"topic": "", "partitioner": "fixed", "partition": 5}));
+        let out = state(1_000_000)
+            .send(
+                &fake,
+                &route,
+                vec![to("small", "a"), to("big", "b"), to("small", "c")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                permanent(PERMANENT_PARTITION_NOT_FOUND),
+                SendOutcome::Delivered,
+                permanent(PERMANENT_PARTITION_NOT_FOUND)
+            ]
+        );
+        assert_eq!(fake.log(5), ["b"]);
+    }
+
+    #[tokio::test]
+    async fn a_record_the_broker_calls_invalid_is_found_by_halving_and_dead_lettered() {
+        let fake = Fake::with(&[("orders", 1)]);
+        *fake.poison_failure.lock() = Some(Failure::InvalidRecord);
+        let values = numbered(0..8);
+        fake.poison(&[&values[3]]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), batch(&values))
+            .await
+            .unwrap();
+        for (n, outcome) in out.iter().enumerate() {
+            let expected = if n == 3 {
+                permanent(PERMANENT_INVALID_RECORD)
+            } else {
+                SendOutcome::Delivered
+            };
+            assert_eq!(*outcome, expected, "message {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_timestamp_is_the_clock_of_this_node_and_is_not_halved() {
+        let fake = Fake::with(&[("orders", 1)]);
+        fake.script(0, vec![Some(Failure::InvalidTimestamp)]);
+        let error = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), batch(&numbered(0..8)))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Config, ErrorScope::Route, "clock_skew")
+        );
+        assert_eq!(
+            error.message,
+            "the broker refuses the time of this node (clock skew)"
+        );
+        assert_eq!(fake.requests(), 1, "one request, no bisection");
+    }
+
+    #[tokio::test]
+    async fn a_fault_of_the_route_in_part_of_a_batch_is_retried_without_blaming_the_connection() {
+        // The broker no longer takes the version of a request, for one group.
+        let fake = Fake::with(&[("orders", 2)]);
+        fake.script(1, vec![Some(Failure::UnsupportedVersion)]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
+            .await
+            .unwrap();
+        assert_eq!(out, vec![SendOutcome::Delivered, retry("protocol")]);
+    }
+
+    #[tokio::test]
+    async fn the_round_turn_is_kept_per_route_and_a_changed_route_is_read_again() {
+        let fake = Fake::with(&[("orders", 3), ("other", 3)]);
+        let out = state(1_000_000);
+        let round = |id: &str, topic: &str| DriverRoute {
+            route_id: id.to_string(),
+            external: json!({"topic": topic, "partitioner": "round"}),
+        };
+        out.send(&fake, &round("a", "orders"), vec![message("a0")])
+            .await
+            .unwrap();
+        out.send(&fake, &round("a", "orders"), vec![message("a1")])
+            .await
+            .unwrap();
+        // Another route starts at its own first turn.
+        out.send(&fake, &round("b", "orders"), vec![message("b0")])
+            .await
+            .unwrap();
+        assert_eq!(fake.log(0), ["a0", "b0"]);
+        assert_eq!(fake.log(1), ["a1"]);
+        // The same route, edited to another topic, goes to the new one.
+        out.send(&fake, &round("a", "other"), vec![message("a2")])
+            .await
+            .unwrap();
+        let accepted = fake.accepted.lock();
+        assert_eq!(accepted.last().unwrap().topic, "other");
+    }
+
+    #[tokio::test]
+    async fn a_route_with_no_topic_and_no_destination_is_a_fault_of_the_route() {
+        let fake = Fake::with(&[("orders", 1)]);
+        let error = state(1_000_000)
+            .send(&fake, &expression_route(), vec![message("a")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Config, ErrorScope::Route, "topic_required")
+        );
+        assert_eq!(fake.metadata_requests(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_topic_of_the_route_wins_over_the_same_name_from_an_expression() {
+        let fake = Fake::with(&[("orders", 1)]);
+        // The first message is the expression's, the second the route's: the
+        // broker losing the topic is the route's fault, not a dead letter.
+        fake.script(0, vec![Some(Failure::UnknownTopicOrPartition)]);
+        let error = state(1_000_000)
+            .send(
+                &fake,
+                &fixed_topic("orders"),
+                vec![to("orders", "x"), message("y")],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.scope, error.code.as_str()),
+            (ErrorScope::Route, "topic_not_found")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_topics_remembered_are_the_recent_ones() {
+        let fake = Fake::with(&[("a", 1), ("b", 1)]);
+        let out = state(1_000_000);
+        out.send(&fake, &expression_route(), vec![to("a", "1")])
+            .await
+            .unwrap();
+        assert_eq!(out.cached_topics(), 1);
+        // Older than the refresh interval and the negative time: gone when
+        // the next topic is learned.
+        tokio::time::advance(Duration::from_secs(61)).await;
+        out.send(&fake, &expression_route(), vec![to("b", "2")])
+            .await
+            .unwrap();
+        assert_eq!(out.cached_topics(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_topics_remembered_are_at_most_4096_whatever_an_expression_makes() {
+        let fake = Fake::with(&[]);
+        let out = state(1_000_000);
+        let messages: Vec<_> = (0..4200).map(|n| to(&format!("t{n}"), "v")).collect();
+        let result = out
+            .send(&fake, &expression_route(), messages)
+            .await
+            .unwrap();
+        assert_eq!(result, vec![permanent(PERMANENT_TOPIC_NOT_FOUND); 4200]);
+        assert_eq!(out.cached_topics(), 4096);
     }
 }
 

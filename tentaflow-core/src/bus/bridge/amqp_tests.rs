@@ -958,6 +958,7 @@ fn message(destination: Option<&str>) -> OutMessage {
     OutMessage {
         destination: destination.map(str::to_string),
         key: None,
+        partition: 0,
         headers: vec![(
             "x-binary".to_string(),
             Bytes::from_static(&[0, 255, 1, 0x80]),

@@ -21,7 +21,7 @@ use crate::{
         record::{Record as ProtocolRecord, *},
     },
     record::{Record, RecordAndOffset},
-    throttle::maybe_throttle,
+    throttle::{maybe_throttle, throttle_of},
     validation::ExactlyOne,
 };
 use chrono::{DateTime, LocalResult, TimeZone, Utc};
@@ -154,6 +154,10 @@ pub struct PartitionClient {
     /// TentaFlow patch P8: connection used by fetches only
     fetch_broker: Mutex<CurrentBroker>,
 
+    /// TentaFlow patch P11: until when the broker asked this client to hold back its next produce. A broker reports
+    /// the throttle of a produce it has already stored, so the produce is never sent again because of it.
+    produce_throttle: std::sync::Mutex<Option<tokio::time::Instant>>,
+
     unknown_topic_handling: UnknownTopicHandling,
 }
 
@@ -189,6 +193,7 @@ impl PartitionClient {
                 gen_leader_from_self: None,
             }),
             unknown_topic_handling,
+            produce_throttle: std::sync::Mutex::new(None),
         };
 
         // Force discover and establish a cached connection to the leader
@@ -209,6 +214,25 @@ impl PartitionClient {
         .await?;
 
         Ok(p)
+    }
+
+    /// Fails the requests in flight on the connection this client writes to and forgets it, so the next request
+    /// connects again (the pool skips a poisoned connection). For a broker that does not answer: dropping the
+    /// future of a request leaves the connection, and the answer that never comes, behind. Other brokers are not
+    /// touched. Returns the number of connections poisoned (0 or 1).
+    ///
+    /// TentaFlow patch P12.
+    pub fn poison_connection(&self, reason: &str) -> usize {
+        let Ok(mut current) = self.current_broker.try_lock() else {
+            return 0;
+        };
+        match current.broker.take() {
+            Some(connection) => {
+                connection.poison(reason);
+                1
+            }
+            None => 0,
+        }
     }
 
     /// Topic
@@ -235,6 +259,12 @@ impl PartitionClient {
         let n = records.len() as i64;
         let request = &build_produce_request(self.partition, &self.topic, records, compression);
 
+        // TentaFlow patch P11: honour the throttle of the previous produce before sending the next one.
+        let held_until = *self.produce_throttle.lock().unwrap();
+        if let Some(until) = held_until {
+            tokio::time::sleep_until(until).await;
+        }
+
         maybe_retry(
             &self.backoff_config,
             self.unknown_topic_handling,
@@ -249,9 +279,15 @@ impl PartitionClient {
                     .request(&request)
                     .await
                     .map_err(|e| ErrorOrThrottle::Error((e.into(), Some(r#gen))))?;
-                maybe_throttle(response.throttle_time_ms)?;
-                process_produce_response(self.partition, &self.topic, n, response)
-                    .map_err(|e| ErrorOrThrottle::Error((e, Some(r#gen))))
+                // TentaFlow patch P11: the answer is dealt with first. A produce the broker accepted is stored, and
+                // `maybe_throttle` here made the retry loop send it again after the sleep, once per throttle.
+                let throttle = throttle_of(response.throttle_time_ms);
+                let result = process_produce_response(self.partition, &self.topic, n, response);
+                if let Some(throttle) = throttle {
+                    *self.produce_throttle.lock().unwrap() =
+                        Some(tokio::time::Instant::now() + throttle);
+                }
+                result.map_err(|e| ErrorOrThrottle::Error((e, Some(r#gen))))
             },
         )
         .await

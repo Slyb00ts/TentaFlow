@@ -52,6 +52,10 @@ pub enum Failure {
     MessageTooLarge,
     RecordListTooLarge,
     CorruptMessage,
+    /// `INVALID_RECORD`: the broker refused one record of the request.
+    InvalidRecord,
+    /// The broker refuses the timestamp the records carry (all of them: the
+    /// time of this node), so splitting the request cannot narrow it down.
     InvalidTimestamp,
     /// Any other answer of the broker.
     Other,
@@ -107,7 +111,7 @@ impl Failure {
             Failure::MessageTooLarge
                 | Failure::RecordListTooLarge
                 | Failure::CorruptMessage
-                | Failure::InvalidTimestamp
+                | Failure::InvalidRecord
         )
     }
 }
@@ -127,13 +131,16 @@ pub const PERMANENT_TOPIC_NOT_AUTHORIZED: &str =
     "topic_not_authorized: the login has no right on the message's topic";
 pub const PERMANENT_TOPIC_NOT_FOUND: &str = "topic_not_found: the broker has no such topic";
 pub const PERMANENT_TOPIC_REFUSED: &str = "route_invalid: the broker refused the message's topic";
+pub const PERMANENT_INVALID_TOPIC_NAME: &str =
+    "invalid_topic_name: the message's topic is not a valid Kafka topic name";
 pub const PERMANENT_MESSAGE_TOO_LARGE: &str =
     "message_too_large: the message is larger than the broker accepts";
 pub const PERMANENT_RECORD_LIST_TOO_LARGE: &str =
     "record_list_too_large: the batch is larger than the broker accepts";
 pub const PERMANENT_CORRUPT_MESSAGE: &str = "corrupt_message: the broker refused the record";
-pub const PERMANENT_INVALID_TIMESTAMP: &str =
-    "invalid_timestamp: the broker refused the timestamp of the message";
+pub const PERMANENT_INVALID_RECORD: &str = "invalid_record: the broker refused the record";
+pub const PERMANENT_PARTITION_NOT_FOUND: &str =
+    "partition_not_found: the message's topic has no such partition";
 
 /// What a failure means for the pump.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,7 +194,10 @@ pub fn classify(failure: &Failure, topic: TopicSource) -> Verdict {
         Failure::MessageTooLarge => Verdict::Permanent(PERMANENT_MESSAGE_TOO_LARGE),
         Failure::RecordListTooLarge => Verdict::Permanent(PERMANENT_RECORD_LIST_TOO_LARGE),
         Failure::CorruptMessage => Verdict::Permanent(PERMANENT_CORRUPT_MESSAGE),
-        Failure::InvalidTimestamp => Verdict::Permanent(PERMANENT_INVALID_TIMESTAMP),
+        Failure::InvalidRecord => Verdict::Permanent(PERMANENT_INVALID_RECORD),
+        // The same time is on every record of the request, so this is the
+        // clock of this node, not one message.
+        Failure::InvalidTimestamp => Verdict::Fault(K::ClockSkew),
         // An answer nobody planned for: retried in order on the same
         // connection, which it gives no reason to distrust.
         Failure::Other => Verdict::Retry("broker_error"),
@@ -229,6 +239,8 @@ pub enum FaultKind {
     CursorLost,
     /// The position of an in route could not be saved.
     CursorWrite,
+    /// The broker refuses the time this node puts on the records.
+    ClockSkew,
 }
 
 /// The code of the gap an in route skipped (`gap_msgs` counts the messages).
@@ -257,6 +269,7 @@ impl FaultKind {
             Self::SourceReset => "source_reset",
             Self::CursorLost => "cursor_lost",
             Self::CursorWrite => "cursor_write",
+            Self::ClockSkew => "clock_skew",
         }
     }
 
@@ -287,6 +300,7 @@ impl FaultKind {
             Self::SourceReset => "the saved read position is beyond the end of the partition",
             Self::CursorLost => "the saved read position is missing and may have been lost",
             Self::CursorWrite => "the read position could not be saved",
+            Self::ClockSkew => "the broker refuses the time of this node (clock skew)",
         }
     }
 
@@ -303,6 +317,7 @@ impl FaultKind {
                 | Self::SourceReset
                 | Self::CursorLost
                 | Self::CursorWrite
+                | Self::ClockSkew
         )
     }
 
@@ -340,7 +355,8 @@ impl FaultKind {
             | Self::TooManyPartitions
             | Self::RouteInvalid
             | Self::SourceReset
-            | Self::CursorLost => DriverError::config(self.code(), self.message()),
+            | Self::CursorLost
+            | Self::ClockSkew => DriverError::config(self.code(), self.message()),
             Self::AddressUnresolved
             | Self::Network
             | Self::Closed

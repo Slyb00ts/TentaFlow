@@ -1352,6 +1352,7 @@ async fn a_slow_link_does_not_use_up_the_send_deadline_before_the_first_publish(
     let message = |seq: u64| OutMessage {
         destination: None,
         key: None,
+        partition: 0,
         headers: Vec::new(),
         payload: payload(0, seq, 64),
         content_type: None,

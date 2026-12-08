@@ -29,7 +29,7 @@ cargo test -j 2 --manifest-path vendor/crates/rskafka/Cargo.toml --lib --feature
 ```
 
 The default features (all four compression codecs) stay on. Without `TENTAFLOW_KAFKA_BOOTSTRAP` the live
-tests do nothing. All 183 unit tests of the crate pass (the upstream ones that need no broker plus the tests
+tests do nothing. All 184 unit tests of the crate pass (the upstream ones that need no broker plus the tests
 of the patches).
 
 ## Online checks before vendoring (K0, 5 December 2026)
@@ -375,6 +375,41 @@ Tests: `connection.rs::tests::a_refused_password_ends_the_round_after_one_broker
 `client/mod.rs::tests::only_the_refused_operations_field_selects_the_plain_request`;
 `sasl.rs::tests::debug_output_hides_the_password`. The poisoned-and-reconnected path and the fallback run against a
 mock broker in `tentaflow-core` (`kafka_tests`).
+
+## P11: a produce that the broker accepted is never sent again
+
+Files: `src/client/partition.rs` (`PartitionClient::produce`, `produce_throttle`), `src/throttle.rs` (`throttle_of`).
+
+Since KIP-219 a broker reports `throttle_time_ms` on a produce it has **already stored**. `produce` called
+`maybe_throttle` before it looked at the answer, so the retry loop slept and sent the same batch again, once per
+throttle (the throttle branch of `retry_with_backoff` ignores the deadline), until the caller's timeout. The answer
+is now processed first. The throttle is kept as a time in the client (`produce_throttle`) and the **next** produce of
+that `PartitionClient` waits for it before it is sent: the throttle is honoured afterwards, and a produce that
+succeeded returns at once.
+
+The other callers of `maybe_throttle` are left as they are, because sending them again is harmless: fetch, list
+offsets and delete records (`partition.rs`) are idempotent (delete records to the same offset twice is the same
+state), the controller calls (`controller.rs`) change nothing a repeat could double, and the version exchange and the
+metadata request (`messenger.rs`, `connection.rs`) only read.
+
+Tests: `throttle.rs::tests::a_throttle_is_a_positive_time_and_nothing_else`. The wire path (answer with
+`error_code=0, throttle_time_ms=50`, exactly one Produce received, the next one delayed) runs against a mock broker
+in `tentaflow-core` (`kafka_tests::connection::a_throttled_produce_is_stored_once`).
+
+## P12: poison the connection of one partition client
+
+Files: `src/client/partition.rs` (`PartitionClient::poison_connection`).
+
+A produce that gets no answer is cancelled by the caller's timeout, which leaves the connection (and the request the
+broker never answered) in the pool: the next produce would wait on it again. `Client::invalidate_broker` needs the
+id of the leader, which a `PartitionClient` does not tell, and dropping every connection of the client also kills the
+requests in flight to the brokers that answer. `poison_connection` fails the requests in flight on the connection
+the partition client writes to and forgets it; the pool skips a poisoned connection, so the next request connects
+again. Nothing else is touched.
+
+Tests: the `tentaflow-core` mock broker (`kafka_tests::connection::a_hung_leader_does_not_take_the_requests_of_another_broker_with_it`)
+and `a_produce_without_an_answer_times_out_and_the_next_one_gets_a_new_connection`; the poisoning itself is
+`Messenger::poison`, tested in `messenger.rs`.
 
 ## Live check
 

@@ -455,6 +455,7 @@ pub fn map_out(
     Ok(OutMessage {
         destination,
         key,
+        partition: i32::try_from(record.partition).unwrap_or(i32::MAX),
         headers,
         payload: record.payload.clone(),
         content_type,
@@ -615,6 +616,12 @@ mod tests {
         assert_eq!(header(&msg, ORIGIN_HEADER), Some("0a1b2c3d.915d69e7"));
         assert_eq!(header(&msg, HOPS_HEADER), Some("1"));
         assert_eq!(msg.key.as_deref(), Some(&b"k1"[..]));
+    }
+
+    #[test]
+    fn out_carries_the_tentabus_partition_of_the_record() {
+        let msg = map_out(&record(vec![]), &identity(), &RouteMapping::default()).unwrap();
+        assert_eq!(msg.partition, 2);
     }
 
     #[test]

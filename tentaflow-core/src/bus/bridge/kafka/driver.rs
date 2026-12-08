@@ -4,8 +4,8 @@
 // PLAN-M5-MOSTKI sections 18.6 and 18.9. Wave K2 is the connection: opening
 // it, closing it, proving that every broker of the cluster can be reached
 // (`check_endpoints`) and checking the places of the routes (`probe`). Sending
-// (`send`, wave K3) and receiving with its read position (`receive`, `ack`,
-// wave K4) answer `kafka_not_ready` until they are written.
+// is wave K3 (`out`); receiving with its read position (`receive`,
+// `ack`, wave K4) answers `kafka_not_ready` until it is written.
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -25,7 +25,8 @@ use super::super::model::BridgeKind;
 use super::super::net::NetFault;
 use super::conn::{driver_error, Connection, TopicView};
 use super::errors::{Failure, FaultKind};
-use super::settings::{now_ms, InSettings, KafkaSettings, OutSettings, Partitioner};
+use super::out::{OutLimits, OutState};
+use super::settings::{now_ms, Compression, InSettings, KafkaSettings, OutSettings, Partitioner};
 use super::transport::broker_label;
 
 /// How long the connection test waits for the brokers of the cluster, all of
@@ -164,8 +165,20 @@ fn place_state(plan: &Plan, found: &BTreeMap<&str, &TopicView>) -> Result<PlaceS
 // The driver
 // ---------------------------------------------------------------------------
 
+fn wire_compression(compression: Compression) -> rskafka::client::partition::Compression {
+    use rskafka::client::partition::Compression as Wire;
+    match compression {
+        Compression::None => Wire::NoCompression,
+        Compression::Gzip => Wire::Gzip,
+        Compression::Snappy => Wire::Snappy,
+        Compression::Lz4 => Wire::Lz4,
+        Compression::Zstd => Wire::Zstd,
+    }
+}
+
 pub struct KafkaDriver {
     connection: Connection,
+    out: OutState,
     closed: AtomicBool,
 }
 
@@ -173,10 +186,10 @@ pub struct KafkaDriver {
 impl BridgeDriver for KafkaDriver {
     async fn send(
         &self,
-        _route: &DriverRoute,
-        _batch: Vec<OutMessage>,
+        route: &DriverRoute,
+        batch: Vec<OutMessage>,
     ) -> Result<Vec<SendOutcome>, DriverError> {
-        Err(not_ready())
+        self.out.send(&self.connection, route, batch).await
     }
 
     async fn receive(
@@ -304,6 +317,11 @@ impl DriverFactory for KafkaDriverFactory {
         self.connected.lock().insert(bridge);
         Ok(Arc::new(KafkaDriver {
             connection,
+            out: OutState::new(OutLimits {
+                compression: wire_compression(settings.compression),
+                batch_bytes: settings.batch_bytes,
+                metadata_refresh: settings.metadata_refresh,
+            }),
             closed: AtomicBool::new(false),
         }))
     }

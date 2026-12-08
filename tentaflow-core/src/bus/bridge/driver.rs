@@ -111,6 +111,10 @@ pub struct OutMessage {
     /// does; otherwise the driver uses the route's own `external` settings.
     pub destination: Option<String>,
     pub key: Option<Bytes>,
+    /// The TentaBus partition of the record. Kafka sends a message without a
+    /// key to the partition of the same number, which keeps the order of the
+    /// source partition.
+    pub partition: i32,
     pub headers: Vec<(String, Bytes)>,
     pub payload: Bytes,
     pub content_type: Option<String>,
