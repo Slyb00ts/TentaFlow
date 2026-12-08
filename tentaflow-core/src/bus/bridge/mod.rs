@@ -18,6 +18,8 @@ pub mod amqp;
 pub mod audit;
 pub mod backoff;
 pub mod driver;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod kafka;
 pub mod mapping;
 pub mod metrics;
 pub mod model;
@@ -35,6 +37,8 @@ pub mod tls;
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod amqp_tests;
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod kafka_tests;
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod mqtt_tests;
 #[cfg(test)]

@@ -238,7 +238,7 @@ fn login_needs_password(auth: &serde_json::Map<String, serde_json::Value>) -> bo
         .and_then(|v| v.as_str())
         .is_some_and(|u| !u.is_empty());
     match auth.get("mechanism").and_then(|v| v.as_str()) {
-        Some("plain") => true,
+        Some("plain" | "scram_sha_256" | "scram_sha_512") => true,
         None => has_user,
         Some(_) => false,
     }
@@ -2076,4 +2076,35 @@ pub async fn close_all(budget: Duration) {
     let all: Vec<Arc<BridgeSupervisor>> = registry().iter().map(|e| e.value().clone()).collect();
     registry().clear();
     futures::future::join_all(all.iter().map(|s| s.close(budget))).await;
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::login_needs_password;
+
+    fn auth(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().expect("object").clone()
+    }
+
+    #[test]
+    fn every_user_name_and_password_login_needs_the_password() {
+        for mechanism in ["plain", "scram_sha_256", "scram_sha_512"] {
+            assert!(
+                login_needs_password(&auth(
+                    serde_json::json!({"mechanism": mechanism, "username": "u"})
+                )),
+                "{mechanism}"
+            );
+        }
+        assert!(login_needs_password(&auth(
+            serde_json::json!({"username": "u"})
+        )));
+        assert!(!login_needs_password(&auth(serde_json::json!({}))));
+        assert!(!login_needs_password(&auth(
+            serde_json::json!({"mechanism": "none"})
+        )));
+        assert!(!login_needs_password(&auth(
+            serde_json::json!({"mechanism": "external"})
+        )));
+    }
 }

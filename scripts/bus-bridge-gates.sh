@@ -7,9 +7,9 @@
 #       prawdziwych brokerach, testy chaosu, bramki wydajnosci
 #       (benches/bus_bridge_perf.rs), `docker compose down -v`.
 #       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
-#       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1); Kafka
-#       dochodzi jako kolejny wpis w PROTOCOLS i w
-#       tests/bridges/docker-compose.yml, gdy bedzie miala sterownik.
+#       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1) i Kafka
+#       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; nie
+#       jest w domyslnym BRIDGE_PROTOCOLS, dopoki nie ma testow i bramki: K9).
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -24,6 +24,8 @@
 #                           (czesci a1out, a1in, a1ceil naleza do AMQP, reszta do MQTT)
 #   BRIDGE_PROTOCOLS=amqp BRIDGE_STAGES="chaos perf" ./scripts/bus-bridge-gates.sh   # chaos i G-A1
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
+#   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only; BLOCKED until its tests exist
+#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1
 #   TENTAFLOW_BRIDGE_M1_REPEAT=3 TENTAFLOW_BRIDGE_A1_REPEAT=3 ...   # powtorzenia bramek ilorazowych
 #                           (G-M1 QoS0 i G-A1 out: >= 80% surowego sufitu z tego samego przebiegu;
 #                           bez zmierzonego sufitu werdykt to BLOCKED; reszta bramek ma progi bezwzgledne)
@@ -33,7 +35,10 @@
 #   BUS_GATES_PROFILE       release (domyslnie) albo np. release-fast
 #   BUS_GATES_SKIP_BRIDGES  1 = nie rob nic, kod wyjscia 0
 #   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp"; "amqp" nazwany samodzielnie podnosi
-#                           tylko RabbitMQ (profil compose `amqp`), "mqtt" tylko Mosquitto
+#                           tylko RabbitMQ (profil compose `amqp`), "mqtt" tylko Mosquitto,
+#                           "kafka" tylko Kafke (profil `kafka`; w stage chaos tez `kafka3`).
+#                           A Kafka stage whose test target or bench part does not exist
+#                           yet is BLOCKED, not FAIL.
 #   BRIDGE_STAGES           "tests chaos perf" (domyslnie wszystkie; nieznany wpis = FAIL)
 #   BRIDGE_NETEM            1 (domyslnie) = scenariusz utraty pakietow jest obowiazkowy
 #   TENTAFLOW_BRIDGE_SOAK_SECS  czas soaku w stage perf (domyslnie 900)
@@ -131,7 +136,7 @@ run_stage() {
 }
 
 # The parts of TENTAFLOW_BRIDGE_PERF_ONLY that belong to one protocol: the AMQP
-# ones are named a1*, every other one is MQTT's. Empty when none were asked for.
+# ones are named a1*, the Kafka ones k1*, every other one is MQTT's. Empty when none were asked for.
 # With the variable set, a protocol that got no part of it runs no perf stage.
 perf_parts() {
     local protocol="$1" part out=""
@@ -139,6 +144,8 @@ perf_parts() {
     for part in ${TENTAFLOW_BRIDGE_PERF_ONLY:-}; do
         if [[ "$part" == a1* ]]; then
             [[ "$protocol" == "amqp" ]] && out+="${out:+,}$part"
+        elif [[ "$part" == k1* ]]; then
+            [[ "$protocol" == "kafka" ]] && out+="${out:+,}$part"
         else
             [[ "$protocol" == "mqtt" ]] && out+="${out:+,}$part"
         fi
@@ -187,6 +194,14 @@ fi
 if [[ " $BRIDGE_PROTOCOLS " == *" amqp "* ]]; then
     COMPOSE+=(--profile amqp)
 fi
+# Kafka likewise: one KRaft node for the tests and the perf gate, and the
+# three-broker cluster only when the chaos stage runs.
+if [[ " $BRIDGE_PROTOCOLS " == *" kafka "* ]]; then
+    COMPOSE+=(--profile kafka)
+    if [[ " $BRIDGE_STAGES " == *" chaos "* ]]; then
+        COMPOSE+=(--profile kafka3)
+    fi
+fi
 export BRIDGE_CERT_DIR="$CERT_DIR"
 
 cleanup() {
@@ -203,7 +218,8 @@ log "starting the brokers (docker compose up --wait)"
 if ! "${COMPOSE[@]}" up --wait -d >"$LOG_DIR/compose-up.log" 2>&1; then
     record "bridge: docker compose up --wait" FAIL
     tail -n 30 "$LOG_DIR/compose-up.log" | sed 's/^/    /'
-    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx; do
+    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx tf-bridge-kafka \
+        tf-bridge-kafka3-c1 tf-bridge-kafka3-b1; do
         docker logs "$c" 2>&1 | tail -n 10 | sed "s/^/    $c: /"
     done
     exit 1
@@ -361,6 +377,86 @@ stage_amqp() {
     done
 }
 
+kafka_env() {
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_URL="127.0.0.1:19092"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_URL="127.0.0.1:19093"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_SSL_URL="127.0.0.1:19094"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_SSL_URL="127.0.0.1:19095"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_PROXY_URL="127.0.0.1:${BRIDGE_PORT_KAFKA_PROXY:-29096}"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_CLUSTER_URLS="127.0.0.1:19192,127.0.0.1:19193,127.0.0.1:19194"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_USER="tf"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_PASS="tfpass"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_RO_USER="ro"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_RO_PASS="ropass"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_USER="admin"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_PASS="adminpass"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_MTLS_USER="tf-bridge-client"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL="docker"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINER="tf-bridge-kafka"
+    export TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINERS="tf-bridge-kafka3-b1,tf-bridge-kafka3-b2,tf-bridge-kafka3-b3"
+    export TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API="http://127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}"
+    export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
+}
+
+# A Kafka stage whose test target (or bench part) is not written yet is BLOCKED:
+# nothing was measured, and it is not a failure of the broker stack.
+kafka_target_missing() {
+    local label="$1" file="$2" pattern="${3:-}"
+    if [[ ! -f "$file" ]] || { [[ -n "$pattern" ]] && ! grep -q "$pattern" "$file"; }; then
+        record "$label (missing: ${file#"$ROOT"/}${pattern:+ with $pattern})" BLOCKED
+        return 0
+    fi
+    return 1
+}
+
+stage_kafka() {
+    kafka_env
+    local tests_dir="$ROOT/tentaflow-core/tests"
+    for stage in $BRIDGE_STAGES; do
+        case "$stage" in
+            tests)
+                kafka_target_missing "bridge: kafka integration (bus_bridge_kafka)" \
+                    "$tests_dir/bus_bridge_kafka.rs" && continue
+                run_stage "bridge: kafka integration (bus_bridge_kafka)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_kafka \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: kafka integration" \
+                    "$LOG_DIR/bridge__kafka_integration__bus_bridge_kafka_.log" \
+                    "$tests_dir/bus_bridge_kafka.rs" 0
+                ;;
+            chaos)
+                kafka_target_missing "bridge: kafka chaos (bus_bridge_kafka_chaos)" \
+                    "$tests_dir/bus_bridge_kafka_chaos.rs" && continue
+                run_stage "bridge: kafka chaos (bus_bridge_kafka_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_kafka_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: kafka chaos" \
+                    "$LOG_DIR/bridge__kafka_chaos__bus_bridge_kafka_chaos_.log" \
+                    "$tests_dir/bus_bridge_kafka_chaos.rs" 0
+                ;;
+            perf)
+                # G-K1 out and in. The bench exits 3 when a gate could not be
+                # measured (BLOCKED). TENTAFLOW_BRIDGE_PERF_ONLY picks parts by hand.
+                kafka_parts="$(perf_parts kafka)"
+                if [[ -n "${TENTAFLOW_BRIDGE_PERF_ONLY:-}" && -z "$kafka_parts" ]]; then
+                    log "kafka perf: no part of TENTAFLOW_BRIDGE_PERF_ONLY is Kafka's (k1*), skipped"
+                else
+                    kafka_parts="${kafka_parts:-k1out,k1in}"
+                    kafka_target_missing "bridge: kafka perf gates $kafka_parts (bus_bridge_perf)" \
+                        "$ROOT/tentaflow-core/benches/bus_bridge_perf.rs" '"k1out"' && continue
+                    run_stage "bridge: kafka perf gates $kafka_parts (bus_bridge_perf)" 1 \
+                        env "TENTAFLOW_BRIDGE_PERF_ONLY=$kafka_parts" \
+                        "TENTAFLOW_BRIDGE_K1_REPEAT=${TENTAFLOW_BRIDGE_K1_REPEAT:-3}" \
+                        cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
+                fi
+                ;;
+            *)
+                record "bridge: unknown stage '$stage'" FAIL
+                ;;
+        esac
+    done
+}
+
 echo "=========================================================================="
 echo " TentaBus bridge gates - profile=$BUS_GATES_PROFILE protocols=$BRIDGE_PROTOCOLS stages=$BRIDGE_STAGES"
 echo " logs: $LOG_DIR"
@@ -370,6 +466,7 @@ for protocol in $BRIDGE_PROTOCOLS; do
     case "$protocol" in
         mqtt) stage_mqtt ;;
         amqp) stage_amqp ;;
+        kafka) stage_kafka ;;
         *)
             record "bridge: $protocol (no driver yet)" BLOCKED
             ;;

@@ -137,9 +137,9 @@ pub fn out_group(key_uid: &str, route_id: &str) -> String {
 }
 
 /// A short text for where a route points in the external system: the filters
-/// of an in route or the topic of an out route. Empty when there is none. An
-/// out route whose destination expression picks the place per message is named
-/// by that expression (after its exchange on AMQP), not by the fixed topic or
+/// (`filters`, or the `topics` of a Kafka route) of an in route or the topic
+/// of an out route. Empty when there is none. An out route whose destination
+/// expression picks the place per message is named by that expression (after its exchange on AMQP), not by the fixed topic or
 /// routing key the expression replaces.
 fn external_label(external: &serde_json::Value, destination: Option<&str>) -> String {
     let text = if let Some(cel) = destination {
@@ -152,7 +152,10 @@ fn external_label(external: &serde_json::Value, destination: Option<&str>) -> St
             .chain(std::iter::once(cel))
             .collect::<Vec<_>>()
             .join(" / ")
-    } else if let Some(filters) = external.get("filters").and_then(|v| v.as_array()) {
+    } else if let Some(filters) = ["filters", "topics"]
+        .iter()
+        .find_map(|k| external.get(k).and_then(|v| v.as_array()))
+    {
         filters
             .iter()
             .filter_map(|f| f.as_str())
@@ -304,5 +307,13 @@ mod tests {
             "'lab/' + payload.p"
         );
         assert_eq!(external_label(&mqtt, None), "static/topic");
+    }
+
+    #[test]
+    fn a_kafka_in_route_is_named_by_its_topics() {
+        let kafka = json!({ "topics": ["plant.a", "plant.b"], "start": "earliest" });
+        assert_eq!(external_label(&kafka, None), "plant.a, plant.b");
+        let out = json!({ "topic": "plant.out", "partitioner": "key" });
+        assert_eq!(external_label(&out, None), "plant.out");
     }
 }

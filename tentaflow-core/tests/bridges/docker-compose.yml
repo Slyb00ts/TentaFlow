@@ -18,14 +18,45 @@
 #          checked when sent, EXTERNAL logs in as its CN "tf-bridge-client")
 #   19675  RabbitMQ management API (user "tf")
 #   19889  toxiproxy in front of the RabbitMQ plain listener (chaos)
+#   19092  Kafka PLAINTEXT (profile "kafka"); the trusted admin channel, no login
+#   19093  Kafka SASL_PLAINTEXT: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512
+#   19094  Kafka SASL_SSL: PLAIN, SCRAM-SHA-512 (server certificate)
+#   19095  Kafka SSL with ssl.client.auth=required (mTLS; the CN is the user)
+#   19096  Kafka listener behind toxiproxy: advertised as 127.0.0.1:29096
+#   29096  toxiproxy in front of the Kafka PROXIED listener (chaos)
+#   19192-19197  Kafka cluster (profile "kafka3"): brokers 19192-19194
+#          (PLAINTEXT), controllers 19195-19197, RF=3, min.insync.replicas=2
+#
+# The Kafka ports are fixed (no BRIDGE_PORT_* override): a Kafka client goes to
+# the advertised addresses of the metadata, so the host port has to be the port
+# the broker advertises. Users tf/tfpass (rights to tf-*), ro/ropass (read only),
+# admin/adminpass (super user); see kafka/users.conf.
 #
 # RabbitMQ is in the compose profile "amqp" (`--profile amqp`;
 # scripts/bus-bridge-gates.sh adds it when BRIDGE_PROTOCOLS names amqp), so an
 # MQTT-only run does not start it or wait for it.
 #
-# The Kafka broker joins this file when its driver exists.
+# Kafka is in the compose profiles "kafka" (one KRaft node) and "kafka3" (three
+# brokers and three controllers). scripts/bus-bridge-gates.sh adds them when
+# BRIDGE_PROTOCOLS names kafka. The broker config is rendered by kafka/prepare.sh,
+# the same code scripts/bridges/with-kafka.sh runs on a host without docker.
 # =============================================================================
 name: tf-bridge-gates
+
+# Shared by the Kafka services. The image is the 4.4.0 of the spike
+# (SUM/tentabus/SPIKE-M5-2026-12-01.md), pinned by the digest of the multi-arch
+# image index (read from the Docker Hub registry API on 05.12.2026: amd64 and
+# arm64). Root, so the broker can read the mode 600 keys of gen-certs.sh from the
+# bind mount (the stock entrypoint of the image is only a certificate hook).
+x-kafka: &kafka
+  image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+  user: root
+  command: ["bash", "/tf-kafka/container-run.sh"]
+  volumes:
+    - ./kafka:/tf-kafka:ro
+    - ${BRIDGE_CERT_DIR:?run tests/bridges/gen-certs.sh and set BRIDGE_CERT_DIR}:/certs:ro
+
+x-kafka3-voters: &kafka3-voters "1@kafka3-c1:19195,2@kafka3-c2:19196,3@kafka3-c3:19197"
 
 services:
   mosquitto:
@@ -103,6 +134,7 @@ services:
     ports:
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY:-19886}:21883"
       - "127.0.0.1:${BRIDGE_PORT_AMQP_PROXY:-19889}:21672"
+      - "127.0.0.1:${BRIDGE_PORT_KAFKA_PROXY:-29096}:29096"
       - "127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}:8474"
     volumes:
       - ./toxiproxy.json:/config/toxiproxy.json:ro
@@ -123,3 +155,192 @@ services:
       interval: 3s
       timeout: 5s
       retries: 30
+
+  kafka:
+    <<: *kafka
+    profiles: ["kafka"]
+    container_name: tf-bridge-kafka
+    hostname: kafka
+    environment:
+      KT_NODE_ID: "1"
+      KT_TOPOLOGY: single
+      KT_VOTERS: "1@127.0.0.1:19091"
+      # What a client is told to use for the PROXIED listener: the toxiproxy
+      # port on the host, otherwise it would skip the proxy after the metadata.
+      KT_PROXY_ADV: "127.0.0.1:${BRIDGE_PORT_KAFKA_PROXY:-29096}"
+      KT_HEALTH_BOOTSTRAP: "localhost:19092"
+      KT_APPLY_ACLS: "1"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:19092:19092"
+      - "127.0.0.1:19093:19093"
+      - "127.0.0.1:19094:19094"
+      - "127.0.0.1:19095:19095"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -f /tmp/tf-ready && /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  # Three controllers and three brokers (profile "kafka3"), replication factor 3,
+  # min.insync.replicas=2, PLAINTEXT only: the leader-change and kill chaos tests.
+  # Node ids: controllers 1-3, brokers 4-6.
+
+  kafka3-c1:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-c1
+    environment:
+      KT_NODE_ID: "1"
+      KT_ROLES: controller
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_CONTROLLER_PORT: "19195"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
+    ports:
+      - "127.0.0.1:19195:19195"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller localhost:19195 describe --status >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  kafka3-c2:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-c2
+    environment:
+      KT_NODE_ID: "2"
+      KT_ROLES: controller
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_CONTROLLER_PORT: "19196"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
+    ports:
+      - "127.0.0.1:19196:19196"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller localhost:19196 describe --status >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  kafka3-c3:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-c3
+    environment:
+      KT_NODE_ID: "3"
+      KT_ROLES: controller
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_CONTROLLER_PORT: "19197"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx512m"
+    ports:
+      - "127.0.0.1:19197:19197"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller localhost:19197 describe --status >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  kafka3-b1:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-b1
+    hostname: kafka3-b1
+    depends_on:
+      kafka3-c1: {condition: service_healthy}
+      kafka3-c2: {condition: service_healthy}
+      kafka3-c3: {condition: service_healthy}
+    environment:
+      KT_NODE_ID: "4"
+      KT_ROLES: broker
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_PORT_PLAINTEXT: "19192"
+      # The brokers reach each other by container name; clients get 127.0.0.1.
+      KT_INTER_ADV: "kafka3-b1:9094"
+      KT_HEALTH_BOOTSTRAP: "localhost:9094"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:19192:19192"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -f /tmp/tf-ready && /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9094 >/dev/null 2>&1
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  kafka3-b2:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-b2
+    hostname: kafka3-b2
+    depends_on:
+      kafka3-c1: {condition: service_healthy}
+      kafka3-c2: {condition: service_healthy}
+      kafka3-c3: {condition: service_healthy}
+    environment:
+      KT_NODE_ID: "5"
+      KT_ROLES: broker
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_PORT_PLAINTEXT: "19193"
+      # The brokers reach each other by container name; clients get 127.0.0.1.
+      KT_INTER_ADV: "kafka3-b2:9094"
+      KT_HEALTH_BOOTSTRAP: "localhost:9094"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:19193:19193"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -f /tmp/tf-ready && /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9094 >/dev/null 2>&1
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s
+
+  kafka3-b3:
+    <<: *kafka
+    profiles: ["kafka3"]
+    container_name: tf-bridge-kafka3-b3
+    hostname: kafka3-b3
+    depends_on:
+      kafka3-c1: {condition: service_healthy}
+      kafka3-c2: {condition: service_healthy}
+      kafka3-c3: {condition: service_healthy}
+    environment:
+      KT_NODE_ID: "6"
+      KT_ROLES: broker
+      KT_TOPOLOGY: cluster
+      KT_VOTERS: *kafka3-voters
+      KT_PORT_PLAINTEXT: "19194"
+      # The brokers reach each other by container name; clients get 127.0.0.1.
+      KT_INTER_ADV: "kafka3-b3:9094"
+      KT_HEALTH_BOOTSTRAP: "localhost:9094"
+      KT_RF: "3"
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:19194:19194"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -f /tmp/tf-ready && /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9094 >/dev/null 2>&1
+      interval: 5s
+      timeout: 20s
+      retries: 40
+      start_period: 10s

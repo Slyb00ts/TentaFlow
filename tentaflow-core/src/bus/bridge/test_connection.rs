@@ -78,6 +78,15 @@ fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
                 message: e.message,
             })
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        super::model::BridgeKind::Kafka => {
+            super::kafka::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         _ => Ok(()),
     }
 }

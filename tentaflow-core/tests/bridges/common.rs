@@ -15,11 +15,12 @@
 //     bridge, so what a test asserts is what a foreign client sees;
 //   * payload helpers that make a message id out of (partition, sequence).
 //
-// AMQP lives in its own section at the end (`AmqpBrokers`, `BridgeDef::amqp`,
-// `AmqpTap`, `amqp_feed`): a test of one protocol needs only that protocol's
-// broker. Adding Kafka later: a `Kafka*` section the same way, a factory in the
-// `KindRouter` of `Rig::supervisor_with`, a `BridgeDef::<kind>` constructor; the
-// rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
+// AMQP and Kafka live in their own sections at the end (`AmqpBrokers`,
+// `BridgeDef::amqp`, `AmqpTap`, `amqp_feed`; `KafkaBrokers`, `BridgeDef::kafka`):
+// a test of one protocol needs only that protocol's broker. Kafka still lacks
+// its factory in the `KindRouter` of `Rig::supervisor_with` and the produce and
+// peek helpers (they come with the driver and the vendored rskafka); the rest
+// (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
 // =============================================================================
 #![allow(dead_code, clippy::too_many_arguments)]
 
@@ -2446,4 +2447,186 @@ pub async fn amqp_feed(
         })
         .collect();
     amqp_publish(b, queue, messages).await;
+}
+
+// ---------------------------------------------------------------------------
+// Kafka: where the brokers are (no client here yet)
+// ---------------------------------------------------------------------------
+
+/// How the chaos tests stop, freeze and kill a Kafka broker
+/// (`TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KafkaControl {
+    /// `docker stop/pause/kill` on the containers of `KafkaBrokers::containers`.
+    Docker,
+    /// `kill -9`, `kill -STOP/-CONT` on the pid in `pid_dir/broker-<node id>.pid`;
+    /// `ctl_dir/start-<node id>.sh` starts a stopped broker again.
+    Signal,
+}
+
+/// What `scripts/bus-bridge-gates.sh` (docker) or `scripts/bridges/with-kafka.sh`
+/// (a native broker) exports (`TENTAFLOW_BRIDGE_TEST_KAFKA_*`). Separate from
+/// `Brokers` so a test of one protocol does not need the other's broker. Users
+/// and rights are in `tests/bridges/kafka/users.conf`.
+#[derive(Debug, Clone)]
+pub struct KafkaBrokers {
+    /// PLAINTEXT listener: no login, the trusted admin channel (User:ANONYMOUS).
+    pub plain: Addr,
+    /// SASL_PLAINTEXT: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512.
+    pub sasl: Option<Addr>,
+    /// SASL_SSL: PLAIN and SCRAM-SHA-512 (SCRAM-SHA-256 is not enabled there).
+    pub sasl_ssl: Option<Addr>,
+    /// SSL with a required client certificate (mTLS; the CN is the user).
+    pub ssl: Option<Addr>,
+    /// The SASL listener behind toxiproxy (docker only).
+    pub proxy: Option<Addr>,
+    /// The brokers of the `kafka3` profile (or `--cluster3`), PLAINTEXT.
+    pub cluster: Vec<Addr>,
+    /// `tf`: read, write, describe, create, delete on `tf-*`.
+    pub user: String,
+    pub pass: String,
+    /// `ro`: read only.
+    pub ro_user: String,
+    pub ro_pass: String,
+    /// `admin`: super user.
+    pub admin_user: String,
+    pub admin_pass: String,
+    /// The user a certificate with CN `tf-bridge-client` is mapped to.
+    pub mtls_user: String,
+    pub toxiproxy_api: Option<String>,
+    pub control: KafkaControl,
+    /// Docker container of the single broker.
+    pub container: Option<String>,
+    /// Docker containers of the cluster's brokers, in the order of `cluster`.
+    pub containers: Vec<String>,
+    pub pid_dir: Option<PathBuf>,
+    pub ctl_dir: Option<PathBuf>,
+    /// Directory of the Kafka CLI tools on a native broker (`kafka-topics.sh`).
+    pub bin: Option<PathBuf>,
+    pub cert_dir: Option<PathBuf>,
+}
+
+pub fn kafka_brokers() -> KafkaBrokers {
+    let plain = var("TENTAFLOW_BRIDGE_TEST_KAFKA_URL").unwrap_or_else(|| {
+        panic!(
+            "TENTAFLOW_BRIDGE_TEST_KAFKA_URL is not set; run these tests through \
+             scripts/bus-bridge-gates.sh (it starts tests/bridges/docker-compose.yml) \
+             or scripts/bridges/with-kafka.sh"
+        )
+    });
+    let addr = |name: &str| var(name).map(|u| Addr::parse(&u));
+    let text = |name: &str, default: &str| var(name).unwrap_or_else(|| default.to_string());
+    let list = |name: &str| -> Vec<String> {
+        var(name)
+            .map(|v| {
+                v.split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let control = match var("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL").as_deref() {
+        Some("signal") => KafkaControl::Signal,
+        Some("docker") | None => KafkaControl::Docker,
+        Some(other) => {
+            panic!("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL must be docker or signal, not '{other}'")
+        }
+    };
+    KafkaBrokers {
+        plain: Addr::parse(&plain),
+        sasl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_URL"),
+        sasl_ssl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_SSL_URL"),
+        ssl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SSL_URL"),
+        proxy: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_PROXY_URL"),
+        cluster: list("TENTAFLOW_BRIDGE_TEST_KAFKA_CLUSTER_URLS")
+            .iter()
+            .map(|u| Addr::parse(u))
+            .collect(),
+        user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_USER", "tf"),
+        pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_PASS", "tfpass"),
+        ro_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_RO_USER", "ro"),
+        ro_pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_RO_PASS", "ropass"),
+        admin_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_USER", "admin"),
+        admin_pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_PASS", "adminpass"),
+        mtls_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_MTLS_USER", "tf-bridge-client"),
+        toxiproxy_api: var("TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API"),
+        control,
+        container: var("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINER"),
+        containers: list("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINERS"),
+        pid_dir: var("TENTAFLOW_BRIDGE_TEST_KAFKA_PID_DIR").map(PathBuf::from),
+        ctl_dir: var("TENTAFLOW_BRIDGE_TEST_KAFKA_CTL_DIR").map(PathBuf::from),
+        bin: var("TENTAFLOW_BRIDGE_TEST_KAFKA_BIN").map(PathBuf::from),
+        cert_dir: var("TENTAFLOW_BRIDGE_TEST_CERT_DIR").map(PathBuf::from),
+    }
+}
+
+impl KafkaBrokers {
+    pub fn need<'a>(what: &str, value: &'a Option<Addr>) -> &'a Addr {
+        value
+            .as_ref()
+            .unwrap_or_else(|| panic!("the Kafka {what} listener is not configured"))
+    }
+
+    pub fn cert(&self, file: &str) -> String {
+        let dir = self
+            .cert_dir
+            .as_ref()
+            .expect("TENTAFLOW_BRIDGE_TEST_CERT_DIR is not set");
+        std::fs::read_to_string(dir.join(file))
+            .unwrap_or_else(|e| panic!("certificate file {file}: {e}"))
+    }
+}
+
+impl BridgeDef {
+    /// A Kafka bridge (`kind=kafka`, SUM/tentabus/PLAN-M5-MOSTKI.md 18.8) with
+    /// `addr` as its only bootstrap host. `mechanism` is the `auth.mechanism`:
+    /// `none` sends no user, the others log in as the gate user `tf` (a TLS
+    /// listener also needs `.tls(..)`, a mutual one `{"mode": "mutual", ..}`).
+    pub fn kafka(name: &str, b: &KafkaBrokers, addr: &Addr, mechanism: &str) -> Self {
+        let (auth, secrets) = if mechanism == "none" {
+            (json!({"mechanism": "none"}), Vec::new())
+        } else {
+            (
+                json!({"mechanism": mechanism, "username": b.user}),
+                vec![("password".to_string(), b.pass.clone())],
+            )
+        };
+        Self {
+            kind: BridgeKind::Kafka,
+            name: name.to_string(),
+            endpoint: json!({"hosts": [addr.hostport()]}),
+            tls: Value::Null,
+            auth,
+            limits: Value::Null,
+            routes: Vec::new(),
+            secrets,
+        }
+    }
+}
+
+impl RouteDef {
+    /// TentaBus `topic` to the Kafka `kafka_topic` (partitioner `key`).
+    pub fn kafka_out(topic: &str, kafka_topic: &str) -> Self {
+        Self {
+            direction: RouteDirection::Out,
+            topic: topic.to_string(),
+            external: json!({"topic": kafka_topic}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+
+    /// The Kafka `topics` to the TentaBus `topic`, starting at `latest`.
+    pub fn kafka_in(topic: &str, kafka_topics: &[&str]) -> Self {
+        Self {
+            direction: RouteDirection::In,
+            topic: topic.to_string(),
+            external: json!({"topics": kafka_topics}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
 }
