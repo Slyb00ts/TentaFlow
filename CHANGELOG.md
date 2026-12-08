@@ -6,6 +6,88 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
+## [0.6.0-beta] - 2026-12-07
+
+Wydanie po 0.4.0-beta.1 (wersji 0.5 nie wydawano). Poniżej najpierw uwagi do
+aktualizacji i zmiany spoza TentaBus i TentaNas, potem szczegółowe wpisy
+modułów.
+
+### Uwagi do aktualizacji
+
+- Protokół ma wersję `SCHEMA_VERSION` 33 (było 32). Węzły 0.4 i 0.6 odrzucają
+  się przy uzgadnianiu połączenia, więc wszystkie węzły mesh aktualizuj razem.
+- Baza grafowa Cozo została usunięta z całego projektu (workspace, funkcje
+  hosta grafu, kolekcje grafowe addonów, skrypty budowania i instalatory).
+  Migracje v217-v221 usuwają stare grafy projektów i pliki kolekcji po
+  zatwierdzeniu i przepisują zapisane flow RAG na nowe bloki. Grafy wiedzy
+  projektów buduje teraz TentaGraf w bazie samego projektu; projekt odbudowuje
+  graf przy ponownym wczytaniu plików.
+- Pliki modeli z Hugging Face leżą w jednym układzie hub
+  (`<katalog modeli>/models--<org>--<nazwa>/`) wspólnym dla wszystkich
+  silników. Pliki w starym układzie `huggingface/<org>/<nazwa>/` nie są
+  przenoszone: silnik pobierze model ponownie, a stary katalog można usunąć
+  ręcznie.
+- Wbudowane biblioteki: llama.cpp 1.0, whisper.cpp 1.9.5, ONNX Runtime 1.32
+  (prebudowane paczki z NuGet), vLLM 0.34, SGLang 0.5.23, vllm-metal 0.33.
+
+### Wiedza w Projektach i RAG
+
+- Wczytywanie wiedzy projektu działa na zakresach `KnowledgeScope` nadawanych
+  wyłącznie przez Core i na narzędziach `core.knowledge_*`; agent nie może
+  wskazać ani poszerzyć źródła, które czyta.
+- Wyszukiwanie to edytowalny flow z agentami: rozbicie pytania na części,
+  wyszukiwanie gęste i BM25 łączone w Rust (RRF), opcjonalny TentaGraf
+  (HippoRAG2: filtr faktów i PPR), reranker, odpowiedź prosto z fragmentów,
+  gdy są pewne, a w innym wypadku agent badacz. Pytania uzupełniające są
+  rozpoznawane przed wyszukiwaniem.
+- TentaGraf (graf wiedzy w tabelach `tg_*` bazy projektu) jest domyślnie
+  włączony w wyszukiwaniu każdego projektu, który go nie wyłączył.
+- Pytanie do kilku źródeł uruchamia jedno wyszukiwanie po całym zbiorze
+  projektów, a pytanie bez wskazanego źródła obejmuje do 16 projektów.
+- Pytanie, które nazywa plik, dostaje najpierw najlepsze fragmenty tego pliku.
+- Streszczenia plików (do 8192 tokenów, w oknie 32k) i narzędzia
+  `core.knowledge_file_summaries` oraz `core.knowledge_digest`.
+- Fragmenty dokumentów niosą swoje miejsce w strukturze (`# A › B › C`),
+  tabele z PDF zachowują kolumny, a przypisy są sprawdzane przed zapisaniem
+  odpowiedzi.
+- Polski reranker RoBERTa jako nowy silnik.
+
+### Agenci i czat
+
+- Flow można udostępnić agentom jako narzędzie; agent ogólny deleguje pytania
+  o pliki do badacza projektów, a delegatów agenta wybiera się w edytorze.
+- Agent może zadać użytkownikowi pytanie w czacie (karta z wyborem albo własną
+  odpowiedzią), także o to, który projekt ma na myśli.
+- Okno kontekstu każdego modelu czatu jest odczytywane z wdrożenia, plików
+  modelu albo jego endpointu; budżety historii i fragmentów liczą się od niego.
+- Rozumowanie modeli (także MLX) wraca jako `reasoning_content`, a klientom
+  zewnętrznym jako blok `<think>` zamknięty przed odpowiedzią.
+- Dziennik zdarzeń zapisuje każdy przebieg AI i agenta w całości, z wejściem i
+  wyjściem każdego kroku flow; ekran Zdarzenia pokazuje nazwy zamiast
+  identyfikatorów.
+
+### Wyszukiwanie w sieci
+
+- Addon `deep-research` korzysta z centralnej usługi wyszukiwania w sieci
+  (SearXNG, DuckDuckGo, Brave, Tavily) i z Browser Renderera dla stron
+  wymagających JavaScriptu. Wywołanie wyszukiwania dostaje od razu pełny bufor
+  odpowiedzi, więc strona zmieniona między próbami nie kończy się błędem.
+- Okno instalacji addonu podpowiada nazwę pakietu dla pierwszej instancji.
+
+### Silniki i platformy
+
+- Silnik TentaForge serwuje modele natywnie i w Dockerze, ze wspólnym katalogiem
+  modeli węzła.
+- Wbudowany model MLX używa zalecanych przez autora temperatury, top-p i top-k,
+  chyba że żądanie albo wdrożenie mówi inaczej; Gemma wywołuje narzędzia we
+  własnej notacji, także w strumieniu.
+- iOS uruchamia addony i aplikacje natywne, ma podniesiony limit pamięci i
+  zapasowy kodek JS, gdy WebAssembly jest niedostępne (tryb blokady).
+- Android: zgodność z 16 KB stronami pamięci.
+- Linux: liczba aren malloc glibc ograniczona do 2, więc zwolniona pamięć nie
+  zostaje przy wątkach.
+
+
 ### Mostki TentaBus do zewnętrznych brokerów: MQTT i RabbitMQ (M5)
 
 - Nowa zakładka „Mostki” w TentaBus: połączenie z zewnętrznym brokerem MQTT

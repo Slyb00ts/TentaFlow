@@ -2463,6 +2463,15 @@ pub fn list_source_files(
     Ok((files, total as u32))
 }
 
+/// Every ready file of the project as `(file_id, path)`, the pair a search
+/// needs to tell which document a question names.
+pub fn ready_file_paths(pool: &DbPool) -> Result<Vec<(String, String)>> {
+    let conn = pool.read().map_err(read_err)?;
+    let mut stmt = conn.prepare("SELECT file_id, path FROM source_files WHERE status = 'ready'")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
 /// Files to process in an ingest job: the whole source or a single file.
 pub fn files_for_ingest(
     pool: &DbPool,

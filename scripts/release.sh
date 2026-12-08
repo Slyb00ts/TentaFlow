@@ -147,6 +147,13 @@ if ! awk -v heading="## [$NEXT]" '$0 == heading || index($0, heading " ") == 1 {
   exit 1
 fi
 
+# The bump below resolves offline, so every locked crate must already be in the
+# local registry; on a fresh machine or after a cache wipe it is not, and the
+# script used to stop halfway with Cargo.toml already rewritten.
+echo ""
+echo "==> Fetching locked dependencies"
+cargo fetch --manifest-path "$CARGO_TOML" --locked
+
 # --- Bump Cargo.toml ----------------------------------------------------------
 echo ""
 echo "==> Updating $CARGO_TOML"

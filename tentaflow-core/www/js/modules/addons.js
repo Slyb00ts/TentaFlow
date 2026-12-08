@@ -673,6 +673,10 @@ function openInstallInstanceModal(pkg) {
   const takenNames = addonsList
     .filter((a) => a.packageId === pkgId)
     .map((a) => String(a.displayName ?? a.name ?? '').trim().toLowerCase());
+  // The first instance is offered the package's own name, so installing the
+  // only one takes no typing; a further instance must be named apart from it.
+  const defaultName = pkg.name || pkgId;
+  const suggestedName = takenNames.includes(defaultName.toLowerCase()) ? '' : defaultName;
   const win = openModal({
     title: I18n.t('addons.install_title', { name: pkg.name || pkgId }),
     icon: 'download',
@@ -682,7 +686,7 @@ function openInstallInstanceModal(pkg) {
       <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
         ${singleton ? '' : `<div style="color:var(--text-2);">${escapeHtml(I18n.t('addons.instance_name_hint'))}</div>`}
         <label style="display:flex;flex-direction:column;gap:4px;">${escapeHtml(I18n.t('addons.instance_name'))} <span style="color:var(--danger);">*</span>
-          <tf-input id="inst-name" placeholder="${escapeAttr(pkg.name || pkgId)}" required></tf-input>
+          <tf-input id="inst-name" placeholder="${escapeAttr(pkg.name || pkgId)}" value="${escapeAttr(suggestedName)}" required></tf-input>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;">${escapeHtml(I18n.t('addons.instance_version'))}
           <tf-select id="inst-version">${opts}</tf-select>
@@ -763,7 +767,9 @@ function openInstallInstanceModal(pkg) {
           if (el) el.value = value;
         }
         const nameEl = win.querySelector('#inst-name');
-        if (nameEl && !String(nameEl.value || '').trim() && device.alias) nameEl.value = device.alias;
+        // The robot's own alias replaces a name the admin did not type.
+        const typed = String(nameEl?.value || '').trim();
+        if (nameEl && (!typed || typed === suggestedName) && device.alias) nameEl.value = device.alias;
         toast(I18n.t('addons.robot_cloud.filled'), 'success');
       },
     });

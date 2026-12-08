@@ -63,7 +63,10 @@ osobnym, aktywnym pakietem `tentaflow-teams-bot`.
 - `.ps1` files carry a UTF-8 BOM: PowerShell 5.1 reads BOM-less files as ANSI and an em dash
   becomes a quote character. `build.ps1` is deliberately NOT an advanced script - with
   `[CmdletBinding]` cargo's `-p` binds to `-PipelineVariable`.
-- MSVC comes from vswhere (VS 2022+, any edition), never from hard-coded paths. Pins are
+- MSVC comes from vswhere, never from hard-coded paths, within `VISUAL_STUDIO_VERSION_RANGE`
+  of `versions.env` (VS 2022, any edition): nvcc 13.3's cudafe++ crashes on MSVC 14.5x of
+  Visual Studio 18, which the runner image carries beside it, and that MSVC also rejects
+  espeak-ng's `__has_include_next` in sherpa-onnx. Pins are
   capped by their consumers, not by "newest": CUDA ≤ what `cudarc` knows (13.3), WASI SDK =
   what NativeAOT-LLVM expects (29.0), TensorRT 10 because the ORT EP links `nvinfer_10`.
   `cuda.lib` of CUDA 13.3 requests LIBCMT; `/NODEFAULTLIB:libcmt.lib` goes in the whisper DLL
