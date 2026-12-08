@@ -57,12 +57,25 @@ fn record(headers: Vec<(&str, Vec<u8>)>, payload: Bytes) -> PublishRecord {
         payload,
         timestamp_ms: now_ms(),
         schema_id: 0,
+        seq: None,
     }
 }
 
 /// A bridge to the PLAINTEXT listener (no login) with one out route.
 fn bridge_of(b: &KafkaBrokers, name: &str, route: RouteDef) -> BridgeDef {
     BridgeDef::kafka(name, b, &b.plain, "none").route(route)
+}
+
+/// How many messages of route `index` the topic already had and dropped.
+fn route_deduplicated(sup: &BridgeSupervisor, bridge: &Bridge, index: usize) -> u64 {
+    snapshot_of(sup, bridge)
+        .and_then(|s| {
+            s.routes
+                .iter()
+                .find(|r| r.route_id == bridge.route_ids[index])
+                .map(|r| r.deduplicated)
+        })
+        .unwrap_or(0)
 }
 
 /// Waits until route `index` shows the error `code`, and returns its state.
@@ -785,7 +798,7 @@ async fn in_loses_nothing_when_the_bridge_is_stopped_without_giving_its_position
         RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
     ));
     rig.set_enabled(&bridge, true);
-    let sup = rig.supervisor();
+    let sup = rig.supervisor_with_crash_stops();
     assert!(wait_count(&rig, &topic, 800, WAIT).await);
     // No time to write the last positions: only what the periodic write got
     // to is in the cursor, as after a crash.
@@ -808,8 +821,104 @@ async fn in_loses_nothing_when_the_bridge_is_stopped_without_giving_its_position
         "lost: {:?}",
         &q.lost[..q.lost.len().min(5)]
     );
-    // Deduplication is wave K5: a repeat is allowed, and counted.
-    eprintln!("repeats after a stop without a release: {}", q.duplicates);
+    assert_eq!(
+        q.duplicates, 0,
+        "the marks of the stream make the replay write nothing twice"
+    );
+    assert_eq!(q.total, 1200);
+    // The replay did happen (the stop left no time for a position write, and
+    // the first one is due after the first 2 s): the engine dropped it.
+    assert!(
+        route_deduplicated(&sup, &bridge, 0) > 0,
+        "nothing was replayed, so the test proved nothing: {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_writes_each_record_once_to_a_topic_with_several_partitions_after_a_crash_stop() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kdd.{run}"), format!("tf-dd-{run}"));
+    // More TentaBus partitions than the source has: each record must go to the
+    // partition whose mark can recognize it on the replay.
+    rig.topic(&topic, 3);
+    b.create_topic(&kafka_topic, 2, &[]);
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 0..400, 128).await;
+    }
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kd-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor_with_crash_stops();
+    assert!(wait_count(&rig, &topic, 800, WAIT).await);
+    sup.close(Duration::from_millis(1)).await;
+
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 400..600, 128).await;
+    }
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 1200, WAIT).await,
+        "{} of 1200: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let q = quality(&ids_in(&rig, &topic), 2, 600);
+    assert!(
+        q.lost.is_empty(),
+        "lost: {:?}",
+        &q.lost[..q.lost.len().min(5)]
+    );
+    assert_eq!(q.duplicates, 0, "no record twice");
+    assert_eq!(q.total, 1200);
+    assert!(
+        route_deduplicated(&sup, &bridge, 0) > 0,
+        "nothing was replayed, so the test proved nothing: {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+/// Prints how fast an in route of a source with 12 partitions lands records
+/// (a measurement, not a gate): `--nocapture` shows the line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement; needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_throughput_with_twelve_source_partitions() {
+    const PARTITIONS: u32 = 12;
+    const PER_PARTITION: u64 = 50_000;
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("ktp.{run}"), format!("tf-tp-{run}"));
+    rig.topic(&topic, 4);
+    b.create_topic(&kafka_topic, PARTITIONS, &[]);
+    for p in 0..PARTITIONS as i32 {
+        b.produce(&kafka_topic, p, 0..PER_PARTITION, 128).await;
+    }
+    let total = PARTITIONS as u64 * PER_PARTITION;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kp-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let started = std::time::Instant::now();
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, total, Duration::from_secs(120)).await);
+    let took = started.elapsed();
+    println!(
+        "THROUGHPUT {total} records from {PARTITIONS} partitions in {:.2} s = {:.0} msg/s",
+        took.as_secs_f64(),
+        total as f64 / took.as_secs_f64()
+    );
     sup.close(Duration::from_secs(3)).await;
 }
 

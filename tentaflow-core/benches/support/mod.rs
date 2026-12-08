@@ -203,6 +203,7 @@ pub fn bench_world(label: &str) -> BenchWorld {
             .expect("BusService::instance_id() is always a valid BusInstanceId"),
         org_id: DEFAULT_ORG_ID.to_string(),
         actor: Some("bus-path-bench".to_string()),
+        actor_kind: tentaflow_core::auth::actor::ActorKind::User,
         correlation_id: None,
         origin: "bus_path_bench".to_string(),
     };

@@ -226,6 +226,10 @@ impl BridgeDriver for KafkaDriver {
         self.inbound.fault(route)
     }
 
+    async fn epoch_moved(&self, route: &DriverRoute) -> bool {
+        self.inbound.epoch_moved(&route.route_id).await
+    }
+
     fn take_gap(&self, route: &DriverRoute) -> u64 {
         self.inbound.take_gap(route)
     }
@@ -320,11 +324,24 @@ pub struct KafkaDriverFactory {
     /// connection that fails later is a broker that restarts, where the same
     /// failure on the first connection points at the configuration.
     connected: Mutex<HashSet<(String, String)>>,
+    /// The in routes stop as a crash does: only the position written when
+    /// the route opened is kept. Not a setting of a bridge: only the
+    /// integration tests of the exact replay set it.
+    crash_stops: bool,
 }
 
 impl KafkaDriverFactory {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// For integration tests: see `crash_stops`.
+    #[doc(hidden)]
+    pub fn with_crash_stops() -> Self {
+        Self {
+            crash_stops: true,
+            ..Self::default()
+        }
     }
 }
 
@@ -346,12 +363,19 @@ impl DriverFactory for KafkaDriverFactory {
                 metadata_refresh: settings.metadata_refresh,
             }),
             inbound: InState::new(
-                InLimits::new(
-                    settings.fetch_max_bytes,
-                    settings.fetch_max_wait,
-                    settings.metadata_refresh,
-                    host,
-                ),
+                {
+                    let mut limits = InLimits::new(
+                        settings.fetch_max_bytes,
+                        settings.fetch_max_wait,
+                        settings.metadata_refresh,
+                        host,
+                    );
+                    if self.crash_stops {
+                        limits.write_every = Duration::from_secs(3_600);
+                        limits.save_on_end = false;
+                    }
+                    limits
+                },
                 spec.cursor.clone(),
             ),
             closed: AtomicBool::new(false),

@@ -1069,20 +1069,28 @@ impl BridgeSupervisor {
             // The in routes of a Kafka bridge keep their read position on the
             // bus: a Kafka the bridge does not commit to has none for it.
             cursor: (cfg.kind == BridgeKind::Kafka).then(|| {
-                Arc::new(BusCursorStore::new(
-                    self.svc.clone(),
-                    row.org_id.clone(),
-                    row.bridge_id.clone(),
-                    cfg.routes
-                        .iter()
-                        .map(|r| {
-                            (
-                                r.route_id.clone(),
-                                r.created_at_ms.unwrap_or(row.created_at_ms),
-                            )
-                        })
-                        .collect(),
-                )) as Arc<dyn CursorStore>
+                Arc::new(
+                    BusCursorStore::new(
+                        self.svc.clone(),
+                        row.org_id.clone(),
+                        row.bridge_id.clone(),
+                        cfg.routes
+                            .iter()
+                            .map(|r| {
+                                (
+                                    r.route_id.clone(),
+                                    r.created_at_ms.unwrap_or(row.created_at_ms),
+                                )
+                            })
+                            .collect(),
+                    )
+                    .with_route_topics(
+                        cfg.routes
+                            .iter()
+                            .map(|r| (r.route_id.clone(), r.topic.clone()))
+                            .collect(),
+                    ),
+                ) as Arc<dyn CursorStore>
             }),
         };
         let conn = SharedConnection::new(

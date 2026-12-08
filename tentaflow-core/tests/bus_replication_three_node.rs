@@ -1507,6 +1507,7 @@ async fn publish_text(
                     payload: Bytes::from(payload.to_string()),
                     timestamp_ms: 0,
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         )
@@ -1705,6 +1706,7 @@ fn binary_record(key: &str, payload: Vec<u8>) -> PublishRecord {
         payload: Bytes::from(payload),
         timestamp_ms: 1_700_000_000_000,
         schema_id: 0,
+        seq: None,
     }
 }
 
@@ -2705,6 +2707,7 @@ async fn graceful_leader_stop_promotes_a_follower_with_majority_and_bumps_epoch(
                     payload: Bytes::from_static(b"post-failover"),
                     timestamp_ms: 0,
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         ),
@@ -6052,6 +6055,7 @@ fn json_record(payload: &str) -> PublishRecord {
         payload: Bytes::from(payload.to_string()),
         timestamp_ms: 0,
         schema_id: 0,
+        seq: None,
     }
 }
 
@@ -6392,6 +6396,7 @@ async fn publish_on(
                 payload: Bytes::from(payload.to_string()),
                 timestamp_ms: 0,
                 schema_id: 0,
+                seq: None,
             }],
         },
     )

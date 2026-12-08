@@ -9430,6 +9430,7 @@ mod tests {
                     payload: bytes::Bytes::from_static(b"{}"),
                     timestamp_ms: 1,
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         )

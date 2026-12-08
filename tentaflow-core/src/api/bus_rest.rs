@@ -978,6 +978,7 @@ fn parse_ndjson_records(body: &[u8]) -> std::result::Result<Vec<PublishRecord>, 
             payload: Bytes::from(payload),
             timestamp_ms: now,
             schema_id: 0,
+            seq: None,
         });
     }
     Ok(out)
@@ -997,6 +998,7 @@ fn cbor_records_to_publish(records: Vec<BusRecordIn>) -> Vec<PublishRecord> {
             payload: Bytes::from(r.payload),
             timestamp_ms: now,
             schema_id: 0,
+            seq: None,
         })
         .collect()
 }
@@ -2170,6 +2172,7 @@ mod tests {
                         payload: Bytes::from_static(b"instance-a-only"),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -2253,6 +2256,7 @@ mod tests {
             partitions: Vec::new(),
             schema_rejected: 0,
             schema_dropped: 2,
+            fenced: 0,
         });
         assert_eq!(
             body,
@@ -2993,6 +2997,7 @@ mod tests {
                         ),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -3123,6 +3128,7 @@ mod tests {
                         payload: Bytes::from(full),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -3252,6 +3258,7 @@ mod tests {
                         ),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -3307,6 +3314,7 @@ mod tests {
                         ),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -3421,6 +3429,7 @@ mod tests {
                     payload: Bytes::from_static(br#"{"id":2}"#),
                     timestamp_ms: chrono::Utc::now().timestamp_millis(),
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         );
@@ -3525,6 +3534,7 @@ mod tests {
                         payload: Bytes::from_static(br#"{"id":1,"pesel":"44051401359"}"#),
                         timestamp_ms: chrono::Utc::now().timestamp_millis(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -4675,6 +4685,7 @@ mod tests {
                                 payload: Bytes::from(format!("p{partition}-{n}")),
                                 timestamp_ms: chrono::Utc::now().timestamp_millis(),
                                 schema_id: 0,
+                                seq: None,
                             })
                             .collect(),
                     },

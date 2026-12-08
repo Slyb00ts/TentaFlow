@@ -140,6 +140,13 @@ fn drivers() -> KindRouter {
 /// `bridge_kinds` of the capabilities and the connection test are right from
 /// the first request. One router sends each connect to the driver of the
 /// bridge's kind.
+/// What every producer id of the Kafka in route `route_id` starts with
+/// (`kafka::inbound::stream_id`): the deduplication marks of a route are the
+/// ones of its topic whose producer id begins with it.
+pub fn stream_id_prefix(route_id: &str) -> String {
+    format!("br:{route_id}:")
+}
+
 pub fn register_drivers() {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     supervisor::set_driver_factory(std::sync::Arc::new(drivers()));

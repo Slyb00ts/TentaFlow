@@ -159,7 +159,26 @@ pub struct InMessage {
     /// The protocol's correlation field (MQTT v5 Correlation Data, AMQP
     /// `correlation_id`, a Kafka header), as text.
     pub correlation_id: Option<String>,
+    /// Where it sits in an ordered stream of the source that the driver can
+    /// replay exactly (a Kafka partition); `None` for a source that cannot.
+    pub stream: Option<StreamSeq>,
     pub token: AckToken,
+}
+
+/// The place of a message in a replayable stream of its source: what the
+/// topic needs to recognize the same message when it comes again after a
+/// restart (PLAN-M5-MOSTKI 18.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamSeq {
+    /// The stream's identity, stable across restarts and the same for every
+    /// message of the stream (`br:<route>:<hash of the topic>:<partition>`).
+    pub producer_id: Arc<str>,
+    /// Constant while the read position is only advanced; raised when it is
+    /// moved, so that a deliberate rewind passes the filter and a writer of
+    /// the old position is fenced.
+    pub epoch: u32,
+    /// The message's number in the stream (a Kafka offset); rises along it.
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -285,6 +304,16 @@ pub trait BridgeDriver: Send + Sync {
     /// sources that keep a log. Default: none.
     fn take_gap(&self, _route: &DriverRoute) -> u64 {
         0
+    }
+
+    /// Whether the read position of `route` was moved on (a newer epoch of
+    /// its cursor exists), asked when the topic reports that it dropped
+    /// messages of a stale epoch (`BridgeWrite::fenced`). `false` says the
+    /// messages were not stale: the epochs disagree for another reason and
+    /// the pump must not acknowledge them. Default `true`: only a driver
+    /// that numbers its messages (`InMessage::stream`) can be fenced.
+    async fn epoch_moved(&self, _route: &DriverRoute) -> bool {
+        true
     }
 
     /// What is wrong with `route` without ending its session: the pump keeps
@@ -629,6 +658,8 @@ pub(crate) mod mock {
         /// `Some`: that receive fails; `None`: it answers an empty batch.
         receive_fail: VecDeque<Option<DriverError>>,
         route_unready: bool,
+        /// `epoch_moved` answers `false` (the cursor has no newer epoch).
+        epoch_still: bool,
         route_fault: Option<DriverError>,
         received_calls: usize,
         closed: bool,
@@ -664,6 +695,10 @@ pub(crate) mod mock {
         /// Whether `route_ready` says the route is established (default yes).
         pub fn set_route_ready(&self, ready: bool) {
             self.state.lock().route_unready = !ready;
+        }
+        /// Whether `epoch_moved` says the position was moved (default yes).
+        pub fn set_epoch_moved(&self, moved: bool) {
+            self.state.lock().epoch_still = !moved;
         }
         /// What `route_fault` says (default: nothing).
         pub fn set_route_fault(&self, fault: Option<DriverError>) {
@@ -794,6 +829,10 @@ pub(crate) mod mock {
             !self.state.lock().route_unready
         }
 
+        async fn epoch_moved(&self, _route: &DriverRoute) -> bool {
+            !self.state.lock().epoch_still
+        }
+
         fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
             self.state.lock().route_fault.clone()
         }
@@ -884,6 +923,9 @@ pub(crate) mod mock {
         }
         fn route_ready(&self, route: &DriverRoute) -> bool {
             self.0.route_ready(route)
+        }
+        async fn epoch_moved(&self, route: &DriverRoute) -> bool {
+            self.0.epoch_moved(route).await
         }
         fn route_fault(&self, route: &DriverRoute) -> Option<DriverError> {
             self.0.route_fault(route)

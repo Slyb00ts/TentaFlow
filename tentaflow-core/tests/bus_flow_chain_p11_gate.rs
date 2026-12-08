@@ -252,6 +252,7 @@ fn publish_source_messages(svc: &BusService, ctx: &BusCallContext, total: usize)
                 payload: Bytes::from(json!({"seq": seq + i}).to_string()),
                 timestamp_ms: now_ms(),
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         let batch = PublishBatch {

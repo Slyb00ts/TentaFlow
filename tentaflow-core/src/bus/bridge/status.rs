@@ -106,6 +106,12 @@ pub struct PumpStats {
     pub rejected: AtomicU64,
     pub loop_dropped: AtomicU64,
     pub dropped: AtomicU64,
+    /// In messages acknowledged without a write because their source stream
+    /// was moved to a newer epoch after they were read (a stale position).
+    pub fenced: AtomicU64,
+    /// In messages acknowledged without a write because the topic already had
+    /// them (a replay after a restart, per source number).
+    pub deduplicated: AtomicU64,
     pub gap_msgs: AtomicU64,
     pub inflight_bytes: AtomicU64,
     pub lag: AtomicU64,
@@ -176,6 +182,8 @@ impl PumpStats {
             errors: AtomicU64::new(0),
             rejected: AtomicU64::new(0),
             loop_dropped: AtomicU64::new(0),
+            fenced: AtomicU64::new(0),
+            deduplicated: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             gap_msgs: AtomicU64::new(0),
             inflight_bytes: AtomicU64::new(0),
@@ -356,6 +364,13 @@ pub struct RouteSnapshot {
     pub rejected: u64,
     pub dropped: u64,
     pub loop_dropped: u64,
+    /// `PumpStats::fenced`; absent from a snapshot of a node that predates it.
+    #[serde(default)]
+    pub fenced: u64,
+    /// `PumpStats::deduplicated`; absent from a snapshot of a node that
+    /// predates it.
+    #[serde(default)]
+    pub deduplicated: u64,
     pub gap_msgs: u64,
     pub inflight_bytes: u64,
     pub last_ok_ms: i64,
@@ -464,6 +479,8 @@ pub fn route_snapshot(
         rejected,
         dropped,
         loop_dropped,
+        fenced: stats.map_or(0, |s| load(&s.fenced)),
+        deduplicated: stats.map_or(0, |s| load(&s.deduplicated)),
         gap_msgs: gap,
         inflight_bytes: inflight,
         last_ok_ms: stats.map_or(0, |s| s.last_ok_ms.load(Ordering::Relaxed)),

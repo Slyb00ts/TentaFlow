@@ -2984,6 +2984,7 @@ async fn handle_child_command(
                     payload: Bytes::from(vec![0xABu8; record_bytes]),
                     timestamp_ms: now_ms(),
                     schema_id: 0,
+                    seq: None,
                 })
                 .collect();
             let batch = PublishBatch {

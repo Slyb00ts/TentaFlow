@@ -1659,6 +1659,7 @@ pub(crate) fn delivery_to_message(
             .correlation_id()
             .as_ref()
             .map(|c| c.as_str().to_string()),
+        stream: None,
         token,
         // The body moves into the message; the borrows above end before.
         payload: Bytes::from(delivery.data),

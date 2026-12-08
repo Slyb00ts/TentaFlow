@@ -283,6 +283,14 @@ pub trait CursorStore: Send + Sync {
     /// `load` or `tail_epoch` (by anyone, this driver included), `None` when
     /// nothing was. Only the new records are read.
     async fn tail_epoch(&self, route_id: &str) -> Result<Option<CursorRecord>, CursorStoreError>;
+
+    /// The highest epoch of any deduplication mark the route's records
+    /// left in TentaBus (`0`: none, or a store that cannot tell). A route
+    /// that starts with no saved cursor begins above it: a cursor that was
+    /// lost and made again must not write under an epoch the marks fence.
+    async fn mark_epoch(&self, _route_id: &str) -> Result<u32, CursorStoreError> {
+        Ok(0)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +390,8 @@ pub struct BusCursorStore {
     tails: Mutex<HashMap<String, u64>>,
     /// Routes found lost, and when: see `LOST_FOR`.
     lost: Mutex<HashMap<String, Instant>>,
+    /// The topic each route writes to, for `mark_epoch`.
+    route_topics: HashMap<String, String>,
 }
 
 impl BusCursorStore {
@@ -398,7 +408,14 @@ impl BusCursorStore {
             created_at,
             tails: Mutex::new(HashMap::new()),
             lost: Mutex::new(HashMap::new()),
+            route_topics: HashMap::new(),
         }
+    }
+
+    /// Tells the store the topic each route writes to (route id to topic).
+    pub fn with_route_topics(mut self, route_topics: HashMap<String, String>) -> Self {
+        self.route_topics = route_topics;
+        self
     }
 
     async fn read(&self, from: BridgeLogFrom) -> Result<Option<BridgeLogWindow>, CursorStoreError> {
@@ -482,6 +499,17 @@ impl CursorStore for BusCursorStore {
         .await
         .map_err(|e| CursorStoreError::Unavailable(e.to_string()))?
         .map_err(|e| CursorStoreError::Unavailable(e.to_string()))
+    }
+
+    async fn mark_epoch(&self, route_id: &str) -> Result<u32, CursorStoreError> {
+        let Some(topic) = self.route_topics.get(route_id).cloned() else {
+            return Ok(0);
+        };
+        let (svc, org, route) = (self.svc.clone(), self.org_id.clone(), route_id.to_string());
+        tokio::task::spawn_blocking(move || svc.stream_mark_epoch(&org, &topic, &route))
+            .await
+            .map_err(|e| CursorStoreError::Unavailable(e.to_string()))?
+            .map_err(|e| CursorStoreError::Unavailable(e.to_string()))
     }
 
     async fn tail_epoch(&self, route_id: &str) -> Result<Option<CursorRecord>, CursorStoreError> {

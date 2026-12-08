@@ -1463,6 +1463,7 @@ pub async fn publish_text(
                     payload: Bytes::from(payload.to_string()),
                     timestamp_ms: 0,
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         )

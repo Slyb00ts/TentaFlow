@@ -35,7 +35,7 @@
 // in a row reports its cause.
 // =============================================================================
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +53,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::cursor_store::{CursorPosition, CursorStore, CursorStoreError, Loaded};
 use super::super::driver::{
     AckToken, DriverError, DriverRoute, ErrorClass, InMessage, ReceiveLimits, SourcePosition,
+    StreamSeq,
 };
 use super::super::mapping::EXTERNAL_PREFIX;
 use super::conn::{Connection, Fetched, TopicView};
@@ -145,6 +146,10 @@ pub struct InLimits {
     pub retry_delays: [Duration; STRIKES - 1],
     /// The first host of the bridge: what `source` of a message says.
     pub host: String,
+    /// Whether ending a session writes its last position. Always true outside
+    /// the integration tests that stop a route the way a crash does.
+    #[doc(hidden)]
+    pub save_on_end: bool,
 }
 
 impl InLimits {
@@ -159,6 +164,7 @@ impl InLimits {
             fetch_max_wait,
             metadata_refresh,
             write_every: Duration::from_secs(2),
+            save_on_end: true,
             write_per_partition: Duration::from_millis(25),
             keep_alive: Duration::from_secs(600),
             retry_delays: [Duration::from_millis(500), Duration::from_millis(1500)],
@@ -223,6 +229,10 @@ struct Part {
     partition: i32,
     /// `kafka://<host>/<topic>`: where its messages say they come from.
     source: String,
+    /// The identity of the partition as a stream of TentaBus writes
+    /// (`stream_id`), and the epoch of the cursor it was read under.
+    producer_id: Arc<str>,
+    epoch: u32,
     queue: Mutex<VecDeque<Buffered>>,
     /// The end of the partition as of the last fetch, -1 before the first.
     high: AtomicI64,
@@ -235,7 +245,14 @@ struct Part {
 }
 
 impl Part {
-    fn new(index: usize, topic: &str, partition: i32, host: &str) -> Self {
+    fn new(
+        index: usize,
+        topic: &str,
+        partition: i32,
+        host: &str,
+        route_id: &str,
+        epoch: u32,
+    ) -> Self {
         let host = if host.contains(':') {
             format!("[{host}]")
         } else {
@@ -246,6 +263,8 @@ impl Part {
             topic: topic.to_string(),
             partition,
             source: format!("kafka://{host}/{topic}"),
+            producer_id: stream_id(route_id, topic, partition).into(),
+            epoch,
             queue: Mutex::new(VecDeque::new()),
             high: AtomicI64::new(-1),
             read_to: AtomicI64::new(-1),
@@ -253,6 +272,18 @@ impl Part {
             fetched: AtomicBool::new(false),
         }
     }
+}
+
+/// The producer identity of one partition of a route (PLAN-M5-MOSTKI 18.5):
+/// the hash keeps the length bounded, a topic name has up to 249 characters.
+fn stream_id(route_id: &str, topic: &str, partition: i32) -> String {
+    let hash = topic.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!(
+        "{}{hash:016x}:{partition}",
+        super::super::stream_id_prefix(route_id)
+    )
 }
 
 /// A record handed out and not yet settled.
@@ -576,6 +607,20 @@ impl InState {
         if layout.len() > settings.max_partitions as usize {
             return Err(FaultKind::TooManyPartitions.into_error());
         }
+        // Two streams with one id would share a mark and drop each other's
+        // records: a hash collision of two topic names, however unlikely, is
+        // a fault of the route instead.
+        let mut ids = BTreeSet::new();
+        if !layout
+            .iter()
+            .all(|(topic, partition)| ids.insert(stream_id(&route.route_id, topic, *partition)))
+        {
+            return Err(DriverError::config(
+                "stream_id_collision",
+                "two partitions of the route would share one deduplication mark",
+            )
+            .for_route());
+        }
 
         let loaded = store.load(&route.route_id).await.map_err(|e| match e {
             CursorStoreError::Lost => FaultKind::CursorLost.into_error(),
@@ -584,9 +629,32 @@ impl InState {
                     .for_route()
             }
         })?;
+        // The epoch must not be below what the marks of the route's streams
+        // already have, or the topic would fence everything it writes. Only
+        // the marks this node holds are looked at (`CursorStore::mark_epoch`):
+        // those of its own partitions and of the replicas it keeps; a mark
+        // that lives only on another node is not seen, and a route that
+        // moves there with a cursor older than those marks is fenced and
+        // stops with `epoch_regressed` instead of writing.
+        let marked = store.mark_epoch(&route.route_id).await.map_err(|_| {
+            DriverError::transient("cursor_read", "the marks of the route could not be read")
+                .for_route()
+        })?;
         let (epoch, saved) = match &loaded {
-            Loaded::Saved(record) => (record.epoch.max(1), record.positions.clone()),
-            Loaded::Fresh => (1, Vec::new()),
+            // A cursor below the marks is brought above them; one at or above
+            // them is kept, which is the normal case after a restart.
+            Loaded::Saved(record) => {
+                let epoch = record.epoch.max(1);
+                (
+                    if epoch < marked {
+                        marked.saturating_add(1)
+                    } else {
+                        epoch
+                    },
+                    record.positions.clone(),
+                )
+            }
+            Loaded::Fresh => (marked.saturating_add(1).max(1), Vec::new()),
         };
 
         let placed = futures::future::try_join_all(layout.iter().map(|(topic, partition)| {
@@ -627,7 +695,7 @@ impl InState {
         let cursor = RouteCursor::new(store, &route.route_id, epoch, positions.clone());
         // Written before the first message: see the head of this file.
         let unchanged = matches!(&loaded, Loaded::Saved(record)
-            if same_places(&record.positions, &positions));
+            if record.epoch.max(1) == epoch && same_places(&record.positions, &positions));
         if !unchanged {
             cursor
                 .save()
@@ -642,7 +710,14 @@ impl InState {
             .iter()
             .enumerate()
             .map(|(index, (topic, partition))| {
-                Arc::new(Part::new(index, topic, *partition, &self.limits.host))
+                Arc::new(Part::new(
+                    index,
+                    topic,
+                    *partition,
+                    &self.limits.host,
+                    &route.route_id,
+                    epoch,
+                ))
             })
             .collect();
         let share = limits.max_bytes / parts.len().max(1);
@@ -711,7 +786,7 @@ impl InState {
                 sessions.remove(&session.route_id);
             }
         }
-        if save {
+        if save && session.limits.save_on_end {
             let _ = tokio::time::timeout(FINAL_WRITE, session.cursor.save_if_changed()).await;
         }
     }
@@ -800,6 +875,20 @@ impl InState {
             .map(|_| FaultKind::CursorWrite.into_error())
     }
 
+    /// Whether the cursor of `route_id` has a newer epoch than the session's
+    /// (see `BridgeDriver::epoch_moved`).
+    pub async fn epoch_moved(&self, route_id: &str) -> bool {
+        // No session: it ended, and so did the tokens of its messages. Their
+        // acknowledgement does nothing, and the next session reads again from
+        // its own cursor; holding them back would only report a fault that
+        // is not there.
+        let Some(session) = self.session(route_id) else {
+            return true;
+        };
+        matches!(session.cursor.newer_epoch().await, Ok(Some(_)))
+            || session.stale.load(Ordering::SeqCst)
+    }
+
     pub fn take_gap(&self, route: &DriverRoute) -> u64 {
         self.gaps
             .lock()
@@ -877,6 +966,11 @@ fn message(part: &Part, buffered: Buffered, token: AckToken) -> InMessage {
         headers,
         payload: Bytes::from(record.value.unwrap_or_default()),
         correlation_id,
+        stream: Some(StreamSeq {
+            producer_id: part.producer_id.clone(),
+            epoch: part.epoch,
+            seq: offset as u64,
+        }),
         token,
     }
 }
@@ -1102,7 +1196,14 @@ async fn refresh(session: &Arc<Session>, source: &Arc<dyn Source>) {
             next_offset: placed.next,
             last_ts_ms: 0,
         });
-        let part = Arc::new(Part::new(index, &topic, partition, &session.limits.host));
+        let part = Arc::new(Part::new(
+            index,
+            &topic,
+            partition,
+            &session.limits.host,
+            &session.route_id,
+            session.cursor.epoch(),
+        ));
         session.parts.write().push(part.clone());
         tokio::spawn(prefetch(session.clone(), source.clone(), part, placed.next));
     }

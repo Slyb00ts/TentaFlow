@@ -556,6 +556,7 @@ pub fn map_in(
         payload: message.payload.clone(),
         timestamp_ms: now_ms,
         schema_id: 0,
+        seq: None,
     }))
 }
 
@@ -798,6 +799,7 @@ mod tests {
                 .collect(),
             payload: Bytes::from_static(b"{}"),
             correlation_id: Some("corr-1".to_string()),
+            stream: None,
             token: AckToken(1),
         }
     }

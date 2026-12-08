@@ -713,7 +713,7 @@ where
                                 &expected.topic,
                                 expected.partition,
                                 &identity,
-                                mark.base_offset,
+                                header.base_offset,
                             )?;
                         }
 
@@ -806,6 +806,28 @@ where
                                         new_leo,
                                         now_ms(),
                                     )?;
+                                    // The same goes for the marks of producers
+                                    // (and bridge streams): a mark above the
+                                    // log would make a replay skip records
+                                    // that are no longer there. Without it the
+                                    // worst case is a repeat.
+                                    let marks = stores.producer_seq.retract_to(
+                                        &expected.org_id,
+                                        &expected.topic,
+                                        expected.partition,
+                                        new_leo,
+                                    )?;
+                                    if marks > 0 {
+                                        tracing::info!(
+                                            target: "bus::replication::follower",
+                                            org_id = %expected.org_id,
+                                            topic = %expected.topic,
+                                            partition = expected.partition,
+                                            new_leo,
+                                            marks,
+                                            "producer marks retracted onto the leader's authority"
+                                        );
+                                    }
                                     if retracted > 0 {
                                         tracing::info!(
                                             target: "bus::replication::follower",
@@ -2065,6 +2087,101 @@ mod tests {
 
         drop(leader);
         let _ = handle.await.unwrap(); // expect a transport error on EOF, not a hang
+    }
+
+    /// A mark the log no longer backs must go with the records it stood for:
+    /// left in place, a replay of the source would skip records that were cut
+    /// away (a loss). Marks of batches below the cut stay.
+    #[tokio::test]
+    async fn truncate_retracts_the_producer_marks_above_the_cut() {
+        let part_dir = tempfile::tempdir().unwrap();
+        let partition = open_partition(part_dir.path());
+        let (_store_dir, stores) = open_stores();
+        let seen = stores.producer_seq.clone();
+        let (mut leader, follower_io) = tokio::io::duplex(64 * 1024);
+        let (follower_reader, follower_writer) = tokio::io::split(follower_io);
+        let handle = tokio::spawn(run_follower_stream(
+            follower_reader,
+            follower_writer,
+            partition.clone(),
+            stores,
+            NodeEnvironment::Prod,
+            expected(),
+            fast_config(),
+            std::sync::Arc::new(tokio::sync::Notify::new()),
+        ));
+        write_frame(
+            &mut leader,
+            &ReplFrame::Hello(hello(1, NodeEnvironment::Prod)),
+        )
+        .await
+        .unwrap();
+        let _ = read_frame(&mut leader).await.unwrap();
+
+        for (base, producer, seq) in [(0u64, "br:r:a:0", 7u64), (1, "br:r:b:0", 9)] {
+            let mut frame = batch_frame(base, base + 1, 1, "x");
+            if let ReplFrame::Batch { header, .. } = &mut frame {
+                header.producer = Some(ReplProducerMark {
+                    producer_id: producer.to_string(),
+                    epoch: 1,
+                    base_offset: base,
+                    base_seq: seq,
+                });
+            }
+            write_frame(&mut leader, &frame).await.unwrap();
+            let _ = read_frame(&mut leader).await.unwrap();
+        }
+        let state = |id: &str| {
+            let identity = ProducerIdentity {
+                producer_id: id.to_string(),
+                epoch: 1,
+                base_seq: 0,
+            };
+            match seen.stream_state(ORG, TOPIC, PART, &identity).unwrap() {
+                crate::bus::producer::StreamState::Open { last_seq, .. } => last_seq,
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        assert_eq!((state("br:r:a:0"), state("br:r:b:0")), (Some(7), Some(9)));
+
+        write_frame(
+            &mut leader,
+            &ReplFrame::Truncate(ReplTruncate {
+                leader_epoch: 1,
+                to_offset: 1,
+            }),
+        )
+        .await
+        .unwrap();
+        // The answer to a query proves the truncate was handled before it.
+        write_frame(
+            &mut leader,
+            &ReplFrame::LeoQuery(ReplLeoQuery {
+                instance_id: "tentabus-00000001".to_string(),
+                org_id: ORG.to_string(),
+                topic: TOPIC.to_string(),
+                partition: PART,
+                known_epoch: 1,
+                candidate_epoch: None,
+                isr_shrink_epoch: None,
+                isr_shrink_generation: 0,
+                isr_shrink_seq: 0,
+                leaving_epoch: None,
+            }),
+        )
+        .await
+        .unwrap();
+        match read_frame(&mut leader).await.unwrap() {
+            ReplFrame::LeoReply(r) => assert_eq!(r.leo, 1),
+            other => panic!("expected LeoReply, got {other:?}"),
+        }
+        assert_eq!(
+            (state("br:r:a:0"), state("br:r:b:0")),
+            (Some(7), None),
+            "the mark of the cut batch is gone, the one below it stays"
+        );
+        drop(leader);
+        let _ = handle.await.unwrap();
     }
 
     /// The other half of the epoch fence: a `Truncate` stamped with an epoch

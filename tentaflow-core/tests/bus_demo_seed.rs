@@ -499,6 +499,7 @@ fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &Ins
                     payload: lab_payload(seq, &key),
                     timestamp_ms: now_ms(),
                     schema_id: 0,
+                    seq: None,
                 });
                 seq += 1;
             }
@@ -531,6 +532,7 @@ fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &Ins
                 payload: order_payload(seq),
                 timestamp_ms: now_ms(),
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         println!(
@@ -919,6 +921,7 @@ fn publish_generated(
             payload: payload(seq),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         })
         .collect();
     publish_chunked(svc, ctx, topic, records);
@@ -1123,6 +1126,7 @@ fn seed_clinic_production(svc: &BusService, local_db: &DbPool, db: &DbPool, ctx:
                     ),
                     timestamp_ms: now_ms(),
                     schema_id: 0,
+                    seq: None,
                 }],
             },
         )

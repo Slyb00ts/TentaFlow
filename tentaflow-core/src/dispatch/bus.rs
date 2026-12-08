@@ -7044,6 +7044,7 @@ mod tests {
                             payload: Bytes::from_static(b"r-0"),
                             timestamp_ms: 0,
                             schema_id: 0,
+                            seq: None,
                         }],
                     },
                 )
@@ -7216,6 +7217,7 @@ mod tests {
                                 payload: Bytes::from(format!("p{partition}-r{i}")),
                                 timestamp_ms: 0,
                                 schema_id: 0,
+                                seq: None,
                             })
                             .collect(),
                     },
@@ -7415,6 +7417,7 @@ mod tests {
                     payload: Bytes::from(payload.to_string()),
                     timestamp_ms: 0,
                     schema_id: 0,
+                    seq: None,
                 };
                 svc.publish(
                     &bctx,
@@ -7803,6 +7806,7 @@ mod tests {
                                 payload: Bytes::from(format!("r-{i}")),
                                 timestamp_ms: 0,
                                 schema_id: 0,
+                                seq: None,
                             })
                             .collect(),
                     },
@@ -8037,6 +8041,7 @@ mod tests {
                                 payload: Bytes::from(format!("payload-{i}")),
                                 timestamp_ms: 0,
                                 schema_id: 0,
+                                seq: None,
                             }],
                         },
                     )
@@ -8423,6 +8428,7 @@ mod tests {
                         payload: Bytes::from(format!("payload-{i}")),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -10832,6 +10838,7 @@ mod tests {
                             payload: Bytes::from(payload),
                             timestamp_ms,
                             schema_id: 0,
+                            seq: None,
                         })
                         .collect(),
                 },
@@ -11501,6 +11508,7 @@ mod tests {
                             payload: payload.clone(),
                             timestamp_ms: bus::now_ms(),
                             schema_id: 0,
+                            seq: None,
                         }],
                     },
                 )
@@ -11852,6 +11860,7 @@ mod tests {
                                 payload: Bytes::from_static(failed_payload.as_bytes()),
                                 timestamp_ms: bus::now_ms(),
                                 schema_id: 0,
+                                seq: None,
                             }],
                         },
                     )
@@ -14066,6 +14075,7 @@ mod tests {
                         payload: Bytes::from(payload),
                         timestamp_ms: 1_000,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )

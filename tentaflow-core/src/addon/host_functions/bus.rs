@@ -548,6 +548,7 @@ pub fn bus_publish_v1(
             payload: Bytes::from(r.payload),
             timestamp_ms: now_ms,
             schema_id: 0,
+            seq: None,
         })
         .collect();
     // Records without an id of their own take the run's (through `bctx`), or,
@@ -1653,6 +1654,7 @@ mod tests {
                         payload: Bytes::from_static(b"instance-a-only"),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )

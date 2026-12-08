@@ -385,6 +385,7 @@ async fn one_correlation_id_follows_a_chain_of_reactive_flows() {
                 payload: Bytes::from(json!({"order": 7}).to_string()),
                 timestamp_ms: 1,
                 schema_id: 0,
+                seq: None,
             }];
             let ids =
                 bus::correlation::settle_records(&mut records, rest_ctx.correlation_id.as_deref());
@@ -626,6 +627,7 @@ async fn a_flow_cannot_publish_where_its_service_account_may_not_write() {
                         payload: Bytes::from(json!({"order": 8}).to_string()),
                         timestamp_ms: 1,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )

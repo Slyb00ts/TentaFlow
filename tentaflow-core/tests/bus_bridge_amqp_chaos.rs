@@ -1530,6 +1530,7 @@ async fn leadership_moves_round_the_cluster_during_traffic_and_the_bridge_on_the
                         payload: payload(0, seq, SIZE),
                         timestamp_ms: now_ms(),
                         schema_id: 0,
+                        seq: None,
                     })
                     .collect();
                 loop {

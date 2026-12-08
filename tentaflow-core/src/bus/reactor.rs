@@ -3018,6 +3018,7 @@ mod tests {
                         payload: Bytes::from(payload),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -3297,6 +3298,7 @@ mod tests {
                 payload: Bytes::from(payload.to_string()),
                 timestamp_ms: 0,
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         blocking(move || {
@@ -4399,6 +4401,7 @@ mod tests {
                         payload: Bytes::from(r#"{"id":2}"#),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -4727,6 +4730,7 @@ mod tests {
                         payload: Bytes::from_static(b"{}"),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -5308,6 +5312,7 @@ mod tests {
                         payload: Bytes::from(json!({"id": id, "p": partition}).to_string()),
                         timestamp_ms: 0,
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )

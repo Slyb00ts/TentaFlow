@@ -69,6 +69,7 @@ fn record(headers: Vec<(&str, Vec<u8>)>, payload: Bytes) -> PublishRecord {
         payload,
         timestamp_ms: now_ms(),
         schema_id: 0,
+        seq: None,
     }
 }
 

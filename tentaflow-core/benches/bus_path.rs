@@ -118,6 +118,7 @@ fn build_records(n: usize, seed: u64, keyed: bool) -> Vec<PublishRecord> {
                 payload: Bytes::from(payload),
                 timestamp_ms: now_ms(),
                 schema_id: 0,
+                seq: None,
             }
         })
         .collect()

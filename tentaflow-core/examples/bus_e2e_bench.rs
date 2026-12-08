@@ -201,6 +201,7 @@ fn run_coordinator() -> anyhow::Result<()> {
             .expect("BusService::instance_id() is always a valid BusInstanceId"),
         org_id: DEFAULT_ORG_ID.to_string(),
         actor: Some("bus-e2e-bench".to_string()),
+        actor_kind: tentaflow_core::auth::actor::ActorKind::User,
         correlation_id: None,
         origin: "bus_e2e_bench".to_string(),
     };
@@ -348,6 +349,7 @@ fn serve_producer(
                 payload: payload.clone(),
                 timestamp_ms,
                 schema_id: 0,
+                seq: None,
             }],
         };
         match svc.publish(ctx, TOPIC, batch) {

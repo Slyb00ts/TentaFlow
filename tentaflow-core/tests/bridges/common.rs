@@ -604,6 +604,7 @@ impl Rig {
                     payload: payload(partition, seq, size),
                     timestamp_ms: now_ms(),
                     schema_id: 0,
+                    seq: None,
                 })
                 .collect();
             // The bus meters publishers: a fast machine hits the quota and is
@@ -844,12 +845,30 @@ impl Rig {
     }
 
     pub fn supervisor_with(&self, config: SupervisorConfig) -> Arc<BridgeSupervisor> {
+        self.supervisor_using(config, KafkaDriverFactory::new())
+    }
+
+    /// A supervisor whose Kafka in routes stop as a crash does: the position
+    /// written when the route opened is all that is left, so the next session
+    /// certainly reads again what the first one wrote.
+    pub fn supervisor_with_crash_stops(&self) -> Arc<BridgeSupervisor> {
+        self.supervisor_using(
+            gate_supervisor_config(),
+            KafkaDriverFactory::with_crash_stops(),
+        )
+    }
+
+    fn supervisor_using(
+        &self,
+        config: SupervisorConfig,
+        kafka: KafkaDriverFactory,
+    ) -> Arc<BridgeSupervisor> {
         let sup = BridgeSupervisor::new(
             self.svc.clone(),
             Arc::new(KindRouter::new(vec![
                 (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
                 (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
-                (BridgeKind::Kafka, Arc::new(KafkaDriverFactory::new())),
+                (BridgeKind::Kafka, Arc::new(kafka)),
             ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),

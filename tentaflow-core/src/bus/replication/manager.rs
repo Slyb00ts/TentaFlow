@@ -7280,6 +7280,17 @@ impl ReplicationManager {
                 let _ = tx.send(Err(RoundTripError::Unsupported));
                 return;
             }
+            // A leader that predates the numbering of a stream's records
+            // would write them as a plain batch: it gets no producer.
+            let mut request = request;
+            if let ReplFrame::ProduceForward(forwarded) = &mut request {
+                if known_features
+                    .get(&node)
+                    .is_some_and(|f| *f & frames::BUS_FEATURE_STREAM_SEQ == 0)
+                {
+                    frames::strip_stream(forwarded);
+                }
+            }
             let outcome = forward_round_trip(
                 transport.as_ref(),
                 &node,
@@ -10189,6 +10200,7 @@ mod tests {
                     partitions: Vec::new(),
                     schema_rejected: 0,
                     schema_dropped: 0,
+                    fenced: 0,
                 }),
                 error: None,
             }

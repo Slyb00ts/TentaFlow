@@ -141,6 +141,7 @@ mod tests {
             payload: Bytes::from_static(b"{}"),
             timestamp_ms: 0,
             schema_id: 0,
+            seq: None,
         }
     }
 

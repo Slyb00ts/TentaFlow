@@ -345,6 +345,8 @@ mod tests {
             rejected: 0,
             dropped: 0,
             loop_dropped,
+            fenced: 0,
+            deduplicated: 0,
             gap_msgs: 0,
             inflight_bytes: 0,
             last_ok_ms: 0,

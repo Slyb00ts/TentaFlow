@@ -94,6 +94,36 @@ pub const BUS_FEATURE_COMMIT_FORWARD: u32 = 1 << 3;
 /// (`ReplicationCoordinator::node_bridge_support`).
 pub const BUS_FEATURE_BRIDGES: u32 = 1 << 4;
 
+/// `bus_features` bit: this node's `ProduceForward` handler understands
+/// `ForwardRecord::seq` and the per-record deduplication of a bridge stream
+/// (`PublishRecord::seq`). A leader without it would take the records as a
+/// plain batch, so a stream is only forwarded to a node that has the bit
+/// (`strip_stream`); to the others the records go with no producer, and a
+/// replay after a crash may repeat them.
+pub const BUS_FEATURE_STREAM_SEQ: u32 = 1 << 5;
+
+/// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
+/// forwarded write: the producer and the numbers of the records.
+/// Only a write that carries numbered records is a stream; an ordinary
+/// idempotent publish keeps its producer (the batch idempotency of an older
+/// leader is the same as before).
+pub fn strip_stream(request: &mut ProduceForward) {
+    let numbered = request
+        .groups
+        .iter()
+        .flat_map(|group| &group.records)
+        .any(|record| record.seq.is_some());
+    if !numbered {
+        return;
+    }
+    request.producer = None;
+    for group in &mut request.groups {
+        for record in &mut group.records {
+            record.seq = None;
+        }
+    }
+}
+
 /// What a node must advertise to lead a topic of a spread (`BusService::
 /// create_topic`) and to take part in moving leaders: the nodes that do not
 /// lead a topic hand it their writes, stateless reads and leadership
@@ -103,8 +133,10 @@ pub const BUS_FEATURES_FORWARDING: u32 =
     BUS_FEATURE_PRODUCE_FORWARD | BUS_FEATURE_CONSUME_FORWARD | BUS_FEATURE_TRANSFER_FORWARD;
 
 /// Every feature bit this build advertises.
-pub const LOCAL_BUS_FEATURES: u32 =
-    BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD | BUS_FEATURE_BRIDGES;
+pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
+    | BUS_FEATURE_COMMIT_FORWARD
+    | BUS_FEATURE_BRIDGES
+    | BUS_FEATURE_STREAM_SEQ;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -690,6 +722,9 @@ pub struct ForwardRecord {
     pub payload: serde_bytes::ByteBuf,
     pub timestamp_ms: i64,
     pub schema_id: u32,
+    /// `PublishRecord::seq`; absent from a sender that predates it.
+    #[serde(default)]
+    pub seq: Option<u64>,
 }
 
 /// The records the forwarding node routed to one partition.
@@ -766,6 +801,10 @@ pub struct ForwardResult {
     pub partitions: Vec<ForwardAck>,
     pub schema_rejected: u32,
     pub schema_dropped: u32,
+    /// Records dropped because their source stream is on a newer epoch
+    /// (`PublishResult::fenced`); `0` from a leader that predates it.
+    #[serde(default)]
+    pub fenced: u32,
 }
 
 /// A refused or failed forwarded publish. `code` is the stable
@@ -1554,12 +1593,38 @@ mod tests {
                     payload: serde_bytes::ByteBuf::from(vec![0u8, 255, 7]),
                     timestamp_ms: -5,
                     schema_id: 9,
+                    seq: Some(77),
                 }],
             }],
             reply_within_ms: 7_000,
             topic_generation: 41,
             partitions: 3,
         }
+    }
+
+    /// A leader without `BUS_FEATURE_STREAM_SEQ` gets the records with no
+    /// producer and no numbers: a plain write, never a half-understood stream.
+    #[test]
+    fn strip_stream_removes_the_producer_and_the_numbers() {
+        let mut request = forward_request();
+        request.producer = Some(ForwardProducer {
+            producer_id: "br:r:00:0".into(),
+            epoch: 1,
+            base_seq: 77,
+        });
+        assert_ne!(LOCAL_BUS_FEATURES & BUS_FEATURE_STREAM_SEQ, 0);
+        assert_eq!(BUS_FEATURES_FORWARDING & BUS_FEATURE_STREAM_SEQ, 0);
+        strip_stream(&mut request);
+        assert!(request.producer.is_none());
+        assert!(request
+            .groups
+            .iter()
+            .flat_map(|g| &g.records)
+            .all(|r| r.seq.is_none()));
+        assert_eq!(
+            request.groups[0].records[0].payload.as_ref(),
+            &[0u8, 255, 7]
+        );
     }
 
     #[tokio::test]
@@ -1581,6 +1646,7 @@ mod tests {
                 }],
                 schema_rejected: 0,
                 schema_dropped: 0,
+                fenced: 3,
             }),
             error: None,
         };
@@ -1706,7 +1772,10 @@ mod tests {
         );
         assert_eq!(
             LOCAL_BUS_FEATURES,
-            BUS_FEATURES_FORWARDING | BUS_FEATURE_COMMIT_FORWARD | BUS_FEATURE_BRIDGES
+            BUS_FEATURES_FORWARDING
+                | BUS_FEATURE_COMMIT_FORWARD
+                | BUS_FEATURE_BRIDGES
+                | BUS_FEATURE_STREAM_SEQ
         );
         assert_eq!(BUS_FEATURE_BRIDGES, 1 << 4);
     }

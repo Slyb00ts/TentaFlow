@@ -25,8 +25,8 @@ pub use error::{BusError, Result};
 pub use index::{OffsetEntry, OffsetIndex, TimeEntry, TimeIndex};
 pub use meta::PartitionMeta;
 pub use partition::{
-    AppendResult, Durability, HwTracking, Partition, PartitionReader, RawBatch, SealedSegmentInfo,
-    WeakPartition,
+    AppendResult, AssignedHook, Durability, HwTracking, Partition, PartitionReader, RawBatch,
+    SealedSegmentInfo, WeakPartition,
 };
 pub use segment::{RecoveredBatch, RollPolicy, Segment};
 

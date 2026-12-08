@@ -4095,6 +4095,8 @@ mod in_routes {
         unwritable: AtomicBool,
         news: Mutex<Option<CursorRecord>>,
         loads: AtomicUsize,
+        /// What `mark_epoch` answers: the highest epoch of the topic's marks.
+        marks: std::sync::atomic::AtomicU32,
     }
 
     impl Memory {
@@ -4147,6 +4149,10 @@ mod in_routes {
 
         async fn tail_epoch(&self, _: &str) -> Result<Option<CursorRecord>, CursorStoreError> {
             Ok(self.news.lock().take())
+        }
+
+        async fn mark_epoch(&self, _: &str) -> Result<u32, CursorStoreError> {
+            Ok(self.marks.load(Ordering::SeqCst))
         }
     }
 
@@ -4522,6 +4528,54 @@ mod in_routes {
         assert_eq!(rig.cursor.loads.load(Ordering::SeqCst), 1);
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert_eq!(rig.cursor.last().positions[0].next_offset, 4);
+    }
+
+    /// A route opens above the epoch the marks of its streams already have, or
+    /// the topic would fence what it writes; one that is at or above them keeps
+    /// its epoch and writes nothing at the open.
+    #[tokio::test]
+    async fn a_route_opens_above_the_epoch_of_its_marks() {
+        let at_open = |saved: Option<CursorRecord>, marks: u32| async move {
+            let fake = Fake::with("orders", vec![log_of(0..3)]);
+            let cursor = Arc::new(Memory::default());
+            cursor.marks.store(marks, Ordering::SeqCst);
+            if let Some(record) = saved {
+                cursor.saved.lock().push(record);
+            }
+            let before = cursor.saved.lock().len();
+            let rig = Rig::over(
+                fake,
+                cursor,
+                orders(json!({"start": "earliest"})),
+                limits(),
+            );
+            rig.take(3).await;
+            let last = rig.cursor.saved.lock().last().map(|r| r.epoch);
+            let written = rig.cursor.saved.lock().len() - before;
+            (last, written)
+        };
+        let saved = |epoch| CursorRecord::new("r1", epoch, vec![pos("orders", 0, 0)], 1);
+        // Lost cursor, marks at 3: epoch 4, written at the open.
+        assert_eq!(at_open(None, 3).await, (Some(4), 1));
+        // No marks: epoch 1 as before.
+        assert_eq!(at_open(None, 0).await, (Some(1), 1));
+        // A cursor below the marks is brought above them and written.
+        assert_eq!(at_open(Some(saved(1)), 3).await, (Some(4), 1));
+        // A cursor at the marks keeps its epoch: nothing is written.
+        assert_eq!(at_open(Some(saved(3)), 3).await, (Some(3), 0));
+    }
+
+    /// A session that is gone has no tokens: the pump must not hold its
+    /// messages back as if the cursor had no newer epoch.
+    #[tokio::test]
+    async fn a_route_without_a_session_counts_as_moved() {
+        let fake = Fake::with("orders", vec![log_of(0..3)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        assert!(rig.state.epoch_moved("r1").await, "no session yet");
+        rig.take(3).await;
+        assert!(!rig.state.epoch_moved("r1").await, "a live session, no news");
+        rig.state.release(&rig.route).await;
+        assert!(rig.state.epoch_moved("r1").await, "the session ended");
     }
 
     #[tokio::test]

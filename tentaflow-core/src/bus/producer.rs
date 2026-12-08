@@ -20,8 +20,15 @@
 // the WRONG org's offset (see `key`'s doc for the failure mode this
 // avoids).
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use dashmap::DashMap;
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+
+use super::replication::frames::ReplProducerMark;
 
 use super::codec::{decode, encode};
 use super::BusServiceError;
@@ -47,7 +54,20 @@ struct SeqRecord {
     epoch: u32,
     last_seq: u64,
     offset: u64,
+    /// The partition count of the topic when the mark was saved (`0`: not
+    /// known, a mark of an older build or of a replica). A per-record stream
+    /// routes by its numbers, so a changed count is worth a log line.
+    #[serde(default)]
+    partitions: u32,
 }
+
+/// Batches kept per partition for the replication feeders to read their
+/// producer marks from. A feeder that is further behind ships its older
+/// batches without a mark (a replay may then repeat them after a failover).
+const OUTBOUND_MARKS_PER_PARTITION: usize = 256;
+
+type OutboundKey = (String, String, u32);
+pub type OutboundRing = Arc<Mutex<VecDeque<(u64, ReplProducerMark)>>>;
 
 pub struct ProducerSeqStore {
     db: Database,
@@ -59,6 +79,14 @@ pub struct ProducerSeqStore {
     /// outside tests, so the check on `record`'s hot path is one relaxed
     /// atomic load that never fires in production.
     force_next_record_failure: std::sync::atomic::AtomicBool,
+    /// Held across the read and the write of a mark, so two writers of one
+    /// stream cannot move it backwards between them.
+    merge: Mutex<()>,
+    /// The marks of the batches this node appended, by partition and base
+    /// offset, for `ReplicationManager` feeders (`outbound_mark`). Filled by
+    /// the partition's writer thread at the moment the offset is assigned,
+    /// so a feeder that can see the batch can see its mark.
+    outbound: DashMap<OutboundKey, OutboundRing>,
 }
 
 impl ProducerSeqStore {
@@ -67,6 +95,8 @@ impl ProducerSeqStore {
             db: db.clone(),
             keyspace: db.keyspace(PRODUCER_SEQ_KEYSPACE, KeyspaceCreateOptions::default)?,
             force_next_record_failure: std::sync::atomic::AtomicBool::new(false),
+            merge: Mutex::new(()),
+            outbound: DashMap::new(),
         })
     }
 
@@ -150,6 +180,51 @@ impl ProducerSeqStore {
         Ok(CheckOutcome::Fresh)
     }
 
+    /// The state of one source stream on one partition, for the exact
+    /// per-record filter (PLAN-M5 18.5, variant B): the same fjall lookup as
+    /// `check`, answered in terms of records instead of a whole batch.
+    /// - a strictly older epoch is `Fenced`: every record of the call is
+    ///   dropped, never written and never dead-lettered;
+    /// - the same epoch yields the `last_seq` mark: records numbered at or
+    ///   below it were written already, with `offset` where the mark's last
+    ///   batch landed;
+    /// - no mark, or a newer epoch (a deliberate move of the source
+    ///   position), is `Open { last_seq: None, .. }`: everything passes.
+    pub fn stream_state(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        identity: &ProducerIdentity,
+    ) -> Result<StreamState, BusServiceError> {
+        let key = Self::key(org_id, topic, partition, &identity.producer_id);
+        let Some(bytes) = self.keyspace.get(&key)? else {
+            return Ok(StreamState::Open {
+                last_seq: None,
+                offset: 0,
+                partitions: 0,
+            });
+        };
+        let existing: SeqRecord = decode(bytes.as_ref())?;
+        Ok(if identity.epoch < existing.epoch {
+            StreamState::Fenced {
+                current_epoch: existing.epoch,
+            }
+        } else if identity.epoch == existing.epoch {
+            StreamState::Open {
+                last_seq: Some(existing.last_seq),
+                offset: existing.offset,
+                partitions: existing.partitions,
+            }
+        } else {
+            StreamState::Open {
+                last_seq: None,
+                offset: 0,
+                partitions: 0,
+            }
+        })
+    }
+
     /// Records the `(epoch, seq) -> offset` mapping after a batch was
     /// actually appended to the engine. Split from `check` because the
     /// offset is only known once `Partition::append_batch` returns.
@@ -160,6 +235,35 @@ impl ProducerSeqStore {
         partition: u32,
         identity: &ProducerIdentity,
         offset: u64,
+    ) -> Result<(), BusServiceError> {
+        self.record_seq(
+            org_id,
+            topic,
+            partition,
+            identity,
+            identity.base_seq,
+            offset,
+            0,
+        )
+    }
+
+    /// `record` with the mark given explicitly: the highest source number
+    /// among the records of a per-record batch, which is not the batch's
+    /// `base_seq`. The mark only ever moves forward: a newer epoch replaces
+    /// an older one, and within an epoch a higher number replaces a lower
+    /// one, so a late or repeated write cannot bring a record back that the
+    /// mark already covers. `partitions` is the topic's partition count now
+    /// (`0`: unknown).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_seq(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        identity: &ProducerIdentity,
+        last_seq: u64,
+        offset: u64,
+        partitions: u32,
     ) -> Result<(), BusServiceError> {
         if self
             .force_next_record_failure
@@ -172,11 +276,138 @@ impl ProducerSeqStore {
         let key = Self::key(org_id, topic, partition, &identity.producer_id);
         let record = SeqRecord {
             epoch: identity.epoch,
-            last_seq: identity.base_seq,
+            last_seq,
             offset,
+            partitions,
         };
+        let _guard = self.merge.lock();
+        if let Some(bytes) = self.keyspace.get(&key)? {
+            let existing: SeqRecord = decode(bytes.as_ref())?;
+            let ahead = existing.epoch > record.epoch
+                || (existing.epoch == record.epoch && existing.last_seq >= record.last_seq);
+            if ahead {
+                return Ok(());
+            }
+        }
         self.keyspace.insert(&key, encode(&record)?)?;
         Ok(())
+    }
+
+    /// Removes every mark of `(org_id, topic, partition)` whose batch starts
+    /// at or above `new_leo`, after the log of the partition was cut back to
+    /// it (a leader's `Truncate`, or the cut to the committed offset at a
+    /// reopen), and the outbound marks of those batches with them. A mark
+    /// above the log would make a replay skip records that are no longer
+    /// there: deleting one can only repeat a record, never lose it. Returns
+    /// the number of marks removed.
+    pub fn retract_to(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        new_leo: u64,
+    ) -> Result<usize, BusServiceError> {
+        let mut prefix = Vec::with_capacity(org_id.len() + topic.len() + 7);
+        prefix.extend_from_slice(org_id.as_bytes());
+        prefix.push(SEP);
+        prefix.extend_from_slice(topic.as_bytes());
+        prefix.push(SEP);
+        prefix.extend_from_slice(&partition.to_be_bytes());
+        prefix.push(SEP);
+        // The ring first, in memory: a database error below must not leave
+        // the mark of a cut batch to ship with the next one.
+        if let Some(ring) = self
+            .outbound
+            .get(&(org_id.to_string(), topic.to_string(), partition))
+        {
+            ring.lock()
+                .retain(|(base_offset, _)| *base_offset < new_leo);
+        }
+        let _guard = self.merge.lock();
+        let mut doomed: Vec<Vec<u8>> = Vec::new();
+        for entry in self.keyspace.prefix(&prefix) {
+            let (key, value) = entry.into_inner()?;
+            let record: SeqRecord = decode(value.as_ref())?;
+            if record.offset >= new_leo {
+                doomed.push(key.to_vec());
+            }
+        }
+        let n = doomed.len();
+        for key in doomed {
+            self.keyspace.remove(key)?;
+        }
+        if n > 0 {
+            // Like the group offsets a truncate retracts: durable before the
+            // cut is acknowledged, or a crash brings the marks back.
+            self.db.persist(PersistMode::SyncData)?;
+        }
+        Ok(n)
+    }
+
+    /// The highest epoch of any mark whose producer id starts with
+    /// `producer_prefix` on `topic`: where a route's new epoch has to start
+    /// above, when its cursor is gone but its marks are not.
+    pub fn max_epoch(
+        &self,
+        org_id: &str,
+        topic: &str,
+        producer_prefix: &str,
+    ) -> Result<u32, BusServiceError> {
+        let mut prefix = org_id.as_bytes().to_vec();
+        prefix.push(SEP);
+        prefix.extend_from_slice(topic.as_bytes());
+        prefix.push(SEP);
+        // `partition (4 bytes) SEP` sits between the topic and the producer id.
+        let id_at = prefix.len() + 5;
+        let mut highest = 0;
+        for entry in self.keyspace.prefix(&prefix) {
+            let (key, value) = entry.into_inner()?;
+            if key.len() >= id_at && key[id_at..].starts_with(producer_prefix.as_bytes()) {
+                let record: SeqRecord = decode(value.as_ref())?;
+                highest = highest.max(record.epoch);
+            }
+        }
+        Ok(highest)
+    }
+
+    /// The ring of outbound marks of one partition, made if it is not there.
+    /// Resolved by the caller, so the writer thread's hook only pushes.
+    pub fn outbound_ring(&self, org_id: &str, topic: &str, partition: u32) -> OutboundRing {
+        self.outbound
+            .entry((org_id.to_string(), topic.to_string(), partition))
+            .or_default()
+            .clone()
+    }
+
+    /// Notes the mark of the batch at `base_offset` in `ring`: called once the
+    /// batch has landed, before a feeder can see it (`AssignedHook`).
+    pub fn push_outbound(ring: &OutboundRing, base_offset: u64, mark: ReplProducerMark) {
+        let mut ring = ring.lock();
+        if ring.len() >= OUTBOUND_MARKS_PER_PARTITION {
+            ring.pop_front();
+        }
+        ring.push_back((base_offset, mark));
+    }
+
+    /// The mark of the batch at `base_offset`, if this node appended it with
+    /// a producer identity and it is still among the last few. Not removed
+    /// by the read: every follower of the partition ships the batch.
+    pub fn outbound_mark(
+        &self,
+        org_id: &str,
+        topic: &str,
+        partition: u32,
+        base_offset: u64,
+    ) -> Option<ReplProducerMark> {
+        let ring = self
+            .outbound
+            .get(&(org_id.to_string(), topic.to_string(), partition))?
+            .clone();
+        let ring = ring.lock();
+        ring.iter()
+            .rev()
+            .find(|(offset, _)| *offset == base_offset)
+            .map(|(_, mark)| mark.clone())
     }
 
     /// Deletes one producer's sequence on `(org_id, topic, partition)` - a
@@ -235,6 +466,8 @@ impl ProducerSeqStore {
         for k in keys {
             self.keyspace.remove(k)?;
         }
+        self.outbound
+            .retain(|(org, name, _), _| !(org == org_id && name == topic));
         if n > 0 {
             self.db.persist(PersistMode::SyncData)?;
         }
@@ -259,11 +492,28 @@ impl ProducerSeqStore {
         for k in keys {
             self.keyspace.remove(k)?;
         }
+        self.outbound.retain(|(org, _, _), _| org != org_id);
         if n > 0 {
             self.db.persist(PersistMode::SyncData)?;
         }
         Ok(n)
     }
+}
+
+/// What `ProducerSeqStore::stream_state` found for one source stream on one
+/// partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamState {
+    /// `partitions`: the topic's partition count when the mark was saved
+    /// (`0`: not known).
+    Open {
+        last_seq: Option<u64>,
+        offset: u64,
+        partitions: u32,
+    },
+    Fenced {
+        current_epoch: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +542,113 @@ mod tests {
             epoch,
             base_seq: seq,
         }
+    }
+
+    fn mark(store: &ProducerSeqStore, id: &str, epoch: u32, seq: u64, offset: u64) {
+        store
+            .record_seq("o", "t", 0, &identity(id, epoch, 0), seq, offset, 4)
+            .unwrap();
+    }
+
+    fn last_seq(store: &ProducerSeqStore, id: &str, epoch: u32) -> Option<u64> {
+        match store
+            .stream_state("o", "t", 0, &identity(id, epoch, 0))
+            .unwrap()
+        {
+            StreamState::Open { last_seq, .. } => last_seq,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// A late or repeated write cannot move a mark back: a newer epoch wins,
+    /// then the higher number.
+    #[test]
+    fn a_mark_only_moves_forward() {
+        let (_dir, db) = temp_db();
+        let store = ProducerSeqStore::open(&db).unwrap();
+        mark(&store, "s", 1, 10, 100);
+        mark(&store, "s", 1, 4, 40);
+        assert_eq!(last_seq(&store, "s", 1), Some(10));
+        mark(&store, "s", 1, 12, 120);
+        assert_eq!(last_seq(&store, "s", 1), Some(12));
+        mark(&store, "s", 2, 1, 130);
+        assert_eq!(last_seq(&store, "s", 2), Some(1));
+        mark(&store, "s", 1, 99, 140);
+        assert_eq!(
+            last_seq(&store, "s", 2),
+            Some(1),
+            "an older epoch cannot come back"
+        );
+    }
+
+    #[test]
+    fn retract_to_drops_only_the_marks_at_or_above_the_cut() {
+        let (_dir, db) = temp_db();
+        let store = ProducerSeqStore::open(&db).unwrap();
+        mark(&store, "low", 1, 5, 10);
+        mark(&store, "edge", 1, 6, 20);
+        mark(&store, "high", 1, 7, 30);
+        store
+            .record_seq("o", "t", 1, &identity("other-partition", 1, 0), 9, 99, 4)
+            .unwrap();
+        assert_eq!(store.retract_to("o", "t", 0, 20).unwrap(), 2);
+        assert_eq!(
+            (
+                last_seq(&store, "low", 1),
+                last_seq(&store, "edge", 1),
+                last_seq(&store, "high", 1)
+            ),
+            (Some(5), None, None)
+        );
+        let other = store
+            .stream_state("o", "t", 1, &identity("other-partition", 1, 0))
+            .unwrap();
+        assert!(matches!(
+            other,
+            StreamState::Open {
+                last_seq: Some(9),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn max_epoch_looks_at_the_producers_of_one_route_only() {
+        let (_dir, db) = temp_db();
+        let store = ProducerSeqStore::open(&db).unwrap();
+        mark(&store, "br:r1:aa:0", 3, 1, 1);
+        mark(&store, "br:r1:aa:1", 5, 1, 1);
+        mark(&store, "br:r2:aa:0", 9, 1, 1);
+        assert_eq!(store.max_epoch("o", "t", "br:r1:").unwrap(), 5);
+        assert_eq!(store.max_epoch("o", "t", "br:r3:").unwrap(), 0);
+    }
+
+    /// The ring is bounded, is read without being emptied (every follower of
+    /// the partition ships the batch) and is cut with the log.
+    #[test]
+    fn outbound_marks_are_bounded_shared_and_retracted() {
+        let (_dir, db) = temp_db();
+        let store = ProducerSeqStore::open(&db).unwrap();
+        let outbound = |offset: u64| ReplProducerMark {
+            producer_id: "s".to_string(),
+            epoch: 1,
+            base_offset: offset,
+            base_seq: offset,
+        };
+        let ring = store.outbound_ring("o", "t", 0);
+        for offset in 0..(OUTBOUND_MARKS_PER_PARTITION as u64 + 10) {
+            ProducerSeqStore::push_outbound(&ring, offset, outbound(offset));
+        }
+        assert!(
+            store.outbound_mark("o", "t", 0, 5).is_none(),
+            "the oldest left"
+        );
+        let last = OUTBOUND_MARKS_PER_PARTITION as u64 + 9;
+        assert_eq!(store.outbound_mark("o", "t", 0, last), Some(outbound(last)));
+        assert_eq!(store.outbound_mark("o", "t", 0, last), Some(outbound(last)));
+        store.retract_to("o", "t", 0, last).unwrap();
+        assert!(store.outbound_mark("o", "t", 0, last).is_none());
+        assert!(store.outbound_mark("o", "t", 0, last - 1).is_some());
     }
 
     #[test]

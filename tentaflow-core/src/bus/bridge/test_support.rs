@@ -483,6 +483,7 @@ impl Fixture {
                 payload: Bytes::from(p.to_string()),
                 timestamp_ms,
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         sync(|| {

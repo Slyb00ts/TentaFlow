@@ -1137,6 +1137,7 @@ async fn leadership_moves_round_the_cluster_in_a_loop_and_the_bridge_on_the_lead
                         payload: payload(0, seq, SIZE),
                         timestamp_ms: now_ms(),
                         schema_id: 0,
+                        seq: None,
                     })
                     .collect();
                 loop {
@@ -1356,6 +1357,7 @@ async fn the_loss_of_the_leader_node_is_replaced_and_the_pump_resumes_within_15_
                         payload: payload(0, seq, SIZE),
                         timestamp_ms: now_ms(),
                         schema_id: 0,
+                        seq: None,
                     })
                     .collect();
                 loop {
