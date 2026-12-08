@@ -411,6 +411,18 @@ Tests: the `tentaflow-core` mock broker (`kafka_tests::connection::a_hung_leader
 and `a_produce_without_an_answer_times_out_and_the_next_one_gets_a_new_connection`; the poisoning itself is
 `Messenger::poison`, tested in `messenger.rs`.
 
+## P13: poison only the fetch connection of one partition client
+
+Files: `src/client/partition.rs` (`PartitionClient::poison_fetch_connection`).
+
+P12 fails the connection a partition client **writes** to (`current_broker`, the pooled one). A fetch runs on the
+dedicated connection of P8 (`fetch_broker`), so a fetch without an answer was cut by its timeout and then P12 failed
+the produces in flight on the pooled connection of the same broker, while the hung fetch connection stayed in the
+slot. `poison_fetch_connection` does P12's work for the fetch slot only: the requests in flight on it fail, it is
+forgotten, and the next fetch connects again. `poison_connection` is unchanged and stays for produce and list offsets.
+
+Tests: the `tentaflow-core` mock broker (`kafka_tests::connection::a_fetch_without_an_answer_leaves_a_produce_in_flight_alone`).
+
 ## Live check
 
 `tests/tentaflow_live.rs`, against Apache Kafka 4.4.0 (KRaft, single node, `auto.create.topics.enable=true`):

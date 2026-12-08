@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use rskafka::client::partition::{Compression, PartitionClient, UnknownTopicHandling};
+use rskafka::client::partition::{Compression, OffsetAt, PartitionClient, UnknownTopicHandling};
 use rskafka::client::{BrokerInfo, Client, TopicAuthorizedOperations};
-use rskafka::record::Record;
+use rskafka::record::{Record, RecordAndOffset};
 use tokio::time::Instant;
 
 use super::super::driver::{DriverError, DriverSpec};
@@ -66,6 +66,31 @@ impl TopicView {
             rights: info.operations.map(|ops| (ops.can_read(), ops.can_write())),
         }
     }
+}
+
+/// What one fetch brought.
+#[derive(Debug)]
+pub struct Fetched {
+    pub records: Vec<RecordAndOffset>,
+    pub high_watermark: i64,
+    /// Where to read on: past the last batch of the answer, the batches that
+    /// hold no record (transaction markers) included.
+    pub next_offset: i64,
+}
+
+/// Whether the client of a partition should be made again after `failure`: it
+/// holds the leader and the fetch connection, and these answers say either is
+/// not good any more.
+fn stale_client(failure: &Failure) -> bool {
+    matches!(
+        failure.root_cause(),
+        Failure::Net(NetFault::Timeout | NetFault::Network)
+            | Failure::Closed
+            | Failure::Protocol
+            | Failure::NotLeaderOrFollower
+            | Failure::LeaderNotAvailable
+            | Failure::UnknownTopicOrPartition
+    )
 }
 
 pub struct Connection {
@@ -187,21 +212,7 @@ impl Connection {
         compression: Compression,
     ) -> Result<(), Failure> {
         let deadline = Instant::now() + self.request_timeout;
-        // Boxed: the futures of rskafka's retry loops nest deep enough to
-        // overflow the layout queries of the compiler through the pump's own.
-        let found =
-            tokio::time::timeout_at(deadline, Box::pin(self.partition_client(topic, partition)))
-                .await;
-        let client = match found {
-            Ok(Ok(client)) => client,
-            Ok(Err(e)) => return Err(self.failed(failure_of(&e))),
-            Err(_) => {
-                // The leader is looked up through the metadata connection.
-                self.client
-                    .drop_metadata_connection("the leader lookup got no answer");
-                return Err(Failure::Net(NetFault::Timeout));
-            }
-        };
+        let client = self.client_by(deadline, topic, partition).await?;
         let sent =
             tokio::time::timeout_at(deadline, Box::pin(client.produce(records, compression))).await;
         match sent {
@@ -222,6 +233,103 @@ impl Connection {
                     .lock()
                     .remove(&(topic.to_string(), partition));
                 client.poison_connection("a produce got no answer");
+                Err(Failure::Net(NetFault::Timeout))
+            }
+        }
+    }
+
+    /// The client of a partition, found before `deadline`. A lookup that got
+    /// no answer takes the metadata connection with it, which serves it.
+    async fn client_by(
+        &self,
+        deadline: Instant,
+        topic: &str,
+        partition: i32,
+    ) -> Result<Arc<PartitionClient>, Failure> {
+        // Boxed: the futures of rskafka's retry loops nest deep enough to
+        // overflow the layout queries of the compiler through the pump's own.
+        let found =
+            tokio::time::timeout_at(deadline, Box::pin(self.partition_client(topic, partition)))
+                .await;
+        match found {
+            Ok(Ok(client)) => Ok(client),
+            Ok(Err(e)) => Err(self.failed(failure_of(&e))),
+            Err(_) => {
+                self.client
+                    .drop_metadata_connection("the leader lookup got no answer");
+                Err(Failure::Net(NetFault::Timeout))
+            }
+        }
+    }
+
+    fn forget_partition(&self, topic: &str, partition: i32) {
+        self.partitions
+            .lock()
+            .remove(&(topic.to_string(), partition));
+    }
+
+    /// Reads from one partition: waits up to `max_wait` at the broker for
+    /// the first bytes and takes at most `max_bytes` (the broker may send one
+    /// batch above it). The fetch connection belongs to the client of the
+    /// partition, so a hung one costs this partition only: it is dropped with
+    /// the client, and the others read on.
+    pub async fn fetch(
+        &self,
+        topic: &str,
+        partition: i32,
+        offset: i64,
+        max_bytes: i32,
+        max_wait: Duration,
+    ) -> Result<Fetched, Failure> {
+        let deadline = Instant::now() + self.request_timeout + max_wait;
+        let client = self.client_by(deadline, topic, partition).await?;
+        let wait_ms = i32::try_from(max_wait.as_millis()).unwrap_or(i32::MAX);
+        let range = 1..max_bytes.saturating_add(1);
+        match tokio::time::timeout_at(deadline, Box::pin(client.fetch(offset, range, wait_ms)))
+            .await
+        {
+            Ok(Ok(fetched)) => Ok(Fetched {
+                records: fetched.records,
+                high_watermark: fetched.high_watermark,
+                next_offset: fetched.next_offset,
+            }),
+            Ok(Err(e)) => {
+                let failure = failure_of(&e);
+                if stale_client(&failure) {
+                    self.forget_partition(topic, partition);
+                }
+                Err(failure)
+            }
+            Err(_) => {
+                self.forget_partition(topic, partition);
+                client.poison_fetch_connection("a fetch got no answer");
+                Err(Failure::Net(NetFault::Timeout))
+            }
+        }
+    }
+
+    /// The offset of one partition at `at` (its start, its end, or the first
+    /// record at a time; -1 for a time after its last record).
+    pub async fn list_offset(
+        &self,
+        topic: &str,
+        partition: i32,
+        at: OffsetAt,
+    ) -> Result<i64, Failure> {
+        let deadline = Instant::now() + self.request_timeout;
+        let client = self.client_by(deadline, topic, partition).await?;
+        match tokio::time::timeout_at(deadline, Box::pin(client.get_offset(at))).await {
+            Ok(Ok(offset)) => Ok(offset),
+            Ok(Err(e)) => {
+                let failure = failure_of(&e);
+                if stale_client(&failure) {
+                    self.forget_partition(topic, partition);
+                }
+                Err(failure)
+            }
+            Err(_) => {
+                self.forget_partition(topic, partition);
+                client.poison_connection("an offset request got no answer");
                 Err(Failure::Net(NetFault::Timeout))
             }
         }

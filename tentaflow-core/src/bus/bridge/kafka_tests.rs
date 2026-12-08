@@ -1226,6 +1226,10 @@ mod connection {
         produce_answer: Arc<AtomicI32>,
         /// The Produce requests received.
         produced: Arc<AtomicUsize>,
+        /// Once set, a Fetch or ListOffsets request is never answered.
+        hang_reads: Arc<AtomicBool>,
+        /// The Fetch requests received.
+        fetched: Arc<AtomicUsize>,
         /// The `throttle_time_ms` a Produce answer carries.
         produce_throttle: Arc<AtomicI32>,
         /// How long a Produce answer is held back, in milliseconds.
@@ -1250,8 +1254,14 @@ mod connection {
     fn api_versions_response(metadata_max: i16) -> Vec<u8> {
         // v3: error, compact array of (key, min, max, tags), throttle, tags.
         let mut body = 0i16.to_be_bytes().to_vec();
-        body.push(4); // three entries, compact length is count + 1
-        for (key, min, max) in [(18i16, 0i16, 3i16), (3, 0, metadata_max), (0, 3, 7)] {
+        body.push(6); // five entries, compact length is count + 1
+        for (key, min, max) in [
+            (18i16, 0i16, 3i16),
+            (3, 0, metadata_max),
+            (0, 3, 7),
+            (1, 4, 4),
+            (2, 0, 3),
+        ] {
             for n in [key, min, max] {
                 body.extend(n.to_be_bytes());
             }
@@ -1360,6 +1370,52 @@ mod connection {
         body
     }
 
+    /// The topic and partition a Fetch (v4) or ListOffsets (v3) request is
+    /// about, after the header and the fixed fields of the version.
+    fn asked_partition(request: &[u8], fixed: usize) -> (String, i32, usize) {
+        let client_id = i16::from_be_bytes([request[8], request[9]]).max(0) as usize;
+        let mut at = 10 + client_id + fixed + 4; // fixed fields, topic count
+        let name_len = i16::from_be_bytes([request[at], request[at + 1]]) as usize;
+        let name = String::from_utf8_lossy(&request[at + 2..at + 2 + name_len]).to_string();
+        at += 2 + name_len + 4; // name, partition count
+        let index = i32::from_be_bytes(request[at..at + 4].try_into().unwrap());
+        (name, index, at + 4)
+    }
+
+    /// The answer to a Fetch request: the partition is empty and ends at 9.
+    fn fetch_response(request: &[u8]) -> Vec<u8> {
+        // replica, max wait, min bytes, max bytes, isolation.
+        let (name, index, _) = asked_partition(request, 4 + 4 + 4 + 4 + 1);
+        let mut body = 0i32.to_be_bytes().to_vec();
+        body.extend(1i32.to_be_bytes());
+        put_string(&mut body, &name);
+        body.extend(1i32.to_be_bytes());
+        body.extend(index.to_be_bytes());
+        body.extend(0i16.to_be_bytes());
+        body.extend(9i64.to_be_bytes()); // high watermark
+        body.extend(9i64.to_be_bytes()); // last stable offset
+        body.extend(0i32.to_be_bytes()); // aborted transactions
+        body.extend(0i32.to_be_bytes()); // records
+        body
+    }
+
+    /// The answer to a ListOffsets request: the partition starts at 3 and
+    /// ends at 9.
+    fn list_offsets_response(request: &[u8]) -> Vec<u8> {
+        // replica, isolation.
+        let (name, index, at) = asked_partition(request, 4 + 1);
+        let at_time = i64::from_be_bytes(request[at..at + 8].try_into().unwrap());
+        let mut body = 0i32.to_be_bytes().to_vec();
+        body.extend(1i32.to_be_bytes());
+        put_string(&mut body, &name);
+        body.extend(1i32.to_be_bytes());
+        body.extend(index.to_be_bytes());
+        body.extend(0i16.to_be_bytes());
+        body.extend((-1i64).to_be_bytes());
+        body.extend((if at_time == -2 { 3i64 } else { 9 }).to_be_bytes());
+        body
+    }
+
     /// What a mock broker does with the Produce requests it gets.
     #[derive(Clone)]
     struct ProduceBehavior {
@@ -1369,12 +1425,20 @@ mod connection {
         count: Arc<AtomicUsize>,
     }
 
+    /// What a mock broker does with Fetch and ListOffsets requests.
+    #[derive(Clone)]
+    struct ReadBehavior {
+        hang: Arc<AtomicBool>,
+        fetched: Arc<AtomicUsize>,
+    }
+
     async fn serve_connection(
         mut stream: TcpStream,
         brokers: Vec<(i32, String, i32)>,
         topics: Vec<MockTopic>,
         hang_metadata: Arc<AtomicBool>,
         produce: ProduceBehavior,
+        reads: ReadBehavior,
         metadata_max: i16,
     ) {
         loop {
@@ -1411,6 +1475,15 @@ mod connection {
                         ),
                     }
                 }
+                1 | 2 if reads.hang.load(Ordering::SeqCst) => {
+                    std::future::pending::<()>().await;
+                    return;
+                }
+                1 => {
+                    reads.fetched.fetch_add(1, Ordering::SeqCst);
+                    fetch_response(&request)
+                }
+                2 => list_offsets_response(&request),
                 _ => return,
             };
             let mut frame = ((body.len() + 4) as i32).to_be_bytes().to_vec();
@@ -1455,6 +1528,12 @@ mod connection {
         let produced = Arc::new(AtomicUsize::new(0));
         let produce_throttle = Arc::new(AtomicI32::new(0));
         let produce_delay = Arc::new(AtomicU64::new(0));
+        let hang_reads = Arc::new(AtomicBool::new(false));
+        let fetched = Arc::new(AtomicUsize::new(0));
+        let reads = ReadBehavior {
+            hang: hang_reads.clone(),
+            fetched: fetched.clone(),
+        };
         let behavior = ProduceBehavior {
             answer: produce_answer.clone(),
             throttle: produce_throttle.clone(),
@@ -1472,6 +1551,7 @@ mod connection {
                         topics.clone(),
                         hang.clone(),
                         behavior.clone(),
+                        reads.clone(),
                         metadata_max,
                     ));
                 }
@@ -1483,6 +1563,8 @@ mod connection {
             hang_metadata,
             produce_answer,
             produced,
+            hang_reads,
+            fetched,
             produce_throttle,
             produce_delay,
             task,
@@ -1525,6 +1607,7 @@ mod connection {
             secrets: BTreeMap::from([("password".to_string(), BridgeSecret::new("pw".into()))]),
             addresses: Vec::new(),
             env,
+            cursor: None,
         }
     }
 
@@ -1580,9 +1663,9 @@ mod connection {
         let broker = mock(itself, cluster()).await;
         let driver = connect(&plain_spec(broker.port)).await.unwrap();
         assert_eq!(driver.protocol().as_deref(), Some("kafka"));
-        assert!(driver.route_ready(&out_route("r", json!({}))));
-        driver.close().await;
+        // No session: an in route is not established before `receive` opens it.
         assert!(!driver.route_ready(&out_route("r", json!({}))));
+        driver.close().await;
     }
 
     #[tokio::test]
@@ -1614,9 +1697,11 @@ mod connection {
 
     #[tokio::test]
     async fn a_name_that_does_not_resolve_is_transient() {
+        // Room for the system resolver to answer: see the test of a broker
+        // that announces such a name.
         let spec = spec_for(
             &["no-such-broker.invalid:9092".to_string()],
-            json!({}),
+            json!({"connect_timeout_ms": 8000}),
             json!({}),
             NodeEnvironment::Dev,
         );
@@ -1856,7 +1941,18 @@ mod connection {
             cluster(),
         )
         .await;
-        let driver = connect(&plain_spec(broker.port)).await.unwrap();
+        // The lookup of a name that does not exist is the system resolver's,
+        // and on a laptop it can take more than the one second the other
+        // tests give a connect: a lookup that is too slow is `timeout` (right
+        // for the driver), so this test gives the connect room to be answered
+        // (still below the 10 s of `CHECK_DEADLINE`).
+        let spec = spec_for(
+            &[format!("127.0.0.1:{}", broker.port)],
+            json!({"connect_timeout_ms": 8000}),
+            json!({}),
+            NodeEnvironment::Dev,
+        );
+        let driver = connect(&spec).await.unwrap();
         let fault = driver.check_endpoints().await.unwrap_err();
         assert_eq!(fault.endpoint, "kafka-2.internal.invalid:9092");
         assert_eq!(fault.error.code, "address_unresolved");
@@ -1991,6 +2087,124 @@ mod connection {
         super::super::kafka::conn::Connection::open(spec, &settings, false)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_offsets_and_a_fetch_of_a_partition_are_answered_by_the_wire() {
+        use rskafka::client::partition::OffsetAt;
+        let broker = mock(itself, cluster()).await;
+        let connection = open_connection(&plain_spec(broker.port)).await;
+        assert_eq!(
+            connection
+                .list_offset("orders", 1, OffsetAt::Earliest)
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            connection
+                .list_offset("orders", 1, OffsetAt::Latest)
+                .await
+                .unwrap(),
+            9
+        );
+        let fetched = connection
+            .fetch("orders", 1, 9, 65_536, Duration::from_millis(10))
+            .await
+            .unwrap();
+        assert!(fetched.records.is_empty());
+        assert_eq!((fetched.high_watermark, fetched.next_offset), (9, 9));
+        assert_eq!(broker.fetched.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_fetch_without_an_answer_times_out_and_the_next_one_gets_a_new_connection() {
+        use rskafka::client::partition::OffsetAt;
+        let broker = mock(itself, cluster()).await;
+        let connection = open_connection(&plain_spec(broker.port)).await;
+        connection
+            .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
+            .await
+            .unwrap();
+        let connections = broker.accepted.load(Ordering::SeqCst);
+
+        broker.hang_reads.store(true, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        let failure = connection
+            .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
+            .await
+            .unwrap_err();
+        assert_eq!(failure, Failure::Net(NetFault::Timeout));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let failure = connection
+            .list_offset("orders", 0, OffsetAt::Latest)
+            .await
+            .unwrap_err();
+        assert_eq!(failure, Failure::Net(NetFault::Timeout));
+
+        // The old connections are stuck on what was never answered.
+        broker.hang_reads.store(false, Ordering::SeqCst);
+        connection
+            .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
+            .await
+            .unwrap();
+        assert_eq!(
+            connection
+                .list_offset("orders", 0, OffsetAt::Latest)
+                .await
+                .unwrap(),
+            9
+        );
+        assert!(broker.accepted.load(Ordering::SeqCst) > connections);
+    }
+
+    #[tokio::test]
+    async fn a_fetch_without_an_answer_leaves_a_produce_in_flight_alone() {
+        use rskafka::client::partition::Compression;
+        let broker = mock(itself, cluster()).await;
+        let connection = Arc::new(open_connection(&plain_spec(broker.port)).await);
+        let record = || rskafka::record::Record {
+            key: None,
+            value: Some(b"x".to_vec()),
+            headers: std::collections::BTreeMap::new(),
+            timestamp: rskafka::chrono::Utc::now(),
+        };
+        // Both connections of the partition exist.
+        connection
+            .produce("orders", 0, vec![record()], Compression::NoCompression)
+            .await
+            .unwrap();
+        connection
+            .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
+            .await
+            .unwrap();
+
+        // The fetch never gets an answer (it times out after a second); the
+        // produce is sent 0.3 s later and answered after 0.9 s, so it is in
+        // flight when the fetch gives up, and answered before its own limit.
+        broker.hang_reads.store(true, Ordering::SeqCst);
+        broker.produce_delay.store(900, Ordering::SeqCst);
+        let fetch = tokio::spawn({
+            let connection = connection.clone();
+            async move {
+                connection
+                    .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let produced = connection
+            .produce("orders", 0, vec![record()], Compression::NoCompression)
+            .await;
+        assert_eq!(
+            fetch.await.unwrap().unwrap_err(),
+            Failure::Net(NetFault::Timeout)
+        );
+        assert_eq!(
+            produced,
+            Ok(()),
+            "the produce was not failed with the fetch"
+        );
     }
 
     #[tokio::test]
@@ -2203,26 +2417,6 @@ mod connection {
         assert!(started.elapsed() < Duration::from_millis(1800));
         assert_eq!(fault.endpoint, format!("127.0.0.1:{silent}"));
         assert_eq!(fault.error.code, "timeout");
-    }
-
-    // ---- the driver before receiving exists ----------------------------------
-
-    #[tokio::test]
-    async fn the_in_route_calls_say_they_are_not_ready() {
-        let broker = mock(itself, cluster()).await;
-        let driver = connect(&plain_spec(broker.port)).await.unwrap();
-        let r = out_route("r", json!({"topic": "orders"}));
-        let limits = super::super::driver::ReceiveLimits {
-            max_messages: 1,
-            max_bytes: 1,
-            wait: Duration::from_millis(1),
-        };
-        let error = driver.receive(&r, limits).await.unwrap_err();
-        assert_eq!(
-            (error.class, error.code.as_str(), error.scope),
-            (ErrorClass::Config, "kafka_not_ready", ErrorScope::Route)
-        );
-        assert!(driver.ack(&r, &[]).await.is_ok());
     }
 
     // ---- the connection test ----------------------------------------------
@@ -3662,6 +3856,1126 @@ mod out_routes {
             .unwrap();
         assert_eq!(result, vec![permanent(PERMANENT_TOPIC_NOT_FOUND); 4200]);
         assert_eq!(out.cached_topics(), 4096);
+    }
+}
+
+// =============================================================================
+// The in routes (wave K4), against a scripted source and a cursor in memory
+// =============================================================================
+
+mod in_routes {
+    use std::collections::{BTreeMap, HashMap, VecDeque};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use parking_lot::Mutex;
+    use rskafka::chrono::{TimeZone, Utc};
+    use rskafka::client::partition::OffsetAt;
+    use rskafka::record::{Record, RecordAndOffset};
+    use serde_json::{json, Value};
+
+    use super::super::cursor_store::{
+        merge, CursorPosition, CursorRecord, CursorStore, CursorStoreError, Loaded,
+    };
+    use super::super::driver::{
+        AckToken, DriverError, DriverRoute, ErrorClass, ErrorScope, InMessage, ReceiveLimits,
+    };
+    use super::super::kafka::conn::{Fetched, TopicView};
+    use super::super::kafka::inbound::{InLimits, InState, Source, CHUNK};
+    use super::super::kafka::Failure;
+    use super::super::net::NetFault;
+
+    const BIG: usize = 1 << 30;
+
+    struct PartitionLog {
+        /// The offset of the first record kept.
+        first: i64,
+        records: Vec<Record>,
+        /// Control records (transaction markers) after the last record.
+        markers: i64,
+    }
+
+    impl PartitionLog {
+        fn latest(&self) -> i64 {
+            self.first + self.records.len() as i64 + self.markers
+        }
+    }
+
+    fn record_with(value: Option<&str>, ts_ms: i64) -> Record {
+        Record {
+            key: Some(b"k".to_vec()),
+            value: value.map(|v| v.as_bytes().to_vec()),
+            headers: BTreeMap::new(),
+            timestamp: Utc.timestamp_millis_opt(ts_ms).unwrap(),
+        }
+    }
+
+    /// Records `v<n>` at second `n` for each n of `numbers`.
+    fn log_of(numbers: std::ops::Range<usize>) -> PartitionLog {
+        PartitionLog {
+            first: numbers.start as i64,
+            records: numbers
+                .map(|n| record_with(Some(&format!("v{n}")), n as i64 * 1000))
+                .collect(),
+            markers: 0,
+        }
+    }
+
+    type Change = Box<dyn FnOnce(&mut PartitionLog) + Send>;
+
+    #[derive(Default)]
+    struct Fake {
+        topics: Mutex<BTreeMap<String, Vec<PartitionLog>>>,
+        denied: Mutex<Vec<String>>,
+        failures: Mutex<HashMap<(String, i32), VecDeque<Failure>>>,
+        /// What the broker's log goes through before the next fetch of a
+        /// partition (retention, the topic made again).
+        before_fetch: Mutex<HashMap<(String, i32), Change>>,
+        fetches: Mutex<Vec<(String, i32, i64, i32)>>,
+    }
+
+    impl Fake {
+        fn with(topic: &str, partitions: Vec<PartitionLog>) -> Arc<Self> {
+            let fake = Arc::new(Self::default());
+            fake.topics.lock().insert(topic.to_string(), partitions);
+            fake
+        }
+
+        fn append(&self, topic: &str, partition: usize, numbers: std::ops::Range<usize>) {
+            let mut topics = self.topics.lock();
+            let log = &mut topics.get_mut(topic).unwrap()[partition];
+            for n in numbers {
+                log.records
+                    .push(record_with(Some(&format!("v{n}")), n as i64 * 1000));
+            }
+        }
+
+        fn script(&self, topic: &str, partition: i32, failures: Vec<Failure>) {
+            self.failures
+                .lock()
+                .insert((topic.to_string(), partition), failures.into());
+        }
+
+        fn before_next_fetch(
+            &self,
+            topic: &str,
+            partition: i32,
+            change: impl FnOnce(&mut PartitionLog) + Send + 'static,
+        ) {
+            self.before_fetch
+                .lock()
+                .insert((topic.to_string(), partition), Box::new(change));
+        }
+
+        fn fetched(&self) -> usize {
+            self.fetches.lock().len()
+        }
+    }
+
+    #[async_trait]
+    impl Source for Fake {
+        async fn topics(&self, topics: Vec<String>) -> Result<Vec<TopicView>, Failure> {
+            let found = self.topics.lock();
+            let denied = self.denied.lock();
+            Ok(topics
+                .into_iter()
+                .map(|name| match found.get(&name) {
+                    None => TopicView {
+                        topic: name,
+                        failure: Some(Failure::UnknownTopicOrPartition),
+                        partitions: 0,
+                        rights: None,
+                    },
+                    Some(partitions) => TopicView {
+                        partitions: partitions.len(),
+                        rights: Some((!denied.contains(&name), true)),
+                        topic: name,
+                        failure: None,
+                    },
+                })
+                .collect())
+        }
+
+        async fn offset(&self, topic: &str, partition: i32, at: OffsetAt) -> Result<i64, Failure> {
+            let topics = self.topics.lock();
+            let log = topics
+                .get(topic)
+                .and_then(|p| p.get(partition as usize))
+                .ok_or(Failure::UnknownTopicOrPartition)?;
+            Ok(match at {
+                OffsetAt::Earliest => log.first,
+                OffsetAt::Latest => log.latest(),
+                OffsetAt::Timestamp(at) => log
+                    .records
+                    .iter()
+                    .position(|r| r.timestamp >= at)
+                    .map_or(-1, |i| log.first + i as i64),
+            })
+        }
+
+        async fn fetch(
+            &self,
+            topic: &str,
+            partition: i32,
+            offset: i64,
+            max_bytes: i32,
+            max_wait: Duration,
+        ) -> Result<Fetched, Failure> {
+            self.fetches
+                .lock()
+                .push((topic.to_string(), partition, offset, max_bytes));
+            let key = (topic.to_string(), partition);
+            if let Some(change) = self.before_fetch.lock().remove(&key) {
+                let mut topics = self.topics.lock();
+                change(&mut topics.get_mut(topic).unwrap()[partition as usize]);
+            }
+            if let Some(failure) = self
+                .failures
+                .lock()
+                .get_mut(&key)
+                .and_then(VecDeque::pop_front)
+            {
+                return Err(failure);
+            }
+            let (records, high_watermark, data_end) = {
+                let topics = self.topics.lock();
+                let log = topics
+                    .get(topic)
+                    .and_then(|p| p.get(partition as usize))
+                    .ok_or(Failure::UnknownTopicOrPartition)?;
+                if offset < log.first || offset > log.latest() {
+                    return Err(Failure::OffsetOutOfRange);
+                }
+                let mut records = Vec::new();
+                let mut bytes = 0usize;
+                for (i, record) in log
+                    .records
+                    .iter()
+                    .enumerate()
+                    .skip((offset - log.first) as usize)
+                {
+                    if !records.is_empty() && bytes >= max_bytes as usize {
+                        break;
+                    }
+                    bytes += record.approximate_size();
+                    records.push(RecordAndOffset {
+                        record: record.clone(),
+                        offset: log.first + i as i64,
+                    });
+                }
+                (records, log.latest(), log.first + log.records.len() as i64)
+            };
+            if records.is_empty() {
+                tokio::time::sleep(max_wait).await;
+            }
+            let read_to = records.last().map_or(offset, |r| r.offset + 1);
+            // What is past the last record are markers: a fetch that has the
+            // last record read through them.
+            let next_offset = if read_to >= data_end {
+                high_watermark
+            } else {
+                read_to
+            };
+            Ok(Fetched {
+                records,
+                high_watermark,
+                next_offset,
+            })
+        }
+    }
+
+    /// The cursor topic as a list: what is saved stays for the next driver.
+    #[derive(Default)]
+    struct Memory {
+        saved: Mutex<Vec<CursorRecord>>,
+        lost: AtomicBool,
+        unreadable: AtomicBool,
+        unwritable: AtomicBool,
+        news: Mutex<Option<CursorRecord>>,
+        loads: AtomicUsize,
+    }
+
+    impl Memory {
+        fn last(&self) -> CursorRecord {
+            self.saved
+                .lock()
+                .last()
+                .cloned()
+                .expect("something was saved")
+        }
+
+        fn next_offsets(&self) -> Vec<(String, i32, i64)> {
+            self.last()
+                .positions
+                .into_iter()
+                .map(|p| (p.topic, p.partition, p.next_offset))
+                .collect()
+        }
+    }
+
+    #[async_trait]
+    impl CursorStore for Memory {
+        async fn load(&self, route_id: &str) -> Result<Loaded, CursorStoreError> {
+            self.loads.fetch_add(1, Ordering::SeqCst);
+            if self.lost.load(Ordering::SeqCst) {
+                return Err(CursorStoreError::Lost);
+            }
+            if self.unreadable.load(Ordering::SeqCst) {
+                return Err(CursorStoreError::Unavailable("down".into()));
+            }
+            let saved = self.saved.lock();
+            let mut live: Vec<CursorRecord> = Vec::new();
+            for record in saved.iter().filter(|r| r.route_id == route_id) {
+                if record.removed {
+                    live.clear();
+                } else {
+                    live.push(record.clone());
+                }
+            }
+            Ok(merge(&live).map_or(Loaded::Fresh, Loaded::Saved))
+        }
+
+        async fn save(&self, record: &CursorRecord) -> Result<(), CursorStoreError> {
+            if self.unwritable.load(Ordering::SeqCst) {
+                return Err(CursorStoreError::Unavailable("down".into()));
+            }
+            self.saved.lock().push(record.clone());
+            Ok(())
+        }
+
+        async fn tail_epoch(&self, _: &str) -> Result<Option<CursorRecord>, CursorStoreError> {
+            Ok(self.news.lock().take())
+        }
+    }
+
+    fn pos(topic: &str, partition: i32, next_offset: i64) -> CursorPosition {
+        CursorPosition {
+            topic: topic.to_string(),
+            partition,
+            next_offset,
+            last_ts_ms: 0,
+        }
+    }
+
+    fn limits() -> InLimits {
+        let mut limits = InLimits::new(
+            1 << 20,
+            Duration::from_millis(20),
+            Duration::from_secs(3600),
+            "127.0.0.1",
+        );
+        limits.write_every = Duration::from_millis(20);
+        limits.write_per_partition = Duration::ZERO;
+        limits.retry_delays = [Duration::from_millis(5), Duration::from_millis(5)];
+        limits
+    }
+
+    struct Rig {
+        state: InState,
+        source: Arc<Fake>,
+        cursor: Arc<Memory>,
+        route: DriverRoute,
+    }
+
+    impl Rig {
+        fn new(source: Arc<Fake>, external: Value) -> Self {
+            Self::over(source, Arc::new(Memory::default()), external, limits())
+        }
+
+        /// A driver on a cursor that other drivers have written to.
+        fn over(source: Arc<Fake>, cursor: Arc<Memory>, external: Value, limits: InLimits) -> Self {
+            Self {
+                state: InState::new(limits, Some(cursor.clone())),
+                source,
+                cursor,
+                route: DriverRoute {
+                    route_id: "r1".to_string(),
+                    external,
+                },
+            }
+        }
+
+        fn restarted(&self, external: Value) -> Self {
+            Self::over(self.source.clone(), self.cursor.clone(), external, limits())
+        }
+
+        async fn receive(
+            &self,
+            max_messages: usize,
+            max_bytes: usize,
+        ) -> Result<Vec<InMessage>, DriverError> {
+            let source: Arc<dyn Source> = self.source.clone();
+            let limits = ReceiveLimits {
+                max_messages,
+                max_bytes,
+                wait: Duration::from_millis(100),
+            };
+            self.state.receive(&source, &self.route, limits).await
+        }
+
+        /// Receives until `want` messages are in, without acknowledging.
+        async fn take(&self, want: usize) -> Vec<InMessage> {
+            let mut got = Vec::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while got.len() < want {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{} of {want} messages in time",
+                    got.len()
+                );
+                got.extend(self.receive(1000, BIG).await.unwrap());
+            }
+            got
+        }
+
+        fn ack(&self, messages: &[InMessage]) {
+            let tokens: Vec<AckToken> = messages.iter().map(|m| m.token).collect();
+            self.state.settle(&self.route, &tokens);
+        }
+
+        /// The error `receive` ends up with, within a few seconds.
+        async fn error(&self) -> DriverError {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match self.receive(10, BIG).await {
+                    Err(e) => return e,
+                    Ok(_) => assert!(tokio::time::Instant::now() < deadline, "no error in time"),
+                }
+            }
+        }
+    }
+
+    fn ids(messages: &[InMessage]) -> Vec<String> {
+        messages.iter().map(|m| m.src_id.clone()).collect()
+    }
+
+    fn offsets(messages: &[InMessage]) -> Vec<i64> {
+        messages
+            .iter()
+            .map(|m| m.src_id.rsplit('/').next().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    fn partition_of(message: &InMessage) -> usize {
+        message.src_id.split('/').nth(1).unwrap().parse().unwrap()
+    }
+
+    fn orders(extra: Value) -> Value {
+        let mut external = json!({"topics": ["orders"]});
+        external
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().cloned().unwrap_or_default());
+        external
+    }
+
+    fn shape(e: &DriverError) -> (ErrorClass, ErrorScope, &str) {
+        (e.class, e.scope, e.code.as_str())
+    }
+
+    // ---- where a route starts ----------------------------------------------
+
+    #[tokio::test]
+    async fn the_start_rule_picks_the_start_the_end_or_the_first_record_after_a_time() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        assert_eq!(offsets(&rig.take(10).await), (0..10).collect::<Vec<_>>());
+
+        // 5.5 s: the first record at or after it is the one of second 6.
+        let rig = Rig::new(
+            fake.clone(),
+            orders(json!({"start": "timestamp", "start_timestamp_ms": 5500})),
+        );
+        assert_eq!(offsets(&rig.take(4).await), vec![6, 7, 8, 9]);
+
+        // After the last record there is none: the end, so nothing old.
+        let rig = Rig::new(
+            fake.clone(),
+            orders(json!({"start": "timestamp", "start_timestamp_ms": 600_000})),
+        );
+        assert!(rig.receive(10, BIG).await.unwrap().is_empty());
+        fake.append("orders", 0, 10..11);
+        assert_eq!(offsets(&rig.take(1).await), vec![10]);
+
+        let rig = Rig::new(fake.clone(), orders(json!({})));
+        assert!(rig.receive(10, BIG).await.unwrap().is_empty());
+        fake.append("orders", 0, 11..13);
+        assert_eq!(offsets(&rig.take(2).await), vec![11, 12]);
+    }
+
+    #[tokio::test]
+    async fn the_resolved_start_is_saved_before_the_first_message() {
+        let fake = Fake::with("orders", vec![log_of(0..10), log_of(0..4)]);
+        let rig = Rig::new(fake.clone(), orders(json!({})));
+        // Nothing to read at the end, and the end is already written.
+        assert!(rig.receive(10, BIG).await.unwrap().is_empty());
+        assert_eq!(
+            rig.cursor.next_offsets(),
+            vec![("orders".to_string(), 0, 10), ("orders".to_string(), 1, 4)]
+        );
+        assert_eq!(rig.cursor.last().epoch, 1);
+        assert_eq!(rig.cursor.saved.lock().len(), 1);
+
+        // A message that comes in later does not move what was written.
+        fake.append("orders", 0, 10..12);
+        rig.take(2).await;
+        assert_eq!(rig.cursor.saved.lock()[0].positions[0].next_offset, 10);
+    }
+
+    #[tokio::test]
+    async fn a_partition_the_saved_picture_lacks_starts_at_its_beginning() {
+        let fake = Fake::with("orders", vec![log_of(0..5), log_of(0..4)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 3, vec![pos("orders", 0, 3)], 1));
+        let rig = Rig::over(fake.clone(), cursor, orders(json!({})), limits());
+        let got = rig.take(6).await;
+        let mut per_partition = [vec![], vec![]];
+        for m in &got {
+            per_partition[partition_of(m)].push(offsets(std::slice::from_ref(m))[0]);
+        }
+        assert_eq!(per_partition[0], vec![3, 4]);
+        assert_eq!(per_partition[1], vec![0, 1, 2, 3]);
+        let saved = rig.cursor.saved.lock()[1].clone();
+        assert_eq!(saved.epoch, 3, "the epoch of the saved picture goes on");
+        assert_eq!(saved.positions.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_partition_that_appears_while_the_route_runs_is_read_from_its_beginning() {
+        let fake = Fake::with("orders", vec![log_of(0..3)]);
+        let mut fast = limits();
+        fast.metadata_refresh = Duration::from_millis(40);
+        let rig = Rig::over(
+            fake.clone(),
+            Arc::new(Memory::default()),
+            orders(json!({"start": "earliest"})),
+            fast,
+        );
+        assert_eq!(rig.take(3).await.len(), 3);
+        fake.topics
+            .lock()
+            .get_mut("orders")
+            .unwrap()
+            .push(log_of(0..2));
+        let got = rig.take(2).await;
+        assert_eq!(ids(&got), vec!["orders/1/0", "orders/1/1"]);
+        assert!(rig
+            .cursor
+            .next_offsets()
+            .contains(&("orders".to_string(), 1, 0)));
+    }
+
+    // ---- the position ------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_position_moves_on_an_ack_and_a_restart_goes_on_from_it() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        let batch = rig.receive(5, BIG).await.unwrap();
+        assert_eq!(offsets(&batch), vec![0, 1, 2, 3, 4]);
+        // Three of the five are in TentaBus.
+        rig.ack(&batch[..3]);
+        let at = rig.state.positions(&rig.route);
+        assert_eq!((at[0].next_offset, at[0].high_watermark), (3, 10));
+        assert_eq!(at[0].last_ts_ms, 2000);
+
+        // The release writes what was reached, though the interval has not run.
+        rig.state.release(&rig.route).await;
+        assert_eq!(
+            rig.cursor.next_offsets(),
+            vec![("orders".to_string(), 0, 3)]
+        );
+        assert!(rig.state.positions(&rig.route).is_empty());
+
+        // Two it handed out and nobody acknowledged come again.
+        let again = rig.restarted(orders(json!({"start": "latest"})));
+        assert_eq!(offsets(&again.take(7).await), (3..10).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn what_an_older_session_handed_out_means_nothing_to_a_new_one() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let first = rig.receive(2, BIG).await.unwrap();
+        rig.state.release(&rig.route).await;
+        let second = rig.receive(2, BIG).await.unwrap();
+        assert_eq!(offsets(&first), offsets(&second));
+
+        rig.ack(&first);
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 0);
+        rig.ack(&second);
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 2);
+        // The same tokens a second time change nothing.
+        rig.ack(&second);
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 2);
+    }
+
+    #[tokio::test]
+    async fn closing_writes_the_positions_and_discarding_writes_a_tombstone() {
+        let fake = Fake::with("orders", vec![log_of(0..4)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(4).await;
+        rig.ack(&got);
+        rig.state.close().await;
+        assert_eq!(
+            rig.cursor.next_offsets(),
+            vec![("orders".to_string(), 0, 4)]
+        );
+
+        rig.state.discard(&rig.route).await;
+        assert!(rig.cursor.last().removed);
+        // A route made again under the id starts fresh.
+        assert_eq!(rig.cursor.load("r1").await.unwrap(), Loaded::Fresh);
+    }
+
+    #[tokio::test]
+    async fn the_cursor_is_written_after_a_change_and_once_in_a_while_without_one() {
+        let fake = Fake::with("orders", vec![log_of(0..6)]);
+        let mut fast = limits();
+        fast.keep_alive = Duration::from_millis(300);
+        let rig = Rig::over(
+            fake,
+            Arc::new(Memory::default()),
+            orders(json!({"start": "earliest"})),
+            fast,
+        );
+        let got = rig.take(6).await;
+        assert_eq!(rig.cursor.saved.lock().len(), 1, "written at the open");
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(rig.cursor.saved.lock().len(), 1, "nothing changed");
+
+        rig.ack(&got[..2]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(rig.cursor.saved.lock().len(), 2);
+        assert_eq!(rig.cursor.last().positions[0].next_offset, 2);
+
+        // Without a change: after the keep-alive interval, and not before.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let count = rig.cursor.saved.lock().len();
+        assert!((3..=4).contains(&count), "{count} writes");
+    }
+
+    #[tokio::test]
+    async fn a_higher_epoch_in_the_cursor_replaces_the_position_of_a_running_route() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let first = rig.take(10).await;
+        rig.ack(&first);
+        // Let the write of that ack go out first.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let before = rig.cursor.saved.lock().len();
+
+        // An administrator moves the route back to offset 2.
+        let moved = CursorRecord::new("r1", 2, vec![pos("orders", 0, 2)], 99);
+        rig.cursor.saved.lock().push(moved.clone());
+        *rig.cursor.news.lock() = Some(moved);
+        let got = rig.take(8).await;
+        assert_eq!(offsets(&got), (2..10).collect::<Vec<_>>());
+        // What the old session had reached is not written over the move.
+        assert!(rig.cursor.saved.lock()[before..]
+            .iter()
+            .all(|r| r.epoch >= 2));
+        // The tokens of the old session are void.
+        rig.ack(&first);
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 2);
+    }
+
+    #[tokio::test]
+    async fn a_cursor_that_cannot_be_written_holds_back_new_records_and_is_no_error_of_receive() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        let first = rig.receive(4, BIG).await.unwrap();
+        assert!(rig.state.fault(&rig.route).is_none());
+        rig.cursor.unwritable.store(true, Ordering::SeqCst);
+        rig.ack(&first);
+        // The write fails: seen beside `receive`, which answers nothing new
+        // (and no error) although six records are buffered.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while rig.state.fault(&rig.route).is_none() {
+            assert!(tokio::time::Instant::now() < deadline, "no fault in time");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let fault = rig.state.fault(&rig.route).unwrap();
+        assert_eq!(
+            shape(&fault),
+            (ErrorClass::Transient, ErrorScope::Route, "cursor_write")
+        );
+        assert!(!rig.state.ready(&rig.route));
+        for _ in 0..3 {
+            assert_eq!(rig.receive(10, BIG).await.unwrap().len(), 0);
+        }
+        // Not cleared by a receive, a delivered record or `ready`: only by a
+        // write that goes through. The session lives, and the cursor is not
+        // read again.
+        assert!(rig.state.fault(&rig.route).is_some());
+        rig.cursor.unwritable.store(false, Ordering::SeqCst);
+        let rest = rig.take(6).await;
+        assert_eq!(offsets(&rest), (4..10).collect::<Vec<_>>());
+        assert!(rig.state.fault(&rig.route).is_none());
+        assert!(rig.state.ready(&rig.route));
+        assert_eq!(rig.cursor.loads.load(Ordering::SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(rig.cursor.last().positions[0].next_offset, 4);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_saw_a_higher_epoch_writes_nothing_more() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(10).await;
+        let written = rig.cursor.saved.lock().len();
+
+        let moved = CursorRecord::new("r1", 2, vec![pos("orders", 0, 2)], 99);
+        *rig.cursor.news.lock() = Some(moved);
+        // The housekeeping sees it within a write interval ...
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // ... and what this session acknowledges after that, or on release,
+        // is not written over the administrator's epoch.
+        rig.ack(&got);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        rig.state.release(&rig.route).await;
+        rig.state.close().await;
+        assert_eq!(rig.cursor.saved.lock().len(), written);
+        assert!(rig.cursor.saved.lock().iter().all(|r| r.epoch == 1));
+    }
+
+    #[tokio::test]
+    async fn the_position_goes_past_the_markers_that_end_a_partition_once_everything_before_them_is_in(
+    ) {
+        let mut ending_in_markers = log_of(0..3);
+        ending_in_markers.markers = 2;
+        let fake = Fake::with("orders", vec![ending_in_markers]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(3).await;
+        // Handed out, not acknowledged: nothing is skipped.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 0);
+        // Two of three in: the position is behind the third record.
+        rig.ack(&got[..2]);
+        assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 2);
+        // All in: it is past the markers, and nothing is left behind.
+        rig.ack(&got[2..]);
+        let at = rig.state.positions(&rig.route);
+        assert_eq!((at[0].next_offset, at[0].behind()), (5, 0));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(rig.cursor.last().positions[0].next_offset, 5);
+    }
+
+    #[tokio::test]
+    async fn a_gap_found_while_the_save_fails_is_counted_once_when_it_goes_through() {
+        let fake = Fake::with("orders", vec![log_of(5..10)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![pos("orders", 0, 2)], 1));
+        let rig = Rig::over(fake, cursor, orders(json!({})), limits());
+        rig.cursor.unwritable.store(true, Ordering::SeqCst);
+        for _ in 0..3 {
+            assert_eq!(rig.receive(1, BIG).await.unwrap_err().code, "cursor_write");
+        }
+        assert_eq!(
+            rig.state.take_gap(&rig.route),
+            0,
+            "nothing saved, nothing counted"
+        );
+        rig.cursor.unwritable.store(false, Ordering::SeqCst);
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+        assert_eq!(rig.state.take_gap(&rig.route), 3);
+    }
+
+    #[tokio::test]
+    async fn the_positions_say_how_far_each_partition_is_read_and_how_much_is_left() {
+        let fake = Fake::with("orders", vec![log_of(0..6), log_of(0..2)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(8).await;
+        rig.ack(&got[..1]);
+        let positions = rig.state.positions(&rig.route);
+        let behind: u64 = positions.iter().map(|p| p.behind()).sum();
+        assert_eq!(positions.len(), 2);
+        assert_eq!(behind, 7);
+        assert!(rig.state.ready(&rig.route));
+    }
+
+    // ---- what the source lost or made again --------------------------------
+
+    #[tokio::test]
+    async fn a_saved_position_before_the_start_of_the_partition_is_a_counted_gap() {
+        let fake = Fake::with("orders", vec![log_of(5..10)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![pos("orders", 0, 2)], 1));
+        let rig = Rig::over(fake, cursor, orders(json!({})), limits());
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+        assert_eq!(rig.state.take_gap(&rig.route), 3);
+        assert_eq!(rig.state.take_gap(&rig.route), 0, "asked once");
+        // And the position moved to the start, written at once.
+        assert_eq!(rig.cursor.saved.lock()[1].positions[0].next_offset, 5);
+    }
+
+    #[tokio::test]
+    async fn retention_that_passes_the_position_of_a_running_route_is_a_gap_too() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![pos("orders", 0, 2)], 1));
+        // Between the open and the first fetch the broker drops 0..5.
+        fake.before_next_fetch("orders", 0, |log| {
+            log.records.drain(..5);
+            log.first = 5;
+        });
+        let rig = Rig::over(fake, cursor, orders(json!({})), limits());
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+        assert_eq!(rig.state.take_gap(&rig.route), 3);
+    }
+
+    #[tokio::test]
+    async fn a_saved_position_beyond_the_end_of_the_partition_stops_the_route() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![pos("orders", 0, 50)], 1));
+        let rig = Rig::over(fake.clone(), cursor, orders(json!({})), limits());
+        let error = rig.receive(10, BIG).await.unwrap_err();
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+        assert_eq!(fake.fetched(), 0, "nothing was read");
+        // It stays stopped, and nothing was written over the position.
+        assert_eq!(rig.receive(10, BIG).await.unwrap_err().code, "source_reset");
+        assert_eq!(rig.cursor.saved.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_topic_made_again_while_the_route_runs_is_a_reset() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let cursor = Arc::new(Memory::default());
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![pos("orders", 0, 8)], 1));
+        fake.before_next_fetch("orders", 0, |log| *log = log_of(0..4));
+        let rig = Rig::over(fake, cursor, orders(json!({})), limits());
+        let error = rig.error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+        // Opened again, the saved position is still beyond the end.
+        assert_eq!(rig.receive(1, BIG).await.unwrap_err().code, "source_reset");
+    }
+
+    #[tokio::test]
+    async fn a_missing_cursor_after_a_possible_loss_stops_the_route_and_an_unreadable_one_waits() {
+        let fake = Fake::with("orders", vec![log_of(0..3)]);
+        let rig = Rig::new(fake, orders(json!({})));
+        rig.cursor.lost.store(true, Ordering::SeqCst);
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (ErrorClass::Config, ErrorScope::Route, "cursor_lost")
+        );
+        rig.cursor.lost.store(false, Ordering::SeqCst);
+        rig.cursor.unreadable.store(true, Ordering::SeqCst);
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (ErrorClass::Transient, ErrorScope::Route, "cursor_read")
+        );
+        rig.cursor.unreadable.store(false, Ordering::SeqCst);
+        rig.cursor.unwritable.store(true, Ordering::SeqCst);
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (ErrorClass::Transient, ErrorScope::Route, "cursor_write")
+        );
+        assert_eq!(rig.cursor.saved.lock().len(), 0, "no message went out");
+    }
+
+    // ---- the places --------------------------------------------------------
+
+    #[tokio::test]
+    async fn the_topics_are_checked_when_the_route_opens() {
+        let fake = Fake::with("orders", vec![log_of(0..1), log_of(0..1), log_of(0..1)]);
+        let rig = Rig::new(fake.clone(), orders(json!({"max_partitions": 2})));
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (ErrorClass::Config, ErrorScope::Route, "too_many_partitions")
+        );
+
+        let rig = Rig::new(fake.clone(), json!({"topics": ["orders", "nobody"]}));
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (ErrorClass::Config, ErrorScope::Route, "topic_not_found")
+        );
+
+        fake.denied.lock().push("orders".to_string());
+        let rig = Rig::new(fake, orders(json!({})));
+        assert_eq!(
+            shape(&rig.receive(1, BIG).await.unwrap_err()),
+            (
+                ErrorClass::Config,
+                ErrorScope::Route,
+                "topic_not_authorized"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_topic_that_goes_away_stops_the_route_until_it_is_there_again() {
+        let fake = Fake::with("orders", vec![log_of(0..2)]);
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        let first = rig.take(2).await;
+        rig.ack(&first);
+        fake.script("orders", 0, vec![Failure::UnknownTopicOrPartition]);
+        // The fetch is told to look again once more: a quiet partition.
+        fake.append("orders", 0, 2..3);
+        let error = rig.error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "topic_not_found")
+        );
+        // The position stays with the cursor and the next open goes on.
+        assert_eq!(rig.cursor.last().positions[0].next_offset, 2);
+        assert_eq!(offsets(&rig.take(1).await), vec![2]);
+    }
+
+    // ---- failures of the connection ----------------------------------------
+
+    #[tokio::test]
+    async fn the_third_failed_fetch_in_a_row_is_reported_and_one_is_ridden_out() {
+        let network = || Failure::Net(NetFault::Network);
+        let route = |failures: Vec<Failure>| {
+            let fake = Fake::with("orders", vec![log_of(0..3)]);
+            fake.script("orders", 0, failures);
+            Rig::new(fake, orders(json!({"start": "earliest"})))
+        };
+
+        let rig = route(vec![network()]);
+        assert_eq!(rig.take(3).await.len(), 3, "one failure costs a pause");
+
+        let error = route(vec![network(), network(), network()]).error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Transient, ErrorScope::Connection, "network")
+        );
+
+        // A broker that is busy changing leaders keeps the connection.
+        let error = route(vec![Failure::NotLeaderOrFollower; 3]).error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Transient, ErrorScope::Route, "not_leader")
+        );
+
+        // A login the broker refuses ends it at once.
+        let error = route(vec![Failure::SaslAuthenticationFailed]).error().await;
+        assert_eq!(error.class, ErrorClass::Auth);
+    }
+
+    // ---- the budget and the turns ------------------------------------------
+
+    #[tokio::test]
+    async fn no_fetch_is_sent_while_the_route_holds_its_budget() {
+        let value = "x".repeat(1000);
+        let fake = Fake::with(
+            "orders",
+            vec![PartitionLog {
+                first: 0,
+                records: (0..300)
+                    .map(|n| record_with(Some(&value), n * 1000))
+                    .collect(),
+                markers: 0,
+            }],
+        );
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        // A budget of 5 KB, and a first fetch of 64 KB (the least it asks).
+        let mut taken = rig.receive(1000, 5000).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(fake.fetched(), 1, "the queue is over the budget");
+
+        // Settle what is handed out, and the fetches go on.
+        let mut seen = 0;
+        while taken.len() < 300 {
+            rig.ack(&taken[seen..]);
+            seen = taken.len();
+            taken.extend(rig.receive(1000, 5000).await.unwrap());
+        }
+        assert!(fake.fetched() > 1);
+        assert_eq!(offsets(&taken), (0..300).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn the_budget_bounds_the_fetches_of_all_the_partitions_together() {
+        let value = "x".repeat(1000);
+        let full = || PartitionLog {
+            first: 0,
+            records: (0..300)
+                .map(|n| record_with(Some(&value), n * 1000))
+                .collect(),
+            markers: 0,
+        };
+        let fake = Fake::with("orders", vec![full(), full(), full()]);
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        // 30 KB for three partitions: the share of one is far below the
+        // least a fetch asks for (64 KB), so each asks for that.
+        let mut taken = rig.receive(1000, 30_000).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let sent = fake.fetches.lock().clone();
+        assert!(sent.len() <= 3, "{} fetches over the budget", sent.len());
+        assert!(sent.iter().all(|(_, _, _, max_bytes)| *max_bytes == 65_536));
+
+        // Settled, the room comes back and every partition is read to its end.
+        let mut seen = 0;
+        while taken.len() < 900 {
+            rig.ack(&taken[seen..]);
+            seen = taken.len();
+            taken.extend(rig.receive(1000, 30_000).await.unwrap());
+        }
+        let mut per_partition = [0usize; 3];
+        for m in &taken {
+            per_partition[partition_of(m)] += 1;
+        }
+        assert_eq!(per_partition, [300, 300, 300]);
+    }
+
+    #[tokio::test]
+    async fn partitions_are_taken_in_turn_in_chunks_that_stay_whole() {
+        let fake = Fake::with(
+            "orders",
+            vec![log_of(0..600), log_of(0..600), log_of(0..600)],
+        );
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        // A look that takes nothing: everything is in the queues after it.
+        assert!(rig.receive(0, BIG).await.unwrap().is_empty());
+
+        let runs = |messages: &[InMessage]| -> Vec<(usize, usize)> {
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            for m in messages {
+                match runs.last_mut() {
+                    Some((p, n)) if *p == partition_of(m) => *n += 1,
+                    _ => runs.push((partition_of(m), 1)),
+                }
+            }
+            runs
+        };
+        let round = rig.receive(2000, BIG).await.unwrap();
+        assert_eq!(runs(&round), vec![(0, CHUNK), (1, CHUNK), (2, CHUNK)]);
+        let round = rig.receive(2000, BIG).await.unwrap();
+        assert_eq!(runs(&round), vec![(0, CHUNK), (1, CHUNK), (2, CHUNK)]);
+        let round = rig.receive(2000, BIG).await.unwrap();
+        assert_eq!(runs(&round), vec![(0, 88), (1, 88), (2, 88)]);
+
+        // A limit that cuts a chunk short: the next receive goes on there.
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        assert!(rig.receive(0, BIG).await.unwrap().is_empty());
+        let first = rig.receive(300, BIG).await.unwrap();
+        assert_eq!(runs(&first), vec![(0, CHUNK), (1, 44)]);
+        let next = rig.receive(300, BIG).await.unwrap();
+        assert_eq!(runs(&next)[0], (1, CHUNK));
+        assert_eq!(offsets(&next)[0], 44);
+    }
+
+    // ---- the record and its message ----------------------------------------
+
+    #[tokio::test]
+    async fn a_record_becomes_a_message_with_its_identity_and_a_tombstone_says_so() {
+        let mut full = record_with(Some("payload"), 7000);
+        full.headers
+            .insert("correlation-id".into(), b"abc-123".to_vec());
+        full.headers
+            .insert("content-type".into(), b"application/json".to_vec());
+        full.headers.insert("bin".into(), vec![0xff, 0x00, 0xfe]);
+        // What only the bridge may say.
+        full.headers.insert("kafka.tombstone".into(), b"1".to_vec());
+        full.headers
+            .insert("kafka.topic".into(), b"forged".to_vec());
+        let gone = record_with(None, 8000);
+        let fake = Fake::with(
+            "orders",
+            vec![PartitionLog {
+                first: 7,
+                records: vec![full, gone],
+                markers: 0,
+            }],
+        );
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(2).await;
+
+        let (full, gone) = (&got[0], &got[1]);
+        assert_eq!(full.src_id, "orders/0/7");
+        assert_eq!(full.source, "kafka://127.0.0.1/orders");
+        assert_eq!(full.key.as_deref(), Some(&b"k"[..]));
+        assert_eq!(&full.payload[..], b"payload");
+        assert_eq!(full.correlation_id.as_deref(), Some("abc-123"));
+        let header = |m: &InMessage, name: &str| -> Vec<Vec<u8>> {
+            m.headers
+                .iter()
+                .filter(|(n, _)| n == name)
+                .map(|(_, v)| v.to_vec())
+                .collect()
+        };
+        assert_eq!(header(full, "bin"), vec![vec![0xff, 0x00, 0xfe]]);
+        assert_eq!(
+            header(full, "content-type"),
+            vec![b"application/json".to_vec()]
+        );
+        assert_eq!(header(full, "kafka.topic"), vec![b"orders".to_vec()]);
+        assert_eq!(header(full, "kafka.timestamp"), vec![b"7000".to_vec()]);
+        // What a producer wrote under our names is kept, under the external
+        // prefix, beside what we say.
+        assert!(header(full, "kafka.tombstone").is_empty());
+        assert_eq!(header(full, "ext.kafka.tombstone"), vec![b"1".to_vec()]);
+        assert_eq!(header(full, "ext.kafka.topic"), vec![b"forged".to_vec()]);
+
+        assert_eq!(gone.src_id, "orders/0/8");
+        assert!(gone.payload.is_empty());
+        assert_eq!(header(gone, "kafka.tombstone"), vec![b"1".to_vec()]);
+        assert_eq!(gone.key.as_deref(), Some(&b"k"[..]));
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_host_is_bracketed_in_the_source_of_a_message() {
+        let fake = Fake::with("orders", vec![log_of(0..1)]);
+        let mut v6 = limits();
+        v6.host = "::1".to_string();
+        let rig = Rig::over(
+            fake,
+            Arc::new(Memory::default()),
+            orders(json!({"start": "earliest"})),
+            v6,
+        );
+        assert_eq!(rig.take(1).await[0].source, "kafka://[::1]/orders");
+    }
+
+    #[tokio::test]
+    async fn an_in_route_needs_a_cursor_to_keep_its_position() {
+        let fake = Fake::with("orders", vec![log_of(0..1)]);
+        let state = InState::new(limits(), None);
+        let source: Arc<dyn Source> = fake;
+        let route = DriverRoute {
+            route_id: "r1".into(),
+            external: orders(json!({})),
+        };
+        let limits = ReceiveLimits {
+            max_messages: 1,
+            max_bytes: BIG,
+            wait: Duration::from_millis(10),
+        };
+        let error = state.receive(&source, &route, limits).await.unwrap_err();
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "cursor_unavailable")
+        );
     }
 }
 

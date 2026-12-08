@@ -223,7 +223,20 @@ impl PartitionClient {
     ///
     /// TentaFlow patch P12.
     pub fn poison_connection(&self, reason: &str) -> usize {
-        let Ok(mut current) = self.current_broker.try_lock() else {
+        Self::poison_slot(&self.current_broker, reason)
+    }
+
+    /// Like [`poison_connection`](Self::poison_connection), for the dedicated fetch connection of the partition
+    /// (P8) instead of the pooled one: a fetch that gets no answer must not fail a produce in flight on the pooled
+    /// connection of the same broker.
+    ///
+    /// TentaFlow patch P13.
+    pub fn poison_fetch_connection(&self, reason: &str) -> usize {
+        Self::poison_slot(&self.fetch_broker, reason)
+    }
+
+    fn poison_slot(slot: &Mutex<CurrentBroker>, reason: &str) -> usize {
+        let Ok(mut current) = slot.try_lock() else {
             return 0;
         };
         match current.broker.take() {

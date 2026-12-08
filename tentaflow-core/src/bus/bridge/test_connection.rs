@@ -389,6 +389,7 @@ async fn run_within(
         secrets,
         addresses: resolved,
         env,
+        cursor: None,
     };
     match tokio::time::timeout(budget(), factory.connect(&spec)).await {
         Ok(Ok(driver)) => {

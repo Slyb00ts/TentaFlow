@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::DbPool;
 
-use super::driver::ErrorScope;
+use super::driver::{ErrorScope, SourcePosition};
 use super::metrics::BridgeLedger;
 use super::model::RouteDirection;
 
@@ -113,6 +113,9 @@ pub struct PumpStats {
     /// yet (0: none). The age of that record is the out lag in seconds.
     pub head_ms: AtomicI64,
     pub last_ok_ms: AtomicI64,
+    /// How far an in route has read each partition of its source (sources
+    /// that keep a log); `lag` is what is left of it.
+    positions: parking_lot::Mutex<Vec<SourcePosition>>,
     cell: parking_lot::Mutex<StateCell>,
     /// Set for the stats of a supervised pump: when the last owner lets go,
     /// the totals move into the ledger so the exported counters never fall.
@@ -179,6 +182,7 @@ impl PumpStats {
             lag: AtomicU64::new(0),
             head_ms: AtomicI64::new(0),
             last_ok_ms: AtomicI64::new(0),
+            positions: parking_lot::Mutex::new(Vec::new()),
             cell: parking_lot::Mutex::new(StateCell {
                 state: BridgeState::Idle,
                 since_ms: now_ms,
@@ -239,6 +243,21 @@ impl PumpStats {
         self.record(code, text, Some(scope), now_ms);
     }
 
+    /// A fault that goes on after the call that found it, shown as the last
+    /// error: counted when it first appears, and only shown again while it
+    /// stays.
+    pub fn hold_fault(&self, code: &str, text: &str, scope: ErrorScope, now_ms: i64) {
+        let shown = self
+            .cell
+            .lock()
+            .last_error
+            .as_ref()
+            .is_some_and(|last| last.code == code);
+        if !shown {
+            self.record_fault(code, text, scope, now_ms);
+        }
+    }
+
     fn record(&self, code: &str, text: &str, scope: Option<ErrorScope>, now_ms: i64) {
         self.errors.fetch_add(1, Ordering::Relaxed);
         let mut cell = self.cell.lock();
@@ -281,18 +300,33 @@ impl PumpStats {
         cell.error_scope = None;
     }
 
-    /// Messages the topic's retention removed before the pump read them: lost
-    /// for good. Counted in `gap_msgs` (never in `errors`, which are retried)
-    /// and shown as the last error `offset_gap`.
-    pub fn note_data_gap(&self, skipped: u64, text: &str, now_ms: i64) {
+    /// Messages the source's retention removed before the pump read them:
+    /// lost for good. Counted in `gap_msgs` (never in `errors`, which are
+    /// retried) and shown as the last error `code` (`offset_gap` for a
+    /// TentaBus topic, `source_gap` for an external log).
+    pub fn note_data_gap(&self, code: &str, skipped: u64, text: &str, now_ms: i64) {
         self.gap_msgs.fetch_add(skipped, Ordering::Relaxed);
         let mut cell = self.cell.lock();
         cell.last_error = Some(LastError {
-            code: "offset_gap".to_string(),
+            code: code.to_string(),
             text: clip(text),
             ms: now_ms,
         });
         cell.error_scope = None;
+    }
+
+    /// What the source of an in route says of how far it has been read. The
+    /// backlog (`lag`) is what the source holds beyond those positions.
+    pub fn set_source_positions(&self, positions: Vec<SourcePosition>) {
+        self.lag.store(
+            positions.iter().map(SourcePosition::behind).sum(),
+            Ordering::Relaxed,
+        );
+        *self.positions.lock() = positions;
+    }
+
+    pub fn source_positions(&self) -> Vec<SourcePosition> {
+        self.positions.lock().clone()
     }
 
     pub fn record_ok(&self, msgs: u64, bytes: u64, now_ms: i64) {
@@ -327,6 +361,9 @@ pub struct RouteSnapshot {
     pub last_ok_ms: i64,
     #[serde(default)]
     pub last_error: Option<LastError>,
+    /// How far an in route has read each partition of its source.
+    #[serde(default)]
+    pub source_positions: Vec<SourcePosition>,
 }
 
 /// A detail the UI translates: a stable `code` and the `key=value` facts it
@@ -431,6 +468,7 @@ pub fn route_snapshot(
         inflight_bytes: inflight,
         last_ok_ms: stats.map_or(0, |s| s.last_ok_ms.load(Ordering::Relaxed)),
         last_error: stats.and_then(|s| s.last_error()),
+        source_positions: stats.map(|s| s.source_positions()).unwrap_or_default(),
     }
 }
 

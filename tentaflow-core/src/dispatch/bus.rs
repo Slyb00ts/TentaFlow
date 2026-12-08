@@ -2234,7 +2234,13 @@ async fn topic_list_v1(
     let topics =
         run_blocking(move || topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error))
             .await?;
-    let wire: Vec<BusTopicSummaryWire> = topics.iter().map(topic_config_to_summary_wire).collect();
+    // The topics of the bridges are the broker's own: not for a user to see,
+    // write to or delete (the authorizer refuses it all).
+    let wire: Vec<BusTopicSummaryWire> = topics
+        .iter()
+        .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+        .map(topic_config_to_summary_wire)
+        .collect();
     Ok(BusPayload::TopicListResponse { topics: wire })
 }
 
@@ -4985,7 +4991,10 @@ async fn stats_snapshot_v1(
     let bctx_groups = bctx.clone();
     let main_db = ctx.state.db.clone();
     let (topics, groups, keys) = run_blocking(move || {
-        let topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
+        let mut topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
+        // The topics of the bridges are the broker's own, not a figure of the
+        // overview.
+        topics.retain(|t| !t.name.starts_with(topics::BRIDGE_TOPIC_PREFIX));
         // Filtered here, once, exactly like `GroupList` (hidden `tf-*`
         // groups and groups of topics the caller may not read), so every
         // KPI/lag figure below derived from `groups` - `group_count`,
@@ -5743,7 +5752,10 @@ async fn replica_list_v1(
             .into_iter()
             .collect(),
             None => topics::list_topics(&db_for_snapshot, svc.instance_id(), &org_id_for_snapshot)
-                .map_err(map_bus_error)?,
+                .map_err(map_bus_error)?
+                .into_iter()
+                .filter(|t| !t.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+                .collect(),
         };
         let mut partition_count = 0u32;
         let mut partitions_wire = Vec::new();

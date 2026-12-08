@@ -6,13 +6,15 @@
 // into the fault kinds the runtime understands (`errors`) and the partitioner
 // hash of the Java client (`murmur2`). Wave K2 is the connection: how rskafka
 // reaches the brokers and how its errors are read (`transport`), the live
-// client (`conn`) and the driver (`driver`). Wave K3 is the out routes (`out`);
-// the in routes come with the next wave.
+// client (`conn`) and the driver (`driver`). Wave K3 is the out routes (`out`).
+// Wave K4 is the in routes (`inbound`) and the position they keep (`cursor`).
 // =============================================================================
 
 pub mod conn;
+pub mod cursor;
 pub mod driver;
 pub mod errors;
+pub mod inbound;
 pub mod murmur2;
 pub mod out;
 pub mod settings;

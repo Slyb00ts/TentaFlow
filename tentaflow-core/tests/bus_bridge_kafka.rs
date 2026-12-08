@@ -6,7 +6,7 @@
 // with the real Kafka driver; what reaches the broker is read back by a raw
 // client of the vendored rskafka (`KafkaBrokers::read_all`), and the topics
 // with their own limits are made with the Kafka tools. This file holds the out
-// routes (wave K3); the in routes come with wave K4.
+// routes (wave K3) and the in routes (wave K4).
 //
 //   scripts/bridges/with-kafka.sh -- cargo test -p tentaflow-core --test bus_bridge_kafka \
 //       -- --ignored --test-threads=4
@@ -637,6 +637,434 @@ async fn out_content_type_of_the_mapping_overrides_a_header_of_the_record() {
     assert_eq!(
         records[0].header("content-type"),
         Some(&b"application/octet-stream"[..])
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+// ---------------------------------------------------------------------------
+// In
+// ---------------------------------------------------------------------------
+
+/// The ids of the records in a TentaBus topic, partition by partition.
+fn ids_in(rig: &Rig, topic: &str) -> Vec<(u32, u64)> {
+    rig.read_topic(topic)
+        .iter()
+        .filter_map(|r| parse_id(&r.payload))
+        .collect()
+}
+
+/// The details of the newest audit row of `action`, once there is one.
+async fn wait_audit_details(rig: &Rig, action: &str) -> String {
+    let mut found = None;
+    wait_until(WAIT, || {
+        found = rig
+            .db
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT details FROM audit_log WHERE action = ?1 ORDER BY id DESC LIMIT 1",
+                [action],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten();
+        found.is_some()
+    })
+    .await;
+    found.unwrap_or_else(|| panic!("no audit row {action}"))
+}
+
+async fn wait_count(rig: &Rig, topic: &str, count: u64, within: Duration) -> bool {
+    wait_until(within, || count_of(rig, topic) >= count).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_delivers_every_record_in_the_order_of_each_partition() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kin.{run}"), format!("tf-in-{run}"));
+    rig.topic(&topic, 3);
+    b.create_topic(&kafka_topic, 3, &[]);
+    for p in 0..3 {
+        b.produce(&kafka_topic, p, 0..400, 512).await;
+    }
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("ki-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 1200, WAIT).await,
+        "{} of 1200: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ids = ids_in(&rig, &topic);
+    assert_eq!(ids.len(), 1200, "no duplicates without a fault");
+    let q = quality(&ids, 3, 400);
+    assert!(
+        q.lost.is_empty(),
+        "lost: {:?}",
+        &q.lost[..q.lost.len().min(5)]
+    );
+    assert_eq!(q.duplicates, 0);
+    assert_eq!(q.order_violations, 0, "order per partition");
+    let first = &rig.read_topic(&topic)[0];
+    assert!(first
+        .header("ext.src_id")
+        .is_some_and(|s| s.starts_with(&kafka_topic)));
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_goes_on_from_the_cursor_after_a_restart_and_counts_the_repeats() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kre.{run}"), format!("tf-re-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 2, &[]);
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 0..300, 128).await;
+    }
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kr-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 600, WAIT).await);
+    // Stopping the bridge writes the position of each partition.
+    sup.close(Duration::from_secs(5)).await;
+
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 300..500, 128).await;
+    }
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 1000, WAIT).await,
+        "{} of 1000: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let ids = ids_in(&rig, &topic);
+    let q = quality(&ids, 2, 500);
+    assert!(
+        q.lost.is_empty(),
+        "lost: {:?}",
+        &q.lost[..q.lost.len().min(5)]
+    );
+    // A planned stop gives the positions back: nothing is read twice.
+    assert_eq!(q.duplicates, 0, "repeats after a planned restart");
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_loses_nothing_when_the_bridge_is_stopped_without_giving_its_positions_back() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kcr.{run}"), format!("tf-cr-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 2, &[]);
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 0..400, 128).await;
+    }
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kc-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 800, WAIT).await);
+    // No time to write the last positions: only what the periodic write got
+    // to is in the cursor, as after a crash.
+    sup.close(Duration::from_millis(1)).await;
+
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 400..600, 128).await;
+    }
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 1200, WAIT).await,
+        "{} of 1200: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let q = quality(&ids_in(&rig, &topic), 2, 600);
+    assert!(
+        q.lost.is_empty(),
+        "lost: {:?}",
+        &q.lost[..q.lost.len().min(5)]
+    );
+    // Deduplication is wave K5: a repeat is allowed, and counted.
+    eprintln!("repeats after a stop without a release: {}", q.duplicates);
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_stops_a_route_whose_cursor_topic_was_deleted_with_cursor_lost() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kcl.{run}"), format!("tf-cl-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..50, 64).await;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kl-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 50, WAIT).await);
+    sup.close(Duration::from_secs(5)).await;
+
+    // The cursor topic goes (only the broker may delete it) and records come.
+    assert!(sync(|| rig.svc.delete_bridge_cursor(&rig.org, &bridge.id)).expect("delete"));
+    b.produce(&kafka_topic, 0, 50..80, 64).await;
+    let sup = rig.supervisor();
+    error_of(&sup, &bridge, 0, "cursor_lost", WAIT).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        count_of(&rig, &topic),
+        50,
+        "nothing was read from a guessed start"
+    );
+    assert!(
+        !tentaflow_core::bus::topics::get_topic(
+            &rig.db,
+            &rig.instance,
+            &rig.org,
+            &tentaflow_core::bus::topics::bridge_cursor_topic_name(&bridge.id),
+        )
+        .expect("topic lookup")
+        .is_some(),
+        "the route does not make the topic again"
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_starts_at_the_end_the_beginning_or_a_time_by_the_rule_of_the_route() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let kafka_topic = format!("tf-st-{run}");
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..50, 64).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let cut_ms = now_ms();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    b.produce(&kafka_topic, 0, 50..80, 64).await;
+
+    let (latest, earliest, timestamp) = (
+        format!("kst.l.{run}"),
+        format!("kst.e.{run}"),
+        format!("kst.t.{run}"),
+    );
+    let sup = rig.supervisor();
+    let mut bridges = Vec::new();
+    for (topic, rule) in [
+        (&latest, json!({})),
+        (&earliest, json!({"start": "earliest"})),
+        (
+            &timestamp,
+            json!({"start": "timestamp", "start_timestamp_ms": cut_ms}),
+        ),
+    ] {
+        rig.topic(topic, 1);
+        let mut route = RouteDef::kafka_in(topic, &[&kafka_topic]);
+        for (k, v) in rule.as_object().unwrap() {
+            route = route.external(k, v.clone());
+        }
+        let bridge = rig.create_bridge(bridge_of(&b, &format!("ks-{}", run_id()), route));
+        rig.set_enabled(&bridge, true);
+        bridges.push(bridge);
+    }
+    assert!(wait_count(&rig, &earliest, 80, WAIT).await);
+    assert!(wait_count(&rig, &timestamp, 30, WAIT).await);
+    assert!(wait_running(&sup, &bridges[0], 0, WAIT).await.is_some());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(count_of(&rig, &latest), 0, "latest: nothing old");
+    assert_eq!(count_of(&rig, &timestamp), 30, "timestamp: from the cut");
+    assert_eq!(count_of(&rig, &earliest), 80);
+    b.produce(&kafka_topic, 0, 80..85, 64).await;
+    assert!(wait_count(&rig, &latest, 5, WAIT).await);
+    assert_eq!(ids_in(&rig, &latest)[0], (0, 80));
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_reports_a_gap_when_the_broker_deleted_what_the_cursor_was_waiting_for() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kgap.{run}"), format!("tf-gap-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..100, 64).await;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kg-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 100, WAIT).await);
+    sup.close(Duration::from_secs(5)).await;
+
+    // While the bridge is stopped the broker drops records 100..150 unread.
+    b.produce(&kafka_topic, 0, 100..200, 64).await;
+    b.delete_records_before(&kafka_topic, 0, 150);
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 150, WAIT).await,
+        "{:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    assert!(
+        wait_until(WAIT, || snapshot_of(&sup, &bridge)
+            .is_some_and(|s| s.routes[0].gap_msgs == 50))
+        .await,
+        "{:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    let route = snapshot_of(&sup, &bridge).unwrap().routes.remove(0);
+    assert_eq!(
+        route.last_error.as_ref().map(|e| e.code.as_str()),
+        Some("source_gap")
+    );
+    // Counted once, however often the route was opened.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(snapshot_of(&sup, &bridge).unwrap().routes[0].gap_msgs, 50);
+    // The audit row names the direction and the Kafka topic.
+    let details = wait_audit_details(&rig, "bus.bridge.data_gap").await;
+    assert!(
+        details.contains("direction=in")
+            && details.contains(&format!("source_topic={kafka_topic}")),
+        "{details}"
+    );
+    let ids = ids_in(&rig, &topic);
+    assert_eq!(ids.last(), Some(&(0, 199)));
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_stops_a_route_whose_topic_was_made_again_with_source_reset() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("krs.{run}"), format!("tf-rs-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..100, 64).await;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kz-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 100, WAIT).await);
+    sup.close(Duration::from_secs(5)).await;
+
+    b.tool(
+        "kafka-topics",
+        &["--delete".into(), "--topic".into(), kafka_topic.clone()],
+        None,
+    );
+    let started = std::time::Instant::now();
+    while b.topic_names().await.contains(&kafka_topic) {
+        assert!(started.elapsed() < Duration::from_secs(30), "topic deleted");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..10, 64).await;
+    let sup = rig.supervisor();
+    error_of(&sup, &bridge, 0, "source_reset", WAIT).await;
+    assert_eq!(
+        count_of(&rig, &topic),
+        100,
+        "nothing of the new topic came in"
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn in_stops_a_route_over_more_partitions_than_it_allows() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kmp.{run}"), format!("tf-mp-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 4, &[]);
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("km-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("max_partitions", json!(2)),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    error_of(&sup, &bridge, 0, "too_many_partitions", WAIT).await;
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn deleting_a_bridge_deletes_its_cursor_topic() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kdc.{run}"), format!("tf-dc-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..10, 64).await;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kd-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 10, WAIT).await);
+    let cursor = tentaflow_core::bus::topics::bridge_cursor_topic_name(&bridge.id);
+    let exists = || {
+        matches!(
+            tentaflow_core::bus::topics::get_topic(&rig.db, &rig.instance, &rig.org, &cursor),
+            Ok(Some(_))
+        )
+    };
+    assert!(exists(), "the cursor topic is made when the route opens");
+
+    tentaflow_core::bus::bridge::store::delete_bridge(
+        &rig.db,
+        &rig.instance,
+        &rig.org,
+        &bridge.id,
+        rig.actor(),
+    )
+    .expect("delete the bridge");
+    assert!(
+        wait_until(WAIT, || !exists()).await,
+        "the cursor topic is deleted with the bridge"
     );
     sup.close(Duration::from_secs(3)).await;
 }

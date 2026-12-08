@@ -57,6 +57,9 @@ pub enum Failure {
     /// The broker refuses the timestamp the records carry (all of them: the
     /// time of this node), so splitting the request cannot narrow it down.
     InvalidTimestamp,
+    /// The offset asked for is outside what the partition holds (retention
+    /// went past it, or the topic was made again).
+    OffsetOutOfRange,
     /// Any other answer of the broker.
     Other,
     /// A retried call that gave up (`RetryFailed`, `DeadlineExceeded`,
@@ -198,6 +201,9 @@ pub fn classify(failure: &Failure, topic: TopicSource) -> Verdict {
         // The same time is on every record of the request, so this is the
         // clock of this node, not one message.
         Failure::InvalidTimestamp => Verdict::Fault(K::ClockSkew),
+        // An in route answers this itself, by comparing its position with the
+        // ends of the partition; asked of anything else it is unexpected.
+        Failure::OffsetOutOfRange => Verdict::Retry("offset_out_of_range"),
         // An answer nobody planned for: retried in order on the same
         // connection, which it gives no reason to distrust.
         Failure::Other => Verdict::Retry("broker_error"),

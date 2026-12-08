@@ -25,6 +25,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 
 use super::addr_guard;
 use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
+use super::cursor_store::CursorStore;
 use super::model::{BridgeKind, BridgeSecret};
 use super::tls::TlsBuilt;
 
@@ -179,6 +180,28 @@ pub struct DriverRoute {
 // Driver
 // ---------------------------------------------------------------------------
 
+/// How far an in route has read one partition of its source, for the status.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourcePosition {
+    pub topic: String,
+    pub partition: i32,
+    /// The offset of the next record to read: everything before it is in
+    /// TentaBus.
+    pub next_offset: i64,
+    /// The end of the partition at the source, as of the last fetch (never
+    /// below `next_offset`).
+    pub high_watermark: i64,
+    /// The source's timestamp (ms) of the last record behind `next_offset`.
+    pub last_ts_ms: i64,
+}
+
+impl SourcePosition {
+    /// What the source holds that the route has not read yet.
+    pub fn behind(&self) -> u64 {
+        u64::try_from(self.high_watermark.saturating_sub(self.next_offset)).unwrap_or(0)
+    }
+}
+
 /// What `BridgeDriver::probe` found for one route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceState {
@@ -257,6 +280,27 @@ pub trait BridgeDriver: Send + Sync {
         0
     }
 
+    /// How many messages of `route` the source removed before the route read
+    /// them (retention) since the last call: they are gone for good. Only
+    /// sources that keep a log. Default: none.
+    fn take_gap(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// What is wrong with `route` without ending its session: the pump keeps
+    /// the session (and gives it back when the lead is lost) and the status
+    /// shows the fault until the driver stops reporting it. The driver holds
+    /// back new messages meanwhile. Default: nothing.
+    fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
+        None
+    }
+
+    /// How far `route` has read each partition of its source, for the status
+    /// and the backlog. Default: the source has no positions.
+    fn source_positions(&self, _route: &DriverRoute) -> Vec<SourcePosition> {
+        Vec::new()
+    }
+
     /// Checks where each route's messages go or come from, without sending
     /// or reading any: the answer has one entry per route that has such a
     /// place, in the order of `routes`. Default: nothing to check (the source
@@ -312,6 +356,10 @@ pub struct DriverSpec {
     /// runtime did not resolve (the brokers a Kafka cluster announces) checks
     /// them with `addr_guard` under this environment.
     pub env: NodeEnvironment,
+    /// Where an in route keeps its read position, for a source that has none
+    /// of its own for the bridge (Kafka). `None` where there is nothing to
+    /// keep (and in the connection test, which reads nothing).
+    pub cursor: Option<Arc<dyn CursorStore>>,
 }
 
 impl std::fmt::Debug for DriverSpec {
@@ -581,6 +629,7 @@ pub(crate) mod mock {
         /// `Some`: that receive fails; `None`: it answers an empty batch.
         receive_fail: VecDeque<Option<DriverError>>,
         route_unready: bool,
+        route_fault: Option<DriverError>,
         received_calls: usize,
         closed: bool,
         discarded: Vec<String>,
@@ -615,6 +664,10 @@ pub(crate) mod mock {
         /// Whether `route_ready` says the route is established (default yes).
         pub fn set_route_ready(&self, ready: bool) {
             self.state.lock().route_unready = !ready;
+        }
+        /// What `route_fault` says (default: nothing).
+        pub fn set_route_fault(&self, fault: Option<DriverError>) {
+            self.state.lock().route_fault = fault;
         }
         /// Every message delivered so far, in order.
         pub fn sent(&self) -> Vec<OutMessage> {
@@ -741,6 +794,10 @@ pub(crate) mod mock {
             !self.state.lock().route_unready
         }
 
+        fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
+            self.state.lock().route_fault.clone()
+        }
+
         async fn release(&self, _route: &DriverRoute) {
             self.state.lock().released += 1;
         }
@@ -828,6 +885,9 @@ pub(crate) mod mock {
         fn route_ready(&self, route: &DriverRoute) -> bool {
             self.0.route_ready(route)
         }
+        fn route_fault(&self, route: &DriverRoute) -> Option<DriverError> {
+            self.0.route_fault(route)
+        }
         async fn release(&self, route: &DriverRoute) {
             self.0.release(route).await
         }
@@ -858,6 +918,7 @@ mod tests {
             secrets: BTreeMap::new(),
             addresses: Vec::new(),
             env: NodeEnvironment::Dev,
+            cursor: None,
         }
     }
 

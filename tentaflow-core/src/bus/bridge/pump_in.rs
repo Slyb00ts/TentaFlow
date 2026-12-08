@@ -141,7 +141,8 @@ pub async fn run(env: PumpEnv) {
                     // Messages, or a route the source says is established,
                     // prove the cause of an old error is gone; an empty batch
                     // from a client that is still connecting proves nothing.
-                    if !messages.is_empty() || driver.route_ready(&route) {
+                    let fault = driver.route_fault(&route);
+                    if fault.is_none() && (!messages.is_empty() || driver.route_ready(&route)) {
                         env.stats.clear_error_if(ErrorScope::Route);
                     }
                     env.set_state(BridgeState::Running, None);
@@ -160,6 +161,30 @@ pub async fn run(env: PumpEnv) {
                             env.now_ms(),
                         );
                     }
+                    // A fault that goes on beside the session proves nothing
+                    // is cured, and is counted once, when it first shows.
+                    if let Some(fault) = fault {
+                        env.stats.hold_fault(
+                            &fault.code,
+                            &fault.message,
+                            fault.scope,
+                            env.now_ms(),
+                        );
+                    }
+                    let gap = driver.take_gap(&route);
+                    if gap > 0 {
+                        env.stats.note_data_gap(
+                            "source_gap",
+                            gap,
+                            &format!(
+                                "{gap} messages were removed from the source by its retention \
+                                 before the route read them"
+                            ),
+                            env.now_ms(),
+                        );
+                    }
+                    env.stats
+                        .set_source_positions(driver.source_positions(&route));
                     if messages.is_empty() {
                         continue;
                     }
@@ -232,6 +257,8 @@ pub async fn run(env: PumpEnv) {
             }
         }
         drop(route_guard);
+        env.stats
+            .set_source_positions(driver.source_positions(&route));
         if ack_failed {
             let wait = env.backoff_delay(&mut backoff);
             if env.sleep(wait).await {

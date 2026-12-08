@@ -954,6 +954,7 @@ mod driver_level {
                 addrs: vec![addr],
             }],
             env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+            cursor: None,
         };
         AmqpDriverFactory::new()
             .connect(&spec)

@@ -2390,6 +2390,28 @@ pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
 }
 
+/// Where `BusService::read_bridge_cursor` starts reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BridgeLogFrom {
+    /// The newest `n` records.
+    Last(usize),
+    /// The records at and after this offset.
+    Offset(u64),
+    /// The `count` records before offset `end`: the next older page of a scan
+    /// backwards.
+    Before { end: u64, count: usize },
+}
+
+/// What `BusService::read_bridge_cursor` read: the records of the asked
+/// range (oldest first), and where the retained part of the topic begins and
+/// ends.
+#[derive(Debug, Clone, Default)]
+pub struct BridgeLogWindow {
+    pub records: Vec<FetchedRecordMeta>,
+    pub earliest_offset: u64,
+    pub high_watermark: u64,
+}
+
 /// Result of `BusService::peek` - a stateless, one-shot read for a UI
 /// preview (message browser, DLQ list), never a real consumer session:
 /// unlike `ConsumerHandle::fetch`, nothing here is backed by a `bus_groups`
@@ -9846,6 +9868,190 @@ impl BusService {
             from = last + 1;
         }
         Ok(out)
+    }
+
+    /// The context the bridges' own internal topics are read and written
+    /// under: the broker itself, so no browse audit row is written.
+    fn bridge_internal_ctx(&self, org_id: &str, origin: &str) -> BusCallContext {
+        BusCallContext {
+            instance_id: self.typed_instance_id(),
+            org_id: org_id.to_string(),
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: ActorKind::System,
+            correlation_id: None,
+            origin: origin.to_string(),
+        }
+    }
+
+    /// The id of this node in the cluster, empty on a single node.
+    pub fn local_node_label(&self) -> String {
+        self.replication()
+            .map(|c| c.local_node_id())
+            .unwrap_or_default()
+    }
+
+    /// The name of the cursor topic of `bridge_id`, which must be a UUID in
+    /// its canonical form: the name is built from it and nothing else.
+    fn bridge_cursor_name(bridge_id: &str) -> Result<String, BusServiceError> {
+        let canonical = uuid::Uuid::parse_str(bridge_id)
+            .map(|id| id.hyphenated().to_string())
+            .is_ok_and(|id| id == bridge_id);
+        if !canonical {
+            return Err(BusServiceError::InvalidArgument(
+                "a bridge id is a UUID".to_string(),
+            ));
+        }
+        Ok(topics::bridge_cursor_topic_name(bridge_id))
+    }
+
+    /// The cursor topic as this node has it, or `TopicNotFound`. It is never
+    /// made here (the bridge store makes it with the first in route): a node
+    /// whose copy of the topics lags would otherwise make a second
+    /// incarnation of a topic that exists, and `ensure_topic_incarnation`
+    /// would purge the log of the real one.
+    fn existing_cursor_topic(
+        &self,
+        org_id: &str,
+        name: &str,
+    ) -> Result<topics::TopicConfig, BusServiceError> {
+        topics::get_topic(&self.db, self.instance_id(), org_id, name)?.ok_or_else(|| {
+            BusServiceError::TopicNotFound {
+                name: name.to_string(),
+            }
+        })
+    }
+
+    /// Gives the one partition of the cursor topic its leader when it has
+    /// none yet (the row was made without a placement).
+    fn place_cursor_topic(
+        &self,
+        org_id: &str,
+        cfg: &topics::TopicConfig,
+    ) -> Result<(), BusServiceError> {
+        self.ensure_topic_incarnation(org_id, &cfg.name, cfg.generation)?;
+        let env = crate::services::environment::get_node_environment(&self.db);
+        self.place_unplaced_partitions(org_id, cfg, env);
+        Ok(())
+    }
+
+    /// Appends one record to the cursor topic of `bridge_id`
+    /// (`__bridge.<id>.cursor`). The topic is made with the bridge's first in
+    /// route; one that is not there fails the write (`TopicNotFound`). Its one
+    /// partition is led by the node that placed it; a write from another node
+    /// is handed to the leader.
+    pub fn append_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+        key: &str,
+        payload: Vec<u8>,
+        timestamp_ms: i64,
+    ) -> Result<(), BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        let cfg = self.existing_cursor_topic(org_id, &name)?;
+        self.place_cursor_topic(org_id, &cfg)?;
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        self.publish(
+            &ctx,
+            &name,
+            PublishBatch {
+                partition: None,
+                producer: None,
+                records: vec![PublishRecord {
+                    key: Some(Bytes::from(key.to_string())),
+                    headers: Vec::new(),
+                    payload: Bytes::from(payload),
+                    timestamp_ms,
+                    schema_id: 0,
+                }],
+            },
+        )?;
+        Ok(())
+    }
+
+    /// A window of the cursor topic of `bridge_id` as this node holds it, or
+    /// `None` when the topic does not exist (it was deleted: the topic is made
+    /// with the bridge's first in route). A node that holds no replica of the
+    /// topic fails with `NotLeader`: it must not read "empty". The records are
+    /// the whole window; callers read a page at a time.
+    pub fn read_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+        from: BridgeLogFrom,
+    ) -> Result<Option<BridgeLogWindow>, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let topic = Self::bridge_cursor_name(bridge_id)?;
+        let Some(cfg) = topics::get_topic(&self.db, self.instance_id(), org_id, &topic)? else {
+            return Ok(None);
+        };
+        self.place_cursor_topic(org_id, &cfg)?;
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        let (_, part, served_by) = self.peek_partition(&ctx, &topic, 0)?;
+        let (start, end, earliest_offset, high_watermark) = read_stable(&part, served_by, || {
+            let reader = part.open_reader();
+            let high = read_bound(&part, &reader, served_by);
+            let earliest = reader.earliest_offset();
+            let (start, end) = match from {
+                BridgeLogFrom::Last(count) => (high.saturating_sub(count as u64), high),
+                BridgeLogFrom::Offset(offset) => (offset, high),
+                BridgeLogFrom::Before { end, count } => {
+                    let end = end.min(high);
+                    (end.saturating_sub(count as u64), end)
+                }
+            };
+            Ok((start.max(earliest), end, earliest, high))
+        })?;
+        let mut at = start;
+        let mut records = Vec::new();
+        'pages: while at < end {
+            let page = read_stable(&part, served_by, || {
+                Self::peek_page(
+                    &part,
+                    served_by,
+                    &topic,
+                    0,
+                    at,
+                    PEEK_MAX_RECORDS,
+                    PEEK_MAX_BYTES,
+                    None,
+                    &mut ScanBudget::default(),
+                )
+            })?;
+            let Some(last) = page.records.last().map(|r| r.offset) else {
+                break;
+            };
+            for record in page.records {
+                if record.offset >= end {
+                    break 'pages;
+                }
+                records.push(record);
+            }
+            at = last + 1;
+        }
+        Ok(Some(BridgeLogWindow {
+            records,
+            earliest_offset,
+            high_watermark,
+        }))
+    }
+
+    /// Deletes the cursor topic of `bridge_id` (the bridge is gone). `false`
+    /// when there was none.
+    pub fn delete_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        if topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_none() {
+            return Ok(false);
+        }
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        self.remove_topic(&ctx, &name)?;
+        Ok(true)
     }
 
     /// Whether `handle` still matches this engine and its topics: the engine
@@ -20616,6 +20822,83 @@ mod tests {
             .peek(&ctx, "orders.repl-consume-not-leader", 0, 0, 10, 1024)
             .unwrap_err();
         assert!(matches!(err, BusServiceError::NotLeader { .. }));
+    }
+
+    /// The cursor topic of a bridge is made by the bridge store with the
+    /// first in route and by nothing else: a read of one that is not there
+    /// says so (`None`), a write to it fails, and a read on a node that holds
+    /// no replica of the one that is there fails instead of reading "empty".
+    #[test]
+    fn the_cursor_topic_of_a_bridge_is_never_made_by_a_read_or_a_write() {
+        let (_tmp, svc) = test_service();
+        let bridge = "0b7e5b9a-6d2c-4f1e-9a43-2f5a1c8d7e60";
+        let org = "org-1";
+        let window = || svc.read_bridge_cursor(org, bridge, BridgeLogFrom::Last(10));
+
+        assert!(window().unwrap().is_none());
+        let err = svc
+            .append_bridge_cursor(org, bridge, "r1", b"x".to_vec(), 1)
+            .unwrap_err();
+        assert!(
+            matches!(err, BusServiceError::TopicNotFound { .. }),
+            "{err:?}"
+        );
+        assert!(
+            topics::get_topic(
+                &svc.db,
+                svc.instance_id(),
+                org,
+                &topics::bridge_cursor_topic_name(bridge)
+            )
+            .unwrap()
+            .is_none(),
+            "a failed write left a topic"
+        );
+
+        topics::create_internal_topic(
+            &svc.db,
+            svc.instance_id(),
+            org,
+            &topics::bridge_cursor_topic_name(bridge),
+            topics::bridge_cursor_options(),
+            crate::services::environment::get_node_environment(&svc.db),
+            now_ms(),
+        )
+        .unwrap();
+        // Made and empty: a window with nothing in it, from offset 0.
+        let empty = window().unwrap().expect("the topic is there");
+        assert!(empty.records.is_empty());
+        assert_eq!((empty.earliest_offset, empty.high_watermark), (0, 0));
+        for n in 0..3 {
+            svc.append_bridge_cursor(org, bridge, "r1", vec![n], 10 + i64::from(n))
+                .unwrap();
+        }
+        // A page before an offset, and the tail from one.
+        let page = svc
+            .read_bridge_cursor(org, bridge, BridgeLogFrom::Before { end: 2, count: 5 })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            page.records.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        let tail = svc
+            .read_bridge_cursor(org, bridge, BridgeLogFrom::Offset(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(tail.records.len(), 1);
+        assert_eq!(tail.high_watermark, 3);
+
+        // A node with no replica of the partition does not read it as empty.
+        let coord = FakeCoordinator::leader(1);
+        coord.set_role(PartitionRole::Unavailable {
+            reason: UnavailableReason::NoIsr,
+        });
+        svc.set_replication(coord);
+        assert!(matches!(
+            window().unwrap_err(),
+            BusServiceError::NotLeader { .. }
+        ));
     }
 
     /// Full-migration fixture (real `sync::runtime` + a REAL `Sqlite

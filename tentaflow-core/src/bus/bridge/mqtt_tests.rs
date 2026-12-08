@@ -749,6 +749,7 @@ fn spec(port: u16, endpoint: Value) -> DriverSpec {
             addrs: vec![SocketAddr::from(([127, 0, 0, 1], port))],
         }],
         env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+        cursor: None,
     }
 }
 

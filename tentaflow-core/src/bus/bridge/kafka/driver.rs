@@ -4,8 +4,8 @@
 // PLAN-M5-MOSTKI sections 18.6 and 18.9. Wave K2 is the connection: opening
 // it, closing it, proving that every broker of the cluster can be reached
 // (`check_endpoints`) and checking the places of the routes (`probe`). Sending
-// is wave K3 (`out`); receiving with its read position (`receive`,
-// `ack`, wave K4) answers `kafka_not_ready` until it is written.
+// is wave K3 (`out`); receiving, with the read position it keeps, is wave K4
+// (`inbound`).
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -19,12 +19,13 @@ use tokio::time::Instant;
 
 use super::super::driver::{
     AckToken, BridgeDriver, DriverError, DriverFactory, DriverRoute, DriverSpec, EndpointFault,
-    InMessage, OutMessage, PlaceState, ReceiveLimits, SendOutcome,
+    InMessage, OutMessage, PlaceState, ReceiveLimits, SendOutcome, SourcePosition,
 };
 use super::super::model::BridgeKind;
 use super::super::net::NetFault;
 use super::conn::{driver_error, Connection, TopicView};
 use super::errors::{Failure, FaultKind};
+use super::inbound::{InLimits, InState, Source};
 use super::out::{OutLimits, OutState};
 use super::settings::{now_ms, Compression, InSettings, KafkaSettings, OutSettings, Partitioner};
 use super::transport::broker_label;
@@ -34,21 +35,13 @@ use super::transport::broker_label;
 /// step names the broker that did not answer instead of timing out blind.
 const CHECK_DEADLINE: Duration = Duration::from_secs(10);
 
-fn not_ready() -> DriverError {
-    DriverError::config(
-        "kafka_not_ready",
-        "this build does not carry messages of Kafka routes yet",
-    )
-    .for_route()
-}
-
 // ---------------------------------------------------------------------------
 // Places
 // ---------------------------------------------------------------------------
 
 /// What the bridge does at a topic, so which right it needs there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Right {
+pub(super) enum Right {
     Read,
     Write,
 }
@@ -103,7 +96,10 @@ impl Plan {
 /// A topic that exists and that the login may use as `right`. Returns its
 /// partition count and whether the right was verified: a broker that reports
 /// no rights leaves it open.
-fn check_topic(view: Option<&TopicView>, right: Right) -> Result<(usize, bool), DriverError> {
+pub(super) fn check_topic(
+    view: Option<&TopicView>,
+    right: Right,
+) -> Result<(usize, bool), DriverError> {
     let Some(view) = view else {
         return Err(FaultKind::TopicNotFound.into_error());
     };
@@ -177,8 +173,9 @@ fn wire_compression(compression: Compression) -> rskafka::client::partition::Com
 }
 
 pub struct KafkaDriver {
-    connection: Connection,
+    connection: Arc<Connection>,
     out: OutState,
+    inbound: InState,
     closed: AtomicBool,
 }
 
@@ -189,30 +186,52 @@ impl BridgeDriver for KafkaDriver {
         route: &DriverRoute,
         batch: Vec<OutMessage>,
     ) -> Result<Vec<SendOutcome>, DriverError> {
-        self.out.send(&self.connection, route, batch).await
+        self.out.send(self.connection.as_ref(), route, batch).await
     }
 
     async fn receive(
         &self,
-        _route: &DriverRoute,
-        _limits: ReceiveLimits,
+        route: &DriverRoute,
+        limits: ReceiveLimits,
     ) -> Result<Vec<InMessage>, DriverError> {
-        Err(not_ready())
+        let source: Arc<dyn Source> = self.connection.clone();
+        self.inbound.receive(&source, route, limits).await
     }
 
-    // `receive` hands out nothing yet, so there is nothing to settle.
-    async fn ack(&self, _route: &DriverRoute, _tokens: &[AckToken]) -> Result<(), DriverError> {
+    async fn ack(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError> {
+        self.inbound.settle(route, tokens);
         Ok(())
     }
 
-    async fn reject(&self, _route: &DriverRoute, _tokens: &[AckToken]) -> Result<(), DriverError> {
+    // Kafka has no refusal to tell the source: TentaBus has the dead letter
+    // already, and the position moves past the record like for an ack.
+    async fn reject(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError> {
+        self.inbound.settle(route, tokens);
         Ok(())
     }
 
-    async fn release(&self, _route: &DriverRoute) {}
+    async fn release(&self, route: &DriverRoute) {
+        self.inbound.release(route).await;
+    }
 
-    fn route_ready(&self, _route: &DriverRoute) -> bool {
-        !self.closed.load(Ordering::SeqCst)
+    async fn discard(&self, route: &DriverRoute) {
+        self.inbound.discard(route).await;
+    }
+
+    fn route_ready(&self, route: &DriverRoute) -> bool {
+        !self.closed.load(Ordering::SeqCst) && self.inbound.ready(route)
+    }
+
+    fn route_fault(&self, route: &DriverRoute) -> Option<DriverError> {
+        self.inbound.fault(route)
+    }
+
+    fn take_gap(&self, route: &DriverRoute) -> u64 {
+        self.inbound.take_gap(route)
+    }
+
+    fn source_positions(&self, route: &DriverRoute) -> Vec<SourcePosition> {
+        self.inbound.positions(route)
     }
 
     async fn probe(
@@ -277,6 +296,9 @@ impl BridgeDriver for KafkaDriver {
 
     async fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        // The positions of the in routes are written before the connections
+        // under their fetches go.
+        self.inbound.close().await;
         // Requests in flight fail at once; the client goes with the driver.
         self.connection
             .drop_connections("the bridge closed the connection");
@@ -315,13 +337,23 @@ impl DriverFactory for KafkaDriverFactory {
         let after_connect = self.connected.lock().contains(&bridge);
         let connection = Connection::open(spec, &settings, after_connect).await?;
         self.connected.lock().insert(bridge);
+        let host = settings.hosts.first().map_or("", |(host, _)| host.as_str());
         Ok(Arc::new(KafkaDriver {
-            connection,
+            connection: Arc::new(connection),
             out: OutState::new(OutLimits {
                 compression: wire_compression(settings.compression),
                 batch_bytes: settings.batch_bytes,
                 metadata_refresh: settings.metadata_refresh,
             }),
+            inbound: InState::new(
+                InLimits::new(
+                    settings.fetch_max_bytes,
+                    settings.fetch_max_wait,
+                    settings.metadata_refresh,
+                    host,
+                ),
+                spec.cursor.clone(),
+            ),
             closed: AtomicBool::new(false),
         }))
     }

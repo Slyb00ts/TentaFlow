@@ -28,12 +28,12 @@ pub const AUDIT_WINDOW_MS: i64 = 60_000;
 pub const ACTION_STATE: &str = "bus.bridge.state";
 /// A message an `out` route gave up on and set aside (`rejected` grew).
 pub const ACTION_DELIVERY_FAILED: &str = "bus.bridge.delivery_failed";
+/// Messages the retention of the source removed before the route read them:
+/// lost (`gap_msgs` grew; `count` is the number of messages).
+pub const ACTION_DATA_GAP: &str = "bus.bridge.data_gap";
 /// An `out` route met an error and tries again (`errors` grew): a refused
 /// connection, a key that lost its right, a send that is retried. Nothing is
 /// lost by it.
-/// Messages the topic's retention removed before the route read them: lost
-/// (`gap_msgs` grew; `count` is the number of messages).
-pub const ACTION_DATA_GAP: &str = "bus.bridge.data_gap";
 pub const ACTION_DELIVERY_RETRY: &str = "bus.bridge.delivery_retry";
 pub const ACTION_LOOP_DROPPED: &str = "bus.bridge.loop_dropped";
 
@@ -238,7 +238,23 @@ impl BridgeAudit {
                 };
                 if grown > 0 {
                     gapped += grown;
-                    gapped_detail = format!("route={} topic={}", route.route_id, route.topic);
+                    let mut sources: Vec<&str> = route
+                        .source_positions
+                        .iter()
+                        .map(|p| p.topic.as_str())
+                        .collect();
+                    sources.dedup();
+                    gapped_detail = format!(
+                        "route={} direction={} topic={}{}",
+                        route.route_id,
+                        route.direction,
+                        route.topic,
+                        if sources.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" source_topic={}", sources.join(","))
+                        }
+                    );
                 }
                 seen.gaps.insert(route.route_id.clone(), route.gap_msgs);
                 let before = seen.loop_dropped.get(&route.route_id).copied().unwrap_or(0);
@@ -333,6 +349,7 @@ mod tests {
             inflight_bytes: 0,
             last_ok_ms: 0,
             last_error: None,
+            source_positions: Vec::new(),
         }
     }
 
@@ -492,6 +509,37 @@ mod tests {
         assert_eq!((gap.len(), gap[0].count), (1, 42));
         assert!(gap[0].details.contains("topic=orders"));
         assert!(by_action(&rows, ACTION_DELIVERY_RETRY).is_empty());
+    }
+
+    #[test]
+    fn the_gap_of_an_in_route_names_its_direction_and_the_topics_of_the_source() {
+        let audit = BridgeAudit::default();
+        audit.observe(
+            &snapshot(BridgeState::Running, vec![route("r-in", "in", 0, 0)]),
+            0,
+        );
+        let mut skipped = route("r-in", "in", 0, 0);
+        skipped.gap_msgs = 50;
+        skipped.source_positions = ["orders", "orders", "refunds"]
+            .iter()
+            .enumerate()
+            .map(|(i, topic)| super::super::driver::SourcePosition {
+                topic: topic.to_string(),
+                partition: i as i32,
+                next_offset: 1,
+                high_watermark: 1,
+                last_ts_ms: 0,
+            })
+            .collect();
+        let rows = audit.observe(&snapshot(BridgeState::Running, vec![skipped]), 1_000);
+        let gap = by_action(&rows, ACTION_DATA_GAP);
+        assert_eq!((gap.len(), gap[0].count), (1, 50));
+        assert!(
+            gap[0].details.contains("direction=in")
+                && gap[0].details.contains("source_topic=orders,refunds"),
+            "{}",
+            gap[0].details
+        );
     }
 
     #[test]

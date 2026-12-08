@@ -43,10 +43,13 @@ use crate::db::repository::bus_bridges::DbBusBridge;
 
 use super::audit::{self, BridgeAudit};
 use super::backoff::{Clock, SystemClock};
+use super::cursor_store::{BusCursorStore, CursorStore};
 use super::driver::{DriverFactory, DriverSpec, SharedConnection, UnavailableDriverFactory};
 use super::mapping::{RouteMapping, WireIdentity};
 use super::metrics::{self, BridgeLedger, BridgeMetrics};
-use super::model::{BridgeConfig, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES};
+use super::model::{
+    BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
+};
 use super::pump::{blocking, PumpEnv, PumpLimits, PumpTimings, RouteRuntime, IN_STABLE_ROLE};
 use super::status::{self, BridgeSnapshot, BridgeState, PumpStats, Sample, SNAPSHOT_VERSION};
 use super::store::{self, BridgeKeyError};
@@ -534,6 +537,10 @@ impl BridgeSupervisor {
         }
         let local = self.svc.local_db().clone();
         let ids: Vec<String> = gone.iter().map(|((_, id), _)| id.clone()).collect();
+        let cursors: Vec<(String, String)> = gone
+            .iter()
+            .map(|((org, id), _)| (org.clone(), id.clone()))
+            .collect();
         let groups: Vec<(String, String)> = gone
             .iter()
             .flat_map(|((org, _), e)| Self::out_groups_to_drop(e, org, &[]))
@@ -550,6 +557,17 @@ impl BridgeSupervisor {
         }))
         .await;
         self.delete_groups(groups).await;
+        // The read positions of its in routes go with the bridge, once the
+        // pumps that wrote them have ended.
+        let this = self.clone();
+        let _ = blocking(move || {
+            for (org, bridge_id) in cursors {
+                if let Err(e) = this.svc.delete_bridge_cursor(&org, &bridge_id) {
+                    tracing::warn!(bridge = %bridge_id, error = %e, "bridges: cannot remove the cursor topic of a deleted bridge");
+                }
+            }
+        })
+        .await;
         // A deleted bridge leaves nothing behind on this node.
         let _ = blocking(move || {
             for id in ids {
@@ -1048,6 +1066,24 @@ impl BridgeSupervisor {
             secrets,
             addresses: Vec::new(),
             env: self.svc.node_environment(),
+            // The in routes of a Kafka bridge keep their read position on the
+            // bus: a Kafka the bridge does not commit to has none for it.
+            cursor: (cfg.kind == BridgeKind::Kafka).then(|| {
+                Arc::new(BusCursorStore::new(
+                    self.svc.clone(),
+                    row.org_id.clone(),
+                    row.bridge_id.clone(),
+                    cfg.routes
+                        .iter()
+                        .map(|r| {
+                            (
+                                r.route_id.clone(),
+                                r.created_at_ms.unwrap_or(row.created_at_ms),
+                            )
+                        })
+                        .collect(),
+                )) as Arc<dyn CursorStore>
+            }),
         };
         let conn = SharedConnection::new(
             self.factory.clone(),

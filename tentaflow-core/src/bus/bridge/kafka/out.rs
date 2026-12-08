@@ -68,7 +68,7 @@ const RECORD_OVERHEAD: usize = 36;
 const HEADER_OVERHEAD: usize = 10;
 
 const CONTENT_TYPE_HEADER: &str = "content-type";
-const CORRELATION_ID_HEADER: &str = "correlation-id";
+pub(super) const CORRELATION_ID_HEADER: &str = "correlation-id";
 
 /// What the out routes ask of the cluster.
 #[async_trait]

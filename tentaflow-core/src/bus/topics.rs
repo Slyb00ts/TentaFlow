@@ -63,6 +63,40 @@ pub const BRIDGE_STATUS_TOPIC_NAME: &str = "__bus.bridge-status";
 /// so this is the shortest retention the engine allows.
 pub const BRIDGE_STATUS_RETENTION_MS: i64 = MIN_RETENTION_MS;
 
+/// The prefix of the internal topics of the bridges. Only the broker itself
+/// (the system actor) may touch them: no user, addon or key.
+pub const BRIDGE_TOPIC_PREFIX: &str = "__bridge.";
+
+/// The internal topic that keeps the read positions of the in routes of one
+/// bridge (`bus::bridge::cursor_store`): `__bridge.<bridge_id>.cursor`. A
+/// bridge id is a UUID, so the name is 52 characters of `[a-z0-9.-]`.
+pub fn bridge_cursor_topic_name(bridge_id: &str) -> String {
+    format!("{BRIDGE_TOPIC_PREFIX}{bridge_id}.cursor")
+}
+
+/// The options of the cursor topic of a bridge: one partition, no limit of
+/// time, and `BRIDGE_CURSOR_RETENTION_BYTES`.
+pub fn bridge_cursor_options() -> TopicOptions {
+    TopicOptions {
+        partitions: Some(1),
+        retention_ms: Some(MAX_RETENTION_MS),
+        retention_bytes_per_partition: Some(BRIDGE_CURSOR_RETENTION_BYTES),
+        durability_class: Some(DurabilityClass::Standard),
+        ..Default::default()
+    }
+}
+
+/// How much of the cursor topic of a bridge is kept: no limit of time, so a
+/// bridge that stays stopped does not lose its read positions, and a limit of
+/// bytes. The writers stay far below it: a record is at most about 10 KB (256
+/// partitions, topic names listed once), a route writes at most one per 25 ms
+/// per partition, and a route that does not change is still rewritten every 10
+/// minutes. At the worst (64 routes of 256 partitions, all changing) that is
+/// 64 x 9.7 KB every 6.4 s, about 97 KB/s: 58 MB in the 10 minutes after which
+/// the record of a quiet route is written again, and 44 minutes to fill the
+/// limit.
+pub const BRIDGE_CURSOR_RETENTION_BYTES: i64 = 256 * 1024 * 1024;
+
 /// Longest a topic name (user or internal, `__` prefix included) may be.
 /// PLAN §7.1's regex caps a user name at 127 bytes total (1 mandatory
 /// leading char + up to 126 more); internal names share that same ceiling
@@ -2512,7 +2546,8 @@ mod tests {
             NodeEnvironment::Prod,
             1_000,
         )
-        .expect("at_least_once must stay accepted").0;
+        .expect("at_least_once must stay accepted")
+        .0;
         assert_eq!(cfg.delivery, DeliveryMode::AtLeastOnce);
     }
 
@@ -2530,7 +2565,8 @@ mod tests {
             NodeEnvironment::Prod,
             1_000,
         )
-        .expect("create topic").0;
+        .expect("create topic")
+        .0;
 
         let err = update_topic(
             &db,
@@ -2667,7 +2703,8 @@ mod tests {
             NodeEnvironment::Prod,
             1_000,
         )
-        .expect("delete must stay accepted").0;
+        .expect("delete must stay accepted")
+        .0;
         assert_eq!(cfg.cleanup_policy, CleanupPolicy::Delete);
     }
 
@@ -2683,7 +2720,8 @@ mod tests {
             NodeEnvironment::Prod,
             1_000,
         )
-        .expect("create topic").0;
+        .expect("create topic")
+        .0;
 
         let err = update_topic(
             &db,
@@ -2850,13 +2888,25 @@ mod tests {
                 matches!(err, BusServiceError::InvalidTopicConfig { ref reason } if reason.contains("description")),
                 "{err:?}"
             );
-            let err = update_topic(&db, "tentabus-00000001", "org-1", "orders.described", with(&bad), 2_000)
-                .unwrap_err();
-            assert!(matches!(err, BusServiceError::InvalidTopicConfig { .. }), "{err:?}");
+            let err = update_topic(
+                &db,
+                "tentabus-00000001",
+                "org-1",
+                "orders.described",
+                with(&bad),
+                2_000,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, BusServiceError::InvalidTopicConfig { .. }),
+                "{err:?}"
+            );
         }
-        assert!(get_topic(&db, "tentabus-00000001", "org-1", "orders.refused")
-            .unwrap()
-            .is_none());
+        assert!(
+            get_topic(&db, "tentabus-00000001", "org-1", "orders.refused")
+                .unwrap()
+                .is_none()
+        );
 
         let untouched = update_topic(
             &db,
@@ -2871,11 +2921,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(untouched.description, text);
-        let changed = update_topic(&db, "tentabus-00000001", "org-1", "orders.described", with("Wyniki"), 4_000)
-            .unwrap();
+        let changed = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "orders.described",
+            with("Wyniki"),
+            4_000,
+        )
+        .unwrap();
         assert_eq!(changed.description, "Wyniki");
-        let cleared = update_topic(&db, "tentabus-00000001", "org-1", "orders.described", with(""), 5_000)
-            .unwrap();
+        let cleared = update_topic(
+            &db,
+            "tentabus-00000001",
+            "org-1",
+            "orders.described",
+            with(""),
+            5_000,
+        )
+        .unwrap();
         assert_eq!(cleared.description, "");
     }
 
@@ -2925,7 +2989,10 @@ mod tests {
             3_000,
         )
         .unwrap_err();
-        assert!(matches!(err, BusServiceError::InvalidTopicConfig { .. }), "{err:?}");
+        assert!(
+            matches!(err, BusServiceError::InvalidTopicConfig { .. }),
+            "{err:?}"
+        );
         assert_eq!(sanitize_description("a\u{7}b\r\nc\td").as_str(), "ab\nc\td");
     }
 

@@ -1860,6 +1860,7 @@ async fn no_secret_reaches_a_snapshot_the_status_topic_or_a_driver_spec_debug() 
         )]),
         addresses: Vec::new(),
         env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+        cursor: None,
     };
     assert!(!format!("{spec:?}").contains(SECRET));
     sup.close(Duration::from_secs(1)).await;
@@ -2068,6 +2069,38 @@ async fn a_route_that_only_ever_received_nothing_is_still_released() {
     cancel.cancel();
     task.await.expect("pump ends");
     assert!(!fx.driver.closed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fault_the_driver_reports_beside_the_session_keeps_the_session_to_give_back() {
+    let fx = Fixture::new(&[("t.fault", 1)], vec![RouteSpec::inbound("t.fault")], true);
+    let roles = fx.roles.clone().expect("roles");
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 2).await);
+
+    // The cursor cannot be written: shown, once, and the pump goes on asking.
+    fx.driver.set_route_fault(Some(
+        DriverError::transient("cursor_write", "the read position could not be saved").for_route(),
+    ));
+    assert!(
+        eventually(WAIT, || {
+            stats.last_error().is_some_and(|e| e.code == "cursor_write")
+        })
+        .await
+    );
+    let calls = fx.driver.receive_calls();
+    assert!(eventually(WAIT, || fx.driver.receive_calls() > calls + 2).await);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 1, "counted once");
+    assert_eq!(fx.driver.released(), 0);
+
+    // The lead goes while the fault stands: the session is still given back.
+    roles.set("t.fault", 0, Roles::follower(2));
+    assert!(eventually(WAIT, || fx.driver.released() >= 1).await);
+    cancel.cancel();
+    task.await.expect("pump ends");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

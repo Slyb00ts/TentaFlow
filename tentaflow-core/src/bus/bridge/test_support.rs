@@ -412,6 +412,7 @@ impl Fixture {
                 secrets: Default::default(),
                 addresses: Vec::new(),
                 env: NodeEnvironment::Prod,
+                cursor: None,
             },
             vec![("10.0.0.7".to_string(), 1883)],
             NodeEnvironment::Prod,

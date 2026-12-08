@@ -241,6 +241,7 @@ pub fn server_failure(code: ProtocolError) -> Failure {
         E::CorruptMessage => Failure::CorruptMessage,
         E::InvalidRecord => Failure::InvalidRecord,
         E::InvalidTimestamp => Failure::InvalidTimestamp,
+        E::OffsetOutOfRange => Failure::OffsetOutOfRange,
         _ => Failure::Other,
     }
 }

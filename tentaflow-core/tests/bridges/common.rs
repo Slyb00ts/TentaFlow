@@ -18,8 +18,7 @@
 // AMQP and Kafka live in their own sections at the end (`AmqpBrokers`,
 // `BridgeDef::amqp`, `AmqpTap`, `amqp_feed`; `KafkaBrokers`, `BridgeDef::kafka`,
 // `KafkaBrokers::read_all`): a test of one protocol needs only that protocol's
-// broker. Kafka still lacks the produce helper of the in routes (wave K4); the
-// rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
+// broker. The rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
 // =============================================================================
 #![allow(dead_code, clippy::too_many_arguments)]
 
@@ -2683,6 +2682,52 @@ impl KafkaBrokers {
         .map(String::from)
         .into();
         self.tool("kafka-console-producer", &args, Some(&lines.join("\n")));
+    }
+
+    /// Writes the payloads `payload(partition, n, size)` for `numbers` to one
+    /// partition of `topic`, in order, with the client library.
+    pub async fn produce(
+        &self,
+        topic: &str,
+        partition: i32,
+        numbers: std::ops::Range<u64>,
+        size: usize,
+    ) {
+        use rskafka::client::partition::{Compression, UnknownTopicHandling};
+        let client = self.client().await;
+        let writer = client
+            .partition_client(topic, partition, UnknownTopicHandling::Retry)
+            .await
+            .expect("partition client");
+        let records: Vec<rskafka::record::Record> = numbers
+            .map(|n| rskafka::record::Record {
+                key: Some(b"k".to_vec()),
+                value: Some(payload(partition as u32, n, size).to_vec()),
+                headers: BTreeMap::new(),
+                timestamp: rskafka::chrono::Utc::now(),
+            })
+            .collect();
+        for chunk in records.chunks(500) {
+            writer
+                .produce(chunk.to_vec(), Compression::NoCompression)
+                .await
+                .expect("produce");
+        }
+    }
+
+    /// Deletes the records of a partition before `offset` (the retention of a
+    /// broker that passed them), with `kafka-delete-records`.
+    pub fn delete_records_before(&self, topic: &str, partition: i32, offset: i64) {
+        let file = std::env::temp_dir().join(format!("tf-delete-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(
+            &file,
+            json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
+                .to_string(),
+        )
+        .expect("offsets file");
+        let args = vec!["--offset-json-file".to_string(), file.display().to_string()];
+        self.tool("kafka-delete-records", &args, None);
+        let _ = std::fs::remove_file(file);
     }
 
     /// The names of the topics of the cluster.

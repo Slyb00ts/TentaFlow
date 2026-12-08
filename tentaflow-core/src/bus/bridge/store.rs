@@ -7,6 +7,7 @@
 // UI can read back is `secret_meta`).
 // =============================================================================
 
+use crate::bus::topics;
 use crate::crypto::SettingsCipher;
 use crate::db::repository::bus_bridges::{
     self as repo, BridgeConfigUpdate, BridgeRepoError, DbBusBridge, DbBusBridgeSecret,
@@ -113,6 +114,40 @@ fn stamp_new_routes(config: &mut BridgeConfig, held: &[model::BridgeRoute], now:
     }
 }
 
+/// Makes the cursor topic of a Kafka bridge that has an in route (the row
+/// only: its partition is placed by the first write). The topic exists from
+/// the moment the route does, so that a cursor topic found missing later was
+/// deleted, and the route stops with `cursor_lost` instead of starting again
+/// at the end of its source. Nothing else makes this topic: a node whose
+/// copy of the topics is behind must not make a second incarnation of it.
+fn ensure_cursor_topic(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    config: &BridgeConfig,
+) -> Result<(), BridgeStoreError> {
+    let reads = config.kind == model::BridgeKind::Kafka
+        && config
+            .routes
+            .iter()
+            .any(|route| route.direction == model::RouteDirection::In);
+    if !reads {
+        return Ok(());
+    }
+    topics::create_internal_topic(
+        pool,
+        instance_id,
+        org_id,
+        &topics::bridge_cursor_topic_name(bridge_id),
+        topics::bridge_cursor_options(),
+        crate::services::environment::get_node_environment(pool),
+        crate::bus::now_ms(),
+    )
+    .map(|_| ())
+    .map_err(|e| BridgeStoreError::Db(format!("the cursor topic of the bridge: {e}")))
+}
+
 /// Creates a paused bridge and its key (no token, no rights) in one
 /// transaction.
 pub fn create_bridge(
@@ -128,10 +163,12 @@ pub fn create_bridge(
     stamp_new_routes(&mut config, &[], now);
     let config = &config;
     let parts = config.to_json_parts()?;
+    let bridge_id = uuid::Uuid::new_v4().to_string();
+    ensure_cursor_topic(pool, instance_id, org_id, &bridge_id, config)?;
     let row = DbBusBridge {
         instance_id: instance_id.to_string(),
         org_id: org_id.to_string(),
-        bridge_id: uuid::Uuid::new_v4().to_string(),
+        bridge_id,
         name: config.name.clone(),
         kind: config.kind.as_str().to_string(),
         enabled: false,
@@ -184,6 +221,15 @@ pub fn update_bridge(
     stamp_new_routes(&mut config, &held, crate::bus::now_ms());
     let config = &config;
     let parts = config.to_json_parts()?;
+    // Only a bridge that had no in route gets the topic here: for one that had
+    // (and has lost its topic) it would make a fresh start of what has a
+    // position.
+    if !held
+        .iter()
+        .any(|route| route.direction == model::RouteDirection::In)
+    {
+        ensure_cursor_topic(pool, instance_id, org_id, bridge_id, config)?;
+    }
     let change = BridgeConfigUpdate {
         environment: config.environment.clone(),
         endpoint_json: parts.endpoint_json,
@@ -292,7 +338,10 @@ pub fn list(
 
 /// Every bridge of an instance across its organisations (what the runtime of
 /// this node reconciles against).
-pub fn list_instance(pool: &DbPool, instance_id: &str) -> Result<Vec<DbBusBridge>, BridgeStoreError> {
+pub fn list_instance(
+    pool: &DbPool,
+    instance_id: &str,
+) -> Result<Vec<DbBusBridge>, BridgeStoreError> {
     Ok(repo::bus_bridge_list_instance(pool, instance_id)?)
 }
 
