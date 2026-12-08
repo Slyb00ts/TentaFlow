@@ -1859,6 +1859,7 @@ async fn no_secret_reaches_a_snapshot_the_status_topic_or_a_driver_spec_debug() 
             super::model::BridgeSecret::new(SECRET.to_string()),
         )]),
         addresses: Vec::new(),
+        env: tentaflow_protocol::environment::NodeEnvironment::Dev,
     };
     assert!(!format!("{spec:?}").contains(SECRET));
     sup.close(Duration::from_secs(1)).await;

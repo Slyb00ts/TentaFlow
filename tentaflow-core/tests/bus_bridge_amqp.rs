@@ -953,6 +953,7 @@ mod driver_level {
                 host: at.host.clone(),
                 addrs: vec![addr],
             }],
+            env: tentaflow_protocol::environment::NodeEnvironment::Dev,
         };
         AmqpDriverFactory::new()
             .connect(&spec)

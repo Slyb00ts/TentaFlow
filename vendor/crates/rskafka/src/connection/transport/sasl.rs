@@ -33,10 +33,20 @@ pub enum SaslConfig {
     Oauthbearer(OauthBearerCredentials),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Credentials {
     pub username: String,
     pub password: String,
+}
+
+// TentaFlow patch P10: a derived `Debug` would print the password into any log that formats the config.
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 impl Credentials {
@@ -145,5 +155,21 @@ impl Debug for OauthBearerCredentials {
             .field("authz_id", &self.authz_id)
             .field("bearer_kvs", &self.bearer_kvs)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // TentaFlow patch P10 test.
+    #[test]
+    fn debug_output_hides_the_password() {
+        let credentials = Credentials::new("alice".to_owned(), "s3cret-value".to_owned());
+
+        let text = format!("{credentials:?}");
+
+        assert!(text.contains("alice"));
+        assert!(!text.contains("s3cret-value"));
     }
 }

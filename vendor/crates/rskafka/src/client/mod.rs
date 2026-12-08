@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -215,28 +216,78 @@ impl Client {
     ///
     /// A broker that was stopped (`SIGSTOP`) or a network that loses packets silently gives neither a read nor a
     /// write error, so the connection would be kept for ever. Does not touch the connection that serves the
-    /// metadata questions of the client itself.
+    /// metadata questions of the client itself, see [`Client::drop_metadata_connection`].
     ///
     /// TentaFlow patch P8.
     pub fn invalidate_broker(&self, broker_id: i32, reason: &str) -> usize {
         self.brokers.invalidate_broker(broker_id, reason)
     }
 
+    /// The brokers the cluster metadata named so far, by broker id, with the address each one announces.
+    ///
+    /// Reads what the last metadata answer held, no request is made: the bootstrap answer is already there after
+    /// [`ClientBuilder::build`], and [`Client::topic_authorized_operations`] refreshes it.
+    ///
+    /// TentaFlow patch P9.
+    pub fn brokers(&self) -> Vec<BrokerInfo> {
+        self.brokers
+            .known_brokers()
+            .into_iter()
+            .map(|broker| BrokerInfo {
+                id: broker.id,
+                host: broker.host,
+                port: broker.port,
+            })
+            .collect()
+    }
+
+    /// Opens (or reuses) the pooled connection to the broker with `broker_id`: TCP, TLS, ApiVersions and SASL, with
+    /// the connect limit. This is how a caller proves that an address the metadata announced can be reached.
+    ///
+    /// TentaFlow patch P9.
+    pub async fn connect_broker(&self, broker_id: i32) -> Result<()> {
+        match self.brokers.connect(broker_id).await? {
+            Some(_) => Ok(()),
+            None => Err(Error::InvalidResponse(format!(
+                "broker {broker_id} is not in the cluster metadata"
+            ))),
+        }
+    }
+
     /// Returns what the connected account may do with each of the topics.
     ///
-    /// The answer comes from the `topic_authorized_operations` of Metadata v8, so a broker older than that returns an
-    /// error. Topics that do not exist are reported with their error and no operations.
+    /// The answer comes from the `topic_authorized_operations` of Metadata v8. A broker older than that cannot be
+    /// asked: the topics are looked up with a plain metadata request and every `operations` is `None` (TentaFlow
+    /// patch P10). Topics that do not exist are reported with their error and no operations.
     ///
     /// TentaFlow patch P7.
     pub async fn topic_authorized_operations(
         &self,
         topics: Vec<String>,
     ) -> Result<Vec<TopicAuthorizedOperations>> {
-        let response = self
+        let response = match self
             .brokers
-            .request_metadata_with_authorized_operations(topics)
-            .await?;
+            .request_metadata_with_authorized_operations(topics.clone())
+            .await
+        {
+            Err(error) if is_operations_unsupported(&error) => {
+                self.brokers
+                    .request_metadata(&MetadataLookupMode::ArbitraryBroker, Some(topics))
+                    .await?
+                    .0
+            }
+            other => other?,
+        };
         Ok(topic_authorized_operations(response))
+    }
+
+    /// Fails the requests in flight on the connection that serves the metadata questions of the client and forgets
+    /// it, so the next question connects again. [`Client::invalidate_broker`] does not reach it. Returns the number
+    /// of connections dropped (0 or 1).
+    ///
+    /// TentaFlow patch P10.
+    pub fn drop_metadata_connection(&self, reason: &str) -> usize {
+        self.brokers.drop_metadata_connection(reason)
     }
 
     /// Returns a list of topics in the cluster
@@ -267,6 +318,27 @@ impl Client {
                     .collect(),
             })
             .collect())
+    }
+}
+
+/// A broker as the cluster metadata announces it (its advertised listener).
+///
+/// TentaFlow patch P9.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerInfo {
+    pub id: i32,
+    pub host: String,
+    pub port: i32,
+}
+
+impl BrokerInfo {
+    /// `host:port`, with brackets around an IPv6 literal.
+    pub fn address(&self) -> String {
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
     }
 }
 
@@ -318,8 +390,22 @@ pub struct TopicAuthorizedOperations {
     /// Error of the topic (for example `UnknownTopicOrPartition` or `TopicAuthorizationFailed`).
     pub error: Option<ProtocolError>,
 
+    /// The partitions the metadata lists for the topic, also those with an error of their own (TentaFlow patch P9).
+    pub partitions: BTreeSet<i32>,
+
     /// `None` when the broker did not report operations for the topic.
     pub operations: Option<AuthorizedOperations>,
+}
+
+/// TentaFlow patch P10: the request writer refuses `include_topic_authorized_operations` for a broker whose
+/// Metadata version is below 8. Nothing was sent, so the connection is fine.
+fn is_operations_unsupported(error: &crate::connection::Error) -> bool {
+    matches!(
+        error,
+        crate::connection::Error::Metadata(crate::messenger::RequestError::WriteError(
+            crate::protocol::messages::WriteVersionedError::FieldNotAvailable { .. }
+        ))
+    )
 }
 
 fn topic_authorized_operations(response: MetadataResponse) -> Vec<TopicAuthorizedOperations> {
@@ -329,6 +415,11 @@ fn topic_authorized_operations(response: MetadataResponse) -> Vec<TopicAuthorize
         .map(|topic| TopicAuthorizedOperations {
             topic: topic.name.0,
             error: topic.error,
+            partitions: topic
+                .partitions
+                .iter()
+                .map(|partition| partition.partition_index.0)
+                .collect(),
             operations: topic
                 .topic_authorized_operations
                 .and_then(|ops| AuthorizedOperations::from_bits(ops.0)),
@@ -339,9 +430,34 @@ fn topic_authorized_operations(response: MetadataResponse) -> Vec<TopicAuthorize
 // TentaFlow patch P7 tests.
 #[cfg(test)]
 mod tests {
+    // TentaFlow patch P10: the fallback applies to the refused field only.
+    #[test]
+    fn only_the_refused_operations_field_selects_the_plain_request() {
+        use crate::messenger::RequestError;
+        use crate::protocol::{
+            api_version::ApiVersion, messages::WriteVersionedError, primitives::Int16,
+        };
+
+        use crate::connection::Error as ConnectionError;
+
+        let refused = ConnectionError::Metadata(RequestError::WriteError(
+            WriteVersionedError::FieldNotAvailable {
+                version: ApiVersion(Int16(7)),
+                field: "include_topic_authorized_operations".to_owned(),
+            },
+        ));
+        let broken = ConnectionError::Metadata(RequestError::IO(std::io::Error::other("reset")));
+
+        assert!(super::is_operations_unsupported(&refused));
+        assert!(!super::is_operations_unsupported(&broken));
+        assert!(!super::is_operations_unsupported(
+            &ConnectionError::SaslFailed(crate::messenger::SaslError::UnsupportedSaslMechanism)
+        ));
+    }
+
     use crate::protocol::{
-        messages::MetadataResponseTopic,
-        primitives::{Int32, String_},
+        messages::{MetadataResponsePartition, MetadataResponseTopic},
+        primitives::{Array, Int32, String_},
     };
 
     use super::*;
@@ -391,5 +507,79 @@ mod tests {
         assert_eq!(ops(4), None);
         assert_eq!(got[5].error, Some(ProtocolError::UnknownTopicOrPartition));
         assert_eq!(ops(5), None);
+    }
+
+    // TentaFlow patch P9 tests.
+
+    fn partition(index: i32, error: Option<ProtocolError>) -> MetadataResponsePartition {
+        MetadataResponsePartition {
+            error,
+            partition_index: Int32(index),
+            leader_id: Int32(1),
+            leader_epoch: None,
+            replica_nodes: Array(Some(vec![])),
+            isr_nodes: Array(Some(vec![])),
+            offline_replicas: None,
+        }
+    }
+
+    #[test]
+    fn partitions_are_listed_also_when_one_has_an_error() {
+        let mut with_partitions = topic("t", None, Some(0));
+        with_partitions.partitions = vec![
+            partition(2, None),
+            partition(0, None),
+            partition(1, Some(ProtocolError::LeaderNotAvailable)),
+        ];
+        let response = MetadataResponse {
+            throttle_time_ms: None,
+            brokers: vec![],
+            cluster_id: None,
+            controller_id: None,
+            topics: vec![
+                with_partitions,
+                topic("gone", Some(ProtocolError::UnknownTopicOrPartition), None),
+            ],
+            cluster_authorized_operations: None,
+        };
+
+        let got = topic_authorized_operations(response);
+
+        assert_eq!(got[0].partitions, BTreeSet::from([0, 1, 2]));
+        assert!(got[1].partitions.is_empty());
+    }
+
+    #[test]
+    fn a_broker_address_brackets_an_ipv6_literal() {
+        let broker = |host: &str| BrokerInfo {
+            id: 1,
+            host: host.to_owned(),
+            port: 9093,
+        };
+        assert_eq!(broker("kafka-1.example").address(), "kafka-1.example:9093");
+        assert_eq!(broker("10.1.2.3").address(), "10.1.2.3:9093");
+        assert_eq!(broker("2001:db8::1").address(), "[2001:db8::1]:9093");
+        assert_eq!(broker("[::1]").address(), "[::1]:9093");
+    }
+
+    #[tokio::test]
+    async fn brokers_are_empty_before_any_metadata_and_an_unknown_broker_is_an_error() {
+        let client = Client {
+            brokers: Arc::new(BrokerConnector::new(
+                vec![],
+                Arc::from("test"),
+                Default::default(),
+                None,
+                None,
+                1024,
+                Default::default(),
+                Default::default(),
+            )),
+            backoff_config: Default::default(),
+        };
+
+        assert!(client.brokers().is_empty());
+        let error = client.connect_broker(7).await.unwrap_err();
+        assert!(matches!(error, Error::InvalidResponse(text) if text.contains("broker 7")));
     }
 }

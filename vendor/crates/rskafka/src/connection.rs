@@ -64,6 +64,16 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, Error)]
 pub struct MultiError(Vec<Box<dyn std::error::Error + Send + Sync>>);
 
+impl MultiError {
+    /// The error of every broker tried in one round, in the order they were tried.
+    ///
+    /// TentaFlow patch P9: the bootstrap and metadata retry nests these errors in `BackoffError`, so a caller that
+    /// classifies a failed connect needs to reach them.
+    pub fn errors(&self) -> &[Box<dyn std::error::Error + Send + Sync>] {
+        &self.0
+    }
+}
+
 impl Display for MultiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut needs_comma = false;
@@ -436,6 +446,36 @@ impl BrokerConnector {
         self.pool.invalidate(broker_id, reason) + self.dedicated.poison_broker(broker_id, reason)
     }
 
+    /// Fails the requests in flight on the connection that serves the metadata questions and forgets it, so the next
+    /// metadata question connects again. [`BrokerConnector::invalidate_broker`] does not reach this connection (it
+    /// is not tied to a broker id). Returns the number of connections poisoned (0 or 1).
+    ///
+    /// A connection that is being opened right now holds the cache lock (bounded by the connect timeout) and has
+    /// nothing to drop yet.
+    ///
+    /// TentaFlow patch P10.
+    pub fn drop_metadata_connection(&self, reason: &str) -> usize {
+        let Ok(mut cached) = self.cached_arbitrary_broker.try_lock() else {
+            return 0;
+        };
+        match cached.0.take() {
+            Some(connection) => {
+                connection.poison(reason);
+                1
+            }
+            None => 0,
+        }
+    }
+
+    /// The brokers the metadata named so far, by broker id.
+    ///
+    /// TentaFlow patch P9.
+    pub fn known_brokers(&self) -> Vec<Broker> {
+        let mut brokers = self.topology.get_brokers();
+        brokers.sort_by_key(|broker| broker.id);
+        brokers
+    }
+
     /// Either the topology or the bootstrap brokers to be used as a connection
     fn brokers(&self) -> Vec<BrokerRepresentation> {
         if self.topology.is_empty() {
@@ -709,6 +749,16 @@ impl BrokerCache for &BrokerConnector {
     }
 }
 
+/// TentaFlow patch P10: the broker refused the credentials (as opposed to a mechanism or a transport problem).
+fn is_sasl_authentication_failure(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::SaslFailed(crate::messenger::SaslError::ApiError(
+            crate::protocol::error::Error::SaslAuthenticationFailed
+        ))
+    )
+}
+
 async fn connect_to_a_broker_with_retry<B>(
     mut brokers: Vec<B>,
     client_id: Arc<str>,
@@ -745,7 +795,13 @@ where
                     Ok(transport) => transport,
                     Err(e) => {
                         warn!(%e, "Failed to connect to broker");
+                        // TentaFlow patch P10: every further broker would get the same refused password, and a
+                        // lockout policy counts each one.
+                        let refused = is_sasl_authentication_failure(&e);
                         errors.push(Box::new(e));
+                        if refused {
+                            break;
+                        }
                         continue;
                     }
                 };
@@ -822,7 +878,7 @@ where
 mod tests {
     use super::*;
     use crate::{build_info::DEFAULT_CLIENT_ID, protocol::api_key::ApiKey};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct FakeBroker(Box<dyn Fn() -> Result<MetadataResponse, RequestError> + Send + Sync>);
 
@@ -1105,6 +1161,94 @@ mod tests {
         assert!(!conn.is_poisoned());
     }
 
+    // TentaFlow patch P10 tests.
+
+    fn refused_password() -> Error {
+        Error::SaslFailed(crate::messenger::SaslError::ApiError(
+            crate::protocol::error::Error::SaslAuthenticationFailed,
+        ))
+    }
+
+    fn counting_broker(calls: &Arc<AtomicUsize>, error: fn() -> Error) -> FakeBrokerRepresentation {
+        let calls = Arc::clone(calls);
+        FakeBrokerRepresentation {
+            conn: Box::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Err(error())
+            }),
+        }
+    }
+
+    async fn connect_round(brokers: Vec<FakeBrokerRepresentation>) -> Result<Arc<FakeConn>> {
+        let single_attempt = BackoffConfig {
+            deadline: Some(Duration::ZERO),
+            ..Default::default()
+        };
+        connect_to_a_broker_with_retry(
+            brokers,
+            Arc::from(DEFAULT_CLIENT_ID),
+            &single_attempt,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            &Default::default(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_refused_password_ends_the_round_after_one_broker() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let brokers = (0..3)
+            .map(|_| counting_broker(&calls, refused_password))
+            .collect();
+
+        let error = connect_round(brokers).await.unwrap_err();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(error, Error::RetryFailed(_)));
+    }
+
+    #[tokio::test]
+    async fn other_failures_still_try_every_broker() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let brokers = (0..3)
+            .map(|_| counting_broker(&calls, || Error::Metadata(arbitrary_recoverable_error())))
+            .collect();
+
+        connect_round(brokers).await.unwrap_err();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn only_a_refused_password_is_an_authentication_failure() {
+        assert!(is_sasl_authentication_failure(&refused_password()));
+        assert!(!is_sasl_authentication_failure(&Error::SaslFailed(
+            crate::messenger::SaslError::UnsupportedSaslMechanism
+        )));
+        assert!(!is_sasl_authentication_failure(&Error::Metadata(
+            arbitrary_recoverable_error()
+        )));
+    }
+
+    #[test]
+    fn dropping_the_metadata_connection_of_a_connector_without_one_drops_nothing() {
+        let connector = BrokerConnector::new(
+            vec![],
+            Arc::from(DEFAULT_CLIENT_ID),
+            Default::default(),
+            None,
+            None,
+            1024,
+            Default::default(),
+            Default::default(),
+        );
+
+        assert_eq!(connector.drop_metadata_connection("hung"), 0);
+    }
+
     // TentaFlow patch P3 tests.
 
     #[test]
@@ -1309,6 +1453,59 @@ mod tests {
         // a dropped connection is not counted
         drop(a);
         assert_eq!(dedicated.poison_broker(1, "again"), 1);
+    }
+
+    // TentaFlow patch P9 tests.
+
+    #[test]
+    fn multi_error_exposes_the_errors_of_the_round() {
+        let multi = MultiError(vec![
+            Box::new(std::io::Error::other("first")),
+            Box::new(std::io::Error::other("second")),
+        ]);
+
+        let texts: Vec<String> = multi.errors().iter().map(|e| e.to_string()).collect();
+
+        assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn known_brokers_are_sorted_by_id() {
+        let connector = BrokerConnector::new(
+            vec![],
+            Arc::from(DEFAULT_CLIENT_ID),
+            Default::default(),
+            None,
+            None,
+            1024,
+            Default::default(),
+            Default::default(),
+        );
+        let broker = |id: i32, host: &str| crate::protocol::messages::MetadataResponseBroker {
+            node_id: crate::protocol::primitives::Int32(id),
+            host: String_(host.to_owned()),
+            port: crate::protocol::primitives::Int32(9092),
+            rack: None,
+        };
+        assert!(connector.known_brokers().is_empty());
+
+        connector
+            .topology
+            .update(&[broker(3, "c"), broker(1, "a"), broker(2, "b")]);
+
+        let known: Vec<(i32, String, i32)> = connector
+            .known_brokers()
+            .into_iter()
+            .map(|b| (b.id, b.host, b.port))
+            .collect();
+        assert_eq!(
+            known,
+            [
+                (1, "a".to_string(), 9092),
+                (2, "b".to_string(), 9092),
+                (3, "c".to_string(), 9092)
+            ]
+        );
     }
 
     // TentaFlow patch P1 tests: the limit covers everything after the TCP connect.

@@ -1047,6 +1047,7 @@ impl BridgeSupervisor {
             tls: built,
             secrets,
             addresses: Vec::new(),
+            env: self.svc.node_environment(),
         };
         let conn = SharedConnection::new(
             self.factory.clone(),
@@ -1959,11 +1960,12 @@ pub fn driver_factory() -> Arc<dyn DriverFactory> {
     factory_slot().read().clone()
 }
 
-/// The kinds the registered factory can connect, as the tokens of
-/// `BridgeKind::as_str`; empty while no driver is registered.
+/// The kinds the screens may offer (the registered ones minus those not
+/// advertised yet), as the tokens of `BridgeKind::as_str`; empty while no
+/// driver is registered.
 pub fn registered_kinds() -> Vec<String> {
     driver_factory()
-        .kinds()
+        .advertised_kinds()
         .into_iter()
         .map(|kind| kind.as_str().to_string())
         .collect()

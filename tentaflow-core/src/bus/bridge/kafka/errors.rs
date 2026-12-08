@@ -61,9 +61,11 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// The failure a nested retry error comes down to: the first cause no
-    /// retry can fix (login, certificate, protocol, address), else the first
-    /// cause. `Other` when the nesting holds none.
+    /// The failure a nested retry error comes down to: the cause no retry can
+    /// fix that matters most (see `unretryable_rank`), else the first cause.
+    /// `Other` when the nesting holds none. The order of the causes is not
+    /// significant (rskafka shuffles the bootstrap hosts), so a refused login
+    /// beats a protocol mistake whichever broker answered first.
     pub fn root_cause(&self) -> &Failure {
         match self {
             Failure::Retried(causes) => {
@@ -71,7 +73,9 @@ impl Failure {
                 roots
                     .iter()
                     .copied()
-                    .find(|f| f.is_unretryable())
+                    .filter_map(|f| f.unretryable_rank().map(|rank| (rank, f)))
+                    .min_by_key(|(rank, _)| *rank)
+                    .map(|(_, f)| f)
                     .or_else(|| roots.first().copied())
                     .unwrap_or(&Failure::Other)
             }
@@ -79,18 +83,20 @@ impl Failure {
         }
     }
 
-    fn is_unretryable(&self) -> bool {
-        matches!(
-            self,
-            Failure::SaslAuthenticationFailed
-                | Failure::UnsupportedSaslMechanism
-                | Failure::IllegalSaslState
-                | Failure::Net(NetFault::Certificate | NetFault::Handshake)
-                | Failure::Protocol
-                | Failure::UnsupportedVersion
-                | Failure::AddressNotAllowed
-                | Failure::TopicAuthorizationFailed
-        )
+    /// Where a cause that no retry can fix stands (lower wins): a refused
+    /// login, the SASL mechanism, the certificate, the TLS handshake, the
+    /// protocol, an address the guard refuses, a topic the login may not see.
+    fn unretryable_rank(&self) -> Option<u8> {
+        match self {
+            Failure::SaslAuthenticationFailed => Some(0),
+            Failure::UnsupportedSaslMechanism | Failure::IllegalSaslState => Some(1),
+            Failure::Net(NetFault::Certificate) => Some(2),
+            Failure::Net(NetFault::Handshake) => Some(3),
+            Failure::Protocol | Failure::UnsupportedVersion => Some(4),
+            Failure::AddressNotAllowed => Some(5),
+            Failure::TopicAuthorizationFailed => Some(6),
+            _ => None,
+        }
     }
 
     /// A refusal of a whole produce request that splitting the request can

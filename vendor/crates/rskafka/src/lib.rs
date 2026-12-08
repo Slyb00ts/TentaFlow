@@ -28,6 +28,8 @@ pub mod client;
 mod connection;
 
 pub use connection::Error as ConnectionError;
+// TentaFlow patch P9: the nested errors of a failed connect.
+pub use connection::MultiError;
 pub use messenger::SaslError;
 
 #[cfg(feature = "unstable-fuzzing")]

@@ -1412,6 +1412,7 @@ mod tls_wire {
                 host: host.to_string(),
                 addrs: vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))],
             }],
+            env: tentaflow_protocol::environment::NodeEnvironment::Dev,
         }
     }
 

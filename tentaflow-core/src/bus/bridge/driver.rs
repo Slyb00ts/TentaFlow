@@ -182,6 +182,19 @@ pub enum PlaceState {
     Exists,
     /// The place is missing and the route is set to create it.
     WillCreate,
+    /// The place exists, but the server does not say what the login may do
+    /// there: the right to use it is not verified.
+    ExistsRightsUnverified,
+}
+
+/// An endpoint the server announced that cannot be reached: `endpoint` names
+/// it (its `host:port` when that looks like one, else a label the driver
+/// chose: the server's text is not echoed unchecked), `error` what went
+/// wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointFault {
+    pub endpoint: String,
+    pub error: DriverError,
 }
 
 #[async_trait]
@@ -251,6 +264,16 @@ pub trait BridgeDriver: Send + Sync {
         Vec::new()
     }
 
+    /// Opens a connection to every endpoint the server announces besides the
+    /// ones the bridge was configured with, and answers how many it reached
+    /// (the brokers a Kafka cluster names: an advertised listener that points
+    /// nowhere is the commonest mistake of its configuration, and nothing
+    /// else shows it before the first message). Only the connection test
+    /// asks. Default: the server announces none.
+    async fn check_endpoints(&self) -> Result<usize, EndpointFault> {
+        Ok(0)
+    }
+
     /// Ends the connection (the bridge is retired or the node stops).
     async fn close(&self);
 
@@ -276,8 +299,15 @@ pub struct DriverSpec {
     /// (`addr_guard`). A driver MUST connect to these addresses and to no
     /// other: the host text is only for SNI and certificate verification. A
     /// second lookup could answer differently (DNS rebinding) and walk past
-    /// the checks.
+    /// the checks. Kafka is the one exception: the brokers the cluster
+    /// announces are not among these, and the driver resolves every one of
+    /// them again through the same guard (`addr_guard::resolve_checked` under
+    /// `env`), at the moment it connects.
     pub addresses: Vec<ResolvedHost>,
+    /// The environment of the node. A driver that has to find addresses the
+    /// runtime did not resolve (the brokers a Kafka cluster announces) checks
+    /// them with `addr_guard` under this environment.
+    pub env: NodeEnvironment,
 }
 
 impl std::fmt::Debug for DriverSpec {
@@ -301,11 +331,16 @@ pub struct ResolvedHost {
 pub trait DriverFactory: Send + Sync {
     async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError>;
 
-    /// The kinds this factory can open a connection for; what
-    /// `BusCapabilitiesWire::bridge_kinds` reports. Empty for a factory that
-    /// opens none.
+    /// The kinds this factory can open a connection for (the connection test
+    /// asks this). Empty for a factory that opens none.
     fn kinds(&self) -> Vec<BridgeKind> {
         Vec::new()
+    }
+
+    /// The kinds the screens may offer: `kinds` minus those registered ahead
+    /// of their screens. What `BusCapabilitiesWire::bridge_kinds` reports.
+    fn advertised_kinds(&self) -> Vec<BridgeKind> {
+        self.kinds()
     }
 }
 
@@ -818,6 +853,7 @@ mod tests {
             tls: None,
             secrets: BTreeMap::new(),
             addresses: Vec::new(),
+            env: NodeEnvironment::Dev,
         }
     }
 

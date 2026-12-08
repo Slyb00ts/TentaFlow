@@ -29,7 +29,7 @@ cargo test -j 2 --manifest-path vendor/crates/rskafka/Cargo.toml --lib --feature
 ```
 
 The default features (all four compression codecs) stay on. Without `TENTAFLOW_KAFKA_BOOTSTRAP` the live
-tests do nothing. All 161 unit tests of the crate pass (the upstream ones that need no broker plus the tests
+tests do nothing. All 183 unit tests of the crate pass (the upstream ones that need no broker plus the tests
 of the patches).
 
 ## Online checks before vendoring (K0, 5 December 2026)
@@ -328,6 +328,53 @@ connections), and the connection counts asserted in `every_compression_round_tri
 (6 partition clients: no new connection; 5 fetching partitions: 5 dedicated connections).
 
 Not covered: a hung connection is only dropped when the caller calls `invalidate_broker`.
+
+## P9: the brokers of the metadata, the partitions of a topic, the errors of a failed connect
+
+Files: `src/client/mod.rs` (`BrokerInfo`, `Client::brokers`, `Client::connect_broker`,
+`TopicAuthorizedOperations::partitions`), `src/connection.rs` (`BrokerConnector::known_brokers`, `MultiError::errors`),
+`src/connection/topology.rs` (`Broker::host` and `Broker::port` are public inside the crate), `src/lib.rs`
+(`pub use connection::MultiError`).
+
+The driver of TentaFlow needs three things the public API did not give:
+
+- The connection test must open one connection to **every** broker the metadata announces, because the usual
+  configuration mistake of Kafka is an advertised listener that the client cannot reach, and nothing else shows it
+  before the first message. `Client::brokers()` lists what the last metadata answer held (no request), `Client::connect_broker(id)`
+  opens the pooled connection of one of them with the connect limit (P1) and SASL.
+- The `places` step needs the partition count of a topic from the same metadata question that carries the
+  authorized operations (P7), so `TopicAuthorizedOperations::partitions` holds the listed partitions (also those
+  with an error of their own); `list_topics` would ask for every topic of the cluster.
+- A failed connect is `BackoffError::DeadlineExceded` around a `MultiError` that holds the error of every broker
+  tried, and `MultiError` was not nameable, so the cause (a refused login, a certificate, a refused address) could
+  not be read. `MultiError::errors()` and the re-export make it reachable.
+
+Tests: `client/mod.rs::tests::partitions_are_listed_also_when_one_has_an_error`,
+`a_broker_address_brackets_an_ipv6_literal`, `brokers_are_empty_before_any_metadata_and_an_unknown_broker_is_an_error`;
+`connection.rs::tests::multi_error_exposes_the_errors_of_the_round`, `known_brokers_are_sorted_by_id`. Live: the connection test of the
+driver against Kafka 4.4.0 (K2).
+
+## P10: the metadata connection, one refused password, Metadata below v8, a redacted password
+
+Files: `src/connection.rs` (`BrokerConnector::drop_metadata_connection`, `is_sasl_authentication_failure`, the round
+of `connect_to_a_broker_with_retry`), `src/client/mod.rs` (`Client::drop_metadata_connection`,
+`Client::topic_authorized_operations`), `src/connection/transport/sasl.rs` (`Credentials`).
+
+- `invalidate_broker` (P8) is keyed by broker id and the connection that serves the metadata questions is not, so a
+  metadata question that hangs kept its connection for ever. `drop_metadata_connection` poisons and forgets it; the
+  next question connects again. A connection that is being opened holds the cache lock and is not dropped.
+- A connect round tried every bootstrap broker, so one wrong password was sent once per broker. The round now stops
+  on `SaslAuthenticationFailed` (the other brokers would get the same password).
+- `topic_authorized_operations` needs Metadata v8. The request writer refuses the field below that, before anything
+  is sent; the call now repeats the question as a plain request and returns `operations: None`.
+- `Credentials` printed its password through the derived `Debug`; the implementation prints `<redacted>`.
+
+Tests: `connection.rs::tests::a_refused_password_ends_the_round_after_one_broker`,
+`other_failures_still_try_every_broker`, `only_a_refused_password_is_an_authentication_failure`,
+`dropping_the_metadata_connection_of_a_connector_without_one_drops_nothing`;
+`client/mod.rs::tests::only_the_refused_operations_field_selects_the_plain_request`;
+`sasl.rs::tests::debug_output_hides_the_password`. The poisoned-and-reconnected path and the fallback run against a
+mock broker in `tentaflow-core` (`kafka_tests`).
 
 ## Live check
 

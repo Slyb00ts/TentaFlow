@@ -15,8 +15,9 @@ pub struct BrokerTopology {
 pub struct Broker {
     /// broker ID from the topology metadata
     pub id: i32,
-    host: String,
-    port: i32,
+    // TentaFlow patch P9: public so that `Client::brokers` can report them.
+    pub host: String,
+    pub port: i32,
 }
 
 impl Display for Broker {
