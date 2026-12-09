@@ -10,7 +10,7 @@
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
-import { T, fmtDayTime } from '/js/modules/tentabus/format.js';
+import { T, fmtDayTime, fmtCount } from '/js/modules/tentabus/format.js';
 import { windowEl, openChangeWindow, openConfirmWindow, partialSave } from '/js/modules/tentabus/windows.js';
 import { openRetypeDialog } from '/js/lib/retype-dialog.js';
 import * as M from '/js/modules/tentabus/bridge-model.js';
@@ -34,8 +34,8 @@ const flat = (draft) => {
 // ---------------------------------------------------------------------------
 
 /** The result of a test as markup: one row per step with the verdict, the time and what to do about it. */
-export function renderTestResult(result, routes = []) {
-  const rows = M.testRows(result?.steps, (ms) => fmtDayTime(ms), routes);
+export function renderTestResult(result, routes = [], kind = '') {
+  const rows = M.testRows(result?.steps, (ms) => fmtDayTime(ms), routes, kind);
   const summary = M.testSummary(result);
   const where = result?.nodeLabel ? TB('test.where', { node: result.nodeLabel }) : '';
   const head = summary.step
@@ -69,7 +69,7 @@ export function openTestWindow({ api, detail, describeError }) {
     out.innerHTML = `<div class="tb-state"><tf-spinner size="sm"></tf-spinner>${escapeHtml(TB('wizard.testing'))}</div>`;
     try {
       const result = await api.test({ bridgeId: detail.bridgeId });
-      if (mine === turn && win.isConnected) { out.innerHTML = renderTestResult(result, detail.config.routes); labelCells(out); }
+      if (mine === turn && win.isConnected) { out.innerHTML = renderTestResult(result, detail.config.routes, detail.config.kind); labelCells(out); }
     } catch (err) {
       if (mine === turn && win.isConnected) out.innerHTML = `<div class="tb-window-error" role="alert">${sprite('alert')}<span>${escapeHtml(describeError(err))}</span></div>`;
     }
@@ -313,6 +313,7 @@ export function openDeleteWindow({ api, detail, describeError, onDone }) {
         <li>${escapeHtml(TB('delete.impact_consumers'))}</li>
         <li>${escapeHtml(TB('delete.impact_topics'))}</li>
         ${detail.config.kind === 'amqp' ? `<li>${escapeHtml(TB('delete.impact_queues'))}</li>` : ''}
+        ${detail.config.kind === 'kafka' && (detail.config.routes || []).some((r) => r.direction === 'in') ? `<li>${escapeHtml(TB('delete.cursor_kafka'))}</li>` : ''}
       </ul>`,
     retypeLabel: `${escapeHtml(TB('delete.retype'))} <code class="tb-retype-name">${escapeHtml(name)}</code>`,
     confirmLabel: TB('delete.confirm', { name }),
@@ -373,6 +374,69 @@ export function openRouteWindow({ api, detail, route = null, topics, topicEnviro
     ],
     saveLabel: TB(editing ? 'route.save_change' : 'route.save_add'),
     save: async () => setRoutesSequentially(api, detail, wireRoutes()),
+    describeError,
+    onSaved: (_d, result) => onDone?.(result),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The read position of an in route of a Kafka bridge (mockup x04-przesun-czytanie)
+// ---------------------------------------------------------------------------
+
+const CURSOR_TARGETS = [['end', 'latest', 'chevron-right'], ['start', 'earliest', 'refresh'], ['date', 'timestamp', 'clock']];
+
+/** A time as the card words it ("29.11 14:19") or "-" when the route has read nothing yet. */
+export const cursorWhen = (ms) => (Number(ms) > 0 ? fmtDayTime(Number(ms)) : '-');
+
+/**
+ * "Przesuń miejsce czytania": all partitions of one in route at once, to the end, to the beginning or to a time. `route` = the
+ * stored route, `figure` = its figures (`routeFigures`: the positions and what is waiting), `state` = the state of the bridge:
+ * a bridge whose login Kafka refuses cannot move anything (the window says so and holds the button). The server asks Kafka
+ * first and writes nothing when it cannot be reached.
+ */
+export function openCursorMoveWindow({ api, detail, route, figure = null, state = '', describeError, onDone }) {
+  const view = M.cursorFigures(figure);
+  const blocked = state === 'access_refused';
+  const draft = { to: 'end', at: '' };
+  const place = M.routePlace(route);
+  const partitions = view.positions.length;
+  const card = ([value, , icon]) => `<tf-choice-card value="${value}" icon="${icon}" heading="${escapeAttr(TB(`cursor.to_${value}`))}" description="${escapeAttr(TB(`cursor.to_${value}_desc`, { count: view.waiting == null ? '-' : fmtCount(view.waiting), partitions }))}"></tf-choice-card>`;
+  const nowLine = view.positions.length
+    ? `${escapeHtml(TB('cursor.col_at'))}: <b>${escapeHtml(cursorWhen(view.lastTsMs))}</b> · ${escapeHtml(TB('cursor.col_waiting'))}: <b>${escapeHtml(fmtCount(view.waiting))}</b><div class="tb-vr-hint">${escapeHtml(M.positionsText(view.positions, fmtCount))}</div>`
+    : '';
+  return openChangeWindow({
+    title: TB('cursor.window_title', { name: detail.config.name }),
+    icon: 'layers',
+    width: 680,
+    cls: 'tb-change-window tb-bridge-window',
+    fields: () => `
+      ${blocked ? `<tf-alert tone="danger" title="${escapeAttr(TB('cursor.blocked_title'))}" message="${escapeAttr(TB('cursor.blocked_text'))}"></tf-alert>` : ''}
+      <div class="muted">${escapeHtml(M.routeLine(route))}</div>
+      ${nowLine ? `<div class="tb-will-happen" data-role="now">${sprite('info')}<div>${nowLine}</div></div>` : ''}
+      <div class="wizard-section-sub">${escapeHtml(TB('cursor.to'))}</div>
+      <tf-choice-group data-role="to" value="${draft.to}" columns="1" aria-label="${escapeAttr(TB('cursor.to'))}">${CURSOR_TARGETS.map(card).join('')}</tf-choice-group>
+      <tf-input data-field="at" data-role="at" label="${escapeAttr(TB('route.start_at'))}" placeholder="2026-11-29 14:19" hint="${escapeAttr(TB('route.start_at_hint', { zone: M.timeZoneName() }))}" autocomplete="off" spellcheck="false" hidden></tf-input>
+      <tf-alert tone="warning" title="${escapeAttr(TB('cursor.warn_title'))}" message="${escapeAttr(TB('cursor.warn_text', { topic: route.topic }))}"></tf-alert>`,
+    wire: (win, sync) => {
+      const at = win.querySelector('[data-role="at"]');
+      win.querySelector('[data-role="to"]').addEventListener('change', (e) => { draft.to = e.detail.value; at.hidden = draft.to !== 'date'; sync(); });
+      const read = () => { draft.at = (at.value ?? '').trim(); sync(); };
+      at.addEventListener('input', read);
+      at.addEventListener('change', read);
+    },
+    draft: () => ({ ...draft }),
+    current: { to: '', at: '' },
+    problem: (d) => {
+      if (blocked) return TB('cursor.blocked_note');
+      return d.to === 'date' && M.startTimeProblem(d.at) ? TB('route.err.start_at_invalid') : null;
+    },
+    impact: () => [TB('cursor.will', { route: place })],
+    saveLabel: TB('cursor.save'),
+    saveIcon: 'layers',
+    save: async (d) => {
+      const target = CURSOR_TARGETS.find(([value]) => value === d.to);
+      return api.cursorReset(detail.bridgeId, route.routeId, target[1], d.to === 'date' ? M.parseLocalDateTime(d.at) : null);
+    },
     describeError,
     onSaved: (_d, result) => onDone?.(result),
   });

@@ -432,3 +432,54 @@ test('a changed address names only the secrets the bridge holds, and asks again 
   // A key held but no longer used (security dropped to server-only): removed, not asked for again.
   assert.equal(M.connectionClearLines(['password', 'client_key_pem'], plain({ password: 'x', clientKeyPem: '', clientKeyPassword: '' })).length, 1);
 });
+
+test('a Kafka connection draft builds a strict endpoint and a SCRAM login, and reads back from the config', () => {
+  const draft = Object.assign(M.newConnectionDraft('kafka'), { host: 'k1:9092', extraHosts: ['k2:9092'], port: '', clientId: 'tentabus-lab', compression: 'zstd', login: 'scram512', username: 'most', fetchMaxBytes: '2097152' });
+  const endpoint = M.buildEndpoint(draft);
+  assert.deepEqual(endpoint.hosts, ['k1:9092', 'k2:9092']);
+  assert.equal(endpoint.client_id, 'tentabus-lab');
+  assert.equal(endpoint.compression, 'zstd');
+  assert.equal(endpoint.fetch_max_bytes, 2_097_152);
+  assert.equal('version' in endpoint, false);
+  assert.deepEqual(M.buildAuth(draft), { mechanism: 'scram_sha_512', username: 'most' });
+  const back = M.connectionDraftFromConfig({ kind: 'kafka', endpointJson: JSON.stringify(endpoint), tlsJson: '{"mode":"server"}', authJson: JSON.stringify(M.buildAuth(draft)), limitsJson: '' });
+  assert.deepEqual([back.login, back.compression, back.clientId, back.fetchMaxBytes], ['scram512', 'zstd', 'tentabus-lab', '2097152']);
+  assert.equal(M.buildEndpoint(Object.assign(M.newConnectionDraft('kafka'), { host: 'k1', port: '9092' })).compression, undefined, 'lz4 is what the server uses when absent');
+});
+
+test('a Kafka in route needs topics and a time in range, an out route a partition only when it is fixed', () => {
+  const inn = Object.assign(M.newRouteDraft('in', 'kafka'), { topic: 't', filters: 'a\nb', start: 'timestamp', startAt: '', maxPartitions: '300' });
+  const problems = M.routeProblems(inn);
+  assert.ok(problems.startAt, 'a start time is needed');
+  assert.ok(problems.maxPartitions, 'at most 256 partitions');
+  const out = Object.assign(M.newRouteDraft('out', 'kafka'), { topic: 't', place: 'wyniki', partitioner: 'fixed', partition: '' });
+  assert.ok(M.routeProblems(out).partition);
+  const [stored] = M.routesFromDraft(Object.assign(out, { partition: '3' }));
+  assert.deepEqual(stored.external, { topic: 'wyniki', partitioner: 'fixed', partition: 3 });
+  const [read] = M.routesFromDraft(Object.assign(M.newRouteDraft('in', 'kafka'), { topic: 't', filters: 'a\nb', maxPartitions: '32' }));
+  assert.deepEqual(read.external, { topics: ['a', 'b'], start: 'latest', max_partitions: 32 });
+});
+
+test('the read position of a route: what waits is the sum over partitions, ordered by topic and partition', () => {
+  const figure = { positions: [
+    { topic: 'b', partition: 0, nextOffset: 5, highWatermark: 9, lastTsMs: 100 },
+    { topic: 'a', partition: 1, nextOffset: 7, highWatermark: 7, lastTsMs: 300 },
+    { topic: 'a', partition: 0, nextOffset: 10, highWatermark: 12, lastTsMs: 200 },
+  ] };
+  const f = M.cursorFigures(figure);
+  assert.equal(f.waiting, 6);
+  assert.equal(f.lastTsMs, 300);
+  assert.deepEqual(f.positions.map((p) => `${p.topic}${p.partition}`), ['a0', 'a1', 'b0']);
+  assert.equal(M.positionsText(f.positions), 'a:p0 10 · a:p1 7 · b:p0 5');
+  assert.equal(M.cursorFigures(null).waiting, null);
+  const many = Array.from({ length: 12 }, (_, i) => ({ topic: 't', partition: i, nextOffset: i, highWatermark: i }));
+  assert.match(M.positionsText(many), /\+4$/);
+  assert.equal(M.bridgeErrorKey('bridge_cursor_conflict'), 'cursor.err.conflict');
+  assert.equal(M.bridgeErrorKey('bridge_not_found'), 'errors.bridge_not_found');
+});
+
+test('route figures add up the counters of an in route over the nodes, deduplicated and fenced included', () => {
+  const node = (ts, dedup, fenced) => ({ tsMs: ts, routes: [{ routeId: 'r1', direction: 'in', topic: 't', state: 'running', sinceMs: 1, lag: 0, msgs: 5, deduplicated: dedup, fenced }] });
+  const f = M.routeFigures([node(1, 3, 1), node(2, 4, 0), { tsMs: 3, routes: [{ routeId: 'r1', direction: 'in', topic: 't', state: 'running' }] }]).get('r1');
+  assert.deepEqual([f.deduplicated, f.fenced], [7, 1]);
+});

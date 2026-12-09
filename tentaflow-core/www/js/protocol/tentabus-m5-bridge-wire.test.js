@@ -205,6 +205,7 @@ test('the read-position answer and the status positions decode to camelCase', { 
     dropped: 0, loop_dropped: 0, gap_msgs: 0, inflight_bytes: 0, last_ok_ms: 0,
     source_positions: [{ topic: 'orders', partition: 2, next_offset: 40, high_watermark: 90, last_ts_ms: 7 }],
     cursor_reset: { at_ms: 9, user_label: 'Anna', to: 'earliest' },
+    deduplicated: 7, fenced: 2,
   };
   const status = decode({
     BridgeStatusResponse: {
@@ -214,6 +215,7 @@ test('the read-position answer and the status positions decode to camelCase', { 
   }).BridgeStatusResponse.status[0].routes[0];
   assert.equal(status.sourcePositions[0].highWatermark, 90);
   assert.deepEqual(status.cursorReset, { atMs: 9, userLabel: 'Anna', to: 'earliest' });
+  assert.deepEqual([status.deduplicated, status.fenced], [7, 2]);
 
   const removal = decode({ BridgeDeleteResponse: { removal: { key_uid: 'k', rights_removed: 1, policies_removed: 0, key_kept: false, consumers_removed: 0, cursor_removed: true } } }).BridgeDeleteResponse.removal;
   assert.equal(removal.cursorRemoved, true);

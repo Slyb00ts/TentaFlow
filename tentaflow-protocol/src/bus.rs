@@ -2097,6 +2097,14 @@ pub struct BusBridgeRouteStatusWire {
     /// The last time an administrator moved the read position.
     #[serde(default)]
     pub cursor_reset: Option<BusBridgeCursorResetWire>,
+    /// `in` messages acknowledged without a write because the topic already
+    /// held them (a replay after a restart).
+    #[serde(default)]
+    pub deduplicated: u64,
+    /// `in` messages acknowledged without a write because their source stream
+    /// had moved to a newer epoch after they were read (a stale position).
+    #[serde(default)]
+    pub fenced: u64,
 }
 
 /// The read position of one partition of the source of an `in` route.
@@ -4769,6 +4777,8 @@ mod tests {
             detail_code: Some("secret_missing".to_string()),
             source_positions: Vec::new(),
             cursor_reset: None,
+            deduplicated: 7,
+            fenced: 2,
         }
     }
 
@@ -5063,6 +5073,15 @@ mod tests {
     /// The read-position move and what the status says about it round-trip,
     /// and a peer that predates the fields decodes to their defaults.
     #[test]
+    fn route_status_counters_round_trip() {
+        let status = sample_route_status();
+        let bytes = crate::cbor::encode(&status).expect("encode");
+        let decoded: BusBridgeRouteStatusWire = crate::cbor::decode(&bytes).expect("decode");
+        assert_eq!((decoded.deduplicated, decoded.fenced), (7, 2));
+        assert_eq!(decoded, status);
+    }
+
+    #[test]
     fn bridge_cursor_reset_wire_round_trips_and_defaults() {
         round_trip(BusPayload::BridgeCursorResetRequest {
             bridge_id: "b".to_string(),
@@ -5150,6 +5169,11 @@ mod tests {
         .expect("encode");
         let decoded: BusBridgeRouteStatusWire = crate::cbor::decode(&bytes).expect("decode");
         assert!(decoded.source_positions.is_empty() && decoded.cursor_reset.is_none());
+        assert_eq!(
+            (decoded.deduplicated, decoded.fenced),
+            (0, 0),
+            "a node that predates the counters sends none"
+        );
 
         #[derive(SerdeSerialize)]
         struct LegacyRemoval {

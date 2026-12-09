@@ -130,10 +130,6 @@ fn drivers() -> KindRouter {
             std::sync::Arc::new(kafka::KafkaDriverFactory::new()),
         ),
     ])
-    // K10 (PLAN-M5-MOSTKI 18.17) deletes this line: until the Kafka bridge
-    // can be saved from the screen and carries messages, the card must not be
-    // offered, although the connection and its test already work.
-    .not_advertised(model::BridgeKind::Kafka)
 }
 
 /// Registers the drivers this build has with the runtime. Called once at
@@ -243,13 +239,13 @@ mod kind_router_tests {
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
-    fn this_build_registers_kafka_but_does_not_advertise_it_yet() {
+    fn this_build_advertises_every_kind_it_registers() {
         let router = super::drivers();
 
-        assert!(router.kinds().contains(&BridgeKind::Kafka));
-        assert!(!router.advertised_kinds().contains(&BridgeKind::Kafka));
-        assert!(router.advertised_kinds().contains(&BridgeKind::Mqtt));
-        assert!(router.advertised_kinds().contains(&BridgeKind::Amqp));
+        assert_eq!(router.advertised_kinds(), router.kinds());
+        for kind in [BridgeKind::Mqtt, BridgeKind::Amqp, BridgeKind::Kafka] {
+            assert!(router.advertised_kinds().contains(&kind), "{kind:?}");
+        }
     }
 
     #[test]

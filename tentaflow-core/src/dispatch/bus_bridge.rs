@@ -818,6 +818,8 @@ fn node_status_wire(
                             user_label: labels.actor(&reset.user_id).unwrap_or_default(),
                             to: reset.to.clone(),
                         }),
+                    deduplicated: r.deduplicated,
+                    fenced: r.fenced,
                 }
             })
             .collect(),

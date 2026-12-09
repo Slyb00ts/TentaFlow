@@ -65,7 +65,7 @@ test('every literal key the bridge screens ask for exists', () => {
 
 test('every refusal code, state, journal action and test word has text', () => {
   const need = [];
-  for (const code of M.BRIDGE_ERROR_CODES) need.push(`errors.${code}`);
+  for (const code of M.BRIDGE_ERROR_CODES) need.push(M.bridgeErrorKey(code));
   for (const s of ['running', 'idle', 'reconnecting', 'access_refused', 'key_disabled', 'key_missing', 'paused_by_admin', 'bridge_disabled', 'environment_mismatch', 'config_invalid', 'driver_unavailable', 'waiting_for_replication', 'no_report', 'unknown']) need.push(`state.${s}`);
   for (const r of ['lacks_bridge_support', 'not_answering', 'unchecked', 'membership_unknown', 'unknown']) need.push(`blocker.${r}`);
   for (const a of [...M.JOURNAL_ACTIONS, 'other']) need.push(`journal.${a}`);
@@ -148,4 +148,16 @@ test('the AMQP key hint says the message id comes from the publisher and that no
   assert.match(texts.pl.get('route.key_hint_amqp'), /ustawiony przez nadawcę/);
   assert.match(texts.pl.get('route.key_hint_amqp'), /bez identyfikatora nie dostaje klucza/);
   assert.match(texts.en.get('route.key_hint_amqp'), /no key|gets no key/);
+});
+
+test('every word of the Kafka screens and the read position has text in all locales', () => {
+  const need = [];
+  for (const k of ['cursor_unreachable', 'cursor_unavailable', 'cursor_failed', 'cursor_conflict', 'cursor_access_refused']) need.push(M.bridgeErrorKey(`bridge_${k}`));
+  for (const c of ['clock_skew', 'topic_required', 'partition_not_found', 'invalid_topic_name', 'cursor_lost', 'cursor_read', 'cursor_write', 'source_gap', 'source_reset', 'epoch_regressed', 'stream_id_collision']) {
+    assert.ok(M.KNOWN_ERRORS.has(c), c);
+    need.push(`last_error.${c}`);
+  }
+  for (const c of M.COMPRESSIONS) need.push(`form.compression_opt.${c}`);
+  need.push('state.routes_deduplicated', 'state.routes_fenced', 'test.hint.check_places_kafka', 'test.hint.check_rights_kafka', 'route.key_opt.record_key_kafka', 'route.key_opt.record_out_kafka', 'journal.cursor_reset', 'journal_val.earliest', 'journal_val.latest', 'journal_val.timestamp', 'delete.cursor_kafka', 'cursor.title', 'cursor.move', 'cursor.none_routes', 'cursor.none_mqtt', 'cursor.none_amqp');
+  for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
 });

@@ -95,7 +95,7 @@ function titleActions(view) {
 
 // The route errors that put a bridge in "Błędna konfiguracja" although its settings are fine: the other system lacks a
 // route's place or refuses it to the bridge's login. The fix is the route or the rights, not the connection.
-const PLACE_ERRORS = new Set(['exchange_not_found', 'queue_not_found', 'topic_not_authorized', 'declare_mismatch', 'route_invalid']);
+const PLACE_ERRORS = new Set(['exchange_not_found', 'queue_not_found', 'topic_not_authorized', 'declare_mismatch', 'route_invalid', 'topic_not_found', 'partition_not_found', 'too_many_partitions']);
 const routePlaceRefused = (figures) => [...(figures || new Map()).values()].some((f) => PLACE_ERRORS.has(f.lastError?.code));
 
 /** What the page's alerts say: the state that needs a person, with what to do. */
@@ -247,6 +247,9 @@ function routeProblemHtml(f) {
   if (f.lastError) parts.push(`<span class="tb-warn-text">${escapeHtml(M.errorText(f.lastError.code))}</span>`);
   if (f.detail) parts.push(`<div class="muted">${escapeHtml(f.detail)}</div>`);
   if (f.rejected > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_rejected', { count: fmtCount(f.rejected), n: f.rejected }))}</div>`);
+  // What an in route acknowledged without writing: a replay the topic already held, a message of a position that was moved.
+  if (f.direction === 'in' || f.deduplicated > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_deduplicated', { count: fmtCount(f.deduplicated) }))}</div>`);
+  if (f.direction === 'in' || f.fenced > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_fenced', { count: fmtCount(f.fenced) }))}</div>`);
   return parts.length ? parts.join('') : '<span class="muted">-</span>';
 }
 
@@ -315,16 +318,17 @@ function paintConnection(root, view) {
     vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
     d.config.kind === 'amqp'
       ? vrow(TB('form.vhost'), `<span class="mono">${escapeHtml(c.vhost)}</span>`, protocol ? TB('connection.row_version_running', { protocol }) : '')
-      : vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : ''),
+      : d.config.kind === 'kafka' ? ''
+        : vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : ''),
     vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
-    vrow(TB('connection.row_login'), escapeHtml(c.login === 'plain' ? TB('summary.login_plain', { user: c.username }) : TB(`form.login_${c.login}`))),
+    vrow(TB('connection.row_login'), escapeHtml(M.loginText(c))),
     c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
     c.security !== 'off' && c.pin ? vrow(TB('form.pin'), `<span class="mono">${escapeHtml(c.pin)}</span>`) : '',
     c.security !== 'off' && c.minVersion ? vrow(TB('form.min_version'), escapeHtml(TB(`form.min_version_opt.${c.minVersion.replace('.', '_')}`))) : '',
     vrow(TB('connection.row_advanced'), escapeHtml(advancedText(c))),
   ].join('');
   const secretRows = [
-    c.login === 'plain' ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
+    M.loginHasPassword(c.login) ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
     c.security === 'mutual' ? vrow(TB('connection.row_cert'), escapeHtml(c.certPem ? TB('connection.cert_set') : TB('connection.cert_missing')), '', '') : '',
     c.security === 'mutual' ? vrow(TB('form.key'), escapeHtml(M.secretLine(secrets.get('client_key_pem'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('certificate', TB('connection.change_secret')) : '') : '',
     c.security !== 'off' && c.caPem ? vrow(TB('form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
@@ -337,7 +341,13 @@ function paintConnection(root, view) {
 /** The advanced settings a connection sets ("Sprawdzanie połączenia (s): 60 · ..."), or that it keeps the defaults. */
 export function advancedText(c) {
   const set = [...M.advancedEndpoint(c.kind), ...M.LIMIT_KEYS].map((a) => a[1]).filter((field) => String(c[field] ?? '').trim() !== '');
-  return set.length ? set.map((field) => `${TB(`form.adv.${field}`)}: ${String(c[field]).trim()}`).join(' · ') : TB('connection.advanced_default');
+  const lines = set.map((field) => `${TB(`form.adv.${field}`)}: ${String(c[field]).trim()}`);
+  if (c.kind === 'kafka') {
+    // The two Kafka settings that are not numbers: the name the cluster sees and the compression of what is sent.
+    if (String(c.clientId || '').trim()) lines.unshift(`${TB('form.client_id')}: ${String(c.clientId).trim()}`);
+    if (c.compression && c.compression !== M.DEFAULT_COMPRESSION) lines.unshift(`${TB('form.compression')}: ${TB(`form.compression_opt.${c.compression}`)}`);
+  }
+  return lines.length ? lines.join(' · ') : TB('connection.advanced_default');
 }
 
 function paintRoutes(root, view) {
@@ -426,12 +436,49 @@ function paintAdvanced(root, view) {
     vrow(TB('advanced.updated'), escapeHtml(fmtDayTime(d.updatedAtMs, view.nowMs))),
     vrow(TB('advanced.generation'), escapeHtml(String(d.generation ?? '-')), TB('advanced.generation_hint')),
   ].join('');
-  const gaps = `<div class="muted">${escapeHtml(TB('advanced.gaps'))}</div>`;
-  patchHtml(root, `
-    ${card('settings', TB('advanced.card'), `<div class="tb-vrows">${info}</div>`)}
+  // Where MQTT and RabbitMQ keep the read position is said below the cards; a Kafka bridge has its own card for it.
+  const gaps = view.detail.config.kind === 'kafka' ? '' : `<div class="muted">${escapeHtml(TB('advanced.gaps'))}</div>`;
+  // Three hosts: the read-position card keeps its table between polls (its cells are written in place), the others are patched as text.
+  if (!root.__built) {
+    root.__built = true;
+    root.innerHTML = '<div data-role="adv-info"></div><div data-role="cursor"></div><div data-role="adv-rest"></div>';
+  }
+  patchHtml(root.querySelector('[data-role="adv-info"]'), card('settings', TB('advanced.card'), `<div class="tb-vrows">${info}</div>`));
+  paintCursor(root.querySelector('[data-role="cursor"]'), view);
+  patchHtml(root.querySelector('[data-role="adv-rest"]'), `
     ${w ? `<div class="section-card tb-danger-zone"><div class="section-card-head"><div class="title">${sprite('alert')} ${escapeHtml(TB('advanced.danger'))}</div></div>
       ${vrow(TB('advanced.delete_row'), escapeHtml(TB('advanced.delete_text')), '', button('delete', TB('advanced.delete'), { variant: 'danger', icon: 'trash' }))}</div>` : ''}
     ${gaps}`);
+}
+
+/**
+ * "Miejsce czytania tras z zewnątrz": a Kafka bridge's in routes with how far each has read and what waits in Kafka, and
+ * "Przesuń…"; MQTT and RabbitMQ say why there is nothing to move. The table is written once per set of routes: a poll only
+ * rewrites the cells whose text changed (the positions move with every message), never the rows or their buttons.
+ */
+function paintCursor(host, view) {
+  const d = view.detail;
+  const kind = d.config.kind;
+  const ins = (d.config.routes || []).filter((r) => r.direction === 'in');
+  const figures = view.figures || new Map();
+  if (kind !== 'kafka' || !ins.length) {
+    patchHtml(host, card('layers', TB('cursor.title'), `<div class="muted">${escapeHtml(TB(kind === 'mqtt' ? 'cursor.none_mqtt' : kind === 'amqp' ? 'cursor.none_amqp' : 'cursor.none_routes'))}</div>`));
+    return;
+  }
+  const w = view.canWrite;
+  patchHtml(host, card('layers', TB('cursor.title'), `<div class="muted">${escapeHtml(TB('cursor.sub'))}</div>
+    <table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('state.routes_route'))}</th><th>${escapeHtml(TB('cursor.col_at'))}</th><th class="num">${escapeHtml(TB('cursor.col_waiting'))}</th><th></th></tr></thead>
+    <tbody>${ins.map((r) => `<tr data-cursor-route="${escapeAttr(r.routeId)}"><td class="mono">${escapeHtml(M.routeLine(r))}</td><td data-cell="at"></td><td class="num" data-cell="waiting"></td>
+      <td class="tb-row-actions">${w ? button('cursor-move', TB('cursor.move'), { data: `data-route-id="${escapeAttr(r.routeId)}"` }) : ''}</td></tr>`).join('')}</tbody></table>`));
+  for (const tr of host.querySelectorAll('tr[data-cursor-route]')) {
+    const figure = M.cursorFigures(figures.get(tr.dataset.cursorRoute));
+    const moved = figure.reset ? `<div class="muted">${escapeHtml(TB('cursor.moved_by', { when: fmtDayTime(figure.reset.atMs, view.nowMs), user: figure.reset.userLabel || '-' }))}</div>` : '';
+    const at = figure.positions.length
+      ? `<div>${escapeHtml(figure.lastTsMs > 0 ? fmtDayTime(figure.lastTsMs, view.nowMs) : '-')}</div><div class="muted mono">${escapeHtml(M.positionsText(figure.positions, fmtCount))}</div>${moved}`
+      : `<span class="muted">-</span>${moved}`;
+    setCell(tr.querySelector('[data-cell="at"]'), at);
+    setCell(tr.querySelector('[data-cell="waiting"]'), figure.waiting == null ? '-' : escapeHtml(fmtCount(figure.waiting)));
+  }
 }
 
 const PAINTERS = { state: paintState, connection: paintConnection, routes: paintRoutes, access: paintAccess, dlq: paintDlq, log: paintLog, advanced: paintAdvanced };

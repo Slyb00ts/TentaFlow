@@ -172,3 +172,34 @@ test('the overview tile counts what runs and what needs a person', () => {
   const t = M.overviewTile([bridge(), bridge({ bridgeId: 'b2', state: 'access_refused' }), bridge({ bridgeId: 'b3', enabled: false, state: 'bridge_disabled' })]);
   assert.deepEqual([t.total, t.running, t.problems, t.paused], [3, 1, 1, 1]);
 });
+
+test('the read-position card writes its cells in place on every poll and keeps its rows', () => {
+  const d = detail({ config: { ...detail().config, name: 'kafka-lab', kind: 'kafka', endpointJson: '{"hosts":["k1:9092"],"port":9092}', authJson: '{"mechanism":"none"}', routes: [{ routeId: 'k1', direction: 'in', topic: 'wyniki', enabled: true, externalJson: '{"topics":["lab.in"],"start":"latest"}', mappingJson: '{"key":"record_key","headers":{"copy":"all"}}', loopGuardJson: '{}', onRejectJson: '"quarantine"' }] } });
+  const figure = (next) => new Map([['k1', { positions: [{ topic: 'lab.in', partition: 0, nextOffset: next, highWatermark: 100, lastTsMs: 1_900_000 }] }]]);
+  const body = document.createElement('div');
+  document.body.appendChild(body);
+  let current = figure(40);
+  drawBridgeDetail(body, { view: () => ({ detail: d, summary: bridge({ kind: 'kafka' }), nodes: [], figures: current, history: null, journal: null, policies: new Map(), section: 'advanced', canWrite: true, rate: 0, nodeName: (id) => id, nowMs: 2_000_000, dlqDepth: () => 0, unprocessedTotal: 0 }), go: () => {} });
+  const row = body.querySelector('tr[data-cursor-route="k1"]');
+  assert.ok(row);
+  assert.match(norm(row.querySelector('[data-cell="waiting"]').textContent), /60/);
+  const button = row.querySelector('[data-act="cursor-move"]');
+  assert.ok(button);
+  current = figure(90);
+  drawBridgeDetail(body, { view: () => ({ detail: d, summary: bridge({ kind: 'kafka' }), nodes: [], figures: current, history: null, journal: null, policies: new Map(), section: 'advanced', canWrite: true, rate: 0, nodeName: (id) => id, nowMs: 2_000_000, dlqDepth: () => 0, unprocessedTotal: 0 }), go: () => {} });
+  assert.equal(body.querySelector('tr[data-cursor-route="k1"]'), row, 'the row is the same element');
+  assert.equal(row.querySelector('[data-act="cursor-move"]'), button, 'the button is the same element');
+  assert.match(norm(row.querySelector('[data-cell="waiting"]').textContent), /10/);
+});
+
+test('the routes table says how many messages an in route skipped, and rewrites that cell in place', () => {
+  const d = detail({ config: { ...detail().config, kind: 'kafka', endpointJson: '{"hosts":["k1:9092"],"port":9092}', authJson: '{"mechanism":"none"}', routes: [{ routeId: 'k1', direction: 'in', topic: 'wyniki', enabled: true, externalJson: '{"topics":["lab.in"],"start":"latest"}', mappingJson: '{}', loopGuardJson: '{}', onRejectJson: '"quarantine"' }] } });
+  const body = document.createElement('div');
+  document.body.appendChild(body);
+  const draw = (deduplicated, fenced) => drawBridgeDetail(body, { view: () => ({ detail: d, summary: bridge({ kind: 'kafka' }), nodes: [], figures: new Map([['k1', { routeId: 'k1', direction: 'in', topic: 'wyniki', state: 'running', msgs: 5, lag: 0, rejected: 0, deduplicated, fenced, positions: [] }]]), history: null, journal: null, policies: new Map(), section: 'state', canWrite: true, rate: 0, nodeName: (id) => id, nowMs: 2_000_000, dlqDepth: () => 0, unprocessedTotal: 0 }), go: () => {} });
+  draw(0, 0);
+  assert.match(norm(body.textContent), /Pominięto jako powtórki: 0/, 'an in route always says it');
+  draw(12, 3);
+  assert.match(norm(body.textContent), /Pominięto jako powtórki: 12/);
+  assert.match(norm(body.textContent), /Pominięto po przesunięciu miejsca czytania: 3/);
+});

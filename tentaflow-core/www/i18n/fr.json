@@ -19972,6 +19972,40 @@
       "sub": "Il a sa propre clé et toutes les routes.",
       "title": "Le pont {name} est prêt"
     },
+    "cursor": {
+      "title": "Position de lecture des routes entrantes",
+      "sub": "Jusqu’où le pont a lu dans le topic Kafka externe. La déplacer saute ou répète des messages ; c’est donc consigné dans le journal d’audit.",
+      "none_mqtt": "En MQTT, c’est le broker et non le pont qui garde la position de lecture ; il n’y a donc rien à déplacer. Après une coupure, le broker livre les messages en attente si la session du pont est encore active.",
+      "none_amqp": "Dans RabbitMQ, les messages attendent dans la file et le pont les confirme après enregistrement. Il n’y a pas de position de lecture ; on peut seulement vider la file côté RabbitMQ.",
+      "col_at": "Lu jusqu’à",
+      "col_waiting": "En attente dans Kafka",
+      "moved_by": "déplacée {when} ({user})",
+      "move": "Déplacer…",
+      "window_title": "Déplacer la position de lecture : {name}",
+      "to": "Où la déplacer",
+      "to_end": "À la fin",
+      "to_end_desc": "Ignorer les {count} messages en attente dans Kafka. Le pont commence par les nouveaux dans les {partitions} partitions.",
+      "to_start": "Au début",
+      "to_start_desc": "Tout relire depuis le plus ancien message encore présent dans Kafka. Les messages déjà arrivés entrent une seconde fois dans le topic.",
+      "to_date": "À une date choisie",
+      "to_date_desc": "Dans chaque partition, commencer au premier message enregistré dans Kafka à l’heure indiquée ou après. On ne déplace pas une partition seule, sinon les messages arriveraient dans le topic dans le mauvais ordre.",
+      "warn_title": "Le déplacement touche les données",
+      "warn_text": "Déplacer au début répète des messages dans le topic {topic}, à la fin les ignore. C’est irréversible.",
+      "will": "le pont arrête brièvement la route {route}, fixe la nouvelle position et reprend la lecture. Le déplacement est consigné dans le journal d’audit avec l’ancienne et la nouvelle position.",
+      "blocked_title": "Impossible de déplacer la position de lecture pour l’instant",
+      "blocked_text": "Le pont n’est pas connecté à Kafka. Sans connexion, il ne peut pas fixer la position dans les partitions. Corrigez la connexion, puis revenez ici.",
+      "blocked_note": "Le déplacement est bloqué jusqu’au retour de la connexion",
+      "save": "Déplacer",
+      "done": "La position de lecture de la route {route} a été déplacée.",
+      "err": {
+        "unreachable": "Connexion à Kafka impossible ; la position de lecture n’a pas été déplacée.",
+        "unavailable": "La position de lecture enregistrée est illisible pour le moment ; elle n’a donc pas été déplacée. Réessayez dans un instant.",
+        "failed": "Impossible de déplacer la position de lecture. Réessayez.",
+        "conflict": "Quelqu’un a déplacé cette position au même moment. Vérifiez la nouvelle position et réessayez.",
+        "access_refused": "Kafka refuse la connexion du pont, la position de lecture n’a donc pas été déplacée. Corrigez le mot de passe dans la section Connexion."
+      },
+      "none_routes": "Ce pont n’a pas de routes entrantes ; il n’y a donc rien à déplacer."
+    },
     "delete": {
       "confirm": "Supprimer le pont {name}",
       "everything": "Le pont {name} cesse de fonctionner et disparaît.",
@@ -19983,7 +20017,8 @@
       "impact_topics": "Les topics et leurs messages restent.",
       "irreversible": "Cette action est irréversible.",
       "retype": "Pour confirmer, saisissez le nom du pont :",
-      "title": "Supprimer le pont {name}"
+      "title": "Supprimer le pont {name}",
+      "cursor_kafka": "La position de lecture enregistrée dans Kafka est perdue. Si vous recréez le pont, la route entrante repart de l’endroit choisi, pas de là où elle s’était arrêtée. Pour la conserver, mettez le pont en pause au lieu de le supprimer."
     },
     "denied": {
       "how": "Comment obtenir l'accès",
@@ -20123,7 +20158,15 @@
         "requestTimeoutMs": "Délai de réponse (ms)",
         "requestTimeoutMs_hint": "De 1000 à 300000.",
         "sessionExpiryS": "Durée de mémorisation de la session (s)",
-        "sessionExpiryS_hint": "De 60 à 604800 secondes."
+        "sessionExpiryS_hint": "De 60 à 604800 secondes.",
+        "batchBytes": "Plus grand lot vers une partition (octets)",
+        "batchBytes_hint": "De 1024 à 16777216. Par défaut, Kafka accepte des lots d’environ 1 Mo au plus. Vide : 1000000.",
+        "metadataRefreshS": "Intervalle de vérification du cluster (s)",
+        "metadataRefreshS_hint": "De 10 à 3600. C’est alors que le pont voit les nouvelles partitions et un changement de leader. Vide : 60.",
+        "fetchMaxWaitMs": "Attente de nouveaux messages (ms)",
+        "fetchMaxWaitMs_hint": "De 10 à 10000. Plus long, c’est moins de requêtes à Kafka quand le trafic est faible ; plus court, moins de délai. Vide : 500.",
+        "fetchMaxBytes": "Plus grande lecture d’une partition (octets)",
+        "fetchMaxBytes_hint": "De 65536 à 16777216. C’est le maximum que le pont reçoit d’une partition en une fois. Vide : 1048576."
       },
       "advanced": "Paramètres de connexion avancés",
       "ca": "Autorité de certification (CA)",
@@ -20142,7 +20185,10 @@
         "port_invalid": "Le port est un nombre de 1 à 65535.",
         "range": "Le nombre est hors de la plage autorisée.",
         "username_empty": "Saisissez l'identifiant.",
-        "vhost_invalid": "De 1 à 255 octets, sans caractères de contrôle."
+        "vhost_invalid": "De 1 à 255 octets, sans caractères de contrôle.",
+        "host_invalid_kafka": "Saisissez seulement l’adresse, sans kafka://, identifiant ni chemin.",
+        "extra_host_invalid_kafka": "Saisissez seulement l’adresse, sans kafka://, identifiant ni chemin.",
+        "client_id_invalid": "De 1 à 255 caractères : lettres, chiffres, point, tiret bas et tiret."
       },
       "external_note": "Le serveur reconnaîtra le pont grâce au certificat client du paramètre de sécurité.",
       "extra_host": "Serveur de secours {n}",
@@ -20203,7 +20249,24 @@
         "1_2": "TLS 1.2 ou plus récent",
         "1_3": "TLS 1.3 uniquement",
         "default": "Par défaut (TLS 1.2 ou 1.3)"
-      }
+      },
+      "host_hint_kafka": "Seulement le nom ou l’adresse IP d’un serveur Kafka, sans kafka:// ni identifiant. Le pont découvre le reste du cluster auprès de Kafka.",
+      "login_plain_kafka_desc": "Identifiant et mot de passe (SASL PLAIN). Sans chiffrement, le mot de passe circule en clair.",
+      "login_scram256_desc": "Identifiant et mot de passe, mais le mot de passe ne circule pas sur le réseau.",
+      "login_scram512_desc": "Comme SCRAM-SHA-256, avec un hachage plus fort. Choisissez celui que l’administrateur Kafka a activé.",
+      "client_id": "Identifiant client (client.id)",
+      "client_id_hint": "Sous ce nom, l’administrateur Kafka voit le pont dans les journaux et les quotas. Vide : un nom attribué par TentaBus.",
+      "compression": "Compression des messages envoyés",
+      "compression_hint": "S’applique aux routes sortantes. Le pont décompresse les messages de Kafka dans chacun de ces formats.",
+      "compression_opt": {
+        "none": "Sans compression",
+        "gzip": "gzip",
+        "snappy": "Snappy",
+        "lz4": "LZ4",
+        "zstd": "Zstandard (zstd)"
+      },
+      "login_scram256": "SCRAM-SHA-256",
+      "login_scram512": "SCRAM-SHA-512"
     },
     "integ": {
       "access": {
@@ -20285,7 +20348,8 @@
       "state": "Changement d'état",
       "test": "Connexion testée",
       "unencrypted_confirmed": "Connexion sans chiffrement confirmée",
-      "update": "Paramètres modifiés"
+      "update": "Paramètres modifiés",
+      "cursor_reset": "Position de lecture déplacée"
     },
     "journal_key": {
       "attempted": "tentative : {value}",
@@ -20324,7 +20388,10 @@
       "ok": "réussi",
       "out": "sortant",
       "skipped": "ignoré",
-      "yes": "oui"
+      "yes": "oui",
+      "earliest": "le début",
+      "latest": "la fin",
+      "timestamp": "une date choisie"
     },
     "key_disable": {
       "audit": "C'est consigné dans le journal d'audit.",
@@ -20392,7 +20459,21 @@
       "topic": "Erreur de topic",
       "topic_missing": "Le topic n'existe pas",
       "topic_not_authorized": "Le serveur n'autorise pas cet emplacement",
-      "vhost_not_allowed": "Pas d’accès à l’hôte virtuel"
+      "vhost_not_allowed": "Pas d’accès à l’hôte virtuel",
+      "topic_not_found": "Kafka n’a pas ce topic",
+      "partition_not_found": "Le topic n’a pas cette partition",
+      "too_many_partitions": "Le topic a plus de partitions que la route ne peut en lire",
+      "source_gap": "Kafka a supprimé des messages avant que le pont ne les lise",
+      "source_reset": "La position de lecture dépasse la fin du topic Kafka (topic recréé ?)",
+      "cursor_lost": "La position de lecture enregistrée est perdue",
+      "cursor_write": "Impossible d’enregistrer la position de lecture",
+      "sasl_mechanism": "Kafka n’accepte pas la méthode de connexion choisie",
+      "clock_skew": "Kafka refuse l’heure du message : l’horloge de ce node est décalée",
+      "topic_required": "La route n’a ni topic ni expression qui en donne un",
+      "invalid_topic_name": "L’expression a donné un nom qui ne peut pas être un topic Kafka",
+      "cursor_read": "Impossible de lire la position de lecture enregistrée",
+      "epoch_regressed": "La position de lecture enregistrée est plus ancienne que celle dont la route lit déjà. Les messages attendent dans Kafka",
+      "stream_id_collision": "Deux partitions Kafka ont reçu le même identifiant de flux dans TentaBus. La route s’est arrêtée"
     },
     "list": {
       "add": "Ajouter un pont",
@@ -20536,7 +20617,12 @@
         "routing_key_empty": "Avec l’échange par défaut, indiquez une clé de routage (le nom de la file).",
         "topic_empty": "Choisissez un topic.",
         "topic_reserved": "Les topics système ne peuvent pas avoir de route.",
-        "topic_unknown": "Ce topic n'existe pas."
+        "topic_unknown": "Ce topic n'existe pas.",
+        "partition_range": "Un nombre de 0 à 9999.",
+        "start_at_invalid": "Indiquez la date et l’heure au format AAAA-MM-JJ HH:MM.",
+        "kafka_topic_invalid": "Jusqu’à 249 caractères : lettres, chiffres, point, tiret bas et tiret, sans « __ » au début.",
+        "kafka_topics_count": "De 1 à 16 topics différents.",
+        "max_partitions_range": "Un nombre de 1 à 256."
       },
       "exchange": "Échange (exchange)",
       "exchange_hint": "L’échange RabbitMQ auquel le pont envoie. Vide : l’échange par défaut, qui dirige vers la file nommée par la clé de routage.",
@@ -20573,7 +20659,9 @@
         "cel": "Calculée à partir du message (expression)",
         "none": "Sans clé",
         "record_amqp": "Identifiant du message",
-        "record_mqtt": "Sans clé"
+        "record_mqtt": "Sans clé",
+        "record_key_kafka": "Clé de Kafka",
+        "record_out_kafka": "Clé du message de TentaBus"
       },
       "lacks": {
         "contentFixed": "Saisissez le type de contenu.",
@@ -20666,7 +20754,35 @@
       "extra_destination": "Destination : {expr}",
       "extra_headers_line": "En-têtes ajoutés : {names}",
       "extra_provenance": "Envoie les en-têtes d’origine",
-      "enable_resumes": "En réactivant la route, elle reprend au dernier message confirmé : tout ce qui a été publié dans le topic pendant qu’elle était désactivée sera envoyé."
+      "enable_resumes": "En réactivant la route, elle reprend au dernier message confirmé : tout ce qui a été publié dans le topic pendant qu’elle était désactivée sera envoyé.",
+      "kafka_topic": "Topic Kafka",
+      "kafka_topic_hint": "Le pont envoie les messages vers ce topic Kafka. S’il n’existe pas, la vérification de la connexion le signalera.",
+      "partitioner": "Répartition entre partitions Kafka",
+      "partitioner_opt": {
+        "key": "Selon la clé du message (la même clé arrive toujours au même endroit)",
+        "round": "Uniformément, quelle que soit la clé",
+        "fixed": "Toujours la même partition"
+      },
+      "partitioner_hint": "Les messages sans clé vont dans la partition de même numéro que dans TentaBus et gardent donc leur ordre.",
+      "partition": "Numéro de partition",
+      "kafka_topics": "Topics Kafka à lire",
+      "kafka_topics_hint": "Un topic ou plusieurs, séparés par des virgules.",
+      "start": "Où commencer la lecture",
+      "start_hint": "Ne concerne que le premier démarrage de la route. Ensuite, le pont reprend là où il s’est arrêté. « Depuis le début » sur un gros topic inonde TentaBus d’anciens messages.",
+      "start_opt": {
+        "latest": "À partir de maintenant : nouveaux messages seulement (recommandé)",
+        "earliest": "Depuis le début du topic Kafka",
+        "timestamp": "À partir d’une date choisie"
+      },
+      "start_at": "À partir de quand",
+      "max_partitions": "Nombre maximal de partitions lues",
+      "max_partitions_hint": "De 1 à 256. Chaque partition implique des requêtes distinctes à Kafka et une part de la mémoire du pont. Vide : 64.",
+      "confirm_out_kafka": "Kafka ne confirme l’écriture que lorsque toutes ses copies ont le message ; rien n’est perdu si un serveur tombe. Une confirmation plus rapide (leader seul) n’existe pas dans cette version.",
+      "confirm_in_kafka": "Le pont note jusqu’où il a lu dans Kafka seulement après l’enregistrement du message dans TentaBus. Après une panne, certains messages peuvent se répéter, mais aucun n’est perdu.",
+      "key_hint_kafka": "La clé détermine la partition et préserve l’ordre. Par défaut, le pont reprend la clé du message de Kafka.",
+      "destination_hint_kafka": "Facultatif. Une expression CEL qui donne le topic Kafka de chaque message, par exemple 'resultats.' + payload.service. Elle l’emporte sur le topic ci-dessus ; si elle est vide, le topic ci-dessus est utilisé.",
+      "start_at_hint": "Heure locale du navigateur, fuseau {zone}. Au plus un jour dans le futur.",
+      "extra_headers_hint_kafka": "Facultatif. Un par ligne : nom = expression CEL, par exemple source = 'tentaflow'. Les noms tf.*, tf-msg-id, tf-bridge-origin et tf-hops sont réservés. Ils deviennent des en-têtes du message dans Kafka."
     },
     "routes": {
       "add": "Ajouter une route",
@@ -20744,7 +20860,9 @@
       "where_stale": "dernier rapport {ago}",
       "where_state": "État",
       "where_this": "(ce node)",
-      "where_title": "Où il fonctionne"
+      "where_title": "Où il fonctionne",
+      "routes_deduplicated": "Ignorés comme doublons : {count}",
+      "routes_fenced": "Ignorés après le déplacement de la position de lecture : {count}"
     },
     "summary": {
       "address": "Adresse",
@@ -20795,7 +20913,9 @@
         "fix_configuration": "Corrigez les paramètres du pont.",
         "fix_hosts": "Corrigez l'adresse du serveur.",
         "check_vhost": "Vérifiez que l’hôte virtuel existe et que l’identifiant y a des droits dans RabbitMQ.",
-        "check_rights": "Vérifiez dans RabbitMQ que l’identifiant a le droit d’écrire dans l’échange ou de lire la file (permissions de l’hôte virtuel)."
+        "check_rights": "Vérifiez dans RabbitMQ que l’identifiant a le droit d’écrire dans l’échange ou de lire la file (permissions de l’hôte virtuel).",
+        "check_places_kafka": "Créez le topic manquant dans Kafka ou corrigez la route.",
+        "check_rights_kafka": "Vérifiez dans Kafka que le login a le droit d’écrire dans le topic ou d’y lire (autorisations ACL)."
       },
       "lead": "Nous testons depuis ce node, étape par étape. Nous ne modifions rien et n'envoyons aucun message.",
       "loopback_dev_only": "Les adresses loopback et localhost ne sont autorisées que dans l'environnement Dev.",
@@ -20825,7 +20945,9 @@
         "places": "Toutes les destinations des routes activées existent.",
         "places_create": "Les destinations des routes activées sont prêtes. Le pont créera la file manquante au premier démarrage de la route.",
         "places_none": "Il n’y a aucune destination à vérifier.",
-        "tls": "Les certificats sont en ordre."
+        "tls": "Les certificats sont en ordre.",
+        "places_unverified": "Les topics existent. Les droits du compte du pont ne sont vérifiés qu’au premier message.",
+        "connect_brokers": "Connecté et identifié. Les serveurs du cluster signalés par Kafka ont aussi été vérifiés : {count}."
       },
       "ok_address": "{addresses} {a|adresse trouvée|adresses trouvées} pour {hosts} {h|serveur|serveurs}.",
       "ok_driver": "Le type {kind} est pris en charge.",
@@ -20849,7 +20971,8 @@
       },
       "timeout": "Délai dépassé.",
       "title": "Tester la connexion de {name}",
-      "where": "Testé depuis le node {node}."
+      "where": "Testé depuis le node {node}.",
+      "broker_named": "Concerne le serveur {broker}."
     },
     "topic_block": {
       "hint": "Supprimez ces routes ou faites-les pointer vers un autre topic, puis revenez à la suppression. Les messages du topic n'ont pas été touchés.",

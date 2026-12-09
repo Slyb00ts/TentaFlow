@@ -58,8 +58,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
 
   const nameProblem = () => M.bridgeNameProblem(draft.name, existingNames);
   const wireRoutes = () => draft.routes.flatMap((r) => r.wire);
-  // Only MQTT has a protocol version, and the loop rule of AMQP does not look at one.
-  const versionNow = () => (draft.kind === 'amqp' ? undefined : draft.connection.version);
+  // Only MQTT has a protocol version, and the loop rules of AMQP and Kafka do not look at one.
+  const versionNow = () => (draft.kind === 'mqtt' ? draft.connection.version : undefined);
   const loop = () => M.routeLoop(wireRoutes().map(M.asStored), versionNow());
   const connProblems = () => M.connectionProblems(draft.connection);
   const hasProblems = () => Object.keys(connProblems()).length > 0;
@@ -116,7 +116,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     <div class="section-card"><div class="section-card-head"><div class="title">${escapeHtml(TB(st.editing ? 'wizard.route_change_title' : 'wizard.route_add_title'))}</div></div>
       <div class="stack" data-role="route-form">${routeFieldsHtml(draft.routeDraft)}</div>
       <div data-role="route-lack" aria-live="polite"></div>
-      <div class="tb-form-actions">${st.editing ? `<tf-button variant="ghost" data-act="route-cancel">${escapeHtml(TB('wizard.route_cancel_edit'))}</tf-button> ` : ''}<tf-button variant="secondary" icon="${st.editing ? 'check' : 'plus'}" data-act="route-add" disabled>${escapeHtml(TB(st.editing ? 'wizard.route_save' : 'wizard.route_add'))}</tf-button>${draft.kind === 'amqp' ? ` <tf-button variant="ghost" icon="refresh" data-act="probe" ${draft.routes.length && !st.editing ? '' : 'disabled'}>${escapeHtml(TB('wizard.probe'))}</tf-button>` : ''}</div>
+      <div class="tb-form-actions">${st.editing ? `<tf-button variant="ghost" data-act="route-cancel">${escapeHtml(TB('wizard.route_cancel_edit'))}</tf-button> ` : ''}<tf-button variant="secondary" icon="${st.editing ? 'check' : 'plus'}" data-act="route-add" disabled>${escapeHtml(TB(st.editing ? 'wizard.route_save' : 'wizard.route_add'))}</tf-button>${draft.kind !== 'mqtt' ? ` <tf-button variant="ghost" icon="refresh" data-act="probe" ${draft.routes.length && !st.editing ? '' : 'disabled'}>${escapeHtml(TB('wizard.probe'))}</tf-button>` : ''}</div>
       <div data-role="probe-result"></div>
     </div>`;
 
@@ -147,8 +147,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     const rows = [
       [TB('summary.name'), draft.name],
       [TB('summary.kind'), M.kindLabel(draft.kind)],
-      [TB('summary.address'), `${M.draftAddresses(c).join(', ')} · ${draft.kind === 'amqp' ? c.vhost : TB(`form.version_${c.version}`)} · ${TB(`form.security_${c.security}`)}`],
-      [TB('summary.login'), c.login === 'plain' ? TB('summary.login_plain', { user: c.username }) : TB(`form.login_${c.login}`)],
+      [TB('summary.address'), [M.draftAddresses(c).join(', '), draft.kind === 'amqp' ? c.vhost : draft.kind === 'mqtt' ? TB(`form.version_${c.version}`) : '', TB(`form.security_${c.security}`)].filter(Boolean).join(' · ')],
+      [TB('summary.login'), M.loginText(c)],
       [TB('summary.routes'), draft.routes.map((r) => `${r.draft.direction === 'in' ? '↓' : r.draft.direction === 'out' ? '↑' : '↕'} ${r.draft.topic} ${arrowOf(r.draft.direction)} ${placeOf(r)}`).join('\n')],
       [TB('summary.key'), TB('summary.key_value', { name: draft.name })],
       [TB('summary.rights'), rights.map((r) => `${r.topic}: ${rightsText(r)}`).join('\n')],
@@ -370,7 +370,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
       const result = await api.test({ draft: config, secrets: M.draftSecrets(c) });
       if (mine !== st.testTurn) return;
       st.test = result;
-      out.innerHTML = renderTestResult(result);
+      out.innerHTML = renderTestResult(result, [], draft.kind);
       labelCells(out);
       syncTestWarn();
     } catch (err) {
@@ -387,7 +387,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     const probed = wireRoutes().map((r, i) => ({ ...r, routeId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` }));
     const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: probed });
     try {
-      out.innerHTML = renderTestResult(await api.test({ draft: config, secrets: M.draftSecrets(c) }), probed);
+      out.innerHTML = renderTestResult(await api.test({ draft: config, secrets: M.draftSecrets(c) }), probed, draft.kind);
       labelCells(out);
     } catch (err) {
       out.textContent = describeError(err);
