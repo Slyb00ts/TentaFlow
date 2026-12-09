@@ -37,7 +37,8 @@ use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, Reje
 
 use super::backoff::Backoff;
 use super::driver::{
-    AckToken, BridgeDriver, DriverRoute, ErrorScope, InMessage, ReceiveLimits, StreamSeq,
+    AckToken, BridgeDriver, DriverRoute, EpochCheck, ErrorScope, InMessage, ReceiveLimits,
+    StreamSeq,
 };
 use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
 use super::pump::PumpEnv;
@@ -188,6 +189,8 @@ pub async fn run(env: PumpEnv) {
                     }
                     env.stats
                         .set_source_positions(driver.source_positions(&route));
+                    env.stats.set_cursor_reset(driver.cursor_reset(&route));
+                    env.stats.set_session_epoch(driver.cursor_epoch(&route));
                     if messages.is_empty() {
                         continue;
                     }
@@ -262,6 +265,8 @@ pub async fn run(env: PumpEnv) {
         drop(route_guard);
         env.stats
             .set_source_positions(driver.source_positions(&route));
+        env.stats.set_cursor_reset(driver.cursor_reset(&route));
+        env.stats.set_session_epoch(driver.cursor_epoch(&route));
         if ack_failed {
             let wait = env.backoff_delay(&mut backoff);
             if env.sleep(wait).await {
@@ -486,7 +491,17 @@ async fn resolve_in_order(
                         // Fenced says the source stream moved to a newer
                         // epoch. Nothing of the source says so: do not
                         // acknowledge what was not written for it.
-                        if !driver.epoch_moved(route).await {
+                        let fenced_epoch = messages[start].stream.as_ref().map_or(0, |s| s.epoch);
+                        let checked = driver.epoch_moved(route, fenced_epoch).await;
+                        if checked == EpochCheck::Unknown {
+                            // The cursor cannot be read, so a move cannot
+                            // be told from a regression: keep the messages
+                            // at the source and ask again, with no fault.
+                            resolved.truncate(resolved_before);
+                            stopped = true;
+                            break;
+                        }
+                        if checked == EpochCheck::Regressed {
                             env.stats.hold_fault(
                                 "epoch_regressed",
                                 "the topic holds marks of a newer epoch than the route's cursor; \

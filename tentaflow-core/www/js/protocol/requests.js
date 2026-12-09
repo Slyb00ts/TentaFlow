@@ -1276,6 +1276,7 @@ export const requests = {
   encodeBusBridgeStatusRequest: (instanceId, bridgeId, includeHistory, includeJournal) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeStatusRequest: { bridge_id: bridgeId, include_history: Boolean(includeHistory), include_journal: Boolean(includeJournal) } } }),
   encodeBusBridgeTestRequest: (instanceId, bridgeId, draft, secrets) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeTestRequest: { bridge_id: bridgeId ?? null, draft: draft == null ? null : bridgeConfig(draft), secrets: (secrets ?? []).map((s) => ({ name: need(s.name, 'secret name'), value: { value: need(s.value, 'secret value') } })) } } }),
   encodeBusBridgeKeySetActiveRequest: (instanceId, bridgeId, active) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeKeySetActiveRequest: { bridge_id: bridgeId, active: Boolean(active) } } }),
+  encodeBusBridgeCursorResetRequest: (instanceId, bridgeId, routeId, to, atMs) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeCursorResetRequest: { bridge_id: bridgeId, route_id: routeId, to, at_ms: atMs ?? null } } }),
 };
 
 // ----- TentaBus bridges (M5-0e) -------------------------------------------------

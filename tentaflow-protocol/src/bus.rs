@@ -1950,6 +1950,22 @@ pub enum BusPayload {
     BridgeKeySetActiveResponse {
         bridge: BusBridgeDetailWire,
     },
+    /// Moves the read position of an `in` route of a Kafka bridge (all of
+    /// its partitions at once). `to` is `earliest`, `latest` or `timestamp`
+    /// (then `at_ms` names the time). Answers with the new positions.
+    BridgeCursorResetRequest {
+        bridge_id: String,
+        route_id: String,
+        to: String,
+        #[serde(default)]
+        at_ms: Option<i64>,
+    },
+    BridgeCursorResetResponse {
+        route_id: String,
+        /// The epoch the new positions were written under.
+        epoch: u32,
+        positions: Vec<BusBridgeSourcePositionWire>,
+    },
 }
 
 // =============================================================================
@@ -2074,6 +2090,38 @@ pub struct BusBridgeRouteStatusWire {
     /// Stable token of `detail`, like `BusBridgeNodeStatusWire::detail_code`.
     #[serde(default)]
     pub detail_code: Option<String>,
+    /// How far an `in` route has read each partition of its source (Kafka);
+    /// `lag` is the sum of what is left (`high_watermark - next_offset`).
+    #[serde(default)]
+    pub source_positions: Vec<BusBridgeSourcePositionWire>,
+    /// The last time an administrator moved the read position.
+    #[serde(default)]
+    pub cursor_reset: Option<BusBridgeCursorResetWire>,
+}
+
+/// The read position of one partition of the source of an `in` route.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeSourcePositionWire {
+    pub topic: String,
+    pub partition: i32,
+    /// The offset of the next record to read; everything before it is in
+    /// TentaBus.
+    pub next_offset: i64,
+    /// The end of the partition at the source, as last seen (never below
+    /// `next_offset`).
+    pub high_watermark: i64,
+    /// The source's timestamp (ms) of the last record behind `next_offset`.
+    pub last_ts_ms: i64,
+}
+
+/// Who moved the read position of a route by hand, and when.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusBridgeCursorResetWire {
+    pub at_ms: i64,
+    /// The display name of the user, empty when it cannot be resolved.
+    pub user_label: String,
+    /// `earliest`, `latest` or `timestamp`.
+    pub to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -2217,6 +2265,12 @@ pub struct BusBridgeRemovalWire {
     /// Consumer groups of the bridge's routes that go with it.
     #[serde(default)]
     pub consumers_removed: u32,
+    /// The bridge had a cursor topic (the saved read positions of its Kafka
+    /// `in` routes) when it was deleted, and its deletion is scheduled: every
+    /// node's supervisor removes the topic once its pumps have ended, and
+    /// logs a failure (it is not retried after a restart).
+    #[serde(default)]
+    pub cursor_removed: bool,
 }
 
 /// One point of the 24-hour chart, from this node's own samples, summed over
@@ -4713,6 +4767,18 @@ mod tests {
                 route_id: String::new(),
             }),
             detail_code: Some("secret_missing".to_string()),
+            source_positions: Vec::new(),
+            cursor_reset: None,
+        }
+    }
+
+    fn sample_source_position() -> BusBridgeSourcePositionWire {
+        BusBridgeSourcePositionWire {
+            topic: "orders".to_string(),
+            partition: 3,
+            next_offset: 41,
+            high_watermark: 90,
+            last_ts_ms: 1_700_000_000_123,
         }
     }
 
@@ -4823,6 +4889,7 @@ mod tests {
                 policies_removed: 1,
                 key_kept: false,
                 consumers_removed: 2,
+                cursor_removed: true,
             },
         });
         round_trip(BusPayload::BridgeSetEnabledRequest {
@@ -4989,6 +5056,141 @@ mod tests {
                 bridge_id: None,
                 draft: None,
                 secrets: vec![],
+            }
+        );
+    }
+
+    /// The read-position move and what the status says about it round-trip,
+    /// and a peer that predates the fields decodes to their defaults.
+    #[test]
+    fn bridge_cursor_reset_wire_round_trips_and_defaults() {
+        round_trip(BusPayload::BridgeCursorResetRequest {
+            bridge_id: "b".to_string(),
+            route_id: "r".to_string(),
+            to: "timestamp".to_string(),
+            at_ms: Some(1_700_000_000_000),
+        });
+        round_trip(BusPayload::BridgeCursorResetRequest {
+            bridge_id: "b".to_string(),
+            route_id: "r".to_string(),
+            to: "latest".to_string(),
+            at_ms: None,
+        });
+        round_trip(BusPayload::BridgeCursorResetResponse {
+            route_id: "r".to_string(),
+            epoch: 4,
+            positions: vec![sample_source_position()],
+        });
+        let mut status = sample_route_status();
+        status.direction = "in".to_string();
+        status.lag = 49;
+        status.source_positions = vec![sample_source_position()];
+        status.cursor_reset = Some(BusBridgeCursorResetWire {
+            at_ms: 1_700_000_000_500,
+            user_label: "Anna Kowalska".to_string(),
+            to: "earliest".to_string(),
+        });
+        round_trip(BusPayload::BridgeStatusResponse {
+            bridge_id: "b".to_string(),
+            status: vec![BusBridgeNodeStatusWire {
+                node_id: "n1".to_string(),
+                node_label: "node".to_string(),
+                is_local: true,
+                ts_ms: 1,
+                stale: false,
+                generation: 1,
+                state: "running".to_string(),
+                since_ms: 1,
+                detail: None,
+                cert_expires_ms: None,
+                routes: vec![status],
+                protocol: Some("kafka".to_string()),
+                detail_code: None,
+            }],
+            status_complete: true,
+            history: vec![],
+            journal: vec![],
+        });
+
+        #[derive(SerdeSerialize)]
+        struct LegacyRouteStatus {
+            route_id: String,
+            direction: String,
+            topic: String,
+            state: String,
+            since_ms: i64,
+            lag: u64,
+            msgs: u64,
+            bytes: u64,
+            errors: u64,
+            rejected: u64,
+            dropped: u64,
+            loop_dropped: u64,
+            gap_msgs: u64,
+            inflight_bytes: u64,
+            last_ok_ms: i64,
+        }
+        let bytes = crate::cbor::encode(&LegacyRouteStatus {
+            route_id: "r".to_string(),
+            direction: "in".to_string(),
+            topic: "t".to_string(),
+            state: "running".to_string(),
+            since_ms: 1,
+            lag: 2,
+            msgs: 3,
+            bytes: 4,
+            errors: 0,
+            rejected: 0,
+            dropped: 0,
+            loop_dropped: 0,
+            gap_msgs: 0,
+            inflight_bytes: 0,
+            last_ok_ms: 5,
+        })
+        .expect("encode");
+        let decoded: BusBridgeRouteStatusWire = crate::cbor::decode(&bytes).expect("decode");
+        assert!(decoded.source_positions.is_empty() && decoded.cursor_reset.is_none());
+
+        #[derive(SerdeSerialize)]
+        struct LegacyRemoval {
+            key_uid: String,
+            rights_removed: u32,
+            policies_removed: u32,
+            key_kept: bool,
+            consumers_removed: u32,
+        }
+        let bytes = crate::cbor::encode(&LegacyRemoval {
+            key_uid: "k".to_string(),
+            rights_removed: 1,
+            policies_removed: 0,
+            key_kept: false,
+            consumers_removed: 2,
+        })
+        .expect("encode");
+        let decoded: BusBridgeRemovalWire = crate::cbor::decode(&bytes).expect("decode");
+        assert!(!decoded.cursor_removed);
+
+        #[derive(SerdeSerialize)]
+        enum LegacyReset {
+            BridgeCursorResetRequest {
+                bridge_id: String,
+                route_id: String,
+                to: String,
+            },
+        }
+        let bytes = crate::cbor::encode(&LegacyReset::BridgeCursorResetRequest {
+            bridge_id: "b".to_string(),
+            route_id: "r".to_string(),
+            to: "earliest".to_string(),
+        })
+        .expect("encode");
+        assert_eq!(
+            crate::cbor::decode::<BusPayload>(&bytes).expect("decode"),
+            BusPayload::BridgeCursorResetRequest {
+                bridge_id: "b".to_string(),
+                route_id: "r".to_string(),
+                to: "earliest".to_string(),
+                at_ms: None,
             }
         );
     }
@@ -5177,6 +5379,8 @@ mod tests {
             "BridgeTestResponse",
             "BridgeKeySetActiveRequest",
             "BridgeKeySetActiveResponse",
+            "BridgeCursorResetRequest",
+            "BridgeCursorResetResponse",
         ];
         assert_eq!(
             live, pinned,

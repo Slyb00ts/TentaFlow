@@ -21,7 +21,9 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use tokio::time::Instant;
 
-use super::super::cursor_store::{CursorPosition, CursorRecord, CursorStore, CursorStoreError};
+use super::super::cursor_store::{
+    CursorPosition, CursorRecord, CursorReset, CursorStore, CursorStoreError,
+};
 use super::settings::now_ms;
 
 struct State {
@@ -38,6 +40,13 @@ pub struct RouteCursor {
     /// A higher epoch was seen: this driver's picture is out of date and is
     /// never written again.
     superseded: AtomicBool,
+    /// The picture of the higher epoch that was seen: `tail_epoch` shows each
+    /// record once, and the session's housekeeping and the pump both ask.
+    newer: Mutex<Option<CursorRecord>>,
+    /// The last manual move of the position (the record this cursor was
+    /// opened from has it): every picture written carries it on, so a
+    /// reader of the newest record of the epoch still finds who moved it.
+    reset: Option<CursorReset>,
     state: Mutex<State>,
 }
 
@@ -53,6 +62,8 @@ impl RouteCursor {
             route_id: route_id.to_string(),
             epoch,
             superseded: AtomicBool::new(false),
+            newer: Mutex::new(None),
+            reset: None,
             state: Mutex::new(State {
                 positions,
                 dirty: false,
@@ -61,8 +72,18 @@ impl RouteCursor {
         }
     }
 
+    /// Carries the last manual move of the position on in every record.
+    pub fn with_reset(mut self, reset: Option<CursorReset>) -> Self {
+        self.reset = reset;
+        self
+    }
+
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+
+    pub fn reset(&self) -> Option<CursorReset> {
+        self.reset.clone()
     }
 
     /// The positions as they are now, in the order of the partitions of the
@@ -99,12 +120,14 @@ impl RouteCursor {
     }
 
     fn image(&self) -> CursorRecord {
-        CursorRecord::new(
+        let mut image = CursorRecord::new(
             &self.route_id,
             self.epoch,
             self.state.lock().positions.clone(),
             now_ms() as i64,
-        )
+        );
+        image.reset = self.reset.clone();
+        image
     }
 
     /// Writes the whole picture of the route now. Once a higher epoch is
@@ -150,13 +173,17 @@ impl RouteCursor {
     /// is of a higher epoch (an administrator moved the read position). From
     /// then on this cursor writes nothing.
     pub async fn newer_epoch(&self) -> Result<Option<CursorRecord>, CursorStoreError> {
+        if let Some(seen) = self.newer.lock().clone() {
+            return Ok(Some(seen));
+        }
         let newer = self
             .store
             .tail_epoch(&self.route_id)
             .await?
             .filter(|record| record.epoch > self.epoch);
-        if newer.is_some() {
+        if let Some(record) = &newer {
             self.superseded.store(true, Ordering::SeqCst);
+            *self.newer.lock() = Some(record.clone());
         }
         Ok(newer)
     }

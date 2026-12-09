@@ -168,6 +168,57 @@ test('the answers decode to the objects the dashboard reads, camelCase', { skip 
   assert.equal(response.steps[0].hintCode, 'driver_unavailable');
 });
 
+test('the read-position move names the route and its target, and a time only with "timestamp"', { skip }, () => {
+  assert.deepEqual(
+    sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'earliest' }).payload,
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'earliest', at_ms: null } },
+  );
+  assert.deepEqual(
+    sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1700000000000 }).payload,
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'timestamp', at_ms: 1700000000000 } },
+  );
+  // A time that does not belong to the target is not sent.
+  assert.equal(
+    sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'latest', atMs: 5 }).payload.BridgeCursorResetRequest.at_ms,
+    null,
+  );
+  const send = (payload) => () => codec.encode.busBridgeCursorResetRequest(1, { instanceId: INSTANCE, ...payload });
+  assert.throws(send({ routeId: 'r1', to: 'latest' }), /bridgeId/);
+  assert.throws(send({ bridgeId: 'b1', to: 'latest' }), /routeId/);
+  assert.throws(send({ bridgeId: 'b1', routeId: 'r1' }), /to/);
+  assert.throws(send({ bridgeId: 'b1', routeId: 'r1', to: 'timestamp' }), /atMs/);
+});
+
+test('the read-position answer and the status positions decode to camelCase', { skip }, () => {
+  const decode = (payload) => wasm.decodeMessageBody(wasm.encodeBody('', 'BusBody', JSON.stringify({ instance_id: INSTANCE, payload }))).payload;
+  const moved = decode({
+    BridgeCursorResetResponse: {
+      route_id: 'r1', epoch: 3, positions: [{ topic: 'orders', partition: 2, next_offset: 40, high_watermark: 90, last_ts_ms: 7 }],
+    },
+  }).BridgeCursorResetResponse;
+  assert.equal(moved.routeId, 'r1');
+  assert.equal(moved.epoch, 3);
+  assert.deepEqual(moved.positions[0], { topic: 'orders', partition: 2, nextOffset: 40, highWatermark: 90, lastTsMs: 7 });
+
+  const route = {
+    route_id: 'r1', direction: 'in', topic: 't', state: 'running', since_ms: 1, lag: 50, msgs: 0, bytes: 0, errors: 0, rejected: 0,
+    dropped: 0, loop_dropped: 0, gap_msgs: 0, inflight_bytes: 0, last_ok_ms: 0,
+    source_positions: [{ topic: 'orders', partition: 2, next_offset: 40, high_watermark: 90, last_ts_ms: 7 }],
+    cursor_reset: { at_ms: 9, user_label: 'Anna', to: 'earliest' },
+  };
+  const status = decode({
+    BridgeStatusResponse: {
+      bridge_id: 'b1', status_complete: true, history: [], journal: [],
+      status: [{ node_id: 'n1', node_label: 'node', is_local: true, ts_ms: 1, stale: false, generation: 1, state: 'running', since_ms: 1, routes: [route] }],
+    },
+  }).BridgeStatusResponse.status[0].routes[0];
+  assert.equal(status.sourcePositions[0].highWatermark, 90);
+  assert.deepEqual(status.cursorReset, { atMs: 9, userLabel: 'Anna', to: 'earliest' });
+
+  const removal = decode({ BridgeDeleteResponse: { removal: { key_uid: 'k', rights_removed: 1, policies_removed: 0, key_kept: false, consumers_removed: 0, cursor_removed: true } } }).BridgeDeleteResponse.removal;
+  assert.equal(removal.cursorRemoved, true);
+});
+
 test('a request missing what it names throws instead of sending the text "undefined"', { skip }, () => {
   const send = (kind, payload) => () => codec.encode[kind](1, { instanceId: INSTANCE, ...payload });
   assert.throws(send('busBridgeGetRequest', {}), /bridgeId/);

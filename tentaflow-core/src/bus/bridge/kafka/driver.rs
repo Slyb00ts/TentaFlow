@@ -17,15 +17,17 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use tokio::time::Instant;
 
+use super::super::cursor_store::CursorReset;
 use super::super::driver::{
     AckToken, BridgeDriver, DriverError, DriverFactory, DriverRoute, DriverSpec, EndpointFault,
-    InMessage, OutMessage, PlaceState, ReceiveLimits, SendOutcome, SourcePosition,
+    EpochCheck, InMessage, OutMessage, PlaceState, ReceiveLimits, ResetTo, SendOutcome,
+    SourcePosition,
 };
 use super::super::model::BridgeKind;
 use super::super::net::NetFault;
 use super::conn::{driver_error, Connection, TopicView};
 use super::errors::{Failure, FaultKind};
-use super::inbound::{InLimits, InState, Source};
+use super::inbound::{self, InLimits, InState, Source};
 use super::out::{OutLimits, OutState};
 use super::settings::{now_ms, Compression, InSettings, KafkaSettings, OutSettings, Partitioner};
 use super::transport::broker_label;
@@ -226,8 +228,24 @@ impl BridgeDriver for KafkaDriver {
         self.inbound.fault(route)
     }
 
-    async fn epoch_moved(&self, route: &DriverRoute) -> bool {
-        self.inbound.epoch_moved(&route.route_id).await
+    async fn epoch_moved(&self, route: &DriverRoute, epoch: u32) -> EpochCheck {
+        self.inbound.epoch_moved(&route.route_id, epoch).await
+    }
+
+    fn cursor_epoch(&self, route: &DriverRoute) -> u32 {
+        self.inbound.cursor_epoch(&route.route_id)
+    }
+
+    fn cursor_reset(&self, route: &DriverRoute) -> Option<CursorReset> {
+        self.inbound.cursor_reset(route)
+    }
+
+    async fn plan_reset(
+        &self,
+        route: &DriverRoute,
+        to: ResetTo,
+    ) -> Result<Vec<SourcePosition>, DriverError> {
+        inbound::plan_reset(self.connection.as_ref(), route, to).await
     }
 
     fn take_gap(&self, route: &DriverRoute) -> u64 {

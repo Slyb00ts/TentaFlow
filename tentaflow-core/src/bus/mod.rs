@@ -2437,6 +2437,11 @@ pub struct BridgeLogWindow {
     pub records: Vec<FetchedRecordMeta>,
     pub earliest_offset: u64,
     pub high_watermark: u64,
+    /// The incarnation of the topic the window was read from
+    /// (`TopicConfig::generation`): a topic made again has another.
+    pub generation: u64,
+    /// When that incarnation was made (ms).
+    pub created_at_ms: i64,
 }
 
 /// Result of `BusService::peek` - a stateless, one-shot read for a UI
@@ -10275,6 +10280,8 @@ impl BusService {
             records,
             earliest_offset,
             high_watermark,
+            generation: cfg.generation,
+            created_at_ms: cfg.created_at_ms,
         }))
     }
 
@@ -10292,6 +10299,60 @@ impl BusService {
         }
         let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
         self.remove_topic(&ctx, &name)?;
+        Ok(true)
+    }
+
+    /// Whether the cursor topic of `bridge_id` exists on this node.
+    pub fn has_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        Ok(topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_some())
+    }
+
+    /// Makes the cursor topic of `bridge_id` when it is not there; `true`
+    /// when it had to be made. Reads and writes never do this (a node whose
+    /// copy of the topics lags would make a second incarnation of a topic
+    /// that exists): only the administrator's move of a read position does,
+    /// as the explicit recovery of a cursor that was deleted.
+    ///
+    /// The topic row of this node is not proof the topic is gone: a node
+    /// whose copy lags has no row of a topic whose placements it already
+    /// holds. Any placement of the topic in the replicated assignments
+    /// therefore refuses the call (`TopicAlreadyExists`), and so does
+    /// assignments that cannot be read.
+    pub fn ensure_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        if topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_some() {
+            return Ok(false);
+        }
+        if let Some(coordinator) = self.replication() {
+            let placed = coordinator
+                .instance_assignments()
+                .map_err(|e| BusServiceError::Db(format!("the assignments of the topic: {e}")))?
+                .iter()
+                .any(|a| a.org_id == org_id && a.topic == name);
+            if placed {
+                return Err(BusServiceError::TopicAlreadyExists { name });
+            }
+        }
+        topics::create_internal_topic(
+            &self.db,
+            self.instance_id(),
+            org_id,
+            &name,
+            topics::bridge_cursor_options(),
+            crate::services::environment::get_node_environment(&self.db),
+            now_ms(),
+        )?;
         Ok(true)
     }
 

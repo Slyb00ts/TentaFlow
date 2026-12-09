@@ -25,7 +25,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 
 use super::addr_guard;
 use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
-use super::cursor_store::CursorStore;
+use super::cursor_store::{CursorReset, CursorStore};
 use super::model::{BridgeKind, BridgeSecret};
 use super::tls::TlsBuilt;
 
@@ -221,6 +221,40 @@ impl SourcePosition {
     }
 }
 
+/// What `BridgeDriver::epoch_moved` found out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpochCheck {
+    /// A newer epoch of the cursor exists: the fenced messages were stale.
+    Moved,
+    /// None does: the fence is a fault of the route.
+    Regressed,
+    /// The cursor could not be read, so it cannot be told.
+    Unknown,
+}
+
+/// Where an administrator moves the read position of an in route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetTo {
+    /// The oldest record the source still has, in every partition.
+    Earliest,
+    /// The end of every partition: only what comes later is read.
+    Latest,
+    /// The first record at or after this time (ms), in every partition; a
+    /// partition with no such record goes to its end.
+    Timestamp(i64),
+}
+
+impl ResetTo {
+    /// The token the wire and the audit log use.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Earliest => "earliest",
+            Self::Latest => "latest",
+            Self::Timestamp(_) => "timestamp",
+        }
+    }
+}
+
 /// What `BridgeDriver::probe` found for one route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceState {
@@ -308,12 +342,26 @@ pub trait BridgeDriver: Send + Sync {
 
     /// Whether the read position of `route` was moved on (a newer epoch of
     /// its cursor exists), asked when the topic reports that it dropped
-    /// messages of a stale epoch (`BridgeWrite::fenced`). `false` says the
-    /// messages were not stale: the epochs disagree for another reason and
-    /// the pump must not acknowledge them. Default `true`: only a driver
-    /// that numbers its messages (`InMessage::stream`) can be fenced.
-    async fn epoch_moved(&self, _route: &DriverRoute) -> bool {
-        true
+    /// messages of a stale epoch (`BridgeWrite::fenced`).
+    /// `EpochCheck::Regressed` says the messages were not stale: the epochs
+    /// disagree for another reason and the pump must not acknowledge them.
+    /// `EpochCheck::Unknown` says the cursor could not be read to tell: the
+    /// pump holds the messages back and asks again, with no fault shown.
+    /// Default `Moved`: only a driver that numbers its messages
+    /// (`InMessage::stream`) can be fenced.
+    ///
+    /// `epoch` is the epoch of the messages that were fenced: the cursor has
+    /// moved when it is above it (a newer session, or a newer record), not
+    /// when it is merely different from the session's own.
+    async fn epoch_moved(&self, _route: &DriverRoute, _epoch: u32) -> EpochCheck {
+        EpochCheck::Moved
+    }
+
+    /// The epoch of the cursor session `route` reads under now, `0` when it
+    /// has none. Reported in the status so that a move of the read position
+    /// goes above it (a lower epoch would not be taken up). Default: none.
+    fn cursor_epoch(&self, _route: &DriverRoute) -> u32 {
+        0
     }
 
     /// What is wrong with `route` without ending its session: the pump keeps
@@ -328,6 +376,26 @@ pub trait BridgeDriver: Send + Sync {
     /// and the backlog. Default: the source has no positions.
     fn source_positions(&self, _route: &DriverRoute) -> Vec<SourcePosition> {
         Vec::new()
+    }
+
+    /// The last time an administrator moved the read position of `route`, as
+    /// the cursor of the live session has it. Default: the source has none.
+    fn cursor_reset(&self, _route: &DriverRoute) -> Option<CursorReset> {
+        None
+    }
+
+    /// Where `to` puts the read position of `route` in every partition of its
+    /// source, with the end of each partition: asks the source, changes
+    /// nothing. The caller writes the answer to the cursor. Default: the
+    /// source has no read position to move.
+    async fn plan_reset(
+        &self,
+        _route: &DriverRoute,
+        _to: ResetTo,
+    ) -> Result<Vec<SourcePosition>, DriverError> {
+        Err(DriverError::unsupported(
+            "this source has no read position to move",
+        ))
     }
 
     /// Checks where each route's messages go or come from, without sending
@@ -829,8 +897,12 @@ pub(crate) mod mock {
             !self.state.lock().route_unready
         }
 
-        async fn epoch_moved(&self, _route: &DriverRoute) -> bool {
-            !self.state.lock().epoch_still
+        async fn epoch_moved(&self, _route: &DriverRoute, _epoch: u32) -> EpochCheck {
+            if self.state.lock().epoch_still {
+                EpochCheck::Regressed
+            } else {
+                EpochCheck::Moved
+            }
         }
 
         fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
@@ -924,8 +996,11 @@ pub(crate) mod mock {
         fn route_ready(&self, route: &DriverRoute) -> bool {
             self.0.route_ready(route)
         }
-        async fn epoch_moved(&self, route: &DriverRoute) -> bool {
-            self.0.epoch_moved(route).await
+        async fn epoch_moved(&self, route: &DriverRoute, epoch: u32) -> EpochCheck {
+            self.0.epoch_moved(route, epoch).await
+        }
+        fn cursor_epoch(&self, route: &DriverRoute) -> u32 {
+            self.0.cursor_epoch(route)
         }
         fn route_fault(&self, route: &DriverRoute) -> Option<DriverError> {
             self.0.route_fault(route)

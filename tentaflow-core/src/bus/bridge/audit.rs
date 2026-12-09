@@ -352,6 +352,8 @@ mod tests {
             last_ok_ms: 0,
             last_error: None,
             source_positions: Vec::new(),
+            cursor_reset: None,
+            session_epoch: 0,
         }
     }
 

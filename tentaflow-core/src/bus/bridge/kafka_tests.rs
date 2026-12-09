@@ -3877,13 +3877,14 @@ mod in_routes {
     use serde_json::{json, Value};
 
     use super::super::cursor_store::{
-        merge, CursorPosition, CursorRecord, CursorStore, CursorStoreError, Loaded,
+        merge, CursorPosition, CursorRecord, CursorReset, CursorStore, CursorStoreError, Loaded,
     };
     use super::super::driver::{
-        AckToken, DriverError, DriverRoute, ErrorClass, ErrorScope, InMessage, ReceiveLimits,
+        AckToken, DriverError, DriverRoute, EpochCheck, ErrorClass, ErrorScope, InMessage,
+        ReceiveLimits, ResetTo,
     };
     use super::super::kafka::conn::{Fetched, TopicView};
-    use super::super::kafka::inbound::{InLimits, InState, Source, CHUNK};
+    use super::super::kafka::inbound::{plan_reset, InLimits, InState, Source, CHUNK};
     use super::super::kafka::Failure;
     use super::super::net::NetFault;
 
@@ -4094,6 +4095,8 @@ mod in_routes {
         unreadable: AtomicBool,
         unwritable: AtomicBool,
         news: Mutex<Option<CursorRecord>>,
+        /// `tail_epoch` cannot read the news.
+        tail_down: AtomicBool,
         loads: AtomicUsize,
         /// What `mark_epoch` answers: the highest epoch of the topic's marks.
         marks: std::sync::atomic::AtomicU32,
@@ -4148,6 +4151,9 @@ mod in_routes {
         }
 
         async fn tail_epoch(&self, _: &str) -> Result<Option<CursorRecord>, CursorStoreError> {
+            if self.tail_down.load(Ordering::SeqCst) {
+                return Err(CursorStoreError::Unavailable("down".into()));
+            }
             Ok(self.news.lock().take())
         }
 
@@ -4492,6 +4498,147 @@ mod in_routes {
         assert_eq!(rig.state.positions(&rig.route)[0].next_offset, 2);
     }
 
+    /// The pump asks `epoch_moved` when the topic fenced its messages. That
+    /// look reads the news of the cursor, and must not hide them from the
+    /// housekeeping: the session still has to take the new position up.
+    #[tokio::test]
+    async fn a_move_the_pump_asked_about_first_still_replaces_the_session() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let first = rig.take(10).await;
+        rig.ack(&first);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mut moved = CursorRecord::new("r1", 2, vec![pos("orders", 0, 2)], 99);
+        moved.reset = Some(CursorReset {
+            at_ms: 99,
+            user_id: "u1".into(),
+            to: "earliest".into(),
+            request_id: "q1".into(),
+        });
+        rig.cursor.saved.lock().push(moved.clone());
+        *rig.cursor.news.lock() = Some(moved);
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Moved,
+            "the cursor has an epoch above that of the fenced messages"
+        );
+        let got = rig.take(8).await;
+        assert_eq!(offsets(&got), (2..10).collect::<Vec<_>>());
+        assert_eq!(got[0].stream.as_ref().map(|s| s.epoch), Some(2));
+    }
+
+    /// Late writes of the old epoch are fenced once the new session writes
+    /// under the new one; asking about them is a move, never a regression.
+    /// Messages of the session's own epoch that are fenced are one.
+    #[tokio::test]
+    async fn fenced_messages_of_an_older_epoch_are_a_move_and_those_of_the_current_one_are_not() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let first = rig.take(10).await;
+        rig.ack(&first);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let moved = CursorRecord::new("r1", 2, vec![pos("orders", 0, 2)], 99);
+        rig.cursor.saved.lock().push(moved.clone());
+        *rig.cursor.news.lock() = Some(moved);
+        rig.take(8).await;
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Moved,
+            "the session of epoch 2 replaced the one the messages came from"
+        );
+        assert_eq!(
+            rig.state.epoch_moved("r1", 2).await,
+            EpochCheck::Regressed,
+            "fenced under the epoch the session has, and the cursor has no newer one"
+        );
+    }
+
+    /// Who moved the position stays on the record of every later write, or
+    /// the next reader of the newest record would not find it.
+    #[tokio::test]
+    async fn the_manual_move_is_carried_on_by_every_write_after_it() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let cursor = Arc::new(Memory::default());
+        let mut moved = CursorRecord::new("r1", 2, vec![pos("orders", 0, 4)], 99);
+        let reset = CursorReset {
+            at_ms: 99,
+            user_id: "u1".into(),
+            to: "timestamp".into(),
+            request_id: "q1".into(),
+        };
+        moved.reset = Some(reset.clone());
+        cursor.saved.lock().push(moved);
+        let rig = Rig::over(fake, cursor, orders(json!({"start": "latest"})), limits());
+        let got = rig.take(6).await;
+        assert_eq!(offsets(&got), (4..10).collect::<Vec<_>>());
+        assert_eq!(rig.state.cursor_reset(&rig.route), Some(reset.clone()));
+        rig.ack(&got);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let written = rig.cursor.last();
+        assert_eq!(written.positions[0].next_offset, 10);
+        assert_eq!(written.reset, Some(reset));
+    }
+
+    #[tokio::test]
+    async fn a_reset_is_planned_for_every_partition_from_the_cluster_and_changes_nothing() {
+        let mut second = log_of(0..6);
+        second.first = 3;
+        let fake = Fake::with("orders", vec![log_of(0..10), second]);
+        let route = DriverRoute {
+            route_id: "r1".to_string(),
+            external: orders(json!({})),
+        };
+        let planned = |to: ResetTo| {
+            let (fake, route) = (fake.clone(), route.clone());
+            async move {
+                plan_reset(fake.as_ref(), &route, to)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| (p.partition, p.next_offset, p.high_watermark))
+                    .collect::<Vec<_>>()
+            }
+        };
+        // The partition that lost its first records starts where it begins.
+        assert_eq!(
+            planned(ResetTo::Earliest).await,
+            vec![(0, 0, 10), (1, 3, 9)]
+        );
+        assert_eq!(planned(ResetTo::Latest).await, vec![(0, 10, 10), (1, 9, 9)]);
+        // The first record at or after the time, in each partition.
+        assert_eq!(
+            planned(ResetTo::Timestamp(4_000)).await,
+            vec![(0, 4, 10), (1, 7, 9)]
+        );
+        // No record after the time: the end, not an error and not the start.
+        assert_eq!(
+            planned(ResetTo::Timestamp(99_000)).await,
+            vec![(0, 10, 10), (1, 9, 9)]
+        );
+        assert_eq!(fake.fetched(), 0, "nothing was read");
+
+        // A topic the cluster lacks, one the route may not read, and one with
+        // more partitions than the route allows are refused the way a route
+        // is when it opens.
+        let missing = DriverRoute {
+            route_id: "r1".to_string(),
+            external: json!({"topics": ["nowhere"]}),
+        };
+        let error = plan_reset(fake.as_ref(), &missing, ResetTo::Latest)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "topic_not_found");
+        let narrow = DriverRoute {
+            route_id: "r1".to_string(),
+            external: orders(json!({"max_partitions": 1})),
+        };
+        let error = plan_reset(fake.as_ref(), &narrow, ResetTo::Latest)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "too_many_partitions");
+    }
+
     #[tokio::test]
     async fn a_cursor_that_cannot_be_written_holds_back_new_records_and_is_no_error_of_receive() {
         let fake = Fake::with("orders", vec![log_of(0..10)]);
@@ -4543,12 +4690,7 @@ mod in_routes {
                 cursor.saved.lock().push(record);
             }
             let before = cursor.saved.lock().len();
-            let rig = Rig::over(
-                fake,
-                cursor,
-                orders(json!({"start": "earliest"})),
-                limits(),
-            );
+            let rig = Rig::over(fake, cursor, orders(json!({"start": "earliest"})), limits());
             rig.take(3).await;
             let last = rig.cursor.saved.lock().last().map(|r| r.epoch);
             let written = rig.cursor.saved.lock().len() - before;
@@ -4565,17 +4707,46 @@ mod in_routes {
         assert_eq!(at_open(Some(saved(3)), 3).await, (Some(3), 0));
     }
 
+    /// A cursor that cannot be read cannot say that the position was not
+    /// moved: it is not a regression, only not known yet.
+    #[tokio::test]
+    async fn an_unreadable_cursor_is_an_unknown_move_and_never_a_regression() {
+        let fake = Fake::with("orders", vec![log_of(0..4)]);
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        rig.take(4).await;
+        rig.cursor.tail_down.store(true, Ordering::SeqCst);
+        assert_eq!(rig.state.epoch_moved("r1", 1).await, EpochCheck::Unknown);
+        rig.cursor.tail_down.store(false, Ordering::SeqCst);
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Regressed,
+            "readable again, and nothing is newer"
+        );
+    }
+
     /// A session that is gone has no tokens: the pump must not hold its
     /// messages back as if the cursor had no newer epoch.
     #[tokio::test]
     async fn a_route_without_a_session_counts_as_moved() {
         let fake = Fake::with("orders", vec![log_of(0..3)]);
         let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
-        assert!(rig.state.epoch_moved("r1").await, "no session yet");
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Moved,
+            "no session yet"
+        );
         rig.take(3).await;
-        assert!(!rig.state.epoch_moved("r1").await, "a live session, no news");
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Regressed,
+            "a live session, no news"
+        );
         rig.state.release(&rig.route).await;
-        assert!(rig.state.epoch_moved("r1").await, "the session ended");
+        assert_eq!(
+            rig.state.epoch_moved("r1", 1).await,
+            EpochCheck::Moved,
+            "the session ended"
+        );
     }
 
     #[tokio::test]

@@ -119,6 +119,19 @@ test('an unprocessed message names the bridge, its route, direction and reason; 
   assert.equal(plain.bridge, null);
 });
 
+test('the read-position move is one call that names the route, the target and the time', async () => {
+  const sent = [];
+  const call = async (kind, request) => { sent.push([kind, request]); return { routeId: 'r1', epoch: 2, positions: [] }; };
+  const api = bridgeApi({ call, instanceId: () => 'inst' });
+  const answer = await api.cursorReset('b1', 'r1', 'timestamp', 1_700_000_000_000);
+  await api.cursorReset('b1', 'r1', 'earliest');
+  assert.equal(answer.epoch, 2);
+  assert.deepEqual(sent, [
+    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1_700_000_000_000 }],
+    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'earliest', atMs: null }],
+  ]);
+});
+
 test('"Wyłącz klucz" asks first, sends active=false, and lands on the page; "Włącz klucz" is offered when the key is off', async () => {
   const sent = [];
   const call = async (kind, request) => { sent.push([kind, request]); return { bridge: { bridgeId: 'b1', keyActive: false } }; };

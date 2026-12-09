@@ -30,8 +30,12 @@
 //     lost (`CursorStoreError::Lost`). No record of the route is a first start
 //     only when nothing could have been dropped from the topic (it still
 //     begins at offset 0, or what it still holds begins before the route was
-//     made); otherwise the positions may be lost too. A lost cursor stops the
-//     route instead of starting it at the end of its source.
+//     made); otherwise the positions may be lost too. A topic made again
+//     after the route (an administrator's move of another route recovered
+//     it) is not a topic that was never cut: it begins at offset 0, but it
+//     is a new incarnation, and a route with no record in it is lost too.
+//     A lost cursor stops the route instead of starting it at the end of its
+//     source.
 //
 // A record is compact: the topic names are listed once and a position is
 // `[topic index, partition, next offset, timestamp]`, which keeps a route of
@@ -62,8 +66,35 @@ const PAGE: usize = 256;
 const STALE_WRITE_BOUND_MS: i64 = 60_000;
 
 /// How long a verdict of `Lost` is kept, so the retries of a route that
-/// cannot open do not read the topic again each time.
+/// cannot open do not read the topic again each time. A kept verdict is
+/// still checked cheaply on every use (`BusCursorStore::still_lost`): a move
+/// by an administrator ends it at once.
 const LOST_FOR: Duration = Duration::from_secs(30);
+
+/// How much later than its route a topic may be made and still be the one
+/// the route was made with: the bridge store stamps the route, then makes the
+/// topic. A topic newer than this is a later incarnation.
+const TOPIC_AFTER_ROUTE_SLACK_MS: i64 = 60_000;
+
+/// A verdict of `Lost` and what it was drawn from.
+#[derive(Debug, Clone, Copy)]
+struct LostVerdict {
+    at: Instant,
+    /// The end of the topic when the verdict was drawn, `None` when there
+    /// was no topic.
+    seen: Option<u64>,
+    /// The incarnation of the topic the verdict was drawn from, `None` when
+    /// there was no topic.
+    generation: Option<u64>,
+}
+
+/// Where `tail_epoch` goes on reading a route from: the incarnation of the
+/// topic it looked at, and the end it saw.
+#[derive(Debug, Clone, Copy)]
+struct Tail {
+    generation: u64,
+    offset: u64,
+}
 
 /// The position of one partition of a source: the offset the next record to
 /// read has. Everything before it is in TentaBus.
@@ -225,11 +256,25 @@ impl From<&CursorRecord> for Wire {
 /// of a route, oldest first, merged. The highest epoch wins; within it every
 /// partition keeps its largest `next_offset`. The fields besides the
 /// positions come from the newest record of that epoch.
+///
+/// Two administrators' moves can land on the same epoch. The newest record
+/// that carries a move decides which one counts, and within the epoch only
+/// the records of that move are merged (the records of a driver that took
+/// it up carry it too): merging the positions of two moves would start the
+/// route at the larger of two places nobody asked for.
 pub fn merge(records: &[CursorRecord]) -> Option<CursorRecord> {
     let epoch = records.iter().map(|r| r.epoch).max()?;
+    let decided = records
+        .iter()
+        .rev()
+        .filter(|r| r.epoch == epoch)
+        .find_map(|r| r.reset.as_ref().map(|reset| reset.request_id.as_str()));
     let mut best: BTreeMap<(&str, i32), &CursorPosition> = BTreeMap::new();
     let mut newest = None;
-    for record in records.iter().filter(|r| r.epoch == epoch) {
+    for record in records.iter().filter(|r| {
+        r.epoch == epoch
+            && decided.is_none_or(|id| r.reset.as_ref().is_some_and(|m| m.request_id == id))
+    }) {
         newest = Some(record);
         for position in &record.positions {
             let key = (position.topic.as_str(), position.partition);
@@ -315,6 +360,14 @@ struct Scan<'a> {
     live: Vec<CursorRecord>,
 }
 
+/// Whether the topic `window` was read from was made after the route was (a
+/// later incarnation than the route's own), which a route that has no record
+/// in it cannot start from.
+fn made_after(window: &BridgeLogWindow, route_created_at_ms: i64) -> bool {
+    route_created_at_ms > 0
+        && window.created_at_ms > route_created_at_ms.saturating_add(TOPIC_AFTER_ROUTE_SLACK_MS)
+}
+
 impl<'a> Scan<'a> {
     fn new(route_id: &'a str, created_at_ms: i64) -> Self {
         Self {
@@ -358,7 +411,11 @@ impl<'a> Scan<'a> {
             // The route writes from the moment it is made, so what the topic
             // still holds that is older than the route proves nothing of the
             // route was dropped; so does a topic that was never cut at its
-            // start.
+            // start. Neither proves it of a topic made after the route: the
+            // route's record, if it had one, went with the old topic.
+            if made_after(window, self.created_at_ms) {
+                return Step::Done(Err(CursorStoreError::Lost));
+            }
             let intact = window.earliest_offset == 0
                 || oldest.is_some_and(|r| r.timestamp_ms < self.created_at_ms);
             return Step::Done(if intact {
@@ -386,10 +443,10 @@ pub struct BusCursorStore {
     bridge_id: String,
     /// When each route of the bridge was made (ms): see `Scan::page`.
     created_at: HashMap<String, i64>,
-    /// Per route, the offset the next `tail_epoch` reads from.
-    tails: Mutex<HashMap<String, u64>>,
+    /// Per route, where the next `tail_epoch` reads from.
+    tails: Mutex<HashMap<String, Tail>>,
     /// Routes found lost, and when: see `LOST_FOR`.
-    lost: Mutex<HashMap<String, Instant>>,
+    lost: Mutex<HashMap<String, LostVerdict>>,
     /// The topic each route writes to, for `mark_epoch`.
     route_topics: HashMap<String, String>,
 }
@@ -430,52 +487,144 @@ impl BusCursorStore {
             .map_err(|e| CursorStoreError::Unavailable(e.to_string()))
     }
 
-    fn remember_lost(&self, route_id: &str) -> CursorStoreError {
-        self.lost
-            .lock()
-            .insert(route_id.to_string(), Instant::now());
+    fn remember_lost(
+        &self,
+        route_id: &str,
+        seen: Option<u64>,
+        generation: Option<u64>,
+    ) -> CursorStoreError {
+        self.lost.lock().insert(
+            route_id.to_string(),
+            LostVerdict {
+                at: Instant::now(),
+                seen,
+                generation,
+            },
+        );
         CursorStoreError::Lost
     }
+
+    /// Whether a kept verdict of `Lost` still holds. It does not when the
+    /// topic is another incarnation than the one the verdict was drawn from
+    /// (or there was none then): a move of an administrator made it, and a
+    /// full look decides whether this route has a record in it or is lost
+    /// still (`made_after`). Nor does it when the route has a record in the
+    /// topic since. Only what was written after the verdict is read, so the
+    /// retries of a lost route stay cheap.
+    async fn still_lost(
+        &self,
+        route_id: &str,
+        verdict: LostVerdict,
+    ) -> Result<bool, CursorStoreError> {
+        let from = match verdict.seen {
+            Some(offset) => BridgeLogFrom::Offset(offset),
+            None => BridgeLogFrom::Last(0),
+        };
+        let Some(window) = self.read(from).await? else {
+            self.lost.lock().insert(
+                route_id.to_string(),
+                LostVerdict {
+                    seen: None,
+                    generation: None,
+                    ..verdict
+                },
+            );
+            return Ok(true);
+        };
+        let Some(seen) = verdict.seen else {
+            return Ok(false);
+        };
+        if verdict.generation != Some(window.generation) || window.high_watermark < seen {
+            return Ok(false);
+        }
+        let written = window.records.iter().any(|record| {
+            record.key.as_deref() == Some(route_id.as_bytes())
+                && CursorRecord::decode(&record.payload)
+                    .is_some_and(|decoded| decoded.route_id == route_id)
+        });
+        if written {
+            return Ok(false);
+        }
+        self.lost.lock().insert(
+            route_id.to_string(),
+            LostVerdict {
+                seen: Some(window.high_watermark),
+                ..verdict
+            },
+        );
+        Ok(true)
+    }
+
+    /// Reads the cursor topic backwards for `route_id`, a page at a time,
+    /// as far as the scan needs (`Scan`). `Err` only when it cannot be read.
+    async fn scan(&self, route_id: &str) -> Result<Scanned, CursorStoreError> {
+        let created_at_ms = self.created_at.get(route_id).copied().unwrap_or(0);
+        let mut scan = Scan::new(route_id, created_at_ms);
+        let mut from = BridgeLogFrom::Last(PAGE);
+        let mut first: Option<(u64, u64)> = None;
+        loop {
+            // No topic: it was made with the route, so it was deleted.
+            let Some(window) = self.read(from).await? else {
+                return Ok(Scanned {
+                    outcome: Err(CursorStoreError::Lost),
+                    end: None,
+                });
+            };
+            let end = *first.get_or_insert((window.high_watermark, window.generation));
+            match scan.page(&window) {
+                Step::Done(outcome) => {
+                    return Ok(Scanned {
+                        outcome,
+                        end: Some(end),
+                    })
+                }
+                Step::More => {
+                    let before = window.records.first().map_or(0, |r| r.offset);
+                    from = BridgeLogFrom::Before {
+                        end: before,
+                        count: PAGE,
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// What `BusCursorStore::scan` made of the topic: the verdict, and where the
+/// topic ended (and which incarnation it was) when the scan began.
+struct Scanned {
+    outcome: Result<Loaded, CursorStoreError>,
+    /// `(end offset, generation)`; `None` when there was no topic.
+    end: Option<(u64, u64)>,
 }
 
 #[async_trait]
 impl CursorStore for BusCursorStore {
     async fn load(&self, route_id: &str) -> Result<Loaded, CursorStoreError> {
-        if self
-            .lost
-            .lock()
-            .get(route_id)
-            .is_some_and(|at| at.elapsed() < LOST_FOR)
-        {
-            return Err(CursorStoreError::Lost);
+        let kept = self.lost.lock().get(route_id).copied();
+        if let Some(verdict) = kept {
+            if verdict.at.elapsed() < LOST_FOR && self.still_lost(route_id, verdict).await? {
+                return Err(CursorStoreError::Lost);
+            }
+            self.lost.lock().remove(route_id);
         }
-        let created_at_ms = self.created_at.get(route_id).copied().unwrap_or(0);
-        let mut scan = Scan::new(route_id, created_at_ms);
-        let mut from = BridgeLogFrom::Last(PAGE);
-        let mut first = true;
-        loop {
-            // No topic: it was made with the route, so it was deleted.
-            let Some(window) = self.read(from).await? else {
-                return Err(self.remember_lost(route_id));
-            };
-            if first {
-                self.tails
-                    .lock()
-                    .insert(route_id.to_string(), window.high_watermark);
-                first = false;
+        let scanned = self.scan(route_id).await?;
+        if let Some((offset, generation)) = scanned.end {
+            self.tails
+                .lock()
+                .insert(route_id.to_string(), Tail { generation, offset });
+        }
+        match scanned.outcome {
+            Ok(loaded) => {
+                self.lost.lock().remove(route_id);
+                Ok(loaded)
             }
-            match scan.page(&window) {
-                Step::Done(Ok(loaded)) => {
-                    self.lost.lock().remove(route_id);
-                    return Ok(loaded);
-                }
-                Step::Done(Err(CursorStoreError::Lost)) => return Err(self.remember_lost(route_id)),
-                Step::Done(Err(other)) => return Err(other),
-                Step::More => {
-                    let end = window.records.first().map_or(0, |r| r.offset);
-                    from = BridgeLogFrom::Before { end, count: PAGE };
-                }
-            }
+            Err(CursorStoreError::Lost) => Err(self.remember_lost(
+                route_id,
+                scanned.end.map(|(offset, _)| offset),
+                scanned.end.map(|(_, generation)| generation),
+            )),
+            Err(other) => Err(other),
         }
     }
 
@@ -513,16 +662,40 @@ impl CursorStore for BusCursorStore {
     }
 
     async fn tail_epoch(&self, route_id: &str) -> Result<Option<CursorRecord>, CursorStoreError> {
-        let from = match self.tails.lock().get(route_id) {
-            Some(offset) => BridgeLogFrom::Offset(*offset),
+        let kept = self.tails.lock().get(route_id).copied();
+        let from = match kept {
+            Some(tail) => BridgeLogFrom::Offset(tail.offset),
             None => BridgeLogFrom::Last(0),
         };
         let Some(window) = self.read(from).await? else {
             return Ok(None);
         };
-        self.tails
-            .lock()
-            .insert(route_id.to_string(), window.high_watermark);
+        // The topic is another incarnation than the last look saw (or is
+        // shorter than where it ended): it was made again, by the move of an
+        // administrator after it was lost. What it holds is new to this look,
+        // but the news of this route are found the way a load finds them (a
+        // bounded scan back from the end), not by reading the whole topic.
+        if kept.is_some_and(|tail| {
+            tail.generation != window.generation || window.high_watermark < tail.offset
+        }) {
+            let scanned = self.scan(route_id).await?;
+            if let Some((offset, generation)) = scanned.end {
+                self.tails
+                    .lock()
+                    .insert(route_id.to_string(), Tail { generation, offset });
+            }
+            return Ok(match scanned.outcome {
+                Ok(Loaded::Saved(record)) => Some(record),
+                _ => None,
+            });
+        }
+        self.tails.lock().insert(
+            route_id.to_string(),
+            Tail {
+                generation: window.generation,
+                offset: window.high_watermark,
+            },
+        );
         let live: Vec<CursorRecord> = window
             .records
             .iter()
@@ -615,6 +788,50 @@ mod tests {
         assert_eq!(merge(&[]), None);
     }
 
+    fn moved_by(request_id: &str, mut record: CursorRecord) -> CursorRecord {
+        record.reset = Some(CursorReset {
+            at_ms: 1,
+            user_id: "u".into(),
+            to: "latest".into(),
+            request_id: request_id.into(),
+        });
+        record
+    }
+
+    #[test]
+    fn two_moves_of_one_epoch_are_never_merged_the_newest_one_counts() {
+        let a = moved_by(
+            "a",
+            record(3, vec![position("t", 0, 90), position("t", 1, 2)], 1),
+        );
+        let b = moved_by(
+            "b",
+            record(3, vec![position("t", 0, 5), position("t", 1, 7)], 2),
+        );
+        // What the driver that took b up writes carries b too.
+        let b_later = moved_by(
+            "b",
+            record(3, vec![position("t", 0, 9), position("t", 1, 7)], 3),
+        );
+        let merged = merge(&[a.clone(), b.clone(), b_later]).unwrap();
+        assert_eq!(
+            merged.positions,
+            vec![position("t", 0, 9), position("t", 1, 7)],
+            "the larger offsets of a are not mixed in"
+        );
+        assert_eq!(merged.reset.unwrap().request_id, "b");
+        // Written the other way round, the other one is the newest.
+        let merged = merge(&[b, a]).unwrap();
+        assert_eq!(merged.reset.unwrap().request_id, "a");
+        // Without a move in the epoch the largest offsets still win.
+        let plain = merge(&[
+            record(1, vec![position("t", 0, 3)], 1),
+            record(1, vec![position("t", 0, 8)], 2),
+        ])
+        .unwrap();
+        assert_eq!(plain.positions, vec![position("t", 0, 8)]);
+    }
+
     /// The pages of `records` (oldest first) as a backwards scan reads them.
     fn scan_pages(
         records: Vec<crate::bus::FetchedRecordMeta>,
@@ -632,6 +849,7 @@ mod tests {
                 records: records[start..end].to_vec(),
                 earliest_offset: earliest,
                 high_watermark: high,
+                ..BridgeLogWindow::default()
             };
             pages += 1;
             match scan.page(&window) {

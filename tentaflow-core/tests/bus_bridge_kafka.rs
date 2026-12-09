@@ -27,7 +27,12 @@ use bytes::Bytes;
 use serde_json::json;
 
 use common::*;
+use tentaflow_core::bus::bridge::cursor_reset::{
+    move_read_position, MoveError, MoveRequest, Moved,
+};
+use tentaflow_core::bus::bridge::driver::ResetTo;
 use tentaflow_core::bus::bridge::kafka::murmur2::partition_for_key;
+use tentaflow_core::bus::bridge::kafka::KafkaDriverFactory;
 use tentaflow_core::bus::bridge::status::BridgeState;
 use tentaflow_core::bus::bridge::supervisor::BridgeSupervisor;
 use tentaflow_core::bus::PublishRecord;
@@ -1176,4 +1181,325 @@ async fn deleting_a_bridge_deletes_its_cursor_topic() {
         "the cursor topic is deleted with the bridge"
     );
     sup.close(Duration::from_secs(3)).await;
+}
+
+// ---------------------------------------------------------------------------
+// Moving the read position (wave K6)
+// ---------------------------------------------------------------------------
+
+/// The move of an administrator, the way the handler does it.
+async fn move_to(rig: &Rig, bridge: &Bridge, to: ResetTo) -> Result<Moved, MoveError> {
+    move_read_position(
+        &rig.svc,
+        &rig.cipher,
+        std::sync::Arc::new(KafkaDriverFactory::new()),
+        MoveRequest {
+            org_id: &rig.org,
+            bridge_id: &bridge.id,
+            route_id: &bridge.route_ids[0],
+            to,
+            user_id: "admin-1",
+            node_id: "node-gate",
+            epoch_floor: 0,
+        },
+    )
+    .await
+}
+
+/// The details of every audit row of `action`, oldest first.
+fn audit_details(rig: &Rig, action: &str) -> Vec<String> {
+    let conn = rig.db.read().unwrap();
+    let mut stmt = conn
+        .prepare("SELECT details FROM audit_log WHERE action = ?1 ORDER BY id")
+        .unwrap();
+    let rows = stmt
+        .query_map([action], |r| r.get::<_, Option<String>>(0))
+        .unwrap()
+        .filter_map(|r| r.unwrap())
+        .collect();
+    rows
+}
+
+fn cursor_records(rig: &Rig, bridge: &Bridge) -> usize {
+    sync(|| {
+        rig.svc
+            .read_bridge_cursor(
+                &rig.org,
+                &bridge.id,
+                tentaflow_core::bus::BridgeLogFrom::Last(1000),
+            )
+            .expect("read the cursor")
+            .map_or(0, |window| window.records.len())
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn a_move_to_the_end_the_beginning_and_a_time_is_taken_up_by_the_running_route_and_audited() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kmv.{run}"), format!("tf-mv-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 2, &[]);
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 0..25, 64).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let cut_ms = now_ms();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for p in 0..2 {
+        b.produce(&kafka_topic, p, 25..40, 64).await;
+    }
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kv-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(
+        wait_count(&rig, &topic, 80, WAIT).await,
+        "{} of 80: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+
+    // To the end: nothing is read again, only what comes later.
+    let moved = move_to(&rig, &bridge, ResetTo::Latest).await.expect("move");
+    assert_eq!(moved.epoch, 2, "the route ran under epoch 1");
+    assert_eq!(moved.positions.len(), 2);
+    assert!(moved
+        .positions
+        .iter()
+        .all(|p| p.next_offset == 40 && p.high_watermark == 40));
+    let adopted = wait_until(Duration::from_secs(5), || {
+        snapshot_of(&sup, &bridge)
+            .and_then(|s| s.routes[0].cursor_reset.clone())
+            .is_some_and(|r| r.to == "latest" && r.user_id == "admin-1")
+    })
+    .await;
+    assert!(adopted, "{:?}", snapshot_of(&sup, &bridge));
+    b.produce(&kafka_topic, 0, 40..45, 64).await;
+    assert!(wait_count(&rig, &topic, 85, WAIT).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(count_of(&rig, &topic), 85, "only the five new ones");
+
+    // To the beginning: all of it again, started within seconds.
+    let moved = move_to(&rig, &bridge, ResetTo::Earliest)
+        .await
+        .expect("move");
+    let moved_at = std::time::Instant::now();
+    assert_eq!(moved.epoch, 3);
+    assert!(moved.positions.iter().all(|p| p.next_offset == 0));
+    assert!(
+        wait_count(&rig, &topic, 86, Duration::from_secs(3)).await,
+        "the running route takes the new position up in about two seconds"
+    );
+    eprintln!("taken up after {:?}", moved_at.elapsed());
+    assert!(wait_count(&rig, &topic, 170, WAIT).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut seen = std::collections::BTreeMap::<(u32, u64), usize>::new();
+    for id in ids_in(&rig, &topic) {
+        *seen.entry(id).or_default() += 1;
+    }
+    assert_eq!(seen.len(), 85);
+    assert!(
+        seen.values().all(|n| *n == 2),
+        "every record twice: once, and once for the move"
+    );
+
+    // To a time: from the first record at or after it, in every partition.
+    let moved = move_to(&rig, &bridge, ResetTo::Timestamp(cut_ms))
+        .await
+        .expect("move");
+    assert_eq!(moved.epoch, 4);
+    assert!(moved.positions.iter().all(|p| p.next_offset == 25));
+    // 15 records in the partition that got 5 more.
+    assert!(wait_count(&rig, &topic, 170 + 20 + 15, WAIT).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(count_of(&rig, &topic), 205);
+
+    // Nothing was refused on the way: no fenced write was taken for a fault.
+    assert_eq!(
+        route_errors(&sup, &bridge, 0),
+        0,
+        "{:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    assert_eq!(route_error_code(&sup, &bridge, 0), None);
+    let route = snapshot_of(&sup, &bridge).unwrap().routes[0].clone();
+    assert_eq!(route.source_positions.len(), 2);
+    assert_eq!(
+        route.cursor_reset.as_ref().map(|r| r.to.as_str()),
+        Some("timestamp")
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            snapshot_of(&sup, &bridge).is_some_and(|s| s.routes[0].lag == 0)
+        })
+        .await,
+        "nothing waits in Kafka"
+    );
+
+    let rows = audit_details(&rig, "bus.bridge.cursor_reset");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let route_id = &bridge.route_ids[0];
+    assert!(rows[0].starts_with(&format!("route={route_id} to=latest at=- epoch=2 request=")));
+    assert!(rows[0].contains(" old="), "{}", rows[0]);
+    assert!(rows[0].contains(&format!(" new={kafka_topic}/0:40,{kafka_topic}/1:40")));
+    assert!(rows[1].contains(" to=earliest ") && rows[1].contains(" epoch=3 "));
+    assert!(rows[1].contains(&format!(" new={kafka_topic}/0:0,{kafka_topic}/1:0")));
+    assert!(rows[2].contains(&format!(" to=timestamp at={cut_ms} epoch=4 ")));
+    assert!(
+        rows.iter()
+            .all(|r| !r.contains("v0") && !r.contains("payload")),
+        "no message data in the audit"
+    );
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn a_move_after_the_cursor_was_lost_makes_the_topic_again_and_the_route_goes_on() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kmr.{run}"), format!("tf-mr-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    b.produce(&kafka_topic, 0, 0..50, 64).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let cut_ms = now_ms();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("kr-{run}"),
+        RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 50, WAIT).await);
+    sup.close(Duration::from_secs(5)).await;
+
+    // The cursor topic is deleted and records come in meanwhile.
+    assert!(sync(|| rig.svc.delete_bridge_cursor(&rig.org, &bridge.id)).expect("delete"));
+    b.produce(&kafka_topic, 0, 50..80, 64).await;
+    let sup = rig.supervisor();
+    error_of(&sup, &bridge, 0, "cursor_lost", WAIT).await;
+
+    // The explicit recovery: the move makes the topic and writes the position.
+    let moved = move_to(&rig, &bridge, ResetTo::Timestamp(cut_ms))
+        .await
+        .expect("a move makes a lost cursor again");
+    assert!(
+        moved.epoch > 1,
+        "above the marks the 50 records left in the topic, or all would be fenced: {}",
+        moved.epoch
+    );
+    assert!(sync(|| rig.svc.has_bridge_cursor(&rig.org, &bridge.id)).expect("topic lookup"));
+    assert!(
+        wait_count(&rig, &topic, 80, WAIT).await,
+        "{} of 80: {:?}",
+        count_of(&rig, &topic),
+        snapshot_of(&sup, &bridge)
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(count_of(&rig, &topic), 80, "the 30 that came after the cut");
+    assert!(
+        wait_until(WAIT, || route_error_code(&sup, &bridge, 0).as_deref()
+            != Some("cursor_lost"))
+        .await,
+        "the route leaves cursor_lost"
+    );
+    assert_eq!(route_error_code(&sup, &bridge, 0), None);
+    let q = quality(&ids_in(&rig, &topic), 1, 80);
+    assert!(q.lost.is_empty() && q.duplicates == 0, "{q:?}");
+    sup.close(Duration::from_secs(3)).await;
+
+    // And the position now survives a restart, as any other.
+    b.produce(&kafka_topic, 0, 80..85, 64).await;
+    let sup = rig.supervisor();
+    assert!(wait_count(&rig, &topic, 85, WAIT).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(count_of(&rig, &topic), 85);
+    sup.close(Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn a_move_that_cannot_reach_kafka_writes_nothing() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kmu.{run}"), format!("tf-mu-{run}"));
+    rig.topic(&topic, 1);
+    // Nothing listens at port 1 of this host.
+    let nowhere = Addr::parse("127.0.0.1:1");
+    let bridge = rig.create_bridge(
+        BridgeDef::kafka(&format!("ku-{run}"), &b, &nowhere, "none").route(
+            RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+        ),
+    );
+    let before = cursor_records(&rig, &bridge);
+    let error = move_to(&rig, &bridge, ResetTo::Earliest)
+        .await
+        .expect_err("no broker");
+    assert!(matches!(error, MoveError::Unreachable(_)), "{error:?}");
+    assert_eq!(cursor_records(&rig, &bridge), before, "nothing was written");
+    assert!(audit_details(&rig, "bus.bridge.cursor_reset").is_empty());
+
+    // A broker that refuses the login is the same: nothing written.
+    if let Some(sasl) = &b.sasl {
+        let mut def = BridgeDef::kafka(&format!("kw-{run}"), &b, sasl, "scram-sha-256");
+        def.secrets = vec![("password".to_string(), "not-the-password".to_string())];
+        let refused = rig.create_bridge(def.route(
+            RouteDef::kafka_in(&topic, &[&kafka_topic]).external("start", json!("earliest")),
+        ));
+        let before = cursor_records(&rig, &refused);
+        let error = move_to(&rig, &refused, ResetTo::Latest)
+            .await
+            .expect_err("a refused login");
+        assert!(matches!(error, MoveError::Unreachable(_)), "{error:?}");
+        assert_eq!(cursor_records(&rig, &refused), before);
+    }
+    assert!(audit_details(&rig, "bus.bridge.cursor_reset").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a Kafka; scripts/bridges/with-kafka.sh"]
+async fn a_move_refuses_an_out_route_a_time_before_1970_and_a_route_the_bridge_lacks() {
+    let b = kafka_brokers();
+    let rig = Rig::new();
+    let run = run_id();
+    let (topic, kafka_topic) = (format!("kmo.{run}"), format!("tf-mo-{run}"));
+    rig.topic(&topic, 1);
+    b.create_topic(&kafka_topic, 1, &[]);
+    let bridge = rig.create_bridge(bridge_of(
+        &b,
+        &format!("ko-{run}"),
+        RouteDef::kafka_out(&topic, &kafka_topic),
+    ));
+    let error = move_to(&rig, &bridge, ResetTo::Earliest)
+        .await
+        .expect_err("out");
+    assert!(matches!(error, MoveError::Invalid(_)), "{error:?}");
+    let error = move_read_position(
+        &rig.svc,
+        &rig.cipher,
+        std::sync::Arc::new(KafkaDriverFactory::new()),
+        MoveRequest {
+            org_id: &rig.org,
+            bridge_id: &bridge.id,
+            route_id: "no-such-route",
+            to: ResetTo::Earliest,
+            user_id: "admin-1",
+            node_id: "node-gate",
+            epoch_floor: 0,
+        },
+    )
+    .await
+    .expect_err("no such route");
+    assert_eq!(error, MoveError::RouteNotFound);
+    assert!(audit_details(&rig, "bus.bridge.cursor_reset").is_empty());
 }

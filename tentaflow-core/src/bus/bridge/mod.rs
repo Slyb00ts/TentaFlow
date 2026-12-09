@@ -17,6 +17,7 @@ pub mod addr_guard;
 pub mod amqp;
 pub mod audit;
 pub mod backoff;
+pub mod cursor_reset;
 pub mod cursor_store;
 pub mod driver;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]

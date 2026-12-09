@@ -50,10 +50,12 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::super::cursor_store::{CursorPosition, CursorStore, CursorStoreError, Loaded};
+use super::super::cursor_store::{
+    CursorPosition, CursorReset, CursorStore, CursorStoreError, Loaded,
+};
 use super::super::driver::{
-    AckToken, DriverError, DriverRoute, ErrorClass, InMessage, ReceiveLimits, SourcePosition,
-    StreamSeq,
+    AckToken, DriverError, DriverRoute, EpochCheck, ErrorClass, InMessage, ReceiveLimits, ResetTo,
+    SourcePosition, StreamSeq,
 };
 use super::super::mapping::EXTERNAL_PREFIX;
 use super::conn::{Connection, Fetched, TopicView};
@@ -394,6 +396,8 @@ enum Origin {
 
 struct Placed {
     next: i64,
+    /// The end of the partition when it was placed.
+    latest: i64,
     /// Records the source no longer has between the saved position and its
     /// start.
     gap: u64,
@@ -427,6 +431,7 @@ async fn place(
         Origin::Saved(saved) if saved < earliest => {
             return Ok(Placed {
                 next: earliest,
+                latest,
                 gap: u64::try_from(earliest - saved).unwrap_or(0),
             })
         }
@@ -454,7 +459,71 @@ async fn place(
             }
         }
     };
-    Ok(Placed { next, gap: 0 })
+    Ok(Placed {
+        next,
+        latest,
+        gap: 0,
+    })
+}
+
+/// The partitions of `topics` as a route reads them, with the rights and the
+/// limit on their number checked the way `open` checks them.
+async fn layout_of(
+    source: &dyn Source,
+    topics: &[String],
+    max_partitions: usize,
+) -> Result<Vec<(String, i32)>, DriverError> {
+    let views = source
+        .topics(topics.to_vec())
+        .await
+        .map_err(|f| open_error(&f))?;
+    let mut layout: Vec<(String, i32)> = Vec::new();
+    for topic in topics {
+        let view = views.iter().find(|view| view.topic == *topic);
+        let (partitions, _) = check_topic(view, Right::Read)?;
+        layout.extend((0..partitions).map(|p| (topic.clone(), p as i32)));
+    }
+    if layout.len() > max_partitions {
+        return Err(FaultKind::TooManyPartitions.into_error());
+    }
+    Ok(layout)
+}
+
+/// Where `to` would put the read position of the route in every partition of
+/// its topics, with the end of each partition. Asks the cluster and changes
+/// nothing: an administrator's move writes the answer to the cursor.
+pub async fn plan_reset(
+    source: &dyn Source,
+    route: &DriverRoute,
+    to: ResetTo,
+) -> Result<Vec<SourcePosition>, DriverError> {
+    let settings = InSettings::parse(&route.external, now_ms())
+        .map_err(|e| DriverError::config("config_invalid", e.to_string()).for_route())?;
+    let layout = layout_of(source, &settings.topics, settings.max_partitions as usize).await?;
+    let rule = match to {
+        ResetTo::Earliest => StartAt::Earliest,
+        ResetTo::Latest => StartAt::Latest,
+        // The time is the administrator's, in the same unit the route's own
+        // rule uses.
+        ResetTo::Timestamp(ms) => StartAt::Timestamp(u64::try_from(ms).unwrap_or(0)),
+    };
+    let placed = futures::future::try_join_all(
+        layout
+            .iter()
+            .map(|(topic, partition)| place(source, topic, *partition, Origin::Rule(rule))),
+    )
+    .await?;
+    Ok(layout
+        .into_iter()
+        .zip(placed)
+        .map(|((topic, partition), placed)| SourcePosition {
+            topic,
+            partition,
+            next_offset: placed.next,
+            high_watermark: placed.latest.max(placed.next),
+            last_ts_ms: 0,
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -594,19 +663,12 @@ impl InState {
             .for_route()
         })?;
 
-        let views = source
-            .topics(settings.topics.clone())
-            .await
-            .map_err(|f| open_error(&f))?;
-        let mut layout: Vec<(String, i32)> = Vec::new();
-        for topic in &settings.topics {
-            let view = views.iter().find(|view| view.topic == *topic);
-            let (partitions, _) = check_topic(view, Right::Read)?;
-            layout.extend((0..partitions).map(|p| (topic.clone(), p as i32)));
-        }
-        if layout.len() > settings.max_partitions as usize {
-            return Err(FaultKind::TooManyPartitions.into_error());
-        }
+        let layout = layout_of(
+            source.as_ref(),
+            &settings.topics,
+            settings.max_partitions as usize,
+        )
+        .await?;
         // Two streams with one id would share a mark and drop each other's
         // records: a hash collision of two topic names, however unlikely, is
         // a fault of the route instead.
@@ -692,7 +754,12 @@ impl InState {
                     .map_or(0, |p| p.last_ts_ms),
             })
             .collect();
-        let cursor = RouteCursor::new(store, &route.route_id, epoch, positions.clone());
+        let reset = match &loaded {
+            Loaded::Saved(record) => record.reset.clone(),
+            Loaded::Fresh => None,
+        };
+        let cursor =
+            RouteCursor::new(store, &route.route_id, epoch, positions.clone()).with_reset(reset);
         // Written before the first message: see the head of this file.
         let unchanged = matches!(&loaded, Loaded::Saved(record)
             if record.epoch.max(1) == epoch && same_places(&record.positions, &positions));
@@ -877,16 +944,48 @@ impl InState {
 
     /// Whether the cursor of `route_id` has a newer epoch than the session's
     /// (see `BridgeDriver::epoch_moved`).
-    pub async fn epoch_moved(&self, route_id: &str) -> bool {
+    pub async fn epoch_moved(&self, route_id: &str, epoch: u32) -> EpochCheck {
         // No session: it ended, and so did the tokens of its messages. Their
         // acknowledgement does nothing, and the next session reads again from
         // its own cursor; holding them back would only report a fault that
         // is not there.
         let Some(session) = self.session(route_id) else {
-            return true;
+            return EpochCheck::Moved;
         };
-        matches!(session.cursor.newer_epoch().await, Ok(Some(_)))
-            || session.stale.load(Ordering::SeqCst)
+        // A session of a higher epoch already replaced the one the fenced
+        // messages were read under.
+        if session.cursor.epoch() > epoch {
+            return EpochCheck::Moved;
+        }
+        match session.cursor.newer_epoch().await {
+            Ok(Some(_)) => {
+                session.stale.store(true, Ordering::SeqCst);
+                session.wake.notify_one();
+            }
+            Ok(None) => {}
+            // Not reading the news is not finding none: calling it a
+            // regression would show a fault of the route for a move that is
+            // only not seen yet.
+            Err(_) if !session.stale.load(Ordering::SeqCst) => return EpochCheck::Unknown,
+            Err(_) => {}
+        }
+        if session.stale.load(Ordering::SeqCst) {
+            EpochCheck::Moved
+        } else {
+            EpochCheck::Regressed
+        }
+    }
+
+    /// The epoch the live session of the route reads under, `0` with none.
+    pub fn cursor_epoch(&self, route_id: &str) -> u32 {
+        self.session(route_id)
+            .map_or(0, |session| session.cursor.epoch())
+    }
+
+    /// The last manual move of the read position of the route, as the live
+    /// session has it.
+    pub fn cursor_reset(&self, route: &DriverRoute) -> Option<CursorReset> {
+        self.session(&route.route_id)?.cursor.reset()
     }
 
     pub fn take_gap(&self, route: &DriverRoute) -> u64 {
