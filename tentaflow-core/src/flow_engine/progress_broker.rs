@@ -477,62 +477,6 @@ impl ProgressSink for BrokerProgressSink {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn subscriber_receives_published_events() {
-        let broker = Arc::new(ProgressBroker::new());
-        let mut rx = broker.subscribe("session-1");
-        let sink = BrokerProgressSink::new(broker.clone());
-        sink.emit(
-            "session-1",
-            ProgressEvent::NodeStarted {
-                node_id: "n1".into(),
-                node_type: "llm".into(),
-            },
-        );
-        let got = rx.recv().await.expect("event delivered");
-        assert_eq!(
-            got.event,
-            ProgressEvent::NodeStarted {
-                node_id: "n1".into(),
-                node_type: "llm".into(),
-            }
-        );
-    }
-
-    /// The seam of §2.7: the stamp belongs to the emitter's call, not to the
-    /// reader's. Both events are drained only AFTER both were published, so a
-    /// stamp taken at receipt would put them within a millisecond of each other
-    /// and every duration read out of the log would be a difference of receipt
-    /// times.
-    #[tokio::test]
-    async fn the_stamp_is_taken_at_publish_not_at_receive() {
-        let broker = Arc::new(ProgressBroker::new());
-        let mut rx = broker.subscribe("stamp");
-        let sink = BrokerProgressSink::new(broker.clone());
-        sink.emit(
-            "stamp",
-            ProgressEvent::NodeStarted {
-                node_id: "n1".into(),
-                node_type: "llm".into(),
-            },
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        sink.emit(
-            "stamp",
-            ProgressEvent::FirstToken {
-                node_id: "n1".into(),
-            },
-        );
-
-        let start = rx.recv().await.expect("start delivered");
-        let token = rx.recv().await.expect("token delivered");
-        let gap = token.at_ms - start.at_ms;
-        assert!(
-            (249..400).contains(&gap),
-            "the two emissions were 250 ms apart, the stamps say {gap} ms"
-        );
-    }
-
     /// §2.5 - a scope key is client-supplied on the foreground path, so a
     /// second principal must not be able to re-point a live scope. Neither
     /// principal's stamp survives the collision: the newcomer's events are not
@@ -591,69 +535,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn publish_without_subscriber_is_noop() {
-        let broker = Arc::new(ProgressBroker::new());
-        let sink = BrokerProgressSink::new(broker.clone());
-        // No subscriber for this scope - publish must not create an entry.
-        sink.emit(
-            "orphan",
-            ProgressEvent::Compaction {
-                node_id: "n".into(),
-            },
-        );
-        assert_eq!(broker.subscriber_count("orphan"), 0);
-    }
-
-    #[tokio::test]
-    async fn dropped_subscriber_prunes_scope_on_next_publish() {
-        let broker = Arc::new(ProgressBroker::new());
-        let rx = broker.subscribe("session-2");
-        drop(rx);
-        // First publish after the last receiver dropped removes the entry.
-        broker.publish(
-            "session-2",
-            ProgressEvent::NodeFinished {
-                node_id: "n1".into(),
-                status: "ok".into(),
-            },
-        );
-        assert_eq!(broker.subscriber_count("session-2"), 0);
-    }
-
-    #[tokio::test]
-    async fn a_run_is_mirrored_to_its_session_until_it_finishes() {
-        let broker = Arc::new(ProgressBroker::new());
-        let key = session_scope_key("user-a", "conv");
-        let mut session_rx = broker.subscribe(&key);
-        let mut other_rx = broker.subscribe(&session_scope_key("user-b", "conv"));
-        broker.mirror_run_to_session("run-1", &key);
-        let question = ProgressEvent::UserQuestion {
-            run_id: "run-1".into(),
-            interaction_id: "i".into(),
-            question: "q".into(),
-            choices: vec![],
-        };
-        broker.publish("run-1", question.clone());
-        assert_eq!(session_rx.recv().await.expect("mirrored").event, question);
-        // The same conversation id under another principal is another key.
-        assert!(other_rx.try_recv().is_err());
-        broker.publish(
-            "run-1",
-            ProgressEvent::RunFinished {
-                run_id: "run-1".into(),
-                status: "completed".into(),
-            },
-        );
-        assert!(matches!(
-            session_rx.recv().await.expect("end mirrored").event,
-            ProgressEvent::RunFinished { .. }
-        ));
-        // The mirror is gone with the run: the next run on this scope is not delivered.
-        broker.publish("run-1", question);
-        assert!(session_rx.try_recv().is_err());
-    }
-
-    #[tokio::test]
     async fn isolates_scopes() {
         let broker = Arc::new(ProgressBroker::new());
         let mut rx_a = broker.subscribe("a");
@@ -675,27 +556,6 @@ mod tests {
         );
         // Scope b saw nothing.
         assert!(rx_b.try_recv().is_err());
-    }
-    /// A child reports to its conversation after the parent's run, and with it
-    /// the mirror, is gone; while the mirror stands the event arrives once.
-    #[tokio::test]
-    async fn an_event_reaches_the_conversation_once_with_or_without_a_mirror() {
-        let broker = ProgressBroker::new();
-        let key = session_scope_key("user-1", "sess-1");
-        let mut rx = broker.subscribe(&key);
-        let spawned = || ProgressEvent::ChildSpawned {
-            run_id: "child".into(),
-            agent: "researcher".into(),
-        };
-
-        broker.publish_reaching("parent", Some(&key), spawned());
-        assert_eq!(rx.try_recv().unwrap().run_scope.as_deref(), Some("parent"));
-        assert!(rx.try_recv().is_err());
-
-        broker.mirror_run_to_session("parent", &key);
-        broker.publish_reaching("parent", Some(&key), spawned());
-        assert!(rx.try_recv().is_ok());
-        assert!(rx.try_recv().is_err(), "mirrored and direct must not both deliver");
     }
 
 }

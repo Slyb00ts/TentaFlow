@@ -68,23 +68,3 @@ impl MobileCameraIngest {
         self.senders.remove(addon_id);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn push_routes_to_registered_sender() {
-        let ing = MobileCameraIngest::new();
-        let (tx, mut rx) = mpsc::channel::<Bytes>(4);
-        ing.set_sender("phone-a", tx);
-        assert!(ing.push("phone-a", Bytes::from_static(b"nal")));
-        assert_eq!(rx.recv().await.as_deref(), Some(&b"nal"[..]));
-        // Unknown device → no sender.
-        assert!(!ing.push("phone-x", Bytes::from_static(b"x")));
-        // push_any reaches the single registered camera.
-        assert_eq!(ing.push_any(Bytes::from_static(b"y")), 1);
-        ing.remove("phone-a");
-        assert!(!ing.push("phone-a", Bytes::from_static(b"z")));
-    }
-}

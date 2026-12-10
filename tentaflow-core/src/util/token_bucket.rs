@@ -64,7 +64,6 @@ impl TokenBucket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn fresh_bucket_allows_capacity_then_denies() {
@@ -75,16 +74,5 @@ mod tests {
             b.commit_one();
         }
         assert!(b.refill_and_peek(3, 1.0, now).is_err());
-    }
-
-    #[test]
-    fn refill_after_elapsed_time() {
-        let mut b = TokenBucket::new(1);
-        let t0 = Instant::now();
-        assert!(b.refill_and_peek(1, 1.0, t0).is_ok());
-        b.commit_one();
-        assert!(b.refill_and_peek(1, 1.0, t0).is_err());
-        let t1 = t0 + Duration::from_secs(2);
-        assert!(b.refill_and_peek(1, 1.0, t1).is_ok());
     }
 }

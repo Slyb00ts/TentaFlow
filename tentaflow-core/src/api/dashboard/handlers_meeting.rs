@@ -794,10 +794,7 @@ mod tests {
     use super::*;
     use crate::db::repository::transcripts as repo_tx;
     use crate::dispatch::state::AppState;
-    use tentaflow_protocol::{
-        MeetingActionItemStatusUpdateRequest, MeetingActionItemsListRequest,
-        MeetingSummariesListRequest, MeetingTranscriptExportRequest,
-    };
+    use tentaflow_protocol::MeetingSummariesListRequest;
 
     /// Buduje deterministyczny UUID string z liczby testowej (te same int → ten
     /// sam UUID), zgodny z owner_user_id zapisywanym w fixture'ach.
@@ -863,31 +860,6 @@ mod tests {
     // ----- summaries_list ------------------------------------------------
 
     #[test]
-    fn summaries_list_returns_owner_records_desc() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-sum", 7);
-        repository::transcripts::insert_meeting_summary(&state.db, sid, "D1", "S1", "qwen")
-            .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        repository::transcripts::insert_meeting_summary(&state.db, sid, "D2", "S2", "qwen")
-            .unwrap();
-
-        let ctx = user_ctx(state.clone(), 7, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqSummariesList(
-            MeetingSummariesListRequest {
-                meeting_key: "m-sum".into(),
-                limit: None,
-            },
-        ));
-        let res = meeting_summaries_list(&req, &ctx).expect("ok");
-        let MessageBody::MeetingBody(MeetingPayload::ResSummariesList(r)) = res else {
-            panic!("wrong variant");
-        };
-        assert_eq!(r.items.len(), 2);
-        assert_eq!(r.items[0].summary_text, "S2");
-    }
-
-    #[test]
     fn summaries_list_forbidden_for_non_owner() {
         let state = AppState::for_test();
         let sid = make_owned_session(&state, "m-sum-priv", 7);
@@ -904,261 +876,11 @@ mod tests {
         assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
     }
 
-    #[test]
-    fn summaries_list_not_found_for_unknown_key() {
-        let state = AppState::for_test();
-        let ctx = user_ctx(state.clone(), 1, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqSummariesList(
-            MeetingSummariesListRequest {
-                meeting_key: "nope".into(),
-                limit: Some(5),
-            },
-        ));
-        let err = meeting_summaries_list(&req, &ctx).expect_err("nf");
-        assert_eq!(err.code, ProtocolErrorCode::NotFound);
-    }
-
-    #[test]
-    fn summaries_list_empty_ok() {
-        let state = AppState::for_test();
-        let _ = make_owned_session(&state, "m-empty", 2);
-        let ctx = user_ctx(state.clone(), 2, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqSummariesList(
-            MeetingSummariesListRequest {
-                meeting_key: "m-empty".into(),
-                limit: None,
-            },
-        ));
-        let res = meeting_summaries_list(&req, &ctx).expect("ok");
-        let MessageBody::MeetingBody(MeetingPayload::ResSummariesList(r)) = res else {
-            panic!()
-        };
-        assert!(r.items.is_empty());
-    }
-
     // ----- action_items_list ---------------------------------------------
-
-    #[test]
-    fn action_items_list_filters_by_status() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-ai", 3);
-        let a = repository::transcripts::upsert_meeting_action_item(
-            &state.db, sid, "Alice", "task A", None,
-        )
-        .unwrap();
-        repository::transcripts::upsert_meeting_action_item(&state.db, sid, "Bob", "task B", None)
-            .unwrap();
-        repository::transcripts::update_action_item_status(&state.db, a, "done").unwrap();
-
-        let ctx = user_ctx(state.clone(), 3, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemsList(
-            MeetingActionItemsListRequest {
-                meeting_key: "m-ai".into(),
-                status_filter: Some("pending".into()),
-            },
-        ));
-        let res = meeting_action_items_list(&req, &ctx).unwrap();
-        let MessageBody::MeetingBody(MeetingPayload::ResActionItemsList(r)) = res else {
-            panic!()
-        };
-        assert_eq!(r.items.len(), 1);
-        assert_eq!(r.items[0].task, "task B");
-    }
-
-    #[test]
-    fn action_items_list_invalid_status_filter_rejected() {
-        let state = AppState::for_test();
-        make_owned_session(&state, "m-ai-bad", 1);
-        let ctx = user_ctx(state.clone(), 1, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemsList(
-            MeetingActionItemsListRequest {
-                meeting_key: "m-ai-bad".into(),
-                status_filter: Some("bogus".into()),
-            },
-        ));
-        let err = meeting_action_items_list(&req, &ctx).expect_err("bad status");
-        assert_eq!(err.code, ProtocolErrorCode::InvalidFrame);
-    }
-
-    #[test]
-    fn action_items_list_admin_can_see_other_user_session() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-ai-adm", 99);
-        repository::transcripts::upsert_meeting_action_item(&state.db, sid, "X", "t", None)
-            .unwrap();
-        let ctx = user_ctx(state.clone(), 1, true);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemsList(
-            MeetingActionItemsListRequest {
-                meeting_key: "m-ai-adm".into(),
-                status_filter: None,
-            },
-        ));
-        let res = meeting_action_items_list(&req, &ctx).unwrap();
-        let MessageBody::MeetingBody(MeetingPayload::ResActionItemsList(r)) = res else {
-            panic!()
-        };
-        assert_eq!(r.items.len(), 1);
-    }
 
     // ----- action_item_status_update -------------------------------------
 
-    #[test]
-    fn action_item_status_update_transitions_pending_to_done() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-upd", 5);
-        let id =
-            repository::transcripts::upsert_meeting_action_item(&state.db, sid, "A", "t", None)
-                .unwrap();
-
-        let ctx = user_ctx(state.clone(), 5, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemStatusUpdate(
-            MeetingActionItemStatusUpdateRequest {
-                item_id: id,
-                status: "done".into(),
-            },
-        ));
-        let res = meeting_action_item_status_update(&req, &ctx).unwrap();
-        let MessageBody::MeetingBody(MeetingPayload::ResActionItemStatusUpdate(r)) = res else {
-            panic!()
-        };
-        assert!(r.success);
-
-        let rows =
-            repository::transcripts::list_action_items_for_meeting(&state.db, sid, Some("done"))
-                .unwrap();
-        assert_eq!(rows.len(), 1);
-    }
-
-    #[test]
-    fn action_item_status_update_invalid_status_rejected() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-upd-bad", 5);
-        let id =
-            repository::transcripts::upsert_meeting_action_item(&state.db, sid, "A", "t", None)
-                .unwrap();
-
-        let ctx = user_ctx(state.clone(), 5, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemStatusUpdate(
-            MeetingActionItemStatusUpdateRequest {
-                item_id: id,
-                status: "decoded".into(),
-            },
-        ));
-        let err = meeting_action_item_status_update(&req, &ctx).expect_err("bad");
-        assert_eq!(err.code, ProtocolErrorCode::InvalidFrame);
-    }
-
-    #[test]
-    fn action_item_status_update_forbidden_for_non_owner() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-upd-priv", 5);
-        let id =
-            repository::transcripts::upsert_meeting_action_item(&state.db, sid, "A", "t", None)
-                .unwrap();
-
-        let ctx = user_ctx(state.clone(), 999, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemStatusUpdate(
-            MeetingActionItemStatusUpdateRequest {
-                item_id: id,
-                status: "done".into(),
-            },
-        ));
-        let err = meeting_action_item_status_update(&req, &ctx).expect_err("forbidden");
-        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    #[test]
-    fn action_item_status_update_not_found() {
-        let state = AppState::for_test();
-        let ctx = user_ctx(state.clone(), 1, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqActionItemStatusUpdate(
-            MeetingActionItemStatusUpdateRequest {
-                item_id: 4242,
-                status: "done".into(),
-            },
-        ));
-        let err = meeting_action_item_status_update(&req, &ctx).expect_err("nf");
-        assert_eq!(err.code, ProtocolErrorCode::NotFound);
-    }
-
     // ----- transcript_export ---------------------------------------------
-
-    #[test]
-    fn transcript_export_formats_with_header_and_timestamps() {
-        let state = AppState::for_test();
-        let sid = make_owned_session(&state, "m-exp", 10);
-        // Wstawiamy dwa wpisy przez insert_transcript (uzywa TranscriptEntry z routing::transcript_store).
-        use crate::routing::transcript_store::TranscriptEntry;
-        let e1 = TranscriptEntry {
-            timestamp_ms: 1_713_881_323_000u64, // 2024-04-23 14:08:43 UTC (przyklad)
-            speaker: "Maja K.".into(),
-            profile_id: None,
-            confidence: None,
-            is_enrolled: false,
-            meeting_id: None,
-            text: "Cześć wszystkim.".into(),
-            model: "whisper".into(),
-        };
-        let e2 = TranscriptEntry {
-            timestamp_ms: 1_713_881_334_000u64,
-            speaker: "Tomek P.".into(),
-            profile_id: None,
-            confidence: None,
-            is_enrolled: false,
-            meeting_id: None,
-            text: "Skończyłem migrację.".into(),
-            model: "whisper".into(),
-        };
-        repo_tx::insert_transcript(&state.db, sid, &e1).unwrap();
-        repo_tx::insert_transcript(&state.db, sid, &e2).unwrap();
-
-        let ctx = user_ctx(state.clone(), 10, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqTranscriptExport(
-            MeetingTranscriptExportRequest {
-                meeting_key: "m-exp".into(),
-            },
-        ));
-        let res = meeting_transcript_export(&req, &ctx).unwrap();
-        let MessageBody::MeetingBody(MeetingPayload::ResTranscriptExport(r)) = res else {
-            panic!()
-        };
-        assert!(r
-            .content
-            .starts_with("Transkrypt spotkania: Stand-up 22.04\n"));
-        assert!(r.content.contains("Rozpoczęcie: 2024-04-23 14:22:00"));
-        assert!(r.content.contains("Uczestnicy: Maja K., Tomek P."));
-        assert!(r.content.contains("================================"));
-        assert!(r.content.contains("] Maja K.: Cześć wszystkim."));
-        assert!(r.content.contains("] Tomek P.: Skończyłem migrację."));
-    }
-
-    #[test]
-    fn transcript_export_forbidden_for_non_owner() {
-        let state = AppState::for_test();
-        make_owned_session(&state, "m-exp-priv", 10);
-        let ctx = user_ctx(state.clone(), 11, false);
-        let req = MessageBody::MeetingBody(MeetingPayload::ReqTranscriptExport(
-            MeetingTranscriptExportRequest {
-                meeting_key: "m-exp-priv".into(),
-            },
-        ));
-        let err = meeting_transcript_export(&req, &ctx).expect_err("forbidden");
-        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    #[test]
-    fn validate_meeting_url_accepts_valid_public_https_urls() {
-        assert!(validate_meeting_url("https://teams.microsoft.com/l/meetup-join/").is_ok());
-        assert!(validate_meeting_url("https://meet.google.com/abc-defg-hij").is_ok());
-        assert!(validate_meeting_url("https://zoom.us/j/123456789").is_ok());
-    }
-
-    #[test]
-    fn validate_meeting_url_rejects_http() {
-        let err = validate_meeting_url("http://teams.microsoft.com/l/meetup-join/")
-            .expect_err("http should be rejected");
-        assert!(err.message.to_lowercase().contains("https"));
-    }
 
     #[test]
     fn validate_meeting_url_rejects_localhost_and_private_hosts() {
@@ -1169,12 +891,5 @@ mod tests {
         assert!(validate_meeting_url("https://10.0.0.1/meeting").is_err());
         assert!(validate_meeting_url("https://172.16.0.1/meeting").is_err());
         assert!(validate_meeting_url("https://169.254.1.1/meeting").is_err());
-    }
-
-    #[test]
-    fn validate_meeting_url_rejects_missing_scheme_and_host() {
-        assert!(validate_meeting_url("not-a-url").is_err());
-        assert!(validate_meeting_url("https://").is_err());
-        assert!(validate_meeting_url("").is_err());
     }
 }

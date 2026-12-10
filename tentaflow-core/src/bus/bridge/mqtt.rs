@@ -1302,12 +1302,6 @@ impl<T> Tracker<T> {
         self.by_pkid.len()
     }
 
-    /// The identifier the next wake-up request is expected to take.
-    #[cfg(test)]
-    pub fn wake_id(&self) -> u16 {
-        self.wake_id
-    }
-
     #[cfg(test)]
     pub fn snapshot(&self) -> Vec<(u8, Option<u16>, Stage)> {
         self.slots
@@ -2330,12 +2324,6 @@ fn last_filters() -> &'static parking_lot::Mutex<HashMap<String, Vec<String>>> {
     static LAST: std::sync::OnceLock<parking_lot::Mutex<HashMap<String, Vec<String>>>> =
         std::sync::OnceLock::new();
     LAST.get_or_init(Default::default)
-}
-
-/// What a restart of the node does to `last_filters`.
-#[cfg(test)]
-pub(crate) fn forget_last_filters() {
-    last_filters().lock().clear();
 }
 
 impl InShared {

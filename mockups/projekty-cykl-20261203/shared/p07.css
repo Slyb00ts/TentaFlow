@@ -1,0 +1,138 @@
+/* ===== File: p07.css - P07 Roadmapa: quarter timeline, horizon columns, deployment Gantt, the delay window ===== */
+.p07-toggle { height: 26px; display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid var(--border); border-radius: 13px; background: transparent; color: var(--text-3); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.p07-toggle .icon { width: 12px; height: 12px; }
+.p07-toggle:hover { color: var(--text); border-color: var(--border-hover); }
+.p07-toggle[aria-pressed="true"] { color: var(--text); background: var(--pj-tint); border-color: color-mix(in srgb, var(--accent-1) 55%, transparent); }
+.pj-toolbar-meta b { color: var(--text); }
+.p07-bad { color: var(--danger) !important; }
+
+/* ----- timeline frame: sticky axis and labels, one canvas per row ----- */
+.p07-tl { flex: 1; min-height: 0; overflow: auto; position: relative; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p07-inner { position: relative; min-height: 100%; }
+.p07-axis, .p07-row { display: flex; }
+.p07-axis { position: sticky; top: 0; z-index: 6; background: var(--bg); border-bottom: 1px solid var(--border); }
+.p07-lab { position: sticky; left: 0; z-index: 4; flex: 0 0 188px; width: 188px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; background: var(--bg-2); border-right: 1px solid var(--border); font-size: 12px; min-width: 0; }
+.p07-axis .p07-lab { z-index: 7; background: var(--bg-2); }
+.p07-can { position: relative; flex: 0 0 auto; }
+.p07-row { border-bottom: 1px solid var(--pj-line); }
+.p07-row.is-theme .p07-lab { align-items: flex-start; padding-top: 14px; }
+.p07-row.is-line .p07-lab { color: var(--text-3); }
+.p07-lab-t { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text); min-width: 0; }
+.p07-lab-t .icon { width: 13px; height: 13px; color: var(--accent-2); flex-shrink: 0; }
+.p07-lab-t.is-stream { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.p07-lab-s { font-size: 11px; font-weight: 600; }
+.p07-lab-n { margin-left: auto; font-size: 11px; }
+.p07-row.is-stream { background: color-mix(in srgb, var(--bg-2) 60%, transparent); }
+.p07-ax-top, .p07-ax-bottom { position: relative; height: 24px; }
+.p07-ax-q, .p07-ax-m, .p07-ax-w { position: absolute; top: 0; height: 24px; display: flex; align-items: center; padding-left: 6px; border-left: 1px solid var(--border); font-size: 11px; white-space: nowrap; overflow: hidden; }
+.p07-ax-q { font-weight: 800; color: var(--text-2); }
+.p07-ax-m { color: var(--text-3); border-left-color: var(--pj-line); }
+.p07-ax-w { font: 600 10px var(--pj-mono); color: var(--text-3); border-left-color: var(--pj-line); }
+.p07-today { position: absolute; top: 0; z-index: 8; width: 2px; margin-left: -1px; background: var(--accent-1); pointer-events: none; }
+/* the label of today sits at the bottom of the chart, so it never covers the dates of the axis or the milestone labels */
+.p07-today span { position: absolute; top: auto; bottom: 6px; left: 3px; padding: 1px 6px; border-radius: 6px; background: var(--accent-1); color: white; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.p07-weekends { position: absolute; z-index: 0; pointer-events: none; }
+.p07-weekends i { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--bg-3) 45%, transparent); }
+.p07-row { position: relative; z-index: 1; }
+.p07-deps { position: absolute; z-index: 2; pointer-events: none; overflow: visible; }
+.p07-dep { fill: none; stroke: var(--text-3); stroke-width: 1.5; opacity: .7; }
+.p07-dep.is-crit { stroke: var(--danger); stroke-width: 2; opacity: .9; }
+.p07-dep.is-bad { stroke: var(--danger); stroke-dasharray: 4 3; opacity: 1; }
+.p07-arr { fill: var(--text-3); }
+.p07-arr.is-crit { fill: var(--danger); }
+.p07-empty { position: absolute; left: 12px; top: 14px; font-size: 11px; color: var(--text-3); }
+
+/* milestones (versions, deployment milestones, external dependency) */
+.p07-ms { position: absolute; top: 12px; z-index: 3; width: 13px; height: 13px; margin-left: -6px; padding: 0; border: 2px solid var(--accent-2); border-radius: 3px; background: var(--bg); transform: rotate(45deg); cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.p07-ms:hover { background: var(--accent-2); }
+.p07-ms.is-plan { border-style: dashed; border-color: var(--text-3); }
+.p07-ms.is-done { background: var(--success); border-color: var(--success); }
+.p07-ms.is-crit { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+.p07-ms.is-ext { border-color: var(--k-client); }
+/* labels sit on an opaque chip above the dependency lines, so a line never cuts through the text */
+.p07-ms-lab { position: absolute; top: 9px; z-index: 6; padding: 1px 5px; border-radius: 5px; background: var(--bg); font-size: 11px; color: var(--text-2); white-space: nowrap; pointer-events: none; }
+.p07-ms-lab b { color: var(--text); }
+.p07-cra { position: absolute; top: 4px; bottom: 4px; display: flex; align-items: center; padding-left: 6px; border-left: 2px dashed var(--k-sec); font-size: 10px; font-weight: 700; color: var(--k-sec); white-space: nowrap; }
+
+/* support line bands */
+.p07-band { --_c: var(--text-3); position: absolute; top: 5px; height: 16px; display: flex; align-items: center; padding: 0 8px; border-radius: 4px; background: color-mix(in srgb, var(--_c) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--_c) 32%, transparent); font-size: 10px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
+.p07-band span { overflow: hidden; text-overflow: ellipsis; }
+.p07-band.is-ok { --_c: var(--success); } .p07-band.is-warn { --_c: var(--warning); } .p07-band.is-info { --_c: var(--info); } .p07-band.is-muted { --_c: var(--text-3); }
+.p07-band.is-open { border-radius: 4px 0 0 4px; }
+.p07-band.is-plan { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--_c) 40%, transparent); border: 1px dashed transparent; }
+.p07-band-end { position: absolute; top: 3px; width: 3px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--warning); }
+
+/* initiative bars */
+.p07-bar { --_c: var(--accent-1); position: absolute; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--_c) 55%, transparent); border-radius: 7px; background: color-mix(in srgb, var(--_c) 16%, var(--bg-card)); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; text-align: left; overflow: visible; white-space: nowrap; transition: border-color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease); }
+.p07-bar > i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; border-radius: 6px; background: color-mix(in srgb, var(--_c) 26%, transparent); transform-origin: left; transform: scaleX(var(--p)); pointer-events: none; }
+.p07-bar.is-nastepnie { --_c: var(--accent-2); }
+.p07-bar.is-pozniej { --_c: var(--text-3); border-style: dashed; background: transparent; }
+.p07-bar:hover, .p07-bar.is-active { border-color: var(--_c); box-shadow: 0 0 0 1px var(--_c); }
+.p07-bar.is-dim, .p07-card.is-dim { opacity: .35; }
+.p07-bar-t { position: relative; font-weight: 700; }
+.p07-bar-s { position: relative; font-size: 11px; color: var(--text-3); }
+.p07-flag { --_c: var(--success); position: absolute; z-index: 4; display: inline-flex; align-items: center; gap: 4px; height: 18px; margin-left: -2px; padding: 0 6px 0 3px; border: 0; border-left: 2px solid var(--_c); border-radius: 0 9px 9px 0; background: color-mix(in srgb, var(--_c) 22%, var(--bg)); color: var(--_c); cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; white-space: nowrap; transform: translateY(-12px); }
+.p07-flag .icon { width: 11px; height: 11px; }
+.p07-flag.is-warn { --_c: var(--warning); }
+
+/* legend */
+.p07-legend { flex: 0 0 30px; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
+.p07-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.p07-legend .pj-spacer { flex: 1; }
+.p07-lg-bar { width: 16px; height: 8px; border-radius: 3px; background: color-mix(in srgb, var(--accent-1) 40%, transparent); }
+.p07-lg-bar.is-nastepnie { background: color-mix(in srgb, var(--accent-2) 40%, transparent); }
+.p07-lg-bar.is-pozniej { background: transparent; box-shadow: inset 0 0 0 1px var(--text-3); }
+.p07-lg-dep { width: 16px; height: 0; border-top: 1.5px solid var(--text-3); }
+.p07-lg-g { width: 16px; height: 8px; border-radius: 3px; background: var(--accent-1); }
+.p07-lg-g.is-crit { background: var(--danger); }
+.p07-lg-base { width: 16px; height: 3px; border-radius: 2px; background: var(--text-3); }
+.p07-lg-late { width: 16px; height: 8px; border-radius: 3px; background: repeating-linear-gradient(135deg, var(--warning) 0 3px, transparent 3px 6px); }
+
+/* ----- horizons ----- */
+.p07-hzs { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 14px 14px; }
+@container pjwork (max-width: 760px) { .p07-hzs { grid-template-columns: minmax(0, 1fr); overflow: auto; grid-auto-rows: minmax(240px, auto); } }
+.p07-hz .pj-panel-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.p07-card { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); color: inherit; cursor: pointer; font: inherit; text-align: left; transition: border-color var(--dur-fast) var(--ease); }
+.p07-card:hover, .p07-card.is-active { border-color: var(--accent-1); }
+.p07-card-top { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.p07-card-title { font-size: 13px; font-weight: 700; color: var(--text); line-height: 1.35; }
+.p07-card-sub { font-size: 11px; color: var(--text-3); }
+.p07-card-cm { align-self: flex-start; }
+
+/* ----- Gantt ----- */
+.p07-tl.is-gantt .p07-lab { flex-basis: 188px; }
+.p07-lab-task { width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; text-align: left; }
+.p07-lab-task .cell-title { font-size: 12px; }
+.p07-lab-task.is-crit .cell-title { color: var(--danger); }
+.p07-lab-task:hover .cell-title, .p07-lab-task.is-active .cell-title { color: var(--accent-2); }
+.p07-gbar { --_c: var(--accent-1); position: absolute; top: 9px; height: 22px; padding: 0; border: 1px solid color-mix(in srgb, var(--_c) 70%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--_c) 20%, var(--bg-card)); cursor: pointer; overflow: hidden; transition: box-shadow var(--dur-fast) var(--ease); }
+.p07-gbar > i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p)); background: color-mix(in srgb, var(--_c) 55%, transparent); pointer-events: none; }
+.p07-gbar.is-done { --_c: var(--success); }
+.p07-gbar.is-crit { --_c: var(--danger); }
+.p07-gbar.is-conflict { box-shadow: 0 0 0 2px var(--danger); animation: pjPulse 1.4s ease-in-out infinite; }
+.p07-gbar:hover, .p07-gbar.is-active { box-shadow: 0 0 0 2px var(--_c); }
+.p07-late { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warning) 70%, transparent) 0 4px, transparent 4px 8px); pointer-events: none; }
+.p07-base { position: absolute; top: 33px; height: 3px; border-radius: 2px; background: var(--text-3); opacity: .7; }
+.p07-gt { position: absolute; top: 12px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-3); white-space: nowrap; pointer-events: none; }
+.p07-gt .icon { width: 11px; height: 11px; }
+
+/* ----- delay window ----- */
+.p07-sw { display: flex; flex-direction: column; gap: 14px; }
+.p07-opts { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
+.p07-opts label, .p07-sw-checks label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.p07-opts input, .p07-sw-checks input { accent-color: var(--accent-1); }
+.p07-sw-prev .pj-matrix tr.is-src td { background: color-mix(in srgb, var(--warning) 7%, transparent); }
+.p07-sw-eff { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.p07-eff { display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); font-size: 12px; }
+.p07-eff b { font-size: 14px; color: var(--text); }
+.p07-note { margin-top: 8px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+.p07-sw-checks { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
+
+.p07-search { width: 170px; }
+.p07-row.is-versions .p07-ms { width: 10px; height: 10px; margin-left: -5px; top: 14px; }
+.p07-ms-lab.is-fit { overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+@container pjwork (max-width: 760px) { .p07-search, [data-p07="chips"], .p07-tl-text { display: none; } }
+.p07-row.is-versions { z-index: 3; }
+/* Gantt: long task titles wrap to two lines (full title in the tip); close milestone labels wrap instead of cutting */
+.p07-lab-task .cell-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; }
+.p07-ms-lab.is-fit { top: 3px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; }

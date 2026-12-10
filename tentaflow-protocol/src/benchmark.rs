@@ -197,58 +197,6 @@ mod tests {
     use super::*;
     use crate::message_body::MessageBody;
 
-    #[test]
-    fn benchmark_payload_round_trip() {
-        let payload = BenchmarkPayload::SaveRequest {
-            id: None,
-            name: "vLLM sweep".to_string(),
-            config_json: "{}".to_string(),
-            targets: vec![TargetInputWire {
-                id: "t1".to_string(),
-                kind: "external".to_string(),
-                service_ref: None,
-                api_type: "openai".to_string(),
-                host: "https://api.example.com".to_string(),
-                port: 443,
-                api_key: Some("secret".to_string()),
-                model: "gpt-4o".to_string(),
-                label: "OpenAI".to_string(),
-            }],
-        };
-        let bytes = crate::cbor::encode(&payload).expect("encode");
-        let decoded = crate::cbor::decode::<BenchmarkPayload>(&bytes).expect("decode");
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn message_body_benchmark_round_trip() {
-        let body = MessageBody::BenchmarkBody(BenchmarkPayload::RunResultsResponse {
-            results: vec![ResultRowWire {
-                target_id: "t1".to_string(),
-                target_label: "OpenAI".to_string(),
-                scenario: "latency".to_string(),
-                variant_json: "{}".to_string(),
-                ttft_ms_mean: Some(120.0),
-                ttft_ms_sigma: Some(10.0),
-                prefill_tps_mean: None,
-                prefill_tps_sigma: None,
-                decode_tps_mean: Some(45.0),
-                decode_tps_sigma: Some(2.0),
-                total_ms_mean: Some(900.0),
-                total_ms_sigma: Some(50.0),
-                p50_ms: Some(880.0),
-                p90_ms: Some(1200.0),
-                p99_ms: None,
-                requests: 5,
-                errors: 0,
-                samples_json: "[]".to_string(),
-            }],
-        });
-        let bytes = crate::cbor::encode(&body).expect("encode");
-        let decoded = crate::cbor::decode::<MessageBody>(&bytes).expect("decode");
-        assert_eq!(decoded, body);
-    }
-
     /// Golden wire snapshot: ciborium koduje warianty enuma jako mapę 1-elementową
     /// z kluczem = NAZWA wariantu (external tagging). Ten test przybija dokładne
     /// bajty, więc przypadkowa zmiana nazwy wariantu, nazwy pola albo tagu

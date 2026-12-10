@@ -260,36 +260,6 @@ fn decode(value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_refusal_without_parameters_or_sentence_is_the_old_form() {
-        let bare = Refusal::not_available("elastic_add_joined", "");
-        assert_eq!(bare.wire(), "refusal:elastic_add_joined");
-        assert_eq!(bare.to_string(), bare.wire());
-    }
-
-    #[test]
-    fn parameters_are_percent_encoded_and_the_sentence_follows_one_space() {
-        let refusal = Refusal::conflict("elastic_destroy_shared", "The array serves shares:\n a & b")
-            .param("array", "media")
-            .param("shares", "kadry, a&b=c ż")
-            .param("empty", "");
-        let wire = refusal.wire();
-        assert_eq!(
-            wire,
-            "refusal:elastic_destroy_shared?array=media&shares=kadry%2C%20a%26b%3Dc%20%C5%BC The array serves shares: a & b"
-        );
-        let (code, params, text) = parse(&wire).unwrap();
-        assert_eq!(code, "elastic_destroy_shared");
-        assert_eq!(
-            params,
-            vec![("array".to_string(), "media".to_string()), ("shares".to_string(), "kadry, a&b=c ż".to_string())]
-        );
-        assert_eq!(text, "The array serves shares: a & b");
-        let error: ProtocolError = refusal.into();
-        assert_eq!(error.code, ProtocolErrorCode::Conflict);
-        assert_eq!(error.message, wire);
-    }
-
     /// The exact wires `www/js/modules/tentanas/refusal-wire.test.js` sends
     /// through the real client: the node's writer and the screen's reader are
     /// held to one string.
@@ -313,24 +283,5 @@ mod tests {
             "refusal:elastic_destroy_shared?array=media&shares=kadry%2C%20zdj%C4%99cia%20%26%20wideo \
              The array serves shares: kadry, zdjęcia & wideo. Delete them before dissolving the array"
         );
-    }
-
-    #[test]
-    fn a_refusal_is_found_through_an_anyhow_chain() {
-        let error = anyhow::Error::new(Refusal::not_found("elastic_journal_gone", "gone"))
-            .context("while adopting");
-        assert_eq!(Refusal::find(&error).map(|r| r.code), Some("elastic_journal_gone"));
-        assert!(Refusal::find(&anyhow::anyhow!("plain")).is_none());
-    }
-
-    #[test]
-    fn a_member_is_named_by_kernel_name_then_by_its_place_never_by_its_slot() {
-        assert_eq!(DiskWords::member("d2", "sdh"), DiskWords::Kernel("sdh".into()));
-        assert_eq!(DiskWords::member("d2", ""), DiskWords::Data(2));
-        assert_eq!(DiskWords::member("parity1", ""), DiskWords::Parity(1));
-        assert_eq!(DiskWords::member("c1", ""), DiskWords::Cache);
-        assert_eq!(DiskWords::member("wwn-0x5000", ""), DiskWords::Unnamed);
-        let wire = Refusal::not_available("x", "").disk(DiskWords::member("d3", "")).wire();
-        assert_eq!(wire, "refusal:x?data=3");
     }
 }

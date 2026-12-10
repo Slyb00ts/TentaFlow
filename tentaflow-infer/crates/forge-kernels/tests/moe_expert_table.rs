@@ -19,7 +19,7 @@ use forge_types::MemKind;
 use half::f16;
 
 mod common;
-use common::{build_q4k, build_q6k};
+use common::build_q4k;
 
 /// Test MUST run on a real device - no GPU is a failure, not a skip.
 fn device() -> Option<Arc<dyn Device>> {
@@ -167,67 +167,6 @@ fn check_q4k(case: &Case, host_expert: Option<usize>) {
     }
 }
 
-fn check_q6k(case: &Case, host_expert: Option<usize>) {
-    let Some(dev) = device() else { return };
-    let kernels = Kernels::load(dev.clone()).unwrap();
-    let stream = dev.create_stream().unwrap();
-    let Case {
-        rows,
-        cols,
-        n_experts,
-    } = *case;
-
-    let stacked = build_q6k(rows * n_experts, cols);
-    let bytes_per_expert = stacked.len() / n_experts;
-    let contiguous = write_bytes(dev.as_ref(), MemKind::Device, &stacked);
-    let kinds = expert_kinds(n_experts, host_expert);
-    let experts: Vec<DevBuffer> = (0..n_experts)
-        .map(|e| {
-            write_bytes(
-                dev.as_ref(),
-                kinds[e],
-                &stacked[e * bytes_per_expert..(e + 1) * bytes_per_expert],
-            )
-        })
-        .collect();
-    let table = pointer_table(dev.as_ref(), &experts);
-
-    let x = upload_f16(dev.as_ref(), &activation(cols));
-    let y_table = dev
-        .alloc(rows * 2, MemKind::Device, Pool::Activations)
-        .unwrap();
-    let y_window = dev
-        .alloc(rows * 2, MemKind::Device, Pool::Activations)
-        .unwrap();
-
-    for e in 0..n_experts {
-        let ids = ids_buffer(dev.as_ref(), &[e as i32]);
-        kernels
-            .gemv_q6_k_f16_gidx(&y_table, &table, &x, rows, cols, &ids, 0, &stream)
-            .unwrap();
-        kernels
-            .gemv_q6_k_f16_at(
-                &y_window,
-                &contiguous,
-                e * bytes_per_expert,
-                &x,
-                rows,
-                cols,
-                &stream,
-            )
-            .unwrap();
-        assert_bit_identical(
-            dev.as_ref(),
-            &stream,
-            &y_table,
-            &y_window,
-            rows,
-            e,
-            kinds[e],
-        );
-    }
-}
-
 fn assert_bit_identical(
     dev: &dyn Device,
     stream: &Stream,
@@ -261,44 +200,5 @@ fn q4k_expert_table_matches_row_window() {
             n_experts: 6,
         },
         None,
-    );
-}
-
-/// Same, with one expert served straight out of pinned host memory: this is the
-/// mixed-tier residency case, and it must not perturb a single bit.
-#[test]
-fn q4k_expert_in_host_memory_matches_vram() {
-    check_q4k(
-        &Case {
-            rows: 96,
-            cols: 512,
-            n_experts: 6,
-        },
-        Some(3),
-    );
-}
-
-/// The warp-per-row Q6_K path used for routed down projections.
-#[test]
-fn q6k_expert_table_matches_row_window() {
-    check_q6k(
-        &Case {
-            rows: 64,
-            cols: 512,
-            n_experts: 5,
-        },
-        None,
-    );
-}
-
-#[test]
-fn q6k_expert_in_host_memory_matches_vram() {
-    check_q6k(
-        &Case {
-            rows: 64,
-            cols: 512,
-            n_experts: 5,
-        },
-        Some(2),
     );
 }

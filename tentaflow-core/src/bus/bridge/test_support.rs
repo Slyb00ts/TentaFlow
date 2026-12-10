@@ -95,22 +95,11 @@ impl Roles {
     pub fn assign(&self, topic: &str) {
         self.assigned.lock().push(topic.to_string());
     }
-    pub fn writes(&self) -> usize {
-        self.writes.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    pub fn fail_writes(&self, fail: bool) {
-        self.fail_preflight
-            .store(fail, std::sync::atomic::Ordering::SeqCst);
-    }
     pub fn once_during_write(&self, hook: impl FnOnce() + Send + 'static) {
         *self.on_await.lock() = Some(Box::new(hook));
     }
     pub fn set(&self, topic: &str, partition: u32, role: PartitionRole) {
         self.per.lock().insert((topic.to_string(), partition), role);
-    }
-    pub fn set_all(&self, role: PartitionRole) {
-        self.per.lock().clear();
-        *self.default.lock() = role;
     }
     pub fn follower(epoch: u32) -> PartitionRole {
         PartitionRole::Follower {
@@ -249,18 +238,6 @@ impl RouteSpec {
             on_reject: Value::Null,
             created_at_ms: Some(0),
         }
-    }
-    pub fn mapping(mut self, mapping: Value) -> Self {
-        self.mapping = mapping;
-        self
-    }
-    pub fn created_at(mut self, created_at_ms: Option<i64>) -> Self {
-        self.created_at_ms = created_at_ms;
-        self
-    }
-    pub fn on_reject(mut self, on_reject: Value) -> Self {
-        self.on_reject = on_reject;
-        self
     }
 }
 

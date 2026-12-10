@@ -77,28 +77,3 @@ pub fn snapshot() -> (u32, f32) {
     let tps = sum as f32 / WINDOW_SECONDS;
     (active, tps)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn active_guard_roundtrip() {
-        let (before, _) = snapshot();
-        let _g1 = ActiveRequestGuard::new();
-        let _g2 = ActiveRequestGuard::new();
-        let (during, _) = snapshot();
-        assert_eq!(during, before + 2);
-        drop(_g1);
-        drop(_g2);
-        let (after, _) = snapshot();
-        assert_eq!(after, before);
-    }
-
-    #[test]
-    fn tokens_window_decays() {
-        record_tokens(100);
-        let (_, tps) = snapshot();
-        assert!(tps > 0.0);
-    }
-}

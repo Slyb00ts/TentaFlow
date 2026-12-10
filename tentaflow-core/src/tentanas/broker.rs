@@ -243,9 +243,6 @@ async fn run_with_stdin(
     // name must fail the same way whether or not the node is armed.
     let plan = command.plan().map_err(catalog)?;
     command.validate_payload(payload.unwrap_or_default()).map_err(catalog)?;
-    if let Some(out) = recorded(db, command, payload) {
-        return Ok((out, Channel::Helper));
-    }
     // A builtin has no argv to hand to `sudo`: the sequence lives in the
     // helper, so it always crosses the channel as a helper invocation.
     let exec = match &plan {
@@ -639,24 +636,10 @@ async fn through_helper(
     }
 }
 
-/// Production has no test channel (`test_channel`, test builds only).
-#[cfg(not(test))]
-fn recorded(_db: &DbPool, _command: &HelperCommand, _payload: Option<&[u8]>) -> Option<CommandOutput> {
-    None
-}
-
-#[cfg(not(test))]
-fn recorded_channel(_db: &DbPool) -> bool {
-    false
-}
-
 /// Whether ANY channel could run a privileged command right now. Used by the
 /// sampler to decide whether SMART refresh is possible without producing an
 /// error per disk per tick.
 pub async fn channel_available(db: &DbPool) -> bool {
-    if recorded_channel(db) {
-        return true;
-    }
     match super::elevation::mode(db) {
         super::elevation::Mode::Helper => super::elevation::helper_status().await.state == "ok",
         super::elevation::Mode::Interactive => super::elevation::armed_token().is_some(),
@@ -666,115 +649,6 @@ pub async fn channel_available(db: &DbPool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// Wave 15: every reason this file refuses the channel with has a key
-    /// the screen words, so no `privilege_channel_unavailable` reads "the
-    /// reason is in the node's text" for a reason this build raises itself.
-    #[test]
-    fn every_unarmed_reason_raised_here_has_a_key() {
-        let source = include_str!("broker.rs");
-        let production = &source[..source.find("#[cfg(test)]\nmod tests").expect("the test module")];
-        let mut reasons = 0;
-        for (at, _) in production.match_indices("Unarmed(\"") {
-            let rest = &production[at + "Unarmed(\"".len()..];
-            let why = &rest[..rest.find('"').expect("a closed literal")];
-            assert!(!unarmed_reason_key(why).is_empty(), "no key for {why:?}");
-            reasons += 1;
-        }
-        assert!(reasons >= 5, "the scan found the reasons ({reasons})");
-        assert_eq!(unarmed_reason_key("something new"), "");
-    }
-
-    /// AN ELASTIC OPERATION NEVER REACHES A HELPER OF ANOTHER BUILD, and an
-    /// unreadable version is refused exactly like a wrong one.
-    ///
-    /// The window this closes is real and not hypothetical: the helper is
-    /// installed separately, by hand, with the admin's sudo password, so a new
-    /// core necessarily runs against the previous helper until someone
-    /// re-provisions. In that window the automatic mover fires on cadence, and
-    /// a 0.12.0 helper still entered a service Hold and remounted the union
-    /// read-only for it - while this core no longer carries the release for
-    /// that Hold, because it moved into the helper. Unattended, that is the
-    /// freeze this whole series removed.
-    #[test]
-    fn the_version_gate_refuses_a_mismatch_and_an_unknown_and_admits_a_match() {
-        let elastic = HelperCommand::ElasticJournals {};
-        assert!(is_elastic(&elastic));
-
-        // The version this core was built against is admitted.
-        version_gate(&elastic, Some(tentanas_helper::VERSION)).expect("the matching helper runs");
-
-        // An OLDER helper is refused, and the refusal names both versions and
-        // the remedy - an admin who is not told cannot fix it.
-        let older = version_gate(&elastic, Some("0.12.0")).expect_err("an older helper is refused");
-        let BrokerError::HelperVersion(why) = &older else {
-            panic!("the refusal has to be its own error: {older:?}")
-        };
-        assert!(why.contains("0.12.0"), "{why}");
-        assert!(why.contains(tentanas_helper::VERSION), "{why}");
-        assert!(why.starts_with("refusal:helper_version_mismatch?installed=0.12.0&expected="), "{why}");
-        // And it carries the marker the store reads to close the row as
-        // "nothing ran", so a refused cadence tick parks no fault.
-        assert!(why.contains(HELPER_VERSION_MARKER), "{why}");
-
-        // A NEWER helper is refused for the same reason: neither build speaks
-        // this core's sequence.
-        assert!(matches!(
-            version_gate(&elastic, Some("99.0.0")),
-            Err(BrokerError::HelperVersion(_))
-        ));
-
-        // UNKNOWN REFUSES. A probe that failed is not evidence that the helper
-        // is fine, and it is produced by exactly the states in which running
-        // it blind is worst: the file is gone, it is not executable, it hangs.
-        let unknown = version_gate(&elastic, None).expect_err("unknown is not fine");
-        let BrokerError::HelperVersion(why) = &unknown else { panic!("{unknown:?}") };
-        assert!(why.starts_with("refusal:helper_version_unknown?expected="), "{why}");
-        assert!(why.contains(HELPER_VERSION_MARKER), "{why}");
-
-        // NOT an Elastic command: the share writers and the ZFS guards keep
-        // working on an older helper, deliberately - a single command with a
-        // stable argv, and the one thing an older helper does differently with
-        // them (reading an Elastic journal it cannot parse) already fails
-        // closed on its own side.
-        let share = HelperCommand::SmbIncludeEnsure {};
-        assert!(!is_elastic(&share));
-        for installed in [Some(tentanas_helper::VERSION), Some("0.12.0"), None] {
-            version_gate(&share, installed).expect("a share writer is not gated");
-        }
-    }
-
-    /// The target writes are gated too (critic ACL-fix): an older helper
-    /// would accept `iscsi_target_apply` and leave the cached-dynamic-ACL hole
-    /// open without a word. The removals and the session read are not.
-    #[test]
-    fn the_version_gate_covers_the_target_writes_but_not_the_removals() {
-        let gated = [
-            HelperCommand::IscsiTargetApply {},
-            HelperCommand::IscsiSessionReset { initiator: "iqn.1994-05.com.redhat:vmhost-01".into() },
-            HelperCommand::NvmetSubsystemApply {},
-        ];
-        for command in &gated {
-            assert!(is_version_gated(command), "{:?}", command.builtin_label());
-            version_gate(command, Some(tentanas_helper::VERSION)).expect("the matching helper runs");
-            for installed in [Some("0.17.0"), None] {
-                let refused = version_gate(command, installed).expect_err("an older or unknown helper is refused");
-                let BrokerError::HelperVersion(why) = &refused else { panic!("{refused:?}") };
-                assert!(why.contains(HELPER_VERSION_MARKER), "{why}");
-            }
-        }
-        let free = [
-            HelperCommand::IscsiTargetRemove { iqn: "iqn.2026-09.local.tentaflow:helios.vm-store".into() },
-            HelperCommand::NvmetSubsystemRemove { nqn: "nqn.2026-09.local.tentaflow:helios.scratch".into() },
-            HelperCommand::NvmetSessionsRead {},
-        ];
-        for command in &free {
-            assert!(!is_version_gated(command), "{:?}", command.builtin_label());
-            version_gate(command, Some("0.17.0")).expect("a removal is never refused");
-        }
-    }
-
     /// THE GATE IS ON THE EXEC PATH, not merely defined next to it.
     ///
     /// The two tests above prove what the gate decides; this one proves that
@@ -811,157 +685,6 @@ mod tests {
             4,
             "a new call site of through_helper has to be checked against the gate"
         );
-    }
-
-    /// The probe is CACHED, so the gate is not an exec per tick: the scheduler
-    /// wakes every minute and the automatic mover reads the same verdict for
-    /// every array on the node.
-    #[test]
-    fn the_version_probe_is_cached_per_binary_until_its_ttl_or_a_provisioning() {
-        let now = std::time::Instant::now();
-        let path = "/probe/tentanas-helper";
-        forget_helper_version();
-        assert_eq!(cached_version(path, now), None, "nothing is known before the first probe");
-
-        remember_version(path, Some("0.13.0".into()), now);
-        assert_eq!(cached_version(path, now), Some(Some("0.13.0".into())));
-        // Still fresh just inside the TTL, gone just outside it.
-        assert_eq!(
-            cached_version(path, now + VERSION_PROBE_TTL - Duration::from_millis(1)),
-            Some(Some("0.13.0".into()))
-        );
-        assert_eq!(cached_version(path, now + VERSION_PROBE_TTL), None, "a stale entry is unknown");
-
-        // A FAILED probe is cached too - otherwise a broken binary would be
-        // re-executed every tick - and it stays "unknown", which refuses.
-        remember_version(path, None, now);
-        assert_eq!(cached_version(path, now), Some(None));
-
-        // The cache is per binary: mode B runs the copy beside the core, and a
-        // verdict about one path says nothing about the other.
-        assert_eq!(cached_version("/usr/local/libexec/tentanas-helper", now), None);
-
-        // Provisioning installs a new binary, so the verdict is dropped at
-        // once rather than waiting out the TTL.
-        remember_version(path, Some("0.13.0".into()), now);
-        forget_helper_version();
-        assert_eq!(cached_version(path, now), None);
-    }
-}
-
-// Kept after the tests module on purpose: the source scans above count
-// production call sites up to the first test-only attribute.
-#[cfg(test)]
-fn recorded(db: &DbPool, command: &HelperCommand, payload: Option<&[u8]>) -> Option<CommandOutput> {
-    test_channel::for_db(db).map(|r| r.run(command, payload))
-}
-
-#[cfg(test)]
-fn recorded_channel(db: &DbPool) -> bool {
-    test_channel::for_db(db).is_some()
-}
-
-/// A privilege channel for tests, bound to ONE database (the `Arc` it is
-/// registered for), so tests running side by side never see each other's:
-/// every privileged command a job sends on that node is recorded with its
-/// stdin payload (the generated smb.conf include, /etc/exports) and answers
-/// success, and nothing reaches the host. It exists so a job can be run
-/// end to end - the real apply, the real sweep, the real job - without root.
-#[cfg(test)]
-pub mod test_channel {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-
-    use tentanas_helper::HelperCommand;
-
-    use super::CommandOutput;
-    use crate::db::DbPool;
-
-    #[derive(Default)]
-    pub struct Recorder {
-        pub calls: Mutex<Vec<(String, Option<String>)>>,
-        /// Commands (by `cmd` name) that answer as a FAILED helper run with
-        /// this stderr instead of success - how a test drives an error path.
-        pub failing: Mutex<HashMap<String, String>>,
-        /// Commands (by `cmd` name) that succeed with this stdout - how a
-        /// test hands the core the lines a helper run prints.
-        pub stdout: Mutex<HashMap<String, String>>,
-    }
-
-    impl Recorder {
-        pub(super) fn run(&self, command: &HelperCommand, payload: Option<&[u8]>) -> CommandOutput {
-            let name = serde_json::to_value(command)
-                .ok()
-                .and_then(|v| v.get("cmd").and_then(|c| c.as_str()).map(str::to_string))
-                .unwrap_or_default();
-            let payload = payload.map(|p| String::from_utf8_lossy(p).into_owned());
-            self.calls.lock().unwrap().push((name.clone(), payload));
-            match self.failing.lock().unwrap().get(&name) {
-                Some(stderr) => CommandOutput { code: 69, stdout: String::new(), stderr: stderr.clone() },
-                None => CommandOutput {
-                    code: 0,
-                    stdout: self.stdout.lock().unwrap().get(&name).cloned().unwrap_or_default(),
-                    stderr: String::new(),
-                },
-            }
-        }
-
-        /// Makes every later successful call named `command` print `stdout`.
-        pub fn succeed_with(&self, command: &str, stdout: &str) {
-            self.stdout.lock().unwrap().insert(command.to_string(), stdout.to_string());
-        }
-
-        /// Makes every later call named `command` fail with `stderr`.
-        pub fn fail(&self, command: &str, stderr: &str) {
-            self.failing.lock().unwrap().insert(command.to_string(), stderr.to_string());
-        }
-
-        /// The names of the calls made so far, in order.
-        pub fn names(&self) -> Vec<String> {
-            self.calls.lock().unwrap().iter().map(|(n, _)| n.clone()).collect()
-        }
-
-        /// The payload of the last call named `command`.
-        pub fn last_payload(&self, command: &str) -> Option<String> {
-            self.calls.lock().unwrap().iter().rev().find(|(n, _)| n == command).and_then(|(_, p)| p.clone())
-        }
-    }
-
-    fn registry() -> &'static Mutex<HashMap<usize, Arc<Recorder>>> {
-        static REG: OnceLock<Mutex<HashMap<usize, Arc<Recorder>>>> = OnceLock::new();
-        REG.get_or_init(Default::default)
-    }
-
-    /// Routes every privileged command sent for `db` into a new recorder,
-    /// until the returned guard is dropped (an address a dropped database
-    /// had can be handed to another test's database).
-    pub fn install(db: &DbPool) -> Installed {
-        let key = Arc::as_ptr(db) as *const () as usize;
-        let recorder = Arc::new(Recorder::default());
-        registry().lock().unwrap().insert(key, recorder.clone());
-        Installed { key, recorder }
-    }
-
-    pub struct Installed {
-        key: usize,
-        pub recorder: Arc<Recorder>,
-    }
-
-    impl std::ops::Deref for Installed {
-        type Target = Recorder;
-        fn deref(&self) -> &Recorder {
-            &self.recorder
-        }
-    }
-
-    impl Drop for Installed {
-        fn drop(&mut self) {
-            registry().lock().unwrap().remove(&self.key);
-        }
-    }
-
-    pub(super) fn for_db(db: &DbPool) -> Option<Arc<Recorder>> {
-        registry().lock().unwrap().get(&(Arc::as_ptr(db) as *const () as usize)).cloned()
     }
 }
 

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Nowy projekt (P35)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p35.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="dokumenty">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P35</span><h2>Nowy projekt</h2>
+    <div class="desc">Kreator na całej strefie pracy: szablon, podstawowe, ludzie albo udostępnienie, moduły i uprawnienia, podsumowanie. Z prawej na żywo „Co powstanie”. Enter = Dalej, Esc = porzuć szkic; szkic zapamiętany.</div>
+    <!-- mockup only: scenes are URLs (?scene=); the screen also takes ?szablon=, ?rodzic= and ?szansa= -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=dokumenty" data-scene-set="dokumenty">dokumenty</a>
+      <a href="?scene=handlowy" data-scene-set="handlowy">handlowy</a>
+      <a href="?scene=realizacja" data-scene-set="realizacja">realizacja</a>
+      <a href="?scene=rnd" data-scene-set="rnd">R&amp;D</a>
+      <a href="?scene=brak-rol" data-scene-set="brak-rol">brak ról</a>
+      <a href="?scene=podsumowanie" data-scene-set="podsumowanie">podsumowanie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the wizard takes the whole work area: the project panel starts folded (the switcher is one click away) -->
+        <div class="pj-shell" data-side="closed" data-ctx="closed" data-nav="org:projekty" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Nowy projekt" data-home-icon="plus"></div>
+            <!-- view toolbar: where the draft comes from, its save state, more, back and the ONE primary action (Dalej / Utwórz projekt) -->
+            <div class="pj-toolbar">
+              <span class="pj-toolbar-title" data-p35="title">Nowy projekt</span>
+              <span class="p35-src" data-p35="src"></span>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta p35-saved" data-p35="saved"></span>
+              <button class="pj-icon-btn" type="button" data-p35="more" aria-label="Więcej" data-tip="Szkic, import archiwum, wszystkie projekty" aria-haspopup="menu"><svg class="icon"><use href="#i-more"/></svg></button>
+              <button class="btn btn-ghost" type="button" data-p35="back" aria-label="Wstecz"><svg class="icon"><use href="#i-chevron-l"/></svg><span class="pj-btn-text">Wstecz</span></button>
+              <button class="btn btn-primary" type="button" data-p35="next" data-kbd="Enter">Dalej<svg class="icon"><use href="#i-chevron-r"/></svg></button>
+            </div>
+            <div class="pj-body">
+              <div class="p35" data-p35="root" data-step="1">
+                <nav class="p35-rail" aria-label="Kroki kreatora">
+                  <ol class="p35-steps" data-p35="steps"></ol>
+                  <div class="p35-rail-foot">
+                    <span><kbd>Enter</kbd> Dalej</span>
+                    <span><kbd>Esc</kbd> porzuć szkic</span>
+                  </div>
+                </nav>
+                <section class="p35-main" aria-live="polite">
+                  <header class="p35-head">
+                    <h3 data-p35="h">Szablon</h3>
+                    <p class="p35-lead" data-p35="lead"></p>
+                  </header>
+                  <div class="p35-step" data-p35="step"></div>
+                </section>
+                <aside class="p35-preview" aria-label="Co powstanie" data-p35="preview"></aside>
+              </div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p35.js?v=1"></script>
+</body>
+</html>

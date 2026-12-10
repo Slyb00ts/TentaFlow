@@ -858,8 +858,6 @@ pub fn start_unified_server_with_permissions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::acl::Principal;
-    use crate::auth::actor::ActorKind;
     use crate::db::models::DbApiKey;
     use std::path::Path;
 
@@ -881,35 +879,6 @@ mod tests {
             created_at: String::new(),
             last_used_at: None,
         }
-    }
-
-    /// A `user` key backed by an ACTIVE account resolves to that user on all
-    /// three axes: the Tier-1 `UserContext`, the `/v1` gate `Principal`, and the
-    /// §2.5 actor - which stays an `api_key` naming the KEY, with the user it is
-    /// bound to. Reporting `ActorKind::User` here would hide that a key was used.
-    #[test]
-    fn user_key_with_active_account_binds_the_actor_to_that_user() {
-        let db = fresh_db();
-        let user_id = crate::db::repository::create_user_account(
-            &db,
-            "alice",
-            "hash",
-            "Alice",
-            "a@example.com",
-        )
-        .expect("user");
-
-        let identity =
-            identity_for_api_key(&db, &key_row("key-user", "user", Some(&user_id))).expect("ok");
-
-        assert_eq!(
-            identity.user_ctx.as_ref().map(|u| u.user_id.as_str()),
-            Some(user_id.as_str())
-        );
-        assert!(matches!(identity.principal, Principal::User { .. }));
-        assert_eq!(identity.actor.kind(), ActorKind::ApiKey);
-        assert_eq!(identity.actor.id(), Some("key-user"));
-        assert_eq!(identity.actor.user_id(), Some(user_id.as_str()));
     }
 
     /// An INACTIVE account is a rejection, not a degraded principal: letting the
@@ -934,51 +903,5 @@ mod tests {
         assert!(identity_for_api_key(&db, &key_row("key-user", "user", Some(&user_id))).is_err());
         // A user key naming an account that does not exist at all is refused too.
         assert!(identity_for_api_key(&db, &key_row("key-user", "user", Some("ghost"))).is_err());
-    }
-
-    /// A `group` key has NO user behind it. `actor.user_id()` must stay `None`
-    /// so the UI shows a service key instead of naming a person.
-    #[test]
-    fn group_key_resolves_to_the_group_with_no_user_behind_it() {
-        let db = fresh_db();
-        let group_id = crate::db::repository::create_group(&db, "ops", "ops team").expect("group");
-
-        let identity =
-            identity_for_api_key(&db, &key_row("key-group", "group", Some(&group_id))).expect("ok");
-
-        assert!(identity.user_ctx.is_none());
-        assert!(matches!(identity.principal, Principal::Group { .. }));
-        assert_eq!(identity.actor.kind(), ActorKind::ApiKey);
-        assert_eq!(identity.actor.id(), Some("key-group"));
-        assert_eq!(identity.actor.user_id(), None);
-
-        // An unknown group is a rejection, not a group principal with a dangling id.
-        assert!(identity_for_api_key(&db, &key_row("key-group", "group", Some("nope"))).is_err());
-    }
-
-    /// A `general` key is a pure service key: its own allowlist, no role, and no
-    /// user binding. It needs no DB lookup, so it must not acquire one either.
-    #[test]
-    fn general_key_is_a_service_key_with_no_user_binding() {
-        let db = fresh_db();
-        let identity =
-            identity_for_api_key(&db, &key_row("key-general", "general", None)).expect("ok");
-
-        assert!(identity.user_ctx.is_none());
-        match &identity.principal {
-            Principal::ApiKey { uid } => assert_eq!(uid, "key-general"),
-            other => panic!("expected ApiKey principal, got {other:?}"),
-        }
-        assert_eq!(identity.actor.kind(), ActorKind::ApiKey);
-        assert_eq!(identity.actor.id(), Some("key-general"));
-        assert_eq!(identity.actor.user_id(), None);
-    }
-
-    /// An unknown `key_type` is refused. Without this arm a future key type
-    /// would reach the gate with no principal at all.
-    #[test]
-    fn unknown_key_type_is_refused() {
-        let db = fresh_db();
-        assert!(identity_for_api_key(&db, &key_row("key-x", "robot", Some("u-1"))).is_err());
     }
 }

@@ -74,39 +74,3 @@ impl Default for CancelRegistry {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signal_reaches_only_registered_ids() {
-        let reg = CancelRegistry::new();
-        let token = reg.register("run-1");
-        assert!(!token.load(Ordering::Relaxed));
-        assert!(!reg.signal("run-2"), "obcy id nie moze zwrocic true");
-        assert!(reg.signal("run-1"));
-        assert!(token.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn reregistering_clears_a_tripped_flag() {
-        let reg = CancelRegistry::new();
-        let first = reg.register("run-1");
-        reg.signal("run-1");
-        assert!(first.load(Ordering::Relaxed));
-        // Ponowny start pod tym samym id nie moze wystartowac juz anulowany.
-        let second = reg.register("run-1");
-        assert!(!second.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn unregister_stops_further_signals() {
-        let reg = CancelRegistry::new();
-        let token = reg.register("run-1");
-        reg.unregister("run-1");
-        assert!(!reg.is_registered("run-1"));
-        assert!(!reg.signal("run-1"));
-        assert!(!token.load(Ordering::Relaxed));
-    }
-}

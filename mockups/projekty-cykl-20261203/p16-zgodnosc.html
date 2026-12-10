@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Zgodność CRA i SSDLC (P16)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p16.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P16</span><h2>Zgodność CRA i SSDLC</h2>
+    <div class="desc">Profil CRA produktu, macierz Załącznika I z kontrolą, dowodem i stanem, fazy SSDLC z mapą na SSDF 1.1, SAMM 2 i IEC 62443-4-1 oraz dokumentacja techniczna z Załącznika VII. Scena tentaflow: ocena kategorii TentaFlow.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">przegląd</a>
+      <a href="?scene=zalacznik" data-scene-set="zalacznik">Załącznik I</a>
+      <a href="?scene=ssdlc" data-scene-set="ssdlc">SSDLC</a>
+      <a href="?scene=dokumentacja" data-scene-set="dokumentacja">dokumentacja</a>
+      <a href="?scene=tentaflow" data-scene-set="tentaflow">TentaFlow</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+                <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:cra" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Zgodność CRA" data-home-icon="badge-check"></div>
+            <!-- view toolbar: Przegląd | Załącznik I | SSDLC | Dokumentacja, chips of the annex view, search, the primary action -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p16="view" role="group" aria-label="Widok">
+                <button type="button" data-view="przeglad" class="active">Przegląd</button>
+                <button type="button" data-view="zalacznik">Załącznik I</button>
+                <button type="button" data-view="ssdlc">SSDLC</button>
+                <button type="button" data-view="dokumentacja">Dokumentacja</button>
+              </div>
+              <div class="pj-fchips" data-p16="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search" data-p16="searchbox"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-pj-search="zalacznik" placeholder="Szukaj wymagania" aria-label="Szukaj wymagania" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p16="meta"></span>
+              <button class="btn btn-primary" type="button" data-menu="p16-export" data-menu-align="end" aria-haspopup="menu"><svg class="icon"><use href="#i-download"/></svg><span class="pj-btn-text">Eksportuj</span><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+            </div>
+            <div class="pj-body">
+              <div class="p16" data-p16="body"></div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p16.js?v=1"></script>
+</body>
+</html>

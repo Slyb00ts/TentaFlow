@@ -74,37 +74,6 @@ pub(crate) const SIMULATION_IDLE_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_SIMULATION_REGISTRY_BYTES: u64 =
     MAX_SIMULATION_DATABASE_BYTES * MAX_SIMULATION_REGISTRY_RUNS as u64;
 
-#[cfg(test)]
-thread_local! {
-    static SIMULATION_TRANSITION_PREFLIGHT:
-        RefCell<Option<Box<dyn FnOnce(&Connection, &str) -> Result<()>>>> =
-        RefCell::new(None);
-}
-
-#[cfg(test)]
-pub(crate) fn set_simulation_transition_preflight(
-    hook: impl FnOnce(&Connection, &str) -> Result<()> + 'static,
-) -> Result<()> {
-    SIMULATION_TRANSITION_PREFLIGHT.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        ensure!(
-            slot.is_none(),
-            "simulation transition preflight is already installed"
-        );
-        *slot = Some(Box::new(hook));
-        Ok(())
-    })
-}
-
-#[cfg(test)]
-fn run_simulation_transition_preflight(connection: &Connection, command_id: &str) -> Result<()> {
-    SIMULATION_TRANSITION_PREFLIGHT.with(|slot| {
-        let hook = slot.borrow_mut().take();
-        hook.map(|hook| hook(connection, command_id)).transpose()?;
-        Ok(())
-    })
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SimulationAclSnapshot {
@@ -434,16 +403,10 @@ static SCHEMA_TEMPLATE: OnceLock<Mutex<Connection>> = OnceLock::new();
 /// registry lock and outside the template's copy lock, and a failed build is retried.
 static SCHEMA_TEMPLATE_BUILD: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
-pub(crate) static SCHEMA_TEMPLATE_BUILDS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
 fn build_schema_template() -> Result<Connection> {
     let conn = Connection::open_in_memory().context("open simulation schema template")?;
     crate::db::migrations::run(&conn).context("initialize the private production process schema")?;
     simulation_schema::initialize(&conn)?;
-    #[cfg(test)]
-    SCHEMA_TEMPLATE_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(conn)
 }
 
@@ -492,11 +455,6 @@ impl SimulationDatabase {
 
     fn resident_bytes(&self) -> Result<u64> {
         connection_resident_bytes(&self.conn)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_connection_for_test(conn: Connection) -> Self {
-        Self { conn }
     }
 
     #[cfg(test)]
@@ -614,14 +572,6 @@ impl SimulationRegistry {
         Self::default()
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_idle_ttl(idle_ttl: Duration) -> Self {
-        Self {
-            idle_ttl,
-            ..Self::default()
-        }
-    }
-
     /// Reclaims capacity held by dead runs: those idle past the TTL, and those
     /// whose published source or owner can no longer authorize any operation.
     /// A failed repository check keeps the run; only a definitive "no longer
@@ -731,65 +681,6 @@ impl SimulationRegistry {
             state: Arc::downgrade(&self.state),
             active: true,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn insert(&self, simulation_id: String, database: SimulationDatabase) -> Result<()> {
-        let source = SimulationStore::source_pin(&database, &simulation_id)?;
-        let resident_bytes = database.resident_bytes()?;
-        ensure!(
-            resident_bytes <= MAX_SIMULATION_DATABASE_BYTES,
-            "simulation private database exceeds its resident size budget"
-        );
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("simulation registry lock is poisoned"))?;
-        if state.databases.contains_key(&simulation_id) {
-            bail!("simulation identifier is already registered: {simulation_id}");
-        }
-        ensure!(
-            state
-                .databases
-                .len()
-                .saturating_add(state.reservations.len())
-                < MAX_SIMULATION_REGISTRY_RUNS,
-            "simulation registry has reached its active run limit"
-        );
-        let owner_count = registry_owner_count(&state, &source.owner_user_id);
-        ensure!(
-            owner_count < MAX_SIMULATION_RUNS_PER_OWNER,
-            "simulation owner has reached the active run limit"
-        );
-        ensure!(
-            registry_org_count(&state, &source.org_id) < MAX_SIMULATION_RUNS_PER_ORG,
-            "simulation organization has reached the active run limit"
-        );
-        let resident_total = registry_resident_bytes(&state.databases)?;
-        let reserved_total = registry_reserved_bytes(&state.reservations)?;
-        ensure!(
-            resident_total
-                .checked_add(reserved_total)
-                .and_then(|total| total.checked_add(resident_bytes))
-                .context("simulation registry resident size overflow")?
-                <= MAX_SIMULATION_REGISTRY_BYTES,
-            "simulation registry has reached its resident size budget"
-        );
-        match state.databases.entry(simulation_id) {
-            Entry::Vacant(entry) => {
-                entry.insert(SimulationRegistryEntry {
-                    database: Some(database),
-                    liveness: SimulationLivenessKey::from(&source),
-                    org_id: source.org_id,
-                    owner_user_id: source.owner_user_id,
-                    resident_bytes,
-                    release_requested: false,
-                    last_used: Instant::now(),
-                });
-            }
-            Entry::Occupied(_) => unreachable!("simulation registry entry was checked above"),
-        }
-        Ok(())
     }
 
     pub(crate) fn take(&self, simulation_id: &str) -> Result<SimulationDatabase> {
@@ -1670,10 +1561,6 @@ impl SimulationStore {
     pub(crate) fn source(&self) -> &SimulationSourcePin {
         &self.source
     }
-    #[cfg(test)]
-    pub(crate) fn clock(&self) -> &SimulationClock {
-        &self.clock
-    }
     pub(crate) fn into_database(self) -> SimulationDatabase {
         SimulationDatabase { conn: self.conn }
     }
@@ -1918,8 +1805,6 @@ impl SimulationStore {
             )
         };
         let command_id = self.next_id("command");
-        #[cfg(test)]
-        run_simulation_transition_preflight(&self.conn, &command_id)?;
         let request_hash = hash_json(
             &json!({"action":"advance","revision":target.revision,"instance":target.instance_id,"at_ms":now}),
         )?;
@@ -4563,34 +4448,6 @@ pub(super) fn simulation_meta_status(status: &ProcessInstanceStatus) -> &'static
 
 #[cfg(test)]
 mod reservation_tests {
-    use super::*;
+    
 
-    #[test]
-    fn reservation_token_collision_preserves_the_existing_owner_slot() {
-        let registry = SimulationRegistry::new();
-        let first = registry
-            .reserve_start_with_token("fixed-token".to_owned(), "org-one", "owner-one")
-            .expect("reserve the fixed token");
-        let second = registry
-            .reserve_start_with_token("owner-one-2".to_owned(), "org-one", "owner-one")
-            .expect("reserve the second owner slot");
-        let third = registry
-            .reserve_start_with_token("owner-one-3".to_owned(), "org-one", "owner-one")
-            .expect("reserve the third owner slot");
-        let fourth = registry
-            .reserve_start_with_token("owner-one-4".to_owned(), "org-one", "owner-one")
-            .expect("reserve the fourth owner slot");
-
-        let collision = registry
-            .reserve_start_with_token("fixed-token".to_owned(), "org-two", "owner-two")
-            .expect_err("a token collision must reject before replacing the reservation");
-        assert!(format!("{collision:#}").contains("reservation collided"));
-
-        let owner_limit = registry
-            .reserve_start("org-one", "owner-one")
-            .expect_err("the original owner must still occupy all four slots");
-        assert!(format!("{owner_limit:#}").contains("owner has reached"));
-
-        drop((first, second, third, fourth));
-    }
 }

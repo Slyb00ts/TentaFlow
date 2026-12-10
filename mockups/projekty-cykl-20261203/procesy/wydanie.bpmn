@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tentaflow="https://tentaflow.app/bpmn/1" xmlns="https://tentaflow.app/procesy/wydanie" xmlns:tns="https://tentaflow.app/procesy/wydanie" id="Definitions_Wydanie" targetNamespace="https://tentaflow.app/procesy/wydanie">
+  <bpmn:message id="Msg_Scans" name="scan.finished"/>
+  <bpmn:message id="Msg_Release" name="release.published"/>
+  <bpmn:process id="Wydanie" name="Wydanie wersji" isExecutable="true">
+    <bpmn:extensionElements><tentaflow:variables>{&quot;version&quot;:&quot;&quot;,&quot;product&quot;:&quot;&quot;,&quot;releaseType&quot;:&quot;minor&quot;,&quot;featureKeys&quot;:[],&quot;bugKeys&quot;:[],&quot;ticketIds&quot;:[],&quot;vulnIds&quot;:[],&quot;diffCount&quot;:0,&quot;diffReport&quot;:&quot;&quot;,&quot;diffResolution&quot;:&quot;&quot;,&quot;rcTag&quot;:&quot;&quot;,&quot;rcAuthorId&quot;:&quot;&quot;,&quot;candidateNo&quot;:1,&quot;testEnvUrl&quot;:&quot;&quot;,&quot;regressionVerdict&quot;:&quot;&quot;,&quot;agentRegressionVerdict&quot;:&quot;&quot;,&quot;scanJobId&quot;:&quot;&quot;,&quot;scans&quot;:{&quot;critical&quot;:0,&quot;high&quot;:0,&quot;sbomRef&quot;:&quot;&quot;,&quot;sbomSigned&quot;:false,&quot;provenanceRef&quot;:&quot;&quot;},&quot;securityGate&quot;:&quot;&quot;,&quot;changelogApproved&quot;:false,&quot;docsReady&quot;:false,&quot;approved&quot;:false,&quot;approverId&quot;:&quot;&quot;,&quot;decision&quot;:&quot;&quot;,&quot;publishedAt&quot;:&quot;&quot;,&quot;sentFeatures&quot;:[],&quot;sentBugs&quot;:[],&quot;sentTickets&quot;:[],&quot;sentVulns&quot;:[]}</tentaflow:variables></bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_Main">
+      <bpmn:lane id="Lane_Release" name="Release Manager">
+        <bpmn:flowNodeRef>Start_Release</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Freeze</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Diff</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Diff</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_DiffMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Catch_NewCandidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_CandidateMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Catch_OtherApprover</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_ApproveMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_Sod</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Decision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Throw_OtherApprover</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_PM" name="PM">
+        <bpmn:flowNodeRef>Task_Changelog</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Developer" name="Developer">
+        <bpmn:flowNodeRef>Task_Docs</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Tester" name="Tester">
+        <bpmn:flowNodeRef>Task_Regression</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Security" name="Security / PSO">
+        <bpmn:flowNodeRef>Task_SecGate</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_DevOps" name="DevOps">
+        <bpmn:flowNodeRef>Task_Candidate</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Automat" name="Automat (CI, skanery, publikacja)">
+        <bpmn:flowNodeRef>Svc_GitDiff</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_DeployRc</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_GatesSplit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Scans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Scans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_GatesJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_GatesOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_ReworkMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_Candidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Throw_NewCandidate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Publish</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_Features</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_Bugs</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_Tickets</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_Vulns</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Registry</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Published</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Agent" name="Agent">
+        <bpmn:childLaneSet id="Lane_Agent_Set">
+          <bpmn:lane id="Lane_AgentTest" name="Agent testujący">
+            <bpmn:flowNodeRef>Agent_Regression</bpmn:flowNodeRef>
+          </bpmn:lane>
+        </bpmn:childLaneSet>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Release" name="Nowe wydanie"/>
+    <bpmn:userTask id="Task_Freeze" name="Zamrożenie zakresu"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;version&quot;:&quot;outputs.version&quot;,&quot;product&quot;:&quot;outputs.product&quot;,&quot;releaseType&quot;:&quot;outputs.releaseType&quot;,&quot;featureKeys&quot;:&quot;outputs.featureKeys&quot;,&quot;bugKeys&quot;:&quot;outputs.bugKeys&quot;,&quot;ticketIds&quot;:&quot;outputs.ticketIds&quot;,&quot;vulnIds&quot;:&quot;outputs.vulnIds&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Svc_GitDiff" name="Porównanie git z planem wydania"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Projekty: zestawienie commitów i tagów (zdarzenia dostawcy git) z zakresem zamrożonej wersji" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;version&quot;:&quot;vars.version&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;diffCount&quot;:&quot;outputs.count&quot;,&quot;diffReport&quot;:&quot;outputs.report&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.count &gt;= 0</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_Diff" name="Rozbieżności?" default="Flow_Gw_Diff_Gw_DiffMerge"/>
+    <bpmn:userTask id="Task_Diff" name="Wyjaśnij rozbieżności"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;diffResolution&quot;:&quot;outputs.resolution&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_DiffMerge" name=""/>
+    <bpmn:intermediateCatchEvent id="Catch_NewCandidate" name="Nowy kandydat"><bpmn:linkEventDefinition id="Catch_NewCandidate_Def" name="nowy-kandydat"/></bpmn:intermediateCatchEvent>
+    <bpmn:exclusiveGateway id="Gw_CandidateMerge" name=""/>
+    <bpmn:userTask id="Task_Candidate" name="Kandydat rc: tag i build"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;rcTag&quot;:&quot;outputs.rcTag&quot;,&quot;rcAuthorId&quot;:&quot;outputs.authorId&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Svc_DeployRc" name="Wdrożenie rc na środowisko testowe"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Integracja DevOps: wdrożenie kandydata rc na środowisko testowe wydania" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;rcTag&quot;:&quot;vars.rcTag&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;testEnvUrl&quot;:&quot;outputs.url&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.url != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_GatesSplit" name="Bramki wydania"/>
+    <bpmn:userTask id="Task_Changelog" name="Zatwierdzenie changelogu"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;changelogApproved&quot;:&quot;outputs.approved&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:userTask id="Task_Docs" name="Dokumentacja wydania"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;docsReady&quot;:&quot;outputs.ready&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:userTask id="Task_Regression" name="Testy regresji"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;regressionVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Svc_Scans" name="Skany własne, SBOM (syft/cdxgen), podpis, provenance"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Narzędzia TentaFlow (kontenery security): semgrep, gitleaks, trivy/grype, osv-scanner, SBOM syft/cdxgen, podpis i provenance artefaktu rc" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;rcTag&quot;:&quot;vars.rcTag&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;scanJobId&quot;:&quot;outputs.jobId&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.jobId != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:receiveTask id="Recv_Scans" name="Wyniki skanów i SBOM" messageRef="tns:Msg_Scans" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.scanJobId&quot;,&quot;output_mapping&quot;:{&quot;scans&quot;:&quot;outputs&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:userTask id="Task_SecGate" name="Bramka: brak High/Critical bez wyjątku"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;securityGate&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Agent_Regression" name="Agent testujący: regresja E2E"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-testujacy" maxIterations="60" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;agentRegressionVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.verdict == 'pass' || outputs.verdict == 'fail'</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Regresja E2E kandydata ' + vars.rcTag + ' na ' + vars.testEnvUrl&quot;,&quot;allowed_tools&quot;:[]}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_GatesJoin" name=""/>
+    <bpmn:exclusiveGateway id="Gw_GatesOk" name="Bramki zaliczone?" default="Flow_Gw_GatesOk_Gw_ReworkMerge"/>
+    <bpmn:intermediateCatchEvent id="Catch_OtherApprover" name="Inny zatwierdzający"><bpmn:linkEventDefinition id="Catch_OtherApprover_Def" name="inny-zatwierdzajacy"/></bpmn:intermediateCatchEvent>
+    <bpmn:exclusiveGateway id="Gw_ApproveMerge" name=""/>
+    <bpmn:userTask id="Task_Approve" name="Zatwierdzenie wydania (inna osoba niż autor rc)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;approved&quot;:&quot;outputs.approved&quot;,&quot;approverId&quot;:&quot;outputs.approverId&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:scriptTask id="Script_Sod" name="Rozdział obowiązków: zatwierdzający ≠ autor rc" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;decision&quot;:&quot;outputs.decision&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'decision': vars.approved == true ? (vars.approverId != vars.rcAuthorId ? 'publikuj' : 'inny zatwierdzający') : 'nowy kandydat'}</bpmn:script></bpmn:scriptTask>
+    <bpmn:exclusiveGateway id="Gw_Decision" name="Decyzja" default="Flow_Gw_Decision_Gw_ReworkMerge"/>
+    <bpmn:intermediateThrowEvent id="Throw_OtherApprover" name="Inny zatwierdzający"><bpmn:linkEventDefinition id="Throw_OtherApprover_Def" name="inny-zatwierdzajacy"/></bpmn:intermediateThrowEvent>
+    <bpmn:exclusiveGateway id="Gw_ReworkMerge" name=""/>
+    <bpmn:scriptTask id="Script_Candidate" name="Kandydat +1" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;candidateNo&quot;:&quot;outputs.candidateNo&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'candidateNo': vars.candidateNo + 1}</bpmn:script></bpmn:scriptTask>
+    <bpmn:intermediateThrowEvent id="Throw_NewCandidate" name="Nowy kandydat"><bpmn:linkEventDefinition id="Throw_NewCandidate_Def" name="nowy-kandydat"/></bpmn:intermediateThrowEvent>
+    <bpmn:serviceTask id="Svc_Publish" name="Publikacja wydania i tag"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Publikacja artefaktów, podpisanego SBOM, provenance i notatek wydania; tag w repozytorium" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;version&quot;:&quot;vars.version&quot;,&quot;rcTag&quot;:&quot;vars.rcTag&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;publishedAt&quot;:&quot;outputs.publishedAt&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.publishedAt != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:sendTask id="Send_Features" name="Wydanie opublikowane: funkcje" messageRef="tns:Msg_Release" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000001&quot;}},&quot;correlation_expression&quot;:&quot;repeat.item&quot;,&quot;payload_expression&quot;:&quot;{'version': vars.version, 'product': vars.product, 'releaseType': vars.releaseType}&quot;,&quot;ttl_seconds&quot;:604800}</tentaflow:sendTask><tentaflow:repeat outputCollectionVariable="sentFeatures"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Send_Features_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Send_Features_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Send_Features_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.featureKeys</bpmn:from><bpmn:to>Send_Features_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Send_Features_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Send_Features_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:sendTask>
+    <bpmn:sendTask id="Send_Bugs" name="Wydanie opublikowane: błędy" messageRef="tns:Msg_Release" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000002&quot;}},&quot;correlation_expression&quot;:&quot;repeat.item&quot;,&quot;payload_expression&quot;:&quot;{'version': vars.version, 'product': vars.product, 'releaseType': vars.releaseType}&quot;,&quot;ttl_seconds&quot;:604800}</tentaflow:sendTask><tentaflow:repeat outputCollectionVariable="sentBugs"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Send_Bugs_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Send_Bugs_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Send_Bugs_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.bugKeys</bpmn:from><bpmn:to>Send_Bugs_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Send_Bugs_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Send_Bugs_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:sendTask>
+    <bpmn:sendTask id="Send_Tickets" name="Wydanie opublikowane: zgłoszenia klientów" messageRef="tns:Msg_Release" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000003&quot;}},&quot;correlation_expression&quot;:&quot;repeat.item&quot;,&quot;payload_expression&quot;:&quot;{'version': vars.version, 'product': vars.product, 'releaseType': vars.releaseType}&quot;,&quot;ttl_seconds&quot;:604800}</tentaflow:sendTask><tentaflow:repeat outputCollectionVariable="sentTickets"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Send_Tickets_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Send_Tickets_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Send_Tickets_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.ticketIds</bpmn:from><bpmn:to>Send_Tickets_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Send_Tickets_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Send_Tickets_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:sendTask>
+    <bpmn:sendTask id="Send_Vulns" name="Wydanie opublikowane: podatności" messageRef="tns:Msg_Release" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000004&quot;}},&quot;correlation_expression&quot;:&quot;repeat.item&quot;,&quot;payload_expression&quot;:&quot;{'version': vars.version, 'product': vars.product, 'releaseType': vars.releaseType}&quot;,&quot;ttl_seconds&quot;:604800}</tentaflow:sendTask><tentaflow:repeat outputCollectionVariable="sentVulns"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Send_Vulns_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Send_Vulns_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Send_Vulns_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.vulnIds</bpmn:from><bpmn:to>Send_Vulns_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Send_Vulns_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Send_Vulns_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:sendTask>
+    <bpmn:serviceTask id="Svc_Registry" name="Aktualizacja rejestru instalacji klientów"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Rejestr instalacji klientów: dostępna wersja i dotknięte instalacje do aktualizacji" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;version&quot;:&quot;vars.version&quot;,&quot;product&quot;:&quot;vars.product&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'updated'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="End_Published" name="Opublikowane"/>
+    <bpmn:sequenceFlow id="Flow_Start_Release_Task_Freeze" sourceRef="Start_Release" targetRef="Task_Freeze"/>
+    <bpmn:sequenceFlow id="Flow_Task_Freeze_Svc_GitDiff" sourceRef="Task_Freeze" targetRef="Svc_GitDiff"/>
+    <bpmn:sequenceFlow id="Flow_Svc_GitDiff_Gw_Diff" sourceRef="Svc_GitDiff" targetRef="Gw_Diff"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Diff_Task_Diff" sourceRef="Gw_Diff" targetRef="Task_Diff"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.diffCount &gt; 0</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Diff_Gw_DiffMerge" sourceRef="Gw_Diff" targetRef="Gw_DiffMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_Diff_Gw_DiffMerge" sourceRef="Task_Diff" targetRef="Gw_DiffMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_DiffMerge_Gw_CandidateMerge" sourceRef="Gw_DiffMerge" targetRef="Gw_CandidateMerge"/>
+    <bpmn:sequenceFlow id="Flow_Catch_NewCandidate_Gw_CandidateMerge" sourceRef="Catch_NewCandidate" targetRef="Gw_CandidateMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_CandidateMerge_Task_Candidate" sourceRef="Gw_CandidateMerge" targetRef="Task_Candidate"/>
+    <bpmn:sequenceFlow id="Flow_Task_Candidate_Svc_DeployRc" sourceRef="Task_Candidate" targetRef="Svc_DeployRc"/>
+    <bpmn:sequenceFlow id="Flow_Svc_DeployRc_Gw_GatesSplit" sourceRef="Svc_DeployRc" targetRef="Gw_GatesSplit"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesSplit_Task_Changelog" sourceRef="Gw_GatesSplit" targetRef="Task_Changelog"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesSplit_Task_Docs" sourceRef="Gw_GatesSplit" targetRef="Task_Docs"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesSplit_Task_Regression" sourceRef="Gw_GatesSplit" targetRef="Task_Regression"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesSplit_Svc_Scans" sourceRef="Gw_GatesSplit" targetRef="Svc_Scans"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesSplit_Agent_Regression" sourceRef="Gw_GatesSplit" targetRef="Agent_Regression"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Scans_Recv_Scans" sourceRef="Svc_Scans" targetRef="Recv_Scans"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Scans_Task_SecGate" sourceRef="Recv_Scans" targetRef="Task_SecGate"/>
+    <bpmn:sequenceFlow id="Flow_Task_SecGate_Gw_GatesJoin" sourceRef="Task_SecGate" targetRef="Gw_GatesJoin"/>
+    <bpmn:sequenceFlow id="Flow_Task_Changelog_Gw_GatesJoin" sourceRef="Task_Changelog" targetRef="Gw_GatesJoin"/>
+    <bpmn:sequenceFlow id="Flow_Task_Docs_Gw_GatesJoin" sourceRef="Task_Docs" targetRef="Gw_GatesJoin"/>
+    <bpmn:sequenceFlow id="Flow_Task_Regression_Gw_GatesJoin" sourceRef="Task_Regression" targetRef="Gw_GatesJoin"/>
+    <bpmn:sequenceFlow id="Flow_Agent_Regression_Gw_GatesJoin" sourceRef="Agent_Regression" targetRef="Gw_GatesJoin"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesJoin_Gw_GatesOk" sourceRef="Gw_GatesJoin" targetRef="Gw_GatesOk"/>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesOk_Gw_ApproveMerge" sourceRef="Gw_GatesOk" targetRef="Gw_ApproveMerge"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.regressionVerdict == 'pass' &amp;&amp; vars.agentRegressionVerdict == 'pass' &amp;&amp; vars.securityGate == 'pass' &amp;&amp; vars.changelogApproved == true &amp;&amp; vars.docsReady == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_GatesOk_Gw_ReworkMerge" sourceRef="Gw_GatesOk" targetRef="Gw_ReworkMerge"/>
+    <bpmn:sequenceFlow id="Flow_Catch_OtherApprover_Gw_ApproveMerge" sourceRef="Catch_OtherApprover" targetRef="Gw_ApproveMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_ApproveMerge_Task_Approve" sourceRef="Gw_ApproveMerge" targetRef="Task_Approve"/>
+    <bpmn:sequenceFlow id="Flow_Task_Approve_Script_Sod" sourceRef="Task_Approve" targetRef="Script_Sod"/>
+    <bpmn:sequenceFlow id="Flow_Script_Sod_Gw_Decision" sourceRef="Script_Sod" targetRef="Gw_Decision"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Svc_Publish" sourceRef="Gw_Decision" targetRef="Svc_Publish"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'publikuj'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Throw_OtherApprover" sourceRef="Gw_Decision" targetRef="Throw_OtherApprover"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'inny zatwierdzający'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Gw_ReworkMerge" sourceRef="Gw_Decision" targetRef="Gw_ReworkMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_ReworkMerge_Script_Candidate" sourceRef="Gw_ReworkMerge" targetRef="Script_Candidate"/>
+    <bpmn:sequenceFlow id="Flow_Script_Candidate_Throw_NewCandidate" sourceRef="Script_Candidate" targetRef="Throw_NewCandidate"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Publish_Send_Features" sourceRef="Svc_Publish" targetRef="Send_Features"/>
+    <bpmn:sequenceFlow id="Flow_Send_Features_Send_Bugs" sourceRef="Send_Features" targetRef="Send_Bugs"/>
+    <bpmn:sequenceFlow id="Flow_Send_Bugs_Send_Tickets" sourceRef="Send_Bugs" targetRef="Send_Tickets"/>
+    <bpmn:sequenceFlow id="Flow_Send_Tickets_Send_Vulns" sourceRef="Send_Tickets" targetRef="Send_Vulns"/>
+    <bpmn:sequenceFlow id="Flow_Send_Vulns_Svc_Registry" sourceRef="Send_Vulns" targetRef="Svc_Registry"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Registry_End_Published" sourceRef="Svc_Registry" targetRef="End_Published"/>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_Wydanie">
+    <bpmn:participant id="Participant_Wydanie" name="Wydanie wersji" processRef="Wydanie"/>
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram_Wydanie">
+    <bpmndi:BPMNPlane id="Plane_Wydanie" bpmnElement="Wydanie">
+      <bpmndi:BPMNShape id="DI_Lane_Release" bpmnElement="Lane_Release"><dc:Bounds x="30" y="0" width="4130" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_PM" bpmnElement="Lane_PM"><dc:Bounds x="30" y="240" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Developer" bpmnElement="Lane_Developer"><dc:Bounds x="30" y="360" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Tester" bpmnElement="Lane_Tester"><dc:Bounds x="30" y="480" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Security" bpmnElement="Lane_Security"><dc:Bounds x="30" y="600" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_DevOps" bpmnElement="Lane_DevOps"><dc:Bounds x="30" y="720" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Automat" bpmnElement="Lane_Automat"><dc:Bounds x="30" y="840" width="4130" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Agent" bpmnElement="Lane_Agent"><dc:Bounds x="30" y="1080" width="4130" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentTest" bpmnElement="Lane_AgentTest"><dc:Bounds x="60" y="1080" width="4100" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Start_Release" bpmnElement="Start_Release"><dc:Bounds x="157" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Freeze" bpmnElement="Task_Freeze"><dc:Bounds x="265" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_GitDiff" bpmnElement="Svc_GitDiff"><dc:Bounds x="415" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Diff" bpmnElement="Gw_Diff"><dc:Bounds x="600" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Diff" bpmnElement="Task_Diff"><dc:Bounds x="715" y="145" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_DiffMerge" bpmnElement="Gw_DiffMerge"><dc:Bounds x="900" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Catch_NewCandidate" bpmnElement="Catch_NewCandidate"><dc:Bounds x="1057" y="162" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_CandidateMerge" bpmnElement="Gw_CandidateMerge"><dc:Bounds x="1050" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Candidate" bpmnElement="Task_Candidate"><dc:Bounds x="1165" y="745" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_DeployRc" bpmnElement="Svc_DeployRc"><dc:Bounds x="1315" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_GatesSplit" bpmnElement="Gw_GatesSplit"><dc:Bounds x="1500" y="875" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Changelog" bpmnElement="Task_Changelog"><dc:Bounds x="1615" y="265" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Docs" bpmnElement="Task_Docs"><dc:Bounds x="1615" y="385" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Regression" bpmnElement="Task_Regression"><dc:Bounds x="1615" y="505" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Scans" bpmnElement="Svc_Scans"><dc:Bounds x="1615" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Scans" bpmnElement="Recv_Scans"><dc:Bounds x="1765" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_SecGate" bpmnElement="Task_SecGate"><dc:Bounds x="1915" y="625" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Regression" bpmnElement="Agent_Regression"><dc:Bounds x="1615" y="1105" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_GatesJoin" bpmnElement="Gw_GatesJoin"><dc:Bounds x="2100" y="875" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_GatesOk" bpmnElement="Gw_GatesOk"><dc:Bounds x="2250" y="875" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Catch_OtherApprover" bpmnElement="Catch_OtherApprover"><dc:Bounds x="2407" y="162" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_ApproveMerge" bpmnElement="Gw_ApproveMerge"><dc:Bounds x="2400" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Approve" bpmnElement="Task_Approve"><dc:Bounds x="2515" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Sod" bpmnElement="Script_Sod"><dc:Bounds x="2665" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Decision" bpmnElement="Gw_Decision"><dc:Bounds x="2850" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Throw_OtherApprover" bpmnElement="Throw_OtherApprover"><dc:Bounds x="3007" y="162" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_ReworkMerge" bpmnElement="Gw_ReworkMerge"><dc:Bounds x="3000" y="995" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Candidate" bpmnElement="Script_Candidate"><dc:Bounds x="3115" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Throw_NewCandidate" bpmnElement="Throw_NewCandidate"><dc:Bounds x="3307" y="1002" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Publish" bpmnElement="Svc_Publish"><dc:Bounds x="3115" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_Features" bpmnElement="Send_Features"><dc:Bounds x="3265" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_Bugs" bpmnElement="Send_Bugs"><dc:Bounds x="3415" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_Tickets" bpmnElement="Send_Tickets"><dc:Bounds x="3565" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_Vulns" bpmnElement="Send_Vulns"><dc:Bounds x="3715" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Registry" bpmnElement="Svc_Registry"><dc:Bounds x="3865" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Published" bpmnElement="End_Published"><dc:Bounds x="4057" y="882" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Start_Release_Task_Freeze" bpmnElement="Flow_Start_Release_Task_Freeze"><di:waypoint x="193" y="60"/><di:waypoint x="265" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Freeze_Svc_GitDiff" bpmnElement="Flow_Task_Freeze_Svc_GitDiff"><di:waypoint x="385" y="60"/><di:waypoint x="400" y="60"/><di:waypoint x="400" y="900"/><di:waypoint x="415" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_GitDiff_Gw_Diff" bpmnElement="Flow_Svc_GitDiff_Gw_Diff"><di:waypoint x="535" y="900"/><di:waypoint x="568" y="900"/><di:waypoint x="568" y="60"/><di:waypoint x="600" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Diff_Task_Diff" bpmnElement="Flow_Gw_Diff_Task_Diff"><di:waypoint x="625" y="85"/><di:waypoint x="625" y="180"/><di:waypoint x="715" y="180"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Diff_Gw_DiffMerge" bpmnElement="Flow_Gw_Diff_Gw_DiffMerge"><di:waypoint x="650" y="60"/><di:waypoint x="900" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Diff_Gw_DiffMerge" bpmnElement="Flow_Task_Diff_Gw_DiffMerge"><di:waypoint x="835" y="180"/><di:waypoint x="925" y="180"/><di:waypoint x="925" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_DiffMerge_Gw_CandidateMerge" bpmnElement="Flow_Gw_DiffMerge_Gw_CandidateMerge"><di:waypoint x="950" y="60"/><di:waypoint x="1050" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Catch_NewCandidate_Gw_CandidateMerge" bpmnElement="Flow_Catch_NewCandidate_Gw_CandidateMerge"><di:waypoint x="1075" y="162"/><di:waypoint x="1075" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_CandidateMerge_Task_Candidate" bpmnElement="Flow_Gw_CandidateMerge_Task_Candidate"><di:waypoint x="1075" y="85"/><di:waypoint x="1075" y="780"/><di:waypoint x="1165" y="780"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Candidate_Svc_DeployRc" bpmnElement="Flow_Task_Candidate_Svc_DeployRc"><di:waypoint x="1285" y="780"/><di:waypoint x="1300" y="780"/><di:waypoint x="1300" y="900"/><di:waypoint x="1315" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_DeployRc_Gw_GatesSplit" bpmnElement="Flow_Svc_DeployRc_Gw_GatesSplit"><di:waypoint x="1435" y="900"/><di:waypoint x="1500" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesSplit_Task_Changelog" bpmnElement="Flow_Gw_GatesSplit_Task_Changelog"><di:waypoint x="1525" y="875"/><di:waypoint x="1525" y="300"/><di:waypoint x="1615" y="300"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesSplit_Task_Docs" bpmnElement="Flow_Gw_GatesSplit_Task_Docs"><di:waypoint x="1525" y="875"/><di:waypoint x="1525" y="420"/><di:waypoint x="1615" y="420"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesSplit_Task_Regression" bpmnElement="Flow_Gw_GatesSplit_Task_Regression"><di:waypoint x="1525" y="875"/><di:waypoint x="1525" y="540"/><di:waypoint x="1615" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesSplit_Svc_Scans" bpmnElement="Flow_Gw_GatesSplit_Svc_Scans"><di:waypoint x="1550" y="900"/><di:waypoint x="1615" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesSplit_Agent_Regression" bpmnElement="Flow_Gw_GatesSplit_Agent_Regression"><di:waypoint x="1525" y="925"/><di:waypoint x="1525" y="1140"/><di:waypoint x="1615" y="1140"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Scans_Recv_Scans" bpmnElement="Flow_Svc_Scans_Recv_Scans"><di:waypoint x="1735" y="900"/><di:waypoint x="1765" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Scans_Task_SecGate" bpmnElement="Flow_Recv_Scans_Task_SecGate"><di:waypoint x="1885" y="900"/><di:waypoint x="1900" y="900"/><di:waypoint x="1900" y="660"/><di:waypoint x="1915" y="660"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_SecGate_Gw_GatesJoin" bpmnElement="Flow_Task_SecGate_Gw_GatesJoin"><di:waypoint x="2035" y="660"/><di:waypoint x="2125" y="660"/><di:waypoint x="2125" y="875"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Changelog_Gw_GatesJoin" bpmnElement="Flow_Task_Changelog_Gw_GatesJoin"><di:waypoint x="1735" y="300"/><di:waypoint x="2125" y="300"/><di:waypoint x="2125" y="875"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Docs_Gw_GatesJoin" bpmnElement="Flow_Task_Docs_Gw_GatesJoin"><di:waypoint x="1735" y="420"/><di:waypoint x="2125" y="420"/><di:waypoint x="2125" y="875"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Regression_Gw_GatesJoin" bpmnElement="Flow_Task_Regression_Gw_GatesJoin"><di:waypoint x="1735" y="540"/><di:waypoint x="2125" y="540"/><di:waypoint x="2125" y="875"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Regression_Gw_GatesJoin" bpmnElement="Flow_Agent_Regression_Gw_GatesJoin"><di:waypoint x="1735" y="1140"/><di:waypoint x="2125" y="1140"/><di:waypoint x="2125" y="925"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesJoin_Gw_GatesOk" bpmnElement="Flow_Gw_GatesJoin_Gw_GatesOk"><di:waypoint x="2150" y="900"/><di:waypoint x="2250" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesOk_Gw_ApproveMerge" bpmnElement="Flow_Gw_GatesOk_Gw_ApproveMerge"><di:waypoint x="2275" y="875"/><di:waypoint x="2275" y="60"/><di:waypoint x="2400" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_GatesOk_Gw_ReworkMerge" bpmnElement="Flow_Gw_GatesOk_Gw_ReworkMerge"><di:waypoint x="2275" y="925"/><di:waypoint x="2275" y="1020"/><di:waypoint x="3000" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Catch_OtherApprover_Gw_ApproveMerge" bpmnElement="Flow_Catch_OtherApprover_Gw_ApproveMerge"><di:waypoint x="2425" y="162"/><di:waypoint x="2425" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_ApproveMerge_Task_Approve" bpmnElement="Flow_Gw_ApproveMerge_Task_Approve"><di:waypoint x="2450" y="60"/><di:waypoint x="2515" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Approve_Script_Sod" bpmnElement="Flow_Task_Approve_Script_Sod"><di:waypoint x="2635" y="60"/><di:waypoint x="2665" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Sod_Gw_Decision" bpmnElement="Flow_Script_Sod_Gw_Decision"><di:waypoint x="2785" y="60"/><di:waypoint x="2850" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Svc_Publish" bpmnElement="Flow_Gw_Decision_Svc_Publish"><di:waypoint x="2900" y="60"/><di:waypoint x="3175" y="60"/><di:waypoint x="3175" y="865"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Throw_OtherApprover" bpmnElement="Flow_Gw_Decision_Throw_OtherApprover"><di:waypoint x="2875" y="85"/><di:waypoint x="2875" y="180"/><di:waypoint x="3007" y="180"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Gw_ReworkMerge" bpmnElement="Flow_Gw_Decision_Gw_ReworkMerge"><di:waypoint x="2875" y="85"/><di:waypoint x="2875" y="1020"/><di:waypoint x="3000" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_ReworkMerge_Script_Candidate" bpmnElement="Flow_Gw_ReworkMerge_Script_Candidate"><di:waypoint x="3050" y="1020"/><di:waypoint x="3115" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Candidate_Throw_NewCandidate" bpmnElement="Flow_Script_Candidate_Throw_NewCandidate"><di:waypoint x="3235" y="1020"/><di:waypoint x="3307" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Publish_Send_Features" bpmnElement="Flow_Svc_Publish_Send_Features"><di:waypoint x="3235" y="900"/><di:waypoint x="3265" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_Features_Send_Bugs" bpmnElement="Flow_Send_Features_Send_Bugs"><di:waypoint x="3385" y="900"/><di:waypoint x="3415" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_Bugs_Send_Tickets" bpmnElement="Flow_Send_Bugs_Send_Tickets"><di:waypoint x="3535" y="900"/><di:waypoint x="3565" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_Tickets_Send_Vulns" bpmnElement="Flow_Send_Tickets_Send_Vulns"><di:waypoint x="3685" y="900"/><di:waypoint x="3715" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_Vulns_Svc_Registry" bpmnElement="Flow_Send_Vulns_Svc_Registry"><di:waypoint x="3835" y="900"/><di:waypoint x="3865" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Registry_End_Published" bpmnElement="Flow_Svc_Registry_End_Published"><di:waypoint x="3985" y="900"/><di:waypoint x="4057" y="900"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diagram_Collaboration_Wydanie">
+    <bpmndi:BPMNPlane id="Plane_Collaboration_Wydanie" bpmnElement="Collaboration_Wydanie">
+      <bpmndi:BPMNShape id="DI_Participant_Wydanie" bpmnElement="Participant_Wydanie"><dc:Bounds x="0" y="0" width="4160" height="1200"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

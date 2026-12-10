@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Sprawa PSIRT SEC-2026-014 (P12)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p12.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P12</span><h2>Sprawa PSIRT</h2>
+    <div class="desc">SEC-2026-014 (poufna): zegar CRA jako oś z momentem powzięcia wiedzy, procedura „Podatność”, szkic pól ENISA SRP po angielsku, linie, klienci do powiadomienia, advisory CSAF z embargo. Lista wszystkich spraw organizacji (Organizacja → PSIRT), rejestracja nowej i zamknięcie z przeglądem po fakcie. Zalogowana: Joanna Mazur (Security / PSO).</div>
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">SEC-2026-014</a>
+      <a href="?scene=incydent" data-scene-set="incydent">incydent INC-2026-003</a>
+      <a href="?scene=lista" data-scene-set="lista">lista spraw</a>
+      <a href="?scene=nowa" data-scene-set="nowa">nowa sprawa</a>
+      <a href="?scene=zamknij" data-scene-set="zamknij">zamknięcie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="org:psirt" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="SEC-2026-014" data-home-icon="shield-alert"></div>
+            <!-- one row: view switch, case switcher, confidentiality, the primary action of the view (written by p12.js) -->
+            <div class="pj-toolbar" data-p12="tool"></div>
+            <div class="pj-body" data-p12="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script>
+  // mockup only: the home tab carries the key of the case the scene shows, or PSIRT for the list scenes
+  (function () {
+    var sc = new URLSearchParams(location.search).get('scene'), t = document.querySelector('.pj-tabs');
+    if (sc === 'incydent') { t.setAttribute('data-home-title', 'INC-2026-003'); t.setAttribute('data-home-icon', 'alert'); }
+    else if (sc === 'lista' || sc === 'nowa' || sc === 'zamknij') t.setAttribute('data-home-title', 'PSIRT');
+  })();
+</script>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p12.js?v=1"></script>
+</body>
+</html>

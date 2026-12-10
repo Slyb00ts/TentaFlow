@@ -1,0 +1,90 @@
+/* ===== File: p24.css - P24 Czas pracy: week grid with counter, approvals, estimate versus actual, contract billing ===== */
+.p24-small { font-size: 12px; }
+@container pjwork (max-width: 820px) { .p24-seg-l { display: none; } }
+.p24-weeknav { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
+.p24-weeknav [aria-disabled="true"] { opacity: .4; }
+.pj-row.is-static { cursor: default; }
+.p24-legend { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+
+/* ----- week ----- */
+.p24-week { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 22px; }
+.p24-head { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(320px, 1.4fr) auto; gap: 14px; align-items: stretch; }
+.p24-big { display: flex; flex-direction: column; gap: 4px; justify-content: center; min-width: 0; }
+.p24-big > span:first-child { font-size: 30px; font-weight: 800; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.p24-big .pj-muted { font-size: 12px; }
+.p24-wprog { width: min(260px, 100%); margin-top: 4px; }
+.p24-counter { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.p24-counter.is-on { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); background: color-mix(in srgb, var(--info) 6%, var(--bg-2)); }
+.p24-counter-l { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.p24-counter.is-on .p24-counter-l .icon { color: var(--info); }
+.p24-counter-t { min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p24-counter-v { font: 700 22px var(--pj-mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.p24-counter-acts { display: inline-flex; gap: 2px; }
+.p24-wstate { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 6px; }
+@container pjwork (max-width: 980px) { .p24-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .p24-wstate { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; align-items: center; } }
+@container pjwork (max-width: 640px) { .p24-head { grid-template-columns: minmax(0, 1fr); } .p24-counter { grid-template-columns: minmax(0, 1fr) auto; } }
+
+.p24-grid-wrap { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p24-grid { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.p24-grid th { padding: 8px 10px; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.p24-grid th span { font-weight: 600; letter-spacing: 0; text-transform: none; }
+.p24-grid td { padding: 4px 10px; border-bottom: 1px solid var(--pj-line); vertical-align: middle; }
+.p24-grid tbody tr:hover td { background: var(--pj-hover); }
+.p24-grid tr.is-other td { opacity: .55; }
+.p24-taskcell { display: flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0; }
+.p24-taskcell .cell-2 { min-width: 0; }
+.p24-taskcell .cell-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p24-grid .p24-c-day { width: 76px; text-align: center; }
+.p24-grid .p24-c-sum { width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+.p24-grid .p24-c-more { width: 40px; padding: 0 4px; }
+.p24-grid .is-today { background: color-mix(in srgb, var(--accent-1) 7%, transparent); }
+.p24-grid th.is-today { color: var(--accent-2); }
+.p24-task { text-align: left; color: var(--text); font-weight: 600; }
+.p24-task:hover { color: var(--accent-2); }
+.p24-task .pj-key { margin-right: 2px; }
+.p24-cell { width: 58px; height: 30px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text); cursor: text; font: 600 12.5px var(--pj-mono); font-variant-numeric: tabular-nums; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.p24-cell:hover { border-color: var(--border-hover); background: var(--bg-input); }
+.p24-cell.is-zero { color: var(--text-3); }
+.p24-cell.is-future { display: inline-block; line-height: 30px; color: var(--text-3); cursor: default; }
+.p24-cell-in { width: 58px; height: 30px; padding: 0 6px; border: 1px solid var(--accent-1); border-radius: 6px; background: var(--bg-input); color: var(--text); text-align: center; font: 600 12.5px var(--pj-mono); outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+.p24-grid tfoot td { padding: 8px 10px; border-bottom: 0; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-3); }
+.p24-grid tfoot b { display: block; color: var(--text); font: 700 12.5px var(--pj-mono); }
+.p24-day-bar { display: block; height: 3px; margin: 4px auto 0; width: 48px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
+.p24-day-bar i { display: block; height: 100%; background: var(--accent-1); transform-origin: left; transform: scaleX(var(--p)); }
+.p24-locked { max-width: 760px; }
+.p24-prev { display: flex; flex-direction: column; max-width: 760px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); padding: 4px; }
+
+/* ----- approvals ----- */
+.p24-appr { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p24-appr-note { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12px; color: var(--text-3); border-bottom: 1px solid var(--border); }
+.p24-appr-t { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p24-flag { color: var(--text-2); }
+.p24-flag .icon { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
+.p24-flag .icon { color: var(--warning); flex-shrink: 0; }
+
+/* ----- estimate versus actual ----- */
+.p24-est, .p24-bill { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 22px; }
+.p24-norank { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.p24-norank .icon { color: var(--accent-2); flex-shrink: 0; }
+.p24-est-t, .p24-bill-t { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.pj-matrix .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pj-matrix th.is-num { text-align: right; }
+.p24-dev { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.p24-dev.is-over { color: var(--warning); } .p24-dev.is-under { color: var(--info); }
+.pj-kpi-value .p24-dev { font-size: inherit; }
+.p24-ea { display: flex; flex-direction: column; gap: 2px; width: 90px; }
+.p24-ea i { display: block; height: 5px; border-radius: 3px; transform-origin: left; transform: scaleX(var(--p)); }
+.p24-ea .is-est { background: var(--border-hover); } .p24-ea .is-act { background: var(--accent-1); }
+
+/* ----- contract billing ----- */
+.p24-terms ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.p24-terms .pj-box-title .pj-spacer { flex: 1; }
+.p24-pool { margin-top: 6px; }
+.p24-month button { padding: 3px 10px; }
+.p24-avs { display: inline-flex; gap: 2px; }
+.p24-bill-t tr.is-sum td { font-weight: 800; border-top: 1px solid var(--border); background: var(--bg-3); }
+.p24-est-t { table-layout: fixed; width: 100%; }
+.p24-est-t .cell-title, .p24-est-t .cell-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p24-w-step { width: 120px; } .p24-w-num { width: 88px; } .p24-w-dev { width: 160px; }
+.p24-devcell { display: inline-flex; align-items: center; gap: 10px; }
+.p24-est .pj-kpis { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }

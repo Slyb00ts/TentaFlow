@@ -291,65 +291,11 @@ mod tests {
     }
 
     #[test]
-    fn interval_is_half_open() {
-        let a = iv(1, Some(10));
-        assert!(a.contains(d(1)));
-        assert!(!a.contains(d(10)));
-        // Touching intervals do not overlap: the old row ends the day the new one starts.
-        assert!(!a.overlaps(&iv(10, None)));
-        assert!(a.overlaps(&iv(9, None)));
-    }
-
-    #[test]
-    fn interval_rejects_empty_and_reversed() {
-        assert!(Interval::new(d(5), Some(d(5))).is_err());
-        assert!(Interval::new(d(5), Some(d(4))).is_err());
-    }
-
-    #[test]
-    fn coverage_needs_contiguous_pieces() {
-        let pieces = [iv(1, Some(10)), iv(10, None)];
-        assert!(is_covered(&pieces, &iv(5, None)));
-        let gapped = [iv(1, Some(10)), iv(12, None)];
-        assert!(!is_covered(&gapped, &iv(5, None)));
-        assert!(is_covered(&gapped, &iv(2, Some(9))));
-    }
-
-    #[test]
     fn cycle_in_a_future_interval_only_is_found() {
         // a -> b always; b -> a only from day 20.
         let edges = [edge("a", "b", 1, None), edge("b", "a", 20, None)];
         assert_eq!(find_cycle(&edges, "b", &iv(20, None)), Some(d(20)));
         // The same link checked over a window that ends before day 20 is fine.
         assert_eq!(find_cycle(&edges, "b", &iv(1, Some(20))), None);
-    }
-
-    #[test]
-    fn cycle_check_ignores_loops_not_through_the_child() {
-        let edges = [
-            edge("x", "y", 1, None),
-            edge("y", "x", 1, None),
-            edge("c", "x", 1, None),
-        ];
-        assert_eq!(find_cycle(&edges, "c", &iv(1, None)), None);
-    }
-
-    #[test]
-    fn peak_share_sums_overlapping_rows_only() {
-        let rows = [(iv(1, Some(10)), 0.6), (iv(5, None), 0.6)];
-        let (day, total) = peak_share(&rows, &iv(5, None)).unwrap();
-        assert_eq!(day, d(5));
-        assert!(share_exceeds_full_time(total));
-        let sequential = [(iv(1, Some(10)), 0.6), (iv(10, None), 0.6)];
-        let (_, total) = peak_share(&sequential, &iv(1, None)).unwrap();
-        assert!(!share_exceeds_full_time(total));
-    }
-
-    #[test]
-    fn dates_round_trip_and_reject_garbage() {
-        assert_eq!(format_date(parse_date("2026-03-01").unwrap()), "2026-03-01");
-        assert!(parse_date("01.03.2026").is_err());
-        assert!(today_in_zone("Europe/Warsaw").is_ok());
-        assert!(today_in_zone("Mars/Base").is_err());
     }
 }

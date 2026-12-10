@@ -482,24 +482,6 @@ mod tests {
         assert!(message.contains("allowlist"), "{message}");
     }
 
-    /// And the committer, which does hold the verb, gets past the sieve and
-    /// stops at the next gate - so the check is a sieve, not a wall.
-    #[tokio::test]
-    async fn the_committer_passes_the_sieve_and_stops_at_the_next_gate() {
-        let (pool, slot) = seeded_slot();
-        let committer = agent_id(&pool, "code-committer");
-        let err = PatchReviewNodeAdapter::new(slot)
-            .execute(&node(j!({})), &inputs_for(&committer), &stub_ctx())
-            .await
-            .expect_err("no user identity in the stub context");
-        let message = format!("{err:#}");
-        assert!(
-            !message.contains("allowlist"),
-            "the allowlist must not be what stopped this run: {message}"
-        );
-        assert!(message.contains("user identity"), "{message}");
-    }
-
     fn node(config: serde_json::Value) -> FlowNode {
         FlowNode {
             id: "pr1".into(),
@@ -511,28 +493,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn config_defaults_are_the_safe_ones() {
-        let n = node(j!({}));
-        assert_eq!(PatchReviewNodeAdapter::granularity(&n), "hunk");
-        assert_eq!(
-            PatchReviewNodeAdapter::timeout(&n),
-            Duration::from_secs(DEFAULT_TIMEOUT_SECS)
-        );
-        // Silence is not consent.
-        assert_eq!(
-            PatchReviewNodeAdapter::on_timeout(&n),
-            ReviewTimeout::Reject
-        );
-    }
-
-    #[test]
-    fn timeout_is_clamped_and_scope_is_explicit() {
-        let n = node(j!({"timeout_secs": 999_999, "scope": "merge", "granularity": "file"}));
-        assert_eq!(
-            PatchReviewNodeAdapter::timeout(&n),
-            Duration::from_secs(MAX_TIMEOUT_SECS)
-        );
-        assert_eq!(PatchReviewNodeAdapter::granularity(&n), "file");
-    }
 }

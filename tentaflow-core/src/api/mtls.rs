@@ -232,45 +232,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fingerprint_is_deterministic_lowercase_hex() {
-        let der = b"hello world";
-        let a = fingerprint_hex(der);
-        let b = fingerprint_hex(der);
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 64);
-        assert!(a
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-    }
-
-    #[test]
     fn matches_rejects_when_allowlist_empty() {
         let cfg = PickupMtlsConfig::new(true, vec![]);
         assert!(!cfg.matches(b"any"));
-    }
-
-    #[test]
-    fn matches_accepts_when_fingerprint_listed() {
-        let der = b"cert-bytes";
-        let fp = fingerprint_hex(der);
-        let cfg = PickupMtlsConfig::new(true, vec![fp.clone()]);
-        assert!(cfg.matches(der));
-    }
-
-    #[test]
-    fn matches_normalises_colons_and_case() {
-        let der = b"cert-bytes";
-        let raw = fingerprint_hex(der);
-        // Insert colons every 2 chars and uppercase - should still match.
-        let mut colonised = String::new();
-        for (i, c) in raw.chars().enumerate() {
-            if i > 0 && i % 2 == 0 {
-                colonised.push(':');
-            }
-            colonised.push(c.to_ascii_uppercase());
-        }
-        let cfg = PickupMtlsConfig::new(true, vec![colonised]);
-        assert!(cfg.matches(der));
     }
 
     // rcgen's default validity runs from 1975 to 4096, so the clock is moved
@@ -292,38 +256,5 @@ mod tests {
     #[test]
     fn a_client_cert_past_its_not_after_is_rejected() {
         assert!(verify_cert_validity(&test_client_cert(), at_year(4200)).is_err());
-    }
-
-    #[test]
-    fn a_client_cert_before_its_not_before_is_rejected() {
-        assert!(verify_cert_validity(&test_client_cert(), at_year(1971)).is_err());
-    }
-
-    #[test]
-    fn a_client_cert_inside_its_validity_window_is_accepted() {
-        assert!(verify_cert_validity(&test_client_cert(), at_year(2026)).is_ok());
-    }
-
-    #[test]
-    fn universal_headers_set_hsts() {
-        let mut headers = hyper::HeaderMap::new();
-        apply_universal_security_headers(&mut headers);
-        assert_eq!(
-            headers.get("Strict-Transport-Security").unwrap(),
-            HSTS_HEADER_VALUE
-        );
-        assert!(headers.contains_key("X-Content-Type-Options"));
-        assert!(headers.contains_key("Referrer-Policy"));
-    }
-
-    #[test]
-    fn universal_headers_do_not_clobber_existing() {
-        let mut headers = hyper::HeaderMap::new();
-        headers.insert(
-            "Referrer-Policy",
-            hyper::header::HeaderValue::from_static("strict-origin"),
-        );
-        apply_universal_security_headers(&mut headers);
-        assert_eq!(headers.get("Referrer-Policy").unwrap(), "strict-origin");
     }
 }

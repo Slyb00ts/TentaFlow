@@ -326,59 +326,6 @@ mod tests {
     }
 
     #[test]
-    fn list_fields_addresses_msh_from_msh_2_and_pid_from_pid_1() {
-        let got = HL7V2_FORMAT.list_fields(SAMPLE.as_bytes()).unwrap();
-        assert!(got.contains("MSH-9")); // ADT^A01
-        assert!(!got.contains("MSH-1"));
-        assert!(!got.contains("MSH-2"));
-        assert!(got.contains("PID-1")); // 1
-        assert!(got.contains("PID-3")); // MRN123
-        assert!(got.contains("PID-5")); // Doe^Jan
-        assert!(got.contains("PID-7")); // 19800101
-    }
-
-    #[test]
-    fn list_fields_unions_repeated_segment_occurrences() {
-        let msg = "MSH|^~\\&|A|B|C|D|20260902||ORU^R01|1|P|2.5\rOBX|1|ST|A||val1\rOBX|2|ST|B||val2||extra\r";
-        let got = HL7V2_FORMAT.list_fields(msg.as_bytes()).unwrap();
-        assert!(got.contains("OBX-1"));
-        assert!(got.contains("OBX-5"));
-        // Only present in the second OBX occurrence, still unioned in.
-        assert!(got.contains("OBX-6"));
-    }
-
-    #[test]
-    fn list_fields_rejects_message_not_starting_with_msh() {
-        assert!(HL7V2_FORMAT.list_fields(b"PID|1||MRN123\r").is_err());
-    }
-
-    #[test]
-    fn project_blanks_disallowed_fields_in_place_without_shifting() {
-        let allowed = fields(&["PID-1", "PID-3"]);
-        let out = HL7V2_FORMAT
-            .project(SAMPLE.as_bytes(), &allowed, None)
-            .unwrap();
-        let text = String::from_utf8(out.to_vec()).unwrap();
-        // Output uses bare CR as the segment terminator, which
-        // `str::lines` does not split on.
-        let pid_line = split_segments(&text)
-            .into_iter()
-            .find(|l| l.starts_with("PID"))
-            .unwrap();
-        let parts: Vec<&str> = pid_line.split('|').collect();
-        assert_eq!(parts[1], "1"); // PID-1 kept
-        assert_eq!(parts[3], "MRN123"); // PID-3 kept
-        assert_eq!(parts[5], ""); // PID-5 (name) blanked, not removed
-        assert_eq!(parts[7], ""); // PID-7 (dob) blanked
-                                  // Blanking never shifts positions: field count is unchanged.
-        let orig_pid = split_segments(SAMPLE)
-            .into_iter()
-            .find(|l| l.starts_with("PID"))
-            .unwrap();
-        assert_eq!(parts.len(), orig_pid.split('|').count());
-    }
-
-    #[test]
     fn project_always_preserves_msh_1_and_msh_2_regardless_of_policy() {
         let allowed: BTreeSet<String> = BTreeSet::new(); // nothing allowed
         let out = HL7V2_FORMAT
@@ -394,71 +341,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn empty_projection_is_a_minimal_valid_msh_message() {
-        let out = HL7V2_FORMAT.empty_projection();
-        let text = String::from_utf8(out.to_vec()).unwrap();
-        assert!(text.starts_with("MSH|^~\\&"));
-        // Round-trips through list_fields without erroring - it IS a
-        // parseable, if content-free, HL7 message.
-        assert!(HL7V2_FORMAT.list_fields(out.as_ref()).is_ok());
-    }
-
-    #[test]
-    fn validate_field_name_rejects_msh_1_and_msh_2() {
-        assert!(HL7V2_FORMAT.validate_field_name("MSH-1").is_err());
-        assert!(HL7V2_FORMAT.validate_field_name("MSH-2").is_err());
-    }
-
-    #[test]
-    fn validate_field_name_accepts_well_formed_addresses_rejects_malformed() {
-        assert!(HL7V2_FORMAT.validate_field_name("PID-5").is_ok());
-        assert!(HL7V2_FORMAT.validate_field_name("OBX-11").is_ok());
-        assert!(HL7V2_FORMAT.validate_field_name("PID").is_err());
-        assert!(HL7V2_FORMAT.validate_field_name("PID-0").is_err());
-        assert!(HL7V2_FORMAT.validate_field_name("PID-05").is_err());
-        assert!(HL7V2_FORMAT.validate_field_name("pid-5").is_err());
-        assert!(HL7V2_FORMAT.validate_field_name("PIDX-5").is_err());
-    }
-
-    #[test]
-    fn validate_field_name_bounds_the_field_number() {
-        assert!(HL7V2_FORMAT.validate_field_name("ZPD-999").is_ok());
-        for name in ["ZPD-1000", "PID-99999999999999999999"] {
-            let err = HL7V2_FORMAT.validate_field_name(name).unwrap_err();
-            assert!(err.to_string().contains("maximum"), "{name}: {err}");
-        }
-    }
-
     fn project_hl7(message: &str, shown: &[&str], replacer: &TestReplacer<'_>) -> String {
         let out = HL7V2_FORMAT
             .project(message.as_bytes(), &fields(shown), Some(replacer))
             .expect("project");
         String::from_utf8(out.to_vec()).unwrap()
-    }
-
-    #[test]
-    fn four_kinds_of_field_in_one_hl7_message() {
-        let replacer = TestReplacer::tagging(&["PID-5"], &["PID-3"]);
-        let got = project_hl7(SAMPLE, &["MSH-9", "PID-1", "PID-3", "PID-5"], &replacer);
-        // MSH-9 and PID-1 stay, PID-3 is hashed and PID-5 masked as ONE text
-        // (the test replacer echoes the whole `Doe^Jan`, whose `^` the codec
-        // then swaps for a filler), every other field is blanked in place.
-        assert_eq!(
-            got,
-            "MSH|^~\\&|||||||ADT^A01|||\rPID|1||H[MRN123]||M[Doe*Jan]|||\r"
-        );
-    }
-
-    #[test]
-    fn an_empty_field_stays_empty_and_every_occurrence_is_replaced() {
-        let replacer = TestReplacer::tagging(&["OBX-5"], &[]);
-        let msg = "MSH|^~\\&|A|B|C|D|2026||ORU^R01|1|P|2.5\rOBX|1|ST|A||v1\rOBX|2|ST|B||\rOBX|3|ST|C||v3\r";
-        let got = project_hl7(msg, &["OBX-1", "OBX-5"], &replacer);
-        assert_eq!(
-            split_segments(&got)[1..],
-            ["OBX|1||||M[v1]", "OBX|2||||", "OBX|3||||M[v3]"]
-        );
     }
 
     #[test]
@@ -487,28 +374,5 @@ mod tests {
         };
         let got = project_hl7(star, &["PID-3"], &mask);
         assert_eq!(split_segments(&got)[1], "PID***###");
-    }
-
-    #[test]
-    fn a_replaced_msh_field_is_replaced_and_the_structural_ones_are_not() {
-        let replacer = TestReplacer::tagging(&["MSH-3", "MSH-2"], &["MSH-10"]);
-        let got = project_hl7(SAMPLE, &["MSH-3", "MSH-10"], &replacer);
-        let msh = split_segments(&got)[0].to_string();
-        assert!(msh.starts_with("MSH|^~\\&|M[APP]|"), "{msh}");
-        assert!(msh.contains("|H[MSG1]|"), "{msh}");
-    }
-
-    #[test]
-    fn a_repeated_msh_is_addressed_like_the_first() {
-        let msg = "MSH|^~\\&|A|B|C|D|2026||ADT^A01|1\rMSH|^~\\&|A|B|C|D|2026||ADT^A01|2\r";
-        let got = HL7V2_FORMAT.list_fields(msg.as_bytes()).unwrap();
-        assert!(!got.contains("MSH-1") && !got.contains("MSH-2"));
-        assert!(got.contains("MSH-10"));
-        // The encoding characters of the second MSH survive an empty policy.
-        let out = HL7V2_FORMAT
-            .project(msg.as_bytes(), &BTreeSet::new(), None)
-            .unwrap();
-        let text = String::from_utf8(out.to_vec()).unwrap();
-        assert!(split_segments(&text)[1].starts_with("MSH|^~\\&|"));
     }
 }

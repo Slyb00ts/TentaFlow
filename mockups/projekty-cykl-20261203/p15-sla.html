@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · SLA (P15)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p15.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P15</span><h2>SLA</h2>
+    <div class="desc">Pulpit zgłoszeń wszystkich klientów w czterech grupach z trzema zegarami w wierszu; zgłoszenie EC-118 w karcie; raport SLA za listopad; rejestracja zgłoszenia z e-maila przez koordynatora; zamknięcie z powodem i odbiorem klienta.</div>
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">pulpit</a>
+      <a href="?scene=zgloszenie" data-scene-set="zgloszenie">zgłoszenie EC-118</a>
+      <a href="?scene=raport" data-scene-set="raport">raport</a>
+      <a href="?scene=nowe" data-scene-set="nowe">nowe</a>
+      <a href="?scene=zamknij" data-scene-set="zamknij">zamknij</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-side-auto="mid" data-ctx="closed" data-nav="org:sla" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="SLA" data-home-icon="gauge"></div>
+            <!-- the view toolbar is one row written by p15.js per scene: filters and search (dashboard), back link and e-mail (ticket), period and approval (report) -->
+            <div class="pj-toolbar" data-p15="tool"></div>
+            <div class="pj-body" data-p15="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script>
+  // mockup only: the home tab of a scene carries the title of what it shows (EC-118 in a tab, the report)
+  (function () {
+    var s = new URLSearchParams(location.search).get('scene'), t = document.querySelector('.pj-tabs');
+    if (s === 'zgloszenie') { t.setAttribute('data-home-title', 'EC-118'); t.setAttribute('data-home-icon', 'briefcase'); }
+    else if (s === 'raport') { t.setAttribute('data-home-title', 'Raport SLA · listopad'); t.setAttribute('data-home-icon', 'file-text'); }
+  })();
+</script>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p15.js?v=1"></script>
+</body>
+</html>

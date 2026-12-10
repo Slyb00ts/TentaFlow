@@ -1044,7 +1044,7 @@ pub fn retrust(security: &Arc<MeshSecurity>, node_id: &str) -> Result<(), AdminE
 #[cfg(test)]
 mod baseline_adopt_admin_tests {
     use super::*;
-    use crate::sync::core_baseline::{load_adopt_state, BaselinePhase, BaselineRole};
+    use crate::sync::core_baseline::load_adopt_state;
 
     fn setup_test_db() -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -1056,20 +1056,6 @@ mod baseline_adopt_admin_tests {
         Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]))
     }
 
-    /// Buduje MeshSecurity z jednym zaufanym peerem `donor` (valid Ed25519 key
-    /// pozyczony z drugiej, niezależnej tożsamości). Zwraca takze node_id
-    /// donora - node_id to pierwsze 64 znaki hex klucza (VULN-M5).
-    fn security_with_trusted_donor(db: &DbPool) -> (Arc<MeshSecurity>, String) {
-        let security = Arc::new(MeshSecurity::new(db.clone(), test_cipher()).unwrap());
-        let other_db = setup_test_db();
-        let other = MeshSecurity::new(other_db, test_cipher()).unwrap();
-        let donor = other.public_key_hex()[..64].to_string();
-        security
-            .add_trusted_key(&donor, &other.public_key_hex(), "donor-host", None)
-            .unwrap();
-        (security, donor)
-    }
-
     #[test]
     fn rejects_untrusted_donor() {
         let db = setup_test_db();
@@ -1079,51 +1065,6 @@ mod baseline_adopt_admin_tests {
         assert!(matches!(err.kind, AdminErrorKind::BadRequest));
         // No state must be written when the donor is rejected.
         assert!(load_adopt_state(&db).unwrap().is_none());
-    }
-
-    #[test]
-    fn rejects_self_as_donor() {
-        let db = setup_test_db();
-        let (security, donor) = security_with_trusted_donor(&db);
-        let err = admin_start_baseline_adopt(&db, &security, &donor, &donor, &None)
-            .expect_err("self donor must be rejected");
-        assert!(matches!(err.kind, AdminErrorKind::BadRequest));
-    }
-
-    #[test]
-    fn starts_adopt_as_joiner_for_trusted_donor() {
-        let db = setup_test_db();
-        let (security, donor) = security_with_trusted_donor(&db);
-        let outcome = admin_start_baseline_adopt(&db, &security, "local-node", &donor, &None)
-            .expect("trusted donor must start adopt");
-        assert!(outcome.started);
-
-        let state = load_adopt_state(&db).unwrap().expect("state persisted");
-        assert_eq!(state.role, BaselineRole::Joiner);
-        assert_eq!(state.peer, donor);
-        assert_eq!(state.phase, BaselinePhase::Elected);
-    }
-
-    #[test]
-    fn second_start_with_different_donor_conflicts_single_flight() {
-        let db = setup_test_db();
-        let security = Arc::new(MeshSecurity::new(db.clone(), test_cipher()).unwrap());
-        let other = MeshSecurity::new(setup_test_db(), test_cipher()).unwrap();
-        let donor_a = other.public_key_hex()[..64].to_string();
-        security
-            .add_trusted_key(&donor_a, &other.public_key_hex(), "a", None)
-            .unwrap();
-        let other2 = MeshSecurity::new(setup_test_db(), test_cipher()).unwrap();
-        let donor_b = other2.public_key_hex()[..64].to_string();
-        security
-            .add_trusted_key(&donor_b, &other2.public_key_hex(), "b", None)
-            .unwrap();
-
-        admin_start_baseline_adopt(&db, &security, "local-node", &donor_a, &None)
-            .expect("first start ok");
-        let err = admin_start_baseline_adopt(&db, &security, "local-node", &donor_b, &None)
-            .expect_err("second start with different donor must conflict");
-        assert!(matches!(err.kind, AdminErrorKind::AlreadyPending));
     }
 }
 

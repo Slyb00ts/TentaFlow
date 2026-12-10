@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Umowy i SLA (P14)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p14.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P14</span><h2>Umowy i SLA</h2>
+    <div class="desc">Lista umów organizacji (usługa Umów w core). Firma jest odnośnikiem do Kontaktów. Umowa w częściach: handlowa (tylko odczyt, edytuje Sprzedaż), serwisowa (plan SLA, kalendarz, eskalacje, kontakty umowy, zobowiązania) i wdrożeniowa (kamienie odbioru); aneksy jako wersje, projekty i instalacje.</div>
+    <!-- mockup only: scenes are URLs (?scene=), ?umowa=<numer> selects a contract -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=nowa" data-scene-set="nowa">nowa umowa</a>
+      <a href="?scene=aneks" data-scene-set="aneks">aneks</a>
+      <a href="?scene=zakoncz" data-scene-set="zakoncz">zakończenie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- Organizacja → Umowy i SLA; two columns of its own, so the project panel folds below 1360 px -->
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="org:klienci" data-project="en" data-side-auto="mid">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Umowy i SLA" data-home-icon="contract"></div>
+            <!-- view toolbar: ONE row. Chips (Typ, Plan SLA pinned; + Filtr: Stan), search, spacer, the primary action -->
+            <div class="pj-toolbar">
+              <div class="pj-fchips" data-p14="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p14="search" placeholder="Szukaj umowy lub firmy" aria-label="Szukaj umowy lub firmy" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <button class="btn btn-primary" type="button" data-p14="new"><svg class="icon"><use href="#i-plus"/></svg><span class="pj-btn-text">Nowa umowa</span></button>
+            </div>
+            <!-- list of contracts (left) and the selected contract in its parts (right), filled by shared/p14.js -->
+            <div class="pj-body" data-p14="body"></div>
+          </section>
+          <!-- context panel: company card (Kontakty), contact person, version of the contract (rendered) -->
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p14.js?v=1"></script>
+</body>
+</html>

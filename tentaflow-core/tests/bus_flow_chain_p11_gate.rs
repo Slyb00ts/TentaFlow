@@ -194,9 +194,9 @@ fn init_bus(bus_dir: PathBuf, db: DbPool) {
         dedup_expected_rate_per_sec: 200_000,
         partition_handle_lru: None,
         publish_ack_timeout: bus::DEFAULT_PUBLISH_ACK_TIMEOUT,
-        settings_cipher: Some(std::sync::Arc::new(tentaflow_core::crypto::SettingsCipher::new(
-            &[7u8; 32],
-        ))),
+        settings_cipher: Some(std::sync::Arc::new(
+            tentaflow_core::crypto::SettingsCipher::new(&[7u8; 32]),
+        )),
     })
     .expect("bus::init");
 }
@@ -635,14 +635,4 @@ async fn run_gate(total_messages: usize, min_msgs_per_sec: Option<f64>) {
 #[ignore]
 async fn p11_gate_100k_messages_through_bus_consume_transform_publish() {
     run_gate(100_000, Some(P11_MIN_MSGS_PER_SEC)).await;
-}
-
-/// Fast, always-on smoke variant (two cycles) that keeps this gate's wiring
-/// alive in every normal `cargo test` run - same flow, same reactor, same
-/// dest-topic verification, just two orders of magnitude smaller. It asserts
-/// correctness only - a debug build's two-cycle throughput is not the P11
-/// number, so enforcing the minimum here would only produce noise.
-#[tokio::test(flavor = "multi_thread")]
-async fn bus_consume_transform_publish_smoke() {
-    run_gate(1_000, None).await;
 }

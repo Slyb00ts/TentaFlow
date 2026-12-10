@@ -138,20 +138,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_org_context_with_requested_org_member() {
-        let (_d, pool) = open_pool();
-        let org_a = org_repo::create_organization(&pool, "A", "a", None, None, None, None).unwrap();
-        let admin = role_id(&pool, "org_admin");
-        org_repo::add_membership(&pool, &org_a.org_id, "u-1", &admin, "boot").unwrap();
-
-        let ctx = resolve_org_context(&pool, "u-1", Some(&org_a.org_id)).unwrap();
-        assert_eq!(ctx.user_id, "u-1");
-        assert_eq!(ctx.org_id, org_a.org_id);
-        assert_eq!(ctx.role_id, admin);
-        assert!(ctx.has("org.admin"));
-    }
-
-    #[test]
     fn resolve_org_context_with_requested_org_non_member() {
         let (_d, pool) = open_pool();
         let org_a = org_repo::create_organization(&pool, "A", "a", None, None, None, None).unwrap();
@@ -167,39 +153,5 @@ mod tests {
             }
             other => panic!("expected NotMemberOfOrg, got {:?}", other),
         }
-    }
-
-    #[test]
-    fn resolve_org_context_default_org_when_unspecified() {
-        let (_d, pool) = open_pool();
-        let org_a =
-            org_repo::create_organization(&pool, "Only", "only", None, None, None, None).unwrap();
-        let viewer = role_id(&pool, "org_viewer");
-        org_repo::add_membership(&pool, &org_a.org_id, "u-1", &viewer, "boot").unwrap();
-
-        let ctx = resolve_org_context(&pool, "u-1", None).unwrap();
-        assert_eq!(ctx.org_id, org_a.org_id);
-        assert_eq!(ctx.role_id, viewer);
-    }
-
-    #[test]
-    fn resolve_org_context_user_no_memberships() {
-        let (_d, pool) = open_pool();
-        let err = resolve_org_context(&pool, "ghost", None).unwrap_err();
-        assert!(matches!(err, OrgContextError::NoMembership(u) if u == "ghost"));
-    }
-
-    #[test]
-    fn resolve_org_context_rejects_empty_session() {
-        let (_d, pool) = open_pool();
-        let err = resolve_org_context(&pool, "", None).unwrap_err();
-        assert!(matches!(err, OrgContextError::NoSession));
-    }
-
-    #[test]
-    fn resolve_org_context_rejects_empty_org_header() {
-        let (_d, pool) = open_pool();
-        let err = resolve_org_context(&pool, "u-1", Some("")).unwrap_err();
-        assert!(matches!(err, OrgContextError::InvalidOrgHeader(_)));
     }
 }

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Ustawienia projektu (P04)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p04.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="moduly">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P04</span><h2>Ustawienia projektu</h2>
+    <div class="desc">Sekcje ustawień projektu: podstawowe z dziedziczeniem, moduły z zależnościami i blokadami, członkowie i funkcje, dane i wyszukiwanie, typy zadań, tagi, kalendarz pracy, eksport. Zmiany zapisują się od razu z „Cofnij”.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=moduly" data-scene-set="moduly">moduły</a>
+      <a href="?scene=ml" data-scene-set="ml">ML Studio</a>
+      <a href="?scene=wylacz" data-scene-set="wylacz" data-scenario="scena przełącza panel na projekt TentaFlow (moduł Wydania)">wyłącz</a>
+      <a href="?scene=blokada" data-scene-set="blokada">blokada</a>
+      <a href="?scene=narzedzia" data-scene-set="narzedzia">narzędzia</a>
+      <a href="?scene=bez-rozliczen" data-scene-set="bez-rozliczen" data-scenario="scena przełącza panel na projekt Realizacja - wdrożenie DCIM (WD)">bez Rozliczeń</a>
+      <a href="?scene=podstawowe" data-scene-set="podstawowe">podstawowe</a>
+      <a href="?scene=dziedziczenie" data-scene-set="dziedziczenie" data-scenario="scena przełącza panel na projekt Utrzymanie NextApp (EC)">dziedziczenie</a>
+      <a href="?scene=dostep" data-scene-set="dostep" data-scenario="scena przełącza panel na podprojekt Realizacja - wdrożenie DCIM: dziedziczenie z Energetyka - DCIM i zawężenie">dostęp i role</a><a href="?scene=czlonkowie" data-scene-set="czlonkowie">członkowie</a>
+      <a href="?scene=zapros" data-scene-set="zapros">zaproś</a>
+      <a href="?scene=dane" data-scene-set="dane">dane</a>
+      <a href="?scene=procedury" data-scene-set="procedury">typy zadań</a>
+      <a href="?scene=tagi" data-scene-set="tagi">tagi</a>
+      <a href="?scene=kalendarz" data-scene-set="kalendarz">kalendarz</a>
+      <a href="?scene=eksport" data-scene-set="eksport">eksport</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the context panel starts closed: it shows a module or a procedure only after a click -->
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="ustawienia" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Ustawienia" data-home-icon="settings"></div>
+            <!-- view toolbar: title of the section, search in it, save state, the primary action of the section (only where there is one) -->
+            <div class="pj-toolbar">
+              <span class="pj-toolbar-title" data-p04="title">Moduły</span>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p04="search" placeholder="Szukaj w ustawieniach" aria-label="Szukaj w ustawieniach" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta p04-saved" data-p04="saved"><svg class="icon"><use href="#i-check-circle"/></svg><span>Zmiany zapisują się od razu</span></span>
+              <span data-p04="primary"></span>
+            </div>
+            <div class="pj-body">
+              <div class="p04">
+                <nav class="p04-nav" data-p04="nav" aria-label="Sekcje ustawień"></nav>
+                <div class="p04-main" data-p04="main"></div>
+              </div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p04.js?v=1"></script>
+</body>
+</html>

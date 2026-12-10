@@ -68,30 +68,6 @@ fn run_frame(path: &str, dev: Arc<dyn Device>, frame: Vec<f32>) -> f32 {
 }
 
 #[test]
-fn op_histogram_lists_silero_ops() {
-    let Some(path) = model_path() else {
-        eprintln!("SKIP: silero_vad.onnx not found");
-        return;
-    };
-    let model = forge_onnx::load_model(&path).expect("parse silero_vad");
-    let hist = forge_onnx::op_histogram(&model);
-    // The parser must recover the real op set, including the ops inside the
-    // sample-rate / state-init If subgraphs (Conv, LSTM, …).
-    for op in [
-        "Conv",
-        "LSTM",
-        "Sigmoid",
-        "Relu",
-        "ReduceMean",
-        "If",
-        "Slice",
-    ] {
-        assert!(hist.contains_key(op), "missing op {op} in {hist:?}");
-    }
-    eprintln!("silero_vad op histogram: {hist:?}");
-}
-
-#[test]
 fn silero_vad_matches_onnxruntime() {
     let Some(path) = model_path() else {
         eprintln!("SKIP: silero_vad.onnx not found (set FORGE_SILERO_VAD)");

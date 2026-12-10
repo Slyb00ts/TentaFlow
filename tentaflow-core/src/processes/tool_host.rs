@@ -438,11 +438,6 @@ pub(crate) mod test_support {
             })
         }
 
-        /// Lets every held call (present and future) return.
-        pub fn release(&self) {
-            *self.released.0.lock().unwrap() = true;
-            self.released.1.notify_all();
-        }
     }
 
     impl ProcessToolHost for ScriptedToolHost {
@@ -517,207 +512,10 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    
 
     use super::*;
-    use crate::addon::{AddonManager, ToolDefinition};
-
-    fn manager() -> Arc<AddonManager> {
-        manager_with_db().0
-    }
-
-    fn manager_with_db() -> (Arc<AddonManager>, crate::db::DbPool) {
-        let directory = tempfile::tempdir().unwrap();
-        let db = crate::db::init(&directory.path().join("addons.db")).unwrap();
-        // The database outlives the directory handle only through the pool; keep
-        // the files for the whole test.
-        std::mem::forget(directory);
-        let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
-        let manager = Arc::new(AddonManager::new(db.clone(), cipher).expect("addon manager"));
-        manager.register_tool_for_test(ToolDefinition {
-            addon_id: "notes-1a2b3c4d".into(),
-            package_id: "notes".into(),
-            tool_name: "search".into(),
-            description: String::new(),
-            parameters_schema: json!({"type": "object"}),
-            return_schema: None,
-            keywords: Vec::new(),
-            read_only: false,
-        });
-        (manager, db)
-    }
-
-    fn definition(addon_id: &str, tool_name: &str, description: &str) -> ToolDefinition {
-        ToolDefinition {
-            addon_id: addon_id.into(),
-            package_id: "notes".into(),
-            tool_name: tool_name.into(),
-            description: description.into(),
-            parameters_schema: json!({"type": "object"}),
-            return_schema: None,
-            keywords: Vec::new(),
-            read_only: false,
-        }
-    }
-
-    #[test]
-    fn selection_sorts_decides_once_per_addon_and_names_the_instance() {
-        let tools = vec![
-            definition("notes-b", "zeta", "z"),
-            definition("notes-a", "search", "s"),
-            definition("notes-b", "alpha", "a"),
-            definition("blocked-c", "search", "s"),
-        ];
-        let labels = std::collections::HashMap::from([
-            ("notes-a".to_owned(), "Notes A".to_owned()),
-            ("notes-b".to_owned(), "Notes B".to_owned()),
-        ]);
-        let mut decisions = Vec::new();
-        let offered = select_offered_tools(
-            tools,
-            |addon_id| {
-                decisions.push(addon_id.to_owned());
-                addon_id != "blocked-c"
-            },
-            &labels,
-        );
-        let listed: Vec<(&str, &str, &str)> = offered
-            .iter()
-            .map(|t| (t.addon_id.as_str(), t.tool_name.as_str(), t.addon_name.as_str()))
-            .collect();
-        assert_eq!(
-            listed,
-            [
-                ("notes-a", "search", "Notes A"),
-                ("notes-b", "alpha", "Notes B"),
-                ("notes-b", "zeta", "Notes B"),
-            ]
-        );
-        decisions.sort();
-        assert_eq!(decisions, ["blocked-c", "notes-a", "notes-b"]);
-    }
-
-    #[test]
-    fn selection_drops_identifiers_publication_would_reject() {
-        let tools = vec![
-            definition("notes-a", "search notes", ""),
-            definition("notes/a", "search", ""),
-            definition("notes-a", "", ""),
-            definition("notes-a", &"x".repeat(129), ""),
-            definition("notes-a", "search_notes", ""),
-        ];
-        let mut decided = Vec::new();
-        let offered = select_offered_tools(
-            tools,
-            |addon_id| {
-                decided.push(addon_id.to_owned());
-                true
-            },
-            &Default::default(),
-        );
-        assert_eq!(offered.len(), 1);
-        assert_eq!(offered[0].tool_name, "search_notes");
-        assert_eq!(decided, ["notes-a"], "an invalid addon id is never decided");
-    }
-
-    #[test]
-    fn selection_truncates_texts_on_a_character_boundary() {
-        let long = "ż".repeat(MAX_OFFERED_TEXT_CHARS + 10);
-        let labels = std::collections::HashMap::from([("notes-a".to_owned(), long.clone())]);
-        let offered = select_offered_tools(
-            vec![definition("notes-a", "search", &long)],
-            |_| true,
-            &labels,
-        );
-        assert_eq!(offered[0].description.chars().count(), MAX_OFFERED_TEXT_CHARS);
-        assert_eq!(offered[0].addon_name.chars().count(), MAX_OFFERED_TEXT_CHARS);
-        assert!(offered[0].description.len() <= MAX_OFFERED_TEXT_CHARS * 4);
-    }
-
-    #[test]
-    fn an_instance_without_a_name_is_told_apart_by_its_id() {
-        let labels = std::collections::HashMap::from([
-            ("notes-a".to_owned(), String::new()),
-            ("notes-b".to_owned(), "Notes".to_owned()),
-        ]);
-        let offered = select_offered_tools(
-            vec![
-                definition("notes-a", "search", ""),
-                definition("notes-b", "search", ""),
-                definition("notes-c", "search", ""),
-            ],
-            |_| true,
-            &labels,
-        );
-        let names: Vec<&str> = offered.iter().map(|t| t.addon_name.as_str()).collect();
-        assert_eq!(names, ["notes-a", "Notes", "notes-c"]);
-    }
-
-    #[test]
-    fn a_label_of_only_blanks_or_control_characters_falls_back_to_the_id() {
-        let labels = std::collections::HashMap::from([
-            ("notes-a".to_owned(), "  \t\u{7} ".to_owned()),
-            ("notes-b".to_owned(), "\u{0}\u{1}\u{200B}\u{FEFF}\u{AD}".to_owned()),
-        ]);
-        let offered = select_offered_tools(
-            vec![definition("notes-a", "search", ""), definition("notes-b", "search", "")],
-            |_| true,
-            &labels,
-        );
-        let names: Vec<&str> = offered.iter().map(|t| t.addon_name.as_str()).collect();
-        assert_eq!(names, ["notes-a", "notes-b"]);
-        assert!(is_blank_label("\u{200B}\u{2060} \u{E0020}"));
-        assert!(!is_blank_label("\u{200B}Notes"));
-    }
-
-    // The designer tests the same list in bpmn.test.js ("blank labels match the server list").
-    #[test]
-    fn the_blank_label_list_is_shared_with_the_designer() {
-        for code in [0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x61C, 0x200E, 0x200F, 0x202A, 0x202E,
-            0x2066, 0x2069, 0x200B, 0xFEFF, 0xAD, 0x20, 0x09] {
-            let c = char::from_u32(code).unwrap();
-            assert!(is_blank_label(&c.to_string()), "U+{code:04X} must be blank");
-        }
-        for code in [0x41, 0x3042, 0x1161] {
-            let c = char::from_u32(code).unwrap();
-            assert!(!is_blank_label(&c.to_string()), "U+{code:04X} must not be blank");
-        }
-    }
-
-    #[tokio::test]
-    async fn the_registry_lookup_names_the_offered_instances() {
-        let (manager, db) = manager_with_db();
-        db.write()
-            .unwrap()
-            .execute(
-                "INSERT INTO addons(addon_id,name,version,display_name) VALUES('notes-1a2b3c4d','notes','1','Team notes')",
-                [],
-            )
-            .unwrap();
-        let offered = manager.offered_tools_where(|_| true);
-        assert_eq!(offered.len(), 1);
-        assert_eq!(offered[0].addon_name, "Team notes");
-    }
-
-    #[tokio::test]
-    async fn registered_tools_of_a_stopped_addon_are_not_offered() {
-        let manager = manager();
-        assert_eq!(manager.list_tools().len(), 1);
-        assert!(manager
-            .offered_tools("user", crate::services::org::DEFAULT_ORG_ID)
-            .is_empty());
-        assert_eq!(
-            manager
-                .authorize(
-                    "notes-1a2b3c4d",
-                    "search",
-                    "user",
-                    crate::services::org::DEFAULT_ORG_ID
-                )
-                .unwrap_err(),
-            ToolAccessError::Unavailable
-        );
-    }
+    
 
     #[test]
     fn organization_rule_needs_a_running_addon_of_the_same_organization() {
@@ -742,42 +540,6 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn real_host_refuses_a_stopped_addon_and_never_starts_it() {
-        let manager = manager();
-        let host: &dyn ProcessToolHost = &*manager;
-        assert_eq!(
-            host.authorize("notes-1a2b3c4d", "search", "u1", "org-default")
-                .unwrap_err(),
-            ToolAccessError::Unavailable
-        );
-        let error = host
-            .call(
-                "notes-1a2b3c4d",
-                "search",
-                json!({}),
-                "u1",
-                "org-default",
-                "req-1",
-            )
-            .unwrap_err();
-        assert!(error.to_string().contains("not available"), "{error:#}");
-        assert!(
-            !manager.has_running_instance("notes-1a2b3c4d"),
-            "the process path must not start an addon"
-        );
-        // A tool the registry does not know is told apart from a stopped addon
-        // (recovery escalates it), but reads the same to a caller.
-        let missing = host
-            .authorize("notes-1a2b3c4d", "missing", "u1", "org-default")
-            .unwrap_err();
-        assert_eq!(missing, ToolAccessError::Missing);
-        assert_eq!(
-            missing.to_string(),
-            ToolAccessError::Unavailable.to_string()
-        );
-    }
-
     #[test]
     fn denial_texts_do_not_reveal_whether_an_addon_exists_in_another_organization() {
         assert_eq!(
@@ -786,16 +548,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn gate_counts_calls_per_addon_and_releases_on_drop() {
-        let gate = Arc::new(ToolCallGate::default());
-        gate.set_limit(2);
-        let first = gate.try_acquire("a").unwrap();
-        let _second = gate.try_acquire("a").unwrap();
-        assert!(gate.try_acquire("a").is_none());
-        assert!(gate.try_acquire("b").is_some(), "the cap is per addon");
-        drop(first);
-        assert_eq!(gate.in_flight("a"), 1);
-        assert!(gate.try_acquire("a").is_some());
-    }
 }

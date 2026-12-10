@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Serwisy · Bezpieczeństwo (P20)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p20.css?v=1">
+</head>
+<body class="pj-page p20-page" data-scene-default="katalog">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P20</span><h2>Serwisy → Bezpieczeństwo</h2>
+    <div class="desc">Ekran platformy: narzędzia bezpieczeństwa jako usługi TentaFlow. Instalacja jednym kreatorem jak silniki LLM (Docker, natywnie albo zewnętrzna), na wybranym węźle mesh, z przypiętą wersją i sumą SHA-256; Tryb CI, instalacja bez internetu, aktualizacja za zgodą Security i odinstalowanie z oknem skutków.</div>
+    <!-- mockup only: scenes are URLs (?scene=); ?instaluj=id,id opens the wizard (the link of P04 "Zainstaluj brakujące") -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=katalog" data-scene-set="katalog">katalog</a>
+      <a href="?scene=kreator" data-scene-set="kreator">kreator</a>
+      <a href="?scene=ci" data-scene-set="ci">tryb CI</a>
+      <a href="?scene=offline" data-scene-set="offline">bez internetu</a>
+      <a href="?scene=aktualizuj" data-scene-set="aktualizuj">aktualizuj</a>
+      <a href="?scene=odinstaluj" data-scene-set="odinstaluj">odinstaluj</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- platform screen: the active item of the TentaFlow sidebar is "Serwisy", not "Projekty" -->
+      <aside class="sidebar" data-active="serwisy"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="serwisy" data-project="nextapp">
+          <!-- instead of the project panel: categories of the service catalogue (filled by shared/p20.js) -->
+          <aside class="pj-side p20-side" aria-label="Kategorie usług"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Bezpieczeństwo" data-home-icon="shield" data-new="off" data-side-tip="Pokaż kategorie usług"></div>
+            <div class="pj-toolbar">
+              <div class="segmented" data-p20="views" role="group" aria-label="Widok">
+                <button type="button" data-view="katalog">Usługi</button>
+                <button type="button" data-view="ci">Tryb CI</button>
+                <button type="button" data-view="offline">Bez internetu</button>
+              </div>
+              <label class="search-box pj-search" data-p20="searchbox"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p20="search" placeholder="Szukaj usługi, narzędzia" aria-label="Szukaj usługi" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p20="meta"></span>
+              <span data-p20="primary"></span>
+            </div>
+            <div class="pj-body">
+              <div class="pj-body-scroll" data-p20-view="katalog"></div>
+              <div class="pj-body-scroll" data-p20-view="ci" hidden></div>
+              <div class="pj-body-scroll" data-p20-view="offline" hidden></div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p20.js?v=1"></script>
+</body>
+</html>

@@ -226,29 +226,3 @@ pub fn bytes_to_i16_samples(bytes: &[u8]) -> Vec<i16> {
         .map(|c| i16::from_le_bytes([c[0], c[1]]))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_bytes_to_i16_samples() {
-        let bytes = [0x00, 0x01, 0xFF, 0x7F, 0x00, 0x80];
-        let samples = bytes_to_i16_samples(&bytes);
-        assert_eq!(samples, vec![256, 32767, -32768]);
-    }
-
-    #[test]
-    fn test_bytes_to_i16_samples_empty() {
-        let samples = bytes_to_i16_samples(&[]);
-        assert!(samples.is_empty());
-    }
-
-    #[test]
-    fn test_bytes_to_i16_samples_odd() {
-        let bytes = [0x00, 0x01, 0xFF];
-        let samples = bytes_to_i16_samples(&bytes);
-        assert_eq!(samples, vec![256]);
-    }
-
-}

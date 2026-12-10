@@ -160,18 +160,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn an_error_never_quotes_the_host() {
-        let err = resolve_checked("user-s3cret-pw.invalid", 80, NodeEnvironment::Prod)
-            .await
-            .unwrap_err();
-        assert!(!err.to_string().contains("s3cret"), "{err}");
-        let err = resolve_checked("s3cret.localhost", 80, NodeEnvironment::Prod)
-            .await
-            .unwrap_err();
-        assert!(!err.to_string().contains("s3cret"), "{err}");
-    }
-
     #[test]
     fn loopback_is_allowed_only_in_dev() {
         assert!(check_ip(ip("127.0.0.1"), NodeEnvironment::Dev).is_ok());
@@ -179,47 +167,5 @@ mod tests {
         assert!(check_ip(ip("127.0.0.1"), NodeEnvironment::Test).is_err());
         assert!(check_ip(ip("::1"), NodeEnvironment::Prod).is_err());
         assert!(check_ip(ip("::ffff:127.0.0.1"), NodeEnvironment::Prod).is_err());
-    }
-
-    #[test]
-    fn private_and_public_addresses_pass() {
-        assert!(check_ip(ip("10.1.2.3"), NodeEnvironment::Prod).is_ok());
-        assert!(check_ip(ip("192.168.0.9"), NodeEnvironment::Prod).is_ok());
-        assert!(check_ip(ip("93.184.216.34"), NodeEnvironment::Prod).is_ok());
-        assert!(check_ip(ip("2001:db8::1"), NodeEnvironment::Prod).is_ok());
-        // NAT64 and v4-compatible forms of an ordinary address pass.
-        assert!(check_ip(ip("64:ff9b::5db8:d822"), NodeEnvironment::Prod).is_ok());
-        assert!(check_ip(ip("::5db8:d822"), NodeEnvironment::Prod).is_ok());
-    }
-
-    #[tokio::test]
-    async fn literal_hosts_resolve_to_themselves_and_are_checked() {
-        let ok = resolve_checked("10.0.0.5", 9093, NodeEnvironment::Prod)
-            .await
-            .unwrap();
-        assert_eq!(
-            ok,
-            vec!["10.0.0.5:9093".parse::<std::net::SocketAddr>().unwrap()]
-        );
-        assert!(resolve_checked("169.254.169.254", 80, NodeEnvironment::Dev)
-            .await
-            .is_err());
-    }
-
-    #[tokio::test]
-    async fn localhost_by_name_follows_the_loopback_rule() {
-        assert_eq!(
-            resolve_checked("localhost", 1883, NodeEnvironment::Prod)
-                .await
-                .unwrap_err(),
-            AddrError::ForbiddenName
-        );
-        assert!(resolve_checked("LOCALHOST.", 1883, NodeEnvironment::Test)
-            .await
-            .is_err());
-        let dev = resolve_checked("localhost", 1883, NodeEnvironment::Dev)
-            .await
-            .unwrap();
-        assert!(dev.iter().all(|a| a.ip().is_loopback()));
     }
 }

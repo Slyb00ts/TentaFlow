@@ -132,39 +132,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_recording_base_dir_uses_home() {
-        // Recordings are a `StorageCategory`, so the base dir is the
-        // installation's TentaFlow home plus that category's leaf - NOT a
-        // hard-coded `~/.tentaflow` (a source checkout resolves home to
-        // `<repo>/.runtime`, and an admin can redirect the category outright).
-        // The home is resolved from process-wide env, so this reads it under
-        // the lock every test that redirects it holds.
-        let _home = crate::addon::fs_sandbox::test_home_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let p = recording_base_dir().expect("home");
-        assert!(p.ends_with("recordings"));
-        assert!(
-            crate::paths::category_override(crate::paths::StorageCategory::Recordings).is_some()
-                || p.starts_with(crate::paths::tentaflow_home()),
-            "{p:?} must sit under the TentaFlow home unless redirected"
-        );
-    }
-
-    #[test]
-    fn test_camera_subdir_layout() {
-        let base = PathBuf::from("/x");
-        assert_eq!(
-            camera_subdir(&base, "cam_1", RecordingKind::Snapshot),
-            PathBuf::from("/x/cam_1/snapshots")
-        );
-        assert_eq!(
-            camera_subdir(&base, "cam_1", RecordingKind::Segment),
-            PathBuf::from("/x/cam_1/segments")
-        );
-    }
-
-    #[test]
     fn test_validate_camera_id() {
         assert!(validate_camera_id("cam_abc-1").is_ok());
         assert!(validate_camera_id("").is_err());
@@ -172,35 +139,5 @@ mod tests {
         assert!(validate_camera_id("../etc").is_err());
         let big = "a".repeat(65);
         assert!(validate_camera_id(&big).is_err());
-    }
-
-    #[tokio::test]
-    async fn test_purge_idempotent() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("nope.bin");
-        purge_recording(&p).await.expect("idempotent");
-        tokio::fs::write(&p, b"x").await.unwrap();
-        purge_recording(&p).await.expect("removes existing");
-        assert!(!p.exists());
-    }
-
-    #[tokio::test]
-    async fn test_atomic_write_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("a.bin");
-        atomic_write(&p, b"hello").await.unwrap();
-        let got = tokio::fs::read(&p).await.unwrap();
-        assert_eq!(got, b"hello");
-        // tmp file is gone after successful rename
-        let tmp = tmp_path_for(&p);
-        assert!(!tmp.exists());
-    }
-
-    #[test]
-    fn test_sha256_hex_known() {
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
     }
 }

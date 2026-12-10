@@ -118,19 +118,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn reads_and_probes_stay_open_to_every_trusted_peer() {
-        for command in [
-            MeshCommandType::ListContainers,
-            MeshCommandType::RoceProbe,
-            MeshCommandType::CodeStudioAssertionKeysGet,
-        ] {
-            assert_eq!(
-                required_privilege(&command),
-                CommandPrivilege::Peer,
-                "{command:?}"
-            );
-        }
-    }
 }

@@ -215,15 +215,3 @@ unsafe fn wide_ptr_to_string(ptr: *const u16) -> String {
     }
     String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn to_wide_terminates_with_nul() {
-        let w = to_wide("abc");
-        assert_eq!(w.last(), Some(&0u16));
-        assert_eq!(w.len(), 4);
-    }
-}

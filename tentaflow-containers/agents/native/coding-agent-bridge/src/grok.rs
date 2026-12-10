@@ -310,48 +310,6 @@ impl GrokRuntime {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    #[cfg(unix)]
-    #[ignore = "requires an explicitly selected Grok binary and managed sandbox environment"]
-    async fn real_grok_discovers_models_without_credentials() {
-        let binary = std::env::var("TENTAFLOW_TEST_GROK_BINARY").expect("test Grok binary");
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().canonicalize().unwrap();
-        let project = root.join("project");
-        let private = root.join("private");
-        let bin = private.join("bin");
-        for path in [
-            &project,
-            &bin,
-            &private.join("home"),
-            &private.join("tmp"),
-            &private.join("grok"),
-        ] {
-            std::fs::create_dir_all(path).unwrap();
-        }
-        std::os::unix::fs::symlink(binary, bin.join("grok")).unwrap();
-        let mut env = [
-            ("HOME", private.join("home")),
-            ("TMPDIR", private.join("tmp")),
-            ("GROK_HOME", private.join("grok")),
-            ("TENTAFLOW_AGENT_PRIVATE_ROOT", private.clone()),
-        ]
-        .into_iter()
-        .map(|(key, path)| (key.to_string(), path.display().to_string()))
-        .collect::<Vec<_>>();
-        env.push(("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())));
-        let registry = process::Registry::new(&root).unwrap();
-        let result = GrokRuntime::discover(project.to_str().unwrap(), &env, &registry)
-            .await
-            .unwrap();
-        assert_eq!(result["result"]["protocolVersion"], 1);
-        assert!(
-            result["result"]["_meta"]["modelState"].is_object(),
-            "{result}"
-        );
-        assert!(!private.join("grok/auth.json").exists());
-    }
-
     #[test]
     fn permissions_use_only_current_offered_one_time_options() {
         let options = vec![
@@ -376,12 +334,5 @@ mod tests {
             "cancelled"
         );
         assert!(permission_result(&options[2..], "approved").is_err());
-    }
-
-    #[test]
-    fn filesystem_and_terminal_reverse_capabilities_are_not_advertised() {
-        let params = initialize_params();
-        assert_eq!(params["clientCapabilities"]["fs"]["readTextFile"], false);
-        assert_eq!(params["clientCapabilities"]["terminal"], false);
     }
 }

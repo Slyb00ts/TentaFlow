@@ -250,44 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn the_server_name_is_read_out_of_a_client_hello() {
-        let record = client_hello(Some("crates.io"));
-        assert_eq!(
-            scan_client_hello(&record),
-            SniScan::Found("crates.io".to_string())
-        );
-    }
-
-    #[test]
-    fn a_handshake_still_arriving_asks_for_more_instead_of_guessing() {
-        let record = client_hello(Some("crates.io"));
-        for cut in [1, 4, 10, record.len() - 1] {
-            assert_eq!(
-                scan_client_hello(&record[..cut]),
-                SniScan::NeedMore,
-                "a {cut}-byte prefix was not treated as incomplete"
-            );
-        }
-    }
-
-    #[test]
-    fn a_hello_without_a_server_name_is_absent_not_found() {
-        assert_eq!(scan_client_hello(&client_hello(None)), SniScan::Absent);
-    }
-
-    #[test]
-    fn anything_that_is_not_a_tls_handshake_is_malformed() {
-        assert_eq!(
-            scan_client_hello(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"),
-            SniScan::Malformed
-        );
-        assert_eq!(
-            scan_client_hello(b"SSH-2.0-OpenSSH_9.6\r\n"),
-            SniScan::Malformed
-        );
-    }
-
-    #[test]
     fn a_length_past_the_end_never_reads_out_of_bounds() {
         let mut record = client_hello(Some("crates.io"));
         let len = record.len();

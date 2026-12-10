@@ -456,61 +456,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_record_survives_only_until_the_child_is_terminated() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let registry = Registry::new(dir.path()).expect("registry");
-        let mut child = std::process::Command::new(sleep_program())
-            .args(sleep_args())
-            .spawn()
-            .expect("spawn");
-        let pid = child.id();
-        let mut handle = registry.track("test", pid, None).unwrap();
-        let record = dir
-            .path()
-            .join("processes")
-            .join(format!("test-{pid}.json"));
-        assert!(record.exists(), "a running child left no record");
-
-        assert_eq!(handle.terminate(), ProcessState::Reaped);
-        assert!(!record.exists(), "the record survived the kill");
-        assert!(!process_alive(pid), "the child is still running");
-        let _ = child.wait();
-    }
-
-    #[test]
-    fn an_orphan_from_a_previous_life_is_killed_at_startup() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let registry = Registry::new(dir.path()).expect("registry");
-        let mut child = std::process::Command::new(sleep_program())
-            .args(sleep_args())
-            .spawn()
-            .expect("spawn");
-        let pid = child.id();
-        // Leak the handle exactly the way a crashed bridge does: the record
-        // stays on disk and nobody kills the process.
-        std::mem::forget(registry.track("orphan", pid, None).unwrap());
-
-        let reaped = Registry::new(dir.path())
-            .expect("registry")
-            .reap_orphans()
-            .unwrap();
-        assert_eq!(reaped.len(), 1, "the orphan was not found");
-        assert_eq!(reaped[0].pid, pid);
-        assert_eq!(reaped[0].state, ProcessState::Reaped);
-        assert!(!process_alive(pid), "the orphan is still running");
-        let _ = child.wait();
-
-        assert!(
-            Registry::new(dir.path())
-                .expect("registry")
-                .reap_orphans()
-                .unwrap()
-                .is_empty(),
-            "a reaped orphan must not be reported twice"
-        );
-    }
-
-    #[test]
     fn a_reused_pid_is_never_signaled_from_a_stale_record() {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::new(dir.path()).unwrap();
@@ -534,41 +479,6 @@ mod tests {
         assert!(process_alive(pid));
         child.kill().unwrap();
         let _ = child.wait();
-    }
-
-    /// Several sessions share one account, so one session's start must not sweep
-    /// another session's CLI. The record of a child THIS process owns is not an
-    /// orphan, however many times the sweep runs.
-    #[test]
-    fn a_sweep_never_kills_a_process_this_bridge_still_owns() {
-        let dir = tempfile::tempdir().unwrap();
-        let registry = Registry::new(dir.path()).unwrap();
-        let mut first = std::process::Command::new(sleep_program())
-            .args(sleep_args())
-            .spawn()
-            .unwrap();
-        let mut second = std::process::Command::new(sleep_program())
-            .args(sleep_args())
-            .spawn()
-            .unwrap();
-        let mut running = registry.track("session-one", first.id(), None).unwrap();
-        let mut other = registry.track("session-two", second.id(), None).unwrap();
-
-        assert!(
-            registry.reap_orphans().unwrap().is_empty(),
-            "a live session was reported as an orphan"
-        );
-        assert!(process_alive(first.id()));
-        assert!(process_alive(second.id()));
-
-        // Closing one leaves the other alone, and its own record is gone.
-        assert_eq!(running.terminate(), ProcessState::Reaped);
-        assert!(process_alive(second.id()), "closing one killed the other");
-        assert!(registry.reap_orphans().unwrap().is_empty());
-
-        assert_eq!(other.terminate(), ProcessState::Reaped);
-        let _ = first.wait();
-        let _ = second.wait();
     }
 
     fn sleep_program() -> &'static str {

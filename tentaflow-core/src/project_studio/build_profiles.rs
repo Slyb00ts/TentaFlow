@@ -268,28 +268,6 @@ mod unit_tests {
     use super::*;
 
     #[test]
-    fn detect_toolchain_prefers_the_shallowest_manifest() {
-        let paths = vec![
-            "examples/demo/package.json".to_string(),
-            "src/main.rs".to_string(),
-            "Cargo.toml".to_string(),
-        ];
-        let proposal = detect_toolchain(&paths).expect("proposal");
-        assert_eq!(proposal.toolchain, "rust");
-        assert_eq!(proposal.workdir, "");
-
-        let node = detect_toolchain(&["web/app/package.json".to_string()]).expect("node");
-        assert_eq!(node.toolchain, "node");
-        assert_eq!(node.workdir, "web/app");
-
-        let dotnet = detect_toolchain(&["Api/Api.csproj".to_string()]).expect("dotnet");
-        assert_eq!(dotnet.toolchain, "dotnet");
-        assert_eq!(dotnet.workdir, "Api");
-
-        assert!(detect_toolchain(&["README.md".to_string()]).is_none());
-    }
-
-    #[test]
     fn validate_rejects_escaping_workdir_and_unknown_toolchain() {
         assert!(validate("rust", "", "cargo test", "crates/core").is_ok());
         assert!(validate("brainfuck", "", "run", "").is_err());

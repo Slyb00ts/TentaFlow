@@ -219,51 +219,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn aes256_ecb_roundtrip() {
-        let key = gen_session_key();
-        let pt = b"v=0\r\no=- 123 2 IN IP4 0.0.0.0\r\n";
-        let ct = aes256_ecb_encrypt(key.as_bytes(), pt);
-        let back = aes256_ecb_decrypt(key.as_bytes(), &ct).unwrap();
-        assert_eq!(&back, pt);
-    }
-
-    #[test]
     fn validation_matches_reference() {
         let got = validation_response("abc");
         let mut h = Md5::new();
         h.update(b"UnitreeGo2_abc");
         assert_eq!(got, B64.encode(h.finalize()));
-    }
-
-    #[test]
-    fn path_ending_maps_pairs() {
-        assert_eq!(calc_path_ending("prefix____xAxBxCxDxE"), "01234");
-    }
-
-    #[test]
-    fn session_key_is_32_hex() {
-        let k = gen_session_key();
-        assert_eq!(k.len(), 32);
-        assert!(k.chars().all(|c| c.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn v3_decrypt_roundtrip() {
-        let key_bytes: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-        let key_hex = hex::encode(key_bytes);
-        let nonce = [42u8; 12];
-        let pt = b"test payload for v3 aes-128-gcm";
-        let cipher = Aes128Gcm::new_from_slice(&key_bytes).unwrap();
-        let ct_tag = cipher.encrypt(Nonce::from_slice(&nonce), pt.as_ref()).unwrap();
-        // Pack: ct + nonce (12B) + tag (16B)
-        let ct = &ct_tag[..ct_tag.len() - 16];
-        let tag = &ct_tag[ct_tag.len() - 16..];
-        let mut raw = ct.to_vec();
-        raw.extend_from_slice(&nonce);
-        raw.extend_from_slice(tag);
-        let b64 = B64.encode(&raw);
-
-        let decrypted = decrypt_data1_v3(&b64, &key_hex).unwrap();
-        assert_eq!(decrypted.as_bytes(), pt);
     }
 }

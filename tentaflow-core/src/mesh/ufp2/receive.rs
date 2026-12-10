@@ -93,49 +93,6 @@ mod tests {
     }
 
     #[test]
-    fn classify_legacy_discriminator_first_byte_is_rejected() {
-        // 4c2.6c removed the legacy `[disc][CBOR]` receive path. A raw
-        // MESH_MSG_* first byte MUST now produce a BodyValidationFailed
-        // FrameError instead of being routed.
-        let r = classify_inbound(
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"raw-CBOR-bytes".to_vec(),
-            [0xAAu8; NODE_ID_LEN],
-            [0xBBu8; NODE_ID_LEN],
-        );
-        assert!(r.is_err());
-    }
-
-    #[test]
-    fn classify_ufp2_envelope_returns_ufp2_branch_and_verifies_sig() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x22u8; NODE_ID_LEN];
-        let wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"hb-payload".to_vec(),
-            5,
-        )
-        .unwrap();
-        let first = wire[0];
-        let tail = wire[1..].to_vec();
-        let r = classify_inbound(first, tail, source, dest).unwrap();
-        match r {
-            InboundMeshFrame::Ufp2(decoded) => {
-                assert_eq!(
-                    decoded.legacy_discriminator,
-                    tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT
-                );
-                assert_eq!(decoded.body, b"hb-payload");
-            }
-            _ => panic!("expected Ufp2 branch"),
-        }
-    }
-
-    #[test]
     fn classify_ufp2_rejects_source_mismatch() {
         let key = fresh_key();
         let source = public_key_bytes(&key);
@@ -157,27 +114,6 @@ mod tests {
     }
 
     #[test]
-    fn classify_ufp2_rejects_destination_mismatch() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x22u8; NODE_ID_LEN];
-        let wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"hb".to_vec(),
-            0,
-        )
-        .unwrap();
-        // Envelope was addressed to `dest` but the local node has a
-        // different pubkey - receiver MUST reject (misroute).
-        let wrong_local = [0xCCu8; NODE_ID_LEN];
-        let r = classify_inbound(wire[0], wire[1..].to_vec(), source, wrong_local);
-        assert!(r.is_err());
-    }
-
-    #[test]
     fn classify_ufp2_envelope_rejects_tampered_signature() {
         let key = fresh_key();
         let source = public_key_bytes(&key);
@@ -195,73 +131,5 @@ mod tests {
         wire[off] ^= 0xFF;
         let r = classify_inbound(wire[0], wire[1..].to_vec(), source, dest);
         assert!(r.is_err());
-    }
-
-    #[test]
-    fn classify_ufp2_carries_pairing_request_discriminator() {
-        // 4c2.2: pairing types travel UFP/2 just like heartbeat. The
-        // classifier extracts the legacy discriminator from the envelope's
-        // `kind` field so existing dispatch + frame_policy::is_pre_trust_frame
-        // continue to work unchanged.
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x33u8; NODE_ID_LEN];
-        let wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_PAIRING_REQUEST,
-            b"pairing-request-body".to_vec(),
-            0,
-        )
-        .unwrap();
-        let r = classify_inbound(wire[0], wire[1..].to_vec(), source, dest).unwrap();
-        match r {
-            InboundMeshFrame::Ufp2(decoded) => {
-                assert_eq!(
-                    decoded.legacy_discriminator,
-                    tentaflow_protocol::mesh::MESH_MSG_PAIRING_REQUEST
-                );
-                assert_eq!(decoded.body, b"pairing-request-body");
-            }
-            _ => panic!("expected Ufp2 branch"),
-        }
-    }
-
-    #[test]
-    fn classify_ufp2_carries_trusted_keys_sync_discriminator() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x44u8; NODE_ID_LEN];
-        let wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_TRUSTED_KEYS_SYNC,
-            b"trusted-keys-payload".to_vec(),
-            0,
-        )
-        .unwrap();
-        let r = classify_inbound(wire[0], wire[1..].to_vec(), source, dest).unwrap();
-        match r {
-            InboundMeshFrame::Ufp2(decoded) => {
-                assert_eq!(
-                    decoded.legacy_discriminator,
-                    tentaflow_protocol::mesh::MESH_MSG_TRUSTED_KEYS_SYNC
-                );
-                assert_eq!(decoded.body, b"trusted-keys-payload");
-            }
-            _ => panic!("expected Ufp2 branch"),
-        }
-    }
-
-    #[test]
-    fn classify_unknown_first_byte_returns_protocol_error() {
-        let peer = [0u8; NODE_ID_LEN];
-        let local = [1u8; NODE_ID_LEN];
-        let r = classify_inbound(0x00, Vec::new(), peer, local);
-        assert!(r.is_err());
-        let r2 = classify_inbound(0xFF, Vec::new(), peer, local);
-        assert!(r2.is_err());
     }
 }

@@ -58,15 +58,6 @@ pub fn build_q6k(rows: usize, cols: usize) -> Vec<u8> {
     }
     wq
 }
-pub fn e2m1_reference(code: u8) -> f32 {
-    const MAGNITUDES: [f32; 8] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
-    let magnitude = MAGNITUDES[(code & 0x07) as usize];
-    if code & 0x08 == 0 {
-        magnitude
-    } else {
-        -magnitude
-    }
-}
 pub fn make_nvfp4_gguf(rows: usize, cols: usize) -> Vec<u8> {
     let blocks_per_row = cols / 64;
     let mut weights = vec![0u8; rows * blocks_per_row * 36];
@@ -84,38 +75,6 @@ pub fn make_nvfp4_gguf(rows: usize, cols: usize) -> Vec<u8> {
         }
     }
     weights
-}
-pub fn nvfp4_gguf_dot(
-    weights: &[u8],
-    row: usize,
-    cols: usize,
-    x: &[f32],
-    output_scale: f32,
-) -> f32 {
-    let blocks_per_row = cols / 64;
-    let row_base = row * blocks_per_row * 36;
-    let mut sum = 0.0f32;
-    for group in 0..cols / 16 {
-        let block = group / 4;
-        let subblock = group % 4;
-        let block_base = row_base + block * 36;
-        let scale_byte = weights[block_base + subblock];
-        let scale = if scale_byte == 0x7f {
-            0.0
-        } else {
-            forge_formats::nvfp4::f8e4m3_to_f32(scale_byte)
-        };
-        let packed_base = block_base + 4 + subblock * 8;
-        let x_base = group * 16;
-        let mut dot = 0.0f32;
-        for j in 0..8 {
-            let code = weights[packed_base + j];
-            dot += e2m1_reference(code & 0x0f) * x[x_base + j];
-            dot += e2m1_reference(code >> 4) * x[x_base + j + 8];
-        }
-        sum += scale * dot;
-    }
-    sum * output_scale
 }
 pub fn make_q8_0(rows: usize, cols: usize) -> Vec<u8> {
     let blocks_per_row = cols / 32;

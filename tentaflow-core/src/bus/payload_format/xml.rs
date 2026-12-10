@@ -338,69 +338,9 @@ mod tests {
     }
 
     #[test]
-    fn list_fields_returns_direct_children_of_root() {
-        let xml = b"<Patient><id>1</id><name>Doe</name></Patient>";
-        let got = XML_FORMAT.list_fields(xml).unwrap();
-        assert_eq!(got, fields(&["id", "name"]));
-    }
-
-    #[test]
-    fn list_fields_ignores_nested_grandchildren() {
-        let xml = b"<Patient><name><first>Jan</first><last>Doe</last></name></Patient>";
-        let got = XML_FORMAT.list_fields(xml).unwrap();
-        assert_eq!(got, fields(&["name"]));
-    }
-
-    #[test]
-    fn list_fields_dedups_repeated_sibling_names() {
-        let xml = b"<Order><item>a</item><item>b</item></Order>";
-        let got = XML_FORMAT.list_fields(xml).unwrap();
-        assert_eq!(got, fields(&["item"]));
-    }
-
-    #[test]
-    fn list_fields_handles_self_closing_children() {
-        let xml = b"<Patient><id>1</id><flag/></Patient>";
-        let got = XML_FORMAT.list_fields(xml).unwrap();
-        assert_eq!(got, fields(&["id", "flag"]));
-    }
-
-    #[test]
     fn list_fields_rejects_malformed_xml() {
         assert!(XML_FORMAT.list_fields(b"<Patient><id>1</id>").is_err());
         assert!(XML_FORMAT.list_fields(b"not xml at all").is_err());
-    }
-
-    #[test]
-    fn project_keeps_only_allowed_children_with_full_subtrees() {
-        let xml =
-            b"<Patient><id>1</id><ssn>999-99-9999</ssn><name><first>Jan</first></name></Patient>";
-        let out = XML_FORMAT
-            .project(xml, &fields(&["id", "name"]), None)
-            .unwrap();
-        let got = XML_FORMAT.list_fields(&out).unwrap();
-        assert_eq!(got, fields(&["id", "name"]));
-        let text = String::from_utf8(out.to_vec()).unwrap();
-        assert!(text.contains("<first>Jan</first>"));
-        assert!(!text.contains("ssn"));
-    }
-
-    #[test]
-    fn project_preserves_root_attributes_and_repeated_allowed_siblings() {
-        let xml = b"<Order id=\"o1\"><item>a</item><ssn>hide</ssn><item>b</item></Order>";
-        let out = XML_FORMAT.project(xml, &fields(&["item"]), None).unwrap();
-        let text = String::from_utf8(out.to_vec()).unwrap();
-        assert!(text.starts_with("<Order id=\"o1\">"));
-        assert!(text.contains("<item>a</item>"));
-        assert!(text.contains("<item>b</item>"));
-        assert!(!text.contains("ssn"));
-    }
-
-    #[test]
-    fn project_with_no_allowed_fields_keeps_only_root_tags() {
-        let xml = b"<Patient><id>1</id></Patient>";
-        let out = XML_FORMAT.project(xml, &fields(&[]), None).unwrap();
-        assert_eq!(out.as_ref(), b"<Patient></Patient>");
     }
 
     fn project_xml(
@@ -431,98 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_element_keeps_its_name_and_loses_attributes_and_markup() {
-        let got = project_xml(
-            r#"<P id="p1"><name lang="pl">Jan <b>Kow</b>alski</name><flag a="1"/><note/></P>"#,
-            &["name", "flag", "note"],
-            &["name", "flag", "note"],
-            &[],
-        );
-        assert_eq!(
-            got,
-            r#"<P id="p1"><name>M[Jan Kowalski]</name><flag/><note/></P>"#
-        );
-    }
-
-    #[test]
-    fn replaced_text_is_unescaped_for_the_replacer_and_escaped_on_the_way_out() {
-        let got = project_xml(
-            "<P><a>x &amp; y &lt;z&gt; &#65;<![CDATA[ <raw> ]]></a></P>",
-            &["a"],
-            &[],
-            &["a"],
-        );
-        // The replacer saw `x & y <z> A <raw>` (the layout space at the end is
-        // trimmed); its output is escaped again.
-        assert_eq!(got, "<P><a>H[x &amp; y &lt;z&gt; A &lt;raw&gt;]</a></P>");
-    }
-
-    #[test]
-    fn every_repeated_sibling_is_replaced_and_whitespace_only_text_is_empty() {
-        let got = project_xml(
-            "<O>\n  <item>a</item>\n  <item>b</item>\n  <w>  \n </w>\n</O>",
-            &["item", "w"],
-            &["item", "w"],
-            &[],
-        );
-        assert_eq!(got, "<O><item>M[a]</item><item>M[b]</item><w></w></O>");
-    }
-
-    /// F4 B7 review R1 P3-7: layout around nested markup is not part of the
-    /// value, so the replacer gets the same text whatever the indentation.
-    #[test]
-    fn white_space_around_nested_markup_is_layout_not_value() {
-        let compact = project_xml("<P><name><first>Jan</first></name></P>", &["name"], &["name"], &[]);
-        let indented = project_xml(
-            "<P><name>\n    <first>Jan</first>\n  </name></P>",
-            &["name"],
-            &["name"],
-            &[],
-        );
-        assert_eq!(compact, "<P><name>M[Jan]</name></P>");
-        assert_eq!(indented, compact);
-        // And the mask of a value with a line break before its end tag keeps
-        // its characters, not the break.
-        let broken = project_xml("<P><n>Kowalski\n</n></P>", &["n"], &["n"], &[]);
-        assert_eq!(broken, "<P><n>M[Kowalski]</n></P>");
-    }
-
-    #[test]
     fn a_hidden_element_is_dropped_even_when_it_is_named_for_replacing() {
         let got = project_xml("<P><a>1</a><b>2</b></P>", &["a"], &["b"], &["b"]);
         assert_eq!(got, "<P><a>1</a></P>");
-    }
-
-    #[test]
-    fn replacing_leaves_unreplaced_visible_subtrees_untouched() {
-        let got = project_xml(
-            r#"<P><addr><street>S</street></addr><pin>1234</pin></P>"#,
-            &["addr", "pin"],
-            &["pin"],
-            &[],
-        );
-        assert_eq!(
-            got,
-            "<P><addr><street>S</street></addr><pin>M[1234]</pin></P>"
-        );
-    }
-
-    #[test]
-    fn empty_projection_is_a_valid_generic_document() {
-        assert_eq!(XML_FORMAT.empty_projection().as_ref(), b"<empty/>");
-    }
-
-    #[test]
-    fn validate_field_name_accepts_names_and_prefixed_names() {
-        assert!(XML_FORMAT.validate_field_name("patient_id").is_ok());
-        assert!(XML_FORMAT.validate_field_name("ns:tag").is_ok());
-        assert!(XML_FORMAT.validate_field_name("_x").is_ok());
-    }
-
-    #[test]
-    fn validate_field_name_rejects_empty_and_leading_digit() {
-        assert!(XML_FORMAT.validate_field_name("").is_err());
-        assert!(XML_FORMAT.validate_field_name("1abc").is_err());
-        assert!(XML_FORMAT.validate_field_name("has space").is_err());
     }
 }

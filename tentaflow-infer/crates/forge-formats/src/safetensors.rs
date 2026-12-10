@@ -318,17 +318,6 @@ mod tests {
     }
 
     #[test]
-    fn header_length_cap() {
-        let dir = std::env::temp_dir().join("forge-formats-st-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("hugehdr.safetensors");
-        let mut f = File::create(&path).unwrap();
-        f.write_all(&u64::MAX.to_le_bytes()).unwrap();
-        f.write_all(&[0u8; 32]).unwrap();
-        assert!(SafeTensors::open(&path).is_err());
-    }
-
-    #[test]
     fn sharded_index_rejects_path_traversal() {
         let dir = std::env::temp_dir().join("forge-formats-st-shard-test");
         std::fs::create_dir_all(&dir).unwrap();

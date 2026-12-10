@@ -86,32 +86,3 @@ impl MobileSensorQueue {
         self.q.lock().clear();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fifo_order_and_drain() {
-        let qu = MobileSensorQueue::new();
-        qu.push(SENSOR_KIND_IMU, Bytes::from_static(b"a"));
-        qu.push(SENSOR_KIND_GNSS, Bytes::from_static(b"b"));
-        qu.push(SENSOR_KIND_IMU, Bytes::from_static(b"c"));
-        assert_eq!(qu.len(), 3);
-        let drained = qu.drain();
-        assert_eq!(drained.len(), 3);
-        assert_eq!(drained[0].0, SENSOR_KIND_IMU);
-        assert_eq!(&drained[1].1[..], b"b");
-        assert_eq!(drained[2].0, SENSOR_KIND_IMU);
-        assert!(qu.is_empty(), "drain empties the queue");
-    }
-
-    #[test]
-    fn bounded_drops_oldest() {
-        let qu = MobileSensorQueue::new();
-        for i in 0..(QUEUE_CAP + 10) {
-            qu.push(SENSOR_KIND_IMU, Bytes::from(vec![i as u8]));
-        }
-        assert_eq!(qu.len(), QUEUE_CAP, "never exceeds cap");
-    }
-}

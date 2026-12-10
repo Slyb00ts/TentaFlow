@@ -244,12 +244,3 @@ impl TTSClient {
         &self.config.url
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_tts_client_creation() {
-        // Test wymaga TTS API key w zmiennej srodowiskowej
-        // W prawdziwych testach uzyjemy mock servera (wiremock)
-    }
-}

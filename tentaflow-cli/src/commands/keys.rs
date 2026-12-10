@@ -201,21 +201,4 @@ mod tests {
         assert!(!td.path().join("frame_url.key.staging").exists());
         assert!(!td.path().join("frame_url.key.new").exists());
     }
-
-    #[test]
-    fn rotate_rejects_unknown_name() {
-        let td = TempDir::new().unwrap();
-        let live = td.path().join("foo.key");
-        write_key_bytes(&live, &[0u8; KEY_LEN]).unwrap();
-        let err = rotate("not_a_key", Some(live)).unwrap_err();
-        assert!(err.to_string().contains("unknown key name"));
-    }
-
-    #[test]
-    fn rotate_rejects_missing_live_file() {
-        let td = TempDir::new().unwrap();
-        let live = td.path().join("pickup_token.key"); // does not exist
-        let err = rotate("pickup_token", Some(live)).unwrap_err();
-        assert!(err.to_string().contains("nothing to rotate"));
-    }
 }

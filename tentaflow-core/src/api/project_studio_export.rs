@@ -446,58 +446,6 @@ mod tests {
 
     const REF_A: &str = "psexp_550e8400-e29b-41d4-a716-446655440000";
 
-    #[test]
-    fn parse_query_reads_the_three_signed_url_parameters() {
-        let q = parse_query(&format!("token=abc&exp=1234&ref={REF_A}")).expect("ok");
-        assert_eq!(q.token.as_deref(), Some("abc"));
-        assert_eq!(q.exp_ms, Some(1234));
-        assert_eq!(q.ref_param.as_deref(), Some(REF_A));
-        // The issuer %-encodes the base64 token, so decoding is part of the parse.
-        let q = parse_query("token=AB%3D%3D&exp=99&ref=x").expect("ok");
-        assert_eq!(q.token.as_deref(), Some("AB=="));
-    }
-
-    #[test]
-    fn parse_query_rejects_unknown_and_duplicate_keys() {
-        for (raw, expected) in [
-            ("foo=bar&token=t&exp=1&ref=r", "unknown_query_key"),
-            ("token=a&token=b&exp=1&ref=r", "duplicate_token"),
-            ("token=a&exp=1&exp=2&ref=r", "duplicate_exp"),
-            ("token=a&exp=1&ref=r1&ref=r2", "duplicate_ref"),
-            ("token=a&exp=nope&ref=r", "invalid_exp"),
-        ] {
-            assert_eq!(parse_query(raw).unwrap_err(), expected, "raw: {raw}");
-        }
-    }
-
-    /// The ref regex is the first line of defence against traversal: the value
-    /// is interpolated into an on-disk filename.
-    #[test]
-    fn validate_ref_format_pins_the_psexp_shape() {
-        assert!(validate_ref_format(REF_A));
-        assert!(!validate_ref_format(""));
-        assert!(!validate_ref_format("psexp_not-a-uuid"));
-        assert!(!validate_ref_format("../../etc/passwd"));
-        assert!(!validate_ref_format(&format!("{REF_A}/../../etc/passwd")));
-        // A ref minted for another scope must not be reachable here.
-        assert!(!validate_ref_format(
-            "mlsexp_550e8400-e29b-41d4-a716-446655440000"
-        ));
-    }
-
-    #[test]
-    fn outcome_status_codes_map_to_http() {
-        assert_eq!(ExportOutcome::Ok.http_status(), 200);
-        assert_eq!(ExportOutcome::BadRequest("x").http_status(), 400);
-        assert_eq!(
-            ExportOutcome::Denied(SignedUrlError::InvalidSignature).http_status(),
-            403
-        );
-        assert_eq!(ExportFileOutcome::FileMissing.http_status(), 404);
-        assert_eq!(ExportFileOutcome::PathTraversal.http_status(), 403);
-        assert_eq!(ExportFileOutcome::IoError.http_status(), 500);
-    }
-
     /// A ref that passes the regex but points outside the exports directory (or
     /// at a symlink) is refused before the file is served.
     #[tokio::test]

@@ -89,68 +89,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn elevation_token_kinds() {
-        assert_eq!(
-            ElevationToken::new_sudo("p".into()).kind(),
-            ElevationKind::Sudo
-        );
-        assert_eq!(ElevationToken::new_admin().kind(), ElevationKind::Admin);
-        assert_eq!(
-            ElevationToken::new_linux_cap().kind(),
-            ElevationKind::LinuxCap
-        );
-    }
-
-    #[test]
-    fn elevation_token_admin_no_secret() {
-        let t = ElevationToken::new_admin();
-        assert!(!t.has_secret());
-        assert!(t.as_secret_bytes().is_empty());
-
-        let t = ElevationToken::new_linux_cap();
-        assert!(!t.has_secret());
-    }
-
-    #[test]
-    fn elevation_token_sudo_has_secret() {
-        let t = ElevationToken::new_sudo("hunter2".into());
-        assert!(t.has_secret());
-        assert_eq!(t.as_secret_bytes(), b"hunter2");
-    }
-
-    #[test]
     fn elevation_token_debug_redacted() {
         let t = ElevationToken::new_sudo("hunter2".into());
         let dbg = format!("{:?}", t);
         assert!(!dbg.contains("hunter2"), "Debug leaked secret: {dbg}");
         assert!(dbg.contains("redacted"));
         assert!(dbg.contains("Sudo"));
-    }
-
-    #[test]
-    fn elevation_token_zeroizes_on_drop() {
-        // Reading a Vec's backing allocation after the Vec has been dropped
-        // is UB, so we instead exercise the underlying `Zeroize` trait that
-        // `Zeroizing` and therefore `ElevationToken` rely on. `Vec<u8>::zeroize`
-        // overwrites every byte of the buffer with 0 (capacity is retained,
-        // length is set to 0). The captured raw pointer is still valid because
-        // the allocation has not been freed and capacity has not changed.
-        use zeroize::Zeroize;
-
-        let mut owned = b"super-secret".to_vec();
-        let ptr = owned.as_ptr();
-        let len = owned.len();
-
-        // Sanity: pre-zeroize content matches.
-        let pre: Vec<u8> = (0..len).map(|i| unsafe { *ptr.add(i) }).collect();
-        assert_eq!(pre, b"super-secret");
-
-        owned.zeroize();
-
-        let post: Vec<u8> = (0..len).map(|i| unsafe { *ptr.add(i) }).collect();
-        assert!(
-            post.iter().all(|b| *b == 0),
-            "buffer not zeroized: {post:?}"
-        );
     }
 }

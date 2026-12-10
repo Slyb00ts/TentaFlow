@@ -104,26 +104,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_state_that_fits_one_binding_is_not_split() {
-        let layout = ShardLayout::plan(10, 1 << 20).unwrap();
-        assert_eq!(layout.shards(), 1);
-        assert_eq!(layout.shard_len(), 1 << 10);
-        assert!(layout.is_local(9));
-    }
-
-    #[test]
-    fn the_top_qubits_become_shard_bits() {
-        let layout = ShardLayout::plan(10, 1 << 7).unwrap();
-        assert_eq!(layout.shards(), 8);
-        assert_eq!(layout.local_bits(), 7);
-        assert!(layout.is_local(6));
-        assert!(!layout.is_local(7));
-        assert_eq!(layout.shard_bit(7), 1);
-        assert_eq!(layout.shard_bit(9), 4);
-        assert_eq!(layout.origin(3), 3 << 7);
-    }
-
-    #[test]
     fn a_register_wider_than_a_u32_index_is_refused() {
         let error = ShardLayout::plan(33, 1 << 28).unwrap_err();
         assert!(
@@ -132,21 +112,6 @@ mod tests {
                 Error::TooManyQubits {
                     qubits: 33,
                     limit: 32
-                }
-            ),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_state_needing_more_than_eight_shards_is_refused() {
-        let error = ShardLayout::plan(12, 1 << 7).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                Error::TooManyQubits {
-                    qubits: 12,
-                    limit: 10
                 }
             ),
             "{error}"

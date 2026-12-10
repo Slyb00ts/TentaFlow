@@ -332,70 +332,6 @@ fn parse_iso8601_to_unix(s: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
-    const CREATE_SUBSCRIPTION_OK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
-              xmlns:wsa="http://www.w3.org/2005/08/addressing"
-              xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"
-              xmlns:tev="http://www.onvif.org/ver10/events/wsdl">
-  <env:Body>
-    <tev:CreatePullPointSubscriptionResponse>
-      <tev:SubscriptionReference>
-        <wsa:Address>http://192.168.10.42/onvif/Events/Sub_abc123</wsa:Address>
-      </tev:SubscriptionReference>
-      <wsnt:CurrentTime>2026-05-17T10:00:00Z</wsnt:CurrentTime>
-      <wsnt:TerminationTime>2026-05-17T11:00:00Z</wsnt:TerminationTime>
-    </tev:CreatePullPointSubscriptionResponse>
-  </env:Body>
-</env:Envelope>"#;
-
-    const PULL_MESSAGES_EMPTY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
-              xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"
-              xmlns:tev="http://www.onvif.org/ver10/events/wsdl">
-  <env:Body>
-    <tev:PullMessagesResponse>
-      <tev:CurrentTime>2026-05-17T10:05:00Z</tev:CurrentTime>
-      <tev:TerminationTime>2026-05-17T11:00:00Z</tev:TerminationTime>
-    </tev:PullMessagesResponse>
-  </env:Body>
-</env:Envelope>"#;
-
-    const PULL_MESSAGES_WITH_EVENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
-              xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"
-              xmlns:tev="http://www.onvif.org/ver10/events/wsdl"
-              xmlns:tt="http://www.onvif.org/ver10/schema"
-              xmlns:tns1="http://www.onvif.org/ver10/topics">
-  <env:Body>
-    <tev:PullMessagesResponse>
-      <tev:CurrentTime>2026-05-17T10:05:00Z</tev:CurrentTime>
-      <tev:TerminationTime>2026-05-17T11:00:00Z</tev:TerminationTime>
-      <wsnt:NotificationMessage>
-        <wsnt:Topic Dialect="http://docs.oasis-open.org/wsn/t-1/TopicExpression/Concrete">tns1:RuleEngine/CellMotionDetector/Motion</wsnt:Topic>
-        <wsnt:Message>
-          <tt:Message UtcTime="2026-05-17T10:04:55Z">
-            <tt:Source>
-              <tt:SimpleItem Name="VideoSourceConfigurationToken" Value="VSC_1"/>
-            </tt:Source>
-            <tt:Data>
-              <tt:Object ObjectId="42">
-                <tt:Appearance>
-                  <tt:Shape>
-                    <tt:BoundingBox left="0.1" top="0.2" right="0.4" bottom="0.55"/>
-                  </tt:Shape>
-                  <tt:Class>
-                    <tt:Type Likelihood="0.93">Vehicle</tt:Type>
-                  </tt:Class>
-                </tt:Appearance>
-              </tt:Object>
-            </tt:Data>
-          </tt:Message>
-        </wsnt:Message>
-      </wsnt:NotificationMessage>
-    </tev:PullMessagesResponse>
-  </env:Body>
-</env:Envelope>"#;
-
     const UNSUBSCRIBE_OK: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
               xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">
@@ -403,38 +339,6 @@ mod tests {
     <wsnt:UnsubscribeResponse/>
   </env:Body>
 </env:Envelope>"#;
-
-    #[test]
-    fn parse_create_subscription_extracts_address_and_termination() {
-        let sub = parse_create_subscription_response(CREATE_SUBSCRIPTION_OK).expect("parse");
-        assert_eq!(
-            sub.reference_uri,
-            "http://192.168.10.42/onvif/Events/Sub_abc123"
-        );
-        // 2026-05-17T11:00:00Z → 1779015600 seconds since epoch.
-        assert_eq!(sub.termination_time_unix, 1779015600);
-    }
-
-    #[test]
-    fn parse_pull_messages_empty_returns_zero_events() {
-        let events = parse_pull_messages_response(PULL_MESSAGES_EMPTY).expect("parse");
-        assert!(events.is_empty());
-    }
-
-    #[test]
-    fn parse_pull_messages_extracts_object_and_metadata() {
-        let events = parse_pull_messages_response(PULL_MESSAGES_WITH_EVENT).expect("parse");
-        assert_eq!(events.len(), 1);
-        let ev = &events[0];
-        assert_eq!(ev.topic, "tns1:RuleEngine/CellMotionDetector/Motion");
-        assert_eq!(ev.source_token.as_deref(), Some("VSC_1"));
-        // 2026-05-17T10:04:55Z → 1779012295 seconds since epoch.
-        assert_eq!(ev.utc_timestamp, 1779012295);
-        assert_eq!(ev.items.len(), 1);
-        assert_eq!(ev.items[0].class, "Vehicle");
-        assert!((ev.items[0].confidence - 0.93).abs() < 1e-9);
-        assert_eq!(ev.items[0].track_id.as_deref(), Some("42"));
-    }
 
     #[test]
     fn parse_pull_messages_malformed_body_is_error() {

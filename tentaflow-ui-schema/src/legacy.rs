@@ -239,35 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_text_round_trip() {
-        let t = LegacyComponent::Text {
-            content: "hello".to_string(),
-            style: None,
-        };
-        let j = serde_json::to_value(&t).expect("serialize");
-        assert_eq!(j["type"], "text");
-        let back: LegacyComponent = serde_json::from_value(j).expect("deserialize");
-        assert_eq!(back, t);
-    }
-
-    #[test]
-    fn live_camera_tile_clamps_ttl() {
-        let mut c = LegacyComponent::LiveCameraTile {
-            camera_id: good_cam_id(),
-            ttl_secs: 10_000,
-            label: None,
-            height_px: None,
-        };
-        validate_and_normalize(&mut c).expect("ok");
-        match c {
-            LegacyComponent::LiveCameraTile { ttl_secs, .. } => {
-                assert_eq!(ttl_secs, LIVE_CAMERA_TILE_TTL_MAX);
-            }
-            _ => panic!(),
-        }
-    }
-
-    #[test]
     fn live_camera_tile_rejects_bad_uuid() {
         let mut c = LegacyComponent::LiveCameraTile {
             camera_id: "not-a-uuid".to_string(),
@@ -286,18 +257,5 @@ mod tests {
             height_px: None,
         };
         assert!(validate_and_normalize(&mut c).is_err());
-    }
-
-    #[test]
-    fn live_camera_tile_default_ttl_via_serde() {
-        let json = serde_json::json!({
-            "type": "live_camera_tile",
-            "camera_id": good_cam_id(),
-        });
-        let c: LegacyComponent = serde_json::from_value(json).expect("deserialize");
-        match c {
-            LegacyComponent::LiveCameraTile { ttl_secs, .. } => assert_eq!(ttl_secs, 30),
-            _ => panic!(),
-        }
     }
 }

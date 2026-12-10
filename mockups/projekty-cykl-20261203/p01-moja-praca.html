@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Moja praca (P01)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p01.css?v=1">
+</head>
+<body class="pj-page" data-rola-default="pm">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P01</span><h2>Moja praca</h2>
+    <div class="desc">Układ według funkcji osoby: u góry „Na dziś” (najwyżej 5 pozycji z terminem i zegarem), pod spodem kolejki funkcji. Klik w pozycję otwiera panel kontekstu.</div>
+    <!-- mockup only: the signed-in person changes with the function (?rola=) -->
+    <nav class="pj-scenes" aria-label="Funkcja (tylko mockup)">
+      <span class="pj-scenes-label">Rola</span>
+      <a href="?rola=pm" data-rola-set="pm">PM · AK</a>
+      <a href="?rola=dev" data-rola-set="dev">Developer · MN</a>
+      <a href="?rola=tester" data-rola-set="tester">Tester · EW</a>
+      <a href="?rola=security" data-rola-set="security">Security · JM</a>
+      <a href="?rola=release" data-rola-set="release">Release · KD</a>
+      <a href="?rola=koordynator" data-rola-set="koordynator">Koordynator · RK</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the context panel starts closed here: nothing is selected until a position is clicked -->
+        <div class="pj-shell" data-side="open" data-side-auto="mid" data-ctx="closed" data-nav="moja-praca" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Moja praca" data-home-icon="check-square"></div>
+            <!-- view toolbar: function switch (only for people with several functions), project chip, search, the primary action of the function -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p01="fn" role="group" aria-label="Funkcja" hidden></div>
+              <div class="pj-fchips" data-p01="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p01="search" placeholder="Szukaj w mojej pracy" aria-label="Szukaj w mojej pracy" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p01="today">czwartek 03.12 · 10:30</span>
+              <span data-p01="primary"></span>
+            </div>
+            <div class="pj-body">
+              <div class="p01" data-p01="body">
+                <section class="p01-today" aria-label="Na dziś">
+                  <header class="p01-head"><h3>Na dziś</h3><span class="pj-muted" data-p01="today-sub"></span></header>
+                  <div class="p01-strip" data-p01="strip"></div>
+                </section>
+                <div class="p01-queues" data-p01="queues"></div>
+              </div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p01.js?v=1"></script>
+</body>
+</html>

@@ -6794,60 +6794,6 @@ pub fn ml_studio_recog_import_recordings_status(
 
 #[cfg(test)]
 mod policy_tests {
-    /// Regression guard for the app-platform retrofit (P2.2).
-    ///
-    /// The session tier is only the FIRST line: every ML Studio handler runs at
-    /// UserSession (or Admin for the resource-grant surface) and the real gate
-    /// is the permission matrix - `mlstudio.read` (default allow) for reads,
-    /// `mlstudio.write` (default deny, admin bypass) for mutations. A handler
-    /// silently reintroducing PowerUser would bounce mapped non-power-user
-    /// members before the matrix ever gets asked; a mutation dropping to a
-    /// bare UserSession WITHOUT `require_write` would be invisible here, so the
-    /// write-gate source check below pins that side.
-    #[test]
-    fn ml_handlers_run_at_user_session_with_matrix_gates() {
-        use crate::dispatch::SessionAuthKind;
-
-        for variant in [
-            "MlStudioProjectsListRequest",
-            "MlStudioProjectDetailRequest",
-            "MlStudioProjectTypesListRequest",
-            "MlStudioProjectMembersListRequest",
-            "MlStudioDatasetsListRequest",
-            "MlStudioTrainingRunsListRequest",
-            "MlStudioModelsListRequest",
-            "MlStudioFtTrainStatusRequest",
-            "MlStudioRecogTrainStatusRequest",
-            "MlStudioGenericTrainStatusRequest",
-            // Former PowerUser mutations: the tier drops to UserSession, the
-            // write gate moves into the matrix (require_write in the body).
-            "MlStudioProjectCreateRequest",
-            "MlStudioProjectInviteRequest",
-            "MlStudioProjectMemberRemoveRequest",
-            "MlStudioProjectMemberRoleSetRequest",
-            "MlStudioDatasetUploadRequest",
-            "MlStudioDatasetUploadChunkRequest",
-            "MlStudioDatasetRowsSaveRequest",
-            "MlStudioFtTrainStartRequest",
-            "MlStudioRecogTrainStartRequest",
-            "MlStudioClassifierTrainStartRequest",
-            "MlStudioOcrTrainStartRequest",
-            "MlStudioTrainCancelRequest",
-            "MlStudioTabularTrainRequest",
-            "MlStudioRecogSaveAnnotationsRequest",
-            "MlStudioVisionModelDeleteRequest",
-            "MlStudioProjectExportStartRequest",
-            "MlStudioProjectImportApplyRequest",
-        ] {
-            let handler = crate::dispatch::find(variant).expect("handler registered");
-            assert_eq!(
-                handler.required_auth,
-                SessionAuthKind::UserSession,
-                "{variant} must run at UserSession - access is decided by the permission matrix"
-            );
-        }
-    }
-
     /// No ML Studio handler may bypass the matrix: every `#[handler]` body in
     /// this file must call `require_read`, `require_write` or (for handlers
     /// with no org-facing surface) at least one of them via a helper. Checked

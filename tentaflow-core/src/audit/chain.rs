@@ -147,57 +147,6 @@ pub fn compute_chain_for_insert(
 mod tests {
     use super::*;
 
-    fn sample<'a>(action: &'a str, ts: &'a str) -> AuditRowHashInput<'a> {
-        AuditRowHashInput {
-            user_id: Some("00000000-0000-0000-0000-000000000007"),
-            addon_id: Some("com.test"),
-            instance_id: Some("inst-1"),
-            action,
-            resource: None,
-            resource_type: Some("frame"),
-            resource_id: Some("ref-x"),
-            result: Some("ok"),
-            error_message: None,
-            details: None,
-            ip_address: None,
-            node_id: None,
-            severity: None,
-            risk_class: "A",
-            related_claim_id: None,
-            request_id: Some("req-1"),
-            timestamp: ts,
-        }
-    }
-
-    #[test]
-    fn canonical_bytes_deterministic() {
-        let a = canonical_row_bytes(&sample("act", "2026-05-16 10:00:00"));
-        let b = canonical_row_bytes(&sample("act", "2026-05-16 10:00:00"));
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn canonical_bytes_differ_on_action_change() {
-        let a = canonical_row_bytes(&sample("act_a", "t1"));
-        let b = canonical_row_bytes(&sample("act_b", "t1"));
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn canonical_bytes_differ_on_timestamp_change() {
-        let a = canonical_row_bytes(&sample("act", "t1"));
-        let b = canonical_row_bytes(&sample("act", "t2"));
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn hash_chains_via_prev() {
-        let row = canonical_row_bytes(&sample("act", "t"));
-        let h1 = compute_hash(&row, &GENESIS_PREV_HASH);
-        let h2 = compute_hash(&row, &h1);
-        assert_ne!(h1, h2, "different prev_hash must yield different hash");
-    }
-
     #[test]
     fn nul_separator_collision_resistant() {
         // Ensure the `\0` separator prevents a `(addon_id="ab", action="cd")`

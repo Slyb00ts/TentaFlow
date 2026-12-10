@@ -1,0 +1,102 @@
+/* ===== File: p33.css - P33 Finanse: KPIs, plan versus actual bars, baseline card, invoice schedule along the acceptance milestones, cost and invoice tables, dimmed state ===== */
+/* Only what pj.css does not give; colours come from the tokens. */
+.p33-meta { display: inline-flex; align-items: center; gap: 5px; }
+@container pjwork (max-width: 900px) { .p33-meta { display: none; } }
+@container pjwork (max-width: 700px) { .p33-seg-l { display: none; } }
+
+.p33-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p33-page { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 24px; max-width: 1240px; }
+.p33-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.p33-kpis .pj-kpi { padding: 10px 13px; }
+.p33-kpis .pj-kpi-value { font-size: 24px; }
+.p33-kpis .pj-kpi-value small { font-size: 12px; }
+@container pjwork (max-width: 940px) { .p33-kpis .pj-kpi-value { font-size: 19px; } .p33-kpis .pj-kpi-sub { white-space: normal; line-height: 1.35; } }
+@container pjwork (max-width: 640px) { .p33-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.p33-small { font-size: 12px; }
+.p33-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; }
+@container pjwork (max-width: 900px) { .p33-grid { grid-template-columns: minmax(0, 1fr); } }
+.p33-card { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); min-width: 0; }
+.p33-card > header { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.p33-card > header > .icon { width: 14px; height: 14px; color: var(--accent-2); }
+.p33-why { display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
+.p33-why .icon { width: 13px; height: 13px; flex-shrink: 0; margin-top: 2px; }
+
+/* Plan versus actual: one bar per figure on a shared scale (transform only) */
+.p33-bars { display: flex; flex-direction: column; gap: 9px; }
+.p33-bar { display: grid; grid-template-columns: 150px minmax(0, 1fr) 150px; align-items: center; gap: 10px; font-size: 12px; }
+@container pjwork (max-width: 640px) { .p33-bar { grid-template-columns: 110px minmax(0, 1fr) 110px; } }
+.p33-bar-l { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p33-bar-track { position: relative; height: 10px; border-radius: 5px; background: var(--bg-3); overflow: hidden; }
+.p33-bar-track i { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(var(--p, 0)); border-radius: 5px; background: var(--accent-1); transition: transform var(--dur-slow) var(--ease); }
+.p33-bar-track i.is-rev { background: var(--success); }
+.p33-bar-track i.is-plan { background: var(--info); }
+.p33-bar-track i.is-soft { opacity: .5; }
+.p33-bar-track i.is-ok { background: var(--success); }
+.p33-bar-track i.is-warn { background: var(--warning); }
+.p33-bar-track i.is-fc { background: repeating-linear-gradient(135deg, var(--warning) 0 6px, color-mix(in srgb, var(--warning) 55%, transparent) 6px 12px); }
+.p33-bar-v { display: flex; flex-direction: column; align-items: flex-end; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p33-bar-v small { font-size: 11px; font-weight: 600; color: var(--warning); }
+
+.p33-kinds { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--pj-line); }
+.p33-kinds .pj-sec-title { margin: 6px 0 0; }
+.p33-stack { display: flex; height: 8px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--bg-3); }
+.p33-stack i { display: block; height: 100%; }
+.p33-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--text-3); }
+.p33-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.p33-legend i { width: 8px; height: 8px; border-radius: 2px; }
+.p33-legend b { color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* Invoice schedule along the acceptance milestones */
+.p33-sched { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
+@container pjwork (max-width: 760px) { .p33-sched { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+.p33-step { position: relative; display: flex; flex-direction: column; gap: 8px; padding-right: 14px; }
+.p33-step::after { content: ''; position: absolute; left: 34px; right: 6px; top: 13px; height: 2px; background: var(--border); }
+.p33-step:last-child::after { display: none; }
+.p33-step.is-done::after { background: var(--success); }
+.p33-step-dot { position: relative; z-index: 1; flex: 0 0 28px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border-hover); background: var(--bg-2); color: var(--text-2); }
+.p33-step-dot .icon { width: 13px; height: 13px; }
+.p33-step.is-done .p33-step-dot { border-color: var(--success); color: var(--success); }
+.p33-step-b { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; }
+@container pjwork (max-width: 760px) { .p33-step { flex-direction: row; } .p33-step::after { display: none; } }
+.p33-step-t { font-weight: 700; color: var(--text); cursor: default; }
+.p33-inv { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease); }
+.p33-inv:hover { border-color: var(--border-hover); }
+.p33-inv b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.p33-inv span:not(.st) { font-size: 11px; color: var(--text-3); }
+
+/* Tables */
+.p33-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p33-table .is-act { width: 36px; text-align: right; }
+.p33-table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; font-weight: 700; color: var(--text); }
+.p33-row { cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.p33-row:hover td { background: var(--pj-hover); }
+.p33-row.is-active td { background: var(--pj-tint); }
+.p33-row.is-active td:first-child { box-shadow: inset 2px 0 0 var(--accent-1); }
+.p33-row:focus-visible { outline: 2px solid var(--accent-1); outline-offset: -2px; }
+.p33-mini { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@container pjwork (max-width: 700px) { .p33-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.p33-mini > div { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.p33-mini b { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.p33-trow { cursor: default; min-height: 40px; }
+.p33-trow:hover { background: transparent; }
+
+/* Without Rozliczenia: a skeleton under a dimmed layer and the reason in the middle */
+.p33-dim { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.p33-dim-bg { position: absolute; inset: 0; padding: 14px 16px; opacity: .35; pointer-events: none; }
+.p33-skel { display: flex; flex-direction: column; gap: 14px; max-width: 1240px; }
+.p33-skel-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.p33-skel-row:nth-child(2) { grid-template-columns: 1.35fr 1fr; }
+.p33-skel i { display: block; border-radius: var(--radius); background: var(--bg-3); }
+.p33-skel-kpi { height: 78px; }
+.p33-skel-card { height: 260px; }
+.p33-skel-wide { height: 150px; }
+.p33-dim-box { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: min(480px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 24px; border-radius: var(--radius-lg); text-align: center; }
+.p33-dim-box b { font-size: 15px; }
+.p33-dim-box p { font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.p33-dim-box .pj-actions { justify-content: center; margin-top: 4px; }
+.p33-dim-ico { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--bg-3); color: var(--text-3); }
+.p33-dim-ico .icon { width: 18px; height: 18px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .p33-bar-track i, .p33-row, .p33-inv { transition: none; }
+}

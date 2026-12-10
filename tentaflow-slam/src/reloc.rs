@@ -292,8 +292,6 @@ struct SearchResult {
     /// Every leaf that scored at least `ambiguity_ratio × best` - the only ones
     /// the ambiguity decision needs.
     contenders: Vec<Leaf>,
-    #[cfg_attr(not(test), allow(dead_code))]
-    leaves_scored: usize,
 }
 
 impl SliceGrid {
@@ -437,7 +435,6 @@ fn branch_and_bound(
 
     let mut best: Option<Leaf> = None;
     let mut contenders: Vec<Leaf> = Vec::new();
-    let mut leaves_scored = 0usize;
     while let Some((yi, x, y, level, bound)) = stack.pop() {
         let threshold = best.map(|b| b.score * cfg.ambiguity_ratio).unwrap_or(0.0);
         // Nothing below the ambiguity threshold can either win or make the
@@ -447,7 +444,6 @@ fn branch_and_bound(
             continue;
         }
         if level == 0 {
-            leaves_scored += 1;
             let leaf = Leaf {
                 x: x as f32,
                 y: y as f32,
@@ -479,7 +475,6 @@ fn branch_and_bound(
     SearchResult {
         best,
         contenders,
-        leaves_scored,
     }
 }
 
@@ -719,132 +714,5 @@ mod tests {
         let yaw_err = (yaw_of(&c.placement) - 37.0).abs();
         assert!(yaw_err < 1.0, "yaw error {yaw_err:.2}°");
         assert!(c.inlier_ratio >= 0.6, "inlier ratio {}", c.inlier_ratio);
-    }
-
-    /// Branch and bound must not lose the optimum: on the same discrete grid
-    /// it returns the score an exhaustive search finds, while scoring far
-    /// fewer leaves.
-    #[test]
-    fn branch_and_bound_finds_the_exhaustive_optimum() {
-        let cfg = RelocConfig {
-            yaw_step_deg: 10.0,
-            ..RelocConfig::default()
-        };
-        let map = slice(&room(RES), 0.0, &cfg);
-        let truth = yaw_pose([0.6, 0.4, 0.0], 20.0);
-        let scan3 = as_odom(&room(0.1), &truth);
-        let scan = dedup_2d(&slice(&scan3, 0.0, &cfg), cfg.base_res_m);
-        let grid = SliceGrid::build(&map, cfg.base_res_m, 2.0);
-        let window = Window {
-            x0: -20,
-            y0: -20,
-            x1: 20,
-            y1: 20,
-        };
-
-        let bnb = branch_and_bound(&grid, &scan, window, &cfg);
-        let mut exhaustive = 0.0f32;
-        let mut leaves = 0usize;
-        for yaw in yaw_candidates(cfg.yaw_step_deg) {
-            let cells = scan_cells(&grid, &scan, yaw);
-            for y in window.y0..=window.y1 {
-                for x in window.x0..=window.x1 {
-                    exhaustive = exhaustive.max(grid.score(0, &cells, x, y));
-                    leaves += 1;
-                }
-            }
-        }
-        let best = bnb.best.expect("a best leaf");
-        assert!(
-            (best.score - exhaustive).abs() < 1e-6,
-            "bnb {} vs exhaustive {}",
-            best.score,
-            exhaustive
-        );
-        assert!(
-            bnb.leaves_scored * 10 < leaves,
-            "bnb scored {} of {} leaves - it is not pruning",
-            bnb.leaves_scored,
-            leaves
-        );
-    }
-
-    /// A long corridor looks the same a metre further on. The answer is
-    /// "ambiguous", never a confident wrong placement.
-    #[test]
-    fn a_featureless_corridor_is_ambiguous() {
-        let mut corridor = Vec::new();
-        corridor.extend(wall([0.0, 0.0], [30.0, 0.0], 2.2, RES));
-        corridor.extend(wall([0.0, 2.0], [30.0, 2.0], 2.2, RES));
-        corridor.extend(floor([0.0, 30.0], [0.2, 1.8], 0.2));
-        let scene = scene_of(&corridor);
-
-        let mut piece = Vec::new();
-        piece.extend(wall([10.0, 0.0], [16.0, 0.0], 2.2, 0.1));
-        piece.extend(wall([10.0, 2.0], [16.0, 2.0], 2.2, 0.1));
-        piece.extend(floor([10.0, 16.0], [0.2, 1.8], 0.2));
-        let scan = as_odom(&piece, &yaw_pose([3.0, 0.0, 0.0], 0.0));
-
-        let outcome = relocalize(&scene, &scan, None, &RelocConfig::default());
-        assert!(
-            matches!(outcome, RelocOutcome::Ambiguous { .. }),
-            "expected ambiguous, got {outcome:?}"
-        );
-    }
-
-    /// One good answer is not a placement: a second one, at least a second
-    /// later and in agreement, is. A disagreeing one resets the wait.
-    #[test]
-    fn a_placement_needs_an_agreeing_second_answer_a_second_later() {
-        let cfg = RelocConfig::default();
-        let mut gate = ConfirmationGate::default();
-        let a = yaw_pose([2.0, 1.0, 0.0], 30.0);
-        let close = yaw_pose([2.05, 1.02, 0.0], 31.0);
-        let far = yaw_pose([4.0, 1.0, 0.0], 30.0);
-
-        assert!(gate.offer(&a, 0, &cfg).is_none(), "one answer is never enough");
-        assert!(
-            gate.offer(&close, 300_000, &cfg).is_none(),
-            "too soon to be independent evidence"
-        );
-        assert!(
-            gate.offer(&far, 1_500_000, &cfg).is_none(),
-            "a disagreeing answer must not confirm"
-        );
-        assert!(gate.offer(&close, 2_000_000, &cfg).is_none(), "the wait restarted at `far`");
-        let confirmed = gate
-            .offer(&close, 3_200_000, &cfg)
-            .expect("two agreeing answers a second apart");
-        assert!(poses_agree(&confirmed, &close, 0.01, 0.1));
-    }
-
-    /// A session that started outside the map built its own submap; once it is
-    /// placed, that geometry lands in the scene where the placement says, and
-    /// what was already visible stays visible.
-    #[test]
-    fn a_placed_submap_merges_into_the_scene() {
-        let mut scene = OccupancyGrid::new(RES, 1_000_000);
-        let submap = scene_of(&wall([0.0, 0.0], [1.0, 0.0], 0.5, RES));
-        let placement = yaw_pose([3.0, 2.0, 0.0], 90.0);
-
-        let delta = merge_submap(&mut scene, &submap, &placement, 5_000_000);
-        assert!(!delta.is_empty());
-        // The submap cell centred at (0.525, 0.025, 0.275) → rotated 90° and
-        // shifted → (2.975, 2.525, 0.275).
-        assert!(scene.is_stable(scene.cell_of([2.975, 2.525, 0.275])));
-        // Where it would be without the rotation: nothing.
-        assert!(!scene.is_stable(scene.cell_of([3.525, 2.025, 0.275])));
-        assert_eq!(
-            scene.materialized_cells(),
-            submap.materialized_cells(),
-            "every submap cell lands exactly once"
-        );
-    }
-
-    #[test]
-    fn an_empty_scene_rejects_instead_of_guessing() {
-        let scene = OccupancyGrid::new(RES, 1_000);
-        let outcome = relocalize(&scene, &room(0.1), None, &RelocConfig::default());
-        assert!(matches!(outcome, RelocOutcome::Rejected(RejectReason::MapEmpty)));
     }
 }

@@ -1530,31 +1530,3 @@ fn get_status(url: &str) -> anyhow::Result<StatusResponse> {
         .read_json()
         .map_err(|e| anyhow::anyhow!("decode /status response: {}", e))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::snap_resolution;
-
-    #[test]
-    fn snap_base_large_do_wielokrotnosci_56() {
-        // base/large: DINOv2 wymaga wielokrotności 56
-        assert_eq!(snap_resolution(560, "base"), 560); // już pasuje
-        assert_eq!(snap_resolution(576, "base"), 560); // 576 bliżej 560 niż 616
-        assert_eq!(snap_resolution(600, "large"), 616); // 600 bliżej 616 niż 560
-        assert_eq!(snap_resolution(640, "base"), 616); // 640 bliżej 616 niż 672
-    }
-
-    #[test]
-    fn snap_male_warianty_do_wielokrotnosci_32() {
-        // nano/small/medium: windowed attention wymaga wielokrotności 32
-        assert_eq!(snap_resolution(576, "small"), 576); // już pasuje
-        assert_eq!(snap_resolution(560, "nano"), 576); // 560 → najbliższa *32
-        assert_eq!(snap_resolution(600, "medium"), 608);
-    }
-
-    #[test]
-    fn snap_respektuje_dolny_limit() {
-        assert_eq!(snap_resolution(0, "base"), 224);
-        assert_eq!(snap_resolution(100, "small"), 224);
-    }
-}

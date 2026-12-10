@@ -1492,16 +1492,6 @@ impl AckPlanner {
         self.unresolved.push_back(tag);
     }
 
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.unresolved.is_empty()
-    }
-
-    #[cfg(test)]
-    pub fn clear(&mut self) {
-        self.unresolved.clear();
-    }
-
     /// Resolves `tags` (in the order the pump hands them over).
     pub fn plan(&mut self, tags: &[u64]) -> Vec<AckOp> {
         if tags.is_empty() {

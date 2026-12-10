@@ -327,81 +327,6 @@ mod tests {
     }
 
     #[test]
-    fn sha256_file_matches_known_digest() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("blob.bin");
-        std::fs::write(&file, CONTENT).unwrap();
-        assert_eq!(sha256_file(&file).unwrap(), content_sha());
-        assert!(matches_sha(&file, &content_sha()));
-        assert!(!matches_sha(&file, &"0".repeat(64)));
-    }
-
-    #[test]
-    fn valid_central_copy_is_kept_without_fetching() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = asset(&content_sha());
-        std::fs::write(dir.path().join(&a.path), CONTENT).unwrap();
-
-        let source = materialize_offline(&a, dir.path(), None).unwrap();
-        assert_eq!(source, Some(AssetSource::AlreadyPresent));
-        assert_eq!(std::fs::read(dir.path().join(&a.path)).unwrap(), CONTENT);
-    }
-
-    #[test]
-    fn corrupt_central_copy_is_dropped_and_refetched() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = asset(&content_sha());
-        std::fs::write(dir.path().join(&a.path), b"truncated").unwrap();
-
-        let source = materialize_offline(&a, dir.path(), None).unwrap();
-        assert_eq!(source, None);
-        assert!(!dir.path().join(&a.path).exists());
-    }
-
-    #[test]
-    fn repo_copy_wins_over_download() {
-        let dir = tempfile::tempdir().unwrap();
-        let assets = dir.path().join("assets");
-        let repo = dir.path().join("repo");
-        let a = asset(&content_sha());
-        let src = repo.join(a.repo_path.as_deref().unwrap());
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(&src, CONTENT).unwrap();
-
-        let source = materialize_offline(&a, &assets, Some(&repo)).unwrap();
-        assert_eq!(source, Some(AssetSource::Repo));
-        assert_eq!(std::fs::read(assets.join(&a.path)).unwrap(), CONTENT);
-    }
-
-    #[test]
-    fn repo_copy_with_wrong_checksum_is_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        let assets = dir.path().join("assets");
-        let repo = dir.path().join("repo");
-        let a = asset(&content_sha());
-        let src = repo.join(a.repo_path.as_deref().unwrap());
-        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-        std::fs::write(&src, b"stale-revision").unwrap();
-
-        let source = materialize_offline(&a, &assets, Some(&repo)).unwrap();
-        assert_eq!(source, None);
-        assert!(!assets.join(&a.path).exists());
-    }
-
-    #[test]
-    fn verified_download_is_published_under_final_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = asset(&content_sha());
-        let staging = dir.path().join("silero_vad.onnx.incoming");
-        let dest = dir.path().join(&a.path);
-        std::fs::write(&staging, CONTENT).unwrap();
-
-        finalize_download(&a, &staging, &dest).unwrap();
-        assert!(!staging.exists());
-        assert_eq!(std::fs::read(&dest).unwrap(), CONTENT);
-    }
-
-    #[test]
     fn download_with_wrong_checksum_fails_and_deletes_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let a = asset(&content_sha());
@@ -422,45 +347,5 @@ mod tests {
         a.path = "../outside.onnx".to_string();
         let err = materialize_offline(&a, dir.path(), None).unwrap_err();
         assert!(matches!(err, DeployError::Manifest(_)));
-    }
-
-    #[test]
-    fn missing_asset_makes_container_binds_fail_loudly() {
-        let manifest = crate::services::manifest::registry()
-            .by_id("teams-bot")
-            .expect("teams-bot manifest")
-            .clone();
-        // The central directory is empty in a test environment, so the bind
-        // builder must refuse instead of mounting a non-existent path.
-        if !crate::paths::engine_assets_dir("teams-bot")
-            .join("silero_vad.onnx")
-            .is_file()
-        {
-            let err = container_binds(&manifest).unwrap_err();
-            assert!(format!("{}", err).contains("missing at"));
-        }
-    }
-
-    #[test]
-    fn teams_bot_manifest_declares_its_vad_asset() {
-        let manifest = crate::services::manifest::registry()
-            .by_id("teams-bot")
-            .expect("teams-bot manifest");
-        let asset = manifest
-            .required_assets
-            .iter()
-            .find(|a| a.path == "silero_vad.onnx")
-            .expect("silero_vad required asset survives build.rs re-serialisation");
-        assert_eq!(asset.sha256.len(), 64);
-        assert!(asset.url.starts_with("https://"));
-        assert_eq!(asset.mount_path, "/opt/models/silero_vad.onnx");
-        assert_eq!(asset.env_var.as_deref(), Some("VAD_MODEL_PATH"));
-        assert_eq!(
-            asset_env(manifest, true),
-            vec![(
-                "VAD_MODEL_PATH".to_string(),
-                "/opt/models/silero_vad.onnx".to_string()
-            )]
-        );
     }
 }

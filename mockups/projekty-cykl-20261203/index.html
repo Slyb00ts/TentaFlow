@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty: cykl życia oprogramowania i praca z klientami · Mockupy</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<style>
+  /* index page only: groups of screen cards with scene links */
+  body { padding-bottom: 40px; }
+  .intro .lead code { font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: var(--accent-2); white-space: nowrap; }
+  .intro .lead b { color: var(--text); }
+  .intro .docs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .grp { margin-bottom: 30px; }
+  .grp-title { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--accent-2); font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .grp-title .ln { flex: 1; height: 1px; background: var(--border); margin-left: 6px; }
+  .index-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .card { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px 16px; display: flex; flex-direction: column; gap: 4px; transition: border-color .12s; }
+  .card:hover { border-color: var(--border-hover); }
+  .card .id { font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--accent-2); }
+  .card h3 { font-size: 14px; font-weight: 800; }
+  .card h3 a { color: var(--text); }
+  .card h3 a:hover { color: var(--accent-2); }
+  .card p { font-size: 12px; color: var(--text-3); line-height: 1.55; }
+  .card .scenes { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 4px 6px; font: 500 11px/1.6 'JetBrains Mono', ui-monospace, monospace; }
+  .card .scenes a { padding: 1px 7px; border-radius: 5px; background: var(--bg-3); color: var(--text-2); }
+  .card .scenes a:hover { color: var(--text); background: var(--bg-card-hover); }
+  .card .scenes i { font-style: normal; color: var(--text-3); padding: 1px 0; }
+  .card.is-ref { border-color: color-mix(in srgb, var(--accent-1) 45%, var(--border)); }
+  .card .ref { align-self: flex-start; margin-top: 2px; font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 8px; color: var(--accent-2); background: var(--accent-glow); }
+  @media (max-width: 1000px) { .index-grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 620px) { .index-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="intro">
+  <h1>Projekty · cykl życia oprogramowania i praca z klientami (2026-12)</h1>
+  <p class="lead">
+    Nowy projekt modułu <b>Projekty</b> w TentaFlow: każdy projekt ma typ i włącza potrzebne moduły, od Danych i Chatu po
+    wydania, bezpieczeństwo, zgodność CRA i umowy SLA z klientami. Wspólna historia to firma <b>Solutio sp. z o.o.</b> z dwoma
+    produktami, <b>Solutio (NextApp)</b> i <b>TentaFlow</b>, trzema klientami i dniem <b>czwartek 03.12.2026, 10:30</b>; wszystkie
+    liczby pochodzą z jednego pliku danych. Szkielet jest ten sam co w Notatkach 2.0: cały ekran pracuje, panele zwijają się
+    i zapamiętują szerokość, elementy pływające są czytelne nad treścią. Sceny ekranów to parametr <code>?scene=</code>
+    (P01: <code>?rola=</code>), a <code>?reset=1</code> zapomina zapamiętany układ.
+  </p>
+  <div class="docs">
+    <a class="btn btn-sm" href="SPEC.md"><svg class="icon"><use href="#i-file-text"/></svg>SPEC.md - kontrakt zestawu</a>
+    <a class="btn btn-sm" href="procesy/README.md"><svg class="icon"><use href="#i-workflow"/></svg>procesy/README.md - procedury BPMN</a>
+    <a class="btn btn-sm" href="../../docs/PROJEKTY_ZALOZENIA.md"><svg class="icon"><use href="#i-book"/></svg>docs/PROJEKTY_ZALOZENIA.md - założenia</a>
+  </div>
+</div>
+
+<div class="screen">
+  <div class="grp">
+    <div class="grp-title">Praca<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card is-ref"><div class="id">P01</div><h3><a href="p01-moja-praca.html">Moja praca</a></h3><span class="ref">ekran wzorcowy</span><p>Układ według funkcji osoby: „Na dziś” (najwyżej 5 pozycji z terminem i zegarem), pod spodem kolejki funkcji wypełniające ekran. Przełącznik funkcji dla osób z kilkoma funkcjami.</p>
+        <div class="scenes"><i>?rola=</i><a href="p01-moja-praca.html?rola=pm">pm</a><a href="p01-moja-praca.html?rola=dev">dev</a><a href="p01-moja-praca.html?rola=tester">tester</a><a href="p01-moja-praca.html?rola=security">security</a><a href="p01-moja-praca.html?rola=release">release</a><a href="p01-moja-praca.html?rola=koordynator">koordynator</a></div></div>
+      <div class="card"><div class="id">P02</div><h3><a href="p02-projekty.html">Projekty (portfel)</a></h3><p>Tabela wszystkich projektów: szablon (etykieta), klient (pole drugorzędne), moduły, zdrowie jednym zdaniem, następny kamień milowy, PM. Grupowanie według szablonu, klienta albo działu. „Nowy projekt” i „Nowy podprojekt” otwierają kreator P35.</p>
+        <div class="scenes"><i>?scene=</i><a href="p02-projekty.html">domyślna</a><a href="p02-projekty.html?scene=przenies">przenies</a><a href="p02-projekty.html?scene=zakoncz">zakoncz</a><a href="p02-projekty.html?scene=archiwizuj">archiwizuj</a><a href="p02-projekty.html?scene=archiwum">archiwum</a><a href="p02-projekty.html?scene=import">import</a></div></div>
+      <div class="card is-ref"><div class="id">P03</div><h3><a href="p03-dane.html">Dane</a></h3><span class="ref">ekran wzorcowy · wzór tabeli</span><p>Jedna tabela elementów projektu: chipy filtrów, streszczenie po najechaniu, panel elementu z zakładkami, dodawanie przez upuszczenie z postępem w wierszu, akcje zbiorcze.</p>
+        <div class="scenes"><i>?scene=</i><a href="p03-dane.html?scene=domyslna">domyslna</a><a href="p03-dane.html?scene=podglad">podglad</a><a href="p03-dane.html?scene=dodawanie">dodawanie</a><a href="p03-dane.html?scene=bledy">bledy</a><a href="p03-dane.html?scene=repo">repo</a><a href="p03-dane.html?scene=wiedza">wiedza</a><a href="p03-dane.html?scene=przetwarzanie">przetwarzanie</a><a href="p03-dane.html?scene=openapi">openapi</a><a href="p03-dane.html?scene=szukaj">szukaj</a><a href="p03-dane.html?scene=graf">graf</a><a href="p03-dane.html?scene=edytuj">edytuj</a><a href="p03-dane.html?scene=usun">usun</a></div></div>
+      <div class="card"><div class="id">P04</div><h3><a href="p04-ustawienia.html">Ustawienia projektu</a></h3><p>Moduły z zależnościami i blokadami prawnymi, procedury per typ zadania, kalendarz z przeliczeniem terminu, wymagane usługi bezpieczeństwa. Zmiany zapisują się od razu z „Cofnij”.</p>
+        <div class="scenes"><i>?scene=</i><a href="p04-ustawienia.html?scene=moduly">moduly</a><a href="p04-ustawienia.html?scene=wylacz">wylacz</a><a href="p04-ustawienia.html?scene=ml">ml</a><a href="p04-ustawienia.html?scene=procedury">procedury</a><a href="p04-ustawienia.html?scene=kalendarz">kalendarz</a><a href="p04-ustawienia.html?scene=blokada">blokada</a><a href="p04-ustawienia.html?scene=narzedzia">narzedzia</a><a href="p04-ustawienia.html?scene=bez-rozliczen">bez-rozliczen</a><a href="p04-ustawienia.html?scene=podstawowe">podstawowe</a><a href="p04-ustawienia.html?scene=dziedziczenie">dziedziczenie</a><a href="p04-ustawienia.html?scene=dostep">dostep</a><a href="p04-ustawienia.html?scene=czlonkowie">czlonkowie</a><a href="p04-ustawienia.html?scene=zapros">zapros</a><a href="p04-ustawienia.html?scene=dane">dane</a><a href="p04-ustawienia.html?scene=tagi">tagi</a><a href="p04-ustawienia.html?scene=eksport">eksport</a></div></div>
+      <div class="card"><div class="id">P05</div><h3><a href="p05-zadania.html">Zadania</a></h3><p>Tablica z kolumnami z kroków procedur, swimlane zgłoszeń z SLA, przeciąganie z wyborem przepływu; lista; backlog i Sprint 50 z pojemnością.</p>
+        <div class="scenes"><i>?scene=</i><a href="p05-zadania.html?scene=tablica">tablica</a><a href="p05-zadania.html?scene=lista">lista</a><a href="p05-zadania.html?scene=backlog">backlog</a><a href="p05-zadania.html?scene=nowe">nowe</a><a href="p05-zadania.html?scene=usun">usun</a><a href="p05-zadania.html?scene=przenies">przenies</a></div></div>
+      <div class="card"><div class="id">P06</div><h3><a href="p06-zadanie.html">Zadanie NA-231 w karcie</a></h3><p>Opis i aktywność obok paska procedury „Obsługa błędu”, zegarów EC-118 i WM-42, macierzy backportu, Kodu z MR !481, testów i czasu.</p>
+        <div class="scenes"><i>?scene=</i><a href="p06-zadanie.html">domyślna</a><a href="p06-zadanie.html?scene=diagram">diagram</a><a href="p06-zadanie.html?scene=przekazanie">przekazanie</a><a href="p06-zadanie.html?scene=media">media</a><a href="p06-zadanie.html?scene=komentarz">komentarz</a></div></div>
+      <div class="card"><div class="id">P07</div><h3><a href="p07-roadmapa.html">Roadmapa NextApp</a></h3><p>Teraz / Następnie / Później i oś czasu z wersjami, liniami wsparcia i zobowiązaniami wobec klientów; harmonogram Gantta wdrożenia z przesunięciem.</p>
+        <div class="scenes"><i>?scene=</i><a href="p07-roadmapa.html">domyślna</a><a href="p07-roadmapa.html?scene=wdrozenie">wdrozenie</a><a href="p07-roadmapa.html?scene=przesuniecie">przesuniecie</a></div></div>
+      <div class="card"><div class="id">P18</div><h3><a href="p18-chat.html">Chat projektu</a></h3><p>Rozmowa z danymi NextApp z przypisami; klik przypisu otwiera element danych w panelu kontekstu na zakładce Fragmenty.</p>
+        <div class="scenes"><i>?scene=</i><a href="p18-chat.html?scene=domyslna">domyslna</a><a href="p18-chat.html?scene=odpowiedz">odpowiedz</a><a href="p18-chat.html?scene=przypis">przypis</a><a href="p18-chat.html?scene=historia">historia</a><a href="p18-chat.html?scene=limit">limit</a><a href="p18-chat.html?scene=usun">usun</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Wytwarzanie<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P08</div><h3><a href="p08-wydania.html">Wydania NextApp</a></h3><p>Linie 2.5 / 2.4 / 2.3 z końcem wsparcia, wydanie 2.5.0 z fazami SSDLC i bramkami (bezpieczeństwo czeka: F-1042), backporty, instalacje.</p>
+        <div class="scenes"><i>?scene=</i><a href="p08-wydania.html">domyślna</a><a href="p08-wydania.html?scene=changelog">changelog</a><a href="p08-wydania.html?scene=lata">lata</a><a href="p08-wydania.html?scene=nowe-wydanie">nowe-wydanie</a><a href="p08-wydania.html?scene=nowa-linia">nowa-linia</a><a href="p08-wydania.html?scene=koniec-wsparcia">koniec-wsparcia</a><a href="p08-wydania.html?scene=anuluj">anuluj</a></div></div>
+      <div class="card"><div class="id">P09</div><h3><a href="p09-testy.html">Testy: runda 2.5.0-rc.2</a></h3><p>Postęp rundy, przypadki według modułów, środowisko z kontami, retesty, kryteria wyjścia; kolejka „Do weryfikacji” od agenta eksploratora.</p>
+        <div class="scenes"><i>?scene=</i><a href="p09-testy.html">domyślna</a><a href="p09-testy.html?scene=weryfikacja">weryfikacja</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Bezpieczeństwo i CRA<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P10</div><h3><a href="p10-podatnosci.html">Znaleziska</a></h3><p>7 otwartych znalezisk z własnych skanerów, pentestu i zgłoszeń; propozycja VEX agenta z dowodem, macierz linii, wyjątek z terminem.</p>
+        <div class="scenes"><i>?scene=</i><a href="p10-podatnosci.html">domyślna</a><a href="p10-podatnosci.html?scene=wyjatek">wyjatek</a><a href="p10-podatnosci.html?scene=skany">skany</a><a href="p10-podatnosci.html?scene=reczne">reczne</a></div></div>
+      <div class="card"><div class="id">P11</div><h3><a href="p11-sbom.html">SBOM</a></h3><p>412 komponentów 2.5.0-rc.2 z licencjami i drzewem zależności, eksport CycloneDX / SPDX i osobny VEX, podpis i provenance.</p>
+        <div class="scenes"><i>?scene=</i><a href="p11-sbom.html">domyślna</a><a href="p11-sbom.html?scene=porownanie">porownanie</a></div></div>
+      <div class="card"><div class="id">P12</div><h3><a href="p12-psirt.html">Sprawa PSIRT SEC-2026-014</a></h3><p>Zegar CRA (24 h, 72 h, 14 dni), procedura „Podatność”, szkic pól zgłoszenia do ENISA SRP po angielsku, klienci do powiadomienia, advisory CSAF.</p>
+        <div class="scenes"><i>?scene=</i><a href="p12-psirt.html">domyślna</a><a href="p12-psirt.html?scene=incydent">incydent</a><a href="p12-psirt.html?scene=lista">lista</a><a href="p12-psirt.html?scene=nowa">nowa</a><a href="p12-psirt.html?scene=zamknij">zamknij</a></div></div>
+      <div class="card"><div class="id">P16</div><h3><a href="p16-zgodnosc.html">Zgodność CRA i SSDLC</a></h3><p>Przegląd profilu CRA, macierz 21 wymagań Załącznika I, fazy SSDLC z mapą SSDF / SAMM / IEC 62443-4-1, dokumentacja techniczna; profil CRA produktu TentaFlow z oceną kategorii.</p>
+        <div class="scenes"><i>?scene=</i><a href="p16-zgodnosc.html?scene=domyslna">domyslna</a><a href="p16-zgodnosc.html?scene=zalacznik">zalacznik</a><a href="p16-zgodnosc.html?scene=ssdlc">ssdlc</a><a href="p16-zgodnosc.html?scene=dokumentacja">dokumentacja</a><a href="p16-zgodnosc.html?scene=tentaflow">tentaflow</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Klienci i SLA<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P14</div><h3><a href="p14-umowy.html">Umowy i SLA</a></h3><p>Lista umów organizacji (usługa Umów w core). Firma jest odnośnikiem do Kontaktów. Umowa w częściach: handlowa (tylko odczyt, edytuje Sprzedaż), serwisowa (plan SLA, kalendarz, eskalacje, kontakty umowy, zobowiązania) i wdrożeniowa (kamienie odbioru); aneksy jako wersje, projekty i instalacje.</p>
+        <div class="scenes"><i>?scene=</i><a href="p14-umowy.html?scene=domyslna">domyslna</a><a href="p14-umowy.html?scene=nowa">nowa</a><a href="p14-umowy.html?scene=aneks">aneks</a><a href="p14-umowy.html?scene=zakoncz">zakoncz</a></div></div>
+      <div class="card"><div class="id">P15</div><h3><a href="p15-sla.html">SLA</a></h3><p>Pulpit zgłoszeń: zagrożone, przekroczone, w pauzie, w terminie; zgłoszenie EC-118 z trzema zegarami; raport SLA Energetyki za listopad.</p>
+        <div class="scenes"><i>?scene=</i><a href="p15-sla.html">domyślna</a><a href="p15-sla.html?scene=zgloszenie">zgloszenie</a><a href="p15-sla.html?scene=raport">raport</a><a href="p15-sla.html?scene=nowe">nowe</a><a href="p15-sla.html?scene=zamknij">zamknij</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Organizacja<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P13</div><h3><a href="p13-procedury.html">Procedury</a></h3><p>Biblioteka 7 procedur z liczbą instancji, diagram z legendą terminów, instancje w toku z podświetleniem kroku.</p>
+        <div class="scenes"><i>?scene=</i><a href="p13-procedury.html?scene=rozwoj">rozwoj</a><a href="p13-procedury.html?scene=blad">blad</a><a href="p13-procedury.html?scene=sla">sla</a><a href="p13-procedury.html?scene=podatnosc">podatnosc</a><a href="p13-procedury.html?scene=incydent">incydent</a><a href="p13-procedury.html?scene=wydanie">wydanie</a><i>· ?rola=</i><a href="p13-procedury.html?scene=sla&amp;rola=wlasciciel">wlasciciel</a><a href="p13-procedury.html?scene=akceptacja">akceptacja</a></div></div>
+      <div class="card"><div class="id">P17</div><h3><a href="p17-integracje.html">Integracje git</a></h3><p>GitLab self-managed i GitHub App: co jest dostępne, repozytoria i projekty, stan webhooków z ponownym doręczeniem, łączenie kont.</p>
+        <div class="scenes"><i>?scene=</i><a href="p17-integracje.html?scene=przeglad">przeglad</a><a href="p17-integracje.html?scene=repozytoria">repozytoria</a><a href="p17-integracje.html?scene=webhooki">webhooki</a><a href="p17-integracje.html?scene=konta">konta</a><a href="p17-integracje.html?scene=zdarzenia">zdarzenia</a></div></div>
+      <div class="card"><div class="id">P20</div><h3><a href="p20-uslugi-bezpieczenstwa.html">Serwisy → Bezpieczeństwo</a></h3><p>Ekran platformy: pięć usług bezpieczeństwa (SBOM, podatności, sekrety, analiza kodu, skaner aplikacji) z kreatorem instalacji na węźle mesh, tryb CI i instalacja bez internetu.</p>
+        <div class="scenes"><i>?scene=</i><a href="p20-uslugi-bezpieczenstwa.html?scene=katalog">katalog</a><a href="p20-uslugi-bezpieczenstwa.html?scene=kreator">kreator</a><a href="p20-uslugi-bezpieczenstwa.html?scene=ci">ci</a><a href="p20-uslugi-bezpieczenstwa.html?scene=offline">offline</a><a href="p20-uslugi-bezpieczenstwa.html?scene=aktualizuj">aktualizuj</a><a href="p20-uslugi-bezpieczenstwa.html?scene=odinstaluj">odinstaluj</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Fala 2: moduły, skrzynka i kosz<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P21</div><h3><a href="p21-dokumentacja.html">Dokumentacja</a></h3><p>Dokumenty projektu generowane z danych i zatwierdzane: stan, wersja, autor lub agent, źródła. Edytor z przypisami do elementów danych, wersje, zatwierdzanie, generowanie szkicu przez agenta i usuwanie do kosza.</p>
+        <div class="scenes"><i>?scene=</i><a href="p21-dokumentacja.html?scene=domyslna">domyslna</a><a href="p21-dokumentacja.html?scene=edytor">edytor</a><a href="p21-dokumentacja.html?scene=nowy">nowy</a><a href="p21-dokumentacja.html?scene=usun">usun</a></div></div>
+      <div class="card"><div class="id">P22</div><h3><a href="p22-repozytoria.html">Repozytoria</a></h3><p>Repozytoria podpięte do projektu: dostawca, gałąź domyślna, ostatni commit, otwarte PR/MR, CI i ostatni skan naszymi usługami. Panel repozytorium: żądania scalenia, gałęzie z liniami wsparcia, przebiegi CI, skany. Podpinanie z mapowaniem gałęzi i odpinanie.</p>
+        <div class="scenes"><i>?scene=</i><a href="p22-repozytoria.html?scene=domyslna">domyslna</a><a href="p22-repozytoria.html?scene=podepnij">podepnij</a><a href="p22-repozytoria.html?scene=odepnij">odepnij</a><i>· ?projekt=</i><a href="p22-repozytoria.html?projekt=tentaflow">tentaflow</a></div></div>
+      <div class="card"><div class="id">P23</div><h3><a href="p23-testy.html">Testy</a></h3><p>Testy agentowe w NextApp: plan testu swobodnego (cel po ludzku, zakres, środowisko i konta, ograniczenia, limity, model lokalny), przebieg na żywo, wyniki z dowodami do kolejki „Do weryfikacji” i mapa pokrycia ekranów. Runda wydania jest w P09.</p>
+        <div class="scenes"><i>?scene=</i><a href="p23-testy.html?scene=domyslna">domyslna</a><a href="p23-testy.html?scene=nowy-plan">nowy-plan</a><a href="p23-testy.html?scene=przebieg">przebieg</a><a href="p23-testy.html?scene=wyniki">wyniki</a></div></div>
+      <div class="card"><div class="id">P24</div><h3><a href="p24-czas.html">Czas pracy</a></h3><p>Tydzień osoby (dni × zadania, licznik), zatwierdzanie tygodni przez PM, szacunek kontra wykonanie bez rankingu osób i rozliczenie czasu na zgłoszenia według umowy w projekcie klienta.</p>
+        <div class="scenes"><i>?scene=</i><a href="p24-czas.html?scene=domyslna">domyslna</a><a href="p24-czas.html?scene=zatwierdzanie">zatwierdzanie</a><a href="p24-czas.html?scene=szacunek">szacunek</a><a href="p24-czas.html?scene=rozliczenie">rozliczenie</a></div></div>
+      <div class="card"><div class="id">P25</div><h3><a href="p25-agenci.html">Agenci projektu</a></h3><p>Agenci jako członkowie NextApp: funkcja, model i miejsce wykonania (lokalny albo zewnętrzny, zewnętrzny zablokowany dla procedur poufnych), uprawnienia, limity, historia działań z decyzjami ludzi, włączanie i wyłączanie.</p>
+        <div class="scenes"><i>?scene=</i><a href="p25-agenci.html?scene=domyslna">domyslna</a><a href="p25-agenci.html?scene=dodaj">dodaj</a><a href="p25-agenci.html?scene=historia">historia</a></div></div>
+      <div class="card"><div class="id">P26</div><h3><a href="p26-ml.html">ML Studio</a></h3><p>Moduł ML Studio w projekcie „Detekcja anomalii zasilania”: powiązane projekty ML, modele z metrykami i treningiem w toku, dane treningowe z modułu Dane i jednokierunkowe mapowanie uprawnień projekt → ML Studio.</p>
+        <div class="scenes"><i>?scene=</i><a href="p26-ml.html?scene=domyslna">domyslna</a><a href="p26-ml.html?scene=podepnij">podepnij</a><a href="p26-ml.html?scene=odepnij">odepnij</a></div></div>
+      <div class="card"><div class="id">P27</div><h3><a href="p27-skrzynka.html"></a></h3><p>Ekran platformy: powiadomienia wszystkich aplikacji (Projekty, Kontakty, Sprzedaż, Notatki, Serwisy, System). Znacznik aplikacji i obiektu, przejście otwiera obiekt w nowej karcie, archiwizacja, ustawienia kanałów; eskalacje SLA i CRA zawsze e-mailem.</p>
+        <div class="scenes"><i>?scene=</i><a href="p27-skrzynka.html?scene=domyslna">domyslna</a><a href="p27-skrzynka.html?scene=wymaga">wymaga</a><a href="p27-skrzynka.html?scene=kontakty">kontakty</a><a href="p27-skrzynka.html?scene=archiwum">archiwum</a><a href="p27-skrzynka.html?scene=ustawienia">ustawienia</a></div></div>
+      <div class="card"><div class="id">P28</div><h3><a href="p28-kosz.html">Kosz i usuwanie</a></h3><p>Kosz projektu (elementy danych, zadania, dokumenty: kto, kiedy, ile dni zostało; przywróć albo usuń trwale) i kosz organizacji z projektami. Jedno okno usuwania: co zniknie z liczbami, co zostaje, do kiedy da się cofnąć, blokady prawne.</p>
+        <div class="scenes"><i>?scene=</i><a href="p28-kosz.html?scene=kosz">kosz</a><a href="p28-kosz.html?scene=usun-element">usun-element</a><a href="p28-kosz.html?scene=usun-projekt">usun-projekt</a><a href="p28-kosz.html?scene=blokada">blokada</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Fala 3: klient i sprzedaż, Kontakty<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P30</div><h3><a href="p30-szanse.html">Szanse</a></h3><p>Szanse projektu z aplikacji Sprzedaż (tablica etapów albo lista, wartość ważona, panel szansy); zapis idzie przez akcje w Sprzedaży. Scena „przekaż”: stan po akceptacji budżetu i wygranej.</p>
+        <div class="scenes"><i>?scene=</i><a href="p30-szanse.html?scene=domyslna">domyslna</a><a href="p30-szanse.html?scene=lista">lista</a><a href="p30-szanse.html?scene=szansa">szansa</a><a href="p30-szanse.html?scene=przekaz">przekaz</a><a href="p30-szanse.html?scene=energetyka">energetyka</a></div></div>
+      <div class="card"><div class="id">P31</div><h3><a href="p31-oferty.html">Oferty</a></h3><p>Wersje ofert szansy z Sprzedaży: kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK.</p>
+        <div class="scenes"><i>?scene=</i><a href="p31-oferty.html?scene=domyslna">domyslna</a><a href="p31-oferty.html?scene=porownanie">porownanie</a><a href="p31-oferty.html?scene=pdf">pdf</a><a href="p31-oferty.html?scene=akceptacja">akceptacja</a><a href="p31-oferty.html?scene=wysylka">wysylka</a><a href="p31-oferty.html?scene=bez-finansow">bez-finansow</a></div></div>
+      <div class="card"><div class="id">P32</div><h3><a href="p32-aktywnosci.html">Aktywności</a></h3><p>Oś projektu z podprojektami (np. Energetyka - DCIM): e-maile (także zgłoszenia przyjęte e-mailem), spotkania, telefony, notatki z rozmów i zaplanowane kroki ze stanem; filtr po osobie klienta i podprojekcie, szybki wpis.</p>
+        <div class="scenes"><i>?scene=</i><a href="p32-aktywnosci.html?scene=domyslna">domyslna</a><a href="p32-aktywnosci.html?scene=osoba">osoba</a><a href="p32-aktywnosci.html?scene=podprojekt">podprojekt</a><a href="p32-aktywnosci.html?scene=zgloszenia">zgloszenia</a><a href="p32-aktywnosci.html?scene=wpis">wpis</a><a href="p32-aktywnosci.html?scene=kroki">kroki</a></div></div>
+      <div class="card"><div class="id">P33</div><h3><a href="p33-finanse.html">Finanse</a></h3><p>Podprojekt Realizacja - wdrożenie DCIM: budżet bazowy z zamrożonej oferty, koszty i faktury z Rozliczeń, czas pracy wyceniony stawką, marża plan kontra wykonanie i harmonogram faktur z umowy.</p>
+        <div class="scenes"><i>?scene=</i><a href="p33-finanse.html?scene=domyslna">domyslna</a><a href="p33-finanse.html?scene=koszty">koszty</a><a href="p33-finanse.html?scene=faktury">faktury</a><a href="p33-finanse.html?scene=bez-rozliczen">bez-rozliczen</a></div></div>
+      <div class="card"><div class="id">P34</div><h3><a href="p34-firma.html">Karta firmy</a></h3><p>Aplikacja Kontakty w tej samej powłoce. Karta firmy Energetyka Centrum z sekcjami od właścicieli: osoby i role, szanse, umowy, projekty, zgłoszenia SLA, instalacje, faktury, aktywności, dokumenty. Każda sekcja otwiera obiekt w aplikacji-właścicielu w nowej karcie; sekcji bez uprawnień nie ma wcale.</p>
+        <div class="scenes"><i>?scene=</i><a href="p34-firma.html?scene=domyslna">domyslna</a><a href="p34-firma.html?scene=bez-uprawnien">bez-uprawnien</a><a href="p34-firma.html?scene=osoba">osoba</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Fala 4: szablony projektów i dostęp<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P35</div><h3><a href="p35-nowy-projekt.html">Nowy projekt</a></h3><p>Kreator na całej szerokości strefy pracy: szablon (8 kart, „Dokumenty i chat” pierwszy), podstawowe z klientem opcjonalnie, ludzie i działy z poziomem dostępu (w szablonie Dokumenty i chat: Udostępnienie), moduły i macierz uprawnień z szablonu, podsumowanie z „kto zobaczy projekt”. Otwierany z „+ Nowe → Projekt”, z „Nowy projekt” w przełączniku projektów, z P02 (także „Nowy projekt z wygranej szansy”: <code>?szansa=sz-bms</code>) i z „Dodaj podprojekt” w P02 i P04 (<code>?rodzic=</code>); szablon z góry: <code>?szablon=</code>. Utworzony projekt trafia do drzewa i przełącznika na każdym ekranie.</p>
+        <div class="scenes"><i>?scene=</i><a href="p35-nowy-projekt.html?scene=dokumenty">dokumenty</a><a href="p35-nowy-projekt.html?scene=handlowy">handlowy</a><a href="p35-nowy-projekt.html?scene=realizacja">realizacja</a><a href="p35-nowy-projekt.html?scene=rnd">rnd</a><a href="p35-nowy-projekt.html?scene=brak-rol">brak-rol</a><a href="p35-nowy-projekt.html?scene=podsumowanie">podsumowanie</a></div></div>
+      <div class="card"><div class="id">P04</div><h3><a href="p04-ustawienia.html?scene=dostep">Dostęp i role</a></h3><p>Trzy warstwy dostępu projektu: udostępnienie (działy, grupy, osoby z poziomem), funkcje z katalogu ról, wymagane role szablonu; macierz funkcja × moduł z szablonu do zmiany; „Dlaczego widzi?” ze źródłami; w podprojekcie dziedziczenie z wyborem „Jak w rodzicu / Tylko odczyt / Wyłącz tutaj” i poszerzenie własnym udostępnieniem.</p>
+        <div class="scenes"><i>?scene=</i><a href="p04-ustawienia.html?scene=dostep">dostep</a></div></div>
+    </div>
+  </div>
+
+  <div class="grp">
+    <div class="grp-title">Telefon<span class="ln"></span></div>
+    <div class="index-grid">
+      <div class="card"><div class="id">P19</div><h3><a href="p19-telefon.html">Telefon</a></h3><p>Trzy ramki 390 × 844: Moja praca (PM), zgłoszenie EC-121 z zegarem i akcjami, powiadomienie o zbliżającym się terminie CRA 72 h.</p>
+        <div class="scenes"><i>bez scen: trzy stałe ramki</i></div></div>
+    </div>
+  </div>
+</div>
+
+<script src="shared/sprite.js?v=1"></script>
+</body>
+</html>

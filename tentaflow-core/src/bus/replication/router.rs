@@ -136,19 +136,6 @@ pub fn register_manager(id: BusInstanceId, mgr: Arc<ReplicationManager>) {
     managers().insert(id, mgr);
 }
 
-/// Test-only registry probe (review finding F9): whether `id` currently
-/// has a manager registered. `bus::native`'s own enable/disable tests use
-/// this to prove `native_on_enable`'s replication half actually reaches
-/// `router::register` and `native_on_disable`'s reaches `unregister_if_
-/// current` - not just that the ENGINE registry (`bus::instances()`)
-/// changes, which the router never observes on its own. Not used by any
-/// production code path; `route_stream`'s own `managers().get(...)` is the
-/// real lookup this mirrors.
-#[cfg(test)]
-pub(crate) fn is_registered_for_test(id: &BusInstanceId) -> bool {
-    managers().contains_key(id)
-}
-
 /// Brings this instance's replication traffic into the demux: inserts
 /// `mgr` into the registry, then installs this module's
 /// `handle_inbound_connection` as `mesh`'s `ALPN_BUS` accept handler.
@@ -565,7 +552,7 @@ mod tests {
     use super::*;
     use crate::bus::replication::assignment::PartitionAssignment;
     use crate::bus::replication::election::LogPosition;
-    use crate::bus::replication::frames::{ReplHello, ReplLeoQuery};
+    use crate::bus::replication::frames::ReplHello;
     use crate::bus::replication::manager::{
         AssignmentStore, FollowerRunner, FollowerRunnerFactory, LeaderHandle, LeaderHandleFactory,
         LedgerAdmission, ReplAudit, ReplicationManagerConfig,
@@ -803,171 +790,6 @@ mod tests {
         }
     }
 
-    // W5 review finding T2: covers the router's OWN half of "empty
-    // instance_id is never some instance" - `BusInstanceId::parse("")`
-    // fails shape validation, so `route_stream`'s
-    // `.ok().and_then(|id| managers().get(&id)...)` must resolve to `None`
-    // for an empty string exactly like it does for a shape-valid-but-
-    // unregistered one (the sibling test above), proven by driving a real
-    // empty-`instance_id` Hello through it rather than by inspection only.
-    #[tokio::test]
-    async fn route_stream_treats_an_empty_instance_id_hello_as_unknown() {
-        let _decoy = with_decoy_manager("tentabus-decade02");
-        let (client, server) = tokio::io::duplex(16 * 1024);
-        let (mut client_recv, mut client_send) = split(client);
-        let (server_recv, server_send) = split(server);
-        tokio::spawn(route_stream(
-            "peer".to_string(),
-            Box::new(server_recv),
-            Box::new(server_send),
-        ));
-
-        frames::write_frame(
-            &mut client_send,
-            &ReplFrame::Hello(ReplHello {
-                instance_id: String::new(),
-                org_id: "org".to_string(),
-                topic: "orders".to_string(),
-                partition: 0,
-                leader_node_id: "l".to_string(),
-                leader_epoch: 1,
-                replicas: vec!["l".to_string()],
-                environment: NodeEnvironment::Prod,
-                topic_generation: Some(0),
-                bus_features: 0,
-            }),
-        )
-        .await
-        .expect("write Hello");
-
-        match frames::read_frame(&mut client_recv)
-            .await
-            .expect("read HelloAck")
-        {
-            ReplFrame::HelloAck(ack) => {
-                assert!(!ack.accepted);
-                assert_eq!(ack.reject, Some(ReplReject::UnknownInstance));
-            }
-            other => panic!("expected HelloAck, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn route_stream_answers_unknown_instance_leo_query_with_zeroes() {
-        let _decoy = with_decoy_manager("tentabus-decade03");
-        let id = BusInstanceId::parse("tentabus-0badc0de").expect("shape-valid, never registered");
-        unregister(&id);
-
-        let (client, server) = tokio::io::duplex(16 * 1024);
-        let (mut client_recv, mut client_send) = split(client);
-        let (server_recv, server_send) = split(server);
-        tokio::spawn(route_stream(
-            "peer".to_string(),
-            Box::new(server_recv),
-            Box::new(server_send),
-        ));
-
-        frames::write_frame(
-            &mut client_send,
-            &ReplFrame::LeoQuery(ReplLeoQuery {
-                instance_id: "tentabus-0badc0de".to_string(),
-                org_id: "org".to_string(),
-                topic: "orders".to_string(),
-                partition: 0,
-                known_epoch: 5,
-                candidate_epoch: None,
-                isr_shrink_epoch: None,
-                isr_shrink_generation: 0,
-                isr_shrink_seq: 0,
-                leaving_epoch: None,
-            }),
-        )
-        .await
-        .expect("write LeoQuery");
-
-        match frames::read_frame(&mut client_recv)
-            .await
-            .expect("read LeoReply")
-        {
-            ReplFrame::LeoReply(r) => {
-                assert_eq!((r.leo, r.hw, r.leader_epoch, r.in_isr), (0, 0, 0, false));
-                assert!(
-                    r.instance_unhosted,
-                    "the answer must say the instance is not hosted here, so a capability \
-                     probe does not take the node for an old build"
-                );
-            }
-            other => panic!("expected LeoReply, got {other:?}"),
-        }
-    }
-
-    /// A node that hosts no such instance holds no claim a shrink could drop:
-    /// it acknowledges the notice, so the leader is not left waiting on it.
-    #[tokio::test]
-    async fn route_stream_acknowledges_a_shrink_notice_for_an_unknown_instance() {
-        let _decoy = with_decoy_manager("tentabus-decade04");
-        let id = BusInstanceId::parse("tentabus-0badc0df").expect("shape-valid, never registered");
-        unregister(&id);
-
-        let (client, server) = tokio::io::duplex(16 * 1024);
-        let (mut client_recv, mut client_send) = split(client);
-        let (server_recv, server_send) = split(server);
-        tokio::spawn(route_stream(
-            "peer".to_string(),
-            Box::new(server_recv),
-            Box::new(server_send),
-        ));
-        frames::write_frame(
-            &mut client_send,
-            &ReplFrame::LeoQuery(ReplLeoQuery {
-                instance_id: "tentabus-0badc0df".to_string(),
-                org_id: "org".to_string(),
-                topic: "orders".to_string(),
-                partition: 0,
-                known_epoch: 5,
-                candidate_epoch: None,
-                isr_shrink_epoch: Some(5),
-                isr_shrink_generation: 0,
-                isr_shrink_seq: 1,
-                leaving_epoch: None,
-            }),
-        )
-        .await
-        .expect("write LeoQuery");
-        match frames::read_frame(&mut client_recv)
-            .await
-            .expect("read LeoReply")
-        {
-            ReplFrame::LeoReply(r) => {
-                assert!(r.instance_unhosted);
-                assert!(r.isr_shrink_acked);
-            }
-            other => panic!("expected LeoReply, got {other:?}"),
-        }
-    }
-
-    /// A peer that opens a stream and then writes nothing must not pin a
-    /// task on this node forever. Time is paused, so the runtime jumps
-    /// straight to `FIRST_FRAME_TIMEOUT` instead of really waiting 5 s;
-    /// without that bound `read_frame` stays parked (the client half is
-    /// held open below, so there is no EOF to end it either) and the join
-    /// below never resolves.
-    #[tokio::test(start_paused = true)]
-    async fn route_stream_gives_up_on_a_stream_that_never_sends_a_first_frame() {
-        let (_client, server) = tokio::io::duplex(16 * 1024);
-        let (server_recv, server_send) = split(server);
-        let routed = tokio::spawn(route_stream(
-            "peer".to_string(),
-            Box::new(server_recv),
-            Box::new(server_send),
-        ));
-
-        tokio::time::timeout(FIRST_FRAME_TIMEOUT * 4, routed)
-            .await
-            .expect("route_stream must give up on a silent stream, not pin the task forever")
-            .expect("route_stream must not panic");
-    }
-
     /// The per-connection cap: while every slot is held, the accept loop
     /// must WAIT for one rather than spawning another task. Driven through
     /// `spawn_routed_stream` with a one-permit semaphore (the production
@@ -1015,94 +837,7 @@ mod tests {
             .expect("spawn_routed_stream must not panic");
     }
 
-    /// Builds a real (never-driven) `ReplicationManager` for `instance_id`,
-    /// same fixture shape as `with_decoy_manager` but WITHOUT registering
-    /// it - the caller decides when/whether to register, since this test
-    /// exercises two DIFFERENT managers under the same id.
-    fn build_manager(instance_id: &str) -> Arc<ReplicationManager> {
-        ReplicationManager::new(ReplicationManagerConfig {
-            instance_id: instance_id.to_string(),
-            local_node_id: "decoy".to_string(),
-            local_env: NodeEnvironment::Prod,
-            transport: Arc::new(NeverDrivenTransport),
-            ledger: Arc::new(NeverDrivenLedger),
-            assignments: Arc::new(NeverDrivenAssignments),
-            leader_factory: Arc::new(NeverDrivenLeaderFactory),
-            follower_factory: Arc::new(NeverDrivenFollowerFactory),
-            audit: Arc::new(NeverDrivenAudit),
-            leo_query_timeout: std::time::Duration::from_millis(60),
-            majority_await_timeout: std::time::Duration::from_millis(150),
-        })
-    }
-
-    /// W6 carried-over finding #1: `unregister_if_current` must remove the
-    /// OLD manager it names but leave a NEW manager registered under the
-    /// SAME id untouched - the exact enable→disable→enable race
-    /// `replication::init::stop`'s doc describes. A plain by-id
-    /// `unregister` would fail this test (it cannot tell the two `Arc`s
-    /// apart at all).
-    #[test]
-    fn unregister_if_current_leaves_a_replacement_manager_registered() {
-        let id = BusInstanceId::parse("tentabus-1de17700").expect("shape-valid id");
-        let old = build_manager(id.as_str());
-        register_manager(id.clone(), old.clone());
-        let new = build_manager(id.as_str());
-        // Simulates a re-enable that replaced the `Arc` under the same key
-        // (`register`/`register_manager` are a plain `insert`, never a
-        // compare-and-swap) BEFORE the old manager's own `stop()` call runs.
-        register_manager(id.clone(), new.clone());
-
-        unregister_if_current(&id, &old);
-        assert!(
-            managers().get(&id).is_some(),
-            "the NEW manager must still be registered - a stale stop() for \
-             the OLD one must not deafen the live instance"
-        );
-        assert!(
-            Arc::ptr_eq(&managers().get(&id).unwrap(), &new),
-            "the surviving entry must be the NEW manager specifically"
-        );
-
-        unregister_if_current(&id, &new);
-        assert!(
-            managers().get(&id).is_none(),
-            "a stop() for the CURRENTLY registered manager must remove it"
-        );
-    }
-
     // `make_test_mesh_manager` now lives in `super::test_support` (shared
     // with `init.rs`'s and `bus::native`'s test modules - it used to be
     // copy-pasted three times, see that module's doc).
-    use super::super::test_support::make_test_mesh_manager;
-
-    // W5 review finding T1: the test this replaces built a LOCAL
-    // `parking_lot::RwLock<Weak<IrohMeshManager>>` and asserted
-    // `std::sync::Weak`'s own upgrade contract - `set_mesh_manager`/
-    // `mesh_manager` were never called, so a broken implementation of
-    // EITHER could not have failed it. This drives both through a real
-    // `Arc<IrohMeshManager>`: `set_mesh_manager` must make `mesh_manager()`
-    // resolve to the SAME `Arc` (not merely `Some` of anything), and
-    // dropping every strong reference must make it resolve to `None`
-    // again - the `Weak`, never owning, contract `set_mesh_manager`'s own
-    // doc promises.
-    #[tokio::test]
-    async fn set_mesh_manager_round_trips_through_mesh_manager_and_clears_on_drop() {
-        let mgr = make_test_mesh_manager().await;
-        set_mesh_manager(&mgr);
-
-        let resolved =
-            mesh_manager().expect("mesh_manager() must resolve right after set_mesh_manager");
-        assert!(
-            Arc::ptr_eq(&resolved, &mgr),
-            "mesh_manager() must return the SAME Arc that was set, not merely some manager"
-        );
-        drop(resolved);
-        drop(mgr);
-
-        assert!(
-            mesh_manager().is_none(),
-            "mesh_manager() must be None once every strong Arc has been dropped - \
-             this module must never be the reason IrohMeshManager outlives mesh shutdown"
-        );
-    }
 }

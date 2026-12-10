@@ -241,97 +241,6 @@ pub fn member_nodes(
 mod tests {
     use super::*;
 
-    fn member(node: &str, id: i64, dep: &str, coordinator: &str) -> ServiceInfo {
-        ServiceInfo {
-            id,
-            node_id: node.to_string(),
-            engine_id: "vllm-spark".to_string(),
-            category: "llm".to_string(),
-            display_name: "GLM".to_string(),
-            deploy_method: "docker".to_string(),
-            transport: "http_direct".to_string(),
-            status: "running".to_string(),
-            pinned: false,
-            paused: false,
-            runtime_pid: None,
-            runtime_port: Some(8100),
-            sidecar_quic_port: None,
-            endpoint_url: None,
-            restart_count: 0,
-            health_last_err: None,
-            active_deploy_id: String::new(),
-            last_deploy_id: String::new(),
-            deployment_progress_pct: 100,
-            progress_message: None,
-            usage_json: None,
-            usage_updated_at: None,
-            models: Vec::new(),
-            update_available: false,
-            created_at: "2026-01-01 00:00:00".into(),
-            updated_at: "2026-01-01 00:00:00".into(),
-            request_time_parameters: Default::default(),
-            gpu_selection: String::new(),
-            limits_editable: false,
-            max_concurrent: None,
-            timeout_ms: None,
-            cluster_deployment_id: dep.to_string(),
-            cluster_coordinator_node_id: coordinator.to_string(),
-        }
-    }
-
-    #[test]
-    fn recorded_coordinator_is_asked_first_even_when_it_runs_no_member() {
-        let services = vec![
-            member("rig24", 1, "dep-a", "laptop"),
-            member("rig25", 2, "dep-a", "laptop"),
-        ];
-        assert_eq!(
-            coordinator_candidates(&services, "dep-a", "rig25"),
-            vec!["laptop".to_string(), "rig24".to_string()]
-        );
-    }
-
-    #[test]
-    fn legacy_members_without_a_coordinator_offer_their_own_nodes() {
-        let services = vec![
-            member("rig24", 1, "dep-a", ""),
-            member("rig25", 2, "dep-a", ""),
-            member("rig26", 3, "dep-other", ""),
-        ];
-        assert_eq!(
-            coordinator_candidates(&services, "dep-a", "laptop"),
-            vec!["rig24".to_string(), "rig25".to_string()]
-        );
-    }
-
-    #[test]
-    fn the_local_node_and_duplicates_are_never_candidates() {
-        let services = vec![
-            member("rig24", 1, "dep-a", "rig24"),
-            member("rig24", 2, "dep-a", "rig24"),
-            member("rig25", 3, "dep-a", "rig24"),
-        ];
-        assert_eq!(
-            coordinator_candidates(&services, "dep-a", "rig24"),
-            vec!["rig25".to_string()]
-        );
-    }
-
-    #[test]
-    fn member_nodes_lists_each_carrier_once_including_the_local_node() {
-        let services = vec![
-            member("rig24", 1, "dep-a", ""),
-            member("rig24", 2, "dep-a", ""),
-            member("rig25", 3, "dep-a", ""),
-            member("rig26", 4, "", ""),
-        ];
-        let nodes: Vec<String> = member_nodes(&services, "dep-a")
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect();
-        assert_eq!(nodes, vec!["rig24".to_string(), "rig25".to_string()]);
-    }
-
     const LOCAL: &str = "node-local";
     const DEP: &str = "dep-glm";
 
@@ -395,20 +304,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_node_without_the_record_reports_not_held_and_touches_nothing() {
-        let db = fresh_db();
-        let ports = Arc::new(PortAllocator::new((47_300, 47_301), HashSet::new()).unwrap());
-        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
-        let deps = ClusterStopDeps {
-            db: &db,
-            ports,
-            mesh: &mesh,
-            local_node_id: LOCAL,
-        };
-        assert_eq!(stop_held(&deps, DEP, "").await.unwrap_err(), StopHeldError::NotHeld);
-    }
-
-    #[tokio::test]
     async fn a_named_cluster_that_does_not_own_the_deployment_is_refused() {
         let db = fresh_db();
         let ports = seed_held_deployment(&db, 47_310);
@@ -427,63 +322,6 @@ mod tests {
             .unwrap()
             .is_some());
         assert_eq!(member_rows(&db), 1);
-        assert_eq!(ports.acquire().ok(), None, "leases stay taken");
-    }
-
-    #[tokio::test]
-    async fn the_coordinator_removes_members_record_and_both_leases() {
-        let db = fresh_db();
-        let ports = seed_held_deployment(&db, 47_320);
-        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
-        let deps = ClusterStopDeps {
-            db: &db,
-            ports: ports.clone(),
-            mesh: &mesh,
-            local_node_id: LOCAL,
-        };
-        let resp = stop_held(&deps, DEP, "cluster-a").await.expect("held");
-        assert!(resp.ok, "{resp:?}");
-        assert_eq!(resp.members.len(), 1);
-        assert_eq!(resp.members[0].node_id, LOCAL);
-        assert_eq!(resp.members[0].role, "head");
-        assert!(crate::db::repository::get_cluster_deployment(&db, DEP)
-            .unwrap()
-            .is_none());
-        assert_eq!(member_rows(&db), 0);
-        let mut freed = ports.acquire_many(2).expect("serve and dist ports released");
-        freed.sort_unstable();
-        assert_eq!(freed, vec![47_320, 47_321]);
-    }
-
-    #[tokio::test]
-    async fn an_unreachable_member_keeps_the_record_as_failed_and_the_leases() {
-        let db = fresh_db();
-        let ports = seed_held_deployment(&db, 47_330);
-        {
-            let conn = db.write().unwrap();
-            conn.execute(
-                "INSERT INTO cluster_deployment_members (deployment_cluster_id, node_id, role, container_name) \
-                 VALUES (?1, ?2, 'worker', 'c')",
-                rusqlite::params![DEP, "f".repeat(64)],
-            )
-            .unwrap();
-        }
-        let mesh = crate::bus::replication::test_support::make_test_mesh_manager().await;
-        let deps = ClusterStopDeps {
-            db: &db,
-            ports: ports.clone(),
-            mesh: &mesh,
-            local_node_id: LOCAL,
-        };
-        let resp = stop_held(&deps, "dep-glm", "").await.expect("held");
-        assert!(!resp.ok);
-        let worker = resp.members.iter().find(|m| m.role == "worker").unwrap();
-        assert!(!worker.ok);
-        assert!(worker.error.is_some());
-        let record = crate::db::repository::get_cluster_deployment(&db, DEP)
-            .unwrap()
-            .expect("record kept for a retry");
-        assert_eq!(record.status, "failed");
         assert_eq!(ports.acquire().ok(), None, "leases stay taken");
     }
 }

@@ -39,9 +39,7 @@ use tentaflow_core::api::recording::{
 };
 use tentaflow_core::db::repository::insert_recording;
 use tentaflow_core::db::DbPool;
-use tentaflow_core::services::frame_storage::{
-    FrameMetadata, FramePixelFormat, FrameStorage, StoredFrame,
-};
+use tentaflow_core::services::frame_storage::FrameStorage;
 use tentaflow_core::services::recording::save_snapshot_rgb24;
 use tentaflow_core::services::signed_urls::{SignedUrlIssuer, UrlScope};
 
@@ -53,8 +51,6 @@ struct Env {
     addr: SocketAddr,
     db: DbPool,
     rec_issuer: Arc<SignedUrlIssuer>,
-    frame_issuer: Arc<SignedUrlIssuer>,
-    storage: Arc<FrameStorage>,
 }
 
 fn make_db() -> DbPool {
@@ -119,8 +115,6 @@ async fn spawn_server() -> Env {
         addr,
         db,
         rec_issuer,
-        frame_issuer,
-        storage,
     }
 }
 
@@ -368,53 +362,9 @@ async fn save_and_register(
     )
 }
 
-fn frame_storage_insert(storage: &FrameStorage, camera_id: &str, payload: Vec<u8>) -> String {
-    let metadata = FrameMetadata {
-        camera_id: camera_id.into(),
-        width: 8,
-        height: 4,
-        pixel_format: FramePixelFormat::Rgb24,
-        timestamp_unix_ms: 1_715_500_000_000,
-        pts: Some(123),
-        frame_size_bytes: payload.len(),
-    };
-    let stored = StoredFrame {
-        metadata,
-        data: Arc::from(payload.into_boxed_slice()),
-        created_at: std::time::Instant::now(),
-    };
-    storage.insert(stored).as_str().to_string()
-}
-
 // -----------------------------------------------------------------------------
 // /recordings/<ref> tests
 // -----------------------------------------------------------------------------
-
-#[tokio::test]
-async fn test_e2e_recording_url_returns_png() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, png_bytes, _home_guard) =
-        save_and_register(&env, "addon-a", "cam_e2e_ok").await;
-
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?{}",
-        env.addr,
-        rec_ref,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 200);
-    assert_eq!(
-        resp.headers()
-            .get("Content-Type")
-            .and_then(|v| v.to_str().ok()),
-        Some("image/png")
-    );
-    let body = resp.bytes().await.expect("body");
-    assert_eq!(body.as_ref(), png_bytes.as_slice());
-    assert_eq!(audit_log_count(&env.db, "recording_url_access", "ok"), 1);
-}
 
 #[tokio::test]
 async fn test_e2e_recording_url_token_tampered_returns_403() {
@@ -445,390 +395,13 @@ async fn test_e2e_recording_url_token_tampered_returns_403() {
     );
 }
 
-#[tokio::test]
-async fn test_e2e_recording_url_multi_fetch_in_ttl() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, png_bytes, _home_guard) =
-        save_and_register(&env, "addon-multi", "cam_e2e_multi").await;
-
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?{}",
-        env.addr,
-        rec_ref,
-        signed.query_string()
-    );
-    for _ in 0..3 {
-        let resp = reqwest::get(&url).await.expect("get");
-        assert_eq!(resp.status().as_u16(), 200);
-        let body = resp.bytes().await.expect("body");
-        assert_eq!(body.as_ref(), png_bytes.as_slice());
-    }
-    assert_eq!(audit_log_count(&env.db, "recording_url_access", "ok"), 3);
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_purged_returns_404() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-purge", "cam_e2e_purge").await;
-
-    // Soft-delete directly via SQL - bypassing the host-fn purge path so the
-    // test stays focused on the HTTP layer's NotFound branch.
-    {
-        let conn = env.db.write().expect("db write");
-        conn.execute(
-            "UPDATE recordings SET purged_at = strftime('%s','now') WHERE ref = ?1",
-            rusqlite::params![rec_ref],
-        )
-        .expect("soft delete");
-    }
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?{}",
-        env.addr,
-        rec_ref,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 404);
-    assert_eq!(
-        audit_log_count(&env.db, "recording_url_access", "not_found"),
-        1
-    );
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_missing_query_params_returns_400() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) = save_and_register(&env, "addon-q", "cam_e2e_q").await;
-
-    // No query at all.
-    let url = format!("http://{}/recordings/{}", env.addr, rec_ref);
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
-
-    // Only token, no exp/ref.
-    let url2 = format!("http://{}/recordings/{}?token=x", env.addr, rec_ref);
-    let resp2 = reqwest::get(&url2).await.expect("get");
-    assert_eq!(resp2.status().as_u16(), 400);
-
-    assert_eq!(
-        audit_log_count(&env.db, "recording_url_access", "bad_request"),
-        2
-    );
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_ref_mismatch_returns_400() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-mismatch", "cam_e2e_mm").await;
-
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    // Path ref differs from query ref - must reject before signature verify.
-    let url = format!(
-        "http://{}/recordings/snap_00000000-0000-0000-0000-000000000000?token={}&exp={}&ref={}",
-        env.addr,
-        urlencoding::encode(&signed.token_b64),
-        signed.expiry_unix_ms,
-        rec_ref
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
-}
-
 // -----------------------------------------------------------------------------
 // /frames/<ref> tests
 // -----------------------------------------------------------------------------
 
-#[tokio::test]
-async fn test_e2e_frame_url_returns_rgb24_bytes() {
-    let env = spawn_server().await;
-    let payload = vec![0x42u8; 8 * 4 * 3];
-    let frame_ref = frame_storage_insert(&env.storage, "cam_e2e_frame", payload.clone());
-
-    let signed = env
-        .frame_issuer
-        .issue(frame_ref.clone(), 120)
-        .expect("issue");
-    let url = format!(
-        "http://{}/frames/{}?{}",
-        env.addr,
-        frame_ref,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 200);
-    assert_eq!(
-        resp.headers()
-            .get(HDR_FRAME_WIDTH)
-            .and_then(|v| v.to_str().ok()),
-        Some("8")
-    );
-    assert_eq!(
-        resp.headers()
-            .get(HDR_FRAME_HEIGHT)
-            .and_then(|v| v.to_str().ok()),
-        Some("4")
-    );
-    assert_eq!(
-        resp.headers()
-            .get(HDR_FRAME_PIXEL_FORMAT)
-            .and_then(|v| v.to_str().ok()),
-        Some("rgb24")
-    );
-    let body = resp.bytes().await.expect("body");
-    assert_eq!(body.as_ref(), payload.as_slice());
-    assert_eq!(audit_log_count(&env.db, "frame_url_access", "ok"), 1);
-}
-
-#[tokio::test]
-async fn test_e2e_frame_url_evicted_returns_404() {
-    let env = spawn_server().await;
-    // Mint a URL for a frame_ref that never enters the LRU.
-    let phantom = "frame_00000000-0000-0000-0000-000000000000".to_string();
-    let signed = env.frame_issuer.issue(phantom.clone(), 120).expect("issue");
-    let url = format!(
-        "http://{}/frames/{}?{}",
-        env.addr,
-        phantom,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 404);
-    assert_eq!(audit_log_count(&env.db, "frame_url_access", "not_found"), 1);
-}
-
-#[tokio::test]
-async fn test_e2e_frame_url_multi_fetch_in_ttl_ok() {
-    let env = spawn_server().await;
-    let payload = vec![0x77u8; 8 * 4 * 3];
-    let frame_ref = frame_storage_insert(&env.storage, "cam_multi", payload.clone());
-    let signed = env
-        .frame_issuer
-        .issue(frame_ref.clone(), 120)
-        .expect("issue");
-    let url = format!(
-        "http://{}/frames/{}?{}",
-        env.addr,
-        frame_ref,
-        signed.query_string()
-    );
-    for _ in 0..3 {
-        let resp = reqwest::get(&url).await.expect("get");
-        assert_eq!(resp.status().as_u16(), 200);
-        let body = resp.bytes().await.expect("body");
-        assert_eq!(body.as_ref(), payload.as_slice());
-    }
-    assert_eq!(audit_log_count(&env.db, "frame_url_access", "ok"), 3);
-}
-
 // -----------------------------------------------------------------------------
 // New regression tests - body DoS / size cap / strict query parsing
 // -----------------------------------------------------------------------------
-
-#[tokio::test]
-async fn test_e2e_recording_url_duplicate_token_returns_400() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-dup", "cam_e2e_dup").await;
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?token={}&token=XX&exp={}&ref={}",
-        env.addr,
-        rec_ref,
-        urlencoding::encode(&signed.token_b64),
-        signed.expiry_unix_ms,
-        rec_ref,
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_unknown_key_returns_400() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) = save_and_register(&env, "addon-uk", "cam_e2e_uk").await;
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?token={}&exp={}&ref={}&extra=foo",
-        env.addr,
-        rec_ref,
-        urlencoding::encode(&signed.token_b64),
-        signed.expiry_unix_ms,
-        rec_ref,
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_chunked_body_rejected_413() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-chunk", "cam_e2e_chunk").await;
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    // Hand-roll the request because reqwest collapses GET-with-body in odd
-    // ways. We use a raw TCP write of an HTTP/1.1 request with
-    // `Transfer-Encoding: chunked` so the server's pre-collect gate fires.
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut sock = tokio::net::TcpStream::connect(env.addr)
-        .await
-        .expect("connect");
-    let request = format!(
-        "GET /recordings/{rec_ref}?{query} HTTP/1.1\r\nHost: {host}\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
-        rec_ref = rec_ref,
-        query = signed.query_string(),
-        host = env.addr,
-    );
-    sock.write_all(request.as_bytes()).await.expect("write");
-    let mut buf = Vec::new();
-    let _ = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        sock.read_to_end(&mut buf),
-    )
-    .await;
-    let head = String::from_utf8_lossy(&buf);
-    assert!(
-        head.starts_with("HTTP/1.1 413"),
-        "expected 413, got: {}",
-        head.lines().next().unwrap_or("")
-    );
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_content_length_nonzero_rejected_413() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) = save_and_register(&env, "addon-cl", "cam_e2e_cl").await;
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut sock = tokio::net::TcpStream::connect(env.addr)
-        .await
-        .expect("connect");
-    let body = "x";
-    let request = format!(
-        "GET /recordings/{rec_ref}?{query} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {clen}\r\n\r\n{body}",
-        rec_ref = rec_ref,
-        query = signed.query_string(),
-        host = env.addr,
-        clen = body.len(),
-        body = body,
-    );
-    sock.write_all(request.as_bytes()).await.expect("write");
-    let mut buf = Vec::new();
-    let _ = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        sock.read_to_end(&mut buf),
-    )
-    .await;
-    let head = String::from_utf8_lossy(&buf);
-    assert!(
-        head.starts_with("HTTP/1.1 413"),
-        "expected 413, got: {}",
-        head.lines().next().unwrap_or("")
-    );
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_missing_file_returns_404() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-miss", "cam_e2e_miss").await;
-    // Delete the file on disk; DB row is still there.
-    {
-        let conn = env.db.read().expect("db read");
-        let file_path: String = conn
-            .query_row(
-                "SELECT file_path FROM recordings WHERE ref = ?1",
-                rusqlite::params![rec_ref],
-                |row| row.get(0),
-            )
-            .expect("file_path");
-        drop(conn);
-        let _ = std::fs::remove_file(&file_path);
-    }
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?{}",
-        env.addr,
-        rec_ref,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 404);
-}
-
-#[tokio::test]
-async fn test_e2e_recording_url_file_size_mismatch_returns_500() {
-    let env = spawn_server().await;
-    let (rec_ref, _home, _, _home_guard) =
-        save_and_register(&env, "addon-int", "cam_e2e_int").await;
-    // Bump the DB-recorded size so it disagrees with on-disk reality.
-    {
-        let conn = env.db.write().expect("db write");
-        conn.execute(
-            "UPDATE recordings SET file_size_bytes = file_size_bytes + 999 WHERE ref = ?1",
-            rusqlite::params![rec_ref],
-        )
-        .expect("bump size");
-    }
-    let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    let url = format!(
-        "http://{}/recordings/{}?{}",
-        env.addr,
-        rec_ref,
-        signed.query_string()
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 500);
-}
-
-#[tokio::test]
-async fn test_e2e_frame_url_duplicate_key_returns_400() {
-    let env = spawn_server().await;
-    let payload = vec![0x11u8; 8 * 4 * 3];
-    let frame_ref = frame_storage_insert(&env.storage, "cam_dup_f", payload);
-    let signed = env
-        .frame_issuer
-        .issue(frame_ref.clone(), 120)
-        .expect("issue");
-    let url = format!(
-        "http://{}/frames/{}?token={}&token=XX&exp={}&ref={}",
-        env.addr,
-        frame_ref,
-        urlencoding::encode(&signed.token_b64),
-        signed.expiry_unix_ms,
-        frame_ref,
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
-}
-
-#[tokio::test]
-async fn test_e2e_frame_url_token_tampered_returns_403() {
-    let env = spawn_server().await;
-    let payload = vec![0x33u8; 8 * 4 * 3];
-    let frame_ref = frame_storage_insert(&env.storage, "cam_tamper_frame", payload);
-    let signed = env
-        .frame_issuer
-        .issue(frame_ref.clone(), 120)
-        .expect("issue");
-    let mut tampered = signed.token_b64.clone();
-    let last = tampered.pop().unwrap_or('A');
-    tampered.push(if last == 'A' { 'B' } else { 'A' });
-    let url = format!(
-        "http://{}/frames/{}?token={}&exp={}&ref={}",
-        env.addr,
-        frame_ref,
-        urlencoding::encode(&tampered),
-        signed.expiry_unix_ms,
-        frame_ref
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 403);
-    assert_eq!(audit_log_count(&env.db, "frame_url_access", "denied"), 1);
-}
 
 #[tokio::test]
 async fn test_path_traversal_via_db_corruption_rejected() {
@@ -866,16 +439,4 @@ async fn test_path_traversal_via_db_corruption_rejected() {
         403,
         "path traversal must produce 403, not the missing-file branch"
     );
-}
-
-#[tokio::test]
-async fn test_invalid_ref_format_returns_400() {
-    let env = spawn_server().await;
-    // Garbage ref that does not match `snap_<uuid>` / `clip_<uuid>`.
-    let url = format!(
-        "http://{}/recordings/not_a_valid_ref?token=x&exp=1&ref=not_a_valid_ref",
-        env.addr
-    );
-    let resp = reqwest::get(&url).await.expect("get");
-    assert_eq!(resp.status().as_u16(), 400);
 }

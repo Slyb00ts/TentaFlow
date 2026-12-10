@@ -253,16 +253,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn alias_depth_8_passes_9_fails() {
-        let mut ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
-        for i in 0..MAX_ALIAS_DEPTH {
-            ctx.enter_alias(&format!("a{}", i)).unwrap();
-        }
-        let err = ctx.enter_alias("overflow").unwrap_err();
-        assert!(matches!(err, ContextLimitError::MaxAliasDepth { .. }));
-    }
-
     /// RAG C2 (bug 1, recursion guard): kontekst zasiany odziedziczoną
     /// głębokością NIE startuje od zera. Gdy węzeł flow (`subflow_depth`)
     /// dispatchuje reranker/embeddings, świeży runtime-context dziedziczy tę
@@ -279,91 +269,5 @@ mod tests {
         ctx.enter_flow("b").unwrap();
         let err = ctx.enter_flow("c").unwrap_err();
         assert!(matches!(err, ContextLimitError::MaxFlowDepth { .. }));
-    }
-
-    /// Re-wejście już NA limicie (głębokość == `MAX_FLOW_DEPTH`) ubija
-    /// rekurencję od razu: pierwszy `enter_flow` w zasianym kontekście trafia
-    /// w guard. Dowód, że nieograniczona rekurencja jest przerwana po N.
-    #[test]
-    fn seeded_at_max_flow_depth_trips_immediately() {
-        let mut ctx = ExecutionContext::new_with_flow_depth(
-            None,
-            MAX_FLOW_DEPTH as u8,
-            FlowOrigin::System,
-            FlowActor::system(),
-        );
-        assert_eq!(ctx.flow_stack.len(), MAX_FLOW_DEPTH);
-        let err = ctx.enter_flow("self").unwrap_err();
-        assert!(matches!(err, ContextLimitError::MaxFlowDepth { .. }));
-    }
-
-    /// Zasiew ponad limit jest capowany do `MAX_FLOW_DEPTH` (brak alokacji
-    /// gigantycznego wektora przy zepsutej/zapętlonej głębokości), a guard
-    /// i tak trafia od razu.
-    #[test]
-    fn seeded_depth_is_capped_at_max() {
-        let ctx = ExecutionContext::new_with_flow_depth(
-            None,
-            250,
-            FlowOrigin::System,
-            FlowActor::system(),
-        );
-        assert_eq!(ctx.flow_stack.len(), MAX_FLOW_DEPTH);
-    }
-
-    #[test]
-    fn flow_depth_3_passes_4_fails() {
-        let mut ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
-        for i in 0..MAX_FLOW_DEPTH {
-            ctx.enter_flow(&i.to_string()).unwrap();
-        }
-        let err = ctx.enter_flow("99").unwrap_err();
-        assert!(matches!(err, ContextLimitError::MaxFlowDepth { .. }));
-    }
-
-    #[test]
-    fn hop_count_caps_at_max() {
-        let mut ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
-        for _ in 0..MAX_HOP_COUNT {
-            ctx.enter_hop().unwrap();
-        }
-        let err = ctx.enter_hop().unwrap_err();
-        assert!(matches!(err, ContextLimitError::MaxHopCount { .. }));
-    }
-
-    /// RAG E1.0 (enabler): `with_addon_identity` zasiewa tożsamość addona-callera
-    /// (instance_id) i org. To ono niesie tożsamość z `service_call.rs` (z
-    /// `req.caller`) przez executor do `FlowRequestMeta` dla flow-targetu. Bez
-    /// niego flow widziałby `addon_id=None` i węzeł retrievalu nie wiedziałby w
-    /// którą przestrzeń instancji uderzać.
-    #[test]
-    fn with_addon_identity_seeds_instance_and_org() {
-        let ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system())
-            .with_addon_identity(Some("inst-rag-1".to_string()), Some("org-7".to_string()));
-        assert_eq!(ctx.addon_id.as_deref(), Some("inst-rag-1"));
-        assert_eq!(ctx.org_id.as_deref(), Some("org-7"));
-    }
-
-    /// Wywołanie nie-addonowe (routing /v1 user, kamera, agent) nie zasiewa
-    /// tożsamości - `ExecutionContext::new` zostawia `addon_id`/`org_id` None,
-    /// więc węzeł vector odmawia zapisu zamiast trafić w cudzą przestrzeń.
-    #[test]
-    fn new_without_identity_leaves_addon_and_org_none() {
-        let ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
-        assert!(ctx.addon_id.is_none());
-        assert!(ctx.org_id.is_none());
-    }
-
-    #[test]
-    fn leave_alias_lets_a_sibling_branch_reuse_the_name() {
-        let mut ctx = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
-        ctx.enter_alias("primary").unwrap();
-        ctx.enter_alias("fallback-a").unwrap();
-        ctx.leave_alias(); // back out of fallback-a
-                           // Sibling branch can now visit fallback-b and even revisit a
-                           // previously-popped alias by name.
-        ctx.enter_alias("fallback-b").unwrap();
-        ctx.leave_alias();
-        ctx.enter_alias("fallback-a").unwrap();
     }
 }

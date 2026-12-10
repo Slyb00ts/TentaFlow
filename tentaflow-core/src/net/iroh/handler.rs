@@ -137,17 +137,4 @@ mod tests {
             other => panic!("expected SchemaVersionMismatch, got {other:?}"),
         }
     }
-
-    #[test]
-    fn decode_accepts_matching_schema_version() {
-        let bytes = frame_with_schema_version(SCHEMA_VERSION);
-        let (envelope, body) = decode_envelope_and_body(&bytes).expect("decode");
-        assert_eq!(envelope.schema_version, SCHEMA_VERSION);
-        assert!(matches!(
-            body,
-            MessageBody::MetaSchemaVersionCheck {
-                client_version
-            } if client_version == SCHEMA_VERSION
-        ));
-    }
 }

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Telefon (P19)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p19.css?v=1">
+</head>
+<body class="pj-page p19-page">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P19</span><h2>Telefon</h2>
+    <div class="desc">Trzy ramki 390 × 844, każda działa: Moja praca PM, zgłoszenie EC-121 z zegarem obejścia i akcjami, powiadomienie o zbliżającym się terminie CRA 72 h. Cele dotyku mają co najmniej 44 px.</div>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-p19-reset><svg class="icon"><use href="#i-refresh"/></svg>Od nowa</button>
+  </div>
+  <!-- the row of frames is scaled down as a whole when the window is lower than one frame, so the page never scrolls -->
+  <div class="p19-stage" data-p19="stage">
+    <div class="p19-row" data-p19="row">
+      <figure class="p19-item">
+        <div class="p19-phone"><div class="app p19-app" data-frame="praca" aria-label="Telefon: Moja praca"></div></div>
+        <figcaption><b>1 · Moja praca (PM)</b><span>„Na dziś” jako lista kart z zegarami; dotknięcie otwiera arkusz ze szczegółami. Skrzynka i reszta w dolnym pasku.</span></figcaption>
+      </figure>
+      <figure class="p19-item">
+        <div class="p19-phone"><div class="app p19-app" data-frame="zgloszenie" aria-label="Telefon: zgłoszenie EC-121"></div></div>
+        <figcaption><b>2 · Zgłoszenie EC-121 (P1)</b><span>Duży zegar obejścia, reakcja i rozwiązanie pod spodem, krok procedury, kontakt klienta. Akcje kciukiem na dole.</span></figcaption>
+      </figure>
+      <figure class="p19-item">
+        <div class="p19-phone"><div class="app p19-app" data-frame="cra" aria-label="Telefon: powiadomienie CRA"></div></div>
+        <figcaption><b>3 · Termin CRA 72 h (Security, JM)</b><span>Powiadomienie na zablokowanym ekranie nie zdradza treści sprawy poufnej. Po odblokowaniu: oś terminów i lista pól do ENISA SRP.</span></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p19.js?v=1"></script>
+</body>
+</html>

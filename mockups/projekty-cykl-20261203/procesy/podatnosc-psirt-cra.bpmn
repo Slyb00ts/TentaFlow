@@ -1,0 +1,380 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tentaflow="https://tentaflow.app/bpmn/1" xmlns="https://tentaflow.app/procesy/podatnosc-psirt-cra" xmlns:tns="https://tentaflow.app/procesy/podatnosc-psirt-cra" xmlns:ob="https://tentaflow.app/procesy/obsluga-bledu" id="Definitions_PodatnoscPsirtCra" targetNamespace="https://tentaflow.app/procesy/podatnosc-psirt-cra">
+  <bpmn:message id="Msg_Report" name="psirt.report"/>
+  <bpmn:message id="Msg_Release" name="release.published"/>
+  <bpmn:message id="Msg_Measure" name="psirt.measure_available"/>
+  <bpmn:process id="PodatnoscPsirtCra" name="Obsługa podatności (PSIRT, CRA)" isExecutable="true">
+    <bpmn:extensionElements><tentaflow:variables>{&quot;vulnId&quot;:&quot;&quot;,&quot;source&quot;:&quot;cvd&quot;,&quot;reporterContact&quot;:&quot;&quot;,&quot;receivedAt&quot;:&quot;&quot;,&quot;summary&quot;:&quot;&quot;,&quot;product&quot;:&quot;&quot;,&quot;confidential&quot;:true,&quot;cvss&quot;:0,&quot;epss&quot;:0,&quot;inKev&quot;:false,&quot;vexProposal&quot;:{},&quot;vexStatus&quot;:&quot;under_investigation&quot;,&quot;affectsUs&quot;:false,&quot;activelyExploited&quot;:false,&quot;upstreamComponent&quot;:false,&quot;mitigationPlanned&quot;:false,&quot;affectedLines&quot;:[],&quot;awarenessAt&quot;:&quot;&quot;,&quot;mitigationRef&quot;:&quot;&quot;,&quot;measureKind&quot;:&quot;&quot;,&quot;contractFixDays&quot;:0,&quot;policyFixDays&quot;:0,&quot;fixDueDays&quot;:0,&quot;fixResults&quot;:[],&quot;releasedVersion&quot;:&quot;&quot;,&quot;earlyWarningRef&quot;:&quot;&quot;,&quot;notificationRef&quot;:&quot;&quot;,&quot;finalReportRef&quot;:&quot;&quot;,&quot;upstreamRef&quot;:&quot;&quot;,&quot;advisoryId&quot;:&quot;&quot;,&quot;advisoryPublishAt&quot;:&quot;&quot;,&quot;lessons&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:timerTimezone>Europe/Warsaw</tentaflow:timerTimezone><tentaflow:workCalendar>{&quot;name&quot;:&quot;Kalendarz zespołu: pn-pt 8-16, święta PL&quot;,&quot;weekly_windows&quot;:[{&quot;weekday&quot;:1,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:2,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:3,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:4,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:5,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960}],&quot;manual_days_off&quot;:[],&quot;holiday_policy&quot;:&quot;PolandStatutory&quot;}</tentaflow:workCalendar></bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_Main">
+      <bpmn:lane id="Lane_Security" name="Security / PSO">
+        <bpmn:flowNodeRef>Start_Report</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Reporter</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ack</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Bnd_Ack</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_AckReminder</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_AckReminder</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_AckMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Decide</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Affects</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Paths</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Upstream</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Mitigation</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_PathsJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Advisory</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Review</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Closed</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sub_Cra</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sub_Final</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Developer" name="Developer">
+        <bpmn:flowNodeRef>Call_FixPerLine</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Release" name="Release Manager">
+        <bpmn:flowNodeRef>Task_PlanRelease</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Automat" name="Automat (skanery, publikacja)">
+        <bpmn:flowNodeRef>Svc_VexNotAffected</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_NotAffected</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_ContractTerms</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_FixDue</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Release</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_MeasureMitigation</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Send_MeasureFix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_PublishAdvisory</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_NotifyCustomers</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Agent" name="Agent">
+        <bpmn:childLaneSet id="Lane_Agent_Set">
+          <bpmn:lane id="Lane_AgentSecurity" name="Agent security (model lokalny)">
+            <bpmn:flowNodeRef>Agent_Triage</bpmn:flowNodeRef>
+          </bpmn:lane>
+        </bpmn:childLaneSet>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Report" name="Zgłoszenie podatności"><bpmn:extensionElements><tentaflow:message>{&quot;output_mapping&quot;:{&quot;vulnId&quot;:&quot;outputs.vulnId&quot;,&quot;source&quot;:&quot;outputs.source&quot;,&quot;reporterContact&quot;:&quot;outputs.contact&quot;,&quot;receivedAt&quot;:&quot;outputs.receivedAt&quot;,&quot;summary&quot;:&quot;outputs.summary&quot;,&quot;product&quot;:&quot;outputs.product&quot;}}</tentaflow:message></bpmn:extensionElements><bpmn:messageEventDefinition messageRef="Msg_Report"/></bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Gw_Reporter" name="Zgłaszający zewnętrzny?" default="Flow_Gw_Reporter_Gw_AckMerge"/>
+    <bpmn:userTask id="Task_Ack" name="Potwierdź przyjęcie"/>
+    <bpmn:boundaryEvent id="Bnd_Ack" name="2 dni rob. (praktyka)" attachedToRef="Task_Ack" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="57600"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:serviceTask id="Svc_AckReminder" name="Przypomnienie PSO: potwierdzenie"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: zgłaszający czeka na potwierdzenie przyjęcia (PSO)" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="End_AckReminder" name=""/>
+    <bpmn:exclusiveGateway id="Gw_AckMerge" name=""/>
+    <bpmn:serviceTask id="Agent_Triage" name="Triage: CVSS, EPSS, KEV, VEX"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-psirt-triage" maxIterations="40" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;cvss&quot;:&quot;outputs.cvss&quot;,&quot;epss&quot;:&quot;outputs.epss&quot;,&quot;inKev&quot;:&quot;outputs.inKev&quot;,&quot;vexProposal&quot;:&quot;outputs.vex&quot;,&quot;affectedLines&quot;:&quot;outputs.affectedLines&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.vex.status in ['not_affected', 'affected', 'fixed', 'under_investigation']</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Sprawa poufna ' + vars.vulnId + ': oceń CVSS, EPSS, obecność w KEV, dotknięte wersje i linie produktu ' + vars.product + ' oraz zaproponuj status VEX z uzasadnieniem'&quot;,&quot;allowed_tools&quot;:[]}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:userTask id="Task_Decide" name="Decyzja triage i VEX (PSO)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;affectsUs&quot;:&quot;outputs.affectsUs&quot;,&quot;activelyExploited&quot;:&quot;outputs.activelyExploited&quot;,&quot;upstreamComponent&quot;:&quot;outputs.upstream&quot;,&quot;mitigationPlanned&quot;:&quot;outputs.mitigationPlanned&quot;,&quot;affectedLines&quot;:&quot;outputs.affectedLines&quot;,&quot;vexStatus&quot;:&quot;outputs.vexStatus&quot;,&quot;cvss&quot;:&quot;outputs.cvss&quot;,&quot;awarenessAt&quot;:&quot;outputs.decidedAt&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_Affects" name="Dotyczy nas?" default="Flow_Gw_Affects_Svc_VexNotAffected"/>
+    <bpmn:serviceTask id="Svc_VexNotAffected" name="Publikacja VEX: not_affected"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Publikacja VEX (CycloneDX/CSAF VEX) ze statusem not_affected i uzasadnieniem" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'published'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="End_NotAffected" name="Nie dotyczy"/>
+    <bpmn:serviceTask id="Svc_ContractTerms" name="Terminy naprawy z umów klientów"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Rejestr umów i instalacji: najkrótszy termin naprawy dla klientów z dotkniętymi wersjami" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;,&quot;affectedLines&quot;:&quot;vars.affectedLines&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;contractFixDays&quot;:&quot;outputs.minFixDays&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.minFixDays &gt;= 0</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:scriptTask id="Script_FixDue" name="Wiążący termin naprawy: najkrótszy" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;policyFixDays&quot;:&quot;outputs.policyFixDays&quot;,&quot;fixDueDays&quot;:&quot;vars.contractFixDays &gt; 0 &amp;&amp; vars.contractFixDays &lt; outputs.policyFixDays ? vars.contractFixDays : outputs.policyFixDays&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'policyFixDays': (vars.cvss &gt;= 9.0 ? 7 : (vars.cvss &gt;= 7.0 ? 30 : (vars.cvss &gt;= 4.0 ? 90 : 180)))}</bpmn:script></bpmn:scriptTask>
+    <bpmn:inclusiveGateway id="Gw_Paths" name="Ścieżki równoległe"/>
+    <bpmn:callActivity id="Call_FixPerLine" name="Poprawka na linii (obsługa błędu, poufnie)" calledElement="ob:ObslugaBledu"><bpmn:extensionElements><tentaflow:callActivity definitionId="0f0c0de0-0000-4000-8000-000000000002" version="1"><tentaflow:inputMapping>{&quot;bugKey&quot;:&quot;vars.vulnId + '-' + repeat.item&quot;,&quot;reportedBy&quot;:&quot;'linked'&quot;,&quot;sourceTicket&quot;:&quot;vars.vulnId&quot;,&quot;product&quot;:&quot;vars.product&quot;,&quot;fixLine&quot;:&quot;repeat.item&quot;,&quot;backportLines&quot;:&quot;[]&quot;,&quot;confidential&quot;:&quot;true&quot;,&quot;waitForRelease&quot;:&quot;false&quot;,&quot;severity&quot;:&quot;vars.cvss &gt;= 9.0 ? 'critical' : (vars.cvss &gt;= 7.0 ? 'major' : 'minor')&quot;}</tentaflow:inputMapping></tentaflow:callActivity><tentaflow:repeat outputCollectionVariable="fixResults"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Call_FixPerLine_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Call_FixPerLine_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Call_FixPerLine_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.affectedLines</bpmn:from><bpmn:to>Call_FixPerLine_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Call_FixPerLine_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Call_FixPerLine_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:callActivity>
+    <bpmn:userTask id="Task_PlanRelease" name="Plan wydania bezpieczeństwa"/>
+    <bpmn:receiveTask id="Recv_Release" name="Wydanie opublikowane" messageRef="tns:Msg_Release" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.vulnId&quot;,&quot;output_mapping&quot;:{&quot;releasedVersion&quot;:&quot;outputs.version&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:userTask id="Task_Upstream" name="Zgłoszenie do dostawcy upstream"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;upstreamRef&quot;:&quot;outputs.reference&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:userTask id="Task_Mitigation" name="Środek łagodzący: przygotuj i opublikuj"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;mitigationRef&quot;:&quot;outputs.reference&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:sendTask id="Send_MeasureMitigation" name="Środek dostępny: łagodzący" messageRef="tns:Msg_Measure" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000004&quot;}},&quot;correlation_expression&quot;:&quot;vars.vulnId&quot;,&quot;payload_expression&quot;:&quot;{'kind': 'mitigation', 'vulnId': vars.vulnId}&quot;,&quot;ttl_seconds&quot;:86400}</tentaflow:sendTask></bpmn:extensionElements></bpmn:sendTask>
+    <bpmn:sendTask id="Send_MeasureFix" name="Środek dostępny: poprawka" messageRef="tns:Msg_Measure" implementation="##unspecified"><bpmn:extensionElements><tentaflow:sendTask>{&quot;target&quot;:{&quot;Catch&quot;:{&quot;definition_id&quot;:&quot;0f0c0de0-0000-4000-8000-000000000004&quot;}},&quot;correlation_expression&quot;:&quot;vars.vulnId&quot;,&quot;payload_expression&quot;:&quot;{'kind': 'fix', 'vulnId': vars.vulnId}&quot;,&quot;ttl_seconds&quot;:86400}</tentaflow:sendTask></bpmn:extensionElements></bpmn:sendTask>
+    <bpmn:inclusiveGateway id="Gw_PathsJoin" name=""/>
+    <bpmn:userTask id="Task_Advisory" name="Advisory CSAF: embargo i data publikacji"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;advisoryId&quot;:&quot;outputs.advisoryId&quot;,&quot;advisoryPublishAt&quot;:&quot;outputs.publishAt&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Svc_PublishAdvisory" name="Publikacja advisory CSAF i VEX"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Publikacja CSAF 2.0 i VEX w dniu końca embargo (harmonogram poza silnikiem)" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;advisoryId&quot;:&quot;vars.advisoryId&quot;,&quot;publishAt&quot;:&quot;vars.advisoryPublishAt&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'published'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Svc_NotifyCustomers" name="Powiadom klientów z dotkniętymi wersjami"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Rejestr instalacji klientów: e-mail do kontaktów bezpieczeństwa klientów z dotkniętymi wersjami" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;advisoryId&quot;:&quot;vars.advisoryId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:userTask id="Task_Review" name="Przegląd po fakcie"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;lessons&quot;:&quot;outputs.lessons&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:endEvent id="End_Closed" name="Zamknięta"/>
+    <bpmn:subProcess id="Sub_Cra" name="Zgłoszenia CRA (art. 14 ust. 1-2)">
+      <bpmn:extensionElements><tentaflow:subProcess><tentaflow:variables>{&quot;vulnId&quot;:&quot;&quot;,&quot;earlyWarningRef&quot;:&quot;&quot;,&quot;notificationRef&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;earlyWarningRef&quot;:&quot;outputs.earlyWarningRef&quot;,&quot;notificationRef&quot;:&quot;outputs.notificationRef&quot;}</tentaflow:outputMapping></tentaflow:subProcess></bpmn:extensionElements>
+      <bpmn:laneSet id="LaneSet_Sub_Cra">
+        <bpmn:lane id="Lane_Cra_Security" name="Security / PSO">
+          <bpmn:flowNodeRef>Cra_Start</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Sub_Window72</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Win72_Warn</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Win72_Warn_Notify</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Win72_Breach</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Win72_Breach_Notify</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Cra_End</bpmn:flowNodeRef>
+        </bpmn:lane>
+        <bpmn:lane id="Lane_Cra_Automat" name="Automat (powiadomienia)">
+          <bpmn:flowNodeRef>Win72_Warn_End</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Win72_Breach_End</bpmn:flowNodeRef>
+        </bpmn:lane>
+      </bpmn:laneSet>
+      <bpmn:startEvent id="Cra_Start" name=""/>
+      <bpmn:subProcess id="Sub_Window72" name="Okno 72 h od powzięcia wiedzy">
+        <bpmn:extensionElements><tentaflow:subProcess><tentaflow:variables>{&quot;vulnId&quot;:&quot;&quot;,&quot;earlyWarningRef&quot;:&quot;&quot;,&quot;earlyWarningRefSentAt&quot;:&quot;&quot;,&quot;notificationRef&quot;:&quot;&quot;,&quot;notificationRefSentAt&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;earlyWarningRef&quot;:&quot;outputs.earlyWarningRef&quot;,&quot;notificationRef&quot;:&quot;outputs.notificationRef&quot;}</tentaflow:outputMapping></tentaflow:subProcess></bpmn:extensionElements>
+        <bpmn:laneSet id="LaneSet_Sub_Window72">
+          <bpmn:lane id="Lane_W_Security" name="Security / PSO">
+            <bpmn:flowNodeRef>W_Start</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning_Warn</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning_Warn_Notify</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning_Breach</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning_Breach_Notify</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_Notification</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_End</bpmn:flowNodeRef>
+          </bpmn:lane>
+          <bpmn:lane id="Lane_W_Automat" name="Automat (powiadomienia)">
+            <bpmn:flowNodeRef>W_EarlyWarning_Warn_End</bpmn:flowNodeRef>
+            <bpmn:flowNodeRef>W_EarlyWarning_Breach_End</bpmn:flowNodeRef>
+          </bpmn:lane>
+        </bpmn:laneSet>
+        <bpmn:startEvent id="W_Start" name=""/>
+        <bpmn:userTask id="W_EarlyWarning" name="Wczesne ostrzeżenie: wyślij przez SRP, wpisz numer"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;earlyWarningRef&quot;:&quot;outputs.srpReference&quot;,&quot;earlyWarningRefSentAt&quot;:&quot;outputs.sentAt&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+        <bpmn:boundaryEvent id="W_EarlyWarning_Warn" name="18 h: 24 h zagrożone" attachedToRef="W_EarlyWarning" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>PT18H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+        <bpmn:serviceTask id="W_EarlyWarning_Warn_Notify" name="Eskalacja: 24 h zagrożone (PSO, zarząd)"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin CRA zagrożony (Eskalacja: 24 h zagrożone (PSO, zarząd)); kanał pilny do PSO i zarządu" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnOrIncident&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+        <bpmn:endEvent id="W_EarlyWarning_Warn_End" name=""/>
+        <bpmn:boundaryEvent id="W_EarlyWarning_Breach" name="24 h minęło" attachedToRef="W_EarlyWarning" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>PT24H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+        <bpmn:serviceTask id="W_EarlyWarning_Breach_Notify" name="Eskalacja: 24 h przekroczone (zarząd)"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin CRA przekroczony (Eskalacja: 24 h przekroczone (zarząd)); kanał pilny do PSO i zarządu" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnOrIncident&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+        <bpmn:endEvent id="W_EarlyWarning_Breach_End" name=""/>
+        <bpmn:userTask id="W_Notification" name="Zgłoszenie podatności: wyślij przez SRP, wpisz numer"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;notificationRef&quot;:&quot;outputs.srpReference&quot;,&quot;notificationRefSentAt&quot;:&quot;outputs.sentAt&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+        <bpmn:endEvent id="W_End" name=""/>
+        <bpmn:sequenceFlow id="Flow_W_EarlyWarning_Warn_W_EarlyWarning_Warn_Notify" sourceRef="W_EarlyWarning_Warn" targetRef="W_EarlyWarning_Warn_Notify"/>
+        <bpmn:sequenceFlow id="Flow_W_EarlyWarning_Warn_Notify_W_EarlyWarning_Warn_End" sourceRef="W_EarlyWarning_Warn_Notify" targetRef="W_EarlyWarning_Warn_End"/>
+        <bpmn:sequenceFlow id="Flow_W_EarlyWarning_Breach_W_EarlyWarning_Breach_Notify" sourceRef="W_EarlyWarning_Breach" targetRef="W_EarlyWarning_Breach_Notify"/>
+        <bpmn:sequenceFlow id="Flow_W_EarlyWarning_Breach_Notify_W_EarlyWarning_Breach_End" sourceRef="W_EarlyWarning_Breach_Notify" targetRef="W_EarlyWarning_Breach_End"/>
+        <bpmn:sequenceFlow id="Flow_W_Start_W_EarlyWarning" sourceRef="W_Start" targetRef="W_EarlyWarning"/>
+        <bpmn:sequenceFlow id="Flow_W_EarlyWarning_W_Notification" sourceRef="W_EarlyWarning" targetRef="W_Notification"/>
+        <bpmn:sequenceFlow id="Flow_W_Notification_W_End" sourceRef="W_Notification" targetRef="W_End"/>
+      </bpmn:subProcess>
+      <bpmn:boundaryEvent id="Win72_Warn" name="54 h: 72 h zagrożone" attachedToRef="Sub_Window72" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>PT54H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+      <bpmn:serviceTask id="Win72_Warn_Notify" name="Eskalacja: 72 h zagrożone (PSO, zarząd)"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin zgłoszenia podatności CRA (Eskalacja: 72 h zagrożone (PSO, zarząd))" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:endEvent id="Win72_Warn_End" name=""/>
+      <bpmn:boundaryEvent id="Win72_Breach" name="72 h minęło" attachedToRef="Sub_Window72" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>PT72H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+      <bpmn:serviceTask id="Win72_Breach_Notify" name="Eskalacja: 72 h przekroczone (zarząd)"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin zgłoszenia podatności CRA (Eskalacja: 72 h przekroczone (zarząd))" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:endEvent id="Win72_Breach_End" name=""/>
+      <bpmn:endEvent id="Cra_End" name=""/>
+      <bpmn:sequenceFlow id="Flow_Win72_Warn_Win72_Warn_Notify" sourceRef="Win72_Warn" targetRef="Win72_Warn_Notify"/>
+      <bpmn:sequenceFlow id="Flow_Win72_Warn_Notify_Win72_Warn_End" sourceRef="Win72_Warn_Notify" targetRef="Win72_Warn_End"/>
+      <bpmn:sequenceFlow id="Flow_Win72_Breach_Win72_Breach_Notify" sourceRef="Win72_Breach" targetRef="Win72_Breach_Notify"/>
+      <bpmn:sequenceFlow id="Flow_Win72_Breach_Notify_Win72_Breach_End" sourceRef="Win72_Breach_Notify" targetRef="Win72_Breach_End"/>
+      <bpmn:sequenceFlow id="Flow_Cra_Start_Sub_Window72" sourceRef="Cra_Start" targetRef="Sub_Window72"/>
+      <bpmn:sequenceFlow id="Flow_Sub_Window72_Cra_End" sourceRef="Sub_Window72" targetRef="Cra_End"/>
+    </bpmn:subProcess>
+    <bpmn:subProcess id="Sub_Final" name="Raport końcowy CRA (14 dni od środka)">
+      <bpmn:extensionElements><tentaflow:subProcess><tentaflow:variables>{&quot;vulnId&quot;:&quot;&quot;,&quot;measureKind&quot;:&quot;&quot;,&quot;finalReportRef&quot;:&quot;&quot;,&quot;finalReportRefSentAt&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:inputMapping>{&quot;vulnId&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;finalReportRef&quot;:&quot;outputs.finalReportRef&quot;,&quot;measureKind&quot;:&quot;outputs.measureKind&quot;}</tentaflow:outputMapping></tentaflow:subProcess></bpmn:extensionElements>
+      <bpmn:laneSet id="LaneSet_Sub_Final">
+        <bpmn:lane id="Lane_F_Security" name="Security / PSO">
+          <bpmn:flowNodeRef>F_Start</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_MeasureAvailable</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport_Warn</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport_Warn_Notify</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport_Breach</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport_Breach_Notify</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_End</bpmn:flowNodeRef>
+        </bpmn:lane>
+        <bpmn:lane id="Lane_F_Automat" name="Automat (powiadomienia)">
+          <bpmn:flowNodeRef>F_FinalReport_Warn_End</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>F_FinalReport_Breach_End</bpmn:flowNodeRef>
+        </bpmn:lane>
+      </bpmn:laneSet>
+      <bpmn:startEvent id="F_Start" name=""/>
+      <bpmn:receiveTask id="F_MeasureAvailable" name="Środek dostępny (pierwszy)" messageRef="tns:Msg_Measure" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.vulnId&quot;,&quot;output_mapping&quot;:{&quot;measureKind&quot;:&quot;outputs.kind&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+      <bpmn:userTask id="F_FinalReport" name="Raport końcowy: wyślij przez SRP, wpisz numer"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;finalReportRef&quot;:&quot;outputs.srpReference&quot;,&quot;finalReportRefSentAt&quot;:&quot;outputs.sentAt&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+      <bpmn:boundaryEvent id="F_FinalReport_Warn" name="10 dni: termin zagrożony" attachedToRef="F_FinalReport" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>P10D</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+      <bpmn:serviceTask id="F_FinalReport_Warn_Notify" name="Eskalacja: raport końcowy zagrożony"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin CRA zagrożony (Eskalacja: raport końcowy zagrożony); kanał pilny do PSO i zarządu" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnOrIncident&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:endEvent id="F_FinalReport_Warn_End" name=""/>
+      <bpmn:boundaryEvent id="F_FinalReport_Breach" name="14 dni minęło" attachedToRef="F_FinalReport" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:timeDuration>P14D</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+      <bpmn:serviceTask id="F_FinalReport_Breach_Notify" name="Eskalacja: raport końcowy przekroczony"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienie: termin CRA przekroczony (Eskalacja: raport końcowy przekroczony); kanał pilny do PSO i zarządu" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;vulnOrIncident&quot;:&quot;vars.vulnId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:endEvent id="F_FinalReport_Breach_End" name=""/>
+      <bpmn:endEvent id="F_End" name=""/>
+      <bpmn:sequenceFlow id="Flow_F_FinalReport_Warn_F_FinalReport_Warn_Notify" sourceRef="F_FinalReport_Warn" targetRef="F_FinalReport_Warn_Notify"/>
+      <bpmn:sequenceFlow id="Flow_F_FinalReport_Warn_Notify_F_FinalReport_Warn_End" sourceRef="F_FinalReport_Warn_Notify" targetRef="F_FinalReport_Warn_End"/>
+      <bpmn:sequenceFlow id="Flow_F_FinalReport_Breach_F_FinalReport_Breach_Notify" sourceRef="F_FinalReport_Breach" targetRef="F_FinalReport_Breach_Notify"/>
+      <bpmn:sequenceFlow id="Flow_F_FinalReport_Breach_Notify_F_FinalReport_Breach_End" sourceRef="F_FinalReport_Breach_Notify" targetRef="F_FinalReport_Breach_End"/>
+      <bpmn:sequenceFlow id="Flow_F_Start_F_MeasureAvailable" sourceRef="F_Start" targetRef="F_MeasureAvailable"/>
+      <bpmn:sequenceFlow id="Flow_F_MeasureAvailable_F_FinalReport" sourceRef="F_MeasureAvailable" targetRef="F_FinalReport"/>
+      <bpmn:sequenceFlow id="Flow_F_FinalReport_F_End" sourceRef="F_FinalReport" targetRef="F_End"/>
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_Report_Gw_Reporter" sourceRef="Start_Report" targetRef="Gw_Reporter"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Reporter_Task_Ack" sourceRef="Gw_Reporter" targetRef="Task_Ack"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.source in ['cvd', 'customer']</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Reporter_Gw_AckMerge" sourceRef="Gw_Reporter" targetRef="Gw_AckMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_Ack_Gw_AckMerge" sourceRef="Task_Ack" targetRef="Gw_AckMerge"/>
+    <bpmn:sequenceFlow id="Flow_Bnd_Ack_Svc_AckReminder" sourceRef="Bnd_Ack" targetRef="Svc_AckReminder"/>
+    <bpmn:sequenceFlow id="Flow_Svc_AckReminder_End_AckReminder" sourceRef="Svc_AckReminder" targetRef="End_AckReminder"/>
+    <bpmn:sequenceFlow id="Flow_Gw_AckMerge_Agent_Triage" sourceRef="Gw_AckMerge" targetRef="Agent_Triage"/>
+    <bpmn:sequenceFlow id="Flow_Agent_Triage_Task_Decide" sourceRef="Agent_Triage" targetRef="Task_Decide"/>
+    <bpmn:sequenceFlow id="Flow_Task_Decide_Gw_Affects" sourceRef="Task_Decide" targetRef="Gw_Affects"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Affects_Svc_ContractTerms" sourceRef="Gw_Affects" targetRef="Svc_ContractTerms"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.affectsUs == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Affects_Svc_VexNotAffected" sourceRef="Gw_Affects" targetRef="Svc_VexNotAffected"/>
+    <bpmn:sequenceFlow id="Flow_Svc_VexNotAffected_End_NotAffected" sourceRef="Svc_VexNotAffected" targetRef="End_NotAffected"/>
+    <bpmn:sequenceFlow id="Flow_Svc_ContractTerms_Script_FixDue" sourceRef="Svc_ContractTerms" targetRef="Script_FixDue"/>
+    <bpmn:sequenceFlow id="Flow_Script_FixDue_Gw_Paths" sourceRef="Script_FixDue" targetRef="Gw_Paths"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Paths_Sub_Cra" sourceRef="Gw_Paths" targetRef="Sub_Cra"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.activelyExploited == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Paths_Task_Upstream" sourceRef="Gw_Paths" targetRef="Task_Upstream"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.upstreamComponent == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Paths_Sub_Final" sourceRef="Gw_Paths" targetRef="Sub_Final"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.activelyExploited == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Paths_Task_Mitigation" sourceRef="Gw_Paths" targetRef="Task_Mitigation"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.mitigationPlanned == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Paths_Call_FixPerLine" sourceRef="Gw_Paths" targetRef="Call_FixPerLine"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Call_FixPerLine_Task_PlanRelease" sourceRef="Call_FixPerLine" targetRef="Task_PlanRelease"/>
+    <bpmn:sequenceFlow id="Flow_Task_PlanRelease_Recv_Release" sourceRef="Task_PlanRelease" targetRef="Recv_Release"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Release_Send_MeasureFix" sourceRef="Recv_Release" targetRef="Send_MeasureFix"/>
+    <bpmn:sequenceFlow id="Flow_Send_MeasureFix_Task_Advisory" sourceRef="Send_MeasureFix" targetRef="Task_Advisory"/>
+    <bpmn:sequenceFlow id="Flow_Task_Advisory_Svc_PublishAdvisory" sourceRef="Task_Advisory" targetRef="Svc_PublishAdvisory"/>
+    <bpmn:sequenceFlow id="Flow_Svc_PublishAdvisory_Svc_NotifyCustomers" sourceRef="Svc_PublishAdvisory" targetRef="Svc_NotifyCustomers"/>
+    <bpmn:sequenceFlow id="Flow_Svc_NotifyCustomers_Gw_PathsJoin" sourceRef="Svc_NotifyCustomers" targetRef="Gw_PathsJoin"/>
+    <bpmn:sequenceFlow id="Flow_Task_Mitigation_Send_MeasureMitigation" sourceRef="Task_Mitigation" targetRef="Send_MeasureMitigation"/>
+    <bpmn:sequenceFlow id="Flow_Send_MeasureMitigation_Gw_PathsJoin" sourceRef="Send_MeasureMitigation" targetRef="Gw_PathsJoin"/>
+    <bpmn:sequenceFlow id="Flow_Sub_Final_Gw_PathsJoin" sourceRef="Sub_Final" targetRef="Gw_PathsJoin"/>
+    <bpmn:sequenceFlow id="Flow_Sub_Cra_Gw_PathsJoin" sourceRef="Sub_Cra" targetRef="Gw_PathsJoin"/>
+    <bpmn:sequenceFlow id="Flow_Task_Upstream_Gw_PathsJoin" sourceRef="Task_Upstream" targetRef="Gw_PathsJoin"/>
+    <bpmn:sequenceFlow id="Flow_Gw_PathsJoin_Task_Review" sourceRef="Gw_PathsJoin" targetRef="Task_Review"/>
+    <bpmn:sequenceFlow id="Flow_Task_Review_End_Closed" sourceRef="Task_Review" targetRef="End_Closed"/>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_PodatnoscPsirtCra">
+    <bpmn:participant id="Participant_PodatnoscPsirtCra" name="Obsługa podatności (PSIRT, CRA)" processRef="PodatnoscPsirtCra"/>
+    <bpmn:participant id="Participant_Reporter" name="Zgłaszający (badacz CVD) i klienci"/>
+    <bpmn:participant id="Participant_Upstream" name="Dostawca komponentu (upstream)"/>
+    <bpmn:participant id="Participant_Enisa" name="ENISA - Single Reporting Platform (SRP)"/>
+    <bpmn:messageFlow id="MsgFlow_W_EarlyWarning_Participant_Enisa" sourceRef="W_EarlyWarning" targetRef="Participant_Enisa"/>
+    <bpmn:messageFlow id="MsgFlow_W_Notification_Participant_Enisa" sourceRef="W_Notification" targetRef="Participant_Enisa"/>
+    <bpmn:messageFlow id="MsgFlow_F_FinalReport_Participant_Enisa" sourceRef="F_FinalReport" targetRef="Participant_Enisa"/>
+    <bpmn:messageFlow id="MsgFlow_Participant_Reporter_Start_Report" sourceRef="Participant_Reporter" targetRef="Start_Report" messageRef="Msg_Report"/>
+    <bpmn:messageFlow id="MsgFlow_Task_Ack_Participant_Reporter" sourceRef="Task_Ack" targetRef="Participant_Reporter"/>
+    <bpmn:messageFlow id="MsgFlow_Svc_VexNotAffected_Participant_Reporter" sourceRef="Svc_VexNotAffected" targetRef="Participant_Reporter"/>
+    <bpmn:messageFlow id="MsgFlow_Svc_NotifyCustomers_Participant_Reporter" sourceRef="Svc_NotifyCustomers" targetRef="Participant_Reporter"/>
+    <bpmn:messageFlow id="MsgFlow_Task_Upstream_Participant_Upstream" sourceRef="Task_Upstream" targetRef="Participant_Upstream"/>
+    <bpmn:messageFlow id="MsgFlow_Task_Mitigation_Participant_Reporter" sourceRef="Task_Mitigation" targetRef="Participant_Reporter"/>
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram_PodatnoscPsirtCra">
+    <bpmndi:BPMNPlane id="Plane_PodatnoscPsirtCra" bpmnElement="PodatnoscPsirtCra">
+      <bpmndi:BPMNShape id="DI_Lane_Security" bpmnElement="Lane_Security"><dc:Bounds x="30" y="98" width="3380" height="480"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Developer" bpmnElement="Lane_Developer"><dc:Bounds x="30" y="578" width="3380" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Release" bpmnElement="Lane_Release"><dc:Bounds x="30" y="698" width="3380" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Automat" bpmnElement="Lane_Automat"><dc:Bounds x="30" y="818" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Agent" bpmnElement="Lane_Agent"><dc:Bounds x="30" y="1058" width="3380" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentSecurity" bpmnElement="Lane_AgentSecurity"><dc:Bounds x="60" y="1058" width="3350" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Start_Report" bpmnElement="Start_Report"><dc:Bounds x="157" y="140" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Reporter" bpmnElement="Gw_Reporter"><dc:Bounds x="300" y="133" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Ack" bpmnElement="Task_Ack"><dc:Bounds x="415" y="243" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Bnd_Ack" bpmnElement="Bnd_Ack"><dc:Bounds x="457" y="295" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_AckReminder" bpmnElement="Svc_AckReminder"><dc:Bounds x="565" y="363" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_AckReminder" bpmnElement="End_AckReminder"><dc:Bounds x="757" y="380" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_AckMerge" bpmnElement="Gw_AckMerge"><dc:Bounds x="600" y="133" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Triage" bpmnElement="Agent_Triage"><dc:Bounds x="715" y="1083" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Decide" bpmnElement="Task_Decide"><dc:Bounds x="865" y="123" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Affects" bpmnElement="Gw_Affects"><dc:Bounds x="1050" y="133" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_VexNotAffected" bpmnElement="Svc_VexNotAffected"><dc:Bounds x="1165" y="963" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_NotAffected" bpmnElement="End_NotAffected"><dc:Bounds x="1357" y="980" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_ContractTerms" bpmnElement="Svc_ContractTerms"><dc:Bounds x="1165" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_FixDue" bpmnElement="Script_FixDue"><dc:Bounds x="1315" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Paths" bpmnElement="Gw_Paths"><dc:Bounds x="1500" y="133" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Call_FixPerLine" bpmnElement="Call_FixPerLine"><dc:Bounds x="1615" y="603" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_PlanRelease" bpmnElement="Task_PlanRelease"><dc:Bounds x="2065" y="723" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Release" bpmnElement="Recv_Release"><dc:Bounds x="2215" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Upstream" bpmnElement="Task_Upstream"><dc:Bounds x="1915" y="243" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Mitigation" bpmnElement="Task_Mitigation"><dc:Bounds x="2215" y="483" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_MeasureMitigation" bpmnElement="Send_MeasureMitigation"><dc:Bounds x="2365" y="963" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Send_MeasureFix" bpmnElement="Send_MeasureFix"><dc:Bounds x="2365" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_PathsJoin" bpmnElement="Gw_PathsJoin"><dc:Bounds x="3000" y="133" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Advisory" bpmnElement="Task_Advisory"><dc:Bounds x="2515" y="483" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_PublishAdvisory" bpmnElement="Svc_PublishAdvisory"><dc:Bounds x="2665" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_NotifyCustomers" bpmnElement="Svc_NotifyCustomers"><dc:Bounds x="2815" y="843" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Review" bpmnElement="Task_Review"><dc:Bounds x="3115" y="123" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Closed" bpmnElement="End_Closed"><dc:Bounds x="3307" y="140" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Sub_Cra" bpmnElement="Sub_Cra" isExpanded="false"><dc:Bounds x="1615" y="123" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Sub_Final" bpmnElement="Sub_Final" isExpanded="false"><dc:Bounds x="1615" y="363" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Start_Report_Gw_Reporter" bpmnElement="Flow_Start_Report_Gw_Reporter"><di:waypoint x="193" y="158"/><di:waypoint x="300" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Reporter_Task_Ack" bpmnElement="Flow_Gw_Reporter_Task_Ack"><di:waypoint x="325" y="183"/><di:waypoint x="325" y="278"/><di:waypoint x="415" y="278"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Reporter_Gw_AckMerge" bpmnElement="Flow_Gw_Reporter_Gw_AckMerge"><di:waypoint x="350" y="158"/><di:waypoint x="600" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Ack_Gw_AckMerge" bpmnElement="Flow_Task_Ack_Gw_AckMerge"><di:waypoint x="535" y="278"/><di:waypoint x="625" y="278"/><di:waypoint x="625" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Bnd_Ack_Svc_AckReminder" bpmnElement="Flow_Bnd_Ack_Svc_AckReminder"><di:waypoint x="475" y="331"/><di:waypoint x="475" y="398"/><di:waypoint x="565" y="398"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_AckReminder_End_AckReminder" bpmnElement="Flow_Svc_AckReminder_End_AckReminder"><di:waypoint x="685" y="398"/><di:waypoint x="757" y="398"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_AckMerge_Agent_Triage" bpmnElement="Flow_Gw_AckMerge_Agent_Triage"><di:waypoint x="625" y="183"/><di:waypoint x="625" y="1118"/><di:waypoint x="715" y="1118"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Triage_Task_Decide" bpmnElement="Flow_Agent_Triage_Task_Decide"><di:waypoint x="835" y="1118"/><di:waypoint x="850" y="1118"/><di:waypoint x="850" y="158"/><di:waypoint x="865" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Decide_Gw_Affects" bpmnElement="Flow_Task_Decide_Gw_Affects"><di:waypoint x="985" y="158"/><di:waypoint x="1050" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Affects_Svc_ContractTerms" bpmnElement="Flow_Gw_Affects_Svc_ContractTerms"><di:waypoint x="1100" y="158"/><di:waypoint x="1225" y="158"/><di:waypoint x="1225" y="843"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Affects_Svc_VexNotAffected" bpmnElement="Flow_Gw_Affects_Svc_VexNotAffected"><di:waypoint x="1075" y="183"/><di:waypoint x="1075" y="998"/><di:waypoint x="1165" y="998"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_VexNotAffected_End_NotAffected" bpmnElement="Flow_Svc_VexNotAffected_End_NotAffected"><di:waypoint x="1285" y="998"/><di:waypoint x="1357" y="998"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_ContractTerms_Script_FixDue" bpmnElement="Flow_Svc_ContractTerms_Script_FixDue"><di:waypoint x="1285" y="878"/><di:waypoint x="1315" y="878"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_FixDue_Gw_Paths" bpmnElement="Flow_Script_FixDue_Gw_Paths"><di:waypoint x="1435" y="878"/><di:waypoint x="1525" y="878"/><di:waypoint x="1525" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Paths_Sub_Cra" bpmnElement="Flow_Gw_Paths_Sub_Cra"><di:waypoint x="1550" y="158"/><di:waypoint x="1615" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Paths_Task_Upstream" bpmnElement="Flow_Gw_Paths_Task_Upstream"><di:waypoint x="1525" y="183"/><di:waypoint x="1525" y="278"/><di:waypoint x="1915" y="278"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Paths_Sub_Final" bpmnElement="Flow_Gw_Paths_Sub_Final"><di:waypoint x="1525" y="183"/><di:waypoint x="1525" y="398"/><di:waypoint x="1615" y="398"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Paths_Task_Mitigation" bpmnElement="Flow_Gw_Paths_Task_Mitigation"><di:waypoint x="1525" y="183"/><di:waypoint x="1525" y="518"/><di:waypoint x="2215" y="518"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Paths_Call_FixPerLine" bpmnElement="Flow_Gw_Paths_Call_FixPerLine"><di:waypoint x="1525" y="183"/><di:waypoint x="1525" y="638"/><di:waypoint x="1615" y="638"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Call_FixPerLine_Task_PlanRelease" bpmnElement="Flow_Call_FixPerLine_Task_PlanRelease"><di:waypoint x="1885" y="638"/><di:waypoint x="2125" y="638"/><di:waypoint x="2125" y="723"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_PlanRelease_Recv_Release" bpmnElement="Flow_Task_PlanRelease_Recv_Release"><di:waypoint x="2185" y="758"/><di:waypoint x="2200" y="758"/><di:waypoint x="2200" y="878"/><di:waypoint x="2215" y="878"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Release_Send_MeasureFix" bpmnElement="Flow_Recv_Release_Send_MeasureFix"><di:waypoint x="2335" y="878"/><di:waypoint x="2365" y="878"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_MeasureFix_Task_Advisory" bpmnElement="Flow_Send_MeasureFix_Task_Advisory"><di:waypoint x="2485" y="878"/><di:waypoint x="2500" y="878"/><di:waypoint x="2500" y="518"/><di:waypoint x="2515" y="518"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Advisory_Svc_PublishAdvisory" bpmnElement="Flow_Task_Advisory_Svc_PublishAdvisory"><di:waypoint x="2635" y="518"/><di:waypoint x="2650" y="518"/><di:waypoint x="2650" y="878"/><di:waypoint x="2665" y="878"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_PublishAdvisory_Svc_NotifyCustomers" bpmnElement="Flow_Svc_PublishAdvisory_Svc_NotifyCustomers"><di:waypoint x="2785" y="878"/><di:waypoint x="2815" y="878"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_NotifyCustomers_Gw_PathsJoin" bpmnElement="Flow_Svc_NotifyCustomers_Gw_PathsJoin"><di:waypoint x="2935" y="878"/><di:waypoint x="3025" y="878"/><di:waypoint x="3025" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Mitigation_Send_MeasureMitigation" bpmnElement="Flow_Task_Mitigation_Send_MeasureMitigation"><di:waypoint x="2335" y="518"/><di:waypoint x="2350" y="518"/><di:waypoint x="2350" y="998"/><di:waypoint x="2365" y="998"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Send_MeasureMitigation_Gw_PathsJoin" bpmnElement="Flow_Send_MeasureMitigation_Gw_PathsJoin"><di:waypoint x="2485" y="998"/><di:waypoint x="3025" y="998"/><di:waypoint x="3025" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Sub_Final_Gw_PathsJoin" bpmnElement="Flow_Sub_Final_Gw_PathsJoin"><di:waypoint x="1885" y="398"/><di:waypoint x="3025" y="398"/><di:waypoint x="3025" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Sub_Cra_Gw_PathsJoin" bpmnElement="Flow_Sub_Cra_Gw_PathsJoin"><di:waypoint x="1885" y="158"/><di:waypoint x="3000" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Upstream_Gw_PathsJoin" bpmnElement="Flow_Task_Upstream_Gw_PathsJoin"><di:waypoint x="2035" y="278"/><di:waypoint x="3025" y="278"/><di:waypoint x="3025" y="183"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_PathsJoin_Task_Review" bpmnElement="Flow_Gw_PathsJoin_Task_Review"><di:waypoint x="3050" y="158"/><di:waypoint x="3115" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Review_End_Closed" bpmnElement="Flow_Task_Review_End_Closed"><di:waypoint x="3235" y="158"/><di:waypoint x="3307" y="158"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="DI_Lane_Cra_Security" bpmnElement="Lane_Cra_Security"><dc:Bounds x="30" y="1484" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Cra_Automat" bpmnElement="Lane_Cra_Automat"><dc:Bounds x="30" y="1724" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Cra_Start" bpmnElement="Cra_Start"><dc:Bounds x="157" y="1526" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Sub_Window72" bpmnElement="Sub_Window72" isExpanded="false"><dc:Bounds x="265" y="1509" width="420" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Warn" bpmnElement="Win72_Warn"><dc:Bounds x="331" y="1561" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Warn_Notify" bpmnElement="Win72_Warn_Notify"><dc:Bounds x="289" y="1629" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Warn_End" bpmnElement="Win72_Warn_End"><dc:Bounds x="331" y="1766" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Breach" bpmnElement="Win72_Breach"><dc:Bounds x="583" y="1561" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Breach_Notify" bpmnElement="Win72_Breach_Notify"><dc:Bounds x="541" y="1629" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Win72_Breach_End" bpmnElement="Win72_Breach_End"><dc:Bounds x="583" y="1766" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Cra_End" bpmnElement="Cra_End"><dc:Bounds x="757" y="1526" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Win72_Warn_Win72_Warn_Notify" bpmnElement="Flow_Win72_Warn_Win72_Warn_Notify"><di:waypoint x="349" y="1597"/><di:waypoint x="349" y="1629"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Win72_Warn_Notify_Win72_Warn_End" bpmnElement="Flow_Win72_Warn_Notify_Win72_Warn_End"><di:waypoint x="349" y="1699"/><di:waypoint x="349" y="1766"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Win72_Breach_Win72_Breach_Notify" bpmnElement="Flow_Win72_Breach_Win72_Breach_Notify"><di:waypoint x="601" y="1597"/><di:waypoint x="601" y="1629"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Win72_Breach_Notify_Win72_Breach_End" bpmnElement="Flow_Win72_Breach_Notify_Win72_Breach_End"><di:waypoint x="601" y="1699"/><di:waypoint x="601" y="1766"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Cra_Start_Sub_Window72" bpmnElement="Flow_Cra_Start_Sub_Window72"><di:waypoint x="193" y="1544"/><di:waypoint x="265" y="1544"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Sub_Window72_Cra_End" bpmnElement="Flow_Sub_Window72_Cra_End"><di:waypoint x="685" y="1544"/><di:waypoint x="757" y="1544"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="DI_Lane_W_Security" bpmnElement="Lane_W_Security"><dc:Bounds x="30" y="2090" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_W_Automat" bpmnElement="Lane_W_Automat"><dc:Bounds x="30" y="2330" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_Start" bpmnElement="W_Start"><dc:Bounds x="157" y="2132" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning" bpmnElement="W_EarlyWarning"><dc:Bounds x="265" y="2115" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Warn" bpmnElement="W_EarlyWarning_Warn"><dc:Bounds x="301" y="2167" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Warn_Notify" bpmnElement="W_EarlyWarning_Warn_Notify"><dc:Bounds x="259" y="2235" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Warn_End" bpmnElement="W_EarlyWarning_Warn_End"><dc:Bounds x="301" y="2372" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Breach" bpmnElement="W_EarlyWarning_Breach"><dc:Bounds x="463" y="2167" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Breach_Notify" bpmnElement="W_EarlyWarning_Breach_Notify"><dc:Bounds x="421" y="2235" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_EarlyWarning_Breach_End" bpmnElement="W_EarlyWarning_Breach_End"><dc:Bounds x="463" y="2372" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_Notification" bpmnElement="W_Notification"><dc:Bounds x="565" y="2115" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_W_End" bpmnElement="W_End"><dc:Bounds x="907" y="2132" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_W_EarlyWarning_Warn_W_EarlyWarning_Warn_Notify" bpmnElement="Flow_W_EarlyWarning_Warn_W_EarlyWarning_Warn_Notify"><di:waypoint x="319" y="2203"/><di:waypoint x="319" y="2235"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_EarlyWarning_Warn_Notify_W_EarlyWarning_Warn_End" bpmnElement="Flow_W_EarlyWarning_Warn_Notify_W_EarlyWarning_Warn_End"><di:waypoint x="319" y="2305"/><di:waypoint x="319" y="2372"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_EarlyWarning_Breach_W_EarlyWarning_Breach_Notify" bpmnElement="Flow_W_EarlyWarning_Breach_W_EarlyWarning_Breach_Notify"><di:waypoint x="481" y="2203"/><di:waypoint x="481" y="2235"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_EarlyWarning_Breach_Notify_W_EarlyWarning_Breach_End" bpmnElement="Flow_W_EarlyWarning_Breach_Notify_W_EarlyWarning_Breach_End"><di:waypoint x="481" y="2305"/><di:waypoint x="481" y="2372"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_Start_W_EarlyWarning" bpmnElement="Flow_W_Start_W_EarlyWarning"><di:waypoint x="193" y="2150"/><di:waypoint x="265" y="2150"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_EarlyWarning_W_Notification" bpmnElement="Flow_W_EarlyWarning_W_Notification"><di:waypoint x="535" y="2150"/><di:waypoint x="565" y="2150"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_W_Notification_W_End" bpmnElement="Flow_W_Notification_W_End"><di:waypoint x="835" y="2150"/><di:waypoint x="907" y="2150"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="DI_Lane_F_Security" bpmnElement="Lane_F_Security"><dc:Bounds x="30" y="2766" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_F_Automat" bpmnElement="Lane_F_Automat"><dc:Bounds x="30" y="3006" width="3380" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_Start" bpmnElement="F_Start"><dc:Bounds x="157" y="2808" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_MeasureAvailable" bpmnElement="F_MeasureAvailable"><dc:Bounds x="265" y="2791" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport" bpmnElement="F_FinalReport"><dc:Bounds x="415" y="2791" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Warn" bpmnElement="F_FinalReport_Warn"><dc:Bounds x="451" y="2843" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Warn_Notify" bpmnElement="F_FinalReport_Warn_Notify"><dc:Bounds x="409" y="2911" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Warn_End" bpmnElement="F_FinalReport_Warn_End"><dc:Bounds x="451" y="3048" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Breach" bpmnElement="F_FinalReport_Breach"><dc:Bounds x="613" y="2843" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Breach_Notify" bpmnElement="F_FinalReport_Breach_Notify"><dc:Bounds x="571" y="2911" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_FinalReport_Breach_End" bpmnElement="F_FinalReport_Breach_End"><dc:Bounds x="613" y="3048" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_F_End" bpmnElement="F_End"><dc:Bounds x="757" y="2808" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_F_FinalReport_Warn_F_FinalReport_Warn_Notify" bpmnElement="Flow_F_FinalReport_Warn_F_FinalReport_Warn_Notify"><di:waypoint x="469" y="2879"/><di:waypoint x="469" y="2911"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_FinalReport_Warn_Notify_F_FinalReport_Warn_End" bpmnElement="Flow_F_FinalReport_Warn_Notify_F_FinalReport_Warn_End"><di:waypoint x="469" y="2981"/><di:waypoint x="469" y="3048"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_FinalReport_Breach_F_FinalReport_Breach_Notify" bpmnElement="Flow_F_FinalReport_Breach_F_FinalReport_Breach_Notify"><di:waypoint x="631" y="2879"/><di:waypoint x="631" y="2911"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_FinalReport_Breach_Notify_F_FinalReport_Breach_End" bpmnElement="Flow_F_FinalReport_Breach_Notify_F_FinalReport_Breach_End"><di:waypoint x="631" y="2981"/><di:waypoint x="631" y="3048"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_Start_F_MeasureAvailable" bpmnElement="Flow_F_Start_F_MeasureAvailable"><di:waypoint x="193" y="2826"/><di:waypoint x="265" y="2826"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_MeasureAvailable_F_FinalReport" bpmnElement="Flow_F_MeasureAvailable_F_FinalReport"><di:waypoint x="385" y="2826"/><di:waypoint x="415" y="2826"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_F_FinalReport_F_End" bpmnElement="Flow_F_FinalReport_F_End"><di:waypoint x="685" y="2826"/><di:waypoint x="757" y="2826"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diagram_Collaboration_PodatnoscPsirtCra">
+    <bpmndi:BPMNPlane id="Plane_Collaboration_PodatnoscPsirtCra" bpmnElement="Collaboration_PodatnoscPsirtCra">
+      <bpmndi:BPMNShape id="DI_Participant_PodatnoscPsirtCra" bpmnElement="Participant_PodatnoscPsirtCra"><dc:Bounds x="0" y="98" width="3410" height="1080"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Participant_Reporter" bpmnElement="Participant_Reporter"><dc:Bounds x="0" y="0" width="3410" height="64"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Participant_Upstream" bpmnElement="Participant_Upstream"><dc:Bounds x="0" y="1212" width="3410" height="64"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Participant_Enisa" bpmnElement="Participant_Enisa"><dc:Bounds x="0" y="1310" width="3410" height="64"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_W_EarlyWarning_Participant_Enisa" bpmnElement="MsgFlow_W_EarlyWarning_Participant_Enisa"><di:waypoint x="400" y="2185"/><di:waypoint x="400" y="2584"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_W_Notification_Participant_Enisa" bpmnElement="MsgFlow_W_Notification_Participant_Enisa"><di:waypoint x="700" y="2185"/><di:waypoint x="700" y="2584"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_F_FinalReport_Participant_Enisa" bpmnElement="MsgFlow_F_FinalReport_Participant_Enisa"><di:waypoint x="550" y="2861"/><di:waypoint x="550" y="3260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Participant_Reporter_Start_Report" bpmnElement="MsgFlow_Participant_Reporter_Start_Report"><di:waypoint x="175" y="64"/><di:waypoint x="175" y="140"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Task_Ack_Participant_Reporter" bpmnElement="MsgFlow_Task_Ack_Participant_Reporter"><di:waypoint x="475" y="243"/><di:waypoint x="475" y="64"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Svc_VexNotAffected_Participant_Reporter" bpmnElement="MsgFlow_Svc_VexNotAffected_Participant_Reporter"><di:waypoint x="1225" y="963"/><di:waypoint x="1225" y="64"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Svc_NotifyCustomers_Participant_Reporter" bpmnElement="MsgFlow_Svc_NotifyCustomers_Participant_Reporter"><di:waypoint x="2875" y="843"/><di:waypoint x="2875" y="64"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Task_Upstream_Participant_Upstream" bpmnElement="MsgFlow_Task_Upstream_Participant_Upstream"><di:waypoint x="1975" y="313"/><di:waypoint x="1975" y="1212"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_MsgFlow_Task_Mitigation_Participant_Reporter" bpmnElement="MsgFlow_Task_Mitigation_Participant_Reporter"><di:waypoint x="2275" y="483"/><di:waypoint x="2275" y="64"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

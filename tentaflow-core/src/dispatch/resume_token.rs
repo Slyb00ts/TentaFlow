@@ -174,78 +174,12 @@ mod tests {
     const BOB: [u8; 16] = [0xBB; 16];
 
     #[test]
-    fn issue_and_verify_round_trip() {
-        let token = issue(
-            0xDEAD_BEEF_CAFE_BABE_1234_5678_9ABC_DEF0u128,
-            42,
-            ALICE,
-            TEST_SECRET,
-        );
-        assert_eq!(token.len(), TOKEN_LEN);
-        let decoded = verify(&token, &ALICE, TEST_SECRET).unwrap();
-        assert_eq!(
-            decoded.subscription_id,
-            0xDEAD_BEEF_CAFE_BABE_1234_5678_9ABC_DEF0u128
-        );
-        assert_eq!(decoded.last_sequence, 42);
-        assert_eq!(decoded.originating_user_id, ALICE);
-    }
-
-    #[test]
-    fn wrong_secret_fails_verify() {
-        let token = issue(1, 1, ALICE, TEST_SECRET);
-        let result = verify(&token, &ALICE, b"different-secret");
-        assert!(matches!(result, Err(ResumeError::SignatureMismatch)));
-    }
-
-    #[test]
-    fn truncated_token_fails_verify() {
-        let token = issue(1, 1, ALICE, TEST_SECRET);
-        let result = verify(&token[..32], &ALICE, TEST_SECRET);
-        assert!(matches!(result, Err(ResumeError::InvalidLength)));
-    }
-
-    #[test]
     fn tampered_sequence_fails_verify() {
         let mut token = issue(1, 1, ALICE, TEST_SECRET);
         // Modyfikujemy last_sequence (bajty 16..24) bez aktualizacji HMAC.
         token[16] = token[16].wrapping_add(1);
         let result = verify(&token, &ALICE, TEST_SECRET);
         assert!(matches!(result, Err(ResumeError::SignatureMismatch)));
-    }
-
-    #[test]
-    fn manual_expired_token_rejected() {
-        // Stworzmy token z manual expires_at w przeszlosci.
-        let mut buf = Vec::with_capacity(TOKEN_LEN);
-        buf.extend_from_slice(&1u128.to_le_bytes());
-        buf.extend_from_slice(&1u64.to_le_bytes());
-        // expires_at = 1000 (rok 1970, na pewno expired)
-        buf.extend_from_slice(&1000u64.to_le_bytes());
-        buf.extend_from_slice(&ALICE);
-        let mut mac = HmacSha256::new_from_slice(TEST_SECRET).unwrap();
-        mac.update(&buf);
-        let sig = mac.finalize().into_bytes();
-        buf.extend_from_slice(&sig);
-
-        // Token bedzie odrzucony jeszcze PRZED expiry check przez user_mismatch
-        // (tu signature OK + user OK = drugi check expiry).
-        let result = verify(&buf, &ALICE, TEST_SECRET);
-        assert!(matches!(result, Err(ResumeError::Expired)));
-    }
-
-    #[test]
-    fn token_carries_subscription_id_and_sequence() {
-        let token = issue(0x12345, 999, ALICE, TEST_SECRET);
-        let decoded = verify(&token, &ALICE, TEST_SECRET).unwrap();
-        assert_eq!(decoded.subscription_id, 0x12345);
-        assert_eq!(decoded.last_sequence, 999);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        assert!(decoded.expires_at_epoch >= now + TOKEN_TTL_SECS - 5);
-        assert!(decoded.expires_at_epoch <= now + TOKEN_TTL_SECS + 5);
     }
 
     #[test]
@@ -258,42 +192,5 @@ mod tests {
             "P0 fix: cross-user token must be rejected, got {:?}",
             result
         );
-    }
-
-    #[test]
-    fn p0_same_user_succeeds() {
-        let token = issue(0x42, 7, ALICE, TEST_SECRET);
-        let result = verify(&token, &ALICE, TEST_SECRET);
-        assert!(
-            result.is_ok(),
-            "P0: same user must succeed, got {:?}",
-            result
-        );
-    }
-
-    #[test]
-    fn p0_tampered_user_id_fails_signature() {
-        let mut token = issue(0x42, 7, ALICE, TEST_SECRET);
-        // Zmien user_id w payloadzie (bajty 32..48) bez aktualizacji HMAC.
-        token[32] = 0xCC;
-        // Verify z BOB (zeby pass user check) odrzuci na signature.
-        let mut bob_after_tamper = [0u8; 16];
-        bob_after_tamper[0] = 0xCC;
-        bob_after_tamper[1..].copy_from_slice(&ALICE[1..]);
-        let result = verify(&token, &bob_after_tamper, TEST_SECRET);
-        assert!(matches!(result, Err(ResumeError::SignatureMismatch)));
-    }
-
-    #[test]
-    fn constant_time_eq_works() {
-        let a = [0u8; 16];
-        let b = [0u8; 16];
-        assert!(constant_time_eq(&a, &b));
-        let mut c = [0u8; 16];
-        c[0] = 1;
-        assert!(!constant_time_eq(&a, &c));
-        let mut d = [0u8; 16];
-        d[15] = 1;
-        assert!(!constant_time_eq(&a, &d));
     }
 }

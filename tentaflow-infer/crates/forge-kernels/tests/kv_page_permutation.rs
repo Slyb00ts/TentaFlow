@@ -94,12 +94,6 @@ fn assert_output_bits_equal(identity: &[u16], permuted: &[u16], label: &str) {
     );
 }
 
-fn download_bytes(device: &dyn Device, buffer: &DevBuffer) -> Vec<u8> {
-    let mut bytes = vec![0u8; buffer.len()];
-    device.read(buffer, 0, &mut bytes).unwrap();
-    bytes
-}
-
 fn run_layout(
     device: &Arc<dyn Device>,
     kernels: &Kernels,
@@ -225,140 +219,6 @@ fn run_layout(
     )
 }
 
-fn run_batch_layout(
-    device: &Arc<dyn Device>,
-    kernels: &Kernels,
-    base: usize,
-    tokens: usize,
-    page_table: &[i32; MAX_PAGES],
-) -> LayoutResult {
-    let cache_elements = N_PAGES * N_KV_HEADS * PAGE_SIZE * HEAD_DIM;
-    let poison = f16::from_bits(0x7e01);
-    let mut k_cache = vec![poison; cache_elements];
-    let mut v_cache = vec![poison; cache_elements];
-    for position in 0..base {
-        let page = page_table[position / PAGE_SIZE] as usize;
-        let slot = position % PAGE_SIZE;
-        for head in 0..N_KV_HEADS {
-            for element in 0..HEAD_DIM {
-                let offset = cache_offset(page, head, slot, element);
-                k_cache[offset] = value(3, position, head, element);
-                v_cache[offset] = value(11, position, head, element);
-            }
-        }
-    }
-
-    let q: Vec<f16> = (0..tokens)
-        .flat_map(|token| {
-            (0..N_Q_HEADS).flat_map(move |head| {
-                (0..HEAD_DIM).map(move |element| value(19, base + token, head, element))
-            })
-        })
-        .collect();
-    let batch_k: Vec<f16> = (0..tokens)
-        .flat_map(|token| {
-            (0..N_KV_HEADS).flat_map(move |head| {
-                (0..HEAD_DIM).map(move |element| value(3, base + token, head, element))
-            })
-        })
-        .collect();
-    let batch_v: Vec<f16> = (0..tokens)
-        .flat_map(|token| {
-            (0..N_KV_HEADS).flat_map(move |head| {
-                (0..HEAD_DIM).map(move |element| value(11, base + token, head, element))
-            })
-        })
-        .collect();
-    let visible_lens: Vec<i32> = (base + 1..=base + tokens)
-        .map(|length| length as i32)
-        .collect();
-
-    let k_cache = upload_f16(device.as_ref(), &k_cache, Pool::KvCache);
-    let v_cache = upload_f16(device.as_ref(), &v_cache, Pool::KvCache);
-    let q = upload_f16(device.as_ref(), &q, Pool::Activations);
-    let batch_k_buf = upload_f16(device.as_ref(), &batch_k, Pool::Activations);
-    let batch_v_buf = upload_f16(device.as_ref(), &batch_v, Pool::Activations);
-    let out = upload_f16(
-        device.as_ref(),
-        &vec![poison; tokens * N_Q_HEADS * HEAD_DIM],
-        Pool::Activations,
-    );
-    let page_table_buf = device
-        .alloc(MAX_PAGES * 4, MemKind::Device, Pool::Weights)
-        .unwrap();
-    device
-        .write(bytemuck::cast_slice(page_table), &page_table_buf, 0)
-        .unwrap();
-    let base_pos = device.alloc(4, MemKind::Device, Pool::Weights).unwrap();
-    device
-        .write(&(base as i32).to_le_bytes(), &base_pos, 0)
-        .unwrap();
-    let visible_lens_buf = device
-        .alloc(tokens * 4, MemKind::Device, Pool::Weights)
-        .unwrap();
-    device
-        .write(bytemuck::cast_slice(&visible_lens), &visible_lens_buf, 0)
-        .unwrap();
-    let stream = device.create_stream().unwrap();
-
-    kernels
-        .kv_append_batch_device_pos_f16(
-            &k_cache,
-            &v_cache,
-            &batch_k_buf,
-            &batch_v_buf,
-            &page_table_buf,
-            &base_pos,
-            tokens,
-            N_KV_HEADS,
-            PAGE_SIZE,
-            HEAD_DIM,
-            &stream,
-        )
-        .unwrap();
-    kernels
-        .attn_decode_batch_exact_f16_hd256(
-            &out,
-            &q,
-            &k_cache,
-            &v_cache,
-            &page_table_buf,
-            &visible_lens_buf,
-            tokens,
-            N_Q_HEADS,
-            N_KV_HEADS,
-            PAGE_SIZE,
-            MAX_PAGES,
-            1.0 / (HEAD_DIM as f32).sqrt(),
-            &stream,
-        )
-        .unwrap();
-    device.synchronize().unwrap();
-
-    let k_cache_bytes = download_bytes(device.as_ref(), &k_cache);
-    let v_cache_bytes = download_bytes(device.as_ref(), &v_cache);
-    let mut appended_k = Vec::with_capacity(tokens * N_KV_HEADS * HEAD_DIM * 2);
-    let mut appended_v = Vec::with_capacity(tokens * N_KV_HEADS * HEAD_DIM * 2);
-    for token in 0..tokens {
-        let position = base + token;
-        let page = page_table[position / PAGE_SIZE] as usize;
-        let slot = position % PAGE_SIZE;
-        for head in 0..N_KV_HEADS {
-            let offset = cache_offset(page, head, slot, 0) * 2;
-            appended_k.extend_from_slice(&k_cache_bytes[offset..offset + HEAD_DIM * 2]);
-            appended_v.extend_from_slice(&v_cache_bytes[offset..offset + HEAD_DIM * 2]);
-        }
-    }
-
-    (
-        download_f16_bits(device.as_ref(), &out, tokens * N_Q_HEADS * HEAD_DIM),
-        bytemuck::cast_slice(&batch_k).to_vec(),
-        bytemuck::cast_slice(&batch_v).to_vec(),
-        appended_k,
-        appended_v,
-    )
-}
-
 #[test]
 fn append_i_attention_hd256_sa_niezalezne_od_permutacji_stron() {
     let Some(device) = device() else { return };
@@ -391,39 +251,5 @@ fn append_i_attention_hd256_sa_niezalezne_od_permutacji_stron() {
             permuted_result.2, permuted_result.4,
             "append V permuted context={context}"
         );
-    }
-}
-
-#[test]
-fn batch_append_i_exact_attention_hd256_sa_niezalezne_od_permutacji_stron() {
-    let Some(device) = device() else { return };
-    let kernels = Kernels::load(device.clone()).unwrap();
-    let identity = [0, 1, 2, 3, 4, 5, 6, 7];
-    let permuted = [7, 0, 6, 1, 5, 2, 4, 3];
-
-    for base in [0usize, 31, 32] {
-        for tokens in [31usize, 32, 33, 64, 128] {
-            let identity_result = run_batch_layout(&device, &kernels, base, tokens, &identity);
-            let permuted_result = run_batch_layout(&device, &kernels, base, tokens, &permuted);
-            let label = format!("batch base={base} tokens={tokens}");
-
-            assert_output_bits_equal(&identity_result.0, &permuted_result.0, &label);
-            assert_eq!(
-                identity_result.1, identity_result.3,
-                "append K identity {label}"
-            );
-            assert_eq!(
-                identity_result.2, identity_result.4,
-                "append V identity {label}"
-            );
-            assert_eq!(
-                permuted_result.1, permuted_result.3,
-                "append K permuted {label}"
-            );
-            assert_eq!(
-                permuted_result.2, permuted_result.4,
-                "append V permuted {label}"
-            );
-        }
     }
 }

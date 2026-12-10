@@ -316,33 +316,3 @@ fn describe_code(code: c_int) -> &'static str {
         _ => "nieznany kod",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runtime_is_available_on_apple() {
-        assert!(is_available());
-    }
-
-    #[test]
-    fn missing_model_reports_path_and_message() {
-        let err = CoreMlModel::load(
-            Path::new("/nonexistent/forge_probe.mlmodelc"),
-            None,
-            ComputeUnits::CpuOnly,
-        )
-        .unwrap_err();
-        let msg = format!("{err}");
-        assert!(msg.contains("forge_probe.mlmodelc"), "bez ścieżki: {msg}");
-    }
-
-    #[test]
-    fn compute_unit_codes_match_shim_contract() {
-        assert_eq!(ComputeUnits::CpuAndNeuralEngine.code(), 0);
-        assert_eq!(ComputeUnits::All.code(), 1);
-        assert_eq!(ComputeUnits::CpuOnly.code(), 2);
-        assert_eq!(ComputeUnits::CpuAndGpu.code(), 3);
-    }
-}

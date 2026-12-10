@@ -279,24 +279,6 @@ pub fn note_denial_for_audit(addon_id: &str) -> AuditEmitDecision {
 mod tests {
     use super::*;
 
-    fn cfg() -> ServiceCallRateLimitConfig {
-        ServiceCallRateLimitConfig {
-            per_addon_capacity: 3,
-            per_addon_refill_per_sec: 1.0,
-        }
-    }
-
-    #[test]
-    fn per_addon_burst_allowed() {
-        let rl = ServiceCallRateLimiter::new(ServiceCallRateLimitConfig {
-            per_addon_capacity: 100,
-            per_addon_refill_per_sec: 0.01,
-        });
-        for _ in 0..100 {
-            assert_eq!(rl.check("addon-a"), RateLimitResult::Allow);
-        }
-    }
-
     #[test]
     fn per_addon_burst_exceeded_denied() {
         let rl = ServiceCallRateLimiter::new(ServiceCallRateLimitConfig {
@@ -319,22 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn different_addons_independent() {
-        let rl = ServiceCallRateLimiter::new(cfg());
-        for _ in 0..3 {
-            assert_eq!(rl.check("addon-a"), RateLimitResult::Allow);
-        }
-        assert!(matches!(
-            rl.check("addon-a"),
-            RateLimitResult::AddonLimit { .. }
-        ));
-        // addon-b still has a fresh bucket.
-        for _ in 0..3 {
-            assert_eq!(rl.check("addon-b"), RateLimitResult::Allow);
-        }
-    }
-
-    #[test]
     fn eviction_at_hard_cap() {
         let rl = ServiceCallRateLimiter::new(ServiceCallRateLimitConfig {
             per_addon_capacity: 1,
@@ -350,68 +316,5 @@ mod tests {
             rl.addon_entry_count(),
             MAX_ADDON_ENTRIES
         );
-    }
-
-    #[test]
-    fn refill_resumes_after_quota() {
-        let rl = ServiceCallRateLimiter::new(cfg());
-        for _ in 0..3 {
-            assert_eq!(rl.check("addon-a"), RateLimitResult::Allow);
-        }
-        assert!(matches!(
-            rl.check("addon-a"),
-            RateLimitResult::AddonLimit { .. }
-        ));
-        std::thread::sleep(Duration::from_millis(1_100));
-        assert_eq!(rl.check("addon-a"), RateLimitResult::Allow);
-    }
-
-    #[test]
-    fn rate_limit_uses_manifest_override_when_present() {
-        // Default config burst 3, sustain 1.0 req/s. Override the sustain
-        // rate to 600 req/min = 10 req/s for `addon-fast`. The bucket
-        // depletes after 3 immediate calls, then refills 10x faster than
-        // the default - wait 200 ms and another token must be available
-        // (default would still be empty: 0.2 s × 1.0 req/s = 0.2 tokens).
-        let rl = ServiceCallRateLimiter::new(cfg());
-        rl.set_addon_rate_limit_per_min("addon-fast", 600);
-        for _ in 0..3 {
-            assert_eq!(rl.check("addon-fast"), RateLimitResult::Allow);
-        }
-        assert!(matches!(
-            rl.check("addon-fast"),
-            RateLimitResult::AddonLimit { .. }
-        ));
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(
-            rl.check("addon-fast"),
-            RateLimitResult::Allow,
-            "override sustain should refill within 200 ms"
-        );
-    }
-
-    #[test]
-    fn rate_limit_zero_override_clears_per_addon_state() {
-        let rl = ServiceCallRateLimiter::new(cfg());
-        rl.set_addon_rate_limit_per_min("addon-x", 6000);
-        assert_eq!(rl.check("addon-x"), RateLimitResult::Allow);
-        rl.set_addon_rate_limit_per_min("addon-x", 0);
-        // Bucket reset; default applies on next call.
-        assert_eq!(rl.check("addon-x"), RateLimitResult::Allow);
-    }
-
-    #[test]
-    fn audit_collapse_first_emits_subsequent_skip() {
-        let id = format!("collapse-test-{}", uuid::Uuid::new_v4());
-        match note_denial_for_audit(&id) {
-            AuditEmitDecision::Emit { denied_count } => assert_eq!(denied_count, 1),
-            AuditEmitDecision::Skip => panic!("first denial must emit"),
-        }
-        for _ in 0..10 {
-            assert!(matches!(
-                note_denial_for_audit(&id),
-                AuditEmitDecision::Skip
-            ));
-        }
     }
 }

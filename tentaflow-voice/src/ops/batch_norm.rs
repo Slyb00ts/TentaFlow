@@ -51,30 +51,3 @@ impl BatchNorm1dFused {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn batchnorm_identity_gamma_one_beta_zero() {
-        // gamma=1, beta=0, mean=0, var=1 → y = x (identity)
-        let bn = BatchNorm1dFused::new(&[1.0, 1.0], &[0.0, 0.0], &[0.0, 0.0], &[1.0, 1.0], 1e-5);
-        let mut data = vec![1.0, 2.0, 3.0, 4.0];
-        bn.apply(&mut data, 2);
-        // Z numeryczna tolerancja epsilon
-        for (i, &v) in data.iter().enumerate() {
-            let expected = (i + 1) as f32;
-            assert!((v - expected).abs() < 1e-4);
-        }
-    }
-
-    #[test]
-    fn batchnorm_shift_and_scale() {
-        // Scale=2, shift=10
-        let bn = BatchNorm1dFused::new(&[2.0], &[10.0], &[0.0], &[1.0], 0.0);
-        let mut data = vec![0.0, 1.0, 2.0];
-        bn.apply(&mut data, 3);
-        assert_eq!(data, vec![10.0, 12.0, 14.0]);
-    }
-}

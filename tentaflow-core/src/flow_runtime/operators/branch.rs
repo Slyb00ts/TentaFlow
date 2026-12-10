@@ -300,8 +300,3 @@ pub async fn run(
     );
     Ok(())
 }
-
-#[cfg(test)]
-pub fn test_compile_expr(s: &str) -> Result<(), String> {
-    compile_expr(s).map(|_| ()).map_err(|e| e.to_string())
-}

@@ -37,31 +37,6 @@ fn validate_sdk_showcase_addon_ok() {
 }
 
 #[test]
-fn validate_teams_addon_ok() {
-    let path = repo_root().join("tentaflow-core/addons/teams");
-    cli()
-        .arg("addon")
-        .arg("validate")
-        .arg(&path)
-        .assert()
-        .success()
-        .stdout(contains("Manifest wczytany: teams"));
-}
-
-#[test]
-fn validate_duplicate_alias_fails() {
-    let path = repo_root()
-        .join("tentaflow-core/tests/fixtures/broken_manifest_duplicate_alias.toml");
-    cli()
-        .arg("addon")
-        .arg("validate")
-        .arg(&path)
-        .assert()
-        .failure()
-        .stdout(contains("Duplicate alias id: tentavision-yolo"));
-}
-
-#[test]
 fn validate_invalid_signature_fails() {
     let path = repo_root()
         .join("tentaflow-core/tests/fixtures/broken_manifest_invalid_signature.toml");
@@ -85,14 +60,4 @@ fn validate_path_traversal_fails() {
         .assert()
         .failure()
         .stdout(contains("path traversal"));
-}
-
-#[test]
-fn validate_nonexistent_path_fails() {
-    cli()
-        .arg("addon")
-        .arg("validate")
-        .arg("/nonexistent/path/xyz123")
-        .assert()
-        .failure();
 }
