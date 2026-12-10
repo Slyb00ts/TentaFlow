@@ -1,0 +1,23 @@
+/* ===== File: p28.css - P28 Kosz i usuwanie: trash tables and the one deletion window of the set ===== */
+/* Colours only from tokens; motion only opacity, transform and colour. */
+
+/* the two trash tables share the body; only the one of the current view is shown */
+.p28-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p28-host[hidden] { display: none; }
+.p28-small { font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p28-ico[data-k="item"] { --_k: var(--info); } .p28-ico[data-k="task"] { --_k: var(--k-feature); } .p28-ico[data-k="doc"] { --_k: var(--av-4); } .p28-ico[data-k="project"] { --_k: var(--k-project); }
+.p28-left { display: flex; flex-direction: column; gap: 5px; min-width: 0; width: 100%; }
+.p28-left-t { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.p28-left-t.is-warn { color: var(--warning); font-weight: 700; }
+.p28-left .pj-progress { max-width: 110px; }
+.p28-warn { color: var(--warning); }
+
+/* the deletion window itself is .pj-del in pj.css; P28 adds the export switch of a project deletion */
+.p28-export { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px; background: var(--bg-card); }
+.p28-export button.toggle { padding: 0; font: inherit; }
+.p28-export .cell-2 { flex: 1; }
+.p28-export .cell-title { font-weight: 600; font-size: 12.5px; white-space: normal; }
+.p28-export .cell-sub { white-space: normal; }
+.p28-exp-prog { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 0 10px; font-size: 11px; color: var(--text-3); }
+.p28-exp-prog .pj-progress { flex: 0 0 140px; }
+.p28-offer .pj-box-title .icon { color: var(--agent); }

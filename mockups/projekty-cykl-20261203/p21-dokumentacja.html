@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Dokumentacja (P21)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p21.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P21</span><h2>Dokumentacja</h2>
+    <div class="desc">Dokumenty projektu generowane z danych i zatwierdzane: stan, wersja, autor lub agent, źródła. Edytor z przypisami do elementów danych, wersje, zatwierdzanie, generowanie szkicu przez agenta i usuwanie do kosza.</div>
+    <!-- mockup only: scenes are URLs (?scene=), "Przywróć układ" clears the stored layout -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=edytor" data-scene-set="edytor">edytor</a>
+      <a href="?scene=nowy" data-scene-set="nowy">nowy</a>
+      <a href="?scene=usun" data-scene-set="usun">usuń</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:dokumentacja" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <!-- tab strip: the view's own tab "Dokumentacja"; a document opens in its own tab with the editor (rendered) -->
+            <div class="pj-tabs" data-home-title="Dokumentacja" data-home-icon="book"></div>
+            <!-- view toolbar: ONE row. Filter chips (Typ, Stan pinned; + Filtr), search, spacer, the primary action -->
+            <div class="pj-toolbar">
+              <div class="pj-fchips" data-p21="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-pj-search="dokumenty" placeholder="Szukaj dokumentu" aria-label="Szukaj dokumentu" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <button class="btn btn-primary" type="button" data-p21="new"><svg class="icon"><use href="#i-sparkles"/></svg><span class="pj-btn-text">Nowy dokument</span></button>
+            </div>
+            <!-- the documents table (PJ.table); a project without the module shows how to switch it on -->
+            <div class="pj-body" data-p21="body"></div>
+          </section>
+          <!-- context panel: document (Szczegóły / Źródła / Wersje) or the data element a footnote points to (rendered) -->
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p21.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Oferty (P31)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p31.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P31</span><h2>Oferty</h2>
+    <div class="desc">Wersje ofert szansy z Sprzedaży: kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">kalkulacja</a>
+      <a href="?scene=porownanie" data-scene-set="porownanie">porównanie v1 i v2</a>
+      <a href="?scene=pdf" data-scene-set="pdf">PDF z szablonu</a>
+      <a href="?scene=akceptacja" data-scene-set="akceptacja">akceptacja (MK)</a>
+      <a href="?scene=wysylka" data-scene-set="wysylka" data-scenario="wysyłka po akceptacji budżetu przez MK; dziś oferta v2 czeka na akceptację">wysyłka</a>
+      <a href="?scene=bez-finansow" data-scene-set="bez-finansow">bez dostępu do finansów</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:oferty" data-project="sb">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Oferty" data-home-icon="file-text"></div>
+            <!-- view toolbar: ONE row. Calculation / comparison / PDF switch, the deal, spacer, the primary action (rendered by p31.js) -->
+            <div class="pj-toolbar" data-p31="toolbar"></div>
+            <!-- versions of the offer on the left, the chosen view on the right; offers are data of Sprzedaż, shown here and never copied -->
+            <div class="pj-body" data-p31="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p31.js?v=1"></script>
+</body>
+</html>

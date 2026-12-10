@@ -1,0 +1,352 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tentaflow="https://tentaflow.app/bpmn/1" xmlns="https://tentaflow.app/procesy/obsluga-bledu" xmlns:tns="https://tentaflow.app/procesy/obsluga-bledu" id="Definitions_ObslugaBledu" targetNamespace="https://tentaflow.app/procesy/obsluga-bledu">
+  <bpmn:message id="Msg_Pipeline" name="git.pipeline_finished"/>
+  <bpmn:message id="Msg_Scans" name="scan.finished"/>
+  <bpmn:message id="Msg_Release" name="release.published"/>
+  <bpmn:error id="Err_RoundLimit" name="Przekroczony limit rund" errorCode="ROUND_LIMIT"/>
+  <bpmn:process id="ObslugaBledu" name="Obsługa błędu produktu" isExecutable="true">
+    <bpmn:extensionElements><tentaflow:variables>{&quot;bugKey&quot;:&quot;&quot;,&quot;product&quot;:&quot;&quot;,&quot;reportedBy&quot;:&quot;human&quot;,&quot;sourceTicket&quot;:&quot;&quot;,&quot;confidential&quot;:false,&quot;waitForRelease&quot;:true,&quot;title&quot;:&quot;&quot;,&quot;stepsToReproduce&quot;:&quot;&quot;,&quot;duplicate&quot;:false,&quot;duplicateOf&quot;:&quot;&quot;,&quot;severity&quot;:&quot;major&quot;,&quot;affectedVersions&quot;:[],&quot;targetVersions&quot;:[],&quot;fixLine&quot;:&quot;&quot;,&quot;backportLines&quot;:[],&quot;round&quot;:0,&quot;maxRounds&quot;:5,&quot;fixCommit&quot;:&quot;&quot;,&quot;backportResults&quot;:[],&quot;pmDecision&quot;:&quot;&quot;,&quot;releasedVersion&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:timerTimezone>Europe/Warsaw</tentaflow:timerTimezone><tentaflow:workCalendar>{&quot;name&quot;:&quot;Kalendarz zespołu: pn-pt 8-16, święta PL&quot;,&quot;weekly_windows&quot;:[{&quot;weekday&quot;:1,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:2,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:3,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:4,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:5,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960}],&quot;manual_days_off&quot;:[],&quot;holiday_policy&quot;:&quot;PolandStatutory&quot;}</tentaflow:workCalendar></bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_Main">
+      <bpmn:lane id="Lane_Tester" name="Tester">
+        <bpmn:flowNodeRef>Start_Bug</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Source</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Register</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_RegMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Verify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Dup</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Link</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Duplicate</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_PM" name="PM">
+        <bpmn:flowNodeRef>Task_Triage</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Ola_Critical</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ola_Critical_Escalate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ola_Critical</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ola_Critical_Skip</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Ola_Major</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ola_Major_Escalate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ola_Major</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ola_Major_Skip</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Ola_Minor_Escalate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ola_Minor</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_PmDecision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Stopped</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Developer" name="Developer">
+        <bpmn:flowNodeRef>Sub_Fix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ola_Critical</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ola_Major</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ola_Minor</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Err_Rounds</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Automat" name="Automat (CI i skanery)">
+        <bpmn:flowNodeRef>Svc_AutoReport</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_WaitRelease</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Release</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Released</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Ready</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Agent" name="Agent">
+        <bpmn:childLaneSet id="Lane_Agent_Set">
+          <bpmn:lane id="Lane_AgentExplorer" name="Agent eksplorator">
+            <bpmn:flowNodeRef>Agent_Explorer</bpmn:flowNodeRef>
+          </bpmn:lane>
+        </bpmn:childLaneSet>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Bug" name="Nowy błąd"/>
+    <bpmn:exclusiveGateway id="Gw_Source" name="Źródło zgłoszenia" default="Flow_Gw_Source_Gw_RegMerge"/>
+    <bpmn:userTask id="Task_Register" name="Rejestracja błędu"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;title&quot;:&quot;outputs.title&quot;,&quot;stepsToReproduce&quot;:&quot;outputs.steps&quot;,&quot;product&quot;:&quot;outputs.product&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Svc_AutoReport" name="Przyjęcie zgłoszenia automatu"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Integracja: zgłoszenie z monitoringu lub testów automatycznych (tytuł, ślad, wersja)" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;bugKey&quot;:&quot;vars.bugKey&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;title&quot;:&quot;outputs.title&quot;,&quot;stepsToReproduce&quot;:&quot;outputs.trace&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.title != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Agent_Explorer" name="Agent eksplorator: opis i kroki"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-eksplorator" maxIterations="40" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;title&quot;:&quot;outputs.title&quot;,&quot;stepsToReproduce&quot;:&quot;outputs.steps&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.steps != ''</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Opisz znaleziony błąd ' + vars.bugKey + ' produktu ' + vars.product + ': kroki odtworzenia, oczekiwane i faktyczne zachowanie'&quot;,&quot;allowed_tools&quot;:[]}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Gw_RegMerge" name=""/>
+    <bpmn:userTask id="Task_Verify" name="Weryfikacja i deduplikacja"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;duplicate&quot;:&quot;outputs.duplicate&quot;,&quot;duplicateOf&quot;:&quot;outputs.duplicateOf&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_Dup" name="Duplikat?" default="Flow_Gw_Dup_Task_Triage"/>
+    <bpmn:userTask id="Task_Link" name="Połącz z istniejącym zgłoszeniem"/>
+    <bpmn:endEvent id="End_Duplicate" name="Duplikat"/>
+    <bpmn:userTask id="Task_Triage" name="Waga i wersje: dotknięte i docelowe"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;severity&quot;:&quot;outputs.severity&quot;,&quot;affectedVersions&quot;:&quot;outputs.affectedVersions&quot;,&quot;targetVersions&quot;:&quot;outputs.targetVersions&quot;,&quot;fixLine&quot;:&quot;outputs.fixLine&quot;,&quot;backportLines&quot;:&quot;outputs.backportLines&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:subProcess id="Sub_Fix" name="Naprawa i weryfikacja">
+      <bpmn:extensionElements><tentaflow:subProcess><tentaflow:variables>{&quot;bugKey&quot;:&quot;&quot;,&quot;fixLine&quot;:&quot;&quot;,&quot;backportLines&quot;:[],&quot;round&quot;:0,&quot;maxRounds&quot;:5,&quot;reviewApproved&quot;:false,&quot;pipeline&quot;:{&quot;unitTests&quot;:&quot;&quot;,&quot;commit&quot;:&quot;&quot;},&quot;scanJobId&quot;:&quot;&quot;,&quot;scans&quot;:{&quot;sast&quot;:&quot;&quot;,&quot;secrets&quot;:&quot;&quot;,&quot;sca&quot;:&quot;&quot;},&quot;gatesPassed&quot;:false,&quot;retestVerdict&quot;:&quot;&quot;,&quot;agentTestVerdict&quot;:&quot;&quot;,&quot;fixCommit&quot;:&quot;&quot;,&quot;backportResults&quot;:[]}</tentaflow:variables><tentaflow:inputMapping>{&quot;bugKey&quot;:&quot;vars.bugKey&quot;,&quot;fixLine&quot;:&quot;vars.fixLine&quot;,&quot;backportLines&quot;:&quot;vars.backportLines&quot;,&quot;round&quot;:&quot;vars.round&quot;,&quot;maxRounds&quot;:&quot;vars.maxRounds&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;fixCommit&quot;:&quot;outputs.fixCommit&quot;,&quot;backportResults&quot;:&quot;outputs.backportResults&quot;,&quot;round&quot;:&quot;outputs.round&quot;}</tentaflow:outputMapping></tentaflow:subProcess></bpmn:extensionElements>
+      <bpmn:laneSet id="LaneSet_Sub_Fix">
+        <bpmn:lane id="Lane_Fix_Developer" name="Developer">
+          <bpmn:flowNodeRef>Fix_Start</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Merge</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Catch</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Task</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Split</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Review</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Join</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_ReviewOk</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_NeedBackport</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Backport</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_BackportMerge</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_End</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_ReworkMerge</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Round</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Limit</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_LimitEnd</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Throw</bpmn:flowNodeRef>
+        </bpmn:lane>
+        <bpmn:lane id="Lane_Fix_Tester" name="Tester">
+          <bpmn:flowNodeRef>Fix_TestSplit</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Retest</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_TestJoin</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_TestOk</bpmn:flowNodeRef>
+        </bpmn:lane>
+        <bpmn:lane id="Lane_Fix_Automat" name="Automat (CI i skanery)">
+          <bpmn:flowNodeRef>Fix_Pipeline</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Scans</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_ScanResults</bpmn:flowNodeRef>
+          <bpmn:flowNodeRef>Fix_Gates</bpmn:flowNodeRef>
+        </bpmn:lane>
+        <bpmn:lane id="Lane_Fix_Agent" name="Agent testujący">
+          <bpmn:flowNodeRef>Fix_AgentTest</bpmn:flowNodeRef>
+        </bpmn:lane>
+      </bpmn:laneSet>
+      <bpmn:startEvent id="Fix_Start" name=""/>
+      <bpmn:exclusiveGateway id="Fix_Merge" name=""/>
+      <bpmn:intermediateCatchEvent id="Fix_Catch" name="Poprawka"><bpmn:linkEventDefinition id="Fix_Catch_Def" name="poprawka"/></bpmn:intermediateCatchEvent>
+      <bpmn:userTask id="Fix_Task" name="Poprawka na gałęzi &lt;KLUCZ&gt;-…"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;fixCommit&quot;:&quot;outputs.commit&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+      <bpmn:parallelGateway id="Fix_Split" name=""/>
+      <bpmn:userTask id="Fix_Review" name="Code review (inna osoba)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;reviewApproved&quot;:&quot;outputs.approved&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+      <bpmn:receiveTask id="Fix_Pipeline" name="Pipeline zakończony" messageRef="tns:Msg_Pipeline" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.bugKey&quot;,&quot;output_mapping&quot;:{&quot;pipeline&quot;:&quot;outputs&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+      <bpmn:serviceTask id="Fix_Scans" name="Skany własne: semgrep, gitleaks, trivy/grype, osv"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Narzędzia TentaFlow (kontenery security): zlecenie skanów SAST, sekretów i SCA dla commita poprawki" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;commit&quot;:&quot;vars.pipeline.commit&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;scanJobId&quot;:&quot;outputs.jobId&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.jobId != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:receiveTask id="Fix_ScanResults" name="Wyniki skanów" messageRef="tns:Msg_Scans" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.scanJobId&quot;,&quot;output_mapping&quot;:{&quot;scans&quot;:&quot;outputs&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+      <bpmn:scriptTask id="Fix_Gates" name="Bramki: SAST, sekrety, SCA, testy jedn." scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;gatesPassed&quot;:&quot;outputs.gatesPassed&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'gatesPassed': vars.pipeline.unitTests == 'pass' &amp;&amp; vars.scans.sast == 'pass' &amp;&amp; vars.scans.secrets == 'pass' &amp;&amp; vars.scans.sca == 'pass'}</bpmn:script></bpmn:scriptTask>
+      <bpmn:parallelGateway id="Fix_Join" name=""/>
+      <bpmn:exclusiveGateway id="Fix_ReviewOk" name="Review i bramki OK?" default="Flow_Fix_ReviewOk_Fix_ReworkMerge"/>
+      <bpmn:parallelGateway id="Fix_TestSplit" name=""/>
+      <bpmn:userTask id="Fix_Retest" name="Retest i regresja"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;retestVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+      <bpmn:serviceTask id="Fix_AgentTest" name="Agent testujący: regresja"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-testujacy" maxIterations="60" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;agentTestVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.verdict == 'pass' || outputs.verdict == 'fail'</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Sprawdź poprawkę błędu ' + vars.bugKey + ' (commit ' + vars.fixCommit + ') i regresję wokół zmiany'&quot;,&quot;allowed_tools&quot;:[]}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+      <bpmn:parallelGateway id="Fix_TestJoin" name=""/>
+      <bpmn:exclusiveGateway id="Fix_TestOk" name="Testy OK?" default="Flow_Fix_TestOk_Fix_ReworkMerge"/>
+      <bpmn:exclusiveGateway id="Fix_NeedBackport" name="Backport potrzebny?" default="Flow_Fix_NeedBackport_Fix_BackportMerge"/>
+      <bpmn:userTask id="Fix_Backport" name="Backport do linii"><bpmn:extensionElements><tentaflow:repeat outputCollectionVariable="backportResults"/></bpmn:extensionElements><bpmn:ioSpecification><bpmn:dataInput id="Fix_Backport_Collection" isCollection="true"/><bpmn:inputSet><bpmn:dataInputRefs>Fix_Backport_Collection</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification><bpmn:dataInputAssociation><bpmn:targetRef>Fix_Backport_Collection</bpmn:targetRef><bpmn:assignment><bpmn:from xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.backportLines</bpmn:from><bpmn:to>Fix_Backport_Collection</bpmn:to></bpmn:assignment></bpmn:dataInputAssociation><bpmn:multiInstanceLoopCharacteristics isSequential="false"><bpmn:loopDataInputRef>Fix_Backport_Collection</bpmn:loopDataInputRef><bpmn:inputDataItem id="Fix_Backport_Item"/></bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>
+      <bpmn:exclusiveGateway id="Fix_BackportMerge" name=""/>
+      <bpmn:endEvent id="Fix_End" name="Poprawka gotowa"/>
+      <bpmn:exclusiveGateway id="Fix_ReworkMerge" name=""/>
+      <bpmn:scriptTask id="Fix_Round" name="Runda +1" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;round&quot;:&quot;outputs.round&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'round': vars.round + 1}</bpmn:script></bpmn:scriptTask>
+      <bpmn:exclusiveGateway id="Fix_Limit" name="Limit rund?" default="Flow_Fix_Limit_Fix_Throw"/>
+      <bpmn:endEvent id="Fix_LimitEnd" name="Limit rund"><bpmn:errorEventDefinition errorRef="Err_RoundLimit"/></bpmn:endEvent>
+      <bpmn:intermediateThrowEvent id="Fix_Throw" name="Do poprawki"><bpmn:linkEventDefinition id="Fix_Throw_Def" name="poprawka"/></bpmn:intermediateThrowEvent>
+      <bpmn:sequenceFlow id="Flow_Fix_Start_Fix_Merge" sourceRef="Fix_Start" targetRef="Fix_Merge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Catch_Fix_Merge" sourceRef="Fix_Catch" targetRef="Fix_Merge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Merge_Fix_Task" sourceRef="Fix_Merge" targetRef="Fix_Task"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Task_Fix_Split" sourceRef="Fix_Task" targetRef="Fix_Split"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Split_Fix_Review" sourceRef="Fix_Split" targetRef="Fix_Review"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Split_Fix_Pipeline" sourceRef="Fix_Split" targetRef="Fix_Pipeline"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Review_Fix_Join" sourceRef="Fix_Review" targetRef="Fix_Join"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Pipeline_Fix_Scans" sourceRef="Fix_Pipeline" targetRef="Fix_Scans"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Scans_Fix_ScanResults" sourceRef="Fix_Scans" targetRef="Fix_ScanResults"/>
+      <bpmn:sequenceFlow id="Flow_Fix_ScanResults_Fix_Gates" sourceRef="Fix_ScanResults" targetRef="Fix_Gates"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Gates_Fix_Join" sourceRef="Fix_Gates" targetRef="Fix_Join"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Join_Fix_ReviewOk" sourceRef="Fix_Join" targetRef="Fix_ReviewOk"/>
+      <bpmn:sequenceFlow id="Flow_Fix_ReviewOk_Fix_TestSplit" sourceRef="Fix_ReviewOk" targetRef="Fix_TestSplit"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.reviewApproved == true &amp;&amp; vars.gatesPassed == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Fix_ReviewOk_Fix_ReworkMerge" sourceRef="Fix_ReviewOk" targetRef="Fix_ReworkMerge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_TestSplit_Fix_Retest" sourceRef="Fix_TestSplit" targetRef="Fix_Retest"/>
+      <bpmn:sequenceFlow id="Flow_Fix_TestSplit_Fix_AgentTest" sourceRef="Fix_TestSplit" targetRef="Fix_AgentTest"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Retest_Fix_TestJoin" sourceRef="Fix_Retest" targetRef="Fix_TestJoin"/>
+      <bpmn:sequenceFlow id="Flow_Fix_AgentTest_Fix_TestJoin" sourceRef="Fix_AgentTest" targetRef="Fix_TestJoin"/>
+      <bpmn:sequenceFlow id="Flow_Fix_TestJoin_Fix_TestOk" sourceRef="Fix_TestJoin" targetRef="Fix_TestOk"/>
+      <bpmn:sequenceFlow id="Flow_Fix_TestOk_Fix_NeedBackport" sourceRef="Fix_TestOk" targetRef="Fix_NeedBackport"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.retestVerdict == 'pass' &amp;&amp; vars.agentTestVerdict == 'pass'</bpmn:conditionExpression></bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Fix_TestOk_Fix_ReworkMerge" sourceRef="Fix_TestOk" targetRef="Fix_ReworkMerge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_NeedBackport_Fix_Backport" sourceRef="Fix_NeedBackport" targetRef="Fix_Backport"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">size(vars.backportLines) &gt; 0</bpmn:conditionExpression></bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Fix_NeedBackport_Fix_BackportMerge" sourceRef="Fix_NeedBackport" targetRef="Fix_BackportMerge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Backport_Fix_BackportMerge" sourceRef="Fix_Backport" targetRef="Fix_BackportMerge"/>
+      <bpmn:sequenceFlow id="Flow_Fix_BackportMerge_Fix_End" sourceRef="Fix_BackportMerge" targetRef="Fix_End"/>
+      <bpmn:sequenceFlow id="Flow_Fix_ReworkMerge_Fix_Round" sourceRef="Fix_ReworkMerge" targetRef="Fix_Round"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Round_Fix_Limit" sourceRef="Fix_Round" targetRef="Fix_Limit"/>
+      <bpmn:sequenceFlow id="Flow_Fix_Limit_Fix_LimitEnd" sourceRef="Fix_Limit" targetRef="Fix_LimitEnd"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.round &gt;= vars.maxRounds</bpmn:conditionExpression></bpmn:sequenceFlow>
+      <bpmn:sequenceFlow id="Flow_Fix_Limit_Fix_Throw" sourceRef="Fix_Limit" targetRef="Fix_Throw"/>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Ola_Critical" name="OLA krytyczny: 1 dzień rob." attachedToRef="Sub_Fix" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="28800"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="Gw_Ola_Critical" name="Waga krytyczna?" default="Flow_Gw_Ola_Critical_End_Ola_Critical_Skip"/>
+    <bpmn:userTask id="Task_Ola_Critical_Escalate" name="Eskalacja OLA do PM"/>
+    <bpmn:endEvent id="End_Ola_Critical" name=""/>
+    <bpmn:endEvent id="End_Ola_Critical_Skip" name=""/>
+    <bpmn:boundaryEvent id="Ola_Major" name="OLA istotny: 5 dni rob." attachedToRef="Sub_Fix" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="144000"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:exclusiveGateway id="Gw_Ola_Major" name="Waga co najmniej istotna?" default="Flow_Gw_Ola_Major_End_Ola_Major_Skip"/>
+    <bpmn:userTask id="Task_Ola_Major_Escalate" name="Eskalacja OLA do PM"/>
+    <bpmn:endEvent id="End_Ola_Major" name=""/>
+    <bpmn:endEvent id="End_Ola_Major_Skip" name=""/>
+    <bpmn:boundaryEvent id="Ola_Minor" name="OLA mało istotny: 15 dni rob." attachedToRef="Sub_Fix" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="432000"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:userTask id="Task_Ola_Minor_Escalate" name="Eskalacja OLA do PM"/>
+    <bpmn:endEvent id="End_Ola_Minor" name=""/>
+    <bpmn:boundaryEvent id="Err_Rounds" name="Limit rund" attachedToRef="Sub_Fix" cancelActivity="true"><bpmn:errorEventDefinition errorRef="Err_RoundLimit"/></bpmn:boundaryEvent>
+    <bpmn:userTask id="Task_PmDecision" name="Decyzja PM: limit rund"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;pmDecision&quot;:&quot;outputs.decision&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:endEvent id="End_Stopped" name="Wstrzymany"/>
+    <bpmn:exclusiveGateway id="Gw_WaitRelease" name="Czeka na wydanie?" default="Flow_Gw_WaitRelease_End_Ready"/>
+    <bpmn:receiveTask id="Recv_Release" name="Wydanie opublikowane" messageRef="tns:Msg_Release" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.bugKey&quot;,&quot;output_mapping&quot;:{&quot;releasedVersion&quot;:&quot;outputs.version&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:endEvent id="End_Released" name="Wydany"/>
+    <bpmn:endEvent id="End_Ready" name="Gotowy (wydanie w procesie nadrzędnym)"/>
+    <bpmn:sequenceFlow id="Flow_Ola_Critical_Gw_Ola_Critical" sourceRef="Ola_Critical" targetRef="Gw_Ola_Critical"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Ola_Critical_Task_Ola_Critical_Escalate" sourceRef="Gw_Ola_Critical" targetRef="Task_Ola_Critical_Escalate"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.severity == 'critical'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Ola_Critical_End_Ola_Critical_Skip" sourceRef="Gw_Ola_Critical" targetRef="End_Ola_Critical_Skip"/>
+    <bpmn:sequenceFlow id="Flow_Task_Ola_Critical_Escalate_End_Ola_Critical" sourceRef="Task_Ola_Critical_Escalate" targetRef="End_Ola_Critical"/>
+    <bpmn:sequenceFlow id="Flow_Ola_Major_Gw_Ola_Major" sourceRef="Ola_Major" targetRef="Gw_Ola_Major"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Ola_Major_Task_Ola_Major_Escalate" sourceRef="Gw_Ola_Major" targetRef="Task_Ola_Major_Escalate"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.severity in ['critical', 'major']</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Ola_Major_End_Ola_Major_Skip" sourceRef="Gw_Ola_Major" targetRef="End_Ola_Major_Skip"/>
+    <bpmn:sequenceFlow id="Flow_Task_Ola_Major_Escalate_End_Ola_Major" sourceRef="Task_Ola_Major_Escalate" targetRef="End_Ola_Major"/>
+    <bpmn:sequenceFlow id="Flow_Ola_Minor_Task_Ola_Minor_Escalate" sourceRef="Ola_Minor" targetRef="Task_Ola_Minor_Escalate"/>
+    <bpmn:sequenceFlow id="Flow_Task_Ola_Minor_Escalate_End_Ola_Minor" sourceRef="Task_Ola_Minor_Escalate" targetRef="End_Ola_Minor"/>
+    <bpmn:sequenceFlow id="Flow_Start_Bug_Gw_Source" sourceRef="Start_Bug" targetRef="Gw_Source"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Source_Task_Register" sourceRef="Gw_Source" targetRef="Task_Register"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.reportedBy == 'human'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Source_Svc_AutoReport" sourceRef="Gw_Source" targetRef="Svc_AutoReport"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.reportedBy == 'automat'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Source_Agent_Explorer" sourceRef="Gw_Source" targetRef="Agent_Explorer"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.reportedBy == 'agent'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Source_Gw_RegMerge" sourceRef="Gw_Source" targetRef="Gw_RegMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_Register_Gw_RegMerge" sourceRef="Task_Register" targetRef="Gw_RegMerge"/>
+    <bpmn:sequenceFlow id="Flow_Svc_AutoReport_Gw_RegMerge" sourceRef="Svc_AutoReport" targetRef="Gw_RegMerge"/>
+    <bpmn:sequenceFlow id="Flow_Agent_Explorer_Gw_RegMerge" sourceRef="Agent_Explorer" targetRef="Gw_RegMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_RegMerge_Task_Verify" sourceRef="Gw_RegMerge" targetRef="Task_Verify"/>
+    <bpmn:sequenceFlow id="Flow_Task_Verify_Gw_Dup" sourceRef="Task_Verify" targetRef="Gw_Dup"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Dup_Task_Link" sourceRef="Gw_Dup" targetRef="Task_Link"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.duplicate == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Dup_Task_Triage" sourceRef="Gw_Dup" targetRef="Task_Triage"/>
+    <bpmn:sequenceFlow id="Flow_Task_Link_End_Duplicate" sourceRef="Task_Link" targetRef="End_Duplicate"/>
+    <bpmn:sequenceFlow id="Flow_Task_Triage_Sub_Fix" sourceRef="Task_Triage" targetRef="Sub_Fix"/>
+    <bpmn:sequenceFlow id="Flow_Err_Rounds_Task_PmDecision" sourceRef="Err_Rounds" targetRef="Task_PmDecision"/>
+    <bpmn:sequenceFlow id="Flow_Task_PmDecision_End_Stopped" sourceRef="Task_PmDecision" targetRef="End_Stopped"/>
+    <bpmn:sequenceFlow id="Flow_Sub_Fix_Gw_WaitRelease" sourceRef="Sub_Fix" targetRef="Gw_WaitRelease"/>
+    <bpmn:sequenceFlow id="Flow_Gw_WaitRelease_Recv_Release" sourceRef="Gw_WaitRelease" targetRef="Recv_Release"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.waitForRelease == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_WaitRelease_End_Ready" sourceRef="Gw_WaitRelease" targetRef="End_Ready"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Release_End_Released" sourceRef="Recv_Release" targetRef="End_Released"/>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_ObslugaBledu">
+    <bpmn:participant id="Participant_ObslugaBledu" name="Obsługa błędu produktu" processRef="ObslugaBledu"/>
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram_ObslugaBledu">
+    <bpmndi:BPMNPlane id="Plane_ObslugaBledu" bpmnElement="ObslugaBledu">
+      <bpmndi:BPMNShape id="DI_Lane_Tester" bpmnElement="Lane_Tester"><dc:Bounds x="30" y="0" width="2930" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_PM" bpmnElement="Lane_PM"><dc:Bounds x="30" y="240" width="2930" height="360"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Developer" bpmnElement="Lane_Developer"><dc:Bounds x="30" y="600" width="2930" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Automat" bpmnElement="Lane_Automat"><dc:Bounds x="30" y="720" width="2930" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Agent" bpmnElement="Lane_Agent"><dc:Bounds x="30" y="960" width="2930" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentExplorer" bpmnElement="Lane_AgentExplorer"><dc:Bounds x="60" y="960" width="2900" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Start_Bug" bpmnElement="Start_Bug"><dc:Bounds x="157" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Source" bpmnElement="Gw_Source"><dc:Bounds x="300" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Register" bpmnElement="Task_Register"><dc:Bounds x="415" y="145" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_AutoReport" bpmnElement="Svc_AutoReport"><dc:Bounds x="415" y="745" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Explorer" bpmnElement="Agent_Explorer"><dc:Bounds x="415" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_RegMerge" bpmnElement="Gw_RegMerge"><dc:Bounds x="600" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Verify" bpmnElement="Task_Verify"><dc:Bounds x="715" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Dup" bpmnElement="Gw_Dup"><dc:Bounds x="900" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Link" bpmnElement="Task_Link"><dc:Bounds x="1015" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Duplicate" bpmnElement="End_Duplicate"><dc:Bounds x="1207" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Triage" bpmnElement="Task_Triage"><dc:Bounds x="1015" y="520" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Sub_Fix" bpmnElement="Sub_Fix" isExpanded="false"><dc:Bounds x="1165" y="625" width="420" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Ola_Critical" bpmnElement="Ola_Critical"><dc:Bounds x="1273" y="607" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Ola_Critical" bpmnElement="Gw_Ola_Critical"><dc:Bounds x="1350" y="350" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Ola_Critical_Escalate" bpmnElement="Task_Ola_Critical_Escalate"><dc:Bounds x="1465" y="340" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ola_Critical" bpmnElement="End_Ola_Critical"><dc:Bounds x="1657" y="357" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ola_Critical_Skip" bpmnElement="End_Ola_Critical_Skip"><dc:Bounds x="1357" y="292.2" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Ola_Major" bpmnElement="Ola_Major"><dc:Bounds x="1378" y="607" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Ola_Major" bpmnElement="Gw_Ola_Major"><dc:Bounds x="1800" y="440" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Ola_Major_Escalate" bpmnElement="Task_Ola_Major_Escalate"><dc:Bounds x="1915" y="430" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ola_Major" bpmnElement="End_Ola_Major"><dc:Bounds x="2107" y="447" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ola_Major_Skip" bpmnElement="End_Ola_Major_Skip"><dc:Bounds x="1807" y="382.2" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Ola_Minor" bpmnElement="Ola_Minor"><dc:Bounds x="1483" y="607" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Ola_Minor_Escalate" bpmnElement="Task_Ola_Minor_Escalate"><dc:Bounds x="1765" y="520" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ola_Minor" bpmnElement="End_Ola_Minor"><dc:Bounds x="1957" y="537" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Err_Rounds" bpmnElement="Err_Rounds"><dc:Bounds x="1180.6" y="607" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_PmDecision" bpmnElement="Task_PmDecision"><dc:Bounds x="1015" y="250" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Stopped" bpmnElement="End_Stopped"><dc:Bounds x="1057" y="357" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_WaitRelease" bpmnElement="Gw_WaitRelease"><dc:Bounds x="1650" y="755" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Release" bpmnElement="Recv_Release"><dc:Bounds x="1765" y="745" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Released" bpmnElement="End_Released"><dc:Bounds x="1957" y="762" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Ready" bpmnElement="End_Ready"><dc:Bounds x="1807" y="882" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Ola_Critical_Gw_Ola_Critical" bpmnElement="Flow_Ola_Critical_Gw_Ola_Critical"><di:waypoint x="1291" y="607"/><di:waypoint x="1291" y="375"/><di:waypoint x="1350" y="375"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ola_Critical_Task_Ola_Critical_Escalate" bpmnElement="Flow_Gw_Ola_Critical_Task_Ola_Critical_Escalate"><di:waypoint x="1400" y="375"/><di:waypoint x="1465" y="375"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ola_Critical_End_Ola_Critical_Skip" bpmnElement="Flow_Gw_Ola_Critical_End_Ola_Critical_Skip"><di:waypoint x="1375" y="350"/><di:waypoint x="1375" y="328"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Ola_Critical_Escalate_End_Ola_Critical" bpmnElement="Flow_Task_Ola_Critical_Escalate_End_Ola_Critical"><di:waypoint x="1585" y="375"/><di:waypoint x="1657" y="375"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Ola_Major_Gw_Ola_Major" bpmnElement="Flow_Ola_Major_Gw_Ola_Major"><di:waypoint x="1396" y="607"/><di:waypoint x="1396" y="465"/><di:waypoint x="1800" y="465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ola_Major_Task_Ola_Major_Escalate" bpmnElement="Flow_Gw_Ola_Major_Task_Ola_Major_Escalate"><di:waypoint x="1850" y="465"/><di:waypoint x="1915" y="465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ola_Major_End_Ola_Major_Skip" bpmnElement="Flow_Gw_Ola_Major_End_Ola_Major_Skip"><di:waypoint x="1825" y="440"/><di:waypoint x="1825" y="418"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Ola_Major_Escalate_End_Ola_Major" bpmnElement="Flow_Task_Ola_Major_Escalate_End_Ola_Major"><di:waypoint x="2035" y="465"/><di:waypoint x="2107" y="465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Ola_Minor_Task_Ola_Minor_Escalate" bpmnElement="Flow_Ola_Minor_Task_Ola_Minor_Escalate"><di:waypoint x="1501" y="607"/><di:waypoint x="1501" y="555"/><di:waypoint x="1765" y="555"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Ola_Minor_Escalate_End_Ola_Minor" bpmnElement="Flow_Task_Ola_Minor_Escalate_End_Ola_Minor"><di:waypoint x="1885" y="555"/><di:waypoint x="1957" y="555"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Start_Bug_Gw_Source" bpmnElement="Flow_Start_Bug_Gw_Source"><di:waypoint x="193" y="60"/><di:waypoint x="300" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Source_Task_Register" bpmnElement="Flow_Gw_Source_Task_Register"><di:waypoint x="325" y="85"/><di:waypoint x="325" y="180"/><di:waypoint x="415" y="180"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Source_Svc_AutoReport" bpmnElement="Flow_Gw_Source_Svc_AutoReport"><di:waypoint x="325" y="85"/><di:waypoint x="325" y="780"/><di:waypoint x="415" y="780"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Source_Agent_Explorer" bpmnElement="Flow_Gw_Source_Agent_Explorer"><di:waypoint x="325" y="85"/><di:waypoint x="325" y="1020"/><di:waypoint x="415" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Source_Gw_RegMerge" bpmnElement="Flow_Gw_Source_Gw_RegMerge"><di:waypoint x="350" y="60"/><di:waypoint x="600" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Register_Gw_RegMerge" bpmnElement="Flow_Task_Register_Gw_RegMerge"><di:waypoint x="535" y="180"/><di:waypoint x="625" y="180"/><di:waypoint x="625" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_AutoReport_Gw_RegMerge" bpmnElement="Flow_Svc_AutoReport_Gw_RegMerge"><di:waypoint x="535" y="780"/><di:waypoint x="625" y="780"/><di:waypoint x="625" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Explorer_Gw_RegMerge" bpmnElement="Flow_Agent_Explorer_Gw_RegMerge"><di:waypoint x="535" y="1020"/><di:waypoint x="625" y="1020"/><di:waypoint x="625" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_RegMerge_Task_Verify" bpmnElement="Flow_Gw_RegMerge_Task_Verify"><di:waypoint x="650" y="60"/><di:waypoint x="715" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Verify_Gw_Dup" bpmnElement="Flow_Task_Verify_Gw_Dup"><di:waypoint x="835" y="60"/><di:waypoint x="900" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Dup_Task_Link" bpmnElement="Flow_Gw_Dup_Task_Link"><di:waypoint x="950" y="60"/><di:waypoint x="1015" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Dup_Task_Triage" bpmnElement="Flow_Gw_Dup_Task_Triage"><di:waypoint x="925" y="85"/><di:waypoint x="925" y="555"/><di:waypoint x="1015" y="555"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Link_End_Duplicate" bpmnElement="Flow_Task_Link_End_Duplicate"><di:waypoint x="1135" y="60"/><di:waypoint x="1207" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Triage_Sub_Fix" bpmnElement="Flow_Task_Triage_Sub_Fix"><di:waypoint x="1135" y="555"/><di:waypoint x="1150" y="555"/><di:waypoint x="1150" y="660"/><di:waypoint x="1165" y="660"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Err_Rounds_Task_PmDecision" bpmnElement="Flow_Err_Rounds_Task_PmDecision"><di:waypoint x="1199" y="607"/><di:waypoint x="1199" y="285"/><di:waypoint x="1135" y="285"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_PmDecision_End_Stopped" bpmnElement="Flow_Task_PmDecision_End_Stopped"><di:waypoint x="1075" y="320"/><di:waypoint x="1075" y="357"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Sub_Fix_Gw_WaitRelease" bpmnElement="Flow_Sub_Fix_Gw_WaitRelease"><di:waypoint x="1585" y="660"/><di:waypoint x="1675" y="660"/><di:waypoint x="1675" y="755"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_WaitRelease_Recv_Release" bpmnElement="Flow_Gw_WaitRelease_Recv_Release"><di:waypoint x="1700" y="780"/><di:waypoint x="1765" y="780"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_WaitRelease_End_Ready" bpmnElement="Flow_Gw_WaitRelease_End_Ready"><di:waypoint x="1675" y="805"/><di:waypoint x="1675" y="900"/><di:waypoint x="1807" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Release_End_Released" bpmnElement="Flow_Recv_Release_End_Released"><di:waypoint x="1885" y="780"/><di:waypoint x="1957" y="780"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="DI_Lane_Fix_Developer" bpmnElement="Lane_Fix_Developer"><dc:Bounds x="30" y="1190" width="2930" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Fix_Tester" bpmnElement="Lane_Fix_Tester"><dc:Bounds x="30" y="1430" width="2930" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Fix_Automat" bpmnElement="Lane_Fix_Automat"><dc:Bounds x="30" y="1550" width="2930" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Fix_Agent" bpmnElement="Lane_Fix_Agent"><dc:Bounds x="30" y="1670" width="2930" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Start" bpmnElement="Fix_Start"><dc:Bounds x="157" y="1232" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Merge" bpmnElement="Fix_Merge"><dc:Bounds x="300" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Catch" bpmnElement="Fix_Catch"><dc:Bounds x="157" y="1352" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Task" bpmnElement="Fix_Task"><dc:Bounds x="415" y="1215" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Split" bpmnElement="Fix_Split"><dc:Bounds x="600" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Review" bpmnElement="Fix_Review"><dc:Bounds x="715" y="1215" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Pipeline" bpmnElement="Fix_Pipeline"><dc:Bounds x="715" y="1575" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Scans" bpmnElement="Fix_Scans"><dc:Bounds x="865" y="1575" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_ScanResults" bpmnElement="Fix_ScanResults"><dc:Bounds x="1015" y="1575" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Gates" bpmnElement="Fix_Gates"><dc:Bounds x="1165" y="1575" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Join" bpmnElement="Fix_Join"><dc:Bounds x="1350" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_ReviewOk" bpmnElement="Fix_ReviewOk"><dc:Bounds x="1500" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_TestSplit" bpmnElement="Fix_TestSplit"><dc:Bounds x="1650" y="1465" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Retest" bpmnElement="Fix_Retest"><dc:Bounds x="1765" y="1455" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_AgentTest" bpmnElement="Fix_AgentTest"><dc:Bounds x="1765" y="1695" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_TestJoin" bpmnElement="Fix_TestJoin"><dc:Bounds x="1950" y="1465" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_TestOk" bpmnElement="Fix_TestOk"><dc:Bounds x="2100" y="1465" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_NeedBackport" bpmnElement="Fix_NeedBackport"><dc:Bounds x="2400" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Backport" bpmnElement="Fix_Backport"><dc:Bounds x="2515" y="1335" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_BackportMerge" bpmnElement="Fix_BackportMerge"><dc:Bounds x="2700" y="1225" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_End" bpmnElement="Fix_End"><dc:Bounds x="2857" y="1232" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_ReworkMerge" bpmnElement="Fix_ReworkMerge"><dc:Bounds x="1800" y="1345" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Round" bpmnElement="Fix_Round"><dc:Bounds x="1915" y="1335" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Limit" bpmnElement="Fix_Limit"><dc:Bounds x="2100" y="1345" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_LimitEnd" bpmnElement="Fix_LimitEnd"><dc:Bounds x="2257" y="1232" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Fix_Throw" bpmnElement="Fix_Throw"><dc:Bounds x="2257" y="1352" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Start_Fix_Merge" bpmnElement="Flow_Fix_Start_Fix_Merge"><di:waypoint x="193" y="1250"/><di:waypoint x="300" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Catch_Fix_Merge" bpmnElement="Flow_Fix_Catch_Fix_Merge"><di:waypoint x="193" y="1370"/><di:waypoint x="325" y="1370"/><di:waypoint x="325" y="1275"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Merge_Fix_Task" bpmnElement="Flow_Fix_Merge_Fix_Task"><di:waypoint x="350" y="1250"/><di:waypoint x="415" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Task_Fix_Split" bpmnElement="Flow_Fix_Task_Fix_Split"><di:waypoint x="535" y="1250"/><di:waypoint x="600" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Split_Fix_Review" bpmnElement="Flow_Fix_Split_Fix_Review"><di:waypoint x="650" y="1250"/><di:waypoint x="715" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Split_Fix_Pipeline" bpmnElement="Flow_Fix_Split_Fix_Pipeline"><di:waypoint x="625" y="1275"/><di:waypoint x="625" y="1610"/><di:waypoint x="715" y="1610"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Review_Fix_Join" bpmnElement="Flow_Fix_Review_Fix_Join"><di:waypoint x="985" y="1250"/><di:waypoint x="1350" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Pipeline_Fix_Scans" bpmnElement="Flow_Fix_Pipeline_Fix_Scans"><di:waypoint x="835" y="1610"/><di:waypoint x="865" y="1610"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Scans_Fix_ScanResults" bpmnElement="Flow_Fix_Scans_Fix_ScanResults"><di:waypoint x="985" y="1610"/><di:waypoint x="1015" y="1610"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_ScanResults_Fix_Gates" bpmnElement="Flow_Fix_ScanResults_Fix_Gates"><di:waypoint x="1135" y="1610"/><di:waypoint x="1165" y="1610"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Gates_Fix_Join" bpmnElement="Flow_Fix_Gates_Fix_Join"><di:waypoint x="1285" y="1610"/><di:waypoint x="1375" y="1610"/><di:waypoint x="1375" y="1275"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Join_Fix_ReviewOk" bpmnElement="Flow_Fix_Join_Fix_ReviewOk"><di:waypoint x="1400" y="1250"/><di:waypoint x="1500" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_ReviewOk_Fix_TestSplit" bpmnElement="Flow_Fix_ReviewOk_Fix_TestSplit"><di:waypoint x="1550" y="1250"/><di:waypoint x="1675" y="1250"/><di:waypoint x="1675" y="1465"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_ReviewOk_Fix_ReworkMerge" bpmnElement="Flow_Fix_ReviewOk_Fix_ReworkMerge"><di:waypoint x="1525" y="1275"/><di:waypoint x="1525" y="1370"/><di:waypoint x="1800" y="1370"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_TestSplit_Fix_Retest" bpmnElement="Flow_Fix_TestSplit_Fix_Retest"><di:waypoint x="1700" y="1490"/><di:waypoint x="1765" y="1490"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_TestSplit_Fix_AgentTest" bpmnElement="Flow_Fix_TestSplit_Fix_AgentTest"><di:waypoint x="1675" y="1515"/><di:waypoint x="1675" y="1730"/><di:waypoint x="1765" y="1730"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Retest_Fix_TestJoin" bpmnElement="Flow_Fix_Retest_Fix_TestJoin"><di:waypoint x="1885" y="1490"/><di:waypoint x="1950" y="1490"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_AgentTest_Fix_TestJoin" bpmnElement="Flow_Fix_AgentTest_Fix_TestJoin"><di:waypoint x="1885" y="1730"/><di:waypoint x="1975" y="1730"/><di:waypoint x="1975" y="1515"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_TestJoin_Fix_TestOk" bpmnElement="Flow_Fix_TestJoin_Fix_TestOk"><di:waypoint x="2000" y="1490"/><di:waypoint x="2100" y="1490"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_TestOk_Fix_NeedBackport" bpmnElement="Flow_Fix_TestOk_Fix_NeedBackport"><di:waypoint x="2150" y="1490"/><di:waypoint x="2425" y="1490"/><di:waypoint x="2425" y="1275"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_TestOk_Fix_ReworkMerge" bpmnElement="Flow_Fix_TestOk_Fix_ReworkMerge"><di:waypoint x="2125" y="1465"/><di:waypoint x="2125" y="1430"/><di:waypoint x="1825" y="1430"/><di:waypoint x="1825" y="1395"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_NeedBackport_Fix_Backport" bpmnElement="Flow_Fix_NeedBackport_Fix_Backport"><di:waypoint x="2425" y="1275"/><di:waypoint x="2425" y="1370"/><di:waypoint x="2515" y="1370"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_NeedBackport_Fix_BackportMerge" bpmnElement="Flow_Fix_NeedBackport_Fix_BackportMerge"><di:waypoint x="2450" y="1250"/><di:waypoint x="2700" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Backport_Fix_BackportMerge" bpmnElement="Flow_Fix_Backport_Fix_BackportMerge"><di:waypoint x="2635" y="1370"/><di:waypoint x="2725" y="1370"/><di:waypoint x="2725" y="1275"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_BackportMerge_Fix_End" bpmnElement="Flow_Fix_BackportMerge_Fix_End"><di:waypoint x="2750" y="1250"/><di:waypoint x="2857" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_ReworkMerge_Fix_Round" bpmnElement="Flow_Fix_ReworkMerge_Fix_Round"><di:waypoint x="1850" y="1370"/><di:waypoint x="1915" y="1370"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Round_Fix_Limit" bpmnElement="Flow_Fix_Round_Fix_Limit"><di:waypoint x="2035" y="1370"/><di:waypoint x="2100" y="1370"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Limit_Fix_LimitEnd" bpmnElement="Flow_Fix_Limit_Fix_LimitEnd"><di:waypoint x="2125" y="1345"/><di:waypoint x="2125" y="1250"/><di:waypoint x="2257" y="1250"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Fix_Limit_Fix_Throw" bpmnElement="Flow_Fix_Limit_Fix_Throw"><di:waypoint x="2150" y="1370"/><di:waypoint x="2257" y="1370"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diagram_Collaboration_ObslugaBledu">
+    <bpmndi:BPMNPlane id="Plane_Collaboration_ObslugaBledu" bpmnElement="Collaboration_ObslugaBledu">
+      <bpmndi:BPMNShape id="DI_Participant_ObslugaBledu" bpmnElement="Participant_ObslugaBledu"><dc:Bounds x="0" y="0" width="2960" height="1080"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
