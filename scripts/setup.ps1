@@ -127,16 +127,21 @@ function Install-WingetPackage {
         [string]$Version = '',
         [string]$Custom = '',
         [string]$Override = '',
-        [ValidateSet('', 'user', 'machine')][string]$Scope = ''
+        [ValidateSet('', 'user', 'machine')][string]$Scope = '',
+        # The caller found the package unusable on disk: winget's own record is
+        # not asked, because an installer cut short by a crash leaves the
+        # package registered without the files or variables it sets last.
+        [switch]$Reinstall
     )
     if (-not $Label) { $Label = $Id }
-    if (Test-WingetPackage -Id $Id -Version $Version) {
+    if (-not $Reinstall -and (Test-WingetPackage -Id $Id -Version $Version)) {
         Log-Ok "$Label already installed ($Id $Version)"
         return
     }
     $wingetArgs = @('install', '--id', $Id, '--exact', '--silent', '--accept-source-agreements',
         '--accept-package-agreements', '--disable-interactivity')
-    if ($Version) { $wingetArgs += @('--version', $Version, '--force') }
+    if ($Version) { $wingetArgs += @('--version', $Version) }
+    if ($Version -or $Reinstall) { $wingetArgs += '--force' }
     if ($Custom) { $wingetArgs += @('--custom', $Custom) }
     if ($Override) { $wingetArgs += @('--override', $Override) }
     if ($Scope) { $wingetArgs += @('--scope', $Scope) }
@@ -424,7 +429,7 @@ function Install-Cuda {
     $pathVar = 'CUDA_PATH_V' + ($version -replace '\.', '_')
     $root = [Environment]::GetEnvironmentVariable($pathVar, 'Machine')
     if (-not ($root -and (Test-Path (Join-Path $root 'bin\nvcc.exe')))) {
-        Install-WingetPackage -Id 'Nvidia.CUDA' -Label 'CUDA Toolkit' -Version $version
+        Install-WingetPackage -Id 'Nvidia.CUDA' -Label 'CUDA Toolkit' -Version $version -Reinstall
         $root = [Environment]::GetEnvironmentVariable($pathVar, 'Machine')
     }
     if (-not ($root -and (Test-Path (Join-Path $root 'bin\nvcc.exe')))) {
