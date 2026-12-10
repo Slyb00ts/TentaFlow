@@ -228,7 +228,7 @@ pub fn wait_listening(addr: &Addr, within: Duration) {
 
 pub struct Toxiproxy {
     api: String,
-    /// The proxy of `toxiproxy.json` the toxics apply to (`mqtt` or `amqp`).
+    /// The proxy of `toxiproxy.json` the toxics apply to (`mqtt`, `amqp` or `kafka`).
     proxy: &'static str,
     http: reqwest::Client,
 }
@@ -241,6 +241,11 @@ impl Toxiproxy {
     /// The proxy in front of RabbitMQ.
     pub fn amqp(b: &AmqpBrokers) -> Self {
         Self::for_proxy(b.toxiproxy_api.clone(), "amqp")
+    }
+
+    /// The proxy in front of the PROXIED listener of the Kafka test broker.
+    pub fn kafka(b: &KafkaBrokers) -> Self {
+        Self::for_proxy(b.toxiproxy_api.clone(), "kafka")
     }
 
     fn for_proxy(api: Option<String>, proxy: &'static str) -> Self {

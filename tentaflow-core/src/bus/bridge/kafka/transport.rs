@@ -200,12 +200,25 @@ pub fn failure_of(error: &ClientError) -> Failure {
     match error {
         ClientError::Connection(e) => connection_failure(e),
         ClientError::Request(e) => request_failure(e),
+        // The metadata names a leader that the list of brokers no longer has:
+        // a broker that is gone before the cluster gave its partitions to
+        // another one. The cluster is mid-election, not speaking another
+        // protocol, and the next lookup finds the new leader.
+        ClientError::InvalidResponse(text) if names_a_leader_that_is_gone(text) => {
+            Failure::LeaderNotAvailable
+        }
         ClientError::InvalidResponse(_) => Failure::Protocol,
         ClientError::ServerError { protocol_error, .. } => server_failure(*protocol_error),
         ClientError::RetryFailed(e) => backoff_failure(e),
         ClientError::Timeout => Failure::Net(NetFault::Timeout),
         _ => Failure::Other,
     }
+}
+
+/// The text of the vendored client (`PartitionClient::get_from`) for a leader
+/// id that is not among the brokers of the metadata.
+fn names_a_leader_that_is_gone(text: &str) -> bool {
+    text.starts_with("Partition leader ") && text.ends_with(" not found in metadata response")
 }
 
 /// The answer code of a broker.
@@ -362,13 +375,17 @@ fn io_failure(error: &io::Error) -> Failure {
         return Failure::Net(net::classify_io(error));
     }
     match error.kind() {
-        // The stream ended or held no frame: TLS on a plain port, SASL
-        // against a listener without it, or a broker that restarts. The
-        // driver tells the first connection from the later ones.
-        io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
-            Failure::Protocol
-        }
-        io::ErrorKind::ConnectionReset
+        // A frame that is not one.
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => Failure::Protocol,
+        // The stream ended: TLS on a plain port, SASL against a listener
+        // without it, or a broker that was killed or restarts. The driver
+        // tells the first connection (a protocol mismatch, `driver_error`)
+        // from the later ones. It must not count as a protocol failure here:
+        // that one outranks every retryable cause of a round over several
+        // brokers (`Failure::root_cause`), so one dead broker of a cluster
+        // would make the whole round look like a mismatch.
+        io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
         | io::ErrorKind::ConnectionAborted
         | io::ErrorKind::BrokenPipe => Failure::Closed,
         _ => Failure::Net(net::classify_io(error)),
