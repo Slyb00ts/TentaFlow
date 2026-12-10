@@ -563,10 +563,8 @@ impl PartitionClient {
                         r#gen,
                     );
                 }
-                Err(Error::InvalidResponse(format!(
-                    "Partition leader {} not found in metadata response",
-                    leader
-                )))
+                // TentaFlow patch P14: a typed error, so a caller does not match on the text.
+                Err(Error::LeaderNotFound(leader))
             }
             Err(e) => {
                 if let Some(r#gen) = gen_leader_from_arbitrary {

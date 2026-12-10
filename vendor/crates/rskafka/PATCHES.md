@@ -423,6 +423,24 @@ forgotten, and the next fetch connects again. `poison_connection` is unchanged a
 
 Tests: the `tentaflow-core` mock broker (`kafka_tests::connection::a_fetch_without_an_answer_leaves_a_produce_in_flight_alone`).
 
+## P14: a typed error for a leader the metadata lost, and the leader epochs
+
+Files: `src/client/error.rs` (`Error::LeaderNotFound`), `src/client/partition.rs` (`get_from`),
+`src/client/mod.rs` (`TopicAuthorizedOperations::leader_epochs`).
+
+`PartitionClient::get_from` answered a leader id that the metadata does not list among its brokers (a broker that is
+gone before the cluster gave its partitions to another one) with `Error::InvalidResponse("Partition leader N not found
+in metadata response")`, and the caller could only tell it from a malformed answer by matching the text. It is now
+`Error::LeaderNotFound(i32)` (the `Display` text is the same, the metadata cache is invalidated as before).
+
+`Client::topic_authorized_operations` listed the partitions of a topic and dropped the leader epoch that Metadata v7
+already decodes (P7). `TopicAuthorizedOperations::leader_epochs` maps each partition that reports a non-negative epoch
+to it (empty below Metadata v7). A topic that is made again starts at epoch 0 again, so an epoch below one seen before
+says the topic is another one, without a fetch.
+
+Tests: `client::mod::tests::the_leader_epochs_are_listed_for_the_partitions_that_report_one`; the typed error is
+exercised through the real `get_from` path by `tentaflow-core` (`kafka_tests::connection::a_leader_the_metadata_lost_is_an_election_not_a_protocol_error`).
+
 ## Live check
 
 `tests/tentaflow_live.rs`, against Apache Kafka 4.4.0 (KRaft, single node, `auto.create.topics.enable=true`):

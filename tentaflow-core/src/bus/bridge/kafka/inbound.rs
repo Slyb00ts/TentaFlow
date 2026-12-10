@@ -32,7 +32,17 @@
 // does not: it reaches the pump through `route_fault` (a session the pump
 // must still give back is not dropped by an error) and holds back new
 // records, until a write goes through. A partition that fails three fetches
-// in a row reports its cause.
+// in a row reports its cause; a request that got no answer (or a connect or
+// metadata question that ran out of time) ends the session at its first
+// occurrence, because the time limit it ran into is long and three of them
+// would hide the fault for minutes.
+//
+// Whether a saved position still belongs to the topic is asked of two things
+// that cost no request of their own: the leader epoch of the partition in the
+// metadata (a topic made again starts at 0 again, so a lower epoch than the
+// one saved says it), and the record behind the position, which the first
+// fetch of the partition brings along (it starts one record early) and which
+// must have the fingerprint the cursor kept for it.
 // =============================================================================
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -59,7 +69,7 @@ use super::super::driver::{
 };
 use super::super::mapping::EXTERNAL_PREFIX;
 use super::conn::{Connection, Fetched, TopicView};
-use super::cursor::RouteCursor;
+use super::cursor::{fingerprint, RouteCursor};
 use super::driver::{check_topic, Right};
 use super::errors::{classify, Failure, FaultKind, TopicSource, Verdict};
 use super::out::CORRELATION_ID_HEADER;
@@ -75,9 +85,10 @@ const MIN_FETCH_BYTES: usize = 64 * 1024;
 /// Failures of one partition in a row that make `receive` report them.
 const STRIKES: usize = 3;
 
-/// What the fetch that looks at the record behind a saved position asks for:
-/// the broker returns the first batch whatever its size.
-const IDENTITY_FETCH_BYTES: i32 = 1024;
+/// How many partitions are placed (two offset questions each) at the same
+/// time when a route opens: a route may have 256, and a cluster answers a
+/// burst of hundreds of questions on one connection slowly.
+const PLACE_CONCURRENCY: usize = 16;
 
 const SLOT_BITS: u32 = 48;
 const SLOT_MASK: u64 = (1 << SLOT_BITS) - 1;
@@ -150,6 +161,11 @@ pub struct InLimits {
     pub keep_alive: Duration,
     /// The pauses between the failed fetches of a partition.
     pub retry_delays: [Duration; STRIKES - 1],
+    /// How long to wait before the metadata is asked again when it shows a
+    /// lower leader epoch than the one saved: a broker that has not caught up
+    /// with an election answers with an older one, and the verdict that the
+    /// topic was made again stops the route until an administrator moves it.
+    pub epoch_recheck: Duration,
     /// The first host of the bridge: what `source` of a message says.
     pub host: String,
     /// Whether ending a session writes its last position. Always true outside
@@ -174,6 +190,7 @@ impl InLimits {
             write_per_partition: Duration::from_millis(25),
             keep_alive: Duration::from_secs(600),
             retry_delays: [Duration::from_millis(500), Duration::from_millis(1500)],
+            epoch_recheck: Duration::from_secs(1),
             host: host.to_string(),
         }
     }
@@ -299,6 +316,8 @@ struct Entry {
     next: i64,
     bytes: usize,
     ts_ms: i64,
+    /// The fingerprint of the record (`cursor::fingerprint`).
+    identity: u32,
     done: bool,
 }
 
@@ -316,12 +335,19 @@ impl Handed {
     }
 
     /// Marks the record of `slot` settled: `(partition index, position,
-    /// bytes, timestamp)`, `None` when it was settled before or is unknown.
-    fn settle(&mut self, slot: u64) -> Option<(usize, i64, usize, i64)> {
+    /// bytes, timestamp, fingerprint)`, `None` when it was settled before or
+    /// is unknown.
+    fn settle(&mut self, slot: u64) -> Option<(usize, i64, usize, i64, u32)> {
         let at = usize::try_from(slot.checked_sub(self.base)?).ok()?;
         let entry = self.entries.get_mut(at).filter(|entry| !entry.done)?;
         entry.done = true;
-        let settled = (entry.part, entry.next, entry.bytes, entry.ts_ms);
+        let settled = (
+            entry.part,
+            entry.next,
+            entry.bytes,
+            entry.ts_ms,
+            entry.identity,
+        );
         while self.entries.front().is_some_and(|entry| entry.done) {
             self.entries.pop_front();
             self.base += 1;
@@ -391,9 +417,12 @@ impl Session {
 /// Where the position of a partition comes from.
 #[derive(Debug, Clone, Copy)]
 enum Origin {
-    /// The saved position, and the timestamp of the record behind it (0 when
-    /// none was kept).
-    Saved { next: i64, last_ts_ms: i64 },
+    /// The saved position, and what was kept of the record behind it.
+    Saved {
+        next: i64,
+        last_ts_ms: i64,
+        identity: Option<u32>,
+    },
     /// A partition that came into being since the route was last seen.
     Earliest,
     /// The rule of the route.
@@ -407,12 +436,42 @@ struct Placed {
     /// Records the source no longer has between the saved position and its
     /// start.
     gap: u64,
+    /// What the first fetch of the partition must find behind the position.
+    check: Option<Identity>,
+}
+
+/// The record behind a saved position, as the cursor kept it.
+#[derive(Debug, Clone)]
+struct Identity {
+    behind: i64,
+    fingerprint: Option<u32>,
+    last_ts_ms: i64,
+}
+
+impl Identity {
+    /// Whether `record` is the one that was behind the position. A cursor
+    /// that kept a fingerprint is judged by it alone: the time of a record
+    /// may have been rewritten (the log cleaner does so on a topic that
+    /// stamps the append time), its key, headers and value never are. One
+    /// from before fingerprints existed has only the time.
+    fn holds(&self, record: &Record) -> bool {
+        match self.fingerprint {
+            Some(kept) => kept == fingerprint(record),
+            None => record.timestamp.timestamp_millis() == self.last_ts_ms,
+        }
+    }
 }
 
 /// The `DriverError` of a failure of a call that is not the route's own
 /// business to retry in place.
 fn open_error(failure: &Failure) -> DriverError {
     match classify(failure, TopicSource::Fixed) {
+        // A request to one partition's broker that got no answer is that
+        // route's: the cluster may answer everyone else. A metadata, bootstrap
+        // or connect timeout stays the connection's.
+        Verdict::Fault(kind) if failure.is_unanswered() => {
+            kind.into_error_after_connect().for_route()
+        }
         Verdict::Fault(kind) => kind.into_error_after_connect(),
         Verdict::Retry(code) => {
             DriverError::transient(code, "the broker answered with an error").for_route()
@@ -432,6 +491,7 @@ async fn place(
         source.offset(topic, partition, OffsetAt::Latest),
     )
     .map_err(|f| open_error(&f))?;
+    let mut check = None;
     let next = match origin {
         Origin::Saved { next: saved, .. } if saved > latest => {
             return Err(FaultKind::SourceReset.into_error())
@@ -441,10 +501,24 @@ async fn place(
                 next: earliest,
                 latest,
                 gap: u64::try_from(earliest - saved).unwrap_or(0),
+                check: None,
             })
         }
-        Origin::Saved { next, last_ts_ms } => {
-            confirm_same_topic(source, topic, partition, earliest, next, last_ts_ms).await?;
+        Origin::Saved {
+            next,
+            last_ts_ms,
+            identity,
+        } => {
+            // Nothing is concluded when there is nothing to compare (nothing
+            // kept, or the position is the start of the partition). The
+            // comparison itself is made by the first fetch of the partition.
+            if next > earliest && (identity.is_some() || last_ts_ms > 0) {
+                check = Some(Identity {
+                    behind: next - 1,
+                    fingerprint: identity,
+                    last_ts_ms,
+                });
+            }
             next
         }
         Origin::Earliest | Origin::Rule(StartAt::Earliest) => earliest,
@@ -474,55 +548,22 @@ async fn place(
         next,
         latest,
         gap: 0,
+        check,
     })
 }
 
-/// A topic made again under the same name starts at offset 0, and once it
-/// holds more records than the saved position counts, the position alone no
-/// longer shows that it is another topic: reading on from it would skip the
-/// first records of the new one without a word. The record behind the saved
-/// position tells: it must have the timestamp the cursor kept for it. Nothing
-/// is concluded when there is nothing to compare (no timestamp kept, the record
-/// is gone to retention or compaction, or is a marker that a fetch does not
-/// return).
-async fn confirm_same_topic(
-    source: &dyn Source,
-    topic: &str,
-    partition: i32,
-    earliest: i64,
-    next: i64,
-    last_ts_ms: i64,
-) -> Result<(), DriverError> {
-    if last_ts_ms <= 0 || next <= earliest {
-        return Ok(());
-    }
-    let behind = next - 1;
-    let fetched = match source
-        .fetch(
-            topic,
-            partition,
-            behind,
-            IDENTITY_FETCH_BYTES,
-            Duration::ZERO,
-        )
-        .await
-    {
-        Ok(fetched) => fetched,
-        // Retention moved on between the two questions: the position is
-        // placed again by the next open.
-        Err(failure) if matches!(failure.root_cause(), Failure::OffsetOutOfRange) => return Ok(()),
-        Err(failure) => return Err(open_error(&failure)),
-    };
-    let same = fetched
-        .records
+/// Takes the record behind the position out of the records of the first
+/// fetch of a partition (which started there) and judges it. `false` when it
+/// is another record than the cursor kept: the topic was made again and
+/// outgrew the position. Nothing is concluded when the fetch has no record at
+/// that offset (it is a marker, or compaction removed it).
+fn confirm_identity(identity: &Identity, records: &mut Vec<RecordAndOffset>) -> bool {
+    let holds = records
         .iter()
-        .find(|r| r.offset == behind)
-        .is_none_or(|r| r.record.timestamp.timestamp_millis() == last_ts_ms);
-    if same {
-        Ok(())
-    } else {
-        Err(FaultKind::SourceReset.into_error())
-    }
+        .find(|r| r.offset == identity.behind)
+        .is_none_or(|r| identity.holds(&r.record));
+    records.retain(|r| r.offset > identity.behind);
+    holds
 }
 
 /// The partitions of `topics` as a route reads them, with the rights and the
@@ -531,21 +572,63 @@ async fn layout_of(
     source: &dyn Source,
     topics: &[String],
     max_partitions: usize,
-) -> Result<Vec<(String, i32)>, DriverError> {
+) -> Result<(Vec<(String, i32)>, Epochs), DriverError> {
     let views = source
         .topics(topics.to_vec())
         .await
         .map_err(|f| open_error(&f))?;
     let mut layout: Vec<(String, i32)> = Vec::new();
+    let mut epochs = Epochs::new();
     for topic in topics {
         let view = views.iter().find(|view| view.topic == *topic);
         let (partitions, _) = check_topic(view, Right::Read)?;
         layout.extend((0..partitions).map(|p| (topic.clone(), p as i32)));
+        if let Some(view) = view {
+            epochs.extend(
+                view.leader_epochs
+                    .iter()
+                    .map(|(partition, epoch)| ((topic.clone(), *partition), *epoch)),
+            );
+        }
     }
     if layout.len() > max_partitions {
         return Err(FaultKind::TooManyPartitions.into_error());
     }
-    Ok(layout)
+    Ok((layout, epochs))
+}
+
+/// The leader epoch of the partitions the metadata gave one for.
+type Epochs = HashMap<(String, i32), i32>;
+
+/// Whether the metadata shows a lower leader epoch for a partition than the
+/// one the cursor kept: epochs only grow, so the topic was made again.
+fn epoch_regressed(saved: &[CursorPosition], epochs: &Epochs) -> bool {
+    saved.iter().any(|p| {
+        matches!(
+            (p.leader_epoch, epochs.get(&(p.topic.clone(), p.partition))),
+            (Some(kept), Some(&now)) if now < kept
+        )
+    })
+}
+
+/// `place` for each of `layout`, `PLACE_CONCURRENCY` at a time, in the order
+/// of `layout`.
+async fn place_all(
+    source: &dyn Source,
+    layout: &[(String, i32)],
+    origin_of: impl Fn(&str, i32) -> Origin,
+) -> Result<Vec<Placed>, DriverError> {
+    let mut placed = Vec::with_capacity(layout.len());
+    for chunk in layout.chunks(PLACE_CONCURRENCY) {
+        placed.extend(
+            futures::future::try_join_all(chunk.iter().map(|(topic, partition)| {
+                let origin = origin_of(topic, *partition);
+                place(source, topic, *partition, origin)
+            }))
+            .await?,
+        );
+    }
+    Ok(placed)
 }
 
 /// Where `to` would put the read position of the route in every partition of
@@ -558,7 +641,7 @@ pub async fn plan_reset(
 ) -> Result<Vec<SourcePosition>, DriverError> {
     let settings = InSettings::parse(&route.external, now_ms())
         .map_err(|e| DriverError::config("config_invalid", e.to_string()).for_route())?;
-    let layout = layout_of(source, &settings.topics, settings.max_partitions as usize).await?;
+    let (layout, _) = layout_of(source, &settings.topics, settings.max_partitions as usize).await?;
     let rule = match to {
         ResetTo::Earliest => StartAt::Earliest,
         ResetTo::Latest => StartAt::Latest,
@@ -566,12 +649,7 @@ pub async fn plan_reset(
         // rule uses.
         ResetTo::Timestamp(ms) => StartAt::Timestamp(u64::try_from(ms).unwrap_or(0)),
     };
-    let placed = futures::future::try_join_all(
-        layout
-            .iter()
-            .map(|(topic, partition)| place(source, topic, *partition, Origin::Rule(rule))),
-    )
-    .await?;
+    let placed = place_all(source, &layout, |_, _| Origin::Rule(rule)).await?;
     Ok(layout
         .into_iter()
         .zip(placed)
@@ -685,6 +763,7 @@ impl InState {
                     next: buffered.offset + 1,
                     bytes: buffered.size,
                     ts_ms: buffered.record.timestamp.timestamp_millis(),
+                    identity: fingerprint(&buffered.record),
                     done: false,
                 });
                 out.push(message(part, buffered, AckToken(tag | slot)));
@@ -722,7 +801,7 @@ impl InState {
             .for_route()
         })?;
 
-        let layout = layout_of(
+        let (layout, mut epochs) = layout_of(
             source.as_ref(),
             &settings.topics,
             settings.max_partitions as usize,
@@ -778,19 +857,38 @@ impl InState {
             Loaded::Fresh => (marked.saturating_add(1).max(1), Vec::new()),
         };
 
-        let placed = futures::future::try_join_all(layout.iter().map(|(topic, partition)| {
+        // A topic made again starts at leader epoch 0 again. The metadata of
+        // one broker that has not caught up with an election shows an older
+        // epoch too, so the verdict waits for a second answer.
+        if epoch_regressed(&saved, &epochs) {
+            tokio::time::sleep(self.limits.epoch_recheck).await;
+            let (_, again) = layout_of(
+                source.as_ref(),
+                &settings.topics,
+                settings.max_partitions as usize,
+            )
+            .await?;
+            if epoch_regressed(&saved, &again) {
+                return Err(FaultKind::SourceReset.into_error());
+            }
+            epochs = again;
+        }
+
+        let placed = place_all(source.as_ref(), &layout, |topic, partition| {
             let saved_at = saved
                 .iter()
-                .find(|p| p.topic == *topic && p.partition == *partition)
-                .map(|p| (p.next_offset, p.last_ts_ms));
-            let origin = match saved_at {
-                Some((next, last_ts_ms)) => Origin::Saved { next, last_ts_ms },
+                .find(|p| p.topic == topic && p.partition == partition);
+            match saved_at {
+                Some(p) => Origin::Saved {
+                    next: p.next_offset,
+                    last_ts_ms: p.last_ts_ms,
+                    identity: p.identity,
+                },
                 // A partition the saved picture lacks, of a topic it has.
-                None if saved.iter().any(|p| p.topic == *topic) => Origin::Earliest,
+                None if saved.iter().any(|p| p.topic == topic) => Origin::Earliest,
                 None => Origin::Rule(settings.start),
-            };
-            async move { place(source.as_ref(), topic, *partition, origin).await }
-        }))
+            }
+        })
         .await?;
 
         let gap_counter = self
@@ -802,15 +900,24 @@ impl InState {
         let positions: Vec<CursorPosition> = layout
             .iter()
             .zip(&placed)
-            .map(|((topic, partition), placed)| CursorPosition {
-                topic: topic.clone(),
-                partition: *partition,
-                next_offset: placed.next,
-                last_ts_ms: saved
+            .map(|((topic, partition), placed)| {
+                let kept = saved
                     .iter()
-                    .find(|p| p.topic == *topic && p.partition == *partition)
-                    .filter(|p| p.next_offset == placed.next)
-                    .map_or(0, |p| p.last_ts_ms),
+                    .find(|p| p.topic == *topic && p.partition == *partition);
+                // What was kept of the record behind the position holds only
+                // while the position is where it was.
+                let same = kept.filter(|p| p.next_offset == placed.next);
+                CursorPosition {
+                    topic: topic.clone(),
+                    partition: *partition,
+                    next_offset: placed.next,
+                    last_ts_ms: same.map_or(0, |p| p.last_ts_ms),
+                    identity: same.and_then(|p| p.identity),
+                    leader_epoch: epochs
+                        .get(&(topic.clone(), *partition))
+                        .copied()
+                        .or(kept.and_then(|p| p.leader_epoch)),
+                }
             })
             .collect();
         let reset = match &loaded {
@@ -876,8 +983,14 @@ impl InState {
             turn: AtomicUsize::new(0),
             gap: gap_counter,
         });
-        for (part, placed) in parts.into_iter().zip(&placed) {
-            tokio::spawn(prefetch(session.clone(), source.clone(), part, placed.next));
+        for (part, placed) in parts.into_iter().zip(placed) {
+            tokio::spawn(prefetch(
+                session.clone(),
+                source.clone(),
+                part,
+                placed.next,
+                placed.check,
+            ));
         }
         tokio::spawn(keep(session.clone(), source.clone()));
 
@@ -961,8 +1074,9 @@ impl InState {
                 if token >> SLOT_BITS != session.generation {
                     continue;
                 }
-                if let Some((part, next, bytes, ts_ms)) = handed.settle(token & SLOT_MASK) {
-                    session.cursor.advance(part, next, Some(ts_ms));
+                if let Some((part, next, bytes, ts_ms, identity)) = handed.settle(token & SLOT_MASK)
+                {
+                    session.cursor.advance(part, next, Some((ts_ms, identity)));
                     freed += bytes;
                     if let Some(part) = session.parts.read().get(part) {
                         part.outstanding.fetch_sub(1, Ordering::SeqCst);
@@ -1145,17 +1259,31 @@ enum Reaction {
 }
 
 fn reaction_to(error: DriverError) -> Reaction {
-    if error.class == ErrorClass::Transient {
+    // A time limit that ran out is not tried three times: it is 30 s by
+    // default, and the third would be reported after a minute and a half.
+    // (The partition's own fetch connection is dropped with the request, so
+    // the next session starts clean.) Answers that come fast and say "not
+    // now" (a leader that moved, a connection that closed) are ridden out.
+    if error.class == ErrorClass::Transient && error.code != FaultKind::Timeout.code() {
         Reaction::Retry(error)
     } else {
         Reaction::Fail(error)
     }
 }
 
-/// Reads one partition ahead of the pump, from `start`.
-async fn prefetch(session: Arc<Session>, source: Arc<dyn Source>, part: Arc<Part>, start: i64) {
+/// Reads one partition ahead of the pump, from `start`. With `check` the first
+/// fetch starts at the record behind `start`, judges it, and drops it: the
+/// bytes it brought are inside what a fetch may bring anyway, and no request
+/// of its own is made for it.
+async fn prefetch(
+    session: Arc<Session>,
+    source: Arc<dyn Source>,
+    part: Arc<Part>,
+    start: i64,
+    mut check: Option<Identity>,
+) {
     let cancel = session.cancel.clone();
-    let mut offset = start;
+    let mut offset = check.as_ref().map_or(start, |identity| identity.behind);
     let mut strikes = 0;
     loop {
         if !session.budget.wait_room(&cancel).await {
@@ -1172,7 +1300,14 @@ async fn prefetch(session: Arc<Session>, source: Arc<dyn Source>, part: Arc<Part
             ) => fetched,
         };
         let failure = match fetched {
-            Ok(fetched) => {
+            Ok(mut fetched) => {
+                if let Some(identity) = check.take() {
+                    if !confirm_identity(&identity, &mut fetched.records) {
+                        session.fail(FaultKind::SourceReset.into_error());
+                        return;
+                    }
+                    offset = start;
+                }
                 strikes = 0;
                 if !part.fetched.swap(true, Ordering::SeqCst) {
                     session.ready.fetch_add(1, Ordering::SeqCst);
@@ -1185,6 +1320,14 @@ async fn prefetch(session: Arc<Session>, source: Arc<dyn Source>, part: Arc<Part
             }
             Err(failure) => failure,
         };
+        // Retention moved on between the placing and the fetch that starts one
+        // record early: the position is placed again by the next open, and
+        // the fetch goes on from it without the comparison.
+        if check.is_some() && matches!(failure.root_cause(), Failure::OffsetOutOfRange) {
+            check = None;
+            offset = start;
+            continue;
+        }
         let reaction = if matches!(failure.root_cause(), Failure::OffsetOutOfRange) {
             match recover(&session, source.as_ref(), &part, offset).await {
                 Ok(Some(at)) => {
@@ -1313,12 +1456,30 @@ async fn keep(session: Arc<Session>, source: Arc<dyn Source>) {
     }
 }
 
-/// Adds the partitions the topics have gained.
+/// Adds the partitions the topics have gained, and looks at their leader
+/// epochs: one below what the cursor kept is a topic made again within one
+/// refresh interval, which the position alone cannot show.
 async fn refresh(session: &Arc<Session>, source: &Arc<dyn Source>) {
     // A question that fails now is asked again at the next round.
-    let Ok(views) = source.topics(session.topics.clone()).await else {
+    let Ok(mut views) = source.topics(session.topics.clone()).await else {
         return;
     };
+    if !leader_epochs_hold(session, &views) {
+        // Metadata of a broker that has not caught up shows an older epoch
+        // too: ask again before calling it another topic.
+        tokio::select! {
+            _ = session.cancel.cancelled() => return,
+            _ = tokio::time::sleep(session.limits.epoch_recheck) => {}
+        }
+        let Ok(again) = source.topics(session.topics.clone()).await else {
+            return;
+        };
+        if !leader_epochs_hold(session, &again) {
+            session.fail(FaultKind::SourceReset.into_error());
+            return;
+        }
+        views = again;
+    }
     let mut added: Vec<(String, i32)> = Vec::new();
     for topic in &session.topics {
         let view = views.iter().find(|view| view.topic == *topic);
@@ -1348,11 +1509,17 @@ async fn refresh(session: &Arc<Session>, source: &Arc<dyn Source>) {
         let Ok(placed) = place(source.as_ref(), &topic, partition, Origin::Earliest).await else {
             return;
         };
+        let leader_epoch = views
+            .iter()
+            .find(|view| view.topic == topic)
+            .and_then(|view| view.leader_epochs.get(&partition).copied());
         let index = session.cursor.push(CursorPosition {
             topic: topic.clone(),
             partition,
             next_offset: placed.next,
             last_ts_ms: 0,
+            identity: None,
+            leader_epoch,
         });
         let part = Arc::new(Part::new(
             index,
@@ -1363,9 +1530,28 @@ async fn refresh(session: &Arc<Session>, source: &Arc<dyn Source>) {
             session.cursor.epoch(),
         ));
         session.parts.write().push(part.clone());
-        tokio::spawn(prefetch(session.clone(), source.clone(), part, placed.next));
+        tokio::spawn(prefetch(
+            session.clone(),
+            source.clone(),
+            part,
+            placed.next,
+            None,
+        ));
     }
     if session.cursor.save().await.is_err() {
         session.write_failed.store(true, Ordering::SeqCst);
     }
+}
+
+/// Notes the leader epochs of `views` in the cursor; `false` when one is below
+/// what the cursor kept.
+fn leader_epochs_hold(session: &Session, views: &[TopicView]) -> bool {
+    let parts: Vec<Arc<Part>> = session.parts.read().clone();
+    parts.iter().all(|part| {
+        let now = views
+            .iter()
+            .find(|view| view.topic == part.topic)
+            .and_then(|view| view.leader_epochs.get(&part.partition).copied());
+        session.cursor.observe_leader_epoch(part.index, now)
+    })
 }

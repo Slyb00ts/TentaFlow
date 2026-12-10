@@ -24,7 +24,52 @@ use tokio::time::Instant;
 use super::super::cursor_store::{
     CursorPosition, CursorRecord, CursorReset, CursorStore, CursorStoreError,
 };
+use rskafka::record::Record;
+
 use super::settings::now_ms;
+
+/// How much of a key, a header value or a value goes into the fingerprint of
+/// a record, from each end: the cost of one record stays bounded whatever its
+/// size, and the length is mixed in as well.
+const FINGERPRINT_SPAN: usize = 256;
+
+/// A fingerprint of what compaction and a log cleaner never rewrite in a
+/// record (key, headers, value; not the offset and not the time, which a topic
+/// that stamps the append time has rewritten by the cleaner). Written to the
+/// cursor with the position, so that the record behind a saved position can
+/// be told again after a restart. The hash is FNV-1a, spelled out here
+/// because its value is persisted and must not change with a library.
+pub fn fingerprint(record: &Record) -> u32 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    fn mix(hash: &mut u64, bytes: &[u8]) {
+        for byte in bytes {
+            *hash = (*hash ^ u64::from(*byte)).wrapping_mul(PRIME);
+        }
+    }
+    fn field(hash: &mut u64, bytes: Option<&[u8]>) {
+        let Some(bytes) = bytes else {
+            mix(hash, &[0]);
+            return;
+        };
+        mix(hash, &[1]);
+        mix(hash, &(bytes.len() as u64).to_be_bytes());
+        if bytes.len() <= 2 * FINGERPRINT_SPAN {
+            mix(hash, bytes);
+        } else {
+            mix(hash, &bytes[..FINGERPRINT_SPAN]);
+            mix(hash, &bytes[bytes.len() - FINGERPRINT_SPAN..]);
+        }
+    }
+    let mut hash = OFFSET;
+    field(&mut hash, record.key.as_deref());
+    field(&mut hash, record.value.as_deref());
+    for (name, value) in &record.headers {
+        field(&mut hash, Some(name.as_bytes()));
+        field(&mut hash, Some(value));
+    }
+    (hash ^ (hash >> 32)) as u32
+}
 
 struct State {
     positions: Vec<CursorPosition>,
@@ -102,9 +147,9 @@ impl RouteCursor {
     }
 
     /// Moves partition `index` forward to `next_offset` (never back).
-    /// `last_ts_ms` is the timestamp of the record behind it, when there is
-    /// one.
-    pub fn advance(&self, index: usize, next_offset: i64, last_ts_ms: Option<i64>) {
+    /// `behind` is the timestamp and the fingerprint of the record behind it,
+    /// when there is one.
+    pub fn advance(&self, index: usize, next_offset: i64, behind: Option<(i64, u32)>) {
         let mut state = self.state.lock();
         let Some(position) = state.positions.get_mut(index) else {
             return;
@@ -113,10 +158,32 @@ impl RouteCursor {
             return;
         }
         position.next_offset = next_offset;
-        if let Some(ts) = last_ts_ms {
+        if let Some((ts, identity)) = behind {
             position.last_ts_ms = ts;
+            position.identity = Some(identity);
         }
         state.dirty = true;
+    }
+
+    /// Notes the leader epoch the metadata gives for partition `index`.
+    /// `false` when it is below the one saved: epochs only grow, so a topic
+    /// that starts again at a lower one is another topic. An epoch that grew
+    /// is kept (and written with the next change).
+    pub fn observe_leader_epoch(&self, index: usize, current: Option<i32>) -> bool {
+        let Some(current) = current else {
+            return true;
+        };
+        let mut state = self.state.lock();
+        let Some(position) = state.positions.get_mut(index) else {
+            return true;
+        };
+        match position.leader_epoch {
+            Some(saved) if current < saved => return false,
+            Some(saved) if current == saved => return true,
+            _ => position.leader_epoch = Some(current),
+        }
+        state.dirty = true;
+        true
     }
 
     fn image(&self) -> CursorRecord {

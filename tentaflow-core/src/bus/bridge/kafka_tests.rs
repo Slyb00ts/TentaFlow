@@ -819,6 +819,7 @@ fn failures_are_classified_by_the_table_of_the_plan() {
         (Failure::Net(NetFault::Handshake), K::TlsHandshake),
         (Failure::Net(NetFault::Network), K::Network),
         (Failure::Net(NetFault::Timeout), K::Timeout),
+        (Failure::RequestUnanswered, K::Timeout),
         (Failure::Protocol, K::Protocol),
         (Failure::UnsupportedVersion, K::Protocol),
         (Failure::AddressNotAllowed, K::AddressNotAllowed),
@@ -1202,18 +1203,39 @@ mod connection {
         );
         // One broker of a round that ended its stream does not make the round
         // a mismatch when another one only was not reachable.
-        let round = Failure::Retried(vec![ended, Failure::Net(NetFault::Network)]);
+        let round = Failure::Retried(vec![ended.clone(), Failure::Net(NetFault::Network)]);
         assert_ne!(round.root_cause(), &Failure::Protocol);
+        // At the first connection a round with any stream that ended and no
+        // fatal cause is a listener that does not speak what we speak,
+        // whichever cause the shuffled bootstrap hosts put first; later it is
+        // a restarting broker and the cause that came first.
+        for order in [
+            vec![ended.clone(), Failure::Net(NetFault::Network)],
+            vec![Failure::Net(NetFault::Network), ended.clone()],
+        ] {
+            let round = Failure::Retried(order);
+            assert_eq!(driver_error(&round, false).code, "protocol");
+            assert_eq!(driver_error(&round, true).scope, ErrorScope::Connection);
+            assert_ne!(driver_error(&round, true).code, "protocol");
+        }
+        // A fatal cause still wins over the stream that ended.
+        let refused = Failure::Retried(vec![ended, Failure::SaslAuthenticationFailed]);
+        assert_eq!(driver_error(&refused, false).code, "auth_refused");
     }
 
     #[test]
     fn a_leader_the_metadata_lost_is_an_election_not_a_protocol_error() {
         // A killed broker is gone from the broker list a moment before its
         // partitions have a new leader.
-        let failure = failure_of(&ClientError::InvalidResponse(
-            "Partition leader 3 not found in metadata response".into(),
-        ));
+        let failure = failure_of(&ClientError::LeaderNotFound(3));
         assert_eq!(failure, Failure::LeaderNotAvailable);
+        // The text alone is no longer taken for it.
+        assert_eq!(
+            failure_of(&ClientError::InvalidResponse(
+                "Partition leader 3 not found in metadata response".into(),
+            )),
+            Failure::Protocol
+        );
         assert!(matches!(
             super::super::kafka::errors::classify(
                 &failure,
@@ -1221,6 +1243,54 @@ mod connection {
             ),
             super::super::kafka::errors::Verdict::Retry("leader_not_available")
         ));
+    }
+
+    #[tokio::test]
+    async fn a_leader_the_metadata_lost_is_found_through_the_real_lookup_and_is_an_election() {
+        use rskafka::client::partition::OffsetAt;
+        // The metadata of the broker names broker 99 as the leader of the
+        // partition, and the list of brokers has no such broker.
+        let broker = mock(
+            itself,
+            vec![topic("orders", 1, READ | WRITE | DESCRIBE).led_by(99)],
+        )
+        .await;
+        let connection = open_connection(&plain_spec(broker.port)).await;
+        let failure = connection
+            .list_offset("orders", 0, OffsetAt::Latest)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.root_cause(), &Failure::LeaderNotAvailable);
+        assert!(matches!(
+            super::super::kafka::errors::classify(
+                &failure,
+                super::super::kafka::errors::TopicSource::Fixed
+            ),
+            super::super::kafka::errors::Verdict::Retry("leader_not_available")
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_leader_epochs_of_the_metadata_are_read_by_the_wire() {
+        let broker = mock(
+            itself,
+            vec![
+                topic("orders", 2, READ | WRITE | DESCRIBE).at_epoch(7),
+                topic("old", 1, READ | WRITE | DESCRIBE),
+            ],
+        )
+        .await;
+        let connection = open_connection(&plain_spec(broker.port)).await;
+        let views = connection
+            .topics(vec!["orders".to_string(), "old".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            views[0].leader_epochs,
+            BTreeMap::from([(0, 7), (1, 7)]),
+            "the epoch of every partition"
+        );
+        assert_eq!(views[1].leader_epochs, BTreeMap::from([(0, 0)]));
     }
 
     #[test]
@@ -1243,6 +1313,23 @@ mod connection {
         name: &'static str,
         partitions: i32,
         ops: i32,
+        /// The broker id the metadata names as the leader of every
+        /// partition (default: the brokers in turn).
+        leader: Option<i32>,
+        /// The leader epoch of every partition.
+        epoch: i32,
+    }
+
+    impl MockTopic {
+        fn led_by(mut self, leader: i32) -> Self {
+            self.leader = Some(leader);
+            self
+        }
+
+        fn at_epoch(mut self, epoch: i32) -> Self {
+            self.epoch = epoch;
+            self
+        }
     }
 
     const READ: i32 = 1 << 3;
@@ -1254,6 +1341,8 @@ mod connection {
             name,
             partitions,
             ops,
+            leader: None,
+            epoch: 0,
         }
     }
 
@@ -1368,9 +1457,12 @@ mod connection {
             for index in 0..partitions {
                 body.extend(0i16.to_be_bytes());
                 body.extend(index.to_be_bytes());
-                body.extend(brokers[index as usize % brokers.len()].0.to_be_bytes()); // leader
+                let leader = found
+                    .and_then(|t| t.leader)
+                    .unwrap_or(brokers[index as usize % brokers.len()].0);
+                body.extend(leader.to_be_bytes());
                 if version >= 7 {
-                    body.extend(0i32.to_be_bytes()); // leader epoch
+                    body.extend(found.map_or(0, |t| t.epoch).to_be_bytes()); // leader epoch
                 }
                 for _ in 0..3 {
                     // replicas, in-sync replicas, offline replicas
@@ -2175,13 +2267,13 @@ mod connection {
             .fetch("orders", 0, 9, 65_536, Duration::from_millis(10))
             .await
             .unwrap_err();
-        assert_eq!(failure, Failure::Net(NetFault::Timeout));
+        assert_eq!(failure, Failure::RequestUnanswered);
         assert!(started.elapsed() < Duration::from_secs(5));
         let failure = connection
             .list_offset("orders", 0, OffsetAt::Latest)
             .await
             .unwrap_err();
-        assert_eq!(failure, Failure::Net(NetFault::Timeout));
+        assert_eq!(failure, Failure::RequestUnanswered);
 
         // The old connections are stuck on what was never answered.
         broker.hang_reads.store(false, Ordering::SeqCst);
@@ -2239,7 +2331,7 @@ mod connection {
             .await;
         assert_eq!(
             fetch.await.unwrap().unwrap_err(),
-            Failure::Net(NetFault::Timeout)
+            Failure::RequestUnanswered
         );
         assert_eq!(
             produced,
@@ -2713,6 +2805,53 @@ mod connection {
     }
 
     #[tokio::test]
+    async fn a_cluster_that_answers_nothing_is_a_fault_of_the_connection_after_the_route_one() {
+        let broker = mock(itself, cluster()).await;
+        let driver = connect(&plain_spec(broker.port)).await.unwrap();
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("a")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+
+        // The produce is not answered, and no metadata question is either.
+        broker.produce_answer.store(HANG, Ordering::SeqCst);
+        broker.hang_metadata.store(true, Ordering::SeqCst);
+        let first = driver
+            .send(&orders_route(), vec![wire_message("b")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (first.class, first.scope, first.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Route, "timeout"),
+            "a produce without an answer is the route's"
+        );
+        // The next one cannot even look up its leader, and the question that
+        // tells a silent leader from a silent cluster gets no answer: the
+        // connection is suspect, which an out-only bridge learns no other way.
+        let started = std::time::Instant::now();
+        let second = driver
+            .send(&orders_route(), vec![wire_message("c")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (second.class, second.scope, second.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // The broker answers again: the connection is made anew.
+        broker.produce_answer.store(0, Ordering::SeqCst);
+        broker.hang_metadata.store(false, Ordering::SeqCst);
+        let sent = driver
+            .send(&orders_route(), vec![wire_message("d")])
+            .await
+            .unwrap();
+        assert_eq!(sent, vec![SendOutcome::Delivered]);
+        driver.close().await;
+    }
+
+    #[tokio::test]
     async fn a_throttled_produce_is_stored_once_and_the_next_one_waits() {
         let broker = mock(itself, cluster()).await;
         // The broker took the records and says: slow down (KIP-219).
@@ -2957,6 +3096,7 @@ mod out_routes {
                         topic,
                         failure,
                         partitions,
+                        leader_epochs: BTreeMap::new(),
                         rights: None,
                     }
                 })
@@ -3623,12 +3763,22 @@ mod out_routes {
         // A request that ran out of time costs the connection of its leader
         // inside `Connection`; the pump has no connection of the bridge to
         // drop for it (the in routes share that one).
-        let error = outcome_of(Failure::Net(NetFault::Timeout), &route)
+        let error = outcome_of(Failure::RequestUnanswered, &route)
             .await
             .unwrap_err();
         assert_eq!(
             (error.class, error.scope, error.code.as_str()),
             (ErrorClass::Transient, ErrorScope::Route, "timeout")
+        );
+        // A metadata question, the bootstrap or a connect that ran out of time
+        // says the cluster does not answer: the connection's fault, or an
+        // out-only bridge would never learn it.
+        let error = outcome_of(Failure::Net(NetFault::Timeout), &route)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
         );
         let error = outcome_of(Failure::UnsupportedVersion, &route)
             .await
@@ -3660,7 +3810,7 @@ mod out_routes {
     async fn a_timeout_of_one_group_is_a_retry_for_its_messages_and_does_not_suspect_the_connection(
     ) {
         let fake = Fake::with(&[("orders", 2)]);
-        fake.script(1, vec![Some(Failure::Net(NetFault::Timeout))]);
+        fake.script(1, vec![Some(Failure::RequestUnanswered)]);
         let out = state(1_000_000)
             .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
             .await
@@ -3671,6 +3821,37 @@ mod out_routes {
                 SendOutcome::Delivered,
                 SendOutcome::Retry("timeout".to_string())
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_ran_out_of_time_for_one_group_suspects_the_connection() {
+        let fake = Fake::with(&[("orders", 2)]);
+        fake.script(1, vec![Some(Failure::Net(NetFault::Timeout))]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                SendOutcome::Delivered,
+                SendOutcome::Transient("timeout".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_metadata_question_that_ran_out_of_time_fails_the_call_at_connection_scope() {
+        let fake = Fake::with(&[("orders", 1)]);
+        *fake.metadata_failure.lock() = Some(Failure::Net(NetFault::Timeout));
+        let error = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![message("a")])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
         );
     }
 
@@ -3952,6 +4133,7 @@ mod in_routes {
         ReceiveLimits, ResetTo,
     };
     use super::super::kafka::conn::{Fetched, TopicView};
+    use super::super::kafka::cursor::fingerprint;
     use super::super::kafka::inbound::{plan_reset, InLimits, InState, Source, CHUNK};
     use super::super::kafka::Failure;
     use super::super::net::NetFault;
@@ -3964,6 +4146,9 @@ mod in_routes {
         records: Vec<Record>,
         /// Control records (transaction markers) after the last record.
         markers: i64,
+        /// Offsets inside the log that hold no record a fetch returns: a
+        /// transaction marker, or a record of an aborted transaction.
+        hidden: Vec<i64>,
     }
 
     impl PartitionLog {
@@ -3989,6 +4174,7 @@ mod in_routes {
                 .map(|n| record_with(Some(&format!("v{n}")), n as i64 * 1000))
                 .collect(),
             markers: 0,
+            hidden: Vec::new(),
         }
     }
 
@@ -4003,6 +4189,20 @@ mod in_routes {
         /// partition (retention, the topic made again).
         before_fetch: Mutex<HashMap<(String, i32), Change>>,
         fetches: Mutex<Vec<(String, i32, i64, i32)>>,
+        /// The leader epoch the metadata shows for every partition.
+        epochs: Mutex<EpochScript>,
+        /// How many offset questions are being answered, and the most there
+        /// were at once.
+        offsets_now: AtomicUsize,
+        offsets_max: AtomicUsize,
+    }
+
+    /// The epoch of the metadata: `once` is what the next questions get, then
+    /// `current` for good.
+    #[derive(Default)]
+    struct EpochScript {
+        current: i32,
+        once: VecDeque<i32>,
     }
 
     impl Fake {
@@ -4048,6 +4248,11 @@ mod in_routes {
         async fn topics(&self, topics: Vec<String>) -> Result<Vec<TopicView>, Failure> {
             let found = self.topics.lock();
             let denied = self.denied.lock();
+            let epoch = {
+                let mut script = self.epochs.lock();
+                let current = script.current;
+                script.once.pop_front().unwrap_or(current)
+            };
             Ok(topics
                 .into_iter()
                 .map(|name| match found.get(&name) {
@@ -4055,10 +4260,12 @@ mod in_routes {
                         topic: name,
                         failure: Some(Failure::UnknownTopicOrPartition),
                         partitions: 0,
+                        leader_epochs: BTreeMap::new(),
                         rights: None,
                     },
                     Some(partitions) => TopicView {
                         partitions: partitions.len(),
+                        leader_epochs: (0..partitions.len() as i32).map(|p| (p, epoch)).collect(),
                         rights: Some((!denied.contains(&name), true)),
                         topic: name,
                         failure: None,
@@ -4068,6 +4275,12 @@ mod in_routes {
         }
 
         async fn offset(&self, topic: &str, partition: i32, at: OffsetAt) -> Result<i64, Failure> {
+            let now = self.offsets_now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.offsets_max.fetch_max(now, Ordering::SeqCst);
+            // Long enough for the questions of a route that are not held back
+            // to pile up.
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            self.offsets_now.fetch_sub(1, Ordering::SeqCst);
             let topics = self.topics.lock();
             let log = topics
                 .get(topic)
@@ -4108,7 +4321,7 @@ mod in_routes {
             {
                 return Err(failure);
             }
-            let (records, high_watermark, data_end) = {
+            let (records, high_watermark, data_end, read_to) = {
                 let topics = self.topics.lock();
                 let log = topics
                     .get(topic)
@@ -4119,6 +4332,7 @@ mod in_routes {
                 }
                 let mut records = Vec::new();
                 let mut bytes = 0usize;
+                let mut read_to = offset;
                 for (i, record) in log
                     .records
                     .iter()
@@ -4128,18 +4342,28 @@ mod in_routes {
                     if !records.is_empty() && bytes >= max_bytes as usize {
                         break;
                     }
+                    let at = log.first + i as i64;
+                    // What the fetch read through, hidden offsets included.
+                    read_to = at + 1;
+                    if log.hidden.contains(&at) {
+                        continue;
+                    }
                     bytes += record.approximate_size();
                     records.push(RecordAndOffset {
                         record: record.clone(),
-                        offset: log.first + i as i64,
+                        offset: at,
                     });
                 }
-                (records, log.latest(), log.first + log.records.len() as i64)
+                (
+                    records,
+                    log.latest(),
+                    log.first + log.records.len() as i64,
+                    read_to,
+                )
             };
             if records.is_empty() {
                 tokio::time::sleep(max_wait).await;
             }
-            let read_to = records.last().map_or(offset, |r| r.offset + 1);
             // What is past the last record are markers: a fetch that has the
             // last record read through them.
             let next_offset = if read_to >= data_end {
@@ -4236,6 +4460,7 @@ mod in_routes {
             partition,
             next_offset,
             last_ts_ms: 0,
+            ..CursorPosition::default()
         }
     }
 
@@ -4248,6 +4473,7 @@ mod in_routes {
         );
         limits.write_every = Duration::from_millis(20);
         limits.write_per_partition = Duration::ZERO;
+        limits.epoch_recheck = Duration::from_millis(10);
         limits.retry_delays = [Duration::from_millis(5), Duration::from_millis(5)];
         limits
     }
@@ -5044,6 +5270,225 @@ mod in_routes {
         assert_eq!(rig.receive(1, BIG).await.unwrap_err().code, "source_reset");
     }
 
+    /// The fingerprint of the record `log_of` makes at offset `n`.
+    fn identity_of(n: usize) -> u32 {
+        fingerprint(&record_with(Some(&format!("v{n}")), n as i64 * 1000))
+    }
+
+    /// A cursor whose partition 0 of `orders` is at `next`, with what was kept
+    /// of the record behind it.
+    fn cursor_with(
+        next: i64,
+        last_ts_ms: i64,
+        identity: Option<u32>,
+        leader_epoch: Option<i32>,
+    ) -> Arc<Memory> {
+        let cursor = Arc::new(Memory::default());
+        let mut at = pos("orders", 0, next);
+        at.last_ts_ms = last_ts_ms;
+        at.identity = identity;
+        at.leader_epoch = leader_epoch;
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![at], 1));
+        cursor
+    }
+
+    #[tokio::test]
+    async fn a_record_that_kept_its_content_but_not_its_time_is_the_same_record() {
+        // A topic that stamps the append time has the time of its records
+        // rewritten by the log cleaner; their key, headers and value stay.
+        let mut cleaned = log_of(0..10);
+        for record in &mut cleaned.records {
+            record.timestamp += rskafka::chrono::Duration::seconds(100_000);
+        }
+        let fake = Fake::with("orders", vec![cleaned]);
+        let rig = Rig::over(
+            fake,
+            cursor_with(5, 4_000, Some(identity_of(4)), None),
+            orders(json!({})),
+            limits(),
+        );
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+    }
+
+    #[tokio::test]
+    async fn another_record_behind_the_position_is_a_reset_even_when_its_time_is_the_same() {
+        let mut again = log_of(0..10);
+        for (n, record) in again.records.iter_mut().enumerate() {
+            record.value = Some(format!("other{n}").into_bytes());
+        }
+        let fake = Fake::with("orders", vec![again]);
+        let rig = Rig::over(
+            fake.clone(),
+            cursor_with(5, 4_000, Some(identity_of(4)), None),
+            orders(json!({})),
+            limits(),
+        );
+        let error = rig.receive(10, BIG).await.unwrap_err();
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+        assert_eq!(rig.receive(10, BIG).await.unwrap_err().code, "source_reset");
+        assert!(fake
+            .fetches
+            .lock()
+            .iter()
+            .all(|(_, _, offset, _)| *offset == 4));
+        assert_eq!(rig.cursor.saved.lock().len(), 1, "the position stays");
+    }
+
+    #[tokio::test]
+    async fn the_record_behind_the_position_comes_with_the_first_fetch_and_is_not_handed_out() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::over(
+            fake.clone(),
+            cursor_with(5, 4_000, Some(identity_of(4)), None),
+            orders(json!({})),
+            limits(),
+        );
+        // The record is read and dropped: the route's first message is 5.
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+        let fetches = fake.fetches.lock().clone();
+        assert_eq!(fetches[0].2, 4, "the first fetch starts one record early");
+        assert!(
+            fetches.iter().all(|(_, _, _, bytes)| *bytes >= 64 * 1024),
+            "no question of its own for the record: {fetches:?}"
+        );
+        assert_eq!(fetches.iter().filter(|f| f.2 == 4).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_fingerprint_and_the_leader_epoch_are_written_with_the_position() {
+        let fake = Fake::with("orders", vec![log_of(0..4)]);
+        fake.epochs.lock().current = 6;
+        let rig = Rig::new(fake, orders(json!({"start": "earliest"})));
+        let got = rig.take(4).await;
+        rig.ack(&got);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let saved = rig.cursor.last().positions[0].clone();
+        assert_eq!(saved.next_offset, 4);
+        assert_eq!(saved.identity, Some(identity_of(3)));
+        assert_eq!(saved.leader_epoch, Some(6));
+        // And the next run of the route judges the position by them.
+        rig.state.close().await;
+        let again = rig.restarted(orders(json!({})));
+        assert_eq!(again.receive(10, BIG).await.unwrap(), Vec::new());
+        assert_eq!(again.state.positions(&again.route)[0].next_offset, 4);
+    }
+
+    #[tokio::test]
+    async fn a_lower_leader_epoch_than_the_one_saved_is_a_topic_made_again() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        fake.epochs.lock().current = 1;
+        let rig = Rig::over(
+            fake.clone(),
+            cursor_with(5, 0, None, Some(3)),
+            orders(json!({})),
+            limits(),
+        );
+        let error = rig.receive(10, BIG).await.unwrap_err();
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+        assert_eq!(fake.fetched(), 0, "nothing was read");
+        assert_eq!(rig.cursor.saved.lock().len(), 1, "the position stays");
+    }
+
+    #[tokio::test]
+    async fn a_broker_that_has_not_caught_up_with_an_election_is_no_new_topic() {
+        // One answer with an older epoch, then the true one.
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        {
+            let mut epochs = fake.epochs.lock();
+            epochs.current = 3;
+            epochs.once.push_back(1);
+        }
+        let rig = Rig::over(
+            fake,
+            cursor_with(5, 0, None, Some(3)),
+            orders(json!({})),
+            limits(),
+        );
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_leader_epoch_that_falls_while_the_route_runs_is_a_reset() {
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        fake.epochs.lock().current = 2;
+        let mut quick = limits();
+        quick.metadata_refresh = Duration::from_millis(50);
+        let rig = Rig::over(
+            fake.clone(),
+            Arc::new(Memory::default()),
+            orders(json!({"start": "earliest"})),
+            quick,
+        );
+        rig.take(10).await;
+        // The topic is made again between two refreshes, and has fewer
+        // partitions' worth of history: its epoch starts again.
+        fake.epochs.lock().current = 0;
+        let error = rig.error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_of_many_partitions_is_placed_a_few_at_a_time() {
+        let fake = Fake::with("orders", (0..64).map(|_| log_of(0..1)).collect());
+        let rig = Rig::new(
+            fake.clone(),
+            orders(json!({"start": "earliest", "max_partitions": 64})),
+        );
+        assert_eq!(rig.take(64).await.len(), 64);
+        // Two offset questions per partition, sixteen partitions at a time.
+        let most = fake.offsets_max.load(Ordering::SeqCst);
+        assert!(most <= 32, "{most} offset questions at once");
+        assert!(most > 2, "the partitions are placed side by side ({most})");
+    }
+
+    /// Reads `log` to its end, acknowledges it, and ends the route as a stop
+    /// does; then more records come and the route is opened again.
+    async fn restarted_over(log: PartitionLog, read: usize, more: std::ops::Range<usize>) -> Rig {
+        let fake = Fake::with("orders", vec![log]);
+        let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
+        let got = rig.take(read).await;
+        rig.ack(&got);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rig.state.close().await;
+        fake.append("orders", 0, more);
+        rig.restarted(orders(json!({})))
+    }
+
+    #[tokio::test]
+    async fn a_restart_with_the_position_behind_a_transaction_marker_is_no_reset() {
+        // Records 0..2, two control records, the route is behind them.
+        let mut log = log_of(0..5);
+        log.hidden = vec![3, 4];
+        let rig = restarted_over(log, 3, 5..8).await;
+        assert_eq!(offsets(&rig.take(3).await), vec![5, 6, 7]);
+        let fetches = rig.source.fetches.lock().clone();
+        assert!(fetches.iter().any(|f| f.2 == 4), "the marker was asked for");
+    }
+
+    #[tokio::test]
+    async fn a_restart_with_a_record_of_an_aborted_transaction_behind_the_position_is_no_reset() {
+        // Records 0..3, then one record of a transaction that was aborted and
+        // that a fetch does not return: the position is behind it.
+        let mut log = log_of(0..5);
+        log.hidden = vec![4];
+        let rig = restarted_over(log, 4, 5..8).await;
+        assert_eq!(offsets(&rig.take(3).await), vec![5, 6, 7]);
+        let fetches = rig.source.fetches.lock().clone();
+        assert!(fetches.iter().any(|f| f.2 == 4), "the record was asked for");
+    }
+
     #[tokio::test]
     async fn a_missing_cursor_after_a_possible_loss_stops_the_route_and_an_unreadable_one_waits() {
         let fake = Fake::with("orders", vec![log_of(0..3)]);
@@ -5148,6 +5593,38 @@ mod in_routes {
         assert_eq!(error.class, ErrorClass::Auth);
     }
 
+    #[tokio::test]
+    async fn a_fetch_that_ran_out_of_time_ends_the_session_at_the_first_not_the_third() {
+        let route = |failures: Vec<Failure>| {
+            let fake = Fake::with("orders", vec![log_of(0..3)]);
+            fake.script("orders", 0, failures);
+            (
+                fake.clone(),
+                Rig::new(fake, orders(json!({"start": "earliest"}))),
+            )
+        };
+        // The request got no answer: the route's own `timeout`, after one
+        // fetch, and the next session reads on.
+        let (fake, rig) = route(vec![Failure::RequestUnanswered]);
+        let error = rig.error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Transient, ErrorScope::Route, "timeout")
+        );
+        assert_eq!(fake.fetched(), 1, "no second fetch before it was reported");
+        assert_eq!(rig.take(3).await.len(), 3, "the next session goes on");
+
+        // A connect or a metadata question that ran out of time is the
+        // connection's, also at the first.
+        let (fake, rig) = route(vec![Failure::Net(NetFault::Timeout)]);
+        let error = rig.error().await;
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
+        );
+        assert_eq!(fake.fetched(), 1);
+    }
+
     // ---- the budget and the turns ------------------------------------------
 
     #[tokio::test]
@@ -5161,6 +5638,7 @@ mod in_routes {
                     .map(|n| record_with(Some(&value), n * 1000))
                     .collect(),
                 markers: 0,
+                hidden: Vec::new(),
             }],
         );
         let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
@@ -5189,6 +5667,7 @@ mod in_routes {
                 .map(|n| record_with(Some(&value), n * 1000))
                 .collect(),
             markers: 0,
+            hidden: Vec::new(),
         };
         let fake = Fake::with("orders", vec![full(), full(), full()]);
         let rig = Rig::new(fake.clone(), orders(json!({"start": "earliest"})));
@@ -5272,6 +5751,7 @@ mod in_routes {
                 first: 7,
                 records: vec![full, gone],
                 markers: 0,
+                hidden: Vec::new(),
             }],
         );
         let rig = Rig::new(fake, orders(json!({"start": "earliest"})));

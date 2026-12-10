@@ -64,6 +64,11 @@ pub enum Error {
     #[error("Invalid response: {0}")]
     InvalidResponse(String),
 
+    /// The metadata names a leader that is not among its brokers (TentaFlow patch P14): a broker that is gone before
+    /// the cluster gave its partitions to another one, not a malformed answer.
+    #[error("Partition leader {0} not found in metadata response")]
+    LeaderNotFound(i32),
+
     #[error(
         "Server error {} with message \"{}\", request: {:?}, response: {:?}, virtual: {}",
         protocol_error,

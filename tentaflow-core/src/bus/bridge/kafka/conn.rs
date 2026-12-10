@@ -11,7 +11,7 @@
 // turned into a `DriverError`.
 // =============================================================================
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,7 +34,12 @@ pub fn driver_error(failure: &Failure, after_connect: bool) -> DriverError {
     match classify(failure, TopicSource::Fixed) {
         // A stream that is closed on the first bytes is a listener that does
         // not speak what we speak (TLS on a plain port, the other way round).
-        Verdict::Fault(FaultKind::Closed) if !after_connect => FaultKind::Protocol.into_error(),
+        // So is a round over several hosts in which any one did that and
+        // none failed for a reason of its own: the order of its causes is the
+        // shuffle of the bootstrap hosts, and the verdict must not depend on it.
+        Verdict::Fault(_) if !after_connect && failure.ended_without_fatal_cause() => {
+            FaultKind::Protocol.into_error()
+        }
         Verdict::Fault(kind) if after_connect => kind.into_error_after_connect(),
         Verdict::Fault(kind) => kind.into_error(),
         Verdict::Retry(code) => DriverError::transient(code, "the broker answered with an error"),
@@ -52,6 +57,9 @@ pub struct TopicView {
     /// login may not describe it), if any.
     pub failure: Option<Failure>,
     pub partitions: usize,
+    /// The leader epoch of each partition that reports one (Metadata v7 and
+    /// later): a topic made again starts at 0 again.
+    pub leader_epochs: BTreeMap<i32, i32>,
     /// `Some((can_read, can_write))`, `None` when the broker reports no
     /// rights (an old broker): the caller says they are unverified.
     pub rights: Option<(bool, bool)>,
@@ -63,6 +71,7 @@ impl TopicView {
             topic: info.topic,
             failure: info.error.map(super::transport::server_failure),
             partitions: info.partitions.len(),
+            leader_epochs: info.leader_epochs,
             rights: info.operations.map(|ops| (ops.can_read(), ops.can_write())),
         }
     }
@@ -96,6 +105,7 @@ fn stale_client(failure: &Failure) -> bool {
 pub struct Connection {
     client: Client,
     request_timeout: Duration,
+    connect_timeout: Duration,
     /// The producers per (topic, partition): a `PartitionClient` knows the
     /// leader of its partition and finds the new one by itself after a change.
     /// They go with the connections they hold.
@@ -159,6 +169,7 @@ impl Connection {
             Ok(Ok(client)) => Ok(Self {
                 client,
                 request_timeout: settings.request_timeout,
+                connect_timeout: settings.connect_timeout,
                 partitions: Mutex::new(HashMap::new()),
                 idle: settings.metadata_refresh,
             }),
@@ -212,7 +223,7 @@ impl Connection {
         compression: Compression,
     ) -> Result<(), Failure> {
         let deadline = Instant::now() + self.request_timeout;
-        let client = self.client_by(deadline, topic, partition).await?;
+        let client = self.client_by(deadline, topic, partition, true).await?;
         let sent =
             tokio::time::timeout_at(deadline, Box::pin(client.produce(records, compression))).await;
         match sent {
@@ -233,18 +244,23 @@ impl Connection {
                     .lock()
                     .remove(&(topic.to_string(), partition));
                 client.poison_connection("a produce got no answer");
-                Err(Failure::Net(NetFault::Timeout))
+                Err(Failure::RequestUnanswered)
             }
         }
     }
 
     /// The client of a partition, found before `deadline`. A lookup that got
     /// no answer takes the metadata connection with it, which serves it.
+    /// `probe` asks the metadata question that tells a silent leader from a
+    /// silent cluster; the calls that read leave it out, because the session
+    /// they belong to asks the metadata when it is opened again, and the
+    /// question would only delay the report of the request that got no answer.
     async fn client_by(
         &self,
         deadline: Instant,
         topic: &str,
         partition: i32,
+        probe: bool,
     ) -> Result<Arc<PartitionClient>, Failure> {
         // Boxed: the futures of rskafka's retry loops nest deep enough to
         // overflow the layout queries of the compiler through the pump's own.
@@ -253,11 +269,48 @@ impl Connection {
                 .await;
         match found {
             Ok(Ok(client)) => Ok(client),
-            Ok(Err(e)) => Err(self.failed(failure_of(&e))),
+            Ok(Err(e)) => {
+                let failure = self.failed(failure_of(&e));
+                if failure.root_cause() == &Failure::Net(NetFault::Timeout) {
+                    // The connect to the leader ran out of time.
+                    return Err(self.lookup_timed_out(topic, probe).await);
+                }
+                Err(failure)
+            }
             Err(_) => {
                 self.client
                     .drop_metadata_connection("the leader lookup got no answer");
-                Err(Failure::Net(NetFault::Timeout))
+                Err(self.lookup_timed_out(topic, probe).await)
+            }
+        }
+    }
+
+    /// What a lookup of a partition's leader that ran out of time means. It
+    /// is either that broker that does not answer (the failure of that
+    /// partition's request, like a produce without an answer: the other
+    /// brokers and the routes that use them are fine) or the cluster (the
+    /// metadata, which any broker serves, gets no answer either: the failure
+    /// of the connection). One metadata question tells them apart.
+    async fn lookup_timed_out(&self, topic: &str, probe: bool) -> Failure {
+        if !probe {
+            return Failure::RequestUnanswered;
+        }
+        // The question goes to a broker the client picks at random, and one
+        // that is frozen too costs its connect limit before the next is tried.
+        let asked = tokio::time::timeout(
+            self.request_timeout + self.connect_timeout,
+            self.client
+                .topic_authorized_operations(vec![topic.to_string()]),
+        )
+        .await;
+        match asked {
+            Ok(Ok(_)) => Failure::RequestUnanswered,
+            Ok(Err(e)) => self.failed(failure_of(&e)),
+            Err(_) => {
+                self.client
+                    .drop_metadata_connection("the metadata got no answer");
+                self.drop_connections("neither the leader nor the metadata answered");
+                Failure::Net(NetFault::Timeout)
             }
         }
     }
@@ -282,7 +335,7 @@ impl Connection {
         max_wait: Duration,
     ) -> Result<Fetched, Failure> {
         let deadline = Instant::now() + self.request_timeout + max_wait;
-        let client = self.client_by(deadline, topic, partition).await?;
+        let client = self.client_by(deadline, topic, partition, false).await?;
         let wait_ms = i32::try_from(max_wait.as_millis()).unwrap_or(i32::MAX);
         let range = 1..max_bytes.saturating_add(1);
         match tokio::time::timeout_at(deadline, Box::pin(client.fetch(offset, range, wait_ms)))
@@ -303,7 +356,7 @@ impl Connection {
             Err(_) => {
                 self.forget_partition(topic, partition);
                 client.poison_fetch_connection("a fetch got no answer");
-                Err(Failure::Net(NetFault::Timeout))
+                Err(Failure::RequestUnanswered)
             }
         }
     }
@@ -317,7 +370,7 @@ impl Connection {
         at: OffsetAt,
     ) -> Result<i64, Failure> {
         let deadline = Instant::now() + self.request_timeout;
-        let client = self.client_by(deadline, topic, partition).await?;
+        let client = self.client_by(deadline, topic, partition, false).await?;
         match tokio::time::timeout_at(deadline, Box::pin(client.get_offset(at))).await {
             Ok(Ok(offset)) => Ok(offset),
             Ok(Err(e)) => {
@@ -330,7 +383,7 @@ impl Connection {
             Err(_) => {
                 self.forget_partition(topic, partition);
                 client.poison_connection("an offset request got no answer");
-                Err(Failure::Net(NetFault::Timeout))
+                Err(Failure::RequestUnanswered)
             }
         }
     }

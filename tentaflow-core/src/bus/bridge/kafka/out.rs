@@ -149,13 +149,17 @@ fn settle(failure: &Failure, source: TopicSource) -> Settled {
         Verdict::Fault(kind) if matches!(failure.root_cause(), Failure::UnsupportedVersion) => {
             Settled::Fault(kind.into_error())
         }
-        // A request that got no answer has already cost the connection of its
-        // leader and its partition client (`Connection::produce`, `topics`), so
-        // there is nothing left for the pump to drop: the connection of the
-        // bridge, which the other routes share, is not suspect for it. (A
-        // frozen broker that leads one partition used to cut the in route off
-        // for a connect timeout at every produce that ran out of time.)
-        Verdict::Fault(FaultKind::Timeout) => {
+        // A produce that got no answer has already cost the connection of its
+        // leader and its partition client (`Connection::produce`), so there is
+        // nothing left for the pump to drop: the connection of the bridge,
+        // which the other routes share, is not suspect for it. (A frozen
+        // broker that leads one partition used to cut the in route off for a
+        // connect timeout at every produce that ran out of time.) Only that
+        // one: a metadata question, the bootstrap or a connect that ran out
+        // of time says the cluster itself does not answer, and that is the
+        // connection's fault (an out-only bridge has no other way to learn
+        // it).
+        Verdict::Fault(FaultKind::Timeout) if failure.is_unanswered() => {
             Settled::Fault(FaultKind::Timeout.into_error_after_connect().for_route())
         }
         Verdict::Fault(kind) => Settled::Fault(kind.into_error_after_connect()),

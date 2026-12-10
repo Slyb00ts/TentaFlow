@@ -39,7 +39,14 @@
 //      K3 notes left to this wave: does one partition's timeout have to cost
 //      the whole connection (the in route shares it);
 //   9. `tentabus_leadership_moves...`: `transfer_leader` in a loop for the target
-//      topic of an in route: 0 lost, 0 duplicates.
+//      topic of an in route: 0 lost, 0 duplicates;
+//  10. `one_broker_an_out_only_bridge_...`: a bridge with an out route only, the
+//      whole cluster (its one broker) frozen: the bridge must learn it (a
+//      connection fault, the connection rebuilt), not sit in route retries;
+//  11. `three_brokers_a_rolling_restart_...`: one broker after the other is
+//      restarted about every 15 s, so the failures come more often than
+//      `STABLE_AFTER` and the pump backoff accumulates: the flow must be
+//      back within an explicit bound after the last restart.
 //
 // The foreign clients (the reader of the out topic and the feeder of the in
 // topic) are rskafka clients of this file that survive a broker going away:
@@ -98,9 +105,6 @@ const WAIT: Duration = Duration::from_secs(60);
 /// plus its 20 % jitter (PLAN-M5-MOSTKI 3.4); the wait that was running when the
 /// broker woke up is the one that counts.
 const AFTER_FREEZE: Duration = Duration::from_secs(75);
-/// Failures of one in partition in a row before the route reports one
-/// (`STRIKES` in `kafka/inbound.rs`).
-const IN_STRIKES: u32 = 3;
 /// What the plan says a leader change may cost the flow.
 const LEADER_RECOVERY: Duration = Duration::from_secs(30);
 
@@ -801,9 +805,16 @@ async fn feed_kafka(
     Ok(resent)
 }
 
-/// The sequences in `topic`, per partition, in log order (empty lists while the
-/// topic is not readable).
+/// The sequences in `topic`, per partition, in log order. A read that does not
+/// end within a minute (a broker that stopped answering in the middle of it)
+/// is an error, not a hang of the scenario.
 async fn read_sequences(hosts: &[String], topic: &str) -> Result<Vec<Vec<u64>>, String> {
+    tokio::time::timeout(Duration::from_secs(60), read_all(hosts, topic))
+        .await
+        .map_err(|_| format!("reading {topic} took more than 60 s"))?
+}
+
+async fn read_all(hosts: &[String], topic: &str) -> Result<Vec<Vec<u64>>, String> {
     use rskafka::client::partition::OffsetAt;
     let client = kclient(hosts).await?;
     let mut lists = Vec::new();
@@ -885,6 +896,26 @@ impl FlowCfg {
     }
 }
 
+/// Publishes the sequences `0..per_partition` to every partition of the
+/// TentaBus topic `topic` at about `rate` a second (all partitions together).
+fn publish_out(rig: Arc<Rig>, topic: String, per_partition: u64, rate: u64) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let started = Instant::now();
+        let mut next = 0u64;
+        while next < per_partition {
+            let end = (next + 100).min(per_partition);
+            for p in 0..PARTS {
+                rig.publish_seq(&topic, p, next..end, SIZE, &[], false);
+            }
+            next = end;
+            let due = Duration::from_secs_f64((next * u64::from(PARTS)) as f64 / rate as f64);
+            if let Some(wait) = due.checked_sub(started.elapsed()) {
+                tokio::time::sleep(wait).await;
+            }
+        }
+    })
+}
+
 struct Flow {
     b: KafkaBrokers,
     cluster: bool,
@@ -902,6 +933,27 @@ struct Flow {
     per_partition: u64,
 }
 
+/// Closes `sup` from a destructor, whatever thread it runs on: the destructor
+/// of a scenario that failed runs on a worker of the runtime that is about to
+/// go, and `block_in_place` hands the worker's other tasks to another one
+/// while it waits.
+fn close_supervisor(sup: &Arc<BridgeSupervisor>) {
+    if sup.is_closed() {
+        return;
+    }
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            tokio::task::block_in_place(|| handle.block_on(sup.close(Duration::from_secs(3))))
+        }
+        Err(_) => {
+            let _ = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map(|runtime| runtime.block_on(sup.close(Duration::from_secs(3))));
+        }
+    }
+}
+
 /// A scenario that fails unwinds through its `Flow` while the runtime is still
 /// up: the generators and the pumps would still be running when the runtime is
 /// dropped under them, and a pump that goes to sleep then panics the worker
@@ -911,13 +963,24 @@ impl Drop for Flow {
     fn drop(&mut self) {
         self.out_task.abort();
         self.in_task.abort();
-        if !self.sup.is_closed() {
-            // From a thread of its own: this one may be inside `block_on`.
-            let (sup, handle) = (self.sup.clone(), tokio::runtime::Handle::current());
-            let _ = std::thread::spawn(move || {
-                handle.block_on(sup.close(Duration::from_secs(3)));
-            })
-            .join();
+        close_supervisor(&self.sup);
+    }
+}
+
+/// Closes a supervisor that `Flow::start` made if it unwinds before the
+/// `Flow` that would do it exists (the bridge did not start).
+struct Closing(Option<Arc<BridgeSupervisor>>);
+
+impl Closing {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(sup) = &self.0 {
+            close_supervisor(sup);
         }
     }
 }
@@ -926,9 +989,13 @@ struct Finished {
     wire: Option<Quality>,
     inbound: Quality,
     resent: u64,
-    /// Records the source topic holds more than once (the feeder's chunks that
-    /// were written and sent again); `None` when it could not be read.
-    source_repeats: Option<usize>,
+    /// The ids whose number of copies in the TentaBus topic differs from
+    /// their number of copies in the source topic: `(id, in the topic, in the
+    /// source)`. An id the source holds twice (a chunk the feeder wrote and
+    /// sent again) must be in the topic twice, any other once.
+    count_mismatches: Vec<((u32, u64), usize, usize)>,
+    /// Ids the source holds more than once.
+    source_repeats: usize,
 }
 
 impl Flow {
@@ -979,6 +1046,7 @@ impl Flow {
         let bridge = rig.create_bridge(def);
         rig.set_enabled(&bridge, true);
         let sup = rig.supervisor();
+        let mut closing = Closing(Some(sup.clone()));
         assert!(
             wait_running(&sup, &bridge, 0, WAIT).await.is_some()
                 && wait_running(&sup, &bridge, 1, WAIT).await.is_some(),
@@ -988,25 +1056,7 @@ impl Flow {
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         let per_partition = cfg.rate * cfg.seconds / u64::from(PARTS);
-        let out_task = {
-            let (rig, topic, rate) = (rig.clone(), out_topic.clone(), cfg.rate);
-            tokio::spawn(async move {
-                let started = Instant::now();
-                let mut next = 0u64;
-                while next < per_partition {
-                    let end = (next + 100).min(per_partition);
-                    for p in 0..PARTS {
-                        rig.publish_seq(&topic, p, next..end, SIZE, &[], false);
-                    }
-                    next = end;
-                    let due =
-                        Duration::from_secs_f64((next * u64::from(PARTS)) as f64 / rate as f64);
-                    if let Some(wait) = due.checked_sub(started.elapsed()) {
-                        tokio::time::sleep(wait).await;
-                    }
-                }
-            })
-        };
+        let out_task = publish_out(rig.clone(), out_topic.clone(), per_partition, cfg.rate);
         let paused = Arc::new(AtomicBool::new(false));
         let in_task = tokio::spawn(feed_kafka(
             helper_hosts.clone(),
@@ -1016,6 +1066,7 @@ impl Flow {
             paused.clone(),
             false,
         ));
+        closing.disarm();
         Flow {
             b: b.clone(),
             cluster: cfg.cluster,
@@ -1197,18 +1248,9 @@ impl Flow {
             .tap
             .as_ref()
             .map(|tap| quality(&tap.ids(), PARTS, self.per_partition));
-        let inbound = quality(&self.rig.ids_of(&self.in_topic), PARTS, self.per_partition);
-        let source_repeats = read_sequences(&self.helper_hosts, &self.k_in)
-            .await
-            .ok()
-            .map(|lists| {
-                lists
-                    .iter()
-                    .map(|list| {
-                        list.len() - list.iter().collect::<std::collections::HashSet<_>>().len()
-                    })
-                    .sum()
-            });
+        let inbound_ids = self.rig.ids_of(&self.in_topic);
+        let inbound = quality(&inbound_ids, PARTS, self.per_partition);
+        let (count_mismatches, source_repeats) = self.compare_with_the_source(&inbound_ids).await;
         self.sup.close(Duration::from_secs(5)).await;
         if delete_topics {
             // The topics go; the broker stays tidy for the next scenario.
@@ -1226,8 +1268,69 @@ impl Flow {
             wire,
             inbound,
             resent,
+            count_mismatches,
             source_repeats,
         }
+    }
+
+    /// Reads the source topic and compares, id by id, how many copies of it
+    /// the TentaBus topic holds: `tb_count(id) == src_count(id)`. A source
+    /// that cannot be read fails the scenario (the allowance of "as many as the
+    /// feeder sent again" would pass a bridge that repeats records the feeder
+    /// never repeated).
+    async fn compare_with_the_source(
+        &self,
+        in_topic_ids: &[(u32, u64)],
+    ) -> (Vec<((u32, u64), usize, usize)>, usize) {
+        let mut last = String::new();
+        let mut lists = None;
+        for attempt in 0..3 {
+            match read_sequences(&self.helper_hosts, &self.k_in).await {
+                Ok(read) => {
+                    lists = Some(read);
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("  [source] read {} of 3 failed: {e}", attempt + 1);
+                    last = e;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        }
+        let lists = lists.unwrap_or_else(|| {
+            panic!(
+                "the source topic {} could not be read, so duplicates cannot be judged: {last}",
+                self.k_in
+            )
+        });
+        let mut source: std::collections::HashMap<(u32, u64), usize> =
+            std::collections::HashMap::new();
+        for (p, list) in lists.iter().enumerate() {
+            for seq in list {
+                *source.entry((p as u32, *seq)).or_default() += 1;
+            }
+        }
+        let mut topic: std::collections::HashMap<(u32, u64), usize> =
+            std::collections::HashMap::new();
+        for id in in_topic_ids {
+            *topic.entry(*id).or_default() += 1;
+        }
+        let mut mismatches: Vec<((u32, u64), usize, usize)> = source
+            .keys()
+            .chain(topic.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| {
+                let (t, s) = (
+                    topic.get(id).copied().unwrap_or(0),
+                    source.get(id).copied().unwrap_or(0),
+                );
+                (t != s).then_some((*id, t, s))
+            })
+            .collect();
+        mismatches.sort();
+        let repeats = source.values().map(|n| n - 1).sum();
+        (mismatches, repeats)
     }
 }
 
@@ -1279,21 +1382,20 @@ fn judge(label: &str, done: &Finished, wire_dups: usize) {
         "{label}: in order, e.g. {:?}",
         inbound.order_examples
     );
-    // Exact source dedup (K5): the in route writes nothing twice; only a
-    // record that the source holds twice (a chunk the feeder wrote and then
-    // sent again because the answer was lost) can be in the topic twice. The
-    // source itself says how many; when it could not be read, the number of
-    // records the feeder sent again is the bound.
-    let allowed = done.source_repeats.unwrap_or(done.resent as usize);
+    // Exact source dedup (K5): the in route writes nothing twice; an id is in
+    // the topic as many times as the source holds it (twice only when a chunk
+    // the feeder wrote was sent again because the answer was lost), compared
+    // id by id.
     eprintln!(
-        "[{label}] the source topic holds {:?} repeated records",
-        done.source_repeats
+        "[{label}] the source topic holds {} repeated records; copies differing from the source: {}",
+        done.source_repeats,
+        done.count_mismatches.len()
     );
     assert!(
-        inbound.duplicates <= allowed,
-        "{label}: {} in duplicates, the source holds {:?} repeated records and the feeder sent {} again",
-        inbound.duplicates,
-        done.source_repeats,
+        done.count_mismatches.is_empty(),
+        "{label}: ids whose copies in the topic differ from the source (id, topic, source): {:?} of {} (the feeder sent {} again)",
+        &done.count_mismatches[..done.count_mismatches.len().min(10)],
+        done.count_mismatches.len(),
         done.resent
     );
 }
@@ -1513,12 +1615,12 @@ async fn one_broker_kill_9_twice_is_survived_by_both_routes_without_a_loss() {
 // ---------------------------------------------------------------------------
 
 /// The broker keeps its sockets and answers nothing. The `request_timeout_ms` of
-/// the bridge is 3 s and the freeze lasts five times as long: the out route
-/// must say `timeout` within the request time, the in route after its third
-/// failed fetch in a row (see the bounds below), the
-/// reconnecting must not pile tasks up, and the flow must resume by itself
-/// after the thaw, with the client rebuilt (the reconnect counter moved) and
-/// the number of live tasks back where it was.
+/// the bridge is 3 s and the freeze lasts five times as long: both routes must
+/// say `timeout` within one request time (a request that got no answer ends
+/// the session of an in route at its first occurrence, `kafka/inbound.rs`,
+/// not after three of them), the reconnecting must not pile tasks up, and the
+/// flow must resume by itself after the thaw, with the client rebuilt (the
+/// reconnect counter moved) and the number of live tasks back where it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "needs a Kafka; scripts/bus-bridge-gates.sh or with-kafka.sh"]
 async fn one_broker_a_frozen_broker_times_out_rebuilds_the_client_and_resumes_after_the_thaw() {
@@ -1544,7 +1646,14 @@ async fn one_broker_a_frozen_broker_times_out_rebuilds_the_client_and_resumes_af
     let applied = Instant::now();
     let mut noticed = [None, None];
     let mut peak = steady;
+    let mut view = String::new();
+    let mut changes: Vec<String> = Vec::new();
     while applied.elapsed() < FREEZE {
+        let now = flow.glance();
+        if now != view {
+            changes.push(format!("{:.1}s {now}", applied.elapsed().as_secs_f64()));
+            view = now;
+        }
         for (i, slot) in noticed.iter_mut().enumerate() {
             if slot.is_none()
                 && route_errors(&flow.sup, &flow.bridge, i) > errors[i]
@@ -1556,14 +1665,23 @@ async fn one_broker_a_frozen_broker_times_out_rebuilds_the_client_and_resumes_af
         peak = peak.max(alive_tasks());
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // The out route says it after one request time. The in route reports the
-    // third failure of a partition in a row (`STRIKES` of `kafka/inbound.rs`),
-    // each a fetch that ran out of its request time plus the long poll
-    // (`DEFAULT_FETCH_MAX_WAIT_MS`), with the pauses of the first two between
-    // them (500 ms and 1500 ms), and slack for the pump's own loop.
+    // The out route says it after one request time (the produce). The in
+    // route used to wait for the third failed fetch of a partition in a row
+    // (about 3 x 3.5 s plus pauses of 0.5 s and 1.5 s); an unanswered request
+    // now ends its session at the first, because a limit that ran out has
+    // been waited for already and the default of it is 30 s. The produce that
+    // got no answer takes its broker connection down with it, and that can
+    // end the fetch in flight with `closed` first: one strike, a pause of
+    // 0.5 s, and then the fetch that is not answered (request time plus the
+    // long poll of 500 ms).
+    eprintln!(
+        "[frozen broker] what the routes said: {}",
+        changes.join(" | ")
+    );
     let out_bound = Duration::from_millis(REQUEST_MS + 500) + Duration::from_secs(2);
-    let in_bound = (Duration::from_millis(REQUEST_MS + 500) * IN_STRIKES)
-        + Duration::from_millis(500 + 1_500)
+    let in_bound = Duration::from_millis(REQUEST_MS)
+        + Duration::from_millis(500)
+        + Duration::from_millis(REQUEST_MS + 500)
         + Duration::from_secs(2);
     let bounds = [out_bound, in_bound];
     eprintln!(
@@ -1587,6 +1705,11 @@ async fn one_broker_a_frozen_broker_times_out_rebuilds_the_client_and_resumes_af
         "not flowing {AFTER_FREEZE:?} after the thaw: {:?}",
         snapshot_of(&flow.sup, &flow.bridge)
     );
+    // The in route's session ended with a `timeout` of its own route, which
+    // costs the connection nothing; the connection is rebuilt because what
+    // the routes do next (the metadata question that opens the session
+    // again, the produce's lookup of its leader) is a question of the whole
+    // cluster that gets no answer either (`Connection::lookup_timed_out`).
     assert!(rebuilt > 0, "the client was never rebuilt");
     // Reconnecting against a broker that never answers must not leave a task
     // behind for every attempt: the count stays near where it was while the
@@ -2382,6 +2505,277 @@ async fn three_brokers_a_produce_timeout_of_one_partition_leaves_the_in_route_fl
         &done,
         (FREEZE.as_millis() / u128::from(REQUEST_MS)) as usize * BATCH + 2 * BATCH,
     );
+}
+
+// ---------------------------------------------------------------------------
+// 10. An out-only bridge, and the whole cluster stops answering
+// ---------------------------------------------------------------------------
+// A produce that gets no answer is the fault of its route (`timeout`, route
+// scope): the other brokers may answer. A bridge with only an out route has no
+// in route whose fetches would show that the cluster itself is silent, so the
+// pump has to learn it from the out route's own requests: the lookup of the
+// leader, which asks the metadata, gets no answer either and is a fault of the
+// connection (`Connection::lookup_timed_out`), the client is rebuilt and the
+// bridge says it is reconnecting. Before, every timeout of the out route was a
+// route retry and the bridge stayed `running` with a route error for as long
+// as the cluster was down.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs a Kafka; scripts/bus-bridge-gates.sh or with-kafka.sh"]
+async fn one_broker_an_out_only_bridge_learns_that_the_whole_cluster_stopped_answering() {
+    const REQUEST_MS: u64 = 3_000;
+    const CONNECT_MS: u64 = 3_000;
+    const FREEZE: Duration = Duration::from_secs(40);
+    let _one = EXCLUSIVE.lock().await;
+    let b = kafka_brokers();
+    let node = Node::single(&b);
+    let _revive = Revive(vec![node.clone()]);
+    let rig = Arc::new(Rig::new());
+    let run = run_id();
+    let (out_topic, k_out) = (format!("kchaos.{run}.oo"), format!("tf-chaos-oo-{run}"));
+    rig.topic(&out_topic, PARTS);
+    create_topic(&b, None, false, &k_out, None, &[]).await;
+    let tap = KafkaTap::start(vec![b.plain.hostport()], k_out.clone());
+    let def = BridgeDef::kafka(&format!("kco-{run}"), &b, &b.plain, "none")
+        .endpoint("request_timeout_ms", json!(REQUEST_MS))
+        .endpoint("connect_timeout_ms", json!(CONNECT_MS))
+        .route(RouteDef::kafka_out(&out_topic, &k_out));
+    let bridge = rig.create_bridge(def);
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    let _closing = Closing(Some(sup.clone()));
+    assert!(
+        wait_running(&sup, &bridge, 0, WAIT).await.is_some(),
+        "the out route did not start: {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    let rate = rate_of("TENTAFLOW_BRIDGE_CHAOS_RATE", 1_000);
+    let per_partition = rate * 110 / u64::from(PARTS);
+    let publisher = publish_out(rig.clone(), out_topic.clone(), per_partition, rate);
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let reconnects0 = sup.metrics().bridge_reconnects_total;
+    let errors0 = route_errors(&sup, &bridge, 0);
+
+    let frozen = Frozen::new(node.clone());
+    let applied = Instant::now();
+    let mut route_said_timeout = None;
+    let mut rebuilt_after = None;
+    let mut state_after = None;
+    while applied.elapsed() < FREEZE {
+        if route_said_timeout.is_none()
+            && route_errors(&sup, &bridge, 0) > errors0
+            && route_error_code(&sup, &bridge, 0).as_deref() == Some("timeout")
+        {
+            route_said_timeout = Some(applied.elapsed());
+        }
+        if rebuilt_after.is_none() && sup.metrics().bridge_reconnects_total > reconnects0 {
+            rebuilt_after = Some(applied.elapsed());
+        }
+        if state_after.is_none()
+            && snapshot_of(&sup, &bridge).is_some_and(|s| s.state == BridgeState::Reconnecting)
+        {
+            state_after = Some(applied.elapsed());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The first request without an answer costs one request time; the pump's
+    // pause, then a lookup that gets no answer (one request time) and the
+    // question of the metadata that tells it apart from a silent leader (one
+    // more).
+    // A produce that got no answer (one request time), the pause of the pump,
+    // a produce whose lookup of the leader runs out of time (one request
+    // time), and the question about the metadata that gets no answer
+    // either (a request time plus a connect time), with slack.
+    let bound = Duration::from_millis(REQUEST_MS) * 3
+        + Duration::from_millis(CONNECT_MS)
+        + Duration::from_secs(8);
+    eprintln!(
+        "[out-only, cluster frozen] {FREEZE:?} frozen, request timeout {REQUEST_MS} ms: the route said timeout after {route_said_timeout:?}, the connection was rebuilt after {rebuilt_after:?}, the bridge said reconnecting after {state_after:?} (bound {bound:?}); route errors {}",
+        route_errors(&sup, &bridge, 0) - errors0
+    );
+    drop(frozen);
+    let thawed = Instant::now();
+    let flows_again = {
+        let before = tap.len();
+        wait_until(AFTER_FREEZE, || {
+            route_state(&sup, &bridge, 0) == Some(BridgeState::Running) && tap.len() >= before + 200
+        })
+        .await
+    };
+    eprintln!(
+        "[out-only, cluster frozen] thawed, running and moving again after {:?} ({flows_again})",
+        thawed.elapsed()
+    );
+    assert!(
+        rebuilt_after.is_some_and(|after| after <= bound),
+        "the bridge did not rebuild its connection within {bound:?} of the freeze (after {rebuilt_after:?}): {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    assert!(
+        state_after.is_some_and(|after| after <= bound),
+        "the bridge did not say reconnecting within {bound:?} (after {state_after:?}): {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    assert!(
+        flows_again,
+        "not flowing {AFTER_FREEZE:?} after the thaw: {:?}",
+        snapshot_of(&sup, &bridge)
+    );
+    publisher.await.expect("publisher");
+    let total = per_partition * u64::from(PARTS);
+    assert!(
+        wait_until(Duration::from_secs(120), || {
+            tap.len() as u64 >= total && quality(&tap.ids(), PARTS, per_partition).lost.is_empty()
+        })
+        .await,
+        "the out topic did not get everything: {} of {total}",
+        tap.len()
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let wire = quality(&tap.ids(), PARTS, per_partition);
+    eprintln!(
+        "[out-only, cluster frozen] wire: total={} unique={} dup={} lost={} order_violations={}",
+        wire.total,
+        wire.unique,
+        wire.duplicates,
+        wire.lost.len(),
+        wire.order_violations
+    );
+    assert_eq!(wire.order_violations, 0, "{:?}", wire.order_examples);
+    let rounds = (FREEZE.as_millis() / u128::from(REQUEST_MS)) as usize + 2;
+    assert!(
+        wire.duplicates <= rounds * BATCH,
+        "{} out duplicates, bound {}",
+        wire.duplicates,
+        rounds * BATCH
+    );
+    sup.close(Duration::from_secs(5)).await;
+    delete_topic(&b, None, &k_out).await;
+}
+
+// ---------------------------------------------------------------------------
+// 11. A rolling restart: one broker after the other, about every 15 s
+// ---------------------------------------------------------------------------
+// The pump backoff starts over only for a failure that comes `STABLE_AFTER`
+// (30 s) after the last one, so failures that come more often add up: the wait
+// grows to its cap (60 s, plus 20 % of jitter) and the flow, back at once at
+// the broker, waits for the pump. The other scenarios separate their rounds by
+// more than `STABLE_AFTER` and cannot show it. Here each broker is stopped
+// (planned) and started again, the next one 15 s after the previous restart
+// began (or 3 s after it ended, when that took longer), and the flow is
+// watched all the time. The bound is explicit: after the last broker listens
+// again, and the cluster has all replicas in sync, both routes run and move
+// within `ROLLING_RECOVERY`, which is the cap of the backoff with its jitter
+// and a margin.
+
+/// How long after the last restarted broker listens both routes may take to
+/// move again: the cap of the backoff (60 s) plus its jitter (20 %), with
+/// room for the replicas to catch up.
+const ROLLING_RECOVERY: Duration = Duration::from_secs(90);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "needs the Kafka cluster; scripts/bus-bridge-gates.sh (profile kafka3) or with-kafka.sh --cluster3"]
+async fn three_brokers_a_rolling_restart_every_15_seconds_is_ridden_out_within_the_bound() {
+    const PERIOD: Duration = Duration::from_secs(15);
+    let _one = EXCLUSIVE.lock().await;
+    let b = kafka_brokers();
+    assert_eq!(
+        b.cluster.len(),
+        3,
+        "the three-broker cluster is not configured"
+    );
+    let nodes: Vec<Node> = (0..3).map(|i| Node::member(&b, i)).collect();
+    let _revive = Revive(nodes.clone());
+    let rate = rate_of("TENTAFLOW_BRIDGE_CHAOS_RATE", 1_500);
+    let rounds = rate_of("TENTAFLOW_BRIDGE_CHAOS_ROUNDS", 4) as usize;
+    let flow = Flow::start(&b, FlowCfg::cluster(&b, rate, 60 * rounds as u64 + 60)).await;
+    let topics = [flow.k_out.as_str(), flow.k_in.as_str()];
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let reconnects0 = flow.sup.metrics().bridge_reconnects_total;
+    let errors0 = (
+        route_errors(&flow.sup, &flow.bridge, 0),
+        route_errors(&flow.sup, &flow.bridge, 1),
+    );
+    let mut watch = Silence::new(&flow);
+    let mut last_up = Instant::now();
+    for round in 0..rounds {
+        let node = nodes[round % 3].clone();
+        let began = Instant::now();
+        let restart = tokio::task::spawn_blocking({
+            let node = node.clone();
+            move || {
+                node.stop();
+                node.start();
+            }
+        });
+        while !restart.is_finished() {
+            watch.sample(&flow);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        restart.await.expect("the restart");
+        last_up = Instant::now();
+        eprintln!(
+            "[rolling restart {}] {} stopped and started in {:.1}s; longest silence of both routes so far {:.1}s; route errors out {} in {}",
+            round + 1,
+            node.label,
+            began.elapsed().as_secs_f64(),
+            watch.worst.as_secs_f64(),
+            route_errors(&flow.sup, &flow.bridge, 0) - errors0.0,
+            route_errors(&flow.sup, &flow.bridge, 1) - errors0.1,
+        );
+        if round + 1 < rounds {
+            let next = (began + PERIOD).max(last_up + Duration::from_secs(3));
+            while Instant::now() < next {
+                watch.sample(&flow);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+    let serving = wait_serving(&b, Some(0), &topics, Duration::from_secs(180)).await;
+    let back = flow.recovery(ROLLING_RECOVERY).await;
+    let since_up = last_up.elapsed();
+    eprintln!(
+        "[rolling restart] {rounds} restarts; replicas in sync again: {serving}; both routes running and moving {:.1}s after the last broker listened (bound {ROLLING_RECOVERY:?}); longest silence {:.1}s; route errors out {} in {}; connections rebuilt {}",
+        since_up.as_secs_f64(),
+        watch.worst.as_secs_f64(),
+        route_errors(&flow.sup, &flow.bridge, 0) - errors0.0,
+        route_errors(&flow.sup, &flow.bridge, 1) - errors0.1,
+        flow.sup.metrics().bridge_reconnects_total - reconnects0
+    );
+    assert!(serving, "the cluster did not get all replicas in sync");
+    assert!(
+        back.is_some() && since_up <= ROLLING_RECOVERY + Duration::from_secs(5),
+        "not flowing {ROLLING_RECOVERY:?} after the last restart: {:?}",
+        snapshot_of(&flow.sup, &flow.bridge)
+    );
+    let done = flow.finish().await;
+    judge("rolling restart", &done, rounds * 3 * BATCH);
+}
+
+/// How long neither route moved a message, the longest time over the run.
+struct Silence {
+    last_total: u64,
+    last_move: Instant,
+    worst: Duration,
+}
+
+impl Silence {
+    fn new(flow: &Flow) -> Silence {
+        Silence {
+            last_total: flow.mark(0) + flow.mark(1),
+            last_move: Instant::now(),
+            worst: Duration::ZERO,
+        }
+    }
+
+    fn sample(&mut self, flow: &Flow) {
+        let total = flow.mark(0) + flow.mark(1);
+        if total > self.last_total {
+            self.worst = self.worst.max(self.last_move.elapsed());
+            self.last_total = total;
+            self.last_move = Instant::now();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -334,6 +334,8 @@ async fn commit(
                 partition: p.partition,
                 next_offset: p.next_offset,
                 last_ts_ms: p.last_ts_ms,
+                identity: None,
+                leader_epoch: None,
             })
             .collect(),
         now,
@@ -647,6 +649,7 @@ mod tests {
             partition,
             next_offset,
             last_ts_ms: 5,
+            ..CursorPosition::default()
         }
     }
 

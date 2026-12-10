@@ -203,22 +203,15 @@ pub fn failure_of(error: &ClientError) -> Failure {
         // The metadata names a leader that the list of brokers no longer has:
         // a broker that is gone before the cluster gave its partitions to
         // another one. The cluster is mid-election, not speaking another
-        // protocol, and the next lookup finds the new leader.
-        ClientError::InvalidResponse(text) if names_a_leader_that_is_gone(text) => {
-            Failure::LeaderNotAvailable
-        }
+        // protocol, and the next lookup finds the new leader (vendored
+        // rskafka, patch P14: a typed error, no match on its text).
+        ClientError::LeaderNotFound(_) => Failure::LeaderNotAvailable,
         ClientError::InvalidResponse(_) => Failure::Protocol,
         ClientError::ServerError { protocol_error, .. } => server_failure(*protocol_error),
         ClientError::RetryFailed(e) => backoff_failure(e),
         ClientError::Timeout => Failure::Net(NetFault::Timeout),
         _ => Failure::Other,
     }
-}
-
-/// The text of the vendored client (`PartitionClient::get_from`) for a leader
-/// id that is not among the brokers of the metadata.
-fn names_a_leader_that_is_gone(text: &str) -> bool {
-    text.starts_with("Partition leader ") && text.ends_with(" not found in metadata response")
 }
 
 /// The answer code of a broker.

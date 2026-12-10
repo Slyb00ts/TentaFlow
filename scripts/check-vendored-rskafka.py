@@ -6,7 +6,7 @@
 #          PATCHES.md, and the files that were removed on purpose (REMOVED).
 #          Any other difference (a file changed, added or missing) is an error.
 #          Every patched file must still carry a "TentaFlow patch Pn" marker
-#          and every patch P1..P13 must be marked in at least one file.
+#          and every patch P1..P14 must be marked in at least one file.
 # Example: python3 scripts/check-vendored-rskafka.py
 # Exit code: 0 consistent, 1 a difference that is not allowed, 3 the .crate
 #            archive is missing (cargo fetch).
@@ -24,6 +24,7 @@ VERSION = "0.6.0"
 PATCHED = {
     "Cargo.toml",
     "Cargo.toml.orig",
+    "src/client/error.rs",
     "src/client/metadata_cache.rs",
     "src/client/mod.rs",
     "src/client/partition.rs",
@@ -47,7 +48,7 @@ REMOVED = {"rust-toolchain.toml", "Cargo.lock", ".cargo-ok"}
 # Created by a standalone `cargo test` in the vendored directory, not tracked by git.
 IGNORED = {"Cargo.lock", "target", ".cargo-ok"}
 
-PATCHES = [f"P{n}" for n in range(1, 14)]
+PATCHES = [f"P{n}" for n in range(1, 15)]
 
 
 def archive_copy():
@@ -119,7 +120,7 @@ def main():
 
     marked = set()
     for name in sorted(PATCHED - {"Cargo.toml", "Cargo.toml.orig"}):
-        marked |= set(re.findall(r"TentaFlow patch (P1[0-3]|P[1-9])", vendored.get(name, b"").decode("utf-8")))
+        marked |= set(re.findall(r"TentaFlow patch (P1[0-4]|P[1-9])", vendored.get(name, b"").decode("utf-8")))
     for patch in PATCHES:
         if patch not in marked:
             errors.append(f"patch {patch} has no `TentaFlow patch {patch}` marker in the sources")
