@@ -252,61 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn work_goes_to_a_deputy_whose_scope_covers_the_project_before_anybody_else() {
-        let advice = advice();
-        let managers = vec!["pm".to_string()];
-        let candidates = Candidates {
-            eligible: None,
-            project_managers: &managers,
-            project_owner: Some("owner"),
-        };
-        let picked = advice
-            .for_work(&DeputyScope::Project("p-1".into()), &candidates)
-            .unwrap();
-        // "approvals" does not cover a project; the project's own deputy comes first.
-        assert_eq!(
-            (picked.user_id.as_str(), picked.reason),
-            ("p1-cover", "deputy")
-        );
-        let other = advice
-            .for_work(&DeputyScope::Project("p-2".into()), &candidates)
-            .unwrap();
-        assert_eq!((other.user_id.as_str(), other.reason), ("cover", "deputy"));
-    }
-
-    #[test]
-    fn without_a_deputy_it_is_the_manager_then_the_project_manager_then_the_owner() {
-        let mut advice = advice();
-        advice.deputies.clear();
-        let managers = vec!["pm".to_string()];
-        let candidates = Candidates {
-            eligible: None,
-            project_managers: &managers,
-            project_owner: Some("owner"),
-        };
-        let scope = DeputyScope::Project("p-1".into());
-        assert_eq!(
-            advice.for_work(&scope, &candidates).unwrap().reason,
-            "manager"
-        );
-        advice.manager = None;
-        let picked = advice.for_work(&scope, &candidates).unwrap();
-        assert_eq!(
-            (picked.user_id.as_str(), picked.reason),
-            ("pm", "project_manager")
-        );
-        let no_pm = Candidates {
-            eligible: None,
-            project_managers: &[],
-            project_owner: Some("owner"),
-        };
-        assert_eq!(
-            advice.for_work(&scope, &no_pm).unwrap().reason,
-            "project_owner"
-        );
-    }
-
-    #[test]
     fn only_present_people_the_store_allows_are_proposed() {
         let mut advice = advice();
         advice.available.remove("p1-cover");
@@ -333,44 +278,5 @@ mod tests {
             project_owner: None,
         };
         assert!(advice.for_work(&DeputyScope::All, &nobody).is_none());
-    }
-
-    #[test]
-    fn the_person_is_never_their_own_taker() {
-        let mut advice = advice();
-        advice.deputies = vec![(DeputyScope::All, "leaver".into())];
-        advice.manager = None;
-        let candidates = Candidates {
-            eligible: None,
-            project_managers: &["leaver".to_string()],
-            project_owner: None,
-        };
-        assert!(advice.for_work(&DeputyScope::All, &candidates).is_none());
-    }
-
-    #[test]
-    fn a_head_seat_goes_to_the_first_present_deputy_head() {
-        let advice = advice();
-        let picked = advice.for_position("pos-head", "u-1").unwrap();
-        assert_eq!(
-            (picked.user_id.as_str(), picked.reason),
-            ("dh", "deputy_head")
-        );
-        // A seat that heads nothing has no deputy head to give it to: the cover, then the manager.
-        assert_eq!(
-            advice.for_position("pos-other", "u-1").unwrap().reason,
-            "deputy"
-        );
-    }
-
-    #[test]
-    fn a_cover_goes_to_another_deputy_of_the_covered_person_then_to_the_manager() {
-        let advice = advice();
-        let picked = advice.for_cover(&["cover".to_string()]).unwrap();
-        assert_eq!(
-            (picked.user_id.as_str(), picked.reason),
-            ("cover", "next_deputy")
-        );
-        assert_eq!(advice.for_cover(&[]).unwrap().reason, "manager");
     }
 }

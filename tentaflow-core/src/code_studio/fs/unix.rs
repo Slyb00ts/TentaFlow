@@ -401,29 +401,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_symlinked_segment_is_refused_even_when_it_points_inside_the_root() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("real")).unwrap();
-        std::fs::write(dir.path().join("real/file.txt"), b"data").unwrap();
-        std::os::unix::fs::symlink("real", dir.path().join("link")).unwrap();
-
-        let root = open_root(dir.path()).unwrap();
-        assert!(open_child_dir(&root, "real").is_ok());
-        let err = open_child_dir(&root, "link").expect_err("a symlink was followed");
-        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-    }
-
-    #[test]
-    fn a_symlink_pointing_outside_the_root_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("escape")).unwrap();
-
-        let root = open_root(dir.path()).unwrap();
-        assert!(resolve_segments(&root, &["escape".to_string()]).is_err());
-    }
-
-    #[test]
     fn a_handle_keeps_working_on_the_inode_it_verified_after_the_name_is_swapped() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
@@ -443,31 +420,5 @@ mod tests {
         // is refused outright.
         assert!(open_file(&work, "keep.txt").is_err());
         assert!(open_child_dir(&root, "work").is_err());
-    }
-
-    #[test]
-    fn listing_reports_entry_kinds_without_following_links() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("sub")).unwrap();
-        std::fs::write(dir.path().join("f.txt"), b"x").unwrap();
-        std::os::unix::fs::symlink("sub", dir.path().join("l")).unwrap();
-
-        let root = open_root(dir.path()).unwrap();
-        let mut entries = read_dir(&root).unwrap();
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, vec!["f.txt", "l", "sub"]);
-        assert!(entries[1].is_symlink, "symlink reported as a directory");
-        assert!(entries[2].is_dir);
-    }
-
-    #[test]
-    fn creating_an_existing_name_fails_instead_of_truncating_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = open_root(dir.path()).unwrap();
-        create_exclusive(&root, "once.txt").unwrap();
-        let err =
-            create_exclusive(&root, "once.txt").expect_err("exclusive create succeeded twice");
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
     }
 }

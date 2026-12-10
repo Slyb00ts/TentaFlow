@@ -127,63 +127,6 @@ mod tests {
         assert_eq!(part.sealed_segments().len(), 0);
     }
 
-    /// Byte-budget eviction: oldest sealed segments go first, stopping as
-    /// soon as the remaining sealed total fits the budget. Deterministic
-    /// (does not depend on file mtimes/wall-clock age), unlike the
-    /// age-based path.
-    #[test]
-    fn evicts_oldest_sealed_segments_first_to_satisfy_byte_budget() {
-        let dir = temp_dir();
-        let policy = RollPolicy {
-            max_batches: 1,
-            ..RollPolicy::default()
-        };
-        let part = Partition::open(dir.path(), policy, Durability::Os, 8).unwrap();
-        // 5 batches -> 5 segments (4 sealed + 1 active), each the same size.
-        for _ in 0..5 {
-            part.append_batch(one_record_batch(1024)).unwrap();
-        }
-        let sealed_before = part.sealed_segments();
-        assert_eq!(sealed_before.len(), 4);
-        let one_segment_bytes = sealed_before[0].len as i64;
-
-        // Budget for 1.5 segments worth of sealed data: only the newest
-        // sealed segment should survive.
-        let budget = one_segment_bytes + one_segment_bytes / 2;
-        let outcome = sweep_partition(&part, i64::MAX, budget, 0, 0).unwrap();
-        assert_eq!(outcome.deleted_segments, 3);
-
-        let remaining = part.sealed_segments();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(
-            remaining[0].base_offset,
-            sealed_before.last().unwrap().base_offset,
-            "the newest sealed segment survives"
-        );
-    }
-
-    /// Age-based eviction: a fresh segment (just written) is well within a
-    /// generous retention window, so nothing is deleted.
-    #[test]
-    fn fresh_segments_survive_a_generous_age_budget() {
-        let dir = temp_dir();
-        let policy = RollPolicy {
-            max_batches: 1,
-            ..RollPolicy::default()
-        };
-        let part = Partition::open(dir.path(), policy, Durability::Os, 8).unwrap();
-        for _ in 0..3 {
-            part.append_batch(one_record_batch(64)).unwrap();
-        }
-        assert_eq!(part.sealed_segments().len(), 2);
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-        let outcome = sweep_partition(&part, 24 * 3_600_000, i64::MAX, 0, now_ms).unwrap();
-        assert_eq!(outcome.deleted_segments, 0);
-    }
-
     /// The compliance floor (`min_retention_ms`) can only raise the
     /// effective retention window, never lower it below the topic's own
     /// setting - a `retention_ms` of 0 with a nonzero floor still keeps

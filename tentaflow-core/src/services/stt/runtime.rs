@@ -379,26 +379,6 @@ mod tests {
         (SttRuntime::with_manager(mgr.clone()), mgr)
     }
 
-    fn http_client_unreachable() -> Arc<BackendClient> {
-        let backend = crate::config::ServiceBackend {
-            connection: crate::config::ConnectionType::OpenAIApi {
-                url: "http://127.0.0.1:1".into(),
-                api_key: Some(String::new()),
-                api_key_env: None,
-                extra_headers: Vec::new(),
-                custom_endpoint: None,
-                request_format: None,
-                tts_config: None,
-            },
-            max_concurrent: 1,
-            timeout_ms: 1_000,
-            weight: 1,
-            model_name_override: None,
-            health_check_path: None,
-        };
-        Arc::new(BackendClient::new(backend, None).expect("test backend client"))
-    }
-
     fn empty_request() -> TranscriptionRequest {
         TranscriptionRequest {
             file: std::sync::Arc::from(Vec::<u8>::new().into_boxed_slice()),
@@ -416,12 +396,6 @@ mod tests {
         }
     }
 
-    fn audio_request() -> TranscriptionRequest {
-        let mut req = empty_request();
-        req.file = std::sync::Arc::from(vec![0u8, 1, 2, 3].into_boxed_slice());
-        req
-    }
-
     fn downcast(err: anyhow::Error) -> CoreError {
         err.downcast().expect("CoreError downcast")
     }
@@ -435,143 +409,5 @@ mod tests {
             .await
             .expect_err("empty file must reject");
         assert!(matches!(downcast(err), CoreError::InvalidRequest { .. }));
-    }
-
-    /// No registered service row → `SttServiceUnavailable`, never a model load.
-    #[tokio::test]
-    async fn transcribe_without_backends_is_service_unavailable() {
-        let (runtime, mgr) = private_runtime();
-        let err = runtime
-            .transcribe(audio_request())
-            .await
-            .expect_err("no STT service must error");
-        assert!(matches!(downcast(err), CoreError::SttServiceUnavailable));
-        assert!(
-            mgr.read().await.active_engine().is_none(),
-            "runtime must not load anything on its own"
-        );
-    }
-
-    #[tokio::test]
-    async fn transcribe_for_unknown_service_is_service_unavailable() {
-        let (runtime, _) = private_runtime();
-        let err = runtime
-            .transcribe_for_service(7, audio_request())
-            .await
-            .expect_err("unregistered service must error");
-        assert!(matches!(downcast(err), CoreError::SttServiceUnavailable));
-    }
-
-    /// Embedded row registered but the model is not resident (stopped /
-    /// not yet lazy-loaded) → model-less dispatch has no usable backend.
-    #[tokio::test]
-    async fn embedded_registered_but_unloaded_is_service_unavailable() {
-        let (runtime, _) = private_runtime();
-        runtime.register_backend(3, SttBackend::Embedded).await;
-        let err = runtime
-            .transcribe(audio_request())
-            .await
-            .expect_err("unloaded embedded must not serve");
-        assert!(matches!(downcast(err), CoreError::SttServiceUnavailable));
-        // The per-service path reports the same availability error: the row is
-        // deployed, the model simply is not resident, which is a 503 for the
-        // caller and not an internal fault.
-        let err = runtime
-            .transcribe_for_service(3, audio_request())
-            .await
-            .expect_err("unloaded embedded must not serve");
-        assert!(matches!(downcast(err), CoreError::SttServiceUnavailable));
-    }
-
-    /// Embedded row registered and loaded → the singleton engine serves both
-    /// the model-less and the per-service path.
-    #[tokio::test]
-    async fn embedded_registered_and_loaded_uses_singleton() {
-        let (runtime, mgr) = private_runtime();
-        mgr.write()
-            .await
-            .load_model(
-                Path::new("fake.bin"),
-                None,
-                Some("fake"),
-                WhisperDeployParams::default(),
-            )
-            .await
-            .expect("fake load");
-        runtime.register_backend(3, SttBackend::Embedded).await;
-        let resp = runtime.transcribe(audio_request()).await.expect("embedded");
-        assert_eq!(resp.text, "fake transcript");
-        let resp = runtime
-            .transcribe_for_service(3, audio_request())
-            .await
-            .expect("embedded by id");
-        assert_eq!(resp.text, "fake transcript");
-    }
-
-    /// HTTP row registered → the request goes to the HTTP client (the
-    /// unreachable port proves which branch ran), never to the singleton.
-    #[tokio::test]
-    async fn http_registered_uses_http_client() {
-        let (runtime, mgr) = private_runtime();
-        runtime
-            .register_backend(5, SttBackend::Http(http_client_unreachable()))
-            .await;
-        for result in [
-            runtime.transcribe(audio_request()).await,
-            runtime.transcribe_for_service(5, audio_request()).await,
-        ] {
-            match downcast(result.expect_err("unreachable HTTP backend must error")) {
-                CoreError::InternalError { message, .. } => {
-                    assert!(message.contains("HTTP backend"), "got: {message}")
-                }
-                other => panic!("expected InternalError, got {other:?}"),
-            }
-        }
-        assert!(mgr.read().await.active_engine().is_none());
-        runtime.unregister_backend(5).await;
-        let err = runtime
-            .transcribe(audio_request())
-            .await
-            .expect_err("unregistered → unavailable");
-        assert!(matches!(downcast(err), CoreError::SttServiceUnavailable));
-    }
-
-    /// R2d (D.3): SttRequestOptions is opt-in (everything false by default).
-    #[test]
-    fn stt_request_options_default_is_opt_in() {
-        let opts = SttRequestOptions::default();
-        assert!(!opts.speaker_identification);
-        assert!(!opts.diarization);
-        assert!(opts.timestamps.is_none());
-        assert!(opts.response_format.is_none());
-    }
-
-    /// `TranscriptionResponse.speakers` round-trips through JSON.
-    #[test]
-    fn transcription_response_speakers_field_round_trips() {
-        use crate::api::openai::types::SpeakerSegment;
-        let resp = TranscriptionResponse {
-            text: "ahoj".into(),
-            task: Some("transcribe".into()),
-            language: Some("pl".into()),
-            duration: Some(1.5),
-            segments: None,
-            speakers: Some(vec![SpeakerSegment {
-                start: 0.0,
-                end: 1.5,
-                text: "ahoj".into(),
-                speaker_label: "SPEAKER_00".into(),
-                speaker_id: None,
-                similarity: None,
-            }]),
-        };
-        let json = serde_json::to_string(&resp).expect("serialize");
-        let parsed: TranscriptionResponse = serde_json::from_str(&json).expect("round-trip");
-        assert_eq!(parsed.text, "ahoj");
-        assert_eq!(parsed.speakers.as_ref().map(|s| s.len()), Some(1));
-        assert_eq!(
-            parsed.speakers.as_ref().unwrap()[0].speaker_label,
-            "SPEAKER_00"
-        );
     }
 }

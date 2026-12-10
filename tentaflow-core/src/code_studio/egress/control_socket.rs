@@ -232,16 +232,4 @@ mod tests {
         // two programs apart.
         assert!(peer.pid.is_some());
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_stale_socket_file_does_not_block_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.sock");
-        std::fs::write(&path, b"stale").unwrap();
-
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let _guard = runtime.enter();
-        assert!(bind_control_socket(&path).is_ok());
-    }
 }

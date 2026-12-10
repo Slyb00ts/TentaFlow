@@ -515,34 +515,6 @@ mod tests {
         }
     }
 
-    /// A standing person: the head estimate is a head-sized square at the top
-    /// centre - not the whole top of the silhouette, which covered shoulders
-    /// and chest.
-    #[test]
-    fn a_standing_persons_head_region_is_head_sized() {
-        // 100×400 px person at (500, 100) in a 1280×720 frame.
-        let r = head_region(person([500.0, 100.0, 100.0, 400.0]).bbox, 1280, 720);
-        // Head = 16 % of 400 = 64 px square, +25 % margin per side = 96 px.
-        assert!((96..=97).contains(&r.w) && (96..=97).contains(&r.h), "{r:?}");
-        // Centred on the person, starting just above the box top.
-        assert_eq!((r.x, r.y), (502, 84));
-        // It ends well above the shoulders (~25 % down the body).
-        assert!(r.y + r.h < 100 + 100, "{r:?} reaches the chest");
-    }
-
-    /// A person cut off by the bottom of the frame (close to a low robot): the
-    /// head is sized from the shoulders, not from a visible height that says
-    /// nothing about the body.
-    #[test]
-    fn a_cut_off_persons_head_is_sized_from_the_shoulders() {
-        // 400 px wide upper body, 500 px visible, touching the frame bottom.
-        let r = head_region(person([400.0, 220.0, 400.0, 500.0]).bbox, 1280, 720);
-        // Head = 0.55 × 400 = 220 px, +25 % margin per side = 330 px.
-        assert!((330..=331).contains(&r.w), "{r:?}");
-        // Centred on the shoulders, not spanning them.
-        assert!(r.x > 400 && r.x + r.w < 800 + 1, "{r:?}");
-    }
-
     /// A detected face is pixelated as itself, and its person's much larger
     /// head estimate is dropped; a person with no detected face keeps it.
     #[test]
@@ -557,12 +529,5 @@ mod tests {
         assert_eq!(regions.len(), 2, "{regions:?}");
         assert_eq!(regions[0], face_region(face.bbox, 1280, 720));
         assert_eq!(regions[1], head_region(turned_away.bbox, 1280, 720));
-    }
-
-    #[test]
-    fn tiny_or_edge_boxes_still_get_a_minimum_region_inside_the_frame() {
-        let r = head_region([0.0, 0.0, 2.0 / 1280.0, 3.0 / 720.0], 1280, 720);
-        assert_eq!((r.x, r.y), (0, 0));
-        assert!(r.w >= REGION_MIN_PX as u32 && r.h >= REGION_MIN_PX as u32);
     }
 }

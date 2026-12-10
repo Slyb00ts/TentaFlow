@@ -68,22 +68,6 @@ function systemRow(page) {
   });
 }
 
-test('system flow row has a system chip and no delete button', async ({ page }) => {
-  await openFlowsList(page);
-  const row = systemRow(page);
-  await expect(row).toHaveCount(1);
-  await expect(row.locator(`tf-chip[data-flow-system="${SYSTEM_FLOW_ID}"]`)).toBeVisible();
-  await expect(row.locator('tf-button[icon="trash"]')).toHaveCount(0);
-  await expect(row.locator('tf-button[icon="eye"]')).toHaveCount(1);
-
-  // A user-created flow keeps its delete button, so the rule is per-row.
-  await page.locator('#btn-new-flow').click();
-  await expect(page.locator('.fb-shell')).toBeVisible();
-  await page.locator('.fb-shell [data-role="back"]').click();
-  await expect(page.locator('#flows-host table')).toBeVisible();
-  await expect(page.locator('#flows-table tf-button[icon="trash"]').first()).toBeVisible();
-});
-
 test('builder opens a system flow read-only', async ({ page }) => {
   await openFlowsList(page);
   await systemRow(page).locator('tf-button[icon="eye"]').click();

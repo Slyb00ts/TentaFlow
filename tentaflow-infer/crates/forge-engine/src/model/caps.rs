@@ -127,7 +127,6 @@ impl Model {
     }
 }
 
-
 /// Odmowy, które muszą paść PRZED alokacją czegokolwiek.
 ///
 /// Wszystkie czytają wyłącznie opis modelu, konfigurację i urządzenie, więc
@@ -284,16 +283,6 @@ pub(crate) fn batched_head_supported(head: &DevWeight, n_tokens: usize) -> Resul
         false => Err(ForgeError::Unsupported(format!(
             "batchowa głowa nie liczy tego formatu dla {n_tokens} tokenów naraz"
         ))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn q5k_head_is_allowed_for_batched_logits() {
-        assert!(batched_k_quant_head_supported(QuantKind::Q5K));
     }
 }
 

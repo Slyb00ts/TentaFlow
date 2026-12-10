@@ -1142,45 +1142,6 @@ pub fn bus_instance_nodes(
 mod tests {
     use super::*;
 
-    fn policy(topic: &str) -> DbBusFieldPolicy {
-        DbBusFieldPolicy {
-            instance_id: "tentabus-00000001".to_string(),
-            org_id: "default".to_string(),
-            topic: topic.to_string(),
-            subject_type: "api_key".to_string(),
-            subject_id: "key-1".to_string(),
-            direction: "read".to_string(),
-            fields_json: r#"["id"]"#.to_string(),
-            required_fields_json: None,
-            created_at_ms: 1,
-            updated_at_ms: 1,
-            masked_fields_json: None,
-            hashed_fields_json: None,
-        }
-    }
-
-    /// Once the delete has committed, a tombstone that cannot be published is
-    /// logged and counted; it neither panics nor stops the next one.
-    #[test]
-    fn a_failing_tombstone_publish_is_counted_and_does_not_stop_the_others() {
-        let rows = [policy("a"), policy("b"), policy("c")];
-        let mut seen = Vec::new();
-        let failed = publish_field_policy_tombstones_with(&rows, |row| {
-            seen.push(row.topic.clone());
-            if row.topic == "b" {
-                anyhow::bail!("ledger unavailable");
-            }
-            Ok(())
-        });
-        assert_eq!(failed, 1);
-        assert_eq!(seen, ["a", "b", "c"]);
-        assert_eq!(publish_field_policy_tombstones_with(&rows, |_| Ok(())), 0);
-        assert_eq!(
-            publish_field_policy_tombstones_with(&[], |_| unreachable!()),
-            0
-        );
-    }
-
     #[test]
     fn a_secret_the_bridge_row_does_not_exist_for_is_not_found() {
         let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();

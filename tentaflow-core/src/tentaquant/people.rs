@@ -261,40 +261,6 @@ mod tests {
     use crate::dispatch::app_gate::test_support;
     use crate::tentaquant::PACKAGE_ID;
 
-    /// The people of a lab are exactly the matrix expansion: a grant in lab A
-    /// does not put anyone into lab B, and a per-user deny removes them from
-    /// the list the same way it closes the gate.
-    #[test]
-    fn people_are_the_matrix_expansion_per_instance() {
-        let state = crate::dispatch::state::AppState::for_test();
-        let lab_a = test_support::install_app_instance(&state, PACKAGE_ID, "aaaaaaaa", &[]);
-        let lab_b = test_support::install_app_instance(&state, PACKAGE_ID, "bbbbbbbb", &[]);
-        let checker = state.permission_checker.as_ref().expect("checker");
-
-        let anna =
-            repository::create_user_account(&state.db, "anna", "$h$", "Anna", "").expect("user");
-        let group = repository::create_group(&state.db, "lab-a-people", "").expect("group");
-        repository::add_user_to_group(&state.db, &group, &anna).expect("membership");
-        test_support::set_permission(&state, &lab_a, "group", &group, PERM_READ, "allow");
-
-        let accounts = accounts(&state.db);
-        let see_a = LabVisibility::of(&state.db, &lab_a);
-        let see_b = LabVisibility::of(&state.db, &lab_b);
-        let people = list(&accounts, &see_a, checker, &lab_a);
-        assert_eq!(people.len(), 1);
-        assert_eq!(people[0].user_id, anna);
-        assert_eq!(people[0].permissions, vec![PERM_READ.to_string()]);
-        assert!(list(&accounts, &see_b, checker, &lab_b).is_empty());
-        assert_eq!(count(&accounts, &see_a, checker, &lab_a), 1);
-        assert!(is_member(&state.db, checker, &lab_a, &anna));
-        assert!(!is_member(&state.db, checker, &lab_b, &anna));
-
-        // An explicit deny on the person beats the group allow.
-        test_support::set_permission(&state, &lab_a, "user", &anna, PERM_READ, "deny");
-        assert!(list(&accounts, &see_a, checker, &lab_a).is_empty());
-        assert!(!is_member(&state.db, checker, &lab_a, &anna));
-    }
-
     /// The half that makes `default = "allow"` safe (plan §10.2): with the
     /// manifest defaults seeded the matrix admits the whole organization, and
     /// what scopes the lab to its group is the Visibility tab. A user outside

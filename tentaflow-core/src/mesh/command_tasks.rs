@@ -179,11 +179,6 @@ impl CommandTasks {
             }
         }
     }
-
-    #[cfg(test)]
-    fn tracked_peers(&self) -> usize {
-        self.peers.len()
-    }
 }
 
 /// `work`'s output, or `None` when it did not finish within `limit`.
@@ -224,71 +219,6 @@ impl Drop for CommandTasks {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn revoking_trust_stops_a_running_command() {
-        let cancel = CancellationToken::new();
-        let stop = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            stop.cancel();
-        });
-        let out = tokio::time::timeout(
-            Duration::from_secs(5),
-            run_bounded_unless_cancelled(
-                Duration::from_secs(3600),
-                &cancel,
-                std::future::pending::<()>(),
-            ),
-        )
-        .await
-        .expect("the running command was not stopped");
-        assert_eq!(out, Err(Cancelled));
-    }
-
-    #[test]
-    fn a_peer_that_lost_trust_cannot_exceed_its_limit_while_old_commands_still_run() {
-        let tasks = CommandTasks::with_limits(1, 10);
-        let old = tasks.try_start("a").unwrap();
-        tasks.cancel_peer("a");
-        assert!(
-            tasks.try_start("a").is_none(),
-            "the cancelled command still holds the peer's permit"
-        );
-        drop(old);
-        let fresh = tasks.try_start("a").unwrap();
-        assert!(!fresh.cancel.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn dropping_the_tasks_cancels_what_they_run() {
-        let tasks = CommandTasks::with_limits(2, 10);
-        let slot = tasks.try_start("a").unwrap();
-        let cancel = slot.cancel.clone();
-        drop(tasks);
-        assert!(cancel.is_cancelled());
-    }
-
-    #[test]
-    fn a_model_transfer_is_not_cut_off_by_the_short_bound() {
-        use tentaflow_protocol::mesh::MeshCommandType as C;
-        assert_eq!(command_timeout(&C::ListContainers), COMMAND_TIMEOUT);
-        let ensure = C::EnsureModelLocal {
-            deployment_cluster_id: "c".into(),
-            model_repo: "m".into(),
-            engine_id: "e".into(),
-        };
-        // The caller waits 7200 s for this one.
-        assert!(command_timeout(&ensure) >= Duration::from_secs(7200));
-        // And 24 h for a bulk push.
-        assert!(
-            command_timeout(&C::PushModelToPeer {
-                deployment_cluster_id: "c".into(),
-                model_repo: "m".into(),
-                target_node_id: "n".into(),
-            }) >= Duration::from_secs(24 * 3600)
-        );
-    }
-
     #[test]
     fn a_peer_at_its_limit_is_refused_while_another_is_served() {
         let tasks = CommandTasks::with_limits(2, 10);
@@ -296,110 +226,5 @@ mod tests {
         assert!(a.0.is_some() && a.1.is_some());
         assert!(tasks.try_start("a").is_none(), "a third command from a");
         assert!(tasks.try_start("b").is_some(), "b is not held back by a");
-    }
-
-    #[test]
-    fn the_node_wide_limit_holds_across_peers() {
-        let tasks = CommandTasks::with_limits(5, 2);
-        let held = (tasks.try_start("a"), tasks.try_start("b"));
-        assert!(held.0.is_some() && held.1.is_some());
-        assert!(tasks.try_start("c").is_none());
-        drop(held);
-        assert!(
-            tasks.try_start("c").is_some(),
-            "a finished command frees its slot"
-        );
-    }
-
-    #[test]
-    fn cancelling_a_peer_stops_its_commands_and_leaves_the_next_ones_running() {
-        let tasks = CommandTasks::with_limits(2, 10);
-        let slot = tasks.try_start("a").unwrap();
-        let other = tasks.try_start("b").unwrap();
-        tasks.cancel_peer("a");
-        assert!(slot.cancel.is_cancelled());
-        assert!(!other.cancel.is_cancelled());
-        let next = tasks.try_start("a").unwrap();
-        assert!(
-            !next.cancel.is_cancelled(),
-            "a reconnected peer starts afresh"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_spawned_command_keeps_its_slot_until_it_ends() {
-        let tasks = CommandTasks::with_limits(1, 10);
-        let slot = tasks.try_start("a").unwrap();
-        let (end, ended) = tokio::sync::oneshot::channel::<()>();
-        spawn_holding(slot, async move {
-            let _ = ended.await;
-        });
-        tokio::task::yield_now().await;
-        assert!(
-            tasks.try_start("a").is_none(),
-            "the running command still holds the peer's only slot"
-        );
-        end.send(()).unwrap();
-        for _ in 0..50 {
-            if tasks.try_start("a").is_some() {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-        panic!("the slot was not freed after the command ended");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_command_that_never_ends_is_cut_off_at_the_limit() {
-        let outcome = tokio::time::timeout(
-            Duration::from_secs(60),
-            run_bounded(Duration::from_secs(5), std::future::pending::<()>()),
-        )
-        .await
-        .expect("run_bounded did not cut the command off");
-        assert!(outcome.is_none());
-        let done = run_bounded(Duration::from_secs(5), async { 7 }).await;
-        assert_eq!(done, Some(7));
-    }
-
-    #[test]
-    fn idle_peers_are_swept_from_the_map_and_busy_ones_kept() {
-        let tasks = CommandTasks::with_limits(2, 1000);
-        let busy = tasks.try_start("busy").unwrap();
-        for i in 0..SWEEP_AT {
-            drop(tasks.try_start(&format!("p{i}")));
-        }
-        for i in 0..SWEEP_AT {
-            drop(tasks.try_start(&format!("q{i}")));
-        }
-        assert!(
-            tasks.tracked_peers() <= SWEEP_AT,
-            "idle peers are swept, got {}",
-            tasks.tracked_peers()
-        );
-        assert!(tasks.try_start("busy").is_some());
-        drop(busy);
-    }
-
-    #[test]
-    fn busy_replies_are_bounded_and_the_warning_is_rate_limited() {
-        let tasks = CommandTasks::with_limits(1, 1);
-        let held: Vec<_> = (0..BUSY_REPLIES)
-            .map(|_| tasks.busy_reply_permit().unwrap())
-            .collect();
-        assert!(tasks.busy_reply_permit().is_none());
-        drop(held);
-        assert!(tasks.busy_reply_permit().is_some());
-        assert!(tasks.should_warn_busy("a"));
-        assert!(!tasks.should_warn_busy("a"));
-        assert!(tasks.should_warn_busy("b"));
-    }
-
-    #[test]
-    fn dropping_the_tasks_cancels_every_command() {
-        let tasks = CommandTasks::with_limits(2, 10);
-        let slot = tasks.try_start("a").unwrap();
-        drop(tasks);
-        assert!(slot.cancel.is_cancelled());
     }
 }

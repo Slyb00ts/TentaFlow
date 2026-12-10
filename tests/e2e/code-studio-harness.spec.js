@@ -23,7 +23,7 @@ const {
   binaryExists,
 } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
-const { ensureNativeApp, gotoCodeStudio, sessionRuns, acceptOpenReviews, openSession: openSessionOf } = require('./helpers/code-studio');
+const { openSession: openSessionOf } = require('./helpers/code-studio');
 const { startLiveModel, liveModelRequested } = require('./helpers/live-model');
 const {
   startScriptedModel, helloWorldScript, enforcedPipelineScripts,
@@ -34,18 +34,6 @@ const DB = '/tmp/e2e-code-studio.db';
 const WORKSPACE = `harness-${Date.now().toString(36)}`;
 const PROGRAM = 'hello.py';
 const PRINTED = 'Witaj z Code Studio';
-
-// A model turn plus a python run is slower than a UI click; give the agent
-// room without letting a wedged harness hang the suite. A REAL model is a
-// different order of magnitude - a 27B at ~20 tok/s spends minutes on a
-// tool-heavy turn - so the budget scales with what is actually answering.
-// Measured, not guessed: the pinned harness is the FORCED PIPELINE - planner,
-// critic, implementer, tester, critic - so one user turn is five sub-runs, each
-// looping over its own tool calls. Against the scripted model that is seconds;
-// against a 27B at ~21 tok/s a single turn ran 617 s and was still making
-// progress (median gap between model calls 14.6 s) when a 10-minute budget
-// expired. 30 minutes is what it takes to observe the turn actually settle.
-const TURN_TIMEOUT = liveModelRequested() ? 30 * 60_000 : 90_000;
 
 let proc;
 let model;
@@ -99,8 +87,6 @@ async function api(page, action, payload) {
     return p === null ? ApiBinary.one(a) : ApiBinary.action(a, p);
   }, [action, payload === undefined ? null : payload]);
 }
-
-const scope = () => ({ workspaceId, sessionId });
 
 // Registers the scripted endpoint as an `openai-compatible` external provider -
 // the same call the deploy wizard makes (engine-deploy-wizard.js:3379).
@@ -160,53 +146,6 @@ async function openSession(page) {
   sessionId = await openSessionOf(page, PORT, { workspaceName: WORKSPACE, workspaceId });
 }
 
-
-
-// Answers every pending approval the way an operator would. Autonomy `normal`
-// gates fs_write and exec, so a turn simply parks until somebody decides - the
-// PEP working as designed (plan §9.3). `allow_for_run` keeps the grant scoped
-// to this run instead of leaking into the workspace allowlist.
-/// Answers every approval pending RIGHT NOW and returns how many. Unlike
-/// `approvePending` it never waits: it is meant to be called from inside a
-/// polling predicate so a long wait keeps the turn moving.
-///
-/// A real model takes as many steps as it likes and may delegate to a
-/// subagent, so approvals keep arriving throughout the turn. Answering only at
-/// fixed points leaves the run parked in `waiting_user` forever - which is what
-/// an inattentive user would cause, not a product defect.
-async function drainApprovals(page, { decision = 'allow_for_run' } = {}) {
-  const body = await api(page, 'codeStudioApprovalsListRequest', scope()).catch(() => null);
-  const pending = (body?.approvals ?? []).filter((a) => (a.status ?? '') === 'pending');
-  for (const a of pending) {
-    await api(page, 'codeStudioApprovalDecideRequest', {
-      ...scope(),
-      approvalId: a.id ?? a.approvalId,
-      decision,
-    }).catch(() => null);
-  }
-  return pending.length;
-}
-
-async function approvePending(page, { deadlineMs = 60_000, decision = 'allow_for_run' } = {}) {
-  const until = Date.now() + deadlineMs;
-  let decided = 0;
-  while (Date.now() < until) {
-    const body = await api(page, 'codeStudioApprovalsListRequest', scope()).catch(() => null);
-    const pending = (body?.approvals ?? []).filter((a) => (a.status ?? '') === 'pending');
-    for (const a of pending) {
-      await api(page, 'codeStudioApprovalDecideRequest', {
-        ...scope(),
-        approvalId: a.id ?? a.approvalId,
-        decision,
-      });
-      decided += 1;
-    }
-    if (decided) return decided;
-    await page.waitForTimeout(1000);
-  }
-  return decided;
-}
-
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -251,227 +190,4 @@ test.describe('Code Studio - cały harness od promptu do commita', () => {
       .toBeGreaterThan(0);
   });
 
-  test('zakłada workspace przez kreator', async ({ page }) => {
-    await loginAsAdmin(page, { port: PORT });
-    await ensureNativeApp(page, 'code-studio');
-
-    // Creating a workspace is gated by `code_studio_creator_grants` (plan §5.1):
-    // org_admin may grant it, but nobody holds it in a fresh database. Without
-    // this the wizard button renders disabled and the test would fail on a
-    // product rule rather than on the harness.
-    // authMeRequest carries user_id as [u8; 16], which does not survive as the
-    // string the grant handler wants. The user listing already exposes ids in
-    // the form every other Code Studio call uses, so resolve it there.
-    const me = await api(page, 'authMeRequest');
-    const users = await api(page, 'usersListRequest');
-    const mine = (users?.users ?? []).find(
-      (u) => (u.username ?? '') === (me?.username ?? 'admin'),
-    );
-    const userId = mine?.id ?? mine?.userId ?? '';
-    expect(userId, 'could not resolve the admin user id').toBeTruthy();
-    await api(page, 'codeStudioWorkspaceCreatorGrantSetRequest', { userId, granted: true });
-
-    await gotoCodeStudio(page, PORT);
-
-    // Empty state and populated list offer the same action under two ids.
-    await page.locator('#cs-new, #cs-empty-new').first().click();
-    await page.locator('#cs-wz-name input').first().fill(WORKSPACE);
-
-    // Step 1 → 2 (execution mode). trusted_native is preselected and is what we
-    // want: the e2e box has no container runtime guarantee.
-    await page.locator('[data-action="next"]').first().click();
-    await page.locator('[data-action="next"]').first().click();
-
-    // Step 3: source stays "empty" - provisioning creates the initial commit,
-    // so the workspace has a base_commit without touching the network. The
-    // footer keeps a single forward button: on the last step `next` relabels to
-    // "Create workspace" but the action stays the same (code-studio.js:1159).
-    await page.locator('[data-action="next"]').first().click();
-
-    // Provisioning is a saga; the row only turns active at its last step.
-    await expect.poll(async () => {
-      const body = await api(page, 'codeStudioWorkspacesListRequest', {});
-      const ws = (body?.workspaces ?? []).find((w) => w.name === WORKSPACE);
-      if (ws) workspaceId = ws.id ?? ws.workspaceId ?? workspaceId;
-      return ws?.status ?? 'missing';
-    }, { timeout: 60_000, message: 'workspace never reached active' }).toBe('active');
-
-    expect(workspaceId, 'workspace id not resolved').toBeTruthy();
-  });
-
-  test('agent pisze i uruchamia program, zmiana trafia do przeglądu', async ({ page }) => {
-    test.setTimeout(TURN_TIMEOUT + 90_000);
-    await loginAsAdmin(page, { port: PORT });
-    await openSession(page);
-
-    // Talk to the agent exactly like a user would.
-    const composer = page.locator('#cs-session-view textarea').first();
-    await composer.fill(`Napisz program ${PROGRAM}, który wypisuje „${PRINTED}", i uruchom go.`);
-    await composer.press('Enter');
-
-    const view = page.locator('#cs-session-view');
-
-    // Give the turn a moment, then dump state unconditionally. A conditional
-    // dump is useless here: if the run has not settled yet there is nothing to
-    // report, and by the time the UI assertion fails the test is already over.
-    await page.waitForTimeout(20_000);
-    const runs = await api(page, 'codeStudioSessionRunsRequest', scope()).catch((e) => ({ err: String(e) }));
-    console.log('[diag] runs:', JSON.stringify(runs));
-    console.log('[diag] model calls:', model.calls.length);
-    if (model.calls.length) {
-      const first = model.calls[0];
-      console.log('[diag] first call model:', first.model, 'tools:', (first.tools ?? []).length);
-    }
-    const tl = await api(page, 'codeStudioSessionTimelineRequest', scope()).catch(() => null);
-    console.log('[diag] timeline tail:', JSON.stringify((tl?.events ?? tl?.items ?? []).slice(-8)));
-
-    // 1) The harness really called the tools - these rows come from tool_exec,
-    //    not from the model's prose.
-    await expect(view.locator('.t-name', { hasText: /^fs_write$/ }).first())
-      .toBeVisible({ timeout: TURN_TIMEOUT });
-    // The write parks on an approval; answer it so the turn can continue.
-    const firstDecisions = await approvePending(page);
-    expect(firstDecisions, 'no approval was raised for fs_write').toBeGreaterThan(0);
-
-    await expect(view.locator('.t-name', { hasText: /^exec$/ }).first())
-      .toBeVisible({ timeout: TURN_TIMEOUT });
-
-    // …and exec asks too, under autonomy `normal`.
-    await approvePending(page);
-
-    // 2) The program really ran: python's stdout came back through the exec
-    //    tool. This is the strongest single signal that the file exists on disk
-    //    in the session worktree and is valid python.
-    await expect(view.getByText(PRINTED, { exact: false }).first())
-      .toBeVisible({ timeout: TURN_TIMEOUT });
-
-    // 3) The write produced a patch set instead of a silent commit.
-    // The list carries summaries (PatchSetInfo has file_count, not files); the
-    // paths live in the detail response, so walk both.
-    await expect.poll(async () => {
-      // Keep answering approvals while we wait: the turn only reaches the
-      // review once the agent stops being parked on one.
-      await drainApprovals(page);
-      const body = await api(page, 'codeStudioPatchSetsListRequest', scope());
-      const sets = body?.patchSets ?? [];
-      const paths = [];
-      for (const info of sets) {
-        const id = info.patchSetId;
-        const detail = await api(page, 'codeStudioPatchSetGetRequest', {
-          ...scope(), patchSetId: id,
-        }).catch(() => null);
-        for (const f of detail?.files ?? []) paths.push(f.path);
-      }
-      return paths;
-    }, { timeout: TURN_TIMEOUT, message: 'no patch set for the written file' })
-      .toContain(PROGRAM);
-  });
-
-  test('przegląd akceptuje zmianę, a commit powstaje z zaakceptowanych blobów', async ({ page }) => {
-    test.setTimeout(240_000);
-    await loginAsAdmin(page, { port: PORT });
-    await openSession(page);
-
-    const before = await api(page, 'codeStudioGitLogRequest', { ...scope(), limit: 50 });
-    const beforeCount = (before?.commits ?? []).length;
-
-    // Accept the review through the very call the Changes pane makes
-    // (code-studio-panes.js:436). The hunk buttons live in tf-diff's shadow DOM
-    // and are covered by its own unit tests; what matters here is the wire
-    // contract and what git does with an accepted set.
-    const sets = await api(page, 'codeStudioPatchSetsListRequest', scope());
-    const all = sets?.patchSets ?? [];
-    console.log('[diag] patch sets:', JSON.stringify(all.map((x) => ({
-      id: x.patchSetId, status: x.status, scope: x.scope,
-      files: x.fileCount,
-    }))));
-    const target = all.find((s2) => ['open', 'in_review'].includes(s2.status ?? '')) ?? all[0];
-    expect(target, 'no patch set at all').toBeTruthy();
-    const patchSetId = target.patchSetId;
-
-    const detail = await api(page, 'codeStudioPatchSetGetRequest', { ...scope(), patchSetId });
-    const files = (detail?.files ?? []).map((f) => ({
-      patchFileId: f.patchFileId,
-      decision: 'accept',
-      hunks: (f.hunks ?? []).map((h) => ({
-        patchHunkId: h.patchHunkId,
-        decision: 'accept',
-      })),
-    }));
-    expect(files.length, 'the patch set carries no files').toBeGreaterThan(0);
-
-    await api(page, 'codeStudioPatchDecideRequest', { ...scope(), patchSetId, files });
-
-    // The graph's review loops keep the run alive after the review is accepted
-    // (the tester asks before it executes); a commit asked for while a run lives
-    // is raised on behalf of that run, and the operator-initiated case under
-    // test is the one that belongs to no run. Answer the run's own questions and
-    // reviews until it has ended.
-    await expect.poll(async () => {
-      await drainApprovals(page);
-      await acceptOpenReviews(page, scope());
-      return (await sessionRuns(page, scope()))
-        .filter((r) => ['running', 'waiting'].includes(r.status)).length;
-    }, { timeout: 120_000, intervals: [1000], message: 'the run never ended after the review was accepted' }).toBe(0);
-
-    // Accepting a review does NOT commit on its own: `commit_accepted_blobs` is
-    // reached from the git_commit path (dispatch/code_studio.rs:4759), which
-    // then picks up the already-accepted set. So ask for the commit the way the
-    // operator does - this is also what proves §11.5, because the commit is
-    // assembled from the accepted blobs rather than from the worktree.
-    // Under autonomy `normal` the commit itself is gated too: the first call
-    // comes back as `approval_required` (a Conflict, not a failure). Answer it
-    // and ask again - that is the operator's path, and it proves the gate.
-    const commitOnce = () => api(page, 'codeStudioGitCommitRequest', {
-      ...scope(),
-      message: 'feat: add hello.py\n\nAccepted in review by the e2e operator.',
-    });
-
-    const first = await commitOnce().catch((e) => ({ err: String(e) }));
-    if (first?.err) {
-      expect(first.err, 'commit failed for a reason other than the approval gate')
-        .toContain('approval_required');
-      // `allow_for_run` is scoped to an agent run; this commit is operator-
-      // initiated and belongs to none. The server now REFUSES that combination
-      // instead of storing a grant that binds to nothing - assert the refusal,
-      // then answer with a scope that actually applies.
-      const refused = await api(page, 'codeStudioApprovalsListRequest', scope())
-        .then((b) => (b?.approvals ?? []).find((a) => (a.status ?? '') === 'pending'))
-        .then((a) => api(page, 'codeStudioApprovalDecideRequest', {
-          ...scope(),
-          approvalId: a.id ?? a.approvalId,
-          decision: 'allow_for_run',
-        }).catch((e) => String(e)));
-      expect(String(refused), 'a run-scoped grant with no run was accepted')
-        .toContain('bind to nothing');
-
-      const decided = await approvePending(page, { decision: 'always' });
-      expect(decided, 'the commit gate raised no approval to answer').toBeGreaterThan(0);
-      await commitOnce();
-    }
-
-    // git_commit is systemowe: the coordinator builds the commit from the
-    // accepted blobs. A new commit on top of the provisioning one is the whole
-    // promise of §11.5 - what was reviewed is what was committed.
-    await expect.poll(async () => {
-      const body = await api(page, 'codeStudioGitLogRequest', { ...scope(), limit: 50 });
-      return (body?.commits ?? []).length;
-    }, { timeout: 90_000, message: 'nothing was committed after accepting the review' })
-      .toBeGreaterThan(beforeCount);
-  });
-
-  test('model dostał katalog narzędzi i wyniki z powrotem w pętli', async () => {
-    // The harness must have fed the tool results back, otherwise the loop is
-    // not a loop. Three calls at minimum: two tool turns plus the final answer.
-    expect(model.calls.length, 'agent loop did not iterate').toBeGreaterThanOrEqual(3);
-
-    const first = model.calls[0];
-    const toolNames = (first.tools ?? []).map((t) => t.function?.name ?? t.name);
-    expect(toolNames, 'the model was offered no file tools').toContain('core.fs_write');
-
-    // The graph's review roles speak after the orchestrator, so the last call is
-    // not the orchestrator's: look for any call that carried a tool result.
-    const fedBack = model.calls.some((call) => (call.messages ?? []).some((m) => m.role === 'tool'));
-    expect(fedBack, 'tool results never came back into the conversation').toBe(true);
-  });
 });

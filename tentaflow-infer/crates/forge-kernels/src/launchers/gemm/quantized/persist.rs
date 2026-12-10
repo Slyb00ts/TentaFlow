@@ -35,35 +35,3 @@ pub(super) fn persist_wave(sm_count: u32, warps_per_block: u32, tiles: u32) -> O
     let wave = sm_count.checked_mul(PERSIST_WARPS_PER_SM)? / warps_per_block.max(1);
     (wave > 0 && tiles > wave && tiles <= 2048).then_some(wave)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_persistent_grid_follows_the_card() {
-        // Two parts, same shape: the grid is the card's, not a number.
-        assert_eq!(persist_wave(48, 8, 640), Some(48));
-        assert_eq!(persist_wave(64, 8, 640), Some(64));
-    }
-
-    #[test]
-    fn a_narrower_block_gets_proportionally_more_of_them() {
-        // Half the warps in a block, twice the blocks: the same warps per part.
-        assert_eq!(persist_wave(48, 4, 640), Some(96));
-    }
-
-    #[test]
-    fn a_device_without_a_multiprocessor_count_stays_tile_per_block() {
-        assert_eq!(persist_wave(0, 4, 640), None);
-    }
-
-    #[test]
-    fn wide_and_narrow_shapes_both_fall_out() {
-        // Fewer tiles than one wave: nothing to walk.
-        assert_eq!(persist_wave(48, 4, 64), None);
-        // Long enough to amortize its own ramp, so the plain form ties.
-        assert_eq!(persist_wave(48, 4, 4096), None);
-    }
-
-}

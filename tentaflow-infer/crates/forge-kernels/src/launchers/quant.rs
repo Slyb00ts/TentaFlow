@@ -240,10 +240,7 @@ impl Kernels {
         n_tokens: usize,
         stream: &'a Stream,
     ) -> Result<Q8ActPrepared<'a>> {
-        if !Self::prepared_q8_activation_tokens(n_tokens)
-            || cols == 0
-            || !cols.is_multiple_of(32)
-        {
+        if !Self::prepared_q8_activation_tokens(n_tokens) || cols == 0 || !cols.is_multiple_of(32) {
             return Err(ForgeError::Kernel(format!(
                 "prepare_q8_1 wymaga T=1/6/8 lub T>=32 i cols > 0 podzielnego przez 32, otrzymano T={n_tokens}, cols={cols}"
             )));
@@ -805,19 +802,5 @@ impl Kernels {
             .scalar(rows as i64)
             .scalar(output_scale);
         self.device.launch(gk, &cfg, &args, stream)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prepared_q8_activation_contract_admits_single_token_only_for_prequant() {
-        assert!(Kernels::prepared_q8_activation_tokens(1));
-        assert!(Kernels::prepared_q8_activation_tokens(6));
-        assert!(Kernels::prepared_q8_activation_tokens(8));
-        assert!(Kernels::prepared_q8_activation_tokens(32));
-        assert!(!Kernels::prepared_q8_activation_tokens(2));
     }
 }

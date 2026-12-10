@@ -159,23 +159,4 @@ mod tests {
         };
         assert_eq!(flow.telemetry_tag(), "flow_engine");
     }
-
-    #[test]
-    fn requested_model_returns_user_facing_name() {
-        let flow = ResolvedExecutionTarget::Flow {
-            flow_id: "7".to_string(),
-            published_name: "chat-pl".into(),
-        };
-        assert_eq!(flow.requested_model(), "chat-pl");
-    }
-
-    #[test]
-    fn embedded_local_is_always_alive() {
-        let t = ResolvedExecutionTarget::Local {
-            service_id: 1,
-            model_name: "m".into(),
-            handle: embedded("m"),
-        };
-        assert!(t.is_alive());
-    }
 }

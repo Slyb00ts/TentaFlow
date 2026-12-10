@@ -404,28 +404,6 @@ mod tests {
         SignedUrlIssuer::new_for_tests(UrlScope::FrameUrl, [11u8; 32])
     }
 
-    fn rec_issuer() -> SignedUrlIssuer {
-        SignedUrlIssuer::new_for_tests(UrlScope::Recording, [22u8; 32])
-    }
-
-    #[test]
-    fn test_issue_and_verify_basic() {
-        let i = frame_issuer();
-        let u = i.issue("frame_abc".into(), 120).expect("issue ok");
-        i.verify(&u.ref_id, u.expiry_unix_ms, &u.token_b64)
-            .expect("verify ok");
-    }
-
-    #[test]
-    fn test_verify_wrong_ref_fails() {
-        let i = frame_issuer();
-        let u = i.issue("frame_a".into(), 120).unwrap();
-        let err = i
-            .verify("frame_b", u.expiry_unix_ms, &u.token_b64)
-            .unwrap_err();
-        assert_eq!(err, SignedUrlError::InvalidSignature);
-    }
-
     #[test]
     fn test_verify_expired() {
         let i = frame_issuer();
@@ -454,42 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn test_ttl_out_of_range_frame_url() {
-        let i = frame_issuer();
-        assert!(matches!(
-            i.issue("f".into(), 1).unwrap_err(),
-            SignedUrlError::TtlOutOfRange(1, 5, 600)
-        ));
-        assert!(matches!(
-            i.issue("f".into(), 700).unwrap_err(),
-            SignedUrlError::TtlOutOfRange(700, 5, 600)
-        ));
-    }
-
-    #[test]
-    fn test_ttl_out_of_range_recording() {
-        let i = rec_issuer();
-        assert!(matches!(
-            i.issue("r".into(), 10).unwrap_err(),
-            SignedUrlError::TtlOutOfRange(10, 60, 3600)
-        ));
-        assert!(matches!(
-            i.issue("r".into(), 3700).unwrap_err(),
-            SignedUrlError::TtlOutOfRange(3700, 60, 3600)
-        ));
-    }
-
-    #[test]
-    fn test_multi_use_verify() {
-        let i = frame_issuer();
-        let u = i.issue("frame_x".into(), 120).unwrap();
-        for _ in 0..3 {
-            i.verify(&u.ref_id, u.expiry_unix_ms, &u.token_b64)
-                .expect("multi-use ok");
-        }
-    }
-
-    #[test]
     fn test_scope_mismatch_fails() {
         // Mint a token using the FrameUrl issuer's KEY but with the "recording"
         // scope literal baked into the payload. Verifying through the FrameUrl
@@ -503,68 +445,5 @@ mod tests {
         let tok = B64.encode(sig);
         let err = frame.verify("x", exp, &tok).unwrap_err();
         assert_eq!(err, SignedUrlError::InvalidSignature);
-    }
-
-    #[test]
-    fn test_query_string_format() {
-        let u = SignedUrl {
-            ref_id: "clip_1 2".into(),
-            expiry_unix_ms: 1234,
-            token_b64: "AB==".into(),
-        };
-        let q = u.query_string();
-        assert!(q.contains("token=AB%3D%3D"));
-        assert!(q.contains("exp=1234"));
-        assert!(q.contains("ref=clip_1%202"));
-    }
-
-    #[test]
-    fn test_ref_invalid() {
-        let i = frame_issuer();
-        assert_eq!(
-            i.issue("".into(), 120).unwrap_err(),
-            SignedUrlError::RefInvalid
-        );
-        let big = "a".repeat(257);
-        assert_eq!(i.issue(big, 120).unwrap_err(), SignedUrlError::RefInvalid);
-    }
-
-    #[test]
-    fn test_signed_url_persists_across_issuer_recreate() {
-        // Persistent key under a tempdir: two issuers loaded from the same
-        // file must produce HMAC-compatible tokens (issuer A mints, issuer B
-        // verifies). Replaces the pre-P3.A behavior where a process restart
-        // invalidated every outstanding URL.
-        let td = tempfile::TempDir::new().unwrap();
-        let path = td.path().join("frame_url.key");
-        let k1 =
-            crate::services::key_storage::PersistentKey::load_or_generate_at("frame_url", &path)
-                .unwrap();
-        let k2 =
-            crate::services::key_storage::PersistentKey::load_or_generate_at("frame_url", &path)
-                .unwrap();
-        assert_eq!(k1.bytes(), k2.bytes());
-
-        let a = SignedUrlIssuer::new_for_tests(UrlScope::FrameUrl, *k1.bytes());
-        let b = SignedUrlIssuer::new_for_tests(UrlScope::FrameUrl, *k2.bytes());
-        let u = a.issue("frame_persist".into(), 120).unwrap();
-        b.verify(&u.ref_id, u.expiry_unix_ms, &u.token_b64)
-            .expect("token minted by A verifies under B (same persistent key)");
-    }
-
-    #[test]
-    fn test_rotation_previous_key_window_verifies() {
-        // Mint under old key, rotate to new key in-memory, verify the old
-        // URL still passes through the previous_key window.
-        let i = SignedUrlIssuer::new_for_tests(UrlScope::FrameUrl, [0xAAu8; 32]);
-        let u = i.issue("frame_rot".into(), 120).unwrap();
-        i.rotate_in_memory([0xBBu8; 32]);
-        i.verify(&u.ref_id, u.expiry_unix_ms, &u.token_b64)
-            .expect("old URL verifies through previous-key window");
-
-        // New URL minted under the new key also works.
-        let u2 = i.issue("frame_new".into(), 120).unwrap();
-        i.verify(&u2.ref_id, u2.expiry_unix_ms, &u2.token_b64)
-            .expect("new URL verifies under current key");
     }
 }

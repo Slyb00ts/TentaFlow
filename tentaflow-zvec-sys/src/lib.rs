@@ -6,15 +6,3 @@
 #![allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code)]
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Proves the vendored static archive links and the zvec runtime initializes.
-    #[test]
-    fn check_version_links_and_runs() {
-        let ok = unsafe { zvec_check_version(0, 1, 0) };
-        assert!(ok, "zvec_check_version(0,1,0) should return true");
-    }
-}

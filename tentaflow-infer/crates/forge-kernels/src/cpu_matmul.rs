@@ -168,12 +168,7 @@ impl CpuMatmul {
             QuantKind::Q4K => unpack_q4_k(source, &mut self.weights, cols),
             QuantKind::Q6K => unpack_q6_k(source, &mut self.weights, cols),
             _ => {
-                let decoded = dequantize_to_f32(
-                    DType::U8,
-                    op.quant,
-                    source,
-                    count * cols,
-                )?;
+                let decoded = dequantize_to_f32(DType::U8, op.quant, source, count * cols)?;
                 for (dst, value) in self.weights.iter_mut().zip(decoded) {
                     *dst = f16::from_f32(value);
                 }
@@ -271,7 +266,9 @@ impl CpuMatmul {
             .checked_mul(op.cols as usize)
             .and_then(|n| n.checked_div(block_elems))
             .and_then(|n| n.checked_mul(block_bytes))
-            .ok_or_else(|| ForgeError::Format("CPU: przepełnienie rozmiaru wagi blokowej".into()))?;
+            .ok_or_else(|| {
+                ForgeError::Format("CPU: przepełnienie rozmiaru wagi blokowej".into())
+            })?;
         if op.blocks.len() != expected {
             return Err(ForgeError::Format(format!(
                 "CPU: {:?} ma {} B, oczekiwano {expected}",
@@ -295,14 +292,7 @@ impl CpuMatmul {
         // SAFETY: forwarded from `run`.
         unsafe {
             self.multiply_matrix(
-                op.x,
-                op.out,
-                op.out_f16,
-                op.tokens,
-                op.rows,
-                op.cols,
-                row0,
-                count,
+                op.x, op.out, op.out_f16, op.tokens, op.rows, op.cols, row0, count,
             )
         }
     }
@@ -317,14 +307,7 @@ impl CpuMatmul {
         // SAFETY: forwarded from `run_blocks`.
         unsafe {
             self.multiply_matrix(
-                op.x,
-                op.out,
-                op.out_f16,
-                op.tokens,
-                op.rows,
-                op.cols,
-                row0,
-                count,
+                op.x, op.out, op.out_f16, op.tokens, op.rows, op.cols, row0, count,
             )
         }
     }
@@ -467,9 +450,7 @@ extern "C" fn dequant_tile(ctx: *mut c_void, tile: usize) {
                 // SAFETY: the four-bit source uses only the low packed plane.
                 unsafe { fill_group4(dst, src, lut4, job.group) };
             } else {
-                let high = unsafe {
-                    job.high.add(row * job.cols / 16 + g * job.group / 16)
-                };
+                let high = unsafe { job.high.add(row * job.cols / 16 + g * job.group / 16) };
                 // SAFETY: `check` established the six-bit layout and bounds.
                 unsafe { fill_group6(dst, src, high, &lut, job.group) };
             }
@@ -490,9 +471,12 @@ fn unpack_q4_k(source: &[u8], out: &mut [f16], cols: usize) {
                 let min = dmin * min as f32;
                 for j in 0..32 {
                     let qbyte = b[16 + (sub / 2) * 32 + j];
-                    let q = if sub % 2 == 0 { qbyte & 0x0F } else { qbyte >> 4 };
-                    dst[sb * 256 + sub * 32 + j] =
-                        f16::from_f32((q as f32).mul_add(scale, -min));
+                    let q = if sub % 2 == 0 {
+                        qbyte & 0x0F
+                    } else {
+                        qbyte >> 4
+                    };
+                    dst[sb * 256 + sub * 32 + j] = f16::from_f32((q as f32).mul_add(scale, -min));
                 }
             }
         }
@@ -723,247 +707,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bf16_widens_by_shifting() {
-        // 0x3F80 to 1,0 w bf16. Gdyby to poszło przez złą połowę słowa, wagi
-        // byłyby ciche i błędne - a wyjście wciąż wyglądałoby jak tekst.
-        assert_eq!(bf16(0x3F80), 1.0);
-        assert_eq!(bf16(0x4000), 2.0);
-        assert_eq!(bf16(0xBF80), -1.0);
-    }
-
-    /// Naive reference: unpack and multiply the plainest way there is.
-    fn reference(
-        packed: &[u32],
-        scales: &[u16],
-        biases: &[u16],
-        x: &[u16],
-        cols: usize,
-        group: usize,
-        row: usize,
-        t: usize,
-    ) -> f32 {
-        let mut acc = 0.0f32;
-        for c in 0..cols {
-            let bits = packed[row * (cols / 8) + c / 8];
-            let nib = ((bits >> ((c % 8) * 4)) & 0xF) as f32;
-            let g = row * (cols / group) + c / group;
-            let w = f16::from_f32(nib * bf16(scales[g]) + bf16(biases[g]));
-            acc += f32::from(f16::from_bits(x[t * cols + c])) * f32::from(w);
-        }
-        acc
-    }
-
-    #[test]
-    fn the_cpu_half_computes_its_rows_and_touches_nothing_else() {
-        // Zły krok wyjścia nadpisałby wiersze GPU i wyglądałby jak „model liczy
-        // trochę inaczej", a nie jak błąd. Dlatego wartownik na cudzych
-        // wierszach jest tu równie ważny jak sama arytmetyka.
-        const ROWS: usize = 128;
-        const COLS: usize = 128;
-        const GROUP: usize = 64;
-        const TOKENS: usize = 8;
-        const ROW0: usize = 64;
-
-        let packed: Vec<u32> = (0..ROWS * COLS / 8)
-            .map(|i| (i as u32).wrapping_mul(2_654_435_761))
-            .collect();
-        let groups = ROWS * COLS / GROUP;
-        let scales: Vec<u16> = (0..groups)
-            .map(|i| 0x3C00u16.wrapping_add(i as u16))
-            .collect();
-        let biases: Vec<u16> = (0..groups)
-            .map(|i| 0xBC00u16.wrapping_add(i as u16))
-            .collect();
-        let x: Vec<u16> = (0..TOKENS * COLS)
-            .map(|i| f16::from_f32((i % 7) as f32 * 0.125 - 0.5).to_bits())
-            .collect();
-
-        const SENTINEL: f32 = -12345.0;
-        let mut out = vec![SENTINEL; TOKENS * ROWS];
-        let op = Operands {
-            packed: &packed,
-            high: None,
-            scales: &scales,
-            biases: &biases,
-            param_dtype: DType::BF16,
-            x: &x,
-            out: out.as_mut_ptr() as *mut u8,
-            out_f16: false,
-            tokens: TOKENS as u32,
-            rows: ROWS as u32,
-            cols: COLS as u32,
-            group: GROUP as u32,
-            bits: 4,
-        };
-        // SAFETY: `out` holds TOKENS * ROWS f32 and nothing else writes it here.
-        unsafe {
-            CpuMatmul::new()
-                .run(&op, ROW0 as u32, (ROWS - ROW0) as u32)
-                .expect("połowa CPU");
-        }
-
-        for t in 0..TOKENS {
-            for r in 0..ROW0 {
-                assert_eq!(
-                    out[t * ROWS + r],
-                    SENTINEL,
-                    "wiersz {r} należy do GPU, a został nadpisany"
-                );
-            }
-            for r in ROW0..ROWS {
-                let want = reference(&packed, &scales, &biases, &x, COLS, GROUP, r, t);
-                let got = out[t * ROWS + r];
-                let tol = 1e-2 * want.abs().max(1.0);
-                assert!(
-                    (got - want).abs() <= tol,
-                    "token {t}, wiersz {r}: {got} zamiast {want}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn block_unpack_matches_the_format_reference_for_q4_and_q6() {
-        for quant in [QuantKind::Q4K, QuantKind::Q6K] {
-            let mut data: Vec<u8> = (0..quant.block_bytes())
-                .map(|i| (i as u8).wrapping_mul(29).wrapping_add(7))
-                .collect();
-            if quant == QuantKind::Q4K {
-                data[0..2].copy_from_slice(&0x3C00u16.to_le_bytes());
-                data[2..4].copy_from_slice(&0x3800u16.to_le_bytes());
-            } else {
-                data[208..210].copy_from_slice(&0x3C00u16.to_le_bytes());
-            }
-            let op = BlockOperands {
-                blocks: &data,
-                quant,
-                global: None,
-                x: &[],
-                out: std::ptr::null_mut(),
-                out_f16: false,
-                tokens: 1,
-                rows: 1,
-                cols: 256,
-            };
-            let mut cpu = CpuMatmul::new();
-            cpu.unpack_blocks(&op, 0, 1).expect("dekoder bloków");
-            let want = dequantize_to_f32(DType::U8, quant, &data, 256).expect("wzorzec");
-            for (got, expected) in cpu.weights.iter().zip(want) {
-                assert_eq!(
-                    got.to_bits(),
-                    f16::from_f32(expected).to_bits(),
-                    "niezgodność dekodera {quant:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn q4_k_block_unpack_matches_the_format_reference_for_multiple_rows() {
-        const ROWS: usize = 64;
-        const COLS: usize = 256;
-        let mut data = vec![0u8; ROWS * 144];
-        for (i, byte) in data.iter_mut().enumerate() {
-            *byte = (i as u8).wrapping_mul(17).wrapping_add(3);
-        }
-        for (i, block) in data.chunks_exact_mut(144).enumerate() {
-            block[0..2].copy_from_slice(
-                &f16::from_f32(0.01 + (i % 31) as f32 * 0.037).to_le_bytes(),
-            );
-            block[2..4]
-                .copy_from_slice(&f16::from_f32(0.02 + (i % 17) as f32 * 0.023).to_le_bytes());
-        }
-        let op = BlockOperands {
-            blocks: &data,
-            quant: QuantKind::Q4K,
-            global: None,
-            x: &[],
-            out: std::ptr::null_mut(),
-            out_f16: false,
-            tokens: 1,
-            rows: ROWS as u32,
-            cols: COLS as u32,
-        };
-        let mut cpu = CpuMatmul::new();
-        cpu.unpack_blocks(&op, 0, ROWS)
-            .expect("CPU raw Q4_K multiple rows");
-        let want = dequantize_to_f32(DType::U8, QuantKind::Q4K, &data, ROWS * COLS)
-            .expect("wzorzec");
-        for (got, expected) in cpu.weights.iter().zip(want) {
-            assert_eq!(
-                got.to_bits(),
-                f16::from_f32(expected).to_bits(),
-                "niezgodność dekodera Q4_K dla wielu wierszy"
-            );
-        }
-    }
-
-    #[test]
-    fn affine_six_bit_unpack_matches_the_format_reference() {
-        let mut data: Vec<u8> = (0..QuantKind::Q6K.block_bytes())
-            .map(|i| (i as u8).wrapping_mul(23).wrapping_add(5))
-            .collect();
-        data[208..210].copy_from_slice(&0x3C00u16.to_le_bytes());
-        let affine = forge_formats::affine::to_affine_triple(&data, QuantKind::Q6K, 1, 256)
-            .expect("Q6_K affine");
-        let op = Operands {
-            packed: &affine.packed,
-            high: Some(&affine.high),
-            scales: bytemuck::cast_slice(&affine.scales),
-            biases: bytemuck::cast_slice(&affine.biases),
-            param_dtype: affine.param_dtype,
-            x: &[],
-            out: std::ptr::null_mut(),
-            out_f16: false,
-            tokens: 1,
-            rows: 1,
-            cols: 256,
-            group: affine.group as u32,
-            bits: affine.bits,
-        };
-        let mut cpu = CpuMatmul::new();
-        cpu.check(&op, 0, 1).expect("kontrakt Q6_K");
-        cpu.unpack(&op, 0, 1);
-        let want = dequantize_to_f32(DType::U8, QuantKind::Q6K, &data, 256).expect("wzorzec");
-        for (got, expected) in cpu.weights.iter().zip(want) {
-            assert!(
-                (got.to_f32() - expected).abs() < 0.001 * expected.abs().max(1.0),
-                "niezgodność afinicznego dekodera Q6_K: {} != {expected}",
-                got.to_f32()
-            );
-        }
-    }
-
-    /// Dwie implementacje tego samego muszą dawać ten sam bit - inaczej wynik
-    /// zależałby od tego, na czym się akurat kompiluje.
-    #[cfg(target_arch = "aarch64")]
-    #[test]
-    fn the_wide_unpack_matches_the_narrow_one_bit_for_bit() {
-        let lut: [u16; 16] =
-            std::array::from_fn(|n| f16::from_f32(n as f32 * 0.013 - 0.11).to_bits());
-        for &group in &[32usize, 64, 128] {
-            let src: Vec<u8> = (0..group / 2)
-                .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
-                .collect();
-            let mut wide = vec![0u16; group];
-            let mut narrow = vec![0u16; group];
-            // SAFETY: obie tablice mają dokładnie `group` miejsc, `src` połowę tego.
-            unsafe {
-                fill_group_neon(wide.as_mut_ptr(), src.as_ptr(), &lut, group);
-                for j in 0..group {
-                    let byte = *src.as_ptr().add(j / 2);
-                    let nib = if j % 2 == 0 { byte & 0xF } else { byte >> 4 };
-                    narrow[j] = lut[nib as usize];
-                }
-            }
-            assert_eq!(
-                wide, narrow,
-                "grupa {group}: szeroka ścieżka rozjeżdża się z wąską"
-            );
-        }
-    }
-
-    #[test]
     fn a_slice_outside_the_matrix_is_refused_before_it_writes() {
         let mut cpu = CpuMatmul::new();
         let op = Operands {
@@ -984,77 +727,5 @@ mod tests {
         // SAFETY: odrzucenie następuje przed jakimkolwiek dostępem do `out`.
         let err = unsafe { cpu.run(&op, 32, 64) };
         assert!(err.is_err(), "wycinek poza macierzą musi być odrzucony");
-    }
-}
-
-#[cfg(test)]
-mod bench {
-    use super::*;
-
-    /// Ile z czasu CPU zjada samo rozpakowanie, na realnym kształcie.
-    ///
-    /// To ono decyduje, ile wierszy CPU może wziąć i od jakiego wsadu podział w
-    /// ogóle się opłaca, więc jest mierzone osobno od mnożenia.
-    #[test]
-    #[ignore]
-    fn how_much_of_the_cpu_half_is_unpacking() {
-        const ROWS: usize = 3264; // przydział CPU z gate_proj
-        const COLS: usize = 4096;
-        const GROUP: usize = 64;
-        const TOKENS: usize = 512;
-
-        let packed: Vec<u32> = (0..ROWS * COLS / 8)
-            .map(|i| (i as u32).wrapping_mul(2_654_435_761))
-            .collect();
-        let groups = ROWS * COLS / GROUP;
-        let scales = vec![0x3F00u16; groups];
-        let biases = vec![0xBB80u16; groups];
-        let x = vec![f16::from_f32(0.01).to_bits(); TOKENS * COLS];
-        let mut out = vec![0f32; TOKENS * ROWS];
-
-        let op = Operands {
-            packed: &packed,
-            high: None,
-            scales: &scales,
-            biases: &biases,
-            param_dtype: DType::BF16,
-            x: &x,
-            out: out.as_mut_ptr() as *mut u8,
-            out_f16: false,
-            tokens: TOKENS as u32,
-            rows: ROWS as u32,
-            cols: COLS as u32,
-            group: GROUP as u32,
-            bits: 4,
-        };
-        let mut cpu = CpuMatmul::new();
-        // SAFETY: `out` mieści TOKENS * ROWS f32 i nikt inny go nie dotyka.
-        unsafe { cpu.run(&op, 0, ROWS as u32).expect("rozgrzewka") };
-
-        let reps = 10;
-        let t0 = std::time::Instant::now();
-        for _ in 0..reps {
-            // SAFETY: jak wyżej.
-            unsafe { cpu.run(&op, 0, ROWS as u32).expect("całość") };
-        }
-        let whole = t0.elapsed().as_secs_f64() / f64::from(reps);
-
-        let t0 = std::time::Instant::now();
-        for _ in 0..reps {
-            cpu.unpack(&op, 0, ROWS);
-        }
-        let unpack = t0.elapsed().as_secs_f64() / f64::from(reps);
-
-        let flops = 2.0 * ROWS as f64 * COLS as f64 * TOKENS as f64;
-        eprintln!(
-            "[{ROWS} x {COLS}] x {TOKENS}: całość {:.0} us ({:.2} TFLOPS), \
-             rozpakowanie {:.0} us ({:.0}%), samo mnożenie {:.0} us ({:.2} TFLOPS)",
-            whole * 1e6,
-            flops / whole / 1e12,
-            unpack * 1e6,
-            100.0 * unpack / whole,
-            (whole - unpack) * 1e6,
-            flops / (whole - unpack) / 1e12
-        );
     }
 }

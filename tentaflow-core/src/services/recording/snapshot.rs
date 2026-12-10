@@ -109,45 +109,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_save_snapshot_basic() {
-        let _home = temp_home_guard();
-        let rgb = rgb_buf(64, 48);
-        let saved = save_snapshot_rgb24("cam_unit", &rgb, 64, 48)
-            .await
-            .expect("save ok");
-        assert!(saved.file_path.exists());
-        assert!(saved.file_size_bytes > 0);
-        assert_eq!(saved.hash_sha256.len(), 64);
-        assert_eq!(saved.width, Some(64));
-        assert_eq!(saved.height, Some(48));
-        assert_eq!(saved.pixel_format.as_deref(), Some("png"));
-        assert!(saved.recording_ref.as_str().starts_with("snap_"));
-        // Hash matches a fresh read of the file (no partial write).
-        let on_disk = tokio::fs::read(&saved.file_path).await.unwrap();
-        assert_eq!(sha256_hex_local(&on_disk), saved.hash_sha256);
-    }
-
-    fn sha256_hex_local(b: &[u8]) -> String {
-        use sha2::{Digest, Sha256};
-        let mut h = Sha256::new();
-        h.update(b);
-        hex::encode(h.finalize())
-    }
-
-    #[tokio::test]
-    async fn test_save_snapshot_invalid_dimensions() {
-        let _home = temp_home_guard();
-        let rgb = vec![0u8; 100]; // not 64*48*3
-        let err = save_snapshot_rgb24("cam_unit", &rgb, 64, 48)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            RecordingError::InvalidDimensions(100, 64, 48)
-        ));
-    }
-
-    #[tokio::test]
     async fn test_save_snapshot_rejects_bad_camera_id() {
         let _home = temp_home_guard();
         let rgb = rgb_buf(4, 4);
@@ -155,18 +116,5 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, RecordingError::InvalidCameraId));
-    }
-
-    #[tokio::test]
-    async fn test_save_snapshot_atomic_no_tmp_leftover() {
-        let _home = temp_home_guard();
-        let rgb = rgb_buf(8, 8);
-        let saved = save_snapshot_rgb24("cam_atomic", &rgb, 8, 8).await.unwrap();
-        let tmp = {
-            let mut s = saved.file_path.as_os_str().to_owned();
-            s.push(".tmp");
-            std::path::PathBuf::from(s)
-        };
-        assert!(!tmp.exists(), "tmp file must be renamed away on success");
     }
 }

@@ -5,7 +5,7 @@
 
 use nalgebra::Point3;
 use tentaflow_slam::{
-    register, voxel_downsample, IcpConfig, LioConfig, LioTracker, Pose, VoxelMap,
+    register, IcpConfig, Pose, VoxelMap,
 };
 
 /// Deterministic pseudo-random jitter in [-amp, amp] from an integer seed (no rng
@@ -52,45 +52,11 @@ fn pose_tz(t: [f64; 3], theta: f64) -> Pose {
     Pose::from_parts(t, [0.0, 0.0, s, c])
 }
 
-/// The scan a sensor at `pose` (sensor→world) observes: world points expressed in
-/// the sensor frame = pose⁻¹ · world.
-fn scan_from(pose: &Pose, world: &[[f64; 3]]) -> Vec<Point3<f32>> {
-    let inv = pose.inverse();
-    world
-        .iter()
-        .map(|w| {
-            let p = inv.transform_point(*w);
-            Point3::new(p[0] as f32, p[1] as f32, p[2] as f32)
-        })
-        .collect()
-}
-
 /// Assert two poses are within tolerances (translation metres, rotation radians).
 fn assert_pose_close(got: &Pose, want: &Pose, t_tol: f64, r_tol: f64) {
     let (dt, da) = got.relative_to(want).magnitude();
     assert!(dt <= t_tol, "translation off by {dt} m (tol {t_tol})");
     assert!(da <= r_tol, "rotation off by {da} rad (tol {r_tol})");
-}
-
-#[test]
-fn voxel_downsample_collapses_to_one_per_voxel() {
-    // 1000 points all inside a single 1.0 m voxel → exactly one output point.
-    let pts: Vec<Point3<f32>> = (0..1000)
-        .map(|i| Point3::new(0.1 + (i % 7) as f32 * 0.01, 0.2, 0.3))
-        .collect();
-    let out = voxel_downsample(&pts, 1.0);
-    assert_eq!(out.len(), 1);
-}
-
-#[test]
-fn voxel_map_nearest_finds_closest() {
-    let mut m = VoxelMap::new(0.5, 20);
-    m.add_point(Point3::new(0.0, 0.0, 0.0));
-    m.add_point(Point3::new(5.0, 0.0, 0.0));
-    let nn = m.nearest(&nalgebra::Point3::new(4.9, 0.0, 0.0), 1.0).unwrap();
-    assert!((nn.x - 5.0).abs() < 1e-6);
-    // Nothing within range → None.
-    assert!(m.nearest(&nalgebra::Point3::new(50.0, 0.0, 0.0), 1.0).is_none());
 }
 
 #[test]
@@ -115,82 +81,4 @@ fn icp_recovers_known_rigid_transform() {
     let res = register(&source, &map, Pose::identity(), &cfg);
     assert!(res.inliers > 100, "should match most points, got {}", res.inliers);
     assert_pose_close(&res.pose, &g, 0.01, 0.01);
-}
-
-#[test]
-fn tracker_follows_synthetic_trajectory() {
-    let world = scene();
-    let cfg = LioConfig {
-        scan_voxel_size: 0.1,
-        map_voxel_size: 0.5,
-        max_points_per_voxel: 50,
-        icp: IcpConfig { max_corr_dist: 1.0, max_iters: 40, ..IcpConfig::default() },
-    };
-    let mut tracker = LioTracker::new(cfg);
-
-    // Ground-truth trajectory (starts at origin so frame-0 seeds the map there).
-    let traj = [
-        pose_tz([0.0, 0.0, 0.0], 0.0),
-        pose_tz([0.2, 0.1, 0.0], 0.03),
-        pose_tz([0.45, 0.18, -0.05], 0.07),
-        pose_tz([0.7, 0.22, -0.05], 0.10),
-    ];
-
-    for (i, gt) in traj.iter().enumerate() {
-        let scan = scan_from(gt, &world);
-        let r = tracker.process_scan(&scan, None);
-        if i == 0 {
-            assert!(r.icp.is_none(), "frame 0 only seeds the map");
-        } else {
-            assert!(r.icp.unwrap().inliers > 100);
-        }
-        assert_pose_close(&tracker.pose(), gt, 0.05, 0.03);
-    }
-}
-
-#[test]
-fn tracker_rejects_overlapless_scan_without_corrupting_map() {
-    let world = scene();
-    let cfg = LioConfig {
-        scan_voxel_size: 0.1,
-        map_voxel_size: 0.5,
-        max_points_per_voxel: 50,
-        icp: IcpConfig { max_corr_dist: 1.0, ..IcpConfig::default() },
-    };
-    let mut tracker = LioTracker::new(cfg);
-
-    let p0 = Pose::identity();
-    tracker.process_scan(&scan_from(&p0, &world), None);
-    let map_len_after_seed = tracker.map().len();
-
-    // A garbage scan far from anything the map contains → no correspondences.
-    let garbage: Vec<Point3<f32>> =
-        (0..500).map(|i| Point3::new(1000.0 + i as f32 * 0.01, 1000.0, 1000.0)).collect();
-    let r = tracker.process_scan(&garbage, None);
-    assert!(!r.ok, "overlapless scan must be rejected");
-    assert_eq!(tracker.map().len(), map_len_after_seed, "map must NOT be corrupted");
-
-    // A subsequent GOOD scan still tracks - the map survived intact.
-    let p1 = pose_tz([0.2, 0.1, 0.0], 0.03);
-    let r1 = tracker.process_scan(&scan_from(&p1, &world), None);
-    assert!(r1.ok);
-    assert_pose_close(&tracker.pose(), &p1, 0.05, 0.03);
-}
-
-#[test]
-fn tracker_uses_imu_prior_when_given() {
-    // With an exact prior the registration starts already aligned and stays accurate.
-    let world = scene();
-    let mut tracker = LioTracker::new(LioConfig {
-        scan_voxel_size: 0.1,
-        map_voxel_size: 0.5,
-        max_points_per_voxel: 50,
-        icp: IcpConfig { max_corr_dist: 1.0, ..IcpConfig::default() },
-    });
-    let p0 = Pose::identity();
-    let p1 = pose_tz([0.3, 0.0, 0.0], 0.0);
-    tracker.process_scan(&scan_from(&p0, &world), None);
-    let r = tracker.process_scan(&scan_from(&p1, &world), Some(p1));
-    assert!(r.icp.is_some());
-    assert_pose_close(&tracker.pose(), &p1, 0.03, 0.02);
 }

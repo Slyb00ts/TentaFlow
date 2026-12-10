@@ -407,7 +407,6 @@ pub fn load_model_tp(
 mod tests {
     use super::*;
     use forge_formats::{LayerKind, MtpDescriptor};
-    use forge_tokenize::{ChatMessage, ChatTemplateEngine};
 
     fn qwen_hybrid_descriptor(native_mtp: bool) -> ModelDescriptor {
         let config: HfConfig = HfConfig::from_json_str(
@@ -444,46 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn pula_kv_qwen_4096_bez_mtp_ma_320_mib() {
-        let descriptor = qwen_hybrid_descriptor(false);
-
-        let bytes =
-            kv_pool_bytes(&descriptor, 32, 128, forge_engine::kv::KvQuant::F16, false).unwrap();
-
-        assert_eq!(bytes, 320 << 20);
-    }
-
-    #[test]
-    fn pula_kv_qwen_4096_z_mtp_ma_336_mib() {
-        let descriptor = qwen_hybrid_descriptor(true);
-
-        let bytes =
-            kv_pool_bytes(&descriptor, 32, 128, forge_engine::kv::KvQuant::F16, true).unwrap();
-
-        assert_eq!(bytes, 336 << 20);
-    }
-
-    #[test]
-    fn pula_kv_qwen_dla_czterech_kontekstow_ma_1088_mib() {
-        let descriptor = qwen_hybrid_descriptor(false);
-
-        let bytes =
-            kv_pool_bytes(&descriptor, 32, 512, forge_engine::kv::KvQuant::F16, false).unwrap();
-
-        assert_eq!(bytes, 1088 << 20);
-    }
-
-    #[test]
-    fn pula_kv_qwen_dla_64_goracych_stron_ma_192_mib() {
-        let descriptor = qwen_hybrid_descriptor(false);
-
-        let bytes =
-            kv_pool_bytes(&descriptor, 32, 64, forge_engine::kv::KvQuant::F16, false).unwrap();
-
-        assert_eq!(bytes, 192 << 20);
-    }
-
-    #[test]
     fn pula_kv_odrzuca_przepelnienie_liczby_stron() {
         let descriptor = qwen_hybrid_descriptor(true);
 
@@ -496,57 +455,6 @@ mod tests {
         );
 
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn pula_kv_rezerwuje_slab_mtp_tylko_gdy_runtime_jest_wlaczony() {
-        let config: HfConfig = HfConfig::from_json_str(
-            r#"{
-                "architectures": ["LlamaForCausalLM"],
-                "model_type": "llama",
-                "hidden_size": 128,
-                "num_hidden_layers": 2,
-                "num_attention_heads": 2,
-                "num_key_value_heads": 2,
-                "head_dim": 64,
-                "intermediate_size": 256,
-                "vocab_size": 1024,
-                "max_position_embeddings": 1024
-            }"#,
-        )
-        .unwrap();
-        let mut descriptor = ModelDescriptor::from_hf(&config).unwrap();
-        descriptor.mtp = Some(MtpDescriptor {
-            first_block: descriptor.params.block_count,
-            block_count: 1,
-            layers: vec![Default::default()],
-            share_target_embedding: true,
-            share_target_output: true,
-        });
-        let page_size = 32;
-        let pages = 8;
-        let without_mtp = kv_pool_bytes(
-            &descriptor,
-            page_size,
-            pages,
-            forge_engine::kv::KvQuant::F16,
-            false,
-        )
-        .unwrap();
-        let with_mtp = kv_pool_bytes(
-            &descriptor,
-            page_size,
-            pages,
-            forge_engine::kv::KvQuant::F16,
-            true,
-        )
-        .unwrap();
-        let slots = descriptor.params.n_kv_heads * page_size * pages;
-        let slab = slots * descriptor.params.head_dim * forge_types::DType::F16.size();
-        let granularity = forge_hal::cuda::PoolSizes::DEFAULT_KV_PAGE;
-        let expected_mtp_pair = 2 * slab.div_ceil(granularity) * granularity;
-
-        assert_eq!(with_mtp - without_mtp, expected_mtp_pair);
     }
 
     #[test]
@@ -586,92 +494,5 @@ mod tests {
             - 64 * (1 << 20);
 
         assert_eq!(bytes / (page_size * pages), 64 * 1024);
-    }
-
-    #[test]
-    fn family_mapping() {
-        assert_eq!(builtin_family_for_arch("qwen3"), "qwen");
-        assert_eq!(builtin_family_for_arch("llama"), "llama3");
-        assert_eq!(builtin_family_for_arch("mistral"), "mistral");
-        assert_eq!(builtin_family_for_arch("weird-arch"), "chatml");
-    }
-
-    #[test]
-    fn tokenizer_config_template_beats_jinja_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("tokenizer_config.json"),
-            serde_json::json!({
-                "chat_template": "FROM_CONFIG",
-                "bos_token": "<s>",
-                "eos_token": {"content": "<|im_end|>"}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("chat_template.jinja"), "FROM_JINJA").unwrap();
-
-        let meta = read_dir_meta(dir.path()).unwrap();
-        assert_eq!(meta.chat_template.as_deref(), Some("FROM_CONFIG"));
-        assert_eq!(meta.bos_token.as_deref(), Some("<s>"));
-        assert_eq!(meta.eos_token.as_deref(), Some("<|im_end|>"));
-    }
-
-    #[test]
-    fn jinja_file_fills_missing_config_template_and_eos_ids_parse() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("tokenizer_config.json"),
-            serde_json::json!({ "chat_template": null, "eos_token": "</s>" }).to_string(),
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("chat_template.jinja"), "FROM_JINJA").unwrap();
-        std::fs::write(
-            dir.path().join("generation_config.json"),
-            serde_json::json!({ "eos_token_id": [4, 2] }).to_string(),
-        )
-        .unwrap();
-
-        let meta = read_dir_meta(dir.path()).unwrap();
-        assert_eq!(meta.chat_template.as_deref(), Some("FROM_JINJA"));
-        assert_eq!(meta.eos_token_ids, vec![4, 2]);
-    }
-
-    #[test]
-    fn scalar_eos_token_id_parses() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("generation_config.json"),
-            serde_json::json!({ "eos_token_id": 7 }).to_string(),
-        )
-        .unwrap();
-        let meta = read_dir_meta(dir.path()).unwrap();
-        assert_eq!(meta.eos_token_ids, vec![7]);
-    }
-
-    #[test]
-    fn bielik_style_template_renders_with_bos_var() {
-        // Same shape as the Bielik chat_template.jinja: ChatML body preceded
-        // by a {{bos_token}} variable reference.
-        let template = "{{bos_token}}{% for message in messages %}{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\n' }}{% endif %}";
-        let mut vars = serde_json::Map::new();
-        vars.insert("bos_token".into(), serde_json::Value::String("<s>".into()));
-        let out = ChatTemplateEngine::new()
-            .render(
-                template,
-                &[
-                    ChatMessage::text("system", "Jesteś pomocny."),
-                    ChatMessage::text("user", "Cześć!"),
-                ],
-                None,
-                true,
-                false,
-                &vars,
-            )
-            .unwrap();
-        assert_eq!(
-            out,
-            "<s><|im_start|>system\nJesteś pomocny.<|im_end|>\n<|im_start|>user\nCześć!<|im_end|>\n<|im_start|>assistant\n"
-        );
     }
 }

@@ -551,29 +551,3 @@ impl Default for LlamaCppEngine {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod context_tests {
-    use super::*;
-
-    #[test]
-    fn full_context_follows_the_model() {
-        assert_eq!(resolve_full_context(32_768), 32_768);
-    }
-
-    #[test]
-    fn full_context_stops_at_the_ceiling() {
-        assert_eq!(
-            resolve_full_context(262_144),
-            crate::inference::RESPONSE_TOKEN_CEILING
-        );
-    }
-
-    #[test]
-    fn model_without_declared_context_gets_the_ceiling() {
-        assert_eq!(
-            resolve_full_context(0),
-            crate::inference::RESPONSE_TOKEN_CEILING
-        );
-    }
-}

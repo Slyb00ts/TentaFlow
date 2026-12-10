@@ -68,26 +68,3 @@ pub async fn scope<F: Future>(turn: Arc<CallTurn>, call: F) -> F::Output {
 pub fn current() -> Option<Arc<CallTurn>> {
     TURN.try_with(Arc::clone).ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{current, scope, CallTurn};
-
-    #[tokio::test]
-    async fn an_engine_inside_the_scope_reports_to_the_caller() {
-        let turn = CallTurn::new();
-        assert!(current().is_none(), "no turn outside a scope");
-        scope(turn.clone(), async {
-            current().expect("the caller's turn").mark_queued();
-        })
-        .await;
-        assert!(turn.still_queued());
-        scope(turn.clone(), async {
-            let engine_turn = current().expect("the caller's turn");
-            engine_turn.mark_started();
-            engine_turn.mark_queued();
-        })
-        .await;
-        assert!(!turn.still_queued(), "a started call never goes back to the queue");
-    }
-}

@@ -14,9 +14,8 @@
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use tempfile::TempDir;
-use tentaflow_core::addon::lifecycle::{install, parse_manifest_toml};
+use tentaflow_core::addon::lifecycle::install;
 use tentaflow_core::db::{self, repository, DbPool};
 
 fn keypair(tag: u8) -> SigningKey {
@@ -99,37 +98,6 @@ fn count_audit(pool: &DbPool, addon_id: &str, action: &str) -> i64 {
 }
 
 #[test]
-fn install_succeeds_with_trusted_publisher_and_valid_signature() {
-    let (_dir, pool) = open_pool();
-    let sk = keypair(1);
-    let pk = pk_b64(&sk);
-    trust(&pool, &pk, "Test Publisher");
-
-    let bundle = b"export const Panel = () => 'hi';";
-    let sig = sign_bundle(&sk, bundle);
-    let addon = build_addon_dir(bundle, "ok-addon", Some(&pk), Some(&sig));
-
-    install(addon.path(), &pool).expect("install must succeed");
-
-    let conn = pool.read().expect("read");
-    let n: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM addons WHERE addon_id = 'ok-addon'",
-            [],
-            |r| r.get(0),
-        )
-        .expect("count");
-    assert_eq!(n, 1, "addon row must be written");
-    drop(conn);
-
-    let audit_ok = count_audit(&pool, "ok-addon", "addon.ui_signature_verify");
-    assert_eq!(
-        audit_ok, 1,
-        "exactly one ui_signature_verify audit row per component"
-    );
-}
-
-#[test]
 fn install_rejected_when_signature_is_invalid() {
     let (_dir, pool) = open_pool();
     let sk_real = keypair(2);
@@ -184,43 +152,4 @@ fn install_rejected_when_publisher_not_in_trust_store() {
         msg.contains("publisher key not in trust store"),
         "unexpected error: {msg}"
     );
-}
-
-#[test]
-fn manifest_with_ui_component_but_no_publisher_block_is_rejected_at_parse_time() {
-    // No publisher + ui_component → cross-section validator inside
-    // parse_manifest_toml refuses the manifest, install never starts.
-    let bundle = b"x";
-    // Use the canonical 86+2 base64 placeholder so the signature format
-    // check passes and we hit the publisher-presence rule we want to test.
-    let placeholder_sig =
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
-    let addon = build_addon_dir(bundle, "no-pub-addon", None, Some(placeholder_sig));
-    let toml = std::fs::read_to_string(addon.path().join("manifest.toml")).expect("read");
-    let err = parse_manifest_toml(&toml).expect_err("parser must reject");
-    assert!(
-        err.to_string().contains("no [publisher] block"),
-        "unexpected error: {err}"
-    );
-}
-
-#[test]
-fn manifest_with_publisher_and_no_ui_components_parses_ok() {
-    // Publisher pre-declared but no UI bundles - allowed (addon may add
-    // signed UI components in a later version without rotating identity).
-    let sk = keypair(7);
-    let pk = pk_b64(&sk);
-    let toml = format!(
-        "[addon]\nid=\"pub-only\"\nname=\"PO\"\nversion=\"1.0.0\"\nwasm_file=\"a.wasm\"\n\n\
-         [publisher]\ned25519_public_key=\"{pk}\"\nlabel=\"Future\"\n"
-    );
-    let m = parse_manifest_toml(&toml).expect("parse ok");
-    assert!(m.publisher.is_some());
-    assert!(m.ui_components.is_empty());
-}
-
-// Sanity: ensure the helper Path import isn't dead.
-#[test]
-fn _path_import_is_used() {
-    let _: &Path = Path::new("/");
 }

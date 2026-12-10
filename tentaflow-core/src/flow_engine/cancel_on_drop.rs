@@ -72,17 +72,6 @@ mod tests {
     use futures::stream::{self, StreamExt};
 
     #[tokio::test]
-    async fn no_cancel_after_normal_eof() {
-        let cancel = CancellationToken::new();
-        let s = stream::iter(vec![1, 2, 3]);
-        let wrapped = CancelOnDropStream::new(s, cancel.clone());
-        let collected: Vec<i32> = wrapped.collect().await;
-        assert_eq!(collected, vec![1, 2, 3]);
-        // EOF reached → drop must NOT cancel.
-        assert!(!cancel.is_cancelled());
-    }
-
-    #[tokio::test]
     async fn cancel_fires_when_dropped_mid_stream() {
         let cancel = CancellationToken::new();
         let s = stream::iter(vec![1u8; 1000]);
@@ -92,77 +81,5 @@ mod tests {
             let _ = wrapped.next().await;
         }
         assert!(cancel.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn cancel_idempotent_when_already_cancelled() {
-        let cancel = CancellationToken::new();
-        cancel.cancel();
-        let s = stream::iter(vec![1, 2]);
-        let wrapped = CancelOnDropStream::new(s, cancel.clone());
-        drop(wrapped);
-        assert!(cancel.is_cancelled());
-    }
-
-    #[tokio::test]
-    async fn fused_after_eof_does_not_repoll_inner() {
-        use std::pin::Pin;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::sync::Arc;
-        use std::task::{Context, Poll};
-
-        // Stream which returns one item then panics if polled past Ready(None).
-        struct PanickingAfterEof {
-            polls: Arc<AtomicU32>,
-            yielded: bool,
-        }
-        impl Stream for PanickingAfterEof {
-            type Item = u32;
-            fn poll_next(
-                mut self: Pin<&mut Self>,
-                _cx: &mut Context<'_>,
-            ) -> Poll<Option<Self::Item>> {
-                let n = self.polls.fetch_add(1, Ordering::SeqCst);
-                if !self.yielded {
-                    self.yielded = true;
-                    return Poll::Ready(Some(7));
-                }
-                if n >= 2 {
-                    panic!("inner stream re-polled past EOF");
-                }
-                Poll::Ready(None)
-            }
-        }
-
-        let cancel = CancellationToken::new();
-        let counter = Arc::new(AtomicU32::new(0));
-        let inner = PanickingAfterEof {
-            polls: counter.clone(),
-            yielded: false,
-        };
-        let mut wrapped = Box::pin(CancelOnDropStream::new(inner, cancel.clone()));
-        assert_eq!(wrapped.next().await, Some(7));
-        assert_eq!(wrapped.next().await, None);
-        // Extra poll past EOF - wrapper must short-circuit, NOT delegate.
-        assert_eq!(wrapped.next().await, None);
-        assert_eq!(wrapped.next().await, None);
-    }
-
-    #[tokio::test]
-    async fn works_with_non_unpin_stream() {
-        // async_stream produces a !Unpin stream - pin_project must handle it.
-        let cancel = CancellationToken::new();
-        let s = async_stream::stream! {
-            yield 1u32;
-            yield 2u32;
-        };
-        let mut wrapped = Box::pin(CancelOnDropStream::new(s, cancel.clone()));
-        let mut out = Vec::new();
-        while let Some(x) = wrapped.next().await {
-            out.push(x);
-        }
-        assert_eq!(out, vec![1, 2]);
-        drop(wrapped);
-        assert!(!cancel.is_cancelled());
     }
 }

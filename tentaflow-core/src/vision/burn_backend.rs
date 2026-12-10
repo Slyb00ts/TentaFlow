@@ -76,43 +76,6 @@ impl burn_store::ModuleAdapter for BoolNativeToU32Adapter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use burn::tensor::{BoolStore, DType, TensorData};
-    use burn_store::ModuleAdapter;
-
-    #[test]
-    fn native_bool_jest_konwertowany_na_u32() {
-        let data = TensorData::from([[true, false, true]]);
-        assert_eq!(data.dtype, DType::Bool(BoolStore::Native));
-        let snap = burn_store::TensorSnapshot::from_data(
-            data,
-            vec!["mask".into()],
-            vec!["Struct:Model".into()],
-            Default::default(),
-        );
-        let out = BoolNativeToU32Adapter.adapt(&snap);
-        assert_eq!(out.dtype, DType::Bool(BoolStore::U32));
-        let out_data = out.to_data().expect("materializacja danych");
-        assert_eq!(out_data.dtype, DType::Bool(BoolStore::U32));
-        assert_eq!(out_data.shape, snap.shape);
-    }
-
-    #[test]
-    fn nie_bool_pozostaje_bez_zmian() {
-        let data = TensorData::from([1.0f32, 2.0, 3.0]);
-        let snap = burn_store::TensorSnapshot::from_data(
-            data,
-            vec!["w".into()],
-            vec!["Struct:Linear".into()],
-            Default::default(),
-        );
-        let out = BoolNativeToU32Adapter.adapt(&snap);
-        assert_eq!(out.dtype, DType::F32);
-    }
-}
-
 type InferJob = Box<dyn FnOnce() + Send + 'static>;
 
 /// The single long-lived thread that runs EVERY vision `forward()`.

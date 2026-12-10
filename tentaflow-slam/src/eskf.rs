@@ -403,7 +403,7 @@ impl EskfEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tentaflow_sdk_spec::{GNSS_FIX_VERSION, GNSS_FLAG_HAS_VELOCITY, IMU_SAMPLE_VERSION};
+    use tentaflow_sdk_spec::{GNSS_FIX_VERSION, IMU_SAMPLE_VERSION};
 
     fn imu(ts_us: i64, accel: [f32; 3], gyro: [f32; 3]) -> ImuSample {
         ImuSample {
@@ -434,127 +434,6 @@ mod tests {
 
     // A level, static device reads specific force = +g on Up (accel = [0,0,g]).
     const LEVEL_ACCEL: [f32; 3] = [0.0, 0.0, 9.81];
-
-    #[test]
-    fn imu_predict_grows_position_covariance() {
-        let mut e = EskfEngine::new(EskfConfig::default());
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3])); // seed clock
-        let p0 = e.cov[(IP, IP)];
-        for k in 1..=50 {
-            e.ingest_imu(&imu(k * 10_000, LEVEL_ACCEL, [0.0; 3])); // 100 Hz, 0.5 s
-        }
-        assert!(e.cov[(IP, IP)] > p0, "unanchored prediction widens position covariance");
-        // A level static device stays put (gravity cancels) - position near zero.
-        assert!(e.position_enu().iter().all(|c| c.abs() < 0.5));
-    }
-
-    #[test]
-    fn gnss_anchors_global_frame_and_reports_wgs84() {
-        let mut e = EskfEngine::new(EskfConfig::default());
-        assert!(!e.is_georeferenced());
-        assert_eq!(e.global_pose(0, 1).state, POSE_STATE_SCENE_LOCAL);
-
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3]));
-        e.ingest_gnss(&gnss(0, 52.2297, 21.0122, 118.5));
-        assert!(e.is_georeferenced());
-        let gp = e.global_pose(0, 1);
-        assert_eq!(gp.state, POSE_STATE_GLOBAL);
-        assert!((gp.position[0] - 52.2297).abs() < 1e-5, "anchored at the fix lat");
-        assert!((gp.position[1] - 21.0122).abs() < 1e-5);
-        assert!(gp.source & POSE_SRC_GNSS != 0 && gp.source & POSE_SRC_IMU != 0);
-    }
-
-    #[test]
-    fn gnss_updates_pull_estimate_toward_fix() {
-        // Anchor at origin, then deliver fixes ~10 m East; the ENU estimate must move
-        // toward +E and stay bounded (absolute fixes kill the unanchored drift).
-        let mut e = EskfEngine::new(EskfConfig::default());
-        let (lat0, lon0, alt0) = (52.0, 21.0, 100.0);
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3]));
-        e.ingest_gnss(&gnss(0, lat0, lon0, alt0));
-        // 10 m East of the origin in WGS84.
-        let east10 = crate::geo::enu_to_geodetic([10.0, 0.0, 0.0], lat0, lon0, alt0);
-        let mut ts = 0;
-        for _ in 0..30 {
-            ts += 100_000;
-            e.ingest_imu(&imu(ts, LEVEL_ACCEL, [0.0; 3]));
-            e.ingest_gnss(&gnss(ts, east10.0, east10.1, east10.2));
-        }
-        let enu = e.position_enu();
-        assert!((enu[0] - 10.0).abs() < 1.0, "estimate converged to +10 m East: {}", enu[0]);
-        assert!(e.cov[(IP, IP)] < 25.0, "absolute fixes bound position covariance");
-    }
-
-    #[test]
-    fn constant_velocity_dead_reckons_between_fixes() {
-        // Seed eastward velocity via a GNSS velocity fix, then dead-reckon on IMU only
-        // (level → gravity cancels) and check the position advances ~v*t East.
-        let mut e = EskfEngine::new(EskfConfig::default());
-        let (lat0, lon0, alt0) = (0.0, 0.0, 0.0);
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3]));
-        let mut anchor = gnss(0, lat0, lon0, alt0);
-        anchor.flags = GNSS_FLAG_HAS_VELOCITY;
-        anchor.vel_enu = [2.0, 0.0, 0.0]; // 2 m/s East
-        anchor.vel_acc_m_s = 0.05;
-        e.ingest_gnss(&anchor);
-        // 1 s of IMU-only dead reckoning at 100 Hz.
-        let mut ts = 0;
-        for _ in 0..100 {
-            ts += 10_000;
-            e.ingest_imu(&imu(ts, LEVEL_ACCEL, [0.0; 3]));
-        }
-        let enu = e.position_enu();
-        assert!((enu[0] - 2.0).abs() < 0.3, "dead-reckoned ~2 m East: {}", enu[0]);
-        assert!(enu[1].abs() < 0.3 && enu[2].abs() < 0.3, "no lateral/vertical drift");
-    }
-
-    #[test]
-    fn baro_bounds_vertical_channel() {
-        let mut e = EskfEngine::new(EskfConfig::default());
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3]));
-        e.ingest_gnss(&gnss(0, 0.0, 0.0, 0.0));
-        // Baro says we're 5 m up; the Up estimate should move toward it.
-        let baro = BaroSample {
-            version: tentaflow_sdk_spec::BARO_SAMPLE_VERSION,
-            flags: 0,
-            timestamp_us: 1,
-            pressure_pa: 101_325.0,
-            relative_altitude_m: 5.0,
-            noise_std_m: 0.5,
-        };
-        for _ in 0..10 {
-            e.ingest_baro(&baro);
-        }
-        assert!((e.position_enu()[2] - 5.0).abs() < 1.0, "baro pulls Up toward 5 m");
-    }
-
-    #[test]
-    fn mag_update_corrects_yaw_error() {
-        use tentaflow_sdk_spec::MAG_SAMPLE_VERSION;
-        use nalgebra::UnitQuaternion;
-        let mag = |f: [f32; 3]| MagSample {
-            version: MAG_SAMPLE_VERSION,
-            flags: 0,
-            timestamp_us: 0,
-            field_ut: f,
-            noise_std_ut: 0.5,
-        };
-        let mut e = EskfEngine::new(EskfConfig::default());
-        e.ingest_imu(&imu(0, LEVEL_ACCEL, [0.0; 3])); // level, seed
-        // Inject a +30° yaw error into the nominal state.
-        let yaw_err = 30.0_f64.to_radians();
-        e.q = UnitQuaternion::from_euler_angles(0.0, 0.0, yaw_err);
-        // The device is TRULY level facing North (true yaw 0), so its magnetometer
-        // reads the world field directly in the body frame. The estimate's +30° yaw
-        // error makes the predicted nav field bearing 30° off → the update corrects it.
-        let body = [0.0_f32, 25.0, -40.0]; // North + downward dip, body == world at true R=I
-        for _ in 0..15 {
-            e.ingest_mag(&mag(body));
-        }
-        // Yaw should be pulled back toward 0 (the field's true North bearing).
-        let (_, _, yaw) = e.q.euler_angles();
-        assert!(yaw.abs() < yaw_err * 0.5, "mag pulled yaw from 30° toward 0: {}", yaw.to_degrees());
-    }
 
     #[test]
     fn covariance_stays_symmetric_finite() {

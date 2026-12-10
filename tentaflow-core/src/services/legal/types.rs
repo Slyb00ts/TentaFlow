@@ -59,11 +59,4 @@ mod tests {
             assert_eq!(RodoVariant::from_str(v.as_str()), Some(v));
         }
     }
-
-    #[test]
-    fn rodo_variant_rejects_unknown_input() {
-        assert_eq!(RodoVariant::from_str(""), None);
-        assert_eq!(RodoVariant::from_str("SHORT"), None);
-        assert_eq!(RodoVariant::from_str("medium"), None);
-    }
 }

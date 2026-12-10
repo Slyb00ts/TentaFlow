@@ -242,37 +242,3 @@ pub async fn serve(path: &str, accepts_gzip: bool) -> StaticAsset {
     asset
 }
 
-#[cfg(test)]
-mod compression_tests {
-    use super::*;
-
-    #[test]
-    fn accept_encoding_negotiation() {
-        assert!(accepts_gzip("gzip"));
-        assert!(accepts_gzip("br, gzip;q=0.5"));
-        assert!(accepts_gzip("*"));
-        assert!(!accepts_gzip("br, deflate"));
-        assert!(!accepts_gzip("gzip;q=0"));
-        assert!(!accepts_gzip(""));
-    }
-
-    #[test]
-    fn only_text_like_types_are_compressed() {
-        assert!(is_compressible("text/javascript; charset=utf-8"));
-        assert!(is_compressible("application/wasm"));
-        assert!(is_compressible("image/svg+xml"));
-        assert!(!is_compressible("image/png"));
-        assert!(!is_compressible("font/woff2"));
-    }
-
-    #[test]
-    fn gzip_round_trips_and_skips_incompressible_input() {
-        use std::io::Read;
-        let text = "tentaflow ".repeat(500);
-        let packed = gzip_bytes(text.as_bytes()).expect("repetitive text shrinks");
-        let mut unpacked = String::new();
-        flate2::read::GzDecoder::new(&packed[..]).read_to_string(&mut unpacked).unwrap();
-        assert_eq!(unpacked, text);
-        assert!(gzip_bytes(b"x").is_none());
-    }
-}

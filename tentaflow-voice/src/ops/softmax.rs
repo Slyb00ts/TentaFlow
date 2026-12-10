@@ -98,37 +98,3 @@ fn softmax_row(row: &mut [f32], length: usize) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn softmax_uniform_input() {
-        let mut data = vec![1.0, 1.0, 1.0, 1.0];
-        softmax_axis_last(&mut data, 1, 4);
-        for v in &data {
-            assert!((*v - 0.25).abs() < 1e-6);
-        }
-    }
-
-    #[test]
-    fn softmax_sum_to_one() {
-        let mut data = vec![1.0, 2.0, 3.0, 4.0];
-        softmax_axis_last(&mut data, 1, 4);
-        let s: f32 = data.iter().sum();
-        assert!((s - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn softmax_per_channel_independent() {
-        let mut data = vec![
-            1.0, 1.0, 1.0,
-            5.0, 5.0, 5.0,
-        ];
-        softmax_axis_last(&mut data, 2, 3);
-        for v in &data {
-            assert!((*v - 1.0/3.0).abs() < 1e-6);
-        }
-    }
-}

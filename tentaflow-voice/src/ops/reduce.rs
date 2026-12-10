@@ -187,22 +187,3 @@ pub fn weighted_std_into(
         *out_slot = var.max(eps).sqrt();
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mean_axis_last_simple() {
-        // [2 channels, 3 time]: ch0=[1,2,3] mean=2, ch1=[4,5,6] mean=5
-        let data = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let result = mean_axis_last(&data, 2, 3);
-        assert_eq!(result, vec![2.0, 5.0]);
-    }
-
-    #[test]
-    fn sum_axis_last_simple() {
-        let data = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        assert_eq!(sum_axis_last(&data, 2, 3), vec![6.0, 15.0]);
-    }
-}

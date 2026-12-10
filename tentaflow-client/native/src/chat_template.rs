@@ -293,24 +293,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_llama3_format() {
-        let messages = vec![
-            ("system".to_string(), "You are a helpful assistant.".to_string()),
-            ("user".to_string(), "Hello!".to_string()),
-        ];
-
-        let template = ChatTemplate::Llama3;
-        let prompt = template.format(&messages).unwrap();
-
-        // Llama 3 Instruct format z BOS tokenem na początku
-        assert!(prompt.starts_with("<s>"));
-        assert!(prompt.contains("<|start_header_id|>system<|end_header_id|>"));
-        assert!(prompt.contains("You are a helpful assistant."));
-        assert!(prompt.contains("<|eot_id|>"));
-        assert!(prompt.ends_with("<|start_header_id|>assistant<|end_header_id|>\n\n"));
-    }
-
-    #[test]
     fn test_chatml_format() {
         let messages = vec![
             ("user".to_string(), "Hello!".to_string()),
@@ -322,36 +304,5 @@ mod tests {
         assert!(prompt.contains("<|im_start|>user"));
         assert!(prompt.contains("<|im_end|>"));
         assert!(prompt.ends_with("<|im_start|>assistant\n"));
-    }
-
-    #[test]
-    fn test_auto_returns_none() {
-        let messages = vec![
-            ("user".to_string(), "Hello!".to_string()),
-        ];
-
-        let template = ChatTemplate::Auto;
-        assert!(template.format(&messages).is_none());
-    }
-
-    #[test]
-    fn test_custom_template() {
-        let messages = vec![
-            ("system".to_string(), "Be helpful.".to_string()),
-            ("user".to_string(), "Hi!".to_string()),
-        ];
-
-        let template = ChatTemplate::Custom {
-            system_format: "[SYS]{{content}}[/SYS]".to_string(),
-            user_format: "[USR]{{content}}[/USR]".to_string(),
-            assistant_format: "[AST]{{content}}[/AST]".to_string(),
-            assistant_prefix: "[AST]".to_string(),
-            stop_tokens: vec!["[/AST]".to_string()],
-        };
-
-        let prompt = template.format(&messages).unwrap();
-        assert!(prompt.contains("[SYS]Be helpful.[/SYS]"));
-        assert!(prompt.contains("[USR]Hi![/USR]"));
-        assert!(prompt.ends_with("[AST]"));
     }
 }

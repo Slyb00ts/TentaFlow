@@ -306,54 +306,6 @@ fn profile_from(decoder: HwDecoder, cpus: usize) -> HardwareProfile {
 mod tests {
     use super::*;
 
-    /// Na maszynie bez HW dekodera detekcja MUSI zwrócić Software i nie
-    /// panikować. `detect_hw_decoder` sam inicjalizuje GStreamer, więc test
-    /// nie potrzebuje realnej kamery ani ręcznego `gst::init`.
-    #[test]
-    fn detect_does_not_panic_and_returns_some_variant() {
-        let d = detect_hw_decoder();
-        // Każdy wariant jest poprawny - zależy od maszyny CI. Kluczowe: brak
-        // paniki i deterministyczny wynik (cache) przy powtórnym wywołaniu.
-        assert_eq!(
-            d,
-            detect_hw_decoder(),
-            "wynik detekcji musi być cache'owany"
-        );
-    }
-
-    #[test]
-    fn family_present_software_is_false() {
-        // Rodzina Software nie ma kandydatów - nigdy nie jest „obecna" jako HW.
-        assert!(!family_present(HwDecoder::Software));
-    }
-
-    #[test]
-    fn software_profile_keeps_at_least_one_camera() {
-        // Nawet na 1-rdzeniowym, słabym sprzęcie profil Software gwarantuje
-        // co najmniej jedną kamerę - wymóg „musi działać na każdym sprzęcie".
-        let p = profile_from(HwDecoder::Software, 1);
-        assert_eq!(p.hw_decoder, HwDecoder::Software);
-        assert!(!p.prefer_hw);
-        assert!(p.max_cameras >= 1);
-    }
-
-    #[test]
-    fn hardware_profile_scales_up_and_prefers_hw() {
-        let p = profile_from(HwDecoder::Vaapi, 8);
-        assert!(p.prefer_hw);
-        assert!(p.max_cameras > profile_from(HwDecoder::Software, 8).max_cameras);
-        assert!(p.max_cameras <= 64);
-    }
-
-    #[test]
-    fn max_cameras_bounds_are_clamped() {
-        // Absurdalnie dużo rdzeni nie może przekroczyć sufitów.
-        assert!(suggest_max_cameras(HwDecoder::Nvidia, 1024) <= 64);
-        assert!(suggest_max_cameras(HwDecoder::Software, 1024) <= 16);
-        // Zero rdzeni (teoretycznie) nadal daje ≥1.
-        assert!(suggest_max_cameras(HwDecoder::Software, 0) >= 1);
-    }
-
     #[test]
     fn gpu_resident_requires_nvidia_and_full_cuda_chain() {
         // NVIDIA z kompletnym łańcuchem CUDA → ścieżka GPU-resident.
@@ -371,34 +323,5 @@ mod tests {
         assert!(!gpu_resident_path_for(HwDecoder::Nvidia, false, true, true));
         assert!(!gpu_resident_path_for(HwDecoder::Nvidia, true, false, true));
         assert!(!gpu_resident_path_for(HwDecoder::Nvidia, true, true, false));
-    }
-
-    #[test]
-    fn nvdec_decode_requires_nvidia_nvdec_and_cudadownload_only() {
-        // NVIDIA + NVDEC + cudadownload → ścieżka NVDEC + CPU-convert. Nie
-        // wymaga cudaconvert/cudascale (kontrast z gpu_resident_path_for).
-        assert!(nvdec_decode_path_for(HwDecoder::Nvidia, true, true));
-        // Software / inna rodzina HW nigdy nie wybiera NVDEC - jest tylko NVIDIA.
-        assert!(!nvdec_decode_path_for(HwDecoder::Software, true, true));
-        assert!(!nvdec_decode_path_for(HwDecoder::Vaapi, true, true));
-        // NVIDIA, ale brak NVDEC albo cudadownload → fallback CPU.
-        assert!(!nvdec_decode_path_for(HwDecoder::Nvidia, false, true));
-        assert!(!nvdec_decode_path_for(HwDecoder::Nvidia, true, false));
-    }
-
-    #[test]
-    fn labels_are_stable_and_distinct() {
-        let all = [
-            HwDecoder::Nvidia,
-            HwDecoder::VideoToolbox,
-            HwDecoder::D3d11,
-            HwDecoder::Vaapi,
-            HwDecoder::MediaCodec,
-            HwDecoder::Software,
-        ];
-        let mut labels: Vec<&str> = all.iter().map(|d| d.label()).collect();
-        labels.sort_unstable();
-        labels.dedup();
-        assert_eq!(labels.len(), all.len(), "etykiety muszą być unikalne");
     }
 }

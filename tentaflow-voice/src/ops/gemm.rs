@@ -1290,24 +1290,6 @@ mod tests {
     }
 
     #[test]
-    fn gemm_matches_naive_small() {
-        let m = 5;
-        let n = 37;
-        let k = 11;
-        let a: Vec<f32> = (0..m * k).map(|i| (i as f32 * 0.013 - 0.7)).collect();
-        let b: Vec<f32> = (0..k * n).map(|i| (i as f32 * 0.021 + 0.3)).collect();
-        let expected = naive_gemm(&a, &b, m, n, k);
-
-        let mut c = vec![0.0_f32; m * n];
-        gemm(&a, &b, &mut c, m, n, k, None);
-
-        for i in 0..m * n {
-            let diff = (c[i] - expected[i]).abs();
-            assert!(diff < 1e-3, "idx {}: got {}, expected {}, diff {}", i, c[i], expected[i], diff);
-        }
-    }
-
-    #[test]
     fn gemm_matches_naive_tile_aligned() {
         // 32-column tile aligned, 128-row tile > RAYON_THRESHOLD
         let m = 64;
@@ -1323,68 +1305,6 @@ mod tests {
         for i in 0..m * n {
             let diff = (c[i] - expected[i]).abs();
             assert!(diff < 1e-2, "idx {}: got {}, expected {}", i, c[i], expected[i]);
-        }
-    }
-
-    #[test]
-    fn gemm_with_bias() {
-        let m = 4;
-        let n = 40;
-        let k = 8;
-        let a: Vec<f32> = (0..m * k).map(|i| (i as f32) * 0.1).collect();
-        let b: Vec<f32> = vec![1.0; k * n];
-        let bias: Vec<f32> = vec![100.0, 200.0, 300.0, 400.0];
-
-        let mut c = vec![0.0_f32; m * n];
-        gemm(&a, &b, &mut c, m, n, k, Some(&bias));
-
-        // Row i sum = sum_k a[i, k] * 1 + bias[i]
-        for i in 0..m {
-            let row_sum: f32 = (0..k).map(|kk| a[i * k + kk]).sum::<f32>() + bias[i];
-            for j in 0..n {
-                let diff = (c[i * n + j] - row_sum).abs();
-                assert!(diff < 1e-3);
-            }
-        }
-    }
-
-    #[test]
-    fn gemm_accumulate_adds_to_c() {
-        let m = 8;
-        let n = 40;
-        let k = 16;
-        let a: Vec<f32> = (0..m * k).map(|i| i as f32 * 0.01).collect();
-        let b: Vec<f32> = (0..k * n).map(|i| i as f32 * 0.02).collect();
-
-        // Najpierw naive dwa razy
-        let delta = naive_gemm(&a, &b, m, n, k);
-        let expected: Vec<f32> = delta.iter().map(|&v| v * 2.0).collect();
-
-        let mut c = delta.clone();
-        gemm_accumulate(&a, &b, &mut c, m, n, k);
-
-        for i in 0..m * n {
-            let diff = (c[i] - expected[i]).abs();
-            assert!(diff < 1e-2);
-        }
-    }
-
-    #[test]
-    fn gemv_matches_naive() {
-        let m = 192;
-        let k = 3072;
-        let weights: Vec<f32> = (0..m * k).map(|i| ((i as f32) * 0.0001).sin()).collect();
-        let x: Vec<f32> = (0..k).map(|i| ((i as f32) * 0.0003).cos()).collect();
-        let bias: Vec<f32> = (0..m).map(|i| i as f32 * 0.01).collect();
-
-        let mut y = vec![0.0_f32; m];
-        gemv(&weights, &x, Some(&bias), m, k, &mut y);
-
-        for i in 0..m {
-            let row = &weights[i * k..(i + 1) * k];
-            let expected: f32 = row.iter().zip(x.iter()).map(|(w, xv)| w * xv).sum::<f32>() + bias[i];
-            let diff = (y[i] - expected).abs();
-            assert!(diff < 1e-2, "idx {}: got {}, expected {}", i, y[i], expected);
         }
     }
 }

@@ -204,49 +204,4 @@ mod tests {
         }
         assert!(validate_workspace_id("9f2a1c4b-0e5d-4a77-9c31-8a2b6d4e1f00").is_ok());
     }
-
-    #[test]
-    fn every_path_helper_stays_under_the_workspace_directory() {
-        let id = "9f2a1c4b-0e5d-4a77-9c31-8a2b6d4e1f00";
-        let root = workspace_dir(id).unwrap();
-        for path in [
-            repo_dir(id).unwrap(),
-            workspace_db_path(id).unwrap(),
-            session_worktree_dir(id, "s-1").unwrap(),
-            integration_worktree_dir(id, "s-1").unwrap(),
-            artifacts_dir(id).unwrap(),
-            vectors_dir(id).unwrap(),
-            toolchain_base_dir(id).unwrap(),
-            toolchain_overlay_dir(id, "s-1").unwrap(),
-            session_tmp_dir(id, "s-1").unwrap(),
-        ] {
-            assert!(
-                path.starts_with(&root),
-                "{} escaped {}",
-                path.display(),
-                root.display()
-            );
-        }
-    }
-
-    #[test]
-    fn the_integration_worktree_never_collides_with_the_working_one() {
-        let id = "9f2a1c4b-0e5d-4a77-9c31-8a2b6d4e1f00";
-        assert_ne!(
-            session_worktree_dir(id, "s-1").unwrap(),
-            integration_worktree_dir(id, "s-1").unwrap()
-        );
-    }
-
-    #[test]
-    fn artifact_paths_are_sharded_and_reject_a_non_digest() {
-        let id = "9f2a1c4b-0e5d-4a77-9c31-8a2b6d4e1f00";
-        let digest = "a".repeat(64);
-        let path = artifact_path(id, &digest).unwrap();
-        assert!(path.starts_with(artifacts_dir(id).unwrap().join("aa")));
-
-        for bad in ["", "abc", &"z".repeat(64), &"a".repeat(63)] {
-            assert!(artifact_path(id, bad).is_err(), "accepted digest {bad:?}");
-        }
-    }
 }

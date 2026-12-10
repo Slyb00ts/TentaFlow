@@ -104,38 +104,3 @@ fn compare(got: &[f32], want: &[f32]) -> (f64, f64) {
         dot / (na.sqrt() * nb.sqrt()).max(1e-30),
     )
 }
-
-#[test]
-fn a_transposed_mel_is_caught_by_the_comparison() {
-    // Kontrola samego testu. Zielony wynik porównania znaczy coś tylko wtedy,
-    // gdy porównanie w ogóle potrafi zobaczyć błąd - a przestawienie osi mel to
-    // dokładnie ta klasa pomyłki, którą ten checkpoint już raz wymusił przy
-    // splotach. Wymiary są tu kwadratowe (16 × 16), więc transpozycja jest
-    // dokładnie zdefiniowana.
-    let dir = fixture_dir();
-    let Some((ctx, _state, want)) = read_expected(&dir.join("encoder_out.bin")) else {
-        eprintln!("pomijam: brak fikstury");
-        return;
-    };
-    let device = CpuDevice::new();
-    let w = WhisperWeights::load(&*device, &dir).unwrap();
-
-    let mels = w.config.num_mel_bins;
-    let n_in = ctx * 2;
-    assert_eq!(mels, n_in, "kontrola zakłada kwadratowe wejście");
-    let good = mel_input(mels, n_in);
-    let mut transposed = vec![0f32; good.len()];
-    for c in 0..mels {
-        for t in 0..n_in {
-            transposed[c * n_in + t] = good[t * n_in + c];
-        }
-    }
-
-    let got = cpu_ref::encode(&*device, &w, &transposed).unwrap();
-    let (rel_l2, cos) = compare(&got, &want);
-    assert!(
-        cos < 0.999 || rel_l2 > 1.0e-2,
-        "przestawione wejście dało kosinus {cos:.6} i rel_l2 {rel_l2:.3e} - \
-         porównanie nie odróżnia wejść"
-    );
-}

@@ -1894,33 +1894,6 @@ impl BridgeSupervisor {
             .values()
             .find_map(|e| e.pumps.get(route_id).map(|p| p.stats.clone()))
     }
-
-    #[cfg(test)]
-    pub(crate) fn connection_of(&self, bridge_id: &str) -> Option<Arc<SharedConnection>> {
-        let st = self.state.lock();
-        st.bridges
-            .iter()
-            .find(|((_, id), _)| id == bridge_id)
-            .and_then(|(_, e)| e.conn.clone())
-    }
-
-    /// Parks `join` as the draining pump of a route (a pump that was told to
-    /// stop and has not ended), to test that no replacement starts over it.
-    #[cfg(test)]
-    pub(crate) fn inject_draining(&self, bridge_id: &str, route_id: &str, join: JoinHandle<()>) {
-        let mut st = self.state.lock();
-        if let Some((_, entry)) = st.bridges.iter_mut().find(|((_, id), _)| id == bridge_id) {
-            entry.draining.insert(route_id.to_string(), join);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn state_of(&self, bridge_id: &str) -> Option<BridgeState> {
-        self.snapshots()
-            .into_iter()
-            .find(|(_, s)| s.bridge_id == bridge_id)
-            .map(|(_, s)| s.state)
-    }
 }
 
 struct PumpEnvParts {
@@ -2056,17 +2029,6 @@ pub fn resume_org(instance_id: &str, org_id: &str) {
     if let Some(supervisor) = registry().get(instance_id) {
         supervisor.resume_org(org_id);
     }
-}
-
-/// Registers a supervisor built by a test as the one of its instance.
-#[cfg(test)]
-pub(crate) fn register_for_test(supervisor: Arc<BridgeSupervisor>) {
-    registry().insert(supervisor.svc.instance_id().to_string(), supervisor);
-}
-
-#[cfg(test)]
-pub(crate) fn unregister_for_test(instance_id: &str) {
-    registry().remove(instance_id);
 }
 
 /// Graceful stop of the node: every supervisor closes its pumps within

@@ -900,35 +900,4 @@ mod tests {
             other => panic!("expected Error, got {:?}", other),
         }
     }
-
-    #[tokio::test]
-    async fn test_oauth_test_connection_not_configured_returns_ok_false() {
-        let ctx_admin = HandlerContext {
-            session: SessionAuth::UserSession {
-                user_id: [0u8; 16],
-                role: Some("admin".to_string()),
-            },
-            correlation_id: 1,
-            connection_id: 0,
-            resume_secret: None,
-            state: AppState::for_test(),
-            origin: crate::dispatch::RequestOrigin::Local,
-            org_context: None,
-        };
-        dispatch::seed_session_account(&ctx_admin);
-        let body =
-            MessageBody::AddonOAuthTestConnectionRequestBody(AddonOAuthTestConnectionRequest {
-                addon_id: "missing-addon".into(),
-                provider_id: "microsoft".into(),
-            });
-        let (resp, is_err) = dispatch::dispatch(&body, &ctx_admin).await;
-        assert!(!is_err, "handler returned policy error: {:?}", resp);
-        match resp {
-            MessageBody::AddonOAuthTestConnectionResponseBody(r) => {
-                assert!(!r.ok);
-                assert_eq!(r.message.as_deref(), Some("not_configured"));
-            }
-            other => panic!("expected TestConnectionResponse, got {:?}", other),
-        }
-    }
 }

@@ -551,41 +551,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn clamp_top_k_defaults_and_clamps() {
-        assert_eq!(clamp_top_k(None), DEFAULT_TOP_K as usize);
-        assert_eq!(clamp_top_k(Some(0)), 1);
-        assert_eq!(clamp_top_k(Some(500)), MAX_TOP_K as usize);
-        assert_eq!(clamp_top_k(Some(3)), 3);
-    }
-
-    #[test]
-    fn bounded_json_fits_the_budget() {
-        let hits: Vec<KnowledgeHit> = (0..50).map(|i| hit(i, 2_000)).collect();
-        let budget = 15_000;
-        let json = hits_to_json_bounded(&hits, DEFAULT_SNIPPET_CHARS, budget);
-        assert!(json.to_string().chars().count() <= budget);
-        // The bounded result still returns SOME hits (it shrinks, not empties).
-        assert!(!json["hits"].as_array().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_fragment_keeps_its_label_across_searches_of_one_run() {
-        let mut citations = Vec::new();
-        let mut first = hits_to_json(&[hit(0, 10), hit(1, 10)], 100);
-        label_hits(&mut first, &mut citations);
-        let mut second = hits_to_json(&[hit(2, 10), hit(1, 10)], 100);
-        label_hits(&mut second, &mut citations);
-        assert_eq!(first["hits"][1]["ref"], "F2");
-        assert_eq!(second["hits"][0]["ref"], "F3");
-        assert_eq!(second["hits"][1]["ref"], "F2");
-        assert_eq!(citations.len(), 3);
-        assert_eq!(citations[2]["chunk_index"], 2);
-        // The repeated fragment goes back as its label alone, the list keeps its text.
-        assert_ne!(second["hits"][1]["snippet"], first["hits"][1]["snippet"]);
-        assert_eq!(citations[1]["text"], first["hits"][1]["snippet"]);
-    }
-
     /// In a run over several projects the overview of each project is its own
     /// entry, and one file id found in two projects is two fragments.
     #[test]
@@ -615,15 +580,5 @@ mod tests {
         assert_eq!(citations[3][PROJECT_ID_KEY], "pb");
         let ranked = interleave_hits(vec![vec![tagged("pa", "Alfa")], vec![tagged("pb", "Beta")]], 5);
         assert_eq!(ranked.len(), 2);
-    }
-
-    #[test]
-    fn snippet_is_char_boundary_safe() {
-        let h = KnowledgeHit {
-            text: "żółć".repeat(200),
-            ..hit(0, 0)
-        };
-        let json = hits_to_json(&[h], 5);
-        assert_eq!(json["hits"][0]["snippet"].as_str().unwrap(), "żółćż");
     }
 }

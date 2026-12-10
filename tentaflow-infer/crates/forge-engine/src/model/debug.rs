@@ -240,44 +240,6 @@ impl Model {
         )
     }
 
-    /// Mierzy zdarzeniami urządzenia pojedynczy serialny chunk prefill.
-    #[doc(hidden)]
-    pub fn debug_prefill_chunk_gpu_ms(
-        &mut self,
-        seq: &mut SeqKv,
-        tokens: &[u32],
-    ) -> Result<(Vec<f32>, f32)> {
-        let start = self.device.create_timing_event()?;
-        let end = self.device.create_timing_event()?;
-        self.device.record_event(&start, &self.stream)?;
-        let logits = self.prefill_chunk(seq, tokens)?;
-        self.device.record_event(&end, &self.stream)?;
-        self.device.synchronize()?;
-        let elapsed = self.device.elapsed_event_ms(&start, &end)?.ok_or_else(|| {
-            ForgeError::Unsupported("urządzenie nie obsługuje zdarzeń czasowych".into())
-        })?;
-        Ok((logits, elapsed))
-    }
-
-    /// Mierzy zdarzeniami urządzenia bezpośredni prefill B2 T32.
-    #[doc(hidden)]
-    pub fn debug_hybrid_prefill_b2_t32_gpu_ms(
-        &mut self,
-        seqs: &mut [&mut SeqKv; 2],
-        tokens: [&[u32]; 2],
-    ) -> Result<([Vec<f32>; 2], f32)> {
-        let start = self.device.create_timing_event()?;
-        let end = self.device.create_timing_event()?;
-        self.device.record_event(&start, &self.stream)?;
-        let logits = self.hybrid_prefill_b2_t32(seqs, tokens)?;
-        self.device.record_event(&end, &self.stream)?;
-        self.device.synchronize()?;
-        let elapsed = self.device.elapsed_event_ms(&start, &end)?.ok_or_else(|| {
-            ForgeError::Unsupported("urządzenie nie obsługuje zdarzeń czasowych".into())
-        })?;
-        Ok((logits, elapsed))
-    }
-
     /// Zwraca sumę logicznych rozmiarów dedykowanego scratchu prefill B2.
     #[doc(hidden)]
     pub fn debug_hybrid_prefill_b2_scratch_bytes(&self) -> usize {
@@ -338,175 +300,6 @@ impl Model {
                 .sum::<usize>()
     }
 
-    /// Sprawdza osobny bufor `z` i potrójną projekcję scratchu prefill.
-    #[doc(hidden)]
-    #[cfg(feature = "test-hooks")]
-    pub fn debug_hybrid_prefill_triplet_contract(&mut self, cap: usize) -> Result<()> {
-        if !matches!(cap, 32 | 128) {
-            return Err(ForgeError::Scheduler(
-                "test kontraktu triplet wymaga cap 32 lub 128".into(),
-            ));
-        }
-        self.ensure_hybrid_prefill_capacity(cap)?;
-        let (gate_w, gate_rows, alpha_w, alpha_rows, beta_w, beta_rows, cols) = self
-            .weights
-            .layers
-            .iter()
-            .find_map(|layer| {
-                let LayerMixer::DeltaNet(delta) = &layer.mixer else {
-                    return None;
-                };
-                let DevWeight::Q8_0 {
-                    buf: gate,
-                    rows: gate_rows,
-                    cols,
-                } = &delta.gate_proj
-                else {
-                    return None;
-                };
-                let DevWeight::Q8_0 {
-                    buf: alpha,
-                    rows: alpha_rows,
-                    cols: alpha_cols,
-                } = &delta.alpha_proj
-                else {
-                    return None;
-                };
-                let DevWeight::Q8_0 {
-                    buf: beta,
-                    rows: beta_rows,
-                    cols: beta_cols,
-                } = &delta.beta_proj
-                else {
-                    return None;
-                };
-                (*alpha_cols == *cols && *beta_cols == *cols).then(|| {
-                    (
-                        gate.clone(),
-                        *gate_rows,
-                        alpha.clone(),
-                        *alpha_rows,
-                        beta.clone(),
-                        *beta_rows,
-                        *cols,
-                    )
-                })
-            })
-            .ok_or_else(|| ForgeError::Unsupported("brak grupy DeltaNet Q8_0".into()))?;
-        let pb_x = self
-            .prefill_bufs
-            .as_ref()
-            .expect("bufory prefill są gotowe")
-            .x
-            .clone();
-        let hv = self
-            .hybrid_prefill_bufs
-            .as_ref()
-            .expect("scratch prefill hybrid jest gotowy");
-        let qkv = hv.qkv_mixed.clone();
-        let z = hv.z.clone();
-        let alpha = hv.alpha.clone();
-        let beta = hv.beta_raw.clone();
-        if qkv.device_ptr() == z.device_ptr() {
-            return Err(ForgeError::Scheduler(
-                "scratch cap>4 aliasuje z z wejściem mixed qkv".into(),
-            ));
-        }
-        let input_bytes = checked_scratch_bytes("test input triplet", &[cap, cols], 2)?;
-        let host_x = (0..input_bytes / 2)
-            .map(|index| f16::from_f32((index as f32 % 31.0 - 15.0) / 8.0))
-            .collect::<Vec<_>>();
-        self.device
-            .write(bytemuck::cast_slice::<f16, u8>(&host_x), &pb_x, 0)?;
-        let qkv_pattern = (0..qkv.len())
-            .map(|index| ((index * 37 + 11) & 0xff) as u8)
-            .collect::<Vec<_>>();
-        self.device.write(&qkv_pattern, &qkv, 0)?;
-        let baseline_z = self.device.alloc(
-            checked_scratch_bytes("test baseline z", &[cap, gate_rows], 2)?,
-            MemKind::Device,
-            Pool::Activations,
-        )?;
-        let baseline_alpha = self.device.alloc(
-            checked_scratch_bytes("test baseline alpha", &[cap, alpha_rows], 2)?,
-            MemKind::Device,
-            Pool::Activations,
-        )?;
-        let baseline_beta = self.device.alloc(
-            checked_scratch_bytes("test baseline beta", &[cap, beta_rows], 2)?,
-            MemKind::Device,
-            Pool::Activations,
-        )?;
-        let mut baseline = self.kernels.prepare_q8_1(&pb_x, cols, cap, &self.stream)?;
-        for (output, weights, rows) in [
-            (&baseline_z, &gate_w, gate_rows),
-            (&baseline_alpha, &alpha_w, alpha_rows),
-            (&baseline_beta, &beta_w, beta_rows),
-        ] {
-            self.kernels.gemm_q8_0_i8mma_prepared_at(
-                output,
-                weights,
-                0,
-                &mut baseline,
-                rows,
-                cols,
-                cap,
-            )?;
-        }
-        drop(baseline);
-        let mut fused = self.kernels.prepare_q8_1(&pb_x, cols, cap, &self.stream)?;
-        self.kernels.gemm_q8_0_i8mma_prepared_triplet(
-            &[
-                Q8PreparedProjection {
-                    output: &z,
-                    weights: &gate_w,
-                    weight_byte_offset: 0,
-                    rows: gate_rows,
-                },
-                Q8PreparedProjection {
-                    output: &alpha,
-                    weights: &alpha_w,
-                    weight_byte_offset: 0,
-                    rows: alpha_rows,
-                },
-                Q8PreparedProjection {
-                    output: &beta,
-                    weights: &beta_w,
-                    weight_byte_offset: 0,
-                    rows: beta_rows,
-                },
-            ],
-            &mut fused,
-            cols,
-            cap,
-        )?;
-        drop(fused);
-        self.device.synchronize()?;
-        let mut qkv_after = vec![0u8; qkv.len()];
-        self.device.read(&qkv, 0, &mut qkv_after)?;
-        if qkv_after != qkv_pattern {
-            return Err(ForgeError::Kernel(
-                "triplet nadpisał wejście mixed qkv przed deltanet_prepare".into(),
-            ));
-        }
-        for (name, actual, expected) in [
-            ("z", &z, &baseline_z),
-            ("alpha", &alpha, &baseline_alpha),
-            ("beta", &beta, &baseline_beta),
-        ] {
-            let mut actual_bytes = vec![0u8; expected.len()];
-            let mut expected_bytes = vec![0u8; expected.len()];
-            self.device.read(actual, 0, &mut actual_bytes)?;
-            self.device.read(expected, 0, &mut expected_bytes)?;
-            if actual_bytes != expected_bytes {
-                return Err(ForgeError::Kernel(format!(
-                    "fused triplet różni się bitowo dla projekcji {name}"
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// Wymusza błąd po wykonaniu wskazanego lane transakcji catch-up MTP.
     #[doc(hidden)]
     pub fn debug_hybrid_prefill_mtp_catchup_b2_rollback(
@@ -546,22 +339,6 @@ impl Model {
             Some(failed_lane),
             Some(rollback_failed_lane),
         )
-    }
-
-    /// Wymusza błąd po pierwszym zapisie stanu na potrzeby testu rollbacku.
-    #[doc(hidden)]
-    pub fn debug_hybrid_prefill_b2_t32_rollback(
-        &mut self,
-        seqs: &mut [&mut SeqKv; 2],
-        tokens: [&[u32]; 2],
-        failed_lane: usize,
-    ) -> Result<[Vec<f32>; 2]> {
-        if failed_lane >= 2 {
-            return Err(ForgeError::Scheduler(
-                "test rollbacku prefill B2 wymaga lane 0 lub 1".into(),
-            ));
-        }
-        self.hybrid_prefill_b2_t32_inner(seqs, tokens, Some(failed_lane), true)
     }
 
     /// Zrzuca stan hybrydowy do diagnostyki zgodności batch kontra serial.
@@ -645,18 +422,6 @@ impl Model {
             bytemuck::cast_slice(&seq.tokens).to_vec(),
         ));
         Ok(snapshot)
-    }
-
-    /// Wymusza produkcyjną odbudowę KV i stanu hybrydowego z historii promptu.
-    #[doc(hidden)]
-    #[cfg(feature = "test-hooks")]
-    pub fn debug_recompute_seq(&mut self, seq: &mut SeqKv) -> Result<()> {
-        if self.tier.is_none() {
-            return Err(ForgeError::Scheduler(
-                "test recompute wymaga włączonego tieringu".into(),
-            ));
-        }
-        self.recompute_seq(seq)
     }
 
     /// Zrzuca carry oraz aktywny prefiks KV MTP w kolejności logicznych stron.
@@ -795,5 +560,4 @@ impl Model {
             values[len - 1]
         );
     }
-
 }

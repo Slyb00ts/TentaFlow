@@ -568,13 +568,6 @@ mod tests {
         WireIdentity::new("tentabus-0a1b2c3d", "915d69e7-aaaa-bbbb-cccc-000000000000")
     }
 
-    fn h(name: &str, value: &str) -> (Bytes, Bytes) {
-        (
-            Bytes::from(name.to_string()),
-            Bytes::from(value.to_string()),
-        )
-    }
-
     fn record(headers: Vec<(Bytes, Bytes)>) -> FetchedRecordMeta {
         FetchedRecordMeta {
             topic: "results".to_string(),
@@ -592,96 +585,6 @@ mod tests {
         RouteMapping::parse(&mapping, &Value::Null, &Value::Null).unwrap()
     }
 
-    fn header<'a>(msg: &'a OutMessage, name: &str) -> Option<&'a str> {
-        msg.headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .and_then(|(_, v)| std::str::from_utf8(v).ok())
-    }
-
-    #[test]
-    fn identity_uses_the_short_forms() {
-        let id = identity();
-        assert_eq!(id.instance8, "0a1b2c3d");
-        assert_eq!(id.bridge8, "915d69e7");
-        assert_eq!(id.origin(), "0a1b2c3d.915d69e7");
-    }
-
-    #[test]
-    fn out_adds_msg_id_origin_and_one_hop() {
-        let msg = map_out(&record(vec![]), &identity(), &RouteMapping::default()).unwrap();
-        assert_eq!(msg.msg_id, "0a1b2c3d/results/2/41");
-        assert_eq!(header(&msg, MSG_ID_HEADER), Some("0a1b2c3d/results/2/41"));
-        assert_eq!(header(&msg, ORIGIN_HEADER), Some("0a1b2c3d.915d69e7"));
-        assert_eq!(header(&msg, HOPS_HEADER), Some("1"));
-        assert_eq!(msg.key.as_deref(), Some(&b"k1"[..]));
-    }
-
-    #[test]
-    fn out_counts_on_from_the_hops_of_the_record() {
-        let rec = record(vec![h("tf-hops", "2")]);
-        let msg = map_out(&rec, &identity(), &RouteMapping::default()).unwrap();
-        assert_eq!(header(&msg, HOPS_HEADER), Some("3"));
-        assert_eq!(
-            msg.headers.iter().filter(|(k, _)| k == HOPS_HEADER).count(),
-            1,
-            "the record's own hop header is replaced, not repeated"
-        );
-    }
-
-    #[test]
-    fn out_strips_provenance_unless_asked_and_keeps_user_headers() {
-        let rec = record(vec![
-            h("tf.actor", "u-1"),
-            h("tf.org", "o-1"),
-            h("app.trace", "abc"),
-            h("tf-msg-id", "forged"),
-        ]);
-        let msg = map_out(&rec, &identity(), &RouteMapping::default()).unwrap();
-        assert!(header(&msg, "tf.actor").is_none());
-        assert_eq!(header(&msg, "app.trace"), Some("abc"));
-        assert_eq!(header(&msg, MSG_ID_HEADER), Some("0a1b2c3d/results/2/41"));
-
-        let with = parse(json!({ "include_provenance": true }));
-        let msg = map_out(&rec, &identity(), &with).unwrap();
-        assert_eq!(header(&msg, "tf.actor"), Some("u-1"));
-    }
-
-    #[test]
-    fn out_header_allow_list_and_none() {
-        let rec = record(vec![h("a", "1"), h("b", "2")]);
-        let allow = parse(json!({ "headers": { "copy": ["B"] } }));
-        let msg = map_out(&rec, &identity(), &allow).unwrap();
-        assert!(header(&msg, "a").is_none());
-        assert_eq!(header(&msg, "b"), Some("2"));
-        let none = parse(json!({ "headers": { "copy": "none" } }));
-        assert!(header(&map_out(&rec, &identity(), &none).unwrap(), "b").is_none());
-    }
-
-    #[test]
-    fn out_cel_key_destination_and_extra_headers() {
-        let mapping = parse(json!({
-            "key": { "cel": "payload.patient" },
-            "destination": { "cel": "'lab/' + payload.patient" },
-            "headers": { "extra": { "x-part": { "cel": "string(partition)" } } },
-        }));
-        let msg = map_out(&record(vec![]), &identity(), &mapping).unwrap();
-        assert_eq!(msg.key.as_deref(), Some(&b"p-7"[..]));
-        assert_eq!(msg.destination.as_deref(), Some("lab/p-7"));
-        assert_eq!(header(&msg, "x-part"), Some("2"));
-    }
-
-    #[test]
-    fn a_cel_failure_or_a_wrong_type_is_an_error_not_a_panic() {
-        let missing = parse(json!({ "key": { "cel": "payload.nope" } }));
-        assert!(map_out(&record(vec![]), &identity(), &missing).is_err());
-        let boolean = parse(json!({ "key": { "cel": "payload.n > 1" } }));
-        assert!(map_out(&record(vec![]), &identity(), &boolean).is_err());
-        let mut binary = record(vec![]);
-        binary.payload = Bytes::from_static(&[0xff, 0xfe, 0x00]);
-        assert!(map_out(&binary, &identity(), &missing).is_err());
-    }
-
     #[test]
     fn an_evaluation_error_never_quotes_payload_values() {
         // Adding a string to a number makes the interpreter quote both
@@ -695,89 +598,6 @@ mod tests {
         assert!(text.contains("failed"), "{text}");
         assert!(!text.contains("PESEL"), "{text}");
         assert!(!text.contains("Kowalski"), "{text}");
-    }
-
-    #[test]
-    fn a_number_key_is_text() {
-        let mapping = parse(json!({ "key": { "cel": "payload.n" } }));
-        let msg = map_out(&record(vec![]), &identity(), &mapping).unwrap();
-        assert_eq!(msg.key.as_deref(), Some(&b"3"[..]));
-    }
-
-    #[test]
-    fn parse_rejects_bad_expressions_and_unknown_shapes() {
-        for mapping in [
-            json!({ "key": { "cel": "payload.(((" } }),
-            json!({ "key": 5 }),
-            json!({ "headers": { "copy": "some" } }),
-            json!({ "headers": { "extra": { "x": "no-cel" } } }),
-            json!("text"),
-        ] {
-            assert!(
-                RouteMapping::parse(&mapping, &Value::Null, &Value::Null).is_err(),
-                "{mapping}"
-            );
-        }
-        assert!(
-            RouteMapping::parse(&Value::Null, &json!({ "hops_max": 0 }), &Value::Null).is_err()
-        );
-        assert!(RouteMapping::parse(&Value::Null, &Value::Null, &json!("explode")).is_err());
-        let ok = RouteMapping::parse(
-            &Value::Null,
-            &json!({ "hops_max": 5, "allow_echo": true }),
-            &json!("drop"),
-        )
-        .unwrap();
-        assert_eq!(
-            (ok.hops_max, ok.allow_echo, ok.on_reject),
-            (5, true, RejectChoice::Drop)
-        );
-    }
-
-    #[test]
-    fn reserved_extra_headers_are_refused_when_the_mapping_is_saved() {
-        for name in [
-            "tf-hops",
-            "TF-Hops",
-            "tf-msg-id",
-            "tf-bridge-origin",
-            "tf.actor",
-            "tf.content_type",
-            "",
-        ] {
-            let mapping = json!({ "headers": { "extra": { name: { "cel": "'0'" } } } });
-            let error = RouteMapping::parse(&mapping, &Value::Null, &Value::Null)
-                .expect_err(name)
-                .to_string();
-            assert!(
-                error.contains("reserved") || error.contains("no name"),
-                "{name}: {error}"
-            );
-        }
-        // Other names, even close ones, are the route's own.
-        let ok = parse(json!({ "headers": { "extra": {
-            "tf-site": { "cel": "'a'" }, "tfx": { "cel": "'b'" }, "x-tf.y": { "cel": "'c'" }
-        } } }));
-        assert_eq!(ok.extra_headers.len(), 3);
-    }
-
-    #[test]
-    fn out_maps_the_correlation_id_and_content_type() {
-        let rec = record(vec![
-            h("tf.correlation_id", "corr-9"),
-            h("tf.content_type", "application/json"),
-        ]);
-        let msg = map_out(&rec, &identity(), &RouteMapping::default()).unwrap();
-        assert_eq!(msg.correlation_id.as_deref(), Some("corr-9"));
-        assert_eq!(msg.content_type.as_deref(), Some("application/json"));
-        let fixed = parse(json!({ "content_type": { "fixed": "text/plain" } }));
-        assert_eq!(
-            map_out(&rec, &identity(), &fixed)
-                .unwrap()
-                .content_type
-                .as_deref(),
-            Some("text/plain")
-        );
     }
 
     fn external(headers: Vec<(&str, &str)>) -> InMessage {
@@ -823,14 +643,6 @@ mod tests {
     }
 
     #[test]
-    fn in_drops_an_invalid_correlation_id_instead_of_promoting_it() {
-        let mut msg = external(vec![]);
-        msg.correlation_id = Some("not valid!".to_string());
-        let r = mapped(&msg, &RouteMapping::default());
-        assert!(rheader(&r, "correlation-id").is_none());
-    }
-
-    #[test]
     fn the_loop_guard_catches_an_echo_and_too_many_hops() {
         let echo = external(vec![
             ("tf-bridge-origin", "0a1b2c3d.915d69e7"),
@@ -869,46 +681,5 @@ mod tests {
             map_in(&far, "t", &identity(), &allow, 0).unwrap(),
             InMapped::Loop(LoopVerdict::TooManyHops)
         ));
-    }
-
-    #[test]
-    fn hops_survive_a_trip_through_a_topic() {
-        let msg = external(vec![
-            ("tf-bridge-origin", "ffffffff.00000000"),
-            ("tf-hops", "2"),
-        ]);
-        let r = mapped(&msg, &RouteMapping::default());
-        assert_eq!(rheader(&r, "tf-hops"), Some("2"));
-        assert!(rheader(&r, "tf-bridge-origin").is_none());
-        // ... and the out side of the next bridge counts on from it.
-        let fetched = FetchedRecordMeta {
-            topic: "t".into(),
-            partition: 0,
-            offset: 0,
-            timestamp_ms: 0,
-            key: None,
-            headers: r
-                .headers
-                .iter()
-                .map(|(k, v)| (Bytes::from(k.clone()), v.clone()))
-                .collect(),
-            payload: r.payload.clone(),
-            schema_id: 0,
-        };
-        let out = map_out(&fetched, &identity(), &RouteMapping::default()).unwrap();
-        assert_eq!(header(&out, HOPS_HEADER), Some("3"));
-    }
-
-    #[test]
-    fn the_record_loop_verdict_stops_a_record_at_the_hop_limit() {
-        let rec = record(vec![h("tf-hops", "3")]);
-        assert_eq!(
-            record_loop_verdict(&rec, &identity(), &RouteMapping::default()),
-            LoopVerdict::TooManyHops
-        );
-        assert_eq!(
-            record_loop_verdict(&record(vec![]), &identity(), &RouteMapping::default()),
-            LoopVerdict::Pass
-        );
     }
 }

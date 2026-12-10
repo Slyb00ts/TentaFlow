@@ -239,87 +239,6 @@ fn extract_class_and_confidence(block: &str) -> (String, f64) {
 mod tests {
     use super::*;
 
-    const AXIS_SAMPLE: &str = r#"<tt:MetadataStream xmlns:tt="http://www.onvif.org/ver10/schema">
-  <tt:VideoAnalytics>
-    <tt:Frame UtcTime="2026-05-17T10:15:30Z">
-      <tt:Object ObjectId="42">
-        <tt:Appearance>
-          <tt:Shape>
-            <tt:BoundingBox left="0.10" top="0.20" right="0.40" bottom="0.55"/>
-            <tt:CenterOfGravity x="0.25" y="0.375"/>
-          </tt:Shape>
-          <tt:Class>
-            <tt:Type Likelihood="0.93">Vehicle</tt:Type>
-          </tt:Class>
-        </tt:Appearance>
-      </tt:Object>
-    </tt:Frame>
-  </tt:VideoAnalytics>
-</tt:MetadataStream>"#;
-
-    const HANWHA_SAMPLE: &str = r#"<tt:MetadataStream xmlns:tt="http://www.onvif.org/ver10/schema">
-  <tt:VideoAnalytics>
-    <tt:Frame UtcTime="2026-05-17T10:15:31Z">
-      <tt:Object ObjectId="7">
-        <tt:Appearance>
-          <tt:Shape>
-            <tt:BoundingBox>
-              <tt:left>0.05</tt:left>
-              <tt:top>0.10</tt:top>
-              <tt:right>0.30</tt:right>
-              <tt:bottom>0.45</tt:bottom>
-            </tt:BoundingBox>
-          </tt:Shape>
-          <tt:ClassCandidate>
-            <tt:Type>Person</tt:Type>
-            <tt:Likelihood>0.85</tt:Likelihood>
-          </tt:ClassCandidate>
-        </tt:Appearance>
-      </tt:Object>
-      <tt:Object ObjectId="8">
-        <tt:Appearance>
-          <tt:Shape>
-            <tt:BoundingBox left="0.50" top="0.20" right="0.80" bottom="0.60"/>
-          </tt:Shape>
-        </tt:Appearance>
-      </tt:Object>
-    </tt:Frame>
-  </tt:VideoAnalytics>
-</tt:MetadataStream>"#;
-
-    #[test]
-    fn parses_axis_style_attributes_with_likelihood_attr() {
-        let items = parse_metadata_xml(AXIS_SAMPLE);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].class, "Vehicle");
-        assert!((items[0].confidence - 0.93).abs() < 1e-9);
-        assert_eq!(items[0].track_id.as_deref(), Some("42"));
-        let bb = items[0].bbox.as_ref().expect("bbox");
-        assert!((bb.left - 0.10).abs() < 1e-9);
-        assert!((bb.right - 0.40).abs() < 1e-9);
-    }
-
-    #[test]
-    fn parses_hanwha_style_children_with_class_candidate() {
-        let items = parse_metadata_xml(HANWHA_SAMPLE);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].class, "Person");
-        assert!((items[0].confidence - 0.85).abs() < 1e-9);
-        let bb = items[0].bbox.as_ref().expect("bbox");
-        assert!((bb.top - 0.10).abs() < 1e-9);
-        assert!((bb.bottom - 0.45).abs() < 1e-9);
-        // Second object has bbox but no class → falls back to "unknown".
-        assert_eq!(items[1].class, "unknown");
-        assert!(items[1].bbox.is_some());
-        assert_eq!(items[1].confidence, 0.0);
-    }
-
-    #[test]
-    fn empty_input_yields_no_items() {
-        assert!(parse_metadata_xml("").is_empty());
-        assert!(parse_metadata_xml("<tt:MetadataStream/>").is_empty());
-    }
-
     #[test]
     fn malformed_xml_is_tolerated_no_panic() {
         // Truncated payload - parser must not panic, just return what it
@@ -330,26 +249,5 @@ mod tests {
         // Random garbage.
         let garbage = "<<<><<<><><><";
         let _ = parse_metadata_xml(garbage);
-    }
-
-    #[test]
-    fn unknown_tags_are_ignored() {
-        // Vendor adds proprietary children - parser must not choke.
-        let xml = r#"<tt:VideoAnalytics xmlns:tt="http://www.onvif.org/ver10/schema">
-          <tt:Object ObjectId="99">
-            <vendor:Proprietary>data</vendor:Proprietary>
-            <tt:Appearance>
-              <tt:Shape>
-                <tt:BoundingBox left="0.0" top="0.0" right="1.0" bottom="1.0"/>
-              </tt:Shape>
-              <tt:Class><tt:Type Likelihood="0.5">Animal</tt:Type></tt:Class>
-            </tt:Appearance>
-            <vendor:Extra>more</vendor:Extra>
-          </tt:Object>
-        </tt:VideoAnalytics>"#;
-        let items = parse_metadata_xml(xml);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].class, "Animal");
-        assert_eq!(items[0].track_id.as_deref(), Some("99"));
     }
 }

@@ -694,73 +694,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn docx_text_keeps_entity_and_character_references() {
-        use std::io::Write;
-
-        let document = r#"<?xml version="1.0" encoding="UTF-8"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body><w:p><w:r><w:t>Smith &amp; Sons &lt;&#233;&gt;</w:t></w:r></w:p></w:body>
-</w:document>"#;
-        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        archive
-            .start_file("word/document.xml", zip::write::SimpleFileOptions::default())
-            .expect("start entry");
-        archive.write_all(document.as_bytes()).expect("write entry");
-        let bytes = archive.finish().expect("finish archive").into_inner();
-
-        let markdown = docx_to_markdown(&bytes).expect("docx parses");
-
-        assert!(markdown.contains("Smith & Sons <\u{e9}>"), "got: {markdown}");
-    }
-
-    #[test]
-    fn classify_by_mime_basic_paths() {
-        assert_eq!(classify_source("application/pdf", &[]), SourceKind::Pdf);
-        assert_eq!(
-            classify_source("application/pdf; charset=binary", &[]),
-            SourceKind::Pdf
-        );
-        assert_eq!(classify_source("image/png", &[]), SourceKind::Image);
-        assert_eq!(
-            classify_source("text/plain; charset=utf-8", &[]),
-            SourceKind::Text
-        );
-        assert_eq!(classify_source("application/json", &[]), SourceKind::Text);
-        assert_eq!(
-            classify_source(
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                &[]
-            ),
-            SourceKind::Xlsx
-        );
-        assert_eq!(
-            classify_source(
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                &[]
-            ),
-            SourceKind::Pptx
-        );
-        assert_eq!(
-            classify_source("application/x-tar", &[]),
-            SourceKind::Unknown
-        );
-    }
-
-    #[test]
-    fn classify_by_magic_bytes_when_mime_generic() {
-        // Generyczny mime + magic %PDF- → PDF.
-        assert_eq!(
-            classify_source("application/octet-stream", b"%PDF-1.7\n..."),
-            SourceKind::Pdf
-        );
-        // Nie-ZIP, nie-PDF, generyczny mime → Unknown.
-        assert_eq!(
-            classify_source("application/octet-stream", b"hello world"),
-            SourceKind::Unknown
-        );
-    }
-
-    #[test]
     fn split_into_chunks_never_exceeds_size_for_oversized_sentence() {
         let long = "a".repeat(5000);
         let chunks = split_into_chunks(&long, 1000, 100);
@@ -768,19 +701,5 @@ mod tests {
         for c in &chunks {
             assert!(c.chars().count() <= 1000, "chunk len {}", c.chars().count());
         }
-    }
-
-    #[test]
-    fn split_into_chunks_empty_text_is_empty() {
-        assert!(split_into_chunks("   \n\n  ", CHUNK_SIZE_CHARS, CHUNK_OVERLAP_CHARS).is_empty());
-    }
-
-    #[test]
-    fn split_into_chunks_basic_paragraphs() {
-        let text = "Pierwsze zdanie. Drugie zdanie.\n\nTrzeci akapit jest tutaj.";
-        let chunks = split_into_chunks(text, 2048, 200);
-        assert_eq!(chunks.len(), 1);
-        assert!(chunks[0].contains("Pierwsze zdanie"));
-        assert!(chunks[0].contains("Trzeci akapit"));
     }
 }

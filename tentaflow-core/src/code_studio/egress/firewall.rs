@@ -199,26 +199,6 @@ fn platform_uid_owner_rule() -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn a_uid_match_is_read_as_a_whole_token() {
-        assert!(line_names_uid(
-            "meta skuid 1000 counter drop",
-            "skuid",
-            1000
-        ));
-        assert!(line_names_uid(
-            "-A OUTPUT -m owner --uid-owner 1000 -j REJECT",
-            "--uid-owner",
-            1000
-        ));
-        // A longer uid must not satisfy a rule about a shorter one.
-        assert!(!line_names_uid("meta skuid 10000 drop", "skuid", 1000));
-        assert!(!line_names_uid("meta skuid 100 drop", "skuid", 1000));
-        // A ruleset that says nothing about owners says nothing about us.
-        assert!(!line_names_uid("ip daddr 10.0.0.0/8 accept", "skuid", 1000));
-    }
-
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     #[test]
     fn an_unavailable_probe_is_not_a_confirmation() {

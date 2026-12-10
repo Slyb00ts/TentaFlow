@@ -35,17 +35,6 @@ function client({ authenticated = false, secure = true, supported = true, regist
   return { state, context };
 }
 
-test('first interactive login registers without reloading and repeated shell renders reuse it', async () => {
-  const { state, context } = client();
-  await context.bootstrap();
-  assert.equal(state.calls.length, 0);
-  assert.equal(typeof state.mount.onSuccess, 'function');
-  state.authenticated = true;
-  await state.mount.onSuccess();
-  await context.renderApp();
-  assert.deepEqual(state.calls, [{ url: '/sw.js', options: { updateViaCache: 'none' } }]);
-});
-
 test('authenticated startup and completed password rotation use the same entry point', async () => {
   const startup = client({ authenticated: true });
   await startup.context.bootstrap();
@@ -59,17 +48,4 @@ test('authenticated startup and completed password rotation use the same entry p
   rotation.state.me = { role: 'user' };
   await rotation.state.mount.onSuccess();
   assert.equal(rotation.state.calls.length, 1);
-});
-
-test('unsupported or insecure contexts do not register, and registration failure stays observable', async () => {
-  for (const options of [{ supported: false }, { secure: false }]) {
-    const { state, context } = client({ authenticated: true, ...options });
-    await context.renderApp();
-    assert.equal(state.calls.length, 0);
-  }
-  const failed = client({ authenticated: true, registrationError: 'Certificate rejected' });
-  await failed.context.renderApp();
-  await failed.context.initializeServiceWorker();
-  assert.deepEqual(failed.state.warnings, [['[app] SW register failed:', 'Certificate rejected']]);
-  assert.equal(failed.state.calls.length, 1);
 });

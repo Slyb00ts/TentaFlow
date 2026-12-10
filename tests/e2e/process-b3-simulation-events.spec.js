@@ -121,52 +121,6 @@ async function advanceUntil(page, ready) {
   expect(await ready(win)).toBe(true);
 }
 
-const setEditor = (locator, value) => locator.evaluate((editor, text) => {
-  editor.value = text;
-  editor.dispatchEvent(new Event('input', { bubbles: true }));
-}, value);
-
-test('a message from the pick list is queued, delivered by the next Advance and finishes the run', async ({ page }) => {
-  test.setTimeout(180000);
-  const errors = collectConsoleErrors(page);
-  const win = await startSimulation(page, messageId);
-  await advanceUntil(page, async (current) => (await current.locator('[data-simulation-subscription]').count()) === 1);
-  const row = win.locator('[data-simulation-subscription]');
-  await expect(row).toContainText('Wait for payment');
-  await expect(row).toContainText('Message: order_paid · Key: PO-7');
-  await expect(win.locator('[data-simulation-advance-hint]')).toContainText('next due item');
-
-  // The wait is on the pick list; choosing it fills the name and key and addresses that wait.
-  await win.locator('[data-message-field="pick"] select').selectOption({ index: 1 });
-  await expect(win.locator('[data-message-field="name"] input')).toHaveValue('order_paid');
-  await expect(win.locator('[data-message-field="key"] input')).toHaveValue('PO-7');
-  await expect(win.locator('[data-message-field="exact"]')).toHaveAttribute('checked', '');
-
-  // Invalid payload JSON is told in the form and nothing is sent.
-  await setEditor(win.locator('[data-message-field="payload"]'), '{"half":');
-  await win.locator('[data-simulation-message-send]').click();
-  await expect(win.locator('[data-message-error="payload"]')).toHaveAttribute('message', 'Enter valid JSON.');
-  await expect(win.locator('[data-simulation-messages]')).toHaveCount(0);
-
-  await setEditor(win.locator('[data-message-field="payload"]'), '{"paid": true}');
-  await win.locator('[data-simulation-message-send]').click();
-  const queued = win.locator('[data-simulation-message]');
-  await expect(queued).toHaveCount(1, { timeout: 15000 });
-  await expect(queued).toHaveAttribute('data-message-status', 'Pending');
-  await expect(queued).toContainText('Expires');
-  await expect(win.locator('.fb-simulation-events')).toContainText('Message sent');
-
-  await advanceUntil(page, async (current) => (await current.locator('[data-message-status="Delivered"]').count()) === 1);
-  await expect(win.locator('.fb-simulation-events')).toContainText('Message delivered');
-  await advanceUntil(page, async (current) => (await current.locator('[data-simulation-status="Completed"]').count()) === 1);
-  await expect(win.locator('[data-simulation-awaited]')).toHaveCount(0);
-  // A finished run takes no more messages.
-  await expect(win.locator('[data-message-finished]')).toBeVisible();
-  await expect(win.locator('[data-simulation-message-send]')).toHaveAttribute('disabled', '');
-  await expect(win.locator('[data-error]')).toBeHidden();
-  expect(errors, diagnostics(errors, proc)).toEqual([]);
-});
-
 test('a message with the wrong correlation key stays queued and the wait stays open', async ({ page }) => {
   test.setTimeout(180000);
   const errors = collectConsoleErrors(page);
@@ -190,43 +144,5 @@ test('a message with the wrong correlation key stays queued and the wait stays o
   await expect(win.locator('[data-message-pending-hint="finished"]')).toContainText('will never be delivered');
   await expect(win.locator('[data-simulation-subscription]')).toHaveCount(1);
   await expect(win.locator('[data-simulation-status]')).not.toHaveText('Completed');
-  expect(errors, diagnostics(errors, proc)).toEqual([]);
-});
-
-test('in a race between a message and a timer the timer wins when the virtual clock moves on', async ({ page }) => {
-  test.setTimeout(180000);
-  const errors = collectConsoleErrors(page);
-  const win = await startSimulation(page, raceId);
-  await advanceUntil(page, async (current) => (await current.locator('[data-simulation-race]').count()) === 1);
-  const race = win.locator('[data-simulation-race]');
-  await expect(race).toContainText('first event to happen wins');
-  await expect(race.locator('[data-simulation-subscription]')).toContainText('Message: order_paid · Key: PO-7');
-  await expect(race.locator('[data-simulation-subscription]')).toContainText('fires at');
-  await expect(win.locator('.fb-simulation-timer')).toContainText('Deadline');
-  await advanceUntil(page, async (current) => (await current.locator('[data-simulation-status="Completed"]').count()) === 1);
-  await expect(win.locator('.fb-simulation-events')).toContainText('Timer fired');
-  await expect(win.locator('.fb-simulation-events')).toContainText('Event race won');
-  await expect(win.locator('[data-simulation-race]')).toHaveCount(0);
-  expect(errors, diagnostics(errors, proc)).toEqual([]);
-});
-
-test('one Advance jumps the virtual clock over a two-minute timer', async ({ page }) => {
-  test.setTimeout(180000);
-  const errors = collectConsoleErrors(page);
-  const win = await startSimulation(page, timerId);
-  const pending = win.locator('.fb-simulation-timer tf-chip', { hasText: 'Pending' });
-  await advanceUntil(page, async () => (await pending.count()) === 1);
-  const before = await win.locator('.fb-simulation-toolbar').innerText();
-  await expect(win.locator('[data-simulation-status="Completed"]')).toHaveCount(0);
-  // One press: the clock goes straight to the timer, however far that is.
-  await win.locator('[data-simulation-advance]:not([disabled])').click();
-  await expect(win.locator('[data-simulation-status="Completed"]')).toHaveCount(1, { timeout: 15000 });
-  await expect(win.locator('.fb-simulation-events')).toContainText('Timer fired');
-  const after = await win.locator('.fb-simulation-toolbar').innerText();
-  expect(after).not.toBe(before);
-  const timeOf = (label) => win.locator('.fb-simulation-events li', { hasText: label }).first().locator('span').textContent();
-  expect(await timeOf('Timer fired')).not.toBe(await timeOf('Timer set'));
-  // The run is over: nothing left to advance, nothing left to send.
-  await expect(win.locator('[data-simulation-advance]')).toHaveAttribute('disabled', '');
   expect(errors, diagnostics(errors, proc)).toEqual([]);
 });

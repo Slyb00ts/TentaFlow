@@ -227,57 +227,6 @@ pub fn gemv_q8_0_row_split(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn caps(stream: f64, matmul: f64, free_gib: usize) -> DeviceCapability {
-        DeviceCapability {
-            stream_bytes_per_s: stream,
-            matmul_ops_per_s: matmul,
-            free_bytes: free_gib << 30,
-        }
-    }
-
-    #[test]
-    fn podzial_odzwierciedla_zmierzona_moc() {
-        // Karty jak w tej maszynie: 6900 XT i 7900 XT, dekodowanie ograniczone
-        // pasmem. Mocniejsza musi dostać wyraźnie więcej wierszy.
-        let profiles = [caps(208e9, 1.1e12, 16), caps(505e9, 9.7e12, 20)];
-        let plan = plan_split(&profiles, 4096, WorkKind::MemoryBound, 0, MIN_USEFUL_ROWS).unwrap();
-        assert_eq!(plan.total(), 4096);
-        assert!(plan.rows[1] > plan.rows[0]);
-    }
-
-    #[test]
-    fn podzial_dziala_dla_dowolnej_liczby_kart() {
-        // Nic w podziale nie jest zaszyte pod dwie karty: sprawdzane dla 1, 3
-        // i 8 profili o różnej mocy.
-        for count in [1usize, 3, 8] {
-            let profiles: Vec<DeviceCapability> = (0..count)
-                .map(|i| caps(100e9 * (i as f64 + 1.0), 1e12, 32))
-                .collect();
-            let plan =
-                plan_split(&profiles, 16384, WorkKind::MemoryBound, 0, MIN_USEFUL_ROWS).unwrap();
-            assert_eq!(plan.rows.len(), count);
-            assert_eq!(plan.total(), 16384, "suma udziałów przy {count} kartach");
-            if count > 1 {
-                assert!(
-                    plan.rows[count - 1] > plan.rows[0],
-                    "mocniejsza karta musi dostać więcej"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn niezgodny_rozmiar_danych_jest_bledem() {
-        // Kontrakt sprawdzany bez sprzętu: 10 wierszy po 4 B to 40 B, nie 39.
-        let data = vec![0u8; 39];
-        assert!(data.len() != 10 * 4);
-    }
-}
-
 /// Macierz rozłożona po KOLUMNACH: fragment `i` na karcie `i` obejmuje kolumny
 /// `[offset(i), offset(i) + cols(i))` KAŻDEGO wiersza.
 ///

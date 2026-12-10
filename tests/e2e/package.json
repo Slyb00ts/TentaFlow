@@ -7,10 +7,7 @@
     "test": "playwright test",
     "test:e2e": "playwright test",
     "test:mesh": "playwright test --project=mesh-pairing",
-    "test:ui": "playwright test --project=m16-aliases --project=m14-bindings --project=m15-wizard",
-    "test:m14": "playwright test --project=m14-bindings",
-    "test:m15": "playwright test --project=m15-wizard",
-    "test:m16": "playwright test --project=m16-aliases",
+    "test:ui": "playwright test --project=analytics --project=flows-system-readonly --project=frontend-cache-version --project=access-keys-bus-schema",
     "test:f1c": "playwright test --project=f1c-addon-ui"
   },
   "keywords": [],

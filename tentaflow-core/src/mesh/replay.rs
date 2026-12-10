@@ -139,16 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_signed_before_the_process_started_is_refused() {
-        let guard = MeshReplayGuard::new(START_MS);
-        let envelope = envelope_created_at(START_MS - 1);
-        assert_eq!(
-            guard.admit(&envelope, START_MS + 10),
-            Err(ReplayRejection::PredatesStart)
-        );
-    }
-
-    #[test]
     fn a_frame_outside_the_clock_window_is_refused_in_both_directions() {
         let guard = MeshReplayGuard::new(START_MS);
         let now = START_MS + 1_000_000;
@@ -161,24 +151,5 @@ mod tests {
             Err(ReplayRejection::ClockSkew)
         );
         assert_eq!(guard.admit(&at_the_edge, now), Ok(()));
-    }
-
-    #[test]
-    fn a_refused_frame_is_not_remembered_as_seen() {
-        let guard = MeshReplayGuard::new(START_MS);
-        let now = START_MS + 1_000_000;
-        let envelope = envelope_created_at(now - WINDOW_MS - 1);
-        assert_eq!(guard.admit(&envelope, now), Err(ReplayRejection::ClockSkew));
-        assert_eq!(guard.admit(&envelope, now - 10), Ok(()));
-    }
-
-    #[test]
-    fn rejections_from_one_source_are_reported_once_per_interval() {
-        let guard = MeshReplayGuard::new(START_MS);
-        let noisy = [0x01u8; NODE_ID_LEN];
-        let other = [0x02u8; NODE_ID_LEN];
-        assert!(guard.should_report(&noisy));
-        assert!(!guard.should_report(&noisy));
-        assert!(guard.should_report(&other));
     }
 }

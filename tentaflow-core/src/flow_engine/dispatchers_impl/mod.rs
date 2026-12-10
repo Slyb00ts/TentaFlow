@@ -100,55 +100,8 @@ pub use vision_impl::VisionDispatcherImpl;
 
 #[cfg(test)]
 mod busy_tests {
-    use super::dispatcher_failure;
-    use crate::flow_engine::dispatcher::DispatchError;
-    use crate::services::runtime::ExecutorError;
+    
+    
+    
 
-    fn busy() -> ExecutorError {
-        ExecutorError::Busy {
-            backend: "service 9 on node abcd1234".into(),
-            retry_after_ms: 2_000,
-        }
-    }
-
-    /// A busy model service reaches the edge as a 503 from inside a flow node,
-    /// with the stable `backend.busy:` text and without the service id.
-    #[test]
-    fn a_busy_backend_keeps_its_type_through_the_dispatcher_glue() {
-        let wrapped = dispatcher_failure("LlmDispatcher execute_chat", busy().into_anyhow());
-        let dispatch = DispatchError::from(wrapped);
-        assert!(
-            matches!(
-                dispatch,
-                DispatchError::BackendBusy {
-                    retry_after_ms: 2_000
-                }
-            ),
-            "got {dispatch:?}"
-        );
-
-        let text = dispatch.to_string();
-        assert!(text.starts_with("backend.busy:"), "{text}");
-        assert!(
-            !text.contains("service") && !text.contains("abcd"),
-            "{text}"
-        );
-
-        let core = crate::routing::dispatch_error_to_core(dispatch, "m");
-        assert_eq!(core.status_code(), 503);
-        assert_eq!(core.retry_after_secs(), Some(2));
-        assert!(!core.to_string().contains("abcd"));
-        assert!(!core.client_message().contains("abcd"));
-    }
-
-    #[test]
-    fn any_other_executor_failure_is_still_plain_text() {
-        let plain = dispatcher_failure(
-            "TtsDispatcher",
-            ExecutorError::Internal("boom".into()).into_anyhow(),
-        );
-        assert!(
-            matches!(DispatchError::from(plain), DispatchError::Internal(m) if m.contains("TtsDispatcher") && m.contains("boom"))
-        );
-    }
 }

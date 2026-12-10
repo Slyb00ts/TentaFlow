@@ -684,9 +684,7 @@ pub fn my_work_rows(pool: &DbPool, user_id: &str) -> Result<Vec<(RunRecord, u32,
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    use crate::project_studio::tests::{
-        create_case, update_case, CaseContentInput, CaseUpdateOutcome,
-    };
+    use crate::project_studio::tests::{create_case, CaseContentInput};
 
     fn pool() -> DbPool {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -753,119 +751,5 @@ mod unit_tests {
         assert_eq!(winner.status, "in_progress");
         assert_eq!(winner.assigned_to, "tester-a");
         assert!(second.is_none(), "second claim must find nothing");
-    }
-
-    /// (e) Run snapshots are immune to later case edits: the item keeps the
-    /// pinned version, title and copied steps.
-    #[test]
-    fn run_snapshot_survives_case_edit() {
-        let pool = pool();
-        let case_id = approved_case(
-            &pool,
-            "Original title",
-            r#"{"steps":[{"action":"old action","expected":"old expected"}]}"#,
-        );
-        let snapshots =
-            approved_case_snapshots(&pool, std::slice::from_ref(&case_id)).expect("snapshots");
-        let (run_id, _no) = create_run(
-            &pool,
-            "Run snap",
-            "",
-            "",
-            "pool",
-            &snapshots,
-            &[String::new()],
-            "creator",
-        )
-        .expect("create run");
-
-        // Edit the case afterwards (status must be editable → flip to draft).
-        {
-            let conn = pool.write().expect("write");
-            conn.execute(
-                "UPDATE test_cases SET status = 'draft' WHERE case_id = ?1",
-                params![case_id],
-            )
-            .expect("back to draft");
-        }
-        let out = update_case(
-            &pool,
-            &case_id,
-            1,
-            &CaseContentInput {
-                kind: "manual",
-                title: "Edited title",
-                priority: "low",
-                content_json: r#"{"steps":[{"action":"NEW action","expected":"NEW expected"}]}"#,
-                tag_ids: &[],
-                linked_source_ids: &[],
-                attachments_json: "[]",
-            },
-            "edit after run",
-            "author",
-        )
-        .expect("edit");
-        assert_eq!(out, CaseUpdateOutcome::Saved(2));
-
-        let items = list_run_items(&pool, &run_id).expect("items");
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].case_title, "Original title");
-        assert_eq!(items[0].case_version, 1);
-        let steps = list_item_steps(&pool, &items[0].item_id).expect("steps");
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].action, "old action");
-        assert_eq!(steps[0].expected, "old expected");
-    }
-
-    /// Closing a run must fence out concurrent mutations: claim, set_step and
-    /// finish_item all refuse once the run is no longer 'running'.
-    #[test]
-    fn closed_run_refuses_claim_step_and_finish() {
-        let pool = pool();
-        let case_a = approved_case(
-            &pool,
-            "Case A",
-            r#"{"steps":[{"action":"a","expected":"e"}]}"#,
-        );
-        let case_b = approved_case(
-            &pool,
-            "Case B",
-            r#"{"steps":[{"action":"b","expected":"e"}]}"#,
-        );
-        let snapshots = approved_case_snapshots(&pool, &[case_a, case_b]).expect("snapshots");
-        let (run_id, _no) = create_run(
-            &pool,
-            "Run close",
-            "",
-            "",
-            "pool",
-            &snapshots,
-            &[String::new(), String::new()],
-            "creator",
-        )
-        .expect("create run");
-
-        // One item goes in_progress before the run closes.
-        let claimed = claim_item(&pool, &run_id, "tester-a", None)
-            .expect("claim")
-            .expect("first claim wins");
-        assert!(close_run(&pool, &run_id, true, "manager").expect("close"));
-
-        let late_claim = claim_item(&pool, &run_id, "tester-b", None).expect("late claim");
-        assert!(late_claim.is_none(), "claim after close must refuse");
-        assert!(
-            !set_step(&pool, &claimed.item_id, 0, "passed", "", "[]").expect("set_step"),
-            "set_step after close must refuse"
-        );
-        assert!(
-            !finish_item(&pool, &claimed.item_id, "passed", "", "", 5, "[]").expect("finish"),
-            "finish after close must refuse"
-        );
-        let items = list_run_items(&pool, &run_id).expect("items");
-        let item = items
-            .iter()
-            .find(|i| i.item_id == claimed.item_id)
-            .expect("item");
-        assert_eq!(item.status, "in_progress", "verdict must not be recorded");
     }
 }

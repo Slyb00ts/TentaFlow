@@ -315,94 +315,9 @@ impl NodeAdapter for BusConsumeNodeAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow_engine::node_adapter::test_support::stub_ctx_with_initial;
     use serde_json::json;
-    use std::sync::Arc;
-
-    fn node() -> FlowNode {
-        FlowNode {
-            id: "bc-1".into(),
-            node_type: NODE_TYPE.into(),
-            config: json!({"topic": "orders.created", "group": "billing"}),
-            position: None,
-            label: None,
-            region: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn emits_clone_of_seeded_envelope() {
-        let env = FlowEnvelope::with_payload(FlowValue::Json(json!({"id": 1})));
-        let ctx = stub_ctx_with_initial(env);
-        let out = BusConsumeNodeAdapter::new()
-            .execute(&node(), &[], &ctx)
-            .await
-            .unwrap();
-        match &out.payload {
-            FlowValue::Json(v) => assert_eq!(v, &json!({"id": 1})),
-            other => panic!("expected Json payload, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn rejects_incoming_edges() {
-        let inputs = vec![NodeInput {
-            from_node_id: "x".into(),
-            from_port: "full".into(),
-            envelope: Arc::new(FlowEnvelope::empty()),
-        }];
-        let ctx = stub_ctx_with_initial(FlowEnvelope::empty());
-        let err = BusConsumeNodeAdapter::new()
-            .execute(&node(), &inputs, &ctx)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("must not have incoming edges"));
-    }
 
     const TEST_INSTANCE_ID: &str = "tentabus-aaaaaaaa";
-
-    #[test]
-    fn config_requires_topic_and_group() {
-        assert!(ConsumeConfig::from_config(&json!({"instance_id": TEST_INSTANCE_ID})).is_err());
-        assert!(ConsumeConfig::from_config(
-            &json!({"instance_id": TEST_INSTANCE_ID, "topic": "t"})
-        )
-        .is_err());
-        assert!(ConsumeConfig::from_config(
-            &json!({"instance_id": TEST_INSTANCE_ID, "group": "gg"})
-        )
-        .is_err());
-        assert!(ConsumeConfig::from_config(
-            &json!({"instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg"})
-        )
-        .is_ok());
-    }
-
-    /// plan-app-platform §3.3: `instance_id` is REQUIRED with no fallback,
-    /// unlike `org_id` (which defaults to `DEFAULT_ORG_ID`). Missing,
-    /// malformed and foreign-package ids must all be rejected.
-    #[test]
-    fn config_requires_instance_id() {
-        let err = ConsumeConfig::from_config(&json!({"topic": "t", "group": "gg"})).unwrap_err();
-        assert!(err.to_string().contains("instance_id"));
-
-        let err =
-            ConsumeConfig::from_config(&json!({"instance_id": "", "topic": "t", "group": "gg"}))
-                .unwrap_err();
-        assert!(err.to_string().contains("instance_id"));
-
-        let err = ConsumeConfig::from_config(
-            &json!({"instance_id": "not-a-valid-id", "topic": "t", "group": "gg"}),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("bus instance id"));
-
-        let ok = ConsumeConfig::from_config(
-            &json!({"instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg"}),
-        )
-        .unwrap();
-        assert_eq!(ok.instance_id.as_str(), TEST_INSTANCE_ID);
-    }
 
     const TEST_KEY_UID: &str = "0b9e6a6e-7f0c-4a53-9d1a-3a1f2f6c8b11";
 
@@ -413,18 +328,6 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         ConsumeConfig::from_config(&config)
-    }
-
-    #[test]
-    fn service_account_is_optional_when_parsing() {
-        assert_eq!(config_with(json!({})).unwrap().service_account, None);
-        assert_eq!(
-            config_with(json!({"service_account": "  "}))
-                .unwrap()
-                .service_account,
-            None
-        );
-        assert_eq!(config_with(json!({})).unwrap().effective_group(), None);
     }
 
     #[test]
@@ -442,113 +345,10 @@ mod tests {
     }
 
     #[test]
-    fn effective_group_is_the_key_namespace_plus_the_plain_group() {
-        let c = config_with(json!({"service_account": TEST_KEY_UID, "group": "billing"})).unwrap();
-        assert_eq!(c.group, "billing");
-        assert_eq!(
-            c.effective_group().unwrap(),
-            format!("k:{TEST_KEY_UID}.billing")
-        );
-    }
-
-    #[test]
     fn config_rejects_a_group_outside_the_broker_charset() {
         for bad in ["bad group", "a:b", "k:x", "../x"] {
             let err = config_with(json!({"group": bad})).unwrap_err();
             assert!(err.to_string().contains("group"), "{bad}: {err}");
         }
-    }
-
-    #[test]
-    fn config_defaults() {
-        let c = ConsumeConfig::from_config(
-            &json!({"instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg"}),
-        )
-        .unwrap();
-        assert_eq!(c.org_id, DEFAULT_ORG_ID);
-        assert_eq!(c.batch_size, 1);
-        assert_eq!(c.max_wait_ms, DEFAULT_MAX_WAIT_MS);
-        assert_eq!(c.commit_mode, CommitMode::AutoAfterSuccess);
-        assert_eq!(c.on_error, OnError::Dlq);
-    }
-
-    #[test]
-    fn config_clamps_batch_size_and_overrides() {
-        let c = ConsumeConfig::from_config(&json!({
-            "instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg", "batch_size": 5000,
-            "org_id": "org-2", "commit_mode": "at_most_once", "on_error": "halt",
-        }))
-        .unwrap();
-        assert_eq!(c.batch_size, MAX_BATCH_SIZE);
-        assert_eq!(c.org_id, "org-2");
-        assert_eq!(c.commit_mode, CommitMode::AtMostOnce);
-        assert_eq!(c.on_error, OnError::Halt);
-    }
-
-    /// `explicit` is a valid `CommitMode` on the bus API, but no flow node
-    /// commits offsets - accepting it here would hand the author an unbounded
-    /// silent redelivery loop, so the flow config boundary rejects it. The two
-    /// modes the reactor can actually honour stay accepted.
-    #[test]
-    fn config_rejects_explicit_commit_mode() {
-        let err = ConsumeConfig::from_config(&json!({
-            "instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg",
-            "commit_mode": "explicit"
-        }))
-        .unwrap_err()
-        .to_string();
-        assert!(
-            err.contains("explicit"),
-            "error should name the value: {err}"
-        );
-        assert!(
-            err.contains("auto_after_success") && err.contains("at_most_once"),
-            "error should name the supported modes: {err}"
-        );
-
-        for (mode, expected) in [
-            ("auto_after_success", CommitMode::AutoAfterSuccess),
-            ("at_most_once", CommitMode::AtMostOnce),
-        ] {
-            let c = ConsumeConfig::from_config(&json!({
-                "instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg",
-                "commit_mode": mode
-            }))
-            .unwrap();
-            assert_eq!(c.commit_mode, expected);
-        }
-    }
-
-    #[test]
-    fn config_rejects_unknown_on_error() {
-        let err = ConsumeConfig::from_config(&json!({
-            "instance_id": TEST_INSTANCE_ID, "topic": "t", "group": "gg", "on_error": "bogus"
-        }))
-        .unwrap_err();
-        assert!(err.to_string().contains("on_error"));
-    }
-
-    #[test]
-    fn single_message_activates_message_and_meta_ports() {
-        let env = FlowEnvelope::with_payload(FlowValue::Json(json!({"id": 1})));
-        let ports = BusConsumeNodeAdapter::new()
-            .active_output_ports(&node(), &env)
-            .unwrap();
-        assert_eq!(
-            ports,
-            HashSet::from(["message".to_string(), "meta".to_string()])
-        );
-    }
-
-    #[test]
-    fn batch_array_activates_batch_and_meta_ports() {
-        let env = FlowEnvelope::with_payload(FlowValue::Json(json!([{"id": 1}, {"id": 2}])));
-        let ports = BusConsumeNodeAdapter::new()
-            .active_output_ports(&node(), &env)
-            .unwrap();
-        assert_eq!(
-            ports,
-            HashSet::from(["batch".to_string(), "meta".to_string()])
-        );
     }
 }

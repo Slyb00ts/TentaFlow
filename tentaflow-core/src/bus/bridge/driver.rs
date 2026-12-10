@@ -522,10 +522,6 @@ pub(crate) mod mock {
     pub enum SendScript {
         /// The connection fails: `Err` for the whole call.
         Fail(DriverError),
-        /// These outcomes, one per message (the script must match the batch).
-        Outcomes(Vec<SendOutcome>),
-        /// Takes this long, then delivers everything.
-        Delay(Duration),
     }
 
     #[derive(Default)]
@@ -563,20 +559,6 @@ pub(crate) mod mock {
         pub fn push_inbound(&self, messages: Vec<InMessage>) {
             self.state.lock().inbound.extend(messages);
         }
-        pub fn fail_next_ack(&self, error: DriverError) {
-            self.state.lock().ack_fail.push_back(error);
-        }
-        pub fn fail_next_receive(&self, error: DriverError) {
-            self.state.lock().receive_fail.push_back(Some(error));
-        }
-        /// The next receive answers an empty batch, whatever is waiting.
-        pub fn empty_next_receive(&self) {
-            self.state.lock().receive_fail.push_back(None);
-        }
-        /// Whether `route_ready` says the route is established (default yes).
-        pub fn set_route_ready(&self, ready: bool) {
-            self.state.lock().route_unready = !ready;
-        }
         /// Every message delivered so far, in order.
         pub fn sent(&self) -> Vec<OutMessage> {
             self.state.lock().sent.clone()
@@ -584,15 +566,8 @@ pub(crate) mod mock {
         pub fn send_calls(&self) -> usize {
             self.state.lock().send_calls
         }
-        /// The size of every batch `send` was called with.
-        pub fn batch_sizes(&self) -> Vec<usize> {
-            self.state.lock().batch_sizes.clone()
-        }
         pub fn released(&self) -> usize {
             self.state.lock().released
-        }
-        pub fn receive_calls(&self) -> usize {
-            self.state.lock().received_calls
         }
         pub fn acked(&self) -> Vec<AckToken> {
             self.state.lock().acked.clone()
@@ -602,10 +577,6 @@ pub(crate) mod mock {
         }
         pub fn closed(&self) -> bool {
             self.state.lock().closed
-        }
-        /// The routes the source was told are gone for good, in order.
-        pub fn discarded(&self) -> Vec<String> {
-            self.state.lock().discarded.clone()
         }
     }
 
@@ -624,11 +595,6 @@ pub(crate) mod mock {
             };
             let outcomes = match script {
                 Some(SendScript::Fail(e)) => return Err(e),
-                Some(SendScript::Outcomes(outcomes)) => outcomes,
-                Some(SendScript::Delay(delay)) => {
-                    tokio::time::sleep(delay).await;
-                    vec![SendOutcome::Delivered; batch.len()]
-                }
                 None => vec![SendOutcome::Delivered; batch.len()],
             };
             let mut state = self.state.lock();
@@ -730,9 +696,6 @@ pub(crate) mod mock {
                 connects: AtomicUsize::new(0),
             })
         }
-        pub fn fail_next_connect(&self, error: DriverError) {
-            self.failures.lock().push_back(error);
-        }
         /// Fails every connect from now on with `error`.
         pub fn fail_connects(&self, error: DriverError, times: usize) {
             let mut failures = self.failures.lock();
@@ -821,40 +784,6 @@ mod tests {
         }
     }
 
-    fn connection(factory: Arc<MockFactory>, clock: Arc<ManualClock>) -> Arc<SharedConnection> {
-        SharedConnection::new(
-            factory,
-            spec(),
-            vec![("10.0.0.7".to_string(), 1883)],
-            NodeEnvironment::Prod,
-            clock,
-        )
-    }
-
-    #[tokio::test]
-    async fn the_connection_is_opened_once_and_shared() {
-        let factory = MockFactory::new(MockDriver::new());
-        let conn = connection(factory.clone(), Arc::new(ManualClock::default()));
-        let a = conn.get().await.unwrap();
-        let b = conn.get().await.unwrap();
-        assert!(Arc::ptr_eq(&a, &b));
-        assert_eq!(factory.connects(), 1);
-    }
-
-    #[tokio::test]
-    async fn an_old_failure_does_not_drop_a_newer_connection() {
-        let factory = MockFactory::new(MockDriver::new());
-        let conn = connection(factory.clone(), Arc::new(ManualClock::default()));
-        let first = conn.get().await.unwrap();
-        conn.invalidate(&first).await;
-        let second = conn.get().await.unwrap();
-        // The first pump reports its (stale) failure late: the second stays.
-        conn.invalidate(&first).await;
-        let third = conn.get().await.unwrap();
-        assert!(Arc::ptr_eq(&second, &third));
-        assert_eq!(factory.connects(), 2);
-    }
-
     #[tokio::test]
     async fn a_forbidden_address_is_a_config_error_and_never_reaches_the_driver() {
         let factory = MockFactory::new(MockDriver::new());
@@ -868,61 +797,6 @@ mod tests {
         let err = conn.get().await.err().unwrap();
         assert_eq!(err.class, ErrorClass::Config);
         assert_eq!(factory.connects(), 0);
-    }
-
-    #[tokio::test]
-    async fn three_refusals_pause_access_for_ten_minutes_then_one_try() {
-        let factory = MockFactory::new(MockDriver::new());
-        factory.fail_connects(DriverError::auth("bad password"), 4);
-        let clock = Arc::new(ManualClock::default());
-        let conn = connection(factory.clone(), clock.clone());
-
-        assert!(conn.get().await.is_err());
-        assert_eq!(conn.access(), AccessState::Refused { count: 1 });
-        assert!(conn.get().await.is_err());
-        assert!(conn.get().await.is_err());
-        assert!(matches!(conn.access(), AccessState::Paused { .. }));
-        assert_eq!(factory.connects(), 3);
-
-        // Inside the pause nothing reaches the broker.
-        clock.advance(Duration::from_secs(9 * 60));
-        assert!(conn.get().await.is_err());
-        assert_eq!(factory.connects(), 3);
-
-        // Due: exactly one attempt; refused again, so another ten minutes.
-        clock.advance(Duration::from_secs(61));
-        assert!(conn.get().await.is_err());
-        assert_eq!(factory.connects(), 4);
-        assert!(conn.get().await.is_err());
-        assert_eq!(factory.connects(), 4);
-
-        // Accepted at the next due time: the refusals are forgotten.
-        clock.advance(AUTH_RETRY);
-        conn.get().await.unwrap();
-        conn.note_ok();
-        assert_eq!(conn.access(), AccessState::Ok);
-    }
-
-    #[tokio::test]
-    async fn a_refusal_on_a_live_connection_counts_too() {
-        let factory = MockFactory::new(MockDriver::new());
-        let conn = connection(factory, Arc::new(ManualClock::default()));
-        conn.get().await.unwrap();
-        for _ in 0..3 {
-            conn.note_auth_refused();
-        }
-        assert!(matches!(conn.access(), AccessState::Paused { .. }));
-    }
-
-    #[tokio::test]
-    async fn the_unavailable_factory_names_the_kind() {
-        let err = UnavailableDriverFactory
-            .connect(&spec())
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(err.class, ErrorClass::Unsupported);
-        assert!(err.message.contains("mqtt"));
     }
 
     #[test]

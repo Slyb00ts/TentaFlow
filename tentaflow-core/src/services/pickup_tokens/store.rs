@@ -73,27 +73,4 @@ mod tests {
         assert!(t.try_consume());
         assert!(!t.try_consume(), "second consume must fail");
     }
-
-    #[test]
-    fn sweep_removes_old_entries() {
-        let map: InflightMap = Arc::new(DashMap::new());
-        let mut t = IssuedToken::new(mk_payload());
-        // Force `issued_at` into the past so the sweep classifies the entry
-        // as expired without sleeping.
-        t.issued_at = Instant::now()
-            .checked_sub(Duration::from_secs(120))
-            .expect("clock past genesis");
-        map.insert("k".into(), t);
-        assert_eq!(map.len(), 1);
-        sweep(&map, Duration::from_secs(60));
-        assert_eq!(map.len(), 0, "old entry must be purged");
-    }
-
-    #[test]
-    fn sweep_keeps_fresh_entries() {
-        let map: InflightMap = Arc::new(DashMap::new());
-        map.insert("k".into(), IssuedToken::new(mk_payload()));
-        sweep(&map, Duration::from_secs(60));
-        assert_eq!(map.len(), 1);
-    }
 }

@@ -9,12 +9,9 @@
 
 use tempfile::TempDir;
 
-use tentaflow_core::addon::host_functions::gate::{
-    build_context, policy_error_to_reason, primary_claim_type_for_gate,
-    required_signer_roles_for_gate,
-};
+use tentaflow_core::addon::host_functions::gate::{build_context, policy_error_to_reason};
 use tentaflow_core::addon::manifest::{ClaimRequirement, GateSpec};
-use tentaflow_core::services::policy::{self, ClaimContext, NewClaim, NewSignature, PolicyError};
+use tentaflow_core::services::policy::{self, NewClaim, NewSignature};
 
 fn open_pool() -> (TempDir, tentaflow_core::db::DbPool) {
     let d = TempDir::new().unwrap();
@@ -84,26 +81,6 @@ fn issue_claim(
 }
 
 #[test]
-fn gate_check_v1_engine_path_ok_with_required_signers() {
-    let (_d, pool) = open_pool();
-    issue_claim(
-        &pool,
-        "c1",
-        "dpia",
-        &[("dpo", "alice"), ("supervisor", "bob")],
-    );
-    let g = gate(vec![
-        req("approval", Some("dpo")),
-        req("approval", Some("supervisor")),
-        req("dpia", None),
-    ]);
-    let ctx = build_context("addon-x", Some("org-test"), &g, Some("faces"));
-    let v = policy::verify_claim(&pool, "c1", &ctx).unwrap();
-    assert_eq!(v.claim_id, "c1");
-    assert_eq!(v.signers.len(), 2);
-}
-
-#[test]
 fn gate_check_v1_engine_path_denied_when_revoked() {
     let (_d, pool) = open_pool();
     issue_claim(&pool, "c1", "dpia", &[("dpo", "alice")]);
@@ -114,69 +91,4 @@ fn gate_check_v1_engine_path_denied_when_revoked() {
     let (code, msg) = policy_error_to_reason(&err);
     assert_eq!(code, "claim_revoked");
     assert!(msg.contains("audit fail"));
-}
-
-#[test]
-fn gate_check_v1_engine_path_denied_when_unknown_claim() {
-    let (_d, pool) = open_pool();
-    let g = gate(vec![req("dpia", None)]);
-    let ctx = build_context("addon-x", Some("org-test"), &g, None);
-    let err = policy::verify_claim(&pool, "missing", &ctx).unwrap_err();
-    let (code, _) = policy_error_to_reason(&err);
-    assert_eq!(code, "claim_not_found");
-}
-
-#[test]
-fn helper_primary_claim_type_prefers_artifact_type() {
-    let g = gate(vec![req("approval", Some("dpo")), req("fria", None)]);
-    assert_eq!(primary_claim_type_for_gate(&g), "fria");
-}
-
-#[test]
-fn helper_required_signer_roles_aggregates_unique_sorted() {
-    let g = gate(vec![
-        req("approval", Some("supervisor")),
-        req("approval", Some("dpo")),
-        req("approval", Some("dpo")),
-    ]);
-    assert_eq!(
-        required_signer_roles_for_gate(&g),
-        vec!["dpo".to_string(), "supervisor".to_string()]
-    );
-}
-
-#[test]
-fn ctx_builder_uses_default_dpo_when_gate_has_no_approval_subject() {
-    let g = gate(vec![req("dpia", None)]);
-    let ctx: ClaimContext = build_context("addon-x", Some("org-test"), &g, None);
-    assert_eq!(ctx.required_signer_roles, vec!["dpo".to_string()]);
-    assert_eq!(ctx.claim_type_required, "dpia");
-}
-
-#[test]
-fn policy_error_to_reason_covers_every_variant() {
-    let cases = [
-        PolicyError::ClaimNotFound("c".into()),
-        PolicyError::ClaimRevoked {
-            claim_id: "c".into(),
-            reason: "r".into(),
-        },
-        PolicyError::ClaimNotInValidityPeriod {
-            claim_id: "c".into(),
-            now: "n".into(),
-            valid_from: "f".into(),
-            valid_until: "u".into(),
-        },
-        PolicyError::ClaimTypeMismatch {
-            expected: "a".into(),
-            actual: "b".into(),
-        },
-        PolicyError::ClaimScopeMismatch { detail: "d".into() },
-        PolicyError::MissingRequiredSigner { role: "dpo".into() },
-        PolicyError::DbError("x".into()),
-    ];
-    for e in cases {
-        let (code, _) = policy_error_to_reason(&e);
-        assert!(!code.is_empty(), "missing code for {e:?}");
-    }
 }

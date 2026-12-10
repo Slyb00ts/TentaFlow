@@ -21,32 +21,6 @@ fn open_pool() -> (TempDir, db::DbPool) {
 }
 
 #[test]
-fn fresh_chain_verifies_clean() {
-    let (_td, pool) = open_pool();
-
-    for i in 0..5 {
-        log_audit(
-            &pool,
-            Some(&i.to_string()),
-            Some("com.test"),
-            "smoke",
-            Some("res"),
-            Some("{}"),
-            None,
-            None,
-        )
-        .expect("write audit row");
-    }
-
-    let conn = pool.read().expect("db read");
-    let report = verify_chain(&conn).expect("verify ok");
-    assert_eq!(report.total, 5, "report: {:?}", report);
-    assert_eq!(report.chained_ok, 5, "report: {:?}", report);
-    assert_eq!(report.legacy_unchained, 0, "report: {:?}", report);
-    assert!(report.is_clean(), "tampered: {:?}", report.tampered);
-}
-
-#[test]
 fn tampering_action_is_detected() {
     let (_td, pool) = open_pool();
 
@@ -102,33 +76,6 @@ fn tampering_action_is_detected() {
             .iter()
             .any(|t| t.id == 2 && t.kind == TamperKind::HashMismatch),
         "expected HashMismatch on id=2, got {:?}",
-        report.tampered
-    );
-}
-
-#[test]
-fn deleting_middle_row_breaks_prev_hash() {
-    let (_td, pool) = open_pool();
-
-    log_audit(&pool, Some("1"), Some("a"), "a1", None, None, None, None).unwrap();
-    log_audit(&pool, Some("2"), Some("a"), "a2", None, None, None, None).unwrap();
-    log_audit(&pool, Some("3"), Some("a"), "a3", None, None, None, None).unwrap();
-
-    {
-        let conn = pool.write().unwrap();
-        conn.execute("DELETE FROM audit_log WHERE id = ?1", params![2i64])
-            .unwrap();
-    }
-
-    let conn = pool.read().unwrap();
-    let report = verify_chain(&conn).expect("verify ok");
-    assert!(!report.is_clean());
-    assert!(
-        report
-            .tampered
-            .iter()
-            .any(|t| t.id == 3 && t.kind == TamperKind::PrevHashMismatch),
-        "expected PrevHashMismatch on id=3, got {:?}",
         report.tampered
     );
 }

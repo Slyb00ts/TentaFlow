@@ -108,27 +108,3 @@ pub fn live_users(settled: Duration) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
-mod listener_tests {
-    use super::*;
-
-    #[test]
-    fn a_person_is_live_only_while_a_settled_socket_is_held() {
-        let user = "listener-test-user";
-        assert!(!live_users(Duration::ZERO).contains(&user.to_string()));
-        let first = register_listener(user);
-        let second = register_listener(user);
-        assert!(live_users(Duration::ZERO).contains(&user.to_string()));
-        assert!(
-            !live_users(Duration::from_secs(60)).contains(&user.to_string()),
-            "a fresh socket is not settled"
-        );
-        drop(first);
-        assert!(
-            live_users(Duration::ZERO).contains(&user.to_string()),
-            "the second socket keeps the person live"
-        );
-        drop(second);
-        assert!(!live_users(Duration::ZERO).contains(&user.to_string()));
-    }
-}

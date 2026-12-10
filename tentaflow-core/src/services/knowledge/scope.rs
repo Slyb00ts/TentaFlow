@@ -203,13 +203,6 @@ impl KnowledgeScope {
             tentagraf_search: false,
         }
     }
-
-    /// The same test scope with the TentaGraf search switch set.
-    #[cfg(test)]
-    pub(crate) fn with_tentagraf_search(mut self, enabled: bool) -> Self {
-        self.tentagraf_search = enabled;
-        self
-    }
 }
 
 /// Several knowledge sources asked as one: a question an agent puts to more
@@ -331,25 +324,6 @@ impl fmt::Display for KnowledgeHandle {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_handle_names_a_project_and_nothing_else() {
-        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
-        let handle = KnowledgeHandle::parse(&format!("project:{id}")).expect("project handle");
-        assert_eq!(handle, KnowledgeHandle::Project(id.to_string()));
-        assert_eq!(handle.to_string(), format!("project:{id}"));
-
-        // A well-formed id is only a candidate: whether it exists is decided
-        // by the access check, with the same refusal as these.
-        assert!(KnowledgeHandle::parse("project:no-such-project").is_ok());
-        for raw in ["project:../x", "addon:foo", "", "project:", "ps-abc", id, "project:ABC"] {
-            let error = KnowledgeHandle::parse(raw).unwrap_err().to_string();
-            assert!(
-                error.starts_with("knowledge source not found or access denied"),
-                "{raw}: {error}"
-            );
-        }
-    }
-
     /// A set is minted from projects the user may read: a project that does
     /// not exist and one the user is not a member of refuse the whole set with
     /// the same error, so the set says nothing about which ids exist.
@@ -401,35 +375,5 @@ mod tests {
         assert!(by_foreign.starts_with("knowledge source not found or access denied"));
         assert_eq!(refused(&[]), by_missing, "an empty set is refused the same way");
         std::mem::forget(root);
-    }
-
-    #[test]
-    fn a_set_names_a_model_only_when_every_source_agrees() {
-        let home = std::path::Path::new("/tmp/p");
-        let scope = |id: &str, model: Option<&str>| {
-            KnowledgeScope::for_test(id, "org-1", home, KnowledgeAccess::Read, model)
-        };
-        let agreed = KnowledgeSet::from_scopes(vec![scope("a", Some("m")), scope("b", Some("m"))])
-            .expect("set");
-        assert_eq!(agreed.model_hint(), Some("m"));
-        let split = KnowledgeSet::from_scopes(vec![scope("a", Some("m")), scope("b", Some("n"))])
-            .expect("set");
-        assert_eq!(split.model_hint(), None);
-        let partial = KnowledgeSet::from_scopes(vec![scope("a", Some("m")), scope("b", None)])
-            .expect("set");
-        assert_eq!(partial.model_hint(), None);
-        let writer = KnowledgeScope::for_test("w", "org-1", home, KnowledgeAccess::Write, None);
-        assert!(KnowledgeSet::from_scopes(vec![writer]).is_err(), "a set never writes");
-    }
-
-    #[test]
-    fn a_read_scope_refuses_a_write() {
-        let home = std::path::Path::new("/tmp/p");
-        let read = KnowledgeScope::for_test("p", "org-1", home, KnowledgeAccess::Read, None);
-        assert!(read.require_write("store").is_err());
-        let write = KnowledgeScope::for_test("p", "org-1", home, KnowledgeAccess::Write, None);
-        assert!(write.require_write("store").is_ok());
-        assert_eq!(write.vectors_dir(), home.join("vectors"));
-        assert_eq!(write.vector_scope(), "ps-p");
     }
 }

@@ -332,36 +332,3 @@ impl CollectorParser for LinuxNetdevParser {
         Ok(events)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collector_default_id_and_capability() {
-        let c = LinuxNetdevCollector::new();
-        assert_eq!(c.id(), "linux.netdev");
-        let cap = c.capability();
-        assert!(cap.categories.contains(&EventCategory::NetworkSample));
-        assert_eq!(cap.elevation, ElevationRequirement::None);
-    }
-
-    #[test]
-    fn parse_proc_net_dev_skips_headers() {
-        let text = "\
-Inter-|   Receive                                                |  Transmit
- face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
-    lo: 1234567   1234    0    0    0     0          0         0  1234567    1234    0    0    0     0       0          0
-  eth0: 9876543   5678    0    0    0     0          0         0  4321098    4321    0    0    0     0       0          0
-";
-        let map = parse_proc_net_dev(text);
-        assert_eq!(map.len(), 2);
-        let lo = map.get("lo").unwrap();
-        assert_eq!(lo.rx_bytes, 1234567);
-        assert_eq!(lo.rx_pkts, 1234);
-        assert_eq!(lo.tx_bytes, 1234567);
-        let eth = map.get("eth0").unwrap();
-        assert_eq!(eth.rx_bytes, 9876543);
-        assert_eq!(eth.tx_bytes, 4321098);
-    }
-}

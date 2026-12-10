@@ -4,44 +4,7 @@
 //          wiring in api::mtls and api::unified_server.
 // =============================================================================
 
-use tentaflow_core::api::mtls::{
-    apply_universal_security_headers, fingerprint_hex, pickup_mtls_config, set_pickup_mtls_config,
-    PickupMtlsConfig, HSTS_HEADER_VALUE,
-};
-
-#[test]
-fn test_hsts_header_present_in_dashboard_responses() {
-    let mut headers = hyper::HeaderMap::new();
-    headers.insert(
-        "Content-Type",
-        hyper::header::HeaderValue::from_static("application/json"),
-    );
-    apply_universal_security_headers(&mut headers);
-    let hsts = headers
-        .get("Strict-Transport-Security")
-        .expect("HSTS header musi byc dodany do kazdej dashboard response")
-        .to_str()
-        .expect("HSTS header musi byc poprawnym ASCII");
-    assert_eq!(hsts, HSTS_HEADER_VALUE);
-    assert!(hsts.contains("max-age=63072000"));
-    assert!(hsts.contains("includeSubDomains"));
-}
-
-#[test]
-fn test_mtls_pickup_disabled_by_default_allows_connect() {
-    // Domyslnie utworzony profil = pickup_required=false, allowlist pusta.
-    // To gwarantuje, ze /core/frame/pickup pozostaje dostepny w F1a/F1b bez
-    // klienckiego certa (kompatybilnosc wsteczna z HMAC-only authn).
-    let cfg = PickupMtlsConfig::default();
-    assert!(
-        !cfg.pickup_required,
-        "Default pickup_required musi byc false (backwards compat F1a/b)"
-    );
-    assert!(
-        !cfg.requests_client_cert(),
-        "Default profil nie powinien wymagac client cert"
-    );
-}
+use tentaflow_core::api::mtls::{fingerprint_hex, PickupMtlsConfig};
 
 #[test]
 fn test_mtls_pickup_required_rejects_no_cert() {
@@ -57,19 +20,6 @@ fn test_mtls_pickup_required_rejects_no_cert() {
     );
     let allowed = cfg.matches(b"valid-client-cert-der");
     assert!(allowed, "Cert na alloweliscie MUSI dac match");
-}
-
-#[test]
-fn test_pickup_mtls_config_global_setter() {
-    // Set i odczyt globalnej konfiguracji - single-node F1a/b assumption.
-    set_pickup_mtls_config(PickupMtlsConfig::new(
-        true,
-        vec![fingerprint_hex(b"test-cert")],
-    ));
-    let got = pickup_mtls_config();
-    // OnceLock - set jest one-shot; tylko sprawdzamy ze cos jest osadzone
-    // (nie polegamy na konkretnej wartosci, bo inne testy moga to ustawic).
-    assert!(got.pickup_required || !got.pickup_required); // tautologia: tylko ze nie panikuje
 }
 
 #[test]

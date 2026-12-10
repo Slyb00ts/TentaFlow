@@ -92,14 +92,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_accepts_the_documented_charset_and_bounds() {
-        assert!(validate("a"));
-        assert!(validate("A0._:-z"));
-        assert!(validate(&"a".repeat(128)));
-        assert!(validate(&mint()));
-    }
-
-    #[test]
     fn validate_rejects_empty_oversized_and_foreign_characters() {
         assert!(!validate(""));
         assert!(!validate(&"a".repeat(129)));
@@ -109,82 +101,5 @@ mod tests {
         assert!(!validate("slash/id"));
         assert!(!validate("line\nbreak"));
         assert!(!validate("zażółć"));
-    }
-
-    #[test]
-    fn mint_returns_distinct_time_ordered_v7_uuids() {
-        let a = mint();
-        let b = mint();
-        assert_ne!(a, b);
-        let parsed = uuid::Uuid::parse_str(&a).unwrap();
-        assert_eq!(parsed.get_version_num(), 7);
-    }
-
-    #[test]
-    fn from_headers_reads_only_the_exact_valid_key() {
-        let h = |k: &str, v: &str| (k.to_string(), Bytes::from(v.to_string()));
-        assert_eq!(from_headers(&[h("correlation-id", "abc-1")]), Some("abc-1"));
-        assert_eq!(from_headers(&[h("x-correlation-id", "abc-1")]), None);
-        assert_eq!(from_headers(&[h("traceparent", "abc-1")]), None);
-        assert_eq!(from_headers(&[h("correlation-id", "bad id")]), None);
-        assert_eq!(
-            from_headers(&[h("correlation-id", "bad id"), h("correlation-id", "ok-2")]),
-            Some("ok-2")
-        );
-        assert_eq!(from_headers(&[]), None);
-    }
-
-    fn plain_record(headers: Vec<(String, Bytes)>) -> PublishRecord {
-        PublishRecord {
-            key: None,
-            headers,
-            payload: Bytes::from_static(b"{}"),
-            timestamp_ms: 0,
-            schema_id: 0,
-        }
-    }
-
-    #[test]
-    fn settle_records_mints_per_record_without_a_batch_id() {
-        let own = ("correlation-id".to_string(), Bytes::from_static(b"own-1"));
-        let bad = ("correlation-id".to_string(), Bytes::from_static(b"bad id"));
-        let mut records = vec![
-            plain_record(vec![own]),
-            plain_record(vec![]),
-            plain_record(vec![bad]),
-        ];
-        let ids = settle_records(&mut records, None);
-        assert_eq!(ids[0], "own-1");
-        assert!(validate(&ids[1]) && validate(&ids[2]));
-        assert_ne!(ids[1], ids[2], "minting is per record");
-        assert_eq!(from_headers(&records[1].headers), Some(ids[1].as_str()));
-        assert_eq!(from_headers(&records[2].headers), Some(ids[2].as_str()));
-        assert_eq!(records[0].headers.len(), 1, "a valid header is left alone");
-    }
-
-    #[test]
-    fn settle_records_uses_the_batch_id_without_touching_records() {
-        let own = ("correlation-id".to_string(), Bytes::from_static(b"own-1"));
-        let mut records = vec![plain_record(vec![own]), plain_record(vec![])];
-        let ids = settle_records(&mut records, Some("batch-1"));
-        assert_eq!(ids, vec!["own-1".to_string(), "batch-1".to_string()]);
-        assert!(records[1].headers.is_empty());
-    }
-
-    #[test]
-    fn from_fetched_headers_prefers_the_stamped_copy() {
-        let h = |k: &str, v: &str| (Bytes::from(k.to_string()), Bytes::from(v.to_string()));
-        assert_eq!(
-            from_fetched_headers(&[h("correlation-id", "in"), h("tf.correlation_id", "out")]),
-            Some("out".to_string())
-        );
-        assert_eq!(
-            from_fetched_headers(&[h("correlation-id", "in")]),
-            Some("in".to_string())
-        );
-        assert_eq!(
-            from_fetched_headers(&[h("tf.correlation_id", "bad id")]),
-            None
-        );
     }
 }

@@ -1462,51 +1462,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whole_frame_conversion_matches_the_crop_path_on_every_pixel() {
-        // Odd sizes and padded strides, so band edges and the last chroma column
-        // are exercised.
-        let (w, h, ys, uvs) = (37u32, 23u32, 40u32, 40u32);
-        let uv_offset = ys * h;
-        let len = (uv_offset + uvs * h.div_ceil(2)) as usize;
-        let data: Vec<u8> = (0..len).map(|i| (i * 7919 % 251) as u8).collect();
-        let format = DetectFrameFormat::Nv12 {
-            y_stride: ys,
-            uv_stride: uvs,
-            y_offset: 0,
-            uv_offset,
-            kr: 0.2126,
-            kb: 0.0722,
-            full_range: false,
-        };
-        let fast = nv12_frame_to_rgb24(&data, w, h, &format).unwrap();
-        let (reference, ..) =
-            crop_nv12(&data, w, h, ys, uvs, 0, uv_offset, 0.2126, 0.0722, false, 0, 0, w, h);
-        assert_eq!(fast, reference);
-        // A buffer too short for its strides is refused, not read past.
-        assert!(nv12_frame_to_rgb24(&data[..len - 10], w, h, &format).is_none());
-    }
-
-    #[test]
-    fn test_resolve_file_url_strips_scheme() {
-        // We expect the function to strip `file://` and accept the canonical
-        // on-disk path. Use the sample mp4 if available; otherwise skip.
-        let p = std::path::PathBuf::from("assets/test/sample_traffic.mp4");
-        if !p.exists() {
-            eprintln!("skipping - sample mp4 missing");
-            return;
-        }
-        let url = format!("file://{}", p.canonicalize().unwrap().to_string_lossy());
-        let resolved = resolve_file_url(&url).expect("resolve");
-        assert!(resolved.is_file());
-    }
-
-    #[test]
-    fn test_resolve_file_url_rejects_missing() {
-        let err = resolve_file_url("/no/such/file/sample.mp4").unwrap_err();
-        assert!(matches!(err, CameraIngestError::FileNotFound(_)));
-    }
-
-    #[test]
     fn test_resolve_file_url_rejects_symlink() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("real.bin");

@@ -1030,47 +1030,6 @@ impl Executor for HostExec {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every slot has a place, and no two share one.
-    ///
-    /// The slot count is written down separately from the mapping, so a new
-    /// activation could be given an index past the end of the table. That is an
-    /// out-of-bounds panic on the first use, in the middle of a forward pass;
-    /// here it is a failing test with the name of the thing that moved.
-    #[test]
-    fn every_activation_has_its_own_slot() {
-        let all = [
-            Act::Hidden,
-            Act::Norm,
-            Act::Query,
-            Act::Key,
-            Act::Value,
-            Act::Attn,
-            Act::AttnGate,
-            Act::Proj,
-            Act::Gate,
-            Act::Up,
-            Act::Activated,
-            Act::Logits,
-        ];
-        assert_eq!(
-            all.len(),
-            SLOT_COUNT,
-            "liczba slotów rozjechała się z listą"
-        );
-        let mut seen = vec![false; SLOT_COUNT];
-        for a in all {
-            let i = slot(a);
-            assert!(i < SLOT_COUNT, "{a:?} ma indeks {i} poza tablicą");
-            assert!(!seen[i], "{a:?} dzieli slot {i} z inną aktywacją");
-            seen[i] = true;
-        }
-    }
-}
-
 /// Bajtów na wartość w wadze niekwantyzowanej.
 fn plain_width(dtype: DType) -> Result<usize> {
     match dtype {

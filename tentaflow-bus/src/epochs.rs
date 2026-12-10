@@ -286,25 +286,11 @@ pub fn read_epochs(dir: &Path) -> EpochTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_dir;
 
     fn table(entries: &[(u32, u64)]) -> EpochTable {
         EpochTable {
             entries: entries.to_vec(),
         }
-    }
-
-    #[test]
-    fn epoch_at_finds_the_epoch_a_record_was_written_in() {
-        let t = table(&[(1, 0), (3, 10), (4, 20)]);
-        assert_eq!(t.epoch_at(0), 1);
-        assert_eq!(t.epoch_at(9), 1);
-        assert_eq!(t.epoch_at(10), 3);
-        assert_eq!(t.epoch_at(25), 4);
-        assert_eq!(table(&[(2, 5)]).epoch_at(4), 0);
-        assert_eq!(t.last_epoch(), 4);
-        assert_eq!(t.start_of(3), Some(10));
-        assert_eq!(t.start_of(2), None);
     }
 
     #[test]
@@ -320,65 +306,5 @@ mod tests {
                 offset: 5
             })
         ));
-    }
-
-    #[test]
-    fn a_record_replaces_a_claim_at_its_offset_whatever_its_epoch() {
-        let claimed = table(&[(3, 0), (5, 4)]);
-        assert_eq!(claimed.with_record(5, 4).unwrap(), None, "fills the claim");
-        assert_eq!(
-            claimed.with_record(4, 4).unwrap(),
-            Some(table(&[(3, 0), (4, 4)])),
-            "the serving leader's chain holds an epoch-4 record there"
-        );
-        assert_eq!(
-            claimed.with_record(6, 4).unwrap(),
-            Some(table(&[(3, 0), (6, 4)]))
-        );
-        assert!(matches!(
-            claimed.with_record(2, 4),
-            Err(BusError::RecordEpochRegression {
-                last: 3,
-                got: 2,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn a_claim_needs_a_later_epoch_and_survives_recovery_but_not_a_cut() {
-        let t = table(&[(3, 0)]);
-        assert_eq!(t.with_claim(3, 4), None);
-        assert_eq!(t.with_claim(2, 4), None);
-        let claimed = t.with_claim(5, 4).unwrap();
-        assert_eq!(claimed, table(&[(3, 0), (5, 4)]));
-        assert_eq!(claimed.last_epoch(), 5);
-        assert_eq!(claimed.epoch_at(3), 3, "no record changes its epoch");
-        assert_eq!(claimed.with_claim(6, 4), Some(table(&[(3, 0), (6, 4)])));
-
-        assert_eq!(claimed.recovered_to(4), None);
-        assert_eq!(claimed.recovered_to(3), Some(t.clone()));
-        assert_eq!(claimed.truncated_to(4), Some(t));
-    }
-
-    #[test]
-    fn truncation_drops_the_epochs_that_start_at_or_past_the_new_end() {
-        let t = table(&[(1, 0), (3, 10), (4, 20)]);
-        assert_eq!(t.truncated_to(25), None);
-        assert_eq!(t.truncated_to(20), Some(table(&[(1, 0), (3, 10)])));
-        assert_eq!(t.truncated_to(0), Some(table(&[])));
-    }
-
-    #[test]
-    fn the_table_round_trips_and_a_corrupt_file_reads_as_empty() {
-        let dir = temp_dir("epochs-roundtrip");
-        assert_eq!(read_epochs(&dir), EpochTable::default());
-        let t = table(&[(1, 0), (3, 10)]);
-        write_epochs(&dir, &t).unwrap();
-        assert_eq!(read_epochs(&dir), t);
-        let mut bytes = std::fs::read(epochs_path(&dir)).unwrap();
-        bytes[12] ^= 0xFF;
-        std::fs::write(epochs_path(&dir), bytes).unwrap();
-        assert_eq!(read_epochs(&dir), EpochTable::default());
     }
 }

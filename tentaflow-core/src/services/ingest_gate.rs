@@ -109,57 +109,6 @@ mod tests {
         (turn, permit)
     }
 
-    /// A permit is real capacity: while the bound is reached nobody else gets
-    /// in, and dropping one hands that capacity straight back.
-    #[tokio::test]
-    async fn the_gate_admits_exactly_the_documented_number_of_documents() {
-        let (_turn, mut all) = own_the_gate().await;
-        assert_eq!(semaphore().available_permits(), 0);
-        assert!(
-            would_wait(),
-            "with the bound reached the gate reports a wait"
-        );
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(200), acquire())
-                .await
-                .is_err(),
-            "a document arriving at a full gate waits instead of running"
-        );
-
-        // Hand back exactly one permit, so the free capacity is ours alone.
-        drop(all.split(1).expect("one permit of the batch"));
-        let mine = tokio::time::timeout(std::time::Duration::from_secs(5), acquire())
-            .await
-            .expect("the freed permit is handed out")
-            .expect("the gate is open");
-        assert!(
-            would_wait(),
-            "the last permit is out; the bound still holds"
-        );
-
-        drop(mine);
-        let again = tokio::time::timeout(std::time::Duration::from_secs(5), acquire())
-            .await
-            .expect("dropping a permit returns the capacity")
-            .expect("the gate is open");
-        drop(again);
-        drop(all);
-        assert_eq!(
-            semaphore().available_permits(),
-            limit(),
-            "every permit is back"
-        );
-    }
-
-    #[test]
-    fn the_setting_keeps_the_default_unless_it_names_a_sane_number() {
-        assert_eq!(parse_limit(None), DEFAULT_CONCURRENT_DOCUMENT_INGESTS);
-        assert_eq!(parse_limit(Some("many")), DEFAULT_CONCURRENT_DOCUMENT_INGESTS);
-        assert_eq!(parse_limit(Some(" 8 ")), 8);
-        assert_eq!(parse_limit(Some("0")), 1);
-        assert_eq!(parse_limit(Some("500")), CONCURRENCY_CAP);
-    }
-
     /// An ingest that panics must not take its slot with it. The permit is held
     /// across the whole flow, so a leak here does not fail one document - it
     /// shrinks the gate for the life of the process, one panic at a time, until

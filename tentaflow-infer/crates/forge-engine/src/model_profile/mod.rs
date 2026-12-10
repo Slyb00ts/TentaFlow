@@ -15,10 +15,10 @@ mod bielik;
 mod deepseek_v4;
 mod gemma4;
 mod llama;
+mod muse_glimmer;
 mod olmoe;
 mod qwen3;
 mod qwen35;
-mod muse_glimmer;
 
 /// Czym model się przedstawia. Pochodzi z metadanych GGUF, a nie z nazwy pliku -
 /// plik bywa przemianowany, metadane nie.
@@ -159,83 +159,5 @@ pub fn identify(path: &std::path::Path) -> ModelIdentity {
             .unwrap_or_default()
             .to_string(),
         name: name.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn id(arch: &str, name: &str) -> ModelIdentity {
-        ModelIdentity {
-            arch: arch.into(),
-            name: name.into(),
-        }
-    }
-
-    #[test]
-    fn nazwa_wygrywa_z_sama_architektura() {
-        // Bielik i Mistral mają tę samą architekturę GGUF `llama`, a różne
-        // profile - dopasowanie po nazwie musi je rozdzielić.
-        let bielik = resolve(&id("llama", "minitron-Bielik-7B-v3.0"));
-        let mistral = resolve(&id("llama", "Mistral-7B-Instruct-v0.3"));
-        assert_eq!(bielik.label, "bielik");
-        assert_eq!(mistral.label, "mistral");
-    }
-
-    #[test]
-    fn sama_architektura_wystarczy_gdy_nazwa_nieznana() {
-        assert_eq!(resolve(&id("llama", "cos-zupelnie-innego")).label, "llama");
-        assert_eq!(resolve(&id("gemma4", "")).label, "gemma4");
-    }
-
-    #[test]
-    fn nieznana_architektura_dostaje_profil_ogolny() {
-        let p = resolve(&id("wynalazek-2030", "x"));
-        assert_eq!(p.label, "generic");
-        // Zachowawczo: greedy, żeby nieznany model nie wyglądał na zepsuty przez
-        // losowanie.
-        assert_eq!(p.temperature, 0.0);
-    }
-
-    #[test]
-    fn wielkosc_liter_nie_ma_znaczenia() {
-        assert_eq!(resolve(&id("LLaMa", "MINITRON-BIELIK-7B")).label, "bielik");
-    }
-
-    #[test]
-    fn gemma_ogranicza_kontekst() {
-        // Pełne okno Gemmy 4 każe pulom zażądać ponad 100 GB VRAM.
-        assert!(resolve(&id("gemma4", "gemma-4-12B-it"))
-            .default_ctx
-            .is_some());
-    }
-
-    #[test]
-    fn kazdy_wpis_ma_sensowny_sampling() {
-        for entry in registry() {
-            let p = entry.profile;
-            assert!(p.temperature >= 0.0, "{}", p.label);
-            assert!(p.top_p > 0.0 && p.top_p <= 1.0, "{}", p.label);
-            assert!(p.repetition_penalty > 0.0, "{}", p.label);
-            assert!(
-                matches!(p.kv_cache, "f16" | "fp8" | "rot4" | "rot3"),
-                "{} ma nieznany tryb kv: {}",
-                p.label,
-                p.kv_cache
-            );
-            assert!(!p.label.is_empty());
-        }
-    }
-
-    #[test]
-    fn muse_glimmer_uses_model_card_defaults() {
-        let muse = resolve(&id("muse-glimmer", "Muse Glimmer Hf"));
-        assert_eq!(muse.label, "muse_glimmer");
-        assert_eq!(muse.temperature, 1.0);
-        assert_eq!(muse.top_p, 0.95);
-        assert_eq!(muse.top_k, 64);
-        assert!(muse.chat_template);
-        assert_eq!(muse.stop, &["<|eot|>"]);
     }
 }

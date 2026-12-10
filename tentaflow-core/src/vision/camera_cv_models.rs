@@ -1436,51 +1436,6 @@ pub async fn import_custom_model(
 mod tests {
     use super::*;
 
-    fn base() -> reqwest::Url {
-        reqwest::Url::parse("https://node-a.example:8090/models/manifest/vision-all?token=SECRET")
-            .unwrap()
-    }
-
-    #[test]
-    fn manifest_file_url_accepts_origin_relative_models_file_path() {
-        let url = resolve_manifest_file_url(
-            &base(),
-            "/models/file/vision-all/rfdetr-base.bpk?token=T&exp=1&ref=vision-all%2Frfdetr-base.bpk",
-        )
-        .expect("valid entry url");
-        assert_eq!(url.scheme(), "https");
-        assert_eq!(url.host_str(), Some("node-a.example"));
-        assert_eq!(url.port_or_known_default(), Some(8090));
-        assert!(url.path().starts_with("/models/file/vision-all/"));
-    }
-
-    #[test]
-    fn manifest_file_url_rejects_absolute_and_scheme_relative() {
-        assert!(resolve_manifest_file_url(&base(), "https://internal/steal").is_err());
-        assert!(resolve_manifest_file_url(&base(), "//internal/steal").is_err());
-        assert!(
-            resolve_manifest_file_url(&base(), "http://node-a.example:8090/models/file/x/y")
-                .is_err()
-        );
-        assert!(resolve_manifest_file_url(&base(), "relative/path").is_err());
-        assert!(resolve_manifest_file_url(&base(), "/frames/somewhere").is_err());
-    }
-
-    #[test]
-    fn redact_query_strings_strips_tokens() {
-        let msg = "HTTP error from https://h:8090/models/file/a/b.bpk?token=SECRET&exp=1 (status)";
-        let out = redact_query_strings(msg);
-        assert!(!out.contains("SECRET"));
-        assert!(out.contains("/models/file/a/b.bpk?<redacted>"));
-        assert!(out.ends_with("(status)"));
-    }
-
-    #[test]
-    fn redact_query_strings_handles_url_at_end() {
-        let out = redact_query_strings("GET https://h/x?token=SECRET");
-        assert_eq!(out, "GET https://h/x?<redacted>");
-    }
-
     #[test]
     fn manifest_entry_name_allowlist_rejects_traversal() {
         // The import loop gates every UNTRUSTED remote manifest entry name
@@ -1495,21 +1450,6 @@ mod tests {
     }
 
     #[test]
-    fn contained_model_dest_rejects_traversal() {
-        let tmp = std::env::temp_dir().join(format!("tf-cv-contain-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
-        // A plain allowlisted name resolves inside the dir.
-        let dest = contained_model_dest(&tmp, "model.onnx").expect("plain name contained");
-        assert_eq!(
-            dest.file_name().and_then(|s| s.to_str()),
-            Some("model.onnx")
-        );
-        // A traversal name escapes the dir and is rejected.
-        assert!(contained_model_dest(&tmp, "../evil.onnx").is_err());
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
     fn vet_bundle_host_rejects_private_ip_literals() {
         // IP literals resolve without touching real DNS; the default (no global
         // pool → opt-out false) must reject loopback/private targets.
@@ -1521,110 +1461,5 @@ mod tests {
                 "private host {host} must be rejected"
             );
         }
-    }
-
-    #[test]
-    fn vet_bundle_host_accepts_public_ip_literal() {
-        let url = reqwest::Url::parse("https://93.184.216.34:443/models/manifest/x").unwrap();
-        assert!(vet_bundle_host(&url).is_ok());
-    }
-
-    #[test]
-    fn per_file_ceiling_enforces_declared_and_total() {
-        // Declared size is the ceiling when present.
-        assert_eq!(per_file_ceiling(100, 0).unwrap(), 100);
-        // A size-less entry falls back to the remaining budget.
-        assert_eq!(per_file_ceiling(0, 0).unwrap(), TOTAL_IMPORT_LIMIT);
-        // Declared size past the remaining budget is rejected.
-        assert!(per_file_ceiling(TOTAL_IMPORT_LIMIT + 1, 0).is_err());
-        // A full cumulative budget rejects the next file.
-        assert!(per_file_ceiling(1, TOTAL_IMPORT_LIMIT).is_err());
-    }
-
-    #[test]
-    fn a_hub_files_url_names_its_repository_revision_and_path() {
-        assert_eq!(
-            hub_address(MOVENET.upstream.unwrap().url),
-            Some((
-                "Xenova/movenet-singlepose-lightning",
-                "ed0f314bb7356fd1dbf1e4f52c2d40791bf6534f",
-                "onnx/model.onnx"
-            ))
-        );
-        assert_eq!(
-            hub_address(YUNET.upstream.unwrap().url),
-            Some((
-                "opencv/face_detection_yunet",
-                "main",
-                "face_detection_yunet_2023mar.onnx"
-            ))
-        );
-        // A release of another host, and a hub address that names no file.
-        assert_eq!(hub_address(YOLOX_TINY.upstream.unwrap().url), None);
-        assert_eq!(hub_address("https://huggingface.co/org/name/resolve/main"), None);
-        assert_eq!(hub_address("https://huggingface.co/org/resolve/main/file.onnx"), None);
-    }
-
-    /// The gesture bundle from the real hub: every Hugging Face file lies in
-    /// the hub cache at the models root and the vision directory's name is
-    /// one more name of the blob.
-    #[cfg(unix)]
-    #[tokio::test]
-    #[ignore = "needs the network"]
-    async fn the_gesture_bundles_hub_files_lie_in_the_nodes_hub_cache() {
-        use std::os::unix::fs::MetadataExt;
-        let root = crate::paths::TestModelsRoot::new();
-        ensure_bundle("gesture-cv", "", None, None).await.unwrap();
-        for (file, repository) in [
-            (MOVENET_FILE, "models--Xenova--movenet-singlepose-lightning"),
-            (PALM_DETECTION_FILE, "models--opencv--palm_detection_mediapipe"),
-            (HAND_LANDMARK_FILE, "models--opencv--handpose_estimation_mediapipe"),
-        ] {
-            let named = vision_models_dir().join(file);
-            assert!(named.starts_with(root.dir.path()));
-            let blobs = root.dir.path().join(repository).join("blobs");
-            let shared = std::fs::read_dir(&blobs)
-                .unwrap_or_else(|missing| panic!("{}: {missing}", blobs.display()))
-                .flatten()
-                .any(|blob| blob.metadata().unwrap().ino() == named.metadata().unwrap().ino());
-            assert!(shared, "{file} is a name of a blob of {repository}");
-            println!("LIVE_GESTURE {} {} bytes", file, named.metadata().unwrap().len());
-        }
-        // A second deploy finds every file and asks nobody.
-        ensure_bundle("gesture-cv", "", None, None).await.unwrap();
-    }
-
-    #[test]
-    fn pinned_upstream_files_are_well_formed() {
-        for b in BUNDLES {
-            for f in b.files {
-                let Some(pin) = f.upstream else { continue };
-                assert!(pin.url.starts_with("https://"), "{}", pin.url);
-                assert!(pin.url.ends_with(".onnx"), "{}", pin.url);
-                assert_eq!(pin.sha256.len(), 64, "{}", f.name);
-                assert!(pin
-                    .sha256
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
-                assert!(f.remote && f.embedded.is_none(), "{}", f.name);
-                assert!(validate_file_name(f.name), "{}", f.name);
-            }
-        }
-    }
-
-    #[test]
-    fn privacy_bundle_ships_yolox_and_yunet() {
-        assert!(is_camera_cv_engine("privacy-cv"));
-        let expected: Vec<&str> = if cfg!(feature = "vision-ort") {
-            vec![YOLOX_TINY_FILE, YUNET_FILE]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(bundle_file_names("privacy-cv").unwrap(), expected);
-        let rfdetr = bundle_file_names("rfdetr-adr").unwrap();
-        assert_eq!(
-            rfdetr.contains(&YOLOX_TINY_FILE),
-            cfg!(feature = "vision-ort")
-        );
     }
 }

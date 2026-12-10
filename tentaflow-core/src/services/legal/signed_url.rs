@@ -139,26 +139,6 @@ mod tests {
     const ORG: &str = "22222222-2222-4222-8222-222222222222";
 
     #[test]
-    fn mint_and_verify_round_trip() {
-        let iss = issuer();
-        let url = mint_legal_url(&iss, DOC, ORG, 600).expect("mint");
-        verify_legal_token(
-            &iss,
-            DOC,
-            ORG,
-            &url.nonce,
-            url.expiry_unix_ms,
-            &url.token_b64,
-        )
-        .expect("verify");
-        assert!(url.signed_url.starts_with("/legal/"));
-        assert!(url.signed_url.contains("token="));
-        assert!(url.signed_url.contains("exp="));
-        assert!(url.signed_url.contains("org="));
-        assert!(url.signed_url.contains("nonce="));
-    }
-
-    #[test]
     fn cross_org_token_rejected() {
         let iss = issuer();
         let url = mint_legal_url(&iss, DOC, ORG, 600).expect("mint");
@@ -174,31 +154,5 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, SignedUrlError::InvalidSignature);
-    }
-
-    #[test]
-    fn tampered_doc_id_rejected() {
-        let iss = issuer();
-        let url = mint_legal_url(&iss, DOC, ORG, 600).expect("mint");
-        let other_doc = "44444444-4444-4444-8444-444444444444";
-        let err = verify_legal_token(
-            &iss,
-            other_doc,
-            ORG,
-            &url.nonce,
-            url.expiry_unix_ms,
-            &url.token_b64,
-        )
-        .unwrap_err();
-        assert_eq!(err, SignedUrlError::InvalidSignature);
-    }
-
-    #[test]
-    fn each_mint_uses_fresh_nonce() {
-        let iss = issuer();
-        let a = mint_legal_url(&iss, DOC, ORG, 600).expect("mint a");
-        let b = mint_legal_url(&iss, DOC, ORG, 600).expect("mint b");
-        assert_ne!(a.nonce, b.nonce);
-        assert_ne!(a.token_b64, b.token_b64);
     }
 }

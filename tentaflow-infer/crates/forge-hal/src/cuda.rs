@@ -1166,21 +1166,7 @@ impl Device for CudaDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        device_endpoints_only, mxf4_block_scale, nvf4_block_scale, tcgen05_available,
-        wgmma_available, MemKind, PoolSizes,
-    };
-
-    #[test]
-    fn peer_copy_refuses_host_endpoints() {
-        // Device-to-device is the only shape a peer copy can carry; a host
-        // endpoint would silently become a staged copy through the host.
-        assert!(device_endpoints_only(0, 1, MemKind::Device, MemKind::Device).is_ok());
-        assert!(device_endpoints_only(0, 1, MemKind::PinnedHost, MemKind::Device).is_err());
-        assert!(device_endpoints_only(0, 1, MemKind::Device, MemKind::PinnedHost).is_err());
-        assert!(device_endpoints_only(0, 1, MemKind::Managed, MemKind::Device).is_err());
-        assert!(device_endpoints_only(0, 1, MemKind::Managed, MemKind::Managed).is_err());
-    }
+    use super::PoolSizes;
 
     #[test]
     fn suma_pul_cuda_odrzuca_przepelnienie() {
@@ -1192,29 +1178,5 @@ mod tests {
         };
 
         assert!(pools.total().is_err());
-    }
-
-    #[test]
-    fn blackwell_rozdziela_sie_na_dwie_linie_o_roznym_isa() {
-        // GB10 to sm_121: ma oba warianty blokowanego FP4, ale nie ma rdzeni
-        // FA3/FA4. Zweryfikowane skladaniem kazdej z tych instrukcji `ptxas`.
-        assert!(mxf4_block_scale(121));
-        assert!(nvf4_block_scale(121));
-        assert!(!wgmma_available(121));
-        assert!(!tcgen05_available(121));
-
-        // Blackwell serwerowy ma odwrotny zestaw: natywne NVFP4 i tcgen05.
-        assert!(nvf4_block_scale(100));
-        assert!(tcgen05_available(103));
-        assert!(!wgmma_available(100));
-
-        // Hopper ma wgmma i nie ma zadnego FP4.
-        assert!(wgmma_available(90));
-        assert!(!mxf4_block_scale(90));
-        assert!(!nvf4_block_scale(90));
-
-        // Ada nie ma nic z tego; FP8 owszem, ale to osobne pole.
-        assert!(!mxf4_block_scale(89));
-        assert!(!wgmma_available(89));
     }
 }

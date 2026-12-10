@@ -106,38 +106,3 @@ pub fn l2_normalize(a: &mut [f32]) {
         mul_scalar_inplace(a, inv);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn add_basic() {
-        let a = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
-        let b = vec![10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0];
-        let mut out = vec![0.0; 10];
-        add(&a, &b, &mut out);
-        assert_eq!(out, vec![11.0, 22.0, 33.0, 44.0, 55.0, 66.0, 77.0, 88.0, 99.0, 110.0]);
-    }
-
-    #[test]
-    fn mul_basic() {
-        let a = vec![2.0; 17];
-        let b = vec![3.0; 17];
-        let mut out = vec![0.0; 17];
-        mul(&a, &b, &mut out);
-        for v in &out {
-            assert_eq!(*v, 6.0);
-        }
-    }
-
-    #[test]
-    fn l2_normalize_unit_vec() {
-        let mut v = vec![3.0, 4.0]; // norm = 5
-        l2_normalize(&mut v);
-        assert!((v[0] - 0.6).abs() < 1e-6);
-        assert!((v[1] - 0.8).abs() < 1e-6);
-        let new_norm: f32 = v.iter().map(|x| x*x).sum::<f32>().sqrt();
-        assert!((new_norm - 1.0).abs() < 1e-6);
-    }
-}

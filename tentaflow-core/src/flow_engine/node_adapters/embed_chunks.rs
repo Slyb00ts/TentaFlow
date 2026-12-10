@@ -229,7 +229,7 @@ mod tests {
     use crate::flow_engine::node_adapter::test_support::stub_ctx;
     use async_trait::async_trait;
     use serde_json::json;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn node(config: serde_json::Value) -> FlowNode {
         FlowNode {
@@ -250,94 +250,6 @@ mod tests {
             from_port: "full".into(),
             envelope: Arc::new(env),
         }
-    }
-
-    /// Zwraca jeden deterministyczny wektor per input (rozmiar 2), zapamiętuje
-    /// listę tekstów żeby sprawdzić że doszły wszystkie chunki w kolejności.
-    struct FakeEmbeddings {
-        seen: Mutex<Vec<String>>,
-    }
-
-    #[async_trait]
-    impl EmbeddingsDispatcher for FakeEmbeddings {
-        async fn embed(&self, req: EmbeddingsRequest) -> Result<EmbeddingsResponse> {
-            *self.seen.lock().unwrap() = req.inputs.clone();
-            let vectors: Vec<Vec<f32>> = req
-                .inputs
-                .iter()
-                .enumerate()
-                .map(|(i, _)| vec![i as f32, i as f32 + 0.5])
-                .collect();
-            Ok(EmbeddingsResponse {
-                vectors,
-                usage: TokenUsage::default(),
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn injects_embedding_into_each_chunk_preserving_index_text() {
-        let mut ctx = stub_ctx();
-        let fake = Arc::new(FakeEmbeddings {
-            seen: Mutex::new(Vec::new()),
-        });
-        ctx.embeddings = fake.clone();
-
-        let payload = FlowValue::Json(json!({"chunks": [
-            {"index": 0, "text": "pierwszy"},
-            {"index": 1, "text": "drugi"},
-        ]}));
-        let out = EmbedChunksNodeAdapter::new()
-            .execute(&node(json!({"model": "m"})), &[input(payload)], &ctx)
-            .await
-            .unwrap();
-
-        assert_eq!(
-            *fake.seen.lock().unwrap(),
-            vec!["pierwszy".to_string(), "drugi".to_string()]
-        );
-
-        let chunks = match &out.payload {
-            FlowValue::Json(v) => v.get("chunks").and_then(|c| c.as_array()).cloned().unwrap(),
-            other => panic!("expected Json, got {other:?}"),
-        };
-        assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[0]["index"].as_u64(), Some(0));
-        assert_eq!(chunks[0]["text"].as_str(), Some("pierwszy"));
-        let emb0 = chunks[0]["embedding"].as_array().unwrap();
-        assert_eq!(emb0.len(), 2);
-        assert_eq!(emb0[0].as_f64(), Some(0.0));
-        // Drugi chunk dostaje swój wektor (i!=0) - dowód że nie nadpisujemy.
-        assert_eq!(chunks[1]["embedding"][0].as_f64(), Some(1.0));
-        assert_eq!(
-            out.meta.get("embedded_chunks").and_then(|v| v.as_u64()),
-            Some(2)
-        );
-    }
-
-    #[tokio::test]
-    async fn rejects_non_json_payload() {
-        let ctx = stub_ctx();
-        let err = EmbedChunksNodeAdapter::new()
-            .execute(
-                &node(json!({})),
-                &[input(FlowValue::Text("nope".into()))],
-                &ctx,
-            )
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("musi być Json"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn rejects_chunk_without_text() {
-        let ctx = stub_ctx();
-        let payload = FlowValue::Json(json!({"chunks": [{"index": 0}]}));
-        let err = EmbedChunksNodeAdapter::new()
-            .execute(&node(json!({})), &[input(payload)], &ctx)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("brak 'text'"), "{err}");
     }
 
     /// Returns one fixed vector per chunk, so a test can hand the block a

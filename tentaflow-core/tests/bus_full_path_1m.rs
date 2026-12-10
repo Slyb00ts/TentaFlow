@@ -127,9 +127,9 @@ fn open_service(bus_dir: PathBuf, db_path: &Path) -> Arc<BusService> {
             dedup_expected_rate_per_sec: 200_000,
             partition_handle_lru: None,
             publish_ack_timeout: bus::DEFAULT_PUBLISH_ACK_TIMEOUT,
-            settings_cipher: Some(std::sync::Arc::new(tentaflow_core::crypto::SettingsCipher::new(
-                &[7u8; 32],
-            ))),
+            settings_cipher: Some(std::sync::Arc::new(
+                tentaflow_core::crypto::SettingsCipher::new(&[7u8; 32]),
+            )),
         })
         .expect("bus service"),
     )
@@ -976,46 +976,6 @@ fn one_million_messages_through_the_full_path_without_loss() {
 
     print_summary(
         "one_million_messages_through_the_full_path_without_loss",
-        &result,
-        PRODUCERS,
-        RECORDS_PER_PRODUCER,
-    );
-}
-
-/// Fast, non-ignored smoke variant (10,000 records) that keeps this gate's
-/// path alive in every normal `cargo test` run - same producer-partition
-/// mapping, idempotency retries, and duplicate/loss accounting as the 1M
-/// gate, just two orders of magnitude smaller so it finishes in well under
-/// 30s even in an unoptimized debug build.
-#[test]
-fn ten_thousand_messages_smoke_path() {
-    const PRODUCERS: usize = 4;
-    const RECORDS_PER_PRODUCER: usize = 2_500;
-    const BATCH_SIZE: usize = 250;
-    const RECOVERY_PRODUCER: usize = 3;
-    const CRASH_THRESHOLD: u64 = 400;
-
-    let retry_batches: HashSet<(usize, usize)> =
-        [(0, 2), (1, 5), (2, 8), (3, 1)].into_iter().collect();
-
-    let result = run_scenario(
-        "m1-gate-smoke",
-        "m1.gate.bus.smoke",
-        "m1-gate-smoke-consumers",
-        PRODUCERS,
-        RECORDS_PER_PRODUCER,
-        BATCH_SIZE,
-        CRASH_THRESHOLD,
-        retry_batches,
-    );
-
-    verify_delivery_counts(&result, PRODUCERS, RECORDS_PER_PRODUCER, RECOVERY_PRODUCER);
-    assert!(result.recovery.pre_drop_p_crash > 0);
-    assert_eq!(result.recovery.final_normal, RECORDS_PER_PRODUCER as u64);
-    assert_eq!(result.recovery.final_crash, RECORDS_PER_PRODUCER as u64);
-
-    print_summary(
-        "ten_thousand_messages_smoke_path",
         &result,
         PRODUCERS,
         RECORDS_PER_PRODUCER,

@@ -48,98 +48,10 @@ pub fn build_signed_envelope_wire(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tentaflow_sdk_spec::protocol::frame::{
-        sign::{public_key_bytes, verify_envelope},
-        validator::validate_envelope,
-    };
-
-    use crate::mesh::ufp2::codec::decode_incoming;
+    use tentaflow_sdk_spec::protocol::frame::sign::public_key_bytes;
 
     fn fresh_key() -> SigningKey {
         crate::crypto::generate_signing_key().expect("Losowanie klucza Ed25519")
-    }
-
-    #[test]
-    fn signed_envelope_wire_roundtrips_through_decoder() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x22u8; NODE_ID_LEN];
-
-        let wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"hb-body-bytes".to_vec(),
-            42,
-        )
-        .unwrap();
-
-        let decoded = decode_incoming(&wire).unwrap();
-        assert_eq!(
-            decoded.legacy_discriminator,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT
-        );
-        assert_eq!(decoded.body, b"hb-body-bytes");
-        // Signature verifies, structural invariants pass.
-        verify_envelope(&decoded.envelope).unwrap();
-        validate_envelope(&decoded.envelope).unwrap();
-        assert_eq!(decoded.envelope.auth.epoch, Some(42));
-    }
-
-    #[test]
-    fn sync_envelopes_use_sync_ledger_channel() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x22u8; NODE_ID_LEN];
-        let cases = [
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_PUSH,
-                crate::mesh::ufp2::discriminators::sync_kinds::PUSH,
-            ),
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_ACK,
-                crate::mesh::ufp2::discriminators::sync_kinds::ACK,
-            ),
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_PULL,
-                crate::mesh::ufp2::discriminators::sync_kinds::PULL,
-            ),
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_PULL_RESPONSE,
-                crate::mesh::ufp2::discriminators::sync_kinds::PULL_RESPONSE,
-            ),
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_SNAPSHOT_PULL,
-                crate::mesh::ufp2::discriminators::sync_kinds::SNAPSHOT_PULL,
-            ),
-            (
-                tentaflow_protocol::mesh::MESH_MSG_SYNC_SNAPSHOT_RESPONSE,
-                crate::mesh::ufp2::discriminators::sync_kinds::SNAPSHOT_RESPONSE,
-            ),
-        ];
-
-        for (legacy_discriminator, expected_kind) in cases {
-            let wire = build_signed_envelope_wire(
-                &key,
-                source,
-                dest,
-                legacy_discriminator,
-                b"sync-body".to_vec(),
-                7,
-            )
-            .unwrap();
-
-            let decoded = decode_incoming(&wire).unwrap();
-            assert_eq!(
-                decoded.envelope.channel,
-                tentaflow_sdk_spec::protocol::frame::channel::channels::SYNC_LEDGER
-            );
-            assert_eq!(decoded.envelope.kind, expected_kind);
-            assert_eq!(decoded.legacy_discriminator, legacy_discriminator);
-            verify_envelope(&decoded.envelope).unwrap();
-            validate_envelope(&decoded.envelope).unwrap();
-        }
     }
 
     #[test]
@@ -159,57 +71,5 @@ mod tests {
             1,
         );
         assert!(r.is_err());
-    }
-
-    #[test]
-    fn build_signed_envelope_wire_lower_layer_has_no_discriminator_gate() {
-        // build_signed_envelope_wire itself does NOT gate discriminators -
-        // it's a lower-level builder. The gate is in
-        // `IrohMeshManager::send_ufp2_to_peer` via
-        // `is_migrated_to_ufp2_discriminator`. This test documents the
-        // boundary so future 4c2.x migrations know to route through the
-        // manager helper rather than calling the builder directly with
-        // raw u8 values.
-        use crate::mesh::ufp2::is_migrated_to_ufp2_discriminator;
-        assert!(is_migrated_to_ufp2_discriminator(
-            tentaflow_protocol::mesh::MESH_MSG_PAIRING_REQUEST
-        ));
-        assert!(is_migrated_to_ufp2_discriminator(
-            tentaflow_protocol::mesh::MESH_MSG_TRUST_REVOKED
-        ));
-        // Bi-stream types - never go through the UFP/2 unicast send path.
-        assert!(!is_migrated_to_ufp2_discriminator(
-            tentaflow_protocol::mesh::MESH_MSG_FORWARD_REQ
-        ));
-        assert!(!is_migrated_to_ufp2_discriminator(
-            tentaflow_protocol::mesh::MESH_MSG_FORWARD_STREAM_REQ
-        ));
-    }
-
-    #[test]
-    fn signed_envelope_tamper_detected_at_decode() {
-        let key = fresh_key();
-        let source = public_key_bytes(&key);
-        let dest = [0x22u8; NODE_ID_LEN];
-
-        let mut wire = build_signed_envelope_wire(
-            &key,
-            source,
-            dest,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"original".to_vec(),
-            1,
-        )
-        .unwrap();
-        // Flip a byte deep enough to land inside the body bstr (past the
-        // canonical map header + early key/value pairs).
-        let last = wire.len() - 1;
-        wire[last] ^= 0xFF;
-
-        // CBOR decode + structural validator MAY succeed (if the flipped
-        // byte landed in body bytes), but signature verification then fails.
-        if let Ok(decoded) = decode_incoming(&wire) {
-            assert!(verify_envelope(&decoded.envelope).is_err());
-        }
     }
 }

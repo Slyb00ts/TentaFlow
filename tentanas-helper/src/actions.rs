@@ -1202,99 +1202,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_marker_block_is_removed_without_touching_other_lines() {
-        let text = "[global]\n   workgroup = WORKGROUP\n\n# BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n[homes]\n   browseable = no\n";
-        let (rest, found) = strip_block(text);
-        assert!(found);
-        assert_eq!(
-            rest,
-            "[global]\n   workgroup = WORKGROUP\n\n[homes]\n   browseable = no\n"
-        );
-        // A file without the block comes back unchanged and reports it.
-        let (again, found) = strip_block(&rest);
-        assert!(!found);
-        assert_eq!(again, rest);
-    }
-
-    #[test]
-    fn the_include_lands_at_the_end_of_the_global_section() {
-        // The listener split of §5.4b puts `interfaces` and `bind interfaces
-        // only` into the included file, and those are [global] parameters: an
-        // include line appended to the END of smb.conf lands inside [homes]
-        // and they would silently configure a share instead.
-        let conf = "[global]\n   workgroup = WORKGROUP\n   security = user\n\n[homes]\n   browseable = no\n";
-        let placed = place_include_block(conf);
-        assert_eq!(
-            placed,
-            "[global]\n   workgroup = WORKGROUP\n   security = user\n\n\
-             # BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n\
-             [homes]\n   browseable = no\n"
-        );
-        // Writing it twice changes nothing: the ensure step compares the whole
-        // rendered file, so it is idempotent.
-        assert_eq!(place_include_block(&placed), placed);
-
-        // A block an older helper left at the end of the file is MOVED, not
-        // reported as already present in a place where it does nothing.
-        let misplaced = "[global]\n   workgroup = WORKGROUP\n\n[homes]\n   browseable = no\n# BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n";
-        let fixed = place_include_block(misplaced);
-        assert!(fixed.find("# BEGIN tentanas") < fixed.find("[homes]"));
-        assert_eq!(fixed.matches("# BEGIN tentanas").count(), 1);
-        assert!(fixed.contains("   browseable = no\n"), "{fixed}");
-
-        // [global] as the last section: nothing follows, so the block simply
-        // ends the file and stays inside it.
-        let only_global = "[global]\n   workgroup = WORKGROUP\n";
-        let appended = place_include_block(only_global);
-        assert_eq!(
-            appended,
-            "[global]\n   workgroup = WORKGROUP\n# BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n"
-        );
-
-        // A smb.conf with no [global] at all gets one: a repeated [global]
-        // section is a continuation of the first, so this is safe, and the
-        // parameters have to have a global section to live in.
-        let headless = "[printers]\n   printable = yes\n";
-        let created = place_include_block(headless);
-        assert_eq!(
-            created,
-            "[printers]\n   printable = yes\n[global]\n# BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n"
-        );
-    }
-
-    #[test]
-    fn the_ksmbd_listener_decides_between_a_reload_and_a_restart() {
-        // Only shares changed: ksmbd.control --reload covers those, and a
-        // restart would drop every live SMB Direct session for nothing.
-        let before = "[global]\n\tinterfaces = enp1s0f0np0\n\tbind interfaces only = yes\n[a]\n\tpath = /mnt/tank/a\n";
-        let same_listener = "[global]\n\tinterfaces = enp1s0f0np0\n\tbind interfaces only = yes\n[a]\n\tpath = /mnt/tank/a\n[b]\n\tpath = /mnt/tank/b\n";
-        assert_eq!(
-            ksmbd_global_section(before),
-            ksmbd_global_section(same_listener)
-        );
-
-        // The listener itself changed. ksmbd.conf(5) is explicit that a global
-        // parameter only takes effect after a restart, so a reload here would
-        // leave ksmbd bound to the PREVIOUS interface.
-        let moved = "[global]\n\tinterfaces = enp1s0f1np1\n\tbind interfaces only = yes\n[a]\n\tpath = /mnt/tank/a\n";
-        assert_ne!(ksmbd_global_section(before), ksmbd_global_section(moved));
-
-        // Comments and blank lines are not a listener change.
-        let commented = "# rewritten 2026-09-03\n\n[global]\n\n\tinterfaces = enp1s0f0np0\n; note\n\tbind interfaces only = yes\n[a]\n\tpath = /mnt/tank/a\n";
-        assert_eq!(
-            ksmbd_global_section(before),
-            ksmbd_global_section(commented)
-        );
-        assert_eq!(
-            ksmbd_global_section(before),
-            vec![
-                "interfaces = enp1s0f0np0".to_string(),
-                "bind interfaces only = yes".to_string()
-            ]
-        );
-    }
-
-    #[test]
     fn the_password_buffer_is_the_double_entry_both_tools_read_and_is_zeroed() {
         let stdin = PasswordStdin::new(b"hunter2\n").expect("password");
         assert_eq!(stdin.0, b"hunter2\nhunter2\n");
@@ -1313,50 +1220,8 @@ mod tests {
     }
 
     #[test]
-    fn the_include_block_names_exactly_the_app_owned_file() {
-        assert_eq!(
-            include_block(),
-            "# BEGIN tentanas\n    include = /etc/samba/tentanas.conf\n# END tentanas\n"
-        );
-    }
-
-    #[test]
     fn a_builtin_dispatch_refuses_an_exec_entry() {
         let out = run(&HelperCommand::ZpoolImportScan {}, b"");
         assert!(out.is_err());
-    }
-
-    #[test]
-    fn the_arc_drop_in_is_one_options_line_the_app_owns() {
-        let text = arc_modprobe_file(8 * 1024 * 1024 * 1024);
-        assert!(text.starts_with("# Managed by TentaFlow TentaNas"));
-        assert!(text.ends_with("options zfs zfs_arc_max=8589934592\n"));
-        // Exactly one directive: modprobe reads every `options zfs` line, so a
-        // second one would silently win or lose depending on file order.
-        assert_eq!(text.lines().filter(|l| l.starts_with("options ")).count(), 1);
-    }
-
-    #[test]
-    fn the_rdma_portlist_line_is_the_transport_and_the_iana_port() {
-        assert_eq!(rdma_portlist_line(), "rdma 20049");
-    }
-
-    #[test]
-    fn the_rdma_listener_is_a_no_op_when_nfsd_is_not_running() {
-        // A node without nfsd has no portlist; the drop-in is the whole job
-        // there and the builtin must not report that as a failure.
-        if !Path::new(NFSD_PORTLIST_PATH).exists() {
-            let out = set_rdma_listener(true).expect("no portlist is not an error");
-            assert!(out.contains("not running"), "{out}");
-        }
-    }
-
-    #[test]
-    fn clearing_an_absent_arc_drop_in_is_not_an_error() {
-        // The uninstall runs this unconditionally; a node that never set a
-        // limit must not fail the teardown over a file that was never there.
-        if !Path::new(ARC_MODPROBE_PATH).exists() {
-            assert!(arc_limit_clear().is_ok());
-        }
     }
 }

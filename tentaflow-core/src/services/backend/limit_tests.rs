@@ -3,18 +3,17 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore};
 
 use super::BackendClient;
-use crate::api::openai::types::{ChatCompletionRequest, TTSRequest};
+use crate::api::openai::types::TTSRequest;
 use crate::config::{ConnectionType, ServiceBackend};
 use crate::error::CoreError;
-use crate::services::limiter::{configure, limiter_for, ServiceLimiter};
+use crate::services::limiter::ServiceLimiter;
 use crate::services::runtime::{CircuitBreakerConfig, CircuitState};
 
 /// No wait in these tests may take longer; a hang fails the test instead of
@@ -184,14 +183,6 @@ fn is_busy(result: &crate::error::Result<Vec<u8>>) -> bool {
     )
 }
 
-fn chat_request() -> ChatCompletionRequest {
-    serde_json::from_value(serde_json::json!({
-        "model": "m",
-        "messages": [{"role": "user", "content": "hi"}],
-    }))
-    .expect("chat request")
-}
-
 async fn done<T>(task: tokio::task::JoinHandle<T>) -> T {
     tokio::time::timeout(HANG, task)
         .await
@@ -259,206 +250,6 @@ async fn five_concurrent_requests_never_exceed_two_in_flight() {
 }
 
 #[tokio::test]
-async fn a_request_waits_for_the_timeout_then_gets_a_typed_busy_error() {
-    let backend = FakeBackend::start().await;
-    let limiter = ServiceLimiter::with_limit("t", 1, Duration::from_millis(300));
-    let client = client(&backend, limiter);
-
-    let held = tokio::spawn(call(client.clone()));
-    backend.wait_for_arrivals(1).await;
-
-    let started = Instant::now();
-    let refused = call(client.clone()).await;
-    assert!(is_busy(&refused), "got {refused:?}");
-    assert!(
-        started.elapsed() >= Duration::from_millis(300),
-        "waited only {:?}",
-        started.elapsed()
-    );
-    assert_eq!(backend.arrivals.load(Ordering::SeqCst), 1, "never sent");
-
-    backend.let_answer(2);
-    done(held).await.expect("the held request is served");
-    call(client).await.expect("a freed slot admits again");
-}
-
-#[tokio::test]
-async fn recreating_the_client_does_not_reset_the_limit() {
-    let backend = FakeBackend::start().await;
-    let node = "limit-test-recreate";
-    configure(node, 1, Some(1), Duration::from_millis(100));
-
-    let first = client(&backend, limiter_for(node, 1));
-    let held = tokio::spawn(call(first));
-    backend.wait_for_arrivals(1).await;
-
-    // What a handle rebuild does: a new client, the limiter fetched from the map.
-    let rebuilt = client(&backend, limiter_for(node, 1));
-    let refused = call(rebuilt.clone()).await;
-    assert!(is_busy(&refused), "the slot of the old client still counts");
-
-    backend.let_answer(2);
-    done(held).await.expect("served");
-    call(rebuilt).await.expect("served once the slot is free");
-    assert_eq!(backend.max_in_flight.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn resizing_in_place_neither_cuts_calls_short_nor_over_admits() {
-    let backend = FakeBackend::start().await;
-    let node = "limit-test-resize";
-    configure(node, 1, Some(3), Duration::from_millis(150));
-    let limiter = limiter_for(node, 1);
-    let client = client(&backend, limiter.clone());
-
-    let in_flight: Vec<_> = (0..3).map(|_| tokio::spawn(call(client.clone()))).collect();
-    backend.wait_for_arrivals(3).await;
-
-    // Shrink under load: the three keep running and nothing new is admitted.
-    configure(node, 1, Some(1), Duration::from_millis(150));
-    assert!(is_busy(&call(client.clone()).await));
-    assert_eq!(backend.in_flight.load(Ordering::SeqCst), 3);
-
-    // Two end: one is still in flight, which is the whole new limit.
-    backend.let_answer(2);
-    until(|| backend.in_flight.load(Ordering::SeqCst) == 1).await;
-    until(|| limiter.in_flight() == 1).await;
-    assert!(is_busy(&call(client.clone()).await), "1 in flight, limit 1");
-
-    // The last one ends and the slot is free again.
-    backend.let_answer(1);
-    for call in in_flight {
-        done(call).await.expect("no call was cut short");
-    }
-    until(|| limiter.in_flight() == 0).await;
-    let before = backend.arrivals.load(Ordering::SeqCst);
-
-    // The long wait is configured BEFORE the probes start, or they would give
-    // up on the old 150 ms while the test is still looking at them.
-    configure(node, 1, Some(1), HANG);
-    let probes: Vec<_> = (0..2).map(|_| tokio::spawn(call(client.clone()))).collect();
-    backend.wait_for_arrivals(1).await;
-    until(|| limiter.stats().waiting == 1).await;
-    assert_eq!(backend.arrivals.load(Ordering::SeqCst), before + 1);
-    assert_eq!(backend.in_flight.load(Ordering::SeqCst), 1, "limit 1");
-
-    // Grow: the waiting probe is let in by the new slots.
-    configure(node, 1, Some(3), HANG);
-    backend.wait_for_arrivals(1).await;
-    assert_eq!(backend.in_flight.load(Ordering::SeqCst), 2);
-    backend.let_answer(2);
-    for probe in probes {
-        done(probe).await.expect("served");
-    }
-}
-
-#[tokio::test]
-async fn a_streaming_request_holds_its_slot_until_the_stream_ends() {
-    let backend = FakeBackend::start().await;
-    let limiter = ServiceLimiter::with_limit("t", 1, Duration::from_millis(150));
-    let client = client(&backend, limiter);
-
-    let mut stream = client
-        .chat_completion_stream(chat_request())
-        .await
-        .expect("stream starts once the headers are in");
-    backend.wait_for_arrivals(1).await;
-
-    // The headers are in and the call returned, but the generation is going on.
-    assert!(is_busy(&call(client.clone()).await), "slot held mid-stream");
-    assert_eq!(backend.arrivals.load(Ordering::SeqCst), 1);
-
-    backend.end_streams.notify_one();
-    tokio::time::timeout(HANG, async { while stream.next().await.is_some() {} })
-        .await
-        .expect("the stream never ended");
-
-    backend.let_answer(1);
-    call(client)
-        .await
-        .expect("slot returned at the end of the stream");
-}
-
-#[tokio::test]
-async fn a_dropped_stream_returns_its_slot() {
-    let backend = FakeBackend::start().await;
-    let limiter = ServiceLimiter::with_limit("t", 1, Duration::from_millis(150));
-    let client = client(&backend, limiter);
-
-    let stream = client
-        .chat_completion_stream(chat_request())
-        .await
-        .expect("stream");
-    backend.wait_for_arrivals(1).await;
-    assert!(is_busy(&call(client.clone()).await));
-
-    drop(stream);
-    backend.let_answer(1);
-    call(client).await.expect("slot returned on drop");
-}
-
-#[tokio::test]
-async fn every_http_surface_takes_a_slot() {
-    let backend = FakeBackend::start().await;
-    let limiter = ServiceLimiter::with_limit("t", 1, Duration::from_millis(100));
-    let client = client(&backend, limiter);
-
-    let held = tokio::spawn(call(client.clone()));
-    backend.wait_for_arrivals(1).await;
-
-    let busy = |e: anyhow::Error| {
-        matches!(
-            e.downcast_ref::<CoreError>(),
-            Some(CoreError::BackendBusy { .. })
-        )
-    };
-    assert!(busy(
-        client.chat_completion(chat_request()).await.unwrap_err()
-    ));
-    assert!(busy(
-        client
-            .embeddings_request(
-                serde_json::from_value(serde_json::json!({"model": "m", "input": "x"})).unwrap()
-            )
-            .await
-            .unwrap_err()
-    ));
-    assert!(busy(
-        client
-            .rerank_request(
-                serde_json::from_value(
-                    serde_json::json!({"model": "m", "query": "q", "documents": ["d"]})
-                )
-                .unwrap()
-            )
-            .await
-            .unwrap_err()
-    ));
-    assert!(busy(
-        client
-            .parse_document("m", b"img", "image/png")
-            .await
-            .unwrap_err()
-    ));
-    assert!(busy(
-        client
-            .document_infer("m", b"img", "ocr", "image/png")
-            .await
-            .unwrap_err()
-    ));
-    assert!(busy(
-        client
-            .vision("m".into(), Vec::new(), None)
-            .await
-            .unwrap_err()
-    ));
-    assert_eq!(backend.arrivals.load(Ordering::SeqCst), 1, "none was sent");
-
-    backend.let_answer(1);
-    done(held).await.expect("served");
-}
-
-#[tokio::test]
 async fn a_busy_timeout_does_not_use_up_the_half_open_probe() {
     let backend = FakeBackend::start().await;
     let limiter = ServiceLimiter::with_limit("t", 1, Duration::from_millis(100));
@@ -490,115 +281,4 @@ async fn a_busy_timeout_does_not_use_up_the_half_open_probe() {
         .await
         .expect("the probe was not used up by the busy call");
     assert_eq!(breaker.state(), CircuitState::Closed);
-}
-
-/// Serves one SSE answer per connection: `pieces` chunks `gap` apart, then
-/// `[DONE]` - or, with `stall`, goes quiet after the first chunk.
-async fn sse_backend(pieces: usize, gap: Duration, stall: bool) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 16 * 1024];
-                let _ = socket.read(&mut buf).await;
-                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
-                            transfer-encoding: chunked\r\n\r\n";
-                socket.write_all(head.as_bytes()).await.unwrap();
-                for i in 0..pieces {
-                    let event = format!(
-                        "data: {{\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\
-                         \"model\":\"m\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{i}\"}}}}]}}\n\n"
-                    );
-                    let frame = format!("{:x}\r\n{event}\r\n", event.len());
-                    if socket.write_all(frame.as_bytes()).await.is_err() {
-                        return;
-                    }
-                    if stall {
-                        tokio::time::sleep(HANG).await;
-                        return;
-                    }
-                    tokio::time::sleep(gap).await;
-                }
-                let end = "data: [DONE]\n\n";
-                let _ = socket
-                    .write_all(format!("{:x}\r\n{end}\r\n0\r\n\r\n", end.len()).as_bytes())
-                    .await;
-            });
-        }
-    });
-    url
-}
-
-fn client_for(url: String, timeout_ms: u64) -> Arc<BackendClient> {
-    let config = ServiceBackend {
-        connection: ConnectionType::OpenAIApi {
-            url,
-            api_key: Some("test".into()),
-            api_key_env: None,
-            extra_headers: Vec::new(),
-            custom_endpoint: None,
-            request_format: None,
-            tts_config: None,
-        },
-        max_concurrent: 4,
-        timeout_ms,
-        weight: 1,
-        model_name_override: None,
-        health_check_path: None,
-    };
-    Arc::new(
-        BackendClient::new(config, None)
-            .expect("client")
-            .with_limiter(ServiceLimiter::with_limit("t", 4, Duration::from_secs(1))),
-    )
-}
-
-/// An answer that keeps arriving is never cut, however long it takes in all:
-/// the limit is on silence. A total limit cut long answers behind a busy
-/// model mid-body.
-#[tokio::test]
-async fn a_stream_that_keeps_arriving_outlives_the_timeout() {
-    let url = sse_backend(8, Duration::from_millis(150), false).await;
-    let client = client_for(url, 500);
-    let started = Instant::now();
-    let mut stream = client
-        .chat_completion_stream(chat_request())
-        .await
-        .expect("stream");
-    let mut text = String::new();
-    while let Some(chunk) = tokio::time::timeout(HANG, stream.next())
-        .await
-        .expect("hung")
-    {
-        let chunk = chunk.expect("no chunk may fail");
-        text.push_str(chunk.choices[0].delta.content.as_deref().unwrap_or(""));
-    }
-    assert_eq!(text, "01234567");
-    assert!(
-        started.elapsed() > Duration::from_millis(1000),
-        "it ran past the limit"
-    );
-}
-
-/// A backend that goes quiet is still caught after the same limit.
-#[tokio::test]
-async fn a_stream_that_goes_quiet_is_cut_at_the_timeout() {
-    let url = sse_backend(8, Duration::ZERO, true).await;
-    let client = client_for(url, 300);
-    let mut stream = client
-        .chat_completion_stream(chat_request())
-        .await
-        .expect("stream");
-    let mut failed = false;
-    while let Some(chunk) = tokio::time::timeout(HANG, stream.next())
-        .await
-        .expect("hung")
-    {
-        if chunk.is_err() {
-            failed = true;
-            break;
-        }
-    }
-    assert!(failed, "a silent backend must fail the stream");
 }

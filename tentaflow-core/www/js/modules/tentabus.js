@@ -3487,7 +3487,4 @@ function openSchemaDeleteWindow(name) {
   });
 }
 
-// What the page tests reach into: the screen's state and the contexts its two detail pages are drawn from.
-export const pageInternals = { state, detailContext, consumerContext, consumerLoaderContext, paintCrumbs, openConsumerMove };
-
 export default TentaBusScreen;

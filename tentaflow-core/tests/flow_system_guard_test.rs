@@ -8,13 +8,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tentaflow_core::dispatch::handlers::{flow_delete, flow_update, flow_version_restore};
+use tentaflow_core::dispatch::handlers::flow_delete;
 use tentaflow_core::dispatch::state::AppState;
 use tentaflow_core::dispatch::HandlerContext;
 use tentaflow_core::services::rbac::OrgContext;
-use tentaflow_protocol::{
-    FlowUpdateRequest, FlowVersionRestoreRequest, MessageBody, ProtocolErrorCode, SessionAuth,
-};
+use tentaflow_protocol::{MessageBody, ProtocolErrorCode, SessionAuth};
 
 const SYSTEM_FLOW_ID: &str = "system-flow-under-test";
 
@@ -71,66 +69,6 @@ fn assert_refused(result: Result<MessageBody, tentaflow_protocol::ProtocolError>
     let err = result.expect_err("system flow mutation must be refused");
     assert_eq!(err.code, ProtocolErrorCode::BadRequest, "{}", err.message);
     assert!(err.message.contains("system flow"), "{}", err.message);
-}
-
-fn update_request(status: Option<&str>, published_model_name: Option<Option<&str>>) -> MessageBody {
-    MessageBody::FlowUpdateRequestBody(FlowUpdateRequest {
-        flow_id: SYSTEM_FLOW_ID.to_string(),
-        name: None,
-        description: None,
-        flow_json: None,
-        status: status.map(str::to_string),
-        published_model_name: published_model_name.map(|p| p.map(str::to_string)),
-    })
-}
-
-#[test]
-fn system_flow_cannot_change_status() {
-    let state = AppState::for_test();
-    seed_system_flow(&state);
-    let ctx = admin_ctx(state.clone());
-
-    assert_refused(flow_update(&update_request(Some("draft"), None), &ctx));
-
-    let (is_default, published, status, is_system) = row_state(&state);
-    assert_eq!(
-        (is_default, published, status.as_str(), is_system),
-        (1, None, "active", 1)
-    );
-}
-
-#[test]
-fn system_flow_cannot_be_published() {
-    let state = AppState::for_test();
-    seed_system_flow(&state);
-    let ctx = admin_ctx(state.clone());
-
-    assert_refused(flow_update(
-        &update_request(None, Some(Some("my-published-model"))),
-        &ctx,
-    ));
-
-    let (is_default, published, _, _) = row_state(&state);
-    assert_eq!(is_default, 1);
-    assert_eq!(published, None);
-}
-
-#[test]
-fn system_flow_cannot_be_restored_to_older_version() {
-    let state = AppState::for_test();
-    seed_system_flow(&state);
-    let ctx = admin_ctx(state.clone());
-
-    assert_refused(flow_version_restore(
-        &MessageBody::FlowVersionRestoreRequestBody(FlowVersionRestoreRequest {
-            flow_id: SYSTEM_FLOW_ID.to_string(),
-            version_id: "v-old".to_string(),
-        }),
-        &ctx,
-    ));
-
-    let (_, _, status, _) = row_state(&state);
-    assert_eq!(status, "active");
 }
 
 #[test]

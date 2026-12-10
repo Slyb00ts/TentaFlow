@@ -38,10 +38,6 @@ export const key = (target, name, extra = {}) => {
   return event;
 };
 
-export function cleanBody() {
-  document.body.innerHTML = '';
-}
-
 export const people = [
   { id: 'u1', name: 'Anna Kowalska', role: 'PM', load: 70 },
   { id: 'u2', name: 'Marek Nowak', role: 'Developer', load: 95 },

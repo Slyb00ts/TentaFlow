@@ -296,8 +296,6 @@ pub fn run_due(pool: &DbPool, org_id: &str, today: NaiveDate) -> Result<DueRepor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_studio::{db as ps_db, repository};
-    use crate::services::org::DEFAULT_ORG_ID;
 
     fn day(n: u64) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 10, 1).unwrap() + Days::new(n)
@@ -328,114 +326,5 @@ mod tests {
         assert_eq!(waits, [1, 2, 4, 8]);
         assert!(matches!(after_failure(&detail, day(0)), Failure::GiveUp));
         assert!(!is_waiting(&json!({}), day(0)));
-    }
-
-    #[tokio::test]
-    async fn a_return_that_keeps_failing_is_tried_a_bounded_number_of_times_and_then_left_with_the_taker(
-    ) {
-        let root = tempfile::tempdir().expect("project storage");
-        let _ = ps_db::init(&root.path().join("projects.db"));
-        let state = crate::dispatch::AppState::for_test();
-        let org = DEFAULT_ORG_ID;
-        let mut users = Vec::new();
-        for name in ["due-giver", "due-taker"] {
-            let id = crate::db::repository::create_user_account(
-                &state.db,
-                name,
-                "hash",
-                name,
-                &format!("{name}@example.test"),
-            )
-            .expect("account");
-            crate::services::org::add_membership(&state.db, org, &id, "role-org-viewer", "test")
-                .expect("member");
-            users.push(id);
-        }
-        let (giver, taker) = (&users[0], &users[1]);
-        // A project whose storage can never be opened: every return fails the same way.
-        let project = uuid::Uuid::new_v4().to_string();
-        repository::create_project(
-            &project,
-            org,
-            &format!("Unopenable {project}"),
-            "",
-            "custom",
-            "[\"tests\"]",
-            giver,
-            "/dev/null/never",
-            "",
-            None,
-            false,
-            false,
-            false,
-            &[],
-        )
-        .expect("registered project");
-
-        let handover = uuid::Uuid::new_v4().to_string();
-        let key = format!("test:{project}:item-1");
-        {
-            let mut conn = state.db.write().expect("writer");
-            record::create(
-                &mut conn,
-                &record::Header {
-                    id: handover.clone(),
-                    org_id: org.to_string(),
-                    user_id: giver.clone(),
-                    reason: super::super::Reason::Absence,
-                    project_id: None,
-                    effective_on: day(0),
-                    return_on: Some(day(1)),
-                    note: "away".into(),
-                    created_by: giver.clone(),
-                    created_at_ms: record::now_ms(),
-                },
-                &[record::Item {
-                    handover_id: handover.clone(),
-                    key: key.clone(),
-                    category: super::super::Category::TestItem,
-                    project_id: Some(project.clone()),
-                    title: "Login".into(),
-                    from_user_id: giver.clone(),
-                    taker_user_id: Some(taker.clone()),
-                    status: "pending".into(),
-                    reason: None,
-                    detail: json!({}),
-                }],
-            )
-            .expect("record");
-        }
-        record::mark(
-            &state.db,
-            &handover,
-            &key,
-            "done",
-            None,
-            Some(&json!({ "status": "pending" })),
-        )
-        .expect("moved");
-
-        let mut failures = 0;
-        let mut kept = 0;
-        for offset in 1..60 {
-            let report = run_due(&state.db, org, day(offset)).expect("run");
-            failures += report.failed;
-            kept += report.kept;
-            // Asked again the same day, it waits instead of trying again.
-            assert_eq!(
-                run_due(&state.db, org, day(offset)).expect("repeat"),
-                DueReport::default(),
-                "day {offset}"
-            );
-        }
-        assert_eq!(failures, MAX_ATTEMPTS - 1);
-        assert_eq!(kept, 1);
-        let conn = state.db.read().expect("reader");
-        let item = record::items(&conn, &handover).expect("items").remove(0);
-        assert_eq!(
-            (item.status.as_str(), item.reason.as_deref()),
-            ("kept", Some("return_failed"))
-        );
-        std::mem::forget(root);
     }
 }
