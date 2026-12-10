@@ -210,6 +210,7 @@ enum WriterCommand {
     Append {
         batch: Bytes,
         epoch: Option<u32>,
+        on_assigned: Option<AssignedHook>,
         resp: oneshot::Sender<Result<AppendResult>>,
     },
     /// Follower-side append (`Partition::append_replicated`): `batch` is
@@ -264,11 +265,21 @@ enum FenceOp {
 /// What kind of append `append_one` is performing - the one place the
 /// "patch the placeholder header" (`Append`) and "write the bytes as
 /// received" (`Replicated`, zero-copy) paths diverge.
+/// Runs on the writer thread with the base offset a batch was given, once
+/// the batch is written and its group is durable, just before the log end
+/// moves past it, so before any reader or feeder of the log can see it. A
+/// batch that fails never runs it. It must be quick and must not block.
+pub type AssignedHook = Box<dyn FnOnce(u64) + Send>;
+
 enum AppendKind {
     /// A local append. `epoch` is the term a replication coordinator
     /// admitted it under (`Partition::append_batch_as_leader`); `None` for a
     /// partition no coordinator drives.
-    Fresh { batch: Bytes, epoch: Option<u32> },
+    Fresh {
+        batch: Bytes,
+        epoch: Option<u32>,
+        on_assigned: Option<AssignedHook>,
+    },
     /// `leader_epoch` fences (the sender must not be an older leader than
     /// the one this partition accepted); `record_epoch` is the epoch the
     /// batch was first written in, which the epoch table records.
@@ -412,6 +423,10 @@ struct PartitionState {
     /// Completed truncations that actually discarded records
     /// (`Partition::truncation_count`).
     truncations: AtomicU64,
+    /// Test-only fault injection: the next group's batch fsync reports
+    /// failure, so every job of that group comes back `FsyncFailed`.
+    #[cfg(test)]
+    fail_next_group_fsync: AtomicBool,
     /// Set once by `Partition::detach` (the owning topic/organization was
     /// deleted). Every read/write operation checks this before touching
     /// `segments`, which `detach` has cleared.
@@ -580,6 +595,16 @@ fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
 /// Before an append acts: whatever an earlier failed write left only in
 /// memory - the epoch table, `partition.meta` - goes to disk first, or the
 /// append fails. An append must not build on state a restart would lose.
+#[cfg(test)]
+fn injected_group_fsync_failure(state: &PartitionState) -> bool {
+    state.fail_next_group_fsync.swap(false, Ordering::AcqRel)
+}
+
+#[cfg(not(test))]
+fn injected_group_fsync_failure(_state: &PartitionState) -> bool {
+    false
+}
+
 fn persist_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
     rewrite_epochs_if_dirty(dir, state)?;
     if state.meta_dirty.load(Ordering::Acquire) {
@@ -606,6 +631,11 @@ struct Landed {
     /// regardless of `HwTracking` mode - only an explicit
     /// `set_high_watermark` call (driven by the leader's own `hw`) may.
     skip_hw: bool,
+    /// `append_blocking`'s `on_assigned`: run by the publish step for a job
+    /// that came out `Ok` only, just before `log_end_offset` moves past it.
+    /// A job that fails (its write, or its group's fsync) is dropped with
+    /// the hook unrun, so nothing is noted for an offset the next job reuses.
+    on_assigned: Option<AssignedHook>,
 }
 
 /// Appends one batch: rolls the segment if needed, decodes+patches the
@@ -645,8 +675,12 @@ fn append_one(
     }
     persist_if_dirty(dir, state)?;
 
-    let (header, patched, skip_hw, record_epoch) = match kind {
-        AppendKind::Fresh { batch, epoch } => {
+    let (header, patched, skip_hw, record_epoch, on_assigned) = match kind {
+        AppendKind::Fresh {
+            batch,
+            epoch,
+            on_assigned,
+        } => {
             // Decoding against the whole buffer (not a pre-sliced
             // `&batch[..40]`) means a short buffer is rejected by
             // `BatchHeader::decode`'s own length check instead of
@@ -678,7 +712,7 @@ fn append_one(
                 }
             }
             let patched = patch_base_offset(batch, base_offset);
-            (header, patched, false, epoch)
+            (header, patched, false, epoch, on_assigned)
         }
         AppendKind::Replicated {
             batch,
@@ -709,7 +743,7 @@ fn append_one(
             // Zero-copy: `batch` is written verbatim, no
             // `patch_base_offset` call - its header already carries the
             // exact `base_offset` the leader assigned, just verified above.
-            (header, batch, true, Some(record_epoch))
+            (header, batch, true, Some(record_epoch), None)
         }
     };
 
@@ -792,6 +826,7 @@ fn append_one(
             file_pos,
         },
         skip_hw,
+        on_assigned,
     })
 }
 
@@ -935,7 +970,9 @@ fn process_group(
     // fsyncs, and `FsyncInterval` fsyncs from `writer_loop`'s timer, not
     // here - so the `tentaflow_bus_fsync_p99_us` reservoir stays empty on a
     // durability policy that never runs an fsync.
-    let fsync_err: Option<String> = if any_ok {
+    let fsync_err: Option<String> = if any_ok && injected_group_fsync_failure(state) {
+        Some("injected group fsync failure".to_string())
+    } else if any_ok {
         match durability {
             Durability::Os => None,
             Durability::FsyncBatch => {
@@ -1042,6 +1079,11 @@ fn process_group(
             // `fetch_from_offset`'s "always returns at least one batch"
             // contract does not allow for.
             l.desc.len.store(l.len_after, Ordering::Release);
+            // Before the offset becomes visible: whoever can see the batch
+            // (a replication feeder) can see what the hook noted for it.
+            if let Some(hook) = l.on_assigned {
+                hook(l.append_result.base_offset);
+            }
             state.log_end_offset.store(l.next_offset, Ordering::Release);
             // M2 (PLAN-M2 §1a): `high_watermark` only auto-tracks
             // `log_end_offset` (`fetch_max`, never decreases) while this
@@ -1349,9 +1391,7 @@ fn truncate(
     // `to_offset` because a batch straddling the truncation point is dropped
     // whole, so `new_leo` can land below `to_offset`.
     if reset_hw {
-        state
-            .high_watermark
-            .fetch_min(new_leo, Ordering::AcqRel);
+        state.high_watermark.fetch_min(new_leo, Ordering::AcqRel);
     }
     state.committed_offset.fetch_min(new_leo, Ordering::AcqRel);
     // A batch straddling `to_offset` went whole, so the log may end below
@@ -1445,10 +1485,19 @@ fn drain_append_group(
 ) -> Option<WriterCommand> {
     while jobs.len() < GROUP_COMMIT_MAX_JOBS && *group_bytes < GROUP_COMMIT_MAX_BYTES {
         match rx.try_recv() {
-            Ok(WriterCommand::Append { batch, epoch, resp }) => {
+            Ok(WriterCommand::Append {
+                batch,
+                epoch,
+                on_assigned,
+                resp,
+            }) => {
                 *group_bytes += batch.len();
                 jobs.push(AppendJob {
-                    kind: AppendKind::Fresh { batch, epoch },
+                    kind: AppendKind::Fresh {
+                        batch,
+                        epoch,
+                        on_assigned,
+                    },
                     resp,
                 });
             }
@@ -1565,10 +1614,19 @@ fn writer_loop(
 
         let mut pending_control: Option<WriterCommand> = None;
         let control = match first {
-            WriterCommand::Append { batch, epoch, resp } => {
+            WriterCommand::Append {
+                batch,
+                epoch,
+                on_assigned,
+                resp,
+            } => {
                 let mut group_bytes = batch.len();
                 let mut jobs = vec![AppendJob {
-                    kind: AppendKind::Fresh { batch, epoch },
+                    kind: AppendKind::Fresh {
+                        batch,
+                        epoch,
+                        on_assigned,
+                    },
                     resp,
                 }];
                 pending_control = drain_append_group(&rx, &mut jobs, &mut group_bytes);
@@ -1612,14 +1670,7 @@ fn writer_loop(
                 to_offset,
                 reset_hw,
                 resp,
-            } => handle_truncate_command(
-                &dir,
-                &state,
-                &mut handles,
-                to_offset,
-                reset_hw,
-                resp,
-            ),
+            } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
             WriterCommand::PersistMeta { resp } => {
                 let result = persist_meta_and_track(
                     &dir,
@@ -1649,14 +1700,7 @@ fn writer_loop(
                     to_offset,
                     reset_hw,
                     resp,
-                } => handle_truncate_command(
-                    &dir,
-                    &state,
-                    &mut handles,
-                    to_offset,
-                    reset_hw,
-                    resp,
-                ),
+                } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
                 WriterCommand::PersistMeta { resp } => {
                     let result = persist_meta_and_track(
                         &dir,
@@ -2121,6 +2165,8 @@ impl Partition {
             fsync_poisoned: AtomicBool::new(false),
             fsync_count: AtomicU64::new(0),
             truncations: AtomicU64::new(0),
+            #[cfg(test)]
+            fail_next_group_fsync: AtomicBool::new(false),
             detached: AtomicBool::new(false),
         });
 
@@ -2221,7 +2267,7 @@ impl Partition {
     /// last segment, so it naturally forgets the unpublished batch and
     /// resumes cleanly from the last group that was fully published.
     pub fn append_batch(&self, batch: Bytes) -> Result<AppendResult> {
-        self.append_blocking(batch, None)
+        self.append_blocking(batch, None, None)
     }
 
     /// `append_batch` for a write a replication coordinator admitted as the
@@ -2232,10 +2278,30 @@ impl Partition {
     /// `BusError::LeaderEpochStale` - otherwise it would sit in a log that
     /// now belongs to another term, stamped as if it did.
     pub fn append_batch_as_leader(&self, batch: Bytes, epoch: u32) -> Result<AppendResult> {
-        self.append_blocking(batch, Some(epoch))
+        self.append_blocking(batch, Some(epoch), None)
     }
 
-    fn append_blocking(&self, batch: Bytes, epoch: Option<u32>) -> Result<AppendResult> {
+    /// `append_batch` / `append_batch_as_leader` (`epoch`) that also runs
+    /// `on_assigned` on the writer thread with the batch's base offset, after
+    /// the batch landed and its group is durable and before anything that
+    /// follows the log (a replication feeder) can see it. The hook runs only
+    /// for a batch that succeeds: never for one that is refused or whose write
+    /// or group fsync fails.
+    pub fn append_batch_hooked(
+        &self,
+        batch: Bytes,
+        epoch: Option<u32>,
+        on_assigned: AssignedHook,
+    ) -> Result<AppendResult> {
+        self.append_blocking(batch, epoch, Some(on_assigned))
+    }
+
+    fn append_blocking(
+        &self,
+        batch: Bytes,
+        epoch: Option<u32>,
+        on_assigned: Option<AssignedHook>,
+    ) -> Result<AppendResult> {
         if self.inner.state.detached.load(Ordering::Acquire) {
             return Err(BusError::PartitionDetached);
         }
@@ -2250,6 +2316,7 @@ impl Partition {
         match tx.try_send(WriterCommand::Append {
             batch,
             epoch,
+            on_assigned,
             resp: resp_tx,
         }) {
             Ok(()) => {}
@@ -2292,6 +2359,7 @@ impl Partition {
         match tx.try_send(WriterCommand::Append {
             batch,
             epoch: None,
+            on_assigned: None,
             resp: resp_tx,
         }) {
             Ok(()) => {}
@@ -3491,6 +3559,63 @@ mod tests {
         ))
         .unwrap();
         b.build().unwrap()
+    }
+
+    /// The hook sees the offset the batch is given, once per batch, in log
+    /// order, before the call returns.
+    #[test]
+    fn the_assigned_hook_runs_with_each_batchs_base_offset() {
+        let dir = temp_dir("partition-hook");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for ts in [1_000, 1_010, 1_020] {
+            let hooked = std::sync::Arc::clone(&seen);
+            let result = part
+                .append_batch_hooked(
+                    one_record_batch(ts, 8),
+                    None,
+                    Box::new(move |offset| hooked.lock().unwrap().push(offset)),
+                )
+                .unwrap();
+            assert_eq!(seen.lock().unwrap().last(), Some(&result.base_offset));
+        }
+        assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
+    }
+
+    /// A batch whose group failed its fsync never runs its hook, so what a
+    /// feeder reads for the offset the next batch reuses is that batch's own.
+    #[test]
+    fn a_batch_that_failed_its_group_fsync_never_runs_its_hook() {
+        let dir = temp_dir("partition-hook-fail");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook = |tag: &'static str| -> AssignedHook {
+            let seen = std::sync::Arc::clone(&seen);
+            Box::new(move |offset| seen.lock().unwrap().push((tag, offset)))
+        };
+
+        part.append_batch_hooked(one_record_batch(1_000, 8), None, hook("first"))
+            .unwrap();
+        part.inner
+            .state
+            .fail_next_group_fsync
+            .store(true, Ordering::Release);
+        let failed = part.append_batch_hooked(one_record_batch(1_010, 8), None, hook("failed"));
+        assert!(matches!(failed, Err(BusError::FsyncFailed { .. })));
+        assert_eq!(part.log_end_offset(), 1, "the failed batch took no offset");
+
+        let next = part
+            .append_batch_hooked(one_record_batch(1_020, 8), None, hook("next"))
+            .unwrap();
+        assert_eq!(
+            next.base_offset, 1,
+            "the offset of the failed batch is reused"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("first", 0), ("next", 1)],
+            "only the batches that landed were noted"
+        );
     }
 
     /// A directory created under the OLD default `RollPolicy` (1 GiB,

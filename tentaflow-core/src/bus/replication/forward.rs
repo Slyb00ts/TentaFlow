@@ -202,6 +202,7 @@ fn record_to_wire(r: &PublishRecord) -> ForwardRecord {
         payload: ByteBuf::from(r.payload.to_vec()),
         timestamp_ms: r.timestamp_ms,
         schema_id: r.schema_id,
+        seq: r.seq,
     }
 }
 
@@ -216,6 +217,7 @@ fn record_from_wire(r: ForwardRecord) -> PublishRecord {
         payload: Bytes::from(r.payload.into_vec()),
         timestamp_ms: r.timestamp_ms,
         schema_id: r.schema_id,
+        seq: r.seq,
     }
 }
 
@@ -259,6 +261,7 @@ fn result_to_wire(r: &PublishResult) -> ForwardResult {
         partitions: r.partitions.iter().map(ack_to_wire).collect(),
         schema_rejected: r.schema_rejected,
         schema_dropped: r.schema_dropped,
+        fenced: r.fenced,
     }
 }
 
@@ -881,6 +884,7 @@ pub(in crate::bus) struct ForwardTotals {
     pub duplicate: bool,
     pub schema_rejected: u32,
     pub schema_dropped: u32,
+    pub fenced: u32,
 }
 
 /// A group of records waiting for its leader.
@@ -1427,6 +1431,7 @@ fn absorb_remote(result: ForwardResult, acks: &mut Vec<PartitionAck>, totals: &m
     totals.duplicate |= result.duplicate;
     totals.schema_rejected += result.schema_rejected;
     totals.schema_dropped += result.schema_dropped;
+    totals.fenced += result.fenced;
     acks.extend(result.partitions.into_iter().map(ack_from_wire));
 }
 
@@ -1445,6 +1450,7 @@ fn absorb_local(
             totals.duplicate |= r.duplicate;
             totals.schema_rejected += r.schema_rejected;
             totals.schema_dropped += r.schema_dropped;
+            totals.fenced += r.fenced;
             acks.extend(r.partitions);
             Ok(())
         }

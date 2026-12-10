@@ -319,6 +319,7 @@ fn publish_batch(seed: u64) -> PublishBatch {
                 )),
                 timestamp_ms: now_ms(),
                 schema_id: 0,
+                seq: None,
             })
             .collect(),
     }

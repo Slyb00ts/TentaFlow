@@ -978,6 +978,7 @@ fn parse_ndjson_records(body: &[u8]) -> std::result::Result<Vec<PublishRecord>, 
             payload: Bytes::from(payload),
             timestamp_ms: now,
             schema_id: 0,
+            seq: None,
         });
     }
     Ok(out)
@@ -997,6 +998,7 @@ fn cbor_records_to_publish(records: Vec<BusRecordIn>) -> Vec<PublishRecord> {
             payload: Bytes::from(r.payload),
             timestamp_ms: now,
             schema_id: 0,
+            seq: None,
         })
         .collect()
 }

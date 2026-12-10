@@ -12,7 +12,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::bus::dlq::dlq_topic_name;
-use crate::bus::PublishRecord;
+use crate::bus::{PublishRecord, RecordFate, RejectMode};
 
 use super::driver::mock::SendScript;
 use super::driver::{AckToken, DriverError, InMessage};
@@ -22,6 +22,16 @@ use super::test_support::{admin_ctx, eventually, Fixture, Roles, RouteSpec, INST
 use super::{pump_in, pump_out};
 
 const WAIT: Duration = Duration::from_secs(10);
+
+fn origin() -> crate::bus::dlq::BridgeDlqOrigin {
+    crate::bus::dlq::BridgeDlqOrigin {
+        bridge_id: "b-1".to_string(),
+        bridge: "mqtt-szpital".to_string(),
+        route_id: "r-1".to_string(),
+        direction: "in",
+        external: "lab/odczyty/#".to_string(),
+    }
+}
 
 fn header(record: &(u32, u64, String, Vec<(String, String)>), name: &str) -> Option<String> {
     record
@@ -45,6 +55,7 @@ fn inbound(n: u64, payload: &str) -> InMessage {
         headers: Vec::new(),
         payload: Bytes::from(payload.to_string()),
         correlation_id: None,
+        stream: None,
         token: AckToken(n),
     }
 }
@@ -113,6 +124,7 @@ async fn a_record_that_came_from_this_bridge_is_not_sent_back() {
             payload: Bytes::from_static(b"echo"),
             timestamp_ms: crate::bus::now_ms(),
             schema_id: 0,
+            seq: None,
         },
         PublishRecord {
             key: None,
@@ -120,6 +132,7 @@ async fn a_record_that_came_from_this_bridge_is_not_sent_back() {
             payload: Bytes::from_static(b"fresh"),
             timestamp_ms: crate::bus::now_ms(),
             schema_id: 0,
+            seq: None,
         },
     ];
     super::test_support::sync(|| {
@@ -173,6 +186,102 @@ async fn in_pump_does_not_acknowledge_when_the_lead_is_lost_during_the_batch() {
     assert!(
         !fx.driver.closed(),
         "only the route is released, not the connection"
+    );
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+fn streamed(n: u64, producer: &str, epoch: u32, seq: u64) -> InMessage {
+    InMessage {
+        stream: Some(super::driver::StreamSeq {
+            producer_id: producer.into(),
+            epoch,
+            seq,
+        }),
+        ..inbound(n, &format!("{producer}#{seq}"))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_writes_each_message_of_a_replayed_stream_once_and_drops_a_fenced_epoch() {
+    let fx = Fixture::new(&[("t.in7", 1)], vec![RouteSpec::inbound("t.in7")], true);
+    let mut token = 0;
+    let mut run = |producer: &str, epoch: u32, seqs: std::ops::Range<u64>| -> Vec<InMessage> {
+        seqs.map(|seq| {
+            token += 1;
+            streamed(token, producer, epoch, seq)
+        })
+        .collect()
+    };
+    // Two partitions of the source arrive interleaved in runs, then the pump
+    // restarts from a position behind what it wrote: it gets the tail again.
+    let mut first = run("p0", 1, 0..3);
+    first.extend(run("p1", 1, 0..3));
+    first.extend(run("p0", 1, 3..6));
+    let mut replay = run("p0", 1, 2..8);
+    replay.extend(run("p1", 1, 1..4));
+    // A position that was moved: epoch 2 starts over, and what is still in
+    // flight of epoch 1 is stale.
+    let mut moved = run("p0", 2, 0..2);
+    moved.extend(run("p0", 1, 8..10));
+    let total = (first.len() + replay.len() + moved.len()) as u64;
+    fx.driver.push_inbound(first);
+    fx.driver.push_inbound(replay);
+    fx.driver.push_inbound(moved);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.acked().len() as u64 == total).await);
+    let mut stored: Vec<String> = fx.read_all("t.in7").into_iter().map(|r| r.2).collect();
+    stored.sort();
+    let mut expected: Vec<String> = (0..8)
+        .map(|n| format!("p0#{n}"))
+        .chain((0..4).map(|n| format!("p1#{n}")))
+        .chain((0..2).map(|n| format!("p0#{n}")))
+        .collect();
+    expected.sort();
+    assert_eq!(
+        stored, expected,
+        "each message once, the rewind written again"
+    );
+    assert_eq!(stats.fenced.load(Ordering::Relaxed), 2);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
+    assert!(fx.driver.rejected().is_empty());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// The topic says a stream is at a newer epoch, the cursor of the route says
+/// it is not: nothing is acknowledged for the stale messages and the route
+/// shows `epoch_regressed` instead of dropping them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_keeps_the_messages_of_an_epoch_the_cursor_does_not_know_and_reports_it() {
+    let fx = Fixture::new(&[("t.in8", 1)], vec![RouteSpec::inbound("t.in8")], true);
+    fx.driver.set_epoch_moved(false);
+    fx.driver.push_inbound(vec![streamed(1, "p0", 2, 0)]);
+    fx.driver.push_inbound(vec![streamed(2, "p0", 1, 5)]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(
+        eventually(WAIT, || {
+            stats
+                .last_error()
+                .is_some_and(|e| e.code == "epoch_regressed")
+        })
+        .await
+    );
+    assert_eq!(fx.driver.acked(), vec![AckToken(1)]);
+    assert_eq!(
+        fx.read_all("t.in8").len(),
+        1,
+        "the stale message was not written"
     );
 
     cancel.cancel();
@@ -389,6 +498,17 @@ fn purging_an_org_removes_the_bridge_its_key_rules_secrets_groups_and_history() 
 
 const SECRET_NAME: &str = "password";
 
+fn plain(payload: &str) -> PublishRecord {
+    PublishRecord {
+        key: None,
+        headers: Vec::new(),
+        payload: Bytes::from(payload.to_string()),
+        timestamp_ms: crate::bus::now_ms(),
+        schema_id: 0,
+        seq: None,
+    }
+}
+
 fn write_rule(fx: &Fixture, topic: &str) {
     crate::bus::field_policies::set_policy(
         &fx.db,
@@ -405,6 +525,82 @@ fn write_rule(fx: &Fixture, topic: &str) {
         crate::bus::field_policies::BusFieldPolicyExpect::Any,
     )
     .expect("write rule");
+}
+
+fn numbered(payload: &str, seq: u64) -> PublishRecord {
+    PublishRecord {
+        seq: Some(seq),
+        ..plain(payload)
+    }
+}
+
+async fn run_stream(
+    fx: &Fixture,
+    topic: &str,
+    records: Vec<PublishRecord>,
+) -> crate::bus::BridgeWrite {
+    fx.svc
+        .publish_each_quarantining(
+            &fx.bridge_ctx(),
+            topic,
+            records,
+            Some(stream_identity()),
+            RejectMode::Quarantine,
+            &origin(),
+        )
+        .await
+}
+
+fn stream_identity() -> crate::bus::producer::ProducerIdentity {
+    crate::bus::producer::ProducerIdentity {
+        producer_id: "br:r-1:00ff:0".to_string(),
+        epoch: 1,
+        base_seq: 10,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_through_the_per_record_walk_writes_only_the_records_after_the_mark() {
+    let fx = Fixture::new(&[("t.q5", 1)], vec![RouteSpec::inbound("t.q5")], true);
+    write_rule(&fx, "t.q5");
+    // A violation mid-run sends the walk to one publish per record.
+    let first = run_stream(
+        &fx,
+        "t.q5",
+        vec![
+            numbered(r#"{"id":10}"#, 10),
+            numbered(r#"{"id":11,"extra":true}"#, 11),
+            numbered(r#"{"id":12}"#, 12),
+        ],
+    )
+    .await;
+    assert!(
+        matches!(first.fates[1], RecordFate::Quarantined),
+        "{:?}",
+        first.fates
+    );
+
+    // After a restart the run starts again from the saved position, which is
+    // behind the write, and one more record has arrived.
+    let replay = run_stream(
+        &fx,
+        "t.q5",
+        vec![
+            numbered(r#"{"id":10}"#, 10),
+            numbered(r#"{"id":11,"extra":true}"#, 11),
+            numbered(r#"{"id":12}"#, 12),
+            numbered(r#"{"id":13}"#, 13),
+        ],
+    )
+    .await;
+    assert!(
+        replay.fates.iter().all(RecordFate::is_resolved),
+        "{:?}",
+        replay.fates
+    );
+    assert_eq!(replay.fenced, 0);
+    let stored: Vec<String> = fx.read_all("t.q5").into_iter().map(|r| r.2).collect();
+    assert_eq!(stored, [r#"{"id":10}"#, r#"{"id":12}"#, r#"{"id":13}"#]);
 }
 
 // ---------------------------------------------------------------------------
@@ -466,6 +662,8 @@ async fn no_secret_reaches_a_snapshot_the_status_topic_or_a_driver_spec_debug() 
             super::model::BridgeSecret::new(SECRET.to_string()),
         )]),
         addresses: Vec::new(),
+        env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+        cursor: None,
     };
     assert!(!format!("{spec:?}").contains(SECRET));
     sup.close(Duration::from_secs(1)).await;
@@ -493,6 +691,38 @@ fn a_host_is_never_quoted_in_an_error() {
             .unwrap(),
         vec![("broker.example".to_string(), 9093)]
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fault_the_driver_reports_beside_the_session_keeps_the_session_to_give_back() {
+    let fx = Fixture::new(&[("t.fault", 1)], vec![RouteSpec::inbound("t.fault")], true);
+    let roles = fx.roles.clone().expect("roles");
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 2).await);
+
+    // The cursor cannot be written: shown, once, and the pump goes on asking.
+    fx.driver.set_route_fault(Some(
+        DriverError::transient("cursor_write", "the read position could not be saved").for_route(),
+    ));
+    assert!(
+        eventually(WAIT, || {
+            stats.last_error().is_some_and(|e| e.code == "cursor_write")
+        })
+        .await
+    );
+    let calls = fx.driver.receive_calls();
+    assert!(eventually(WAIT, || fx.driver.receive_calls() > calls + 2).await);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 1, "counted once");
+    assert_eq!(fx.driver.released(), 0);
+
+    // The lead goes while the fault stands: the session is still given back.
+    roles.set("t.fault", 0, Roles::follower(2));
+    assert!(eventually(WAIT, || fx.driver.released() >= 1).await);
+    cancel.cancel();
+    task.await.expect("pump ends");
 }
 
 // ---------------------------------------------------------------------------

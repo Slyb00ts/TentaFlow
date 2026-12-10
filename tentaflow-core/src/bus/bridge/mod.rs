@@ -17,7 +17,11 @@ pub mod addr_guard;
 pub mod amqp;
 pub mod audit;
 pub mod backoff;
+pub mod cursor_reset;
+pub mod cursor_store;
 pub mod driver;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod kafka;
 pub mod mapping;
 pub mod metrics;
 pub mod model;
@@ -36,6 +40,8 @@ pub mod tls;
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod amqp_tests;
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod kafka_tests;
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod mqtt_tests;
 #[cfg(test)]
 mod runtime_tests;
@@ -53,14 +59,28 @@ pub use crate::db::repository::bus_bridges::{BridgeRepoError, NO_TOKEN_VERIFIER_
 /// A factory that hands each connect to the factory of the bridge's kind
 /// (`set_driver_factory` takes one factory, and a build has one per protocol).
 /// `kinds()` is the union; a kind nobody registered gets the same answer the
-/// build without drivers gives.
-pub struct KindRouter(Vec<(model::BridgeKind, std::sync::Arc<dyn driver::DriverFactory>)>);
+/// build without drivers gives. A kind can be registered (it connects, the
+/// connection test works) without being advertised to the screens
+/// (`advertised_kinds`).
+pub struct KindRouter {
+    entries: Vec<(model::BridgeKind, std::sync::Arc<dyn driver::DriverFactory>)>,
+    unadvertised: Vec<model::BridgeKind>,
+}
 
 impl KindRouter {
     pub fn new(
         entries: Vec<(model::BridgeKind, std::sync::Arc<dyn driver::DriverFactory>)>,
     ) -> Self {
-        Self(entries)
+        Self {
+            entries,
+            unadvertised: Vec::new(),
+        }
+    }
+
+    /// Keeps `kind` out of `advertised_kinds` while it stays registered.
+    pub fn not_advertised(mut self, kind: model::BridgeKind) -> Self {
+        self.unadvertised.push(kind);
+        self
     }
 }
 
@@ -70,7 +90,7 @@ impl driver::DriverFactory for KindRouter {
         &self,
         spec: &driver::DriverSpec,
     ) -> Result<std::sync::Arc<dyn driver::BridgeDriver>, driver::DriverError> {
-        match self.0.iter().find(|(kind, _)| *kind == spec.kind) {
+        match self.entries.iter().find(|(kind, _)| *kind == spec.kind) {
             Some((_, factory)) => factory.connect(spec).await,
             None => driver::UnavailableDriverFactory.connect(spec).await,
         }
@@ -78,23 +98,25 @@ impl driver::DriverFactory for KindRouter {
 
     fn kinds(&self) -> Vec<model::BridgeKind> {
         let mut kinds = Vec::new();
-        for (kind, factory) in &self.0 {
+        for (kind, factory) in &self.entries {
             if factory.kinds().contains(kind) && !kinds.contains(kind) {
                 kinds.push(*kind);
             }
         }
         kinds
     }
+
+    fn advertised_kinds(&self) -> Vec<model::BridgeKind> {
+        let mut kinds = self.kinds();
+        kinds.retain(|kind| !self.unadvertised.contains(kind));
+        kinds
+    }
 }
 
-/// Registers the drivers this build has with the runtime. Called once at
-/// start, before the engines (and with them the bridges) come up, so that
-/// `bridge_kinds` of the capabilities and the connection test are right from
-/// the first request. One router sends each connect to the driver of the
-/// bridge's kind.
-pub fn register_drivers() {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    supervisor::set_driver_factory(std::sync::Arc::new(KindRouter::new(vec![
+/// The router of this build: one driver per protocol.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn drivers() -> KindRouter {
+    KindRouter::new(vec![
         (
             model::BridgeKind::Mqtt,
             std::sync::Arc::new(mqtt::MqttDriverFactory::new()),
@@ -103,5 +125,109 @@ pub fn register_drivers() {
             model::BridgeKind::Amqp,
             std::sync::Arc::new(amqp::AmqpDriverFactory::new()),
         ),
-    ])));
+        (
+            model::BridgeKind::Kafka,
+            std::sync::Arc::new(kafka::KafkaDriverFactory::new()),
+        ),
+    ])
+}
+
+/// Registers the drivers this build has with the runtime. Called once at
+/// start, before the engines (and with them the bridges) come up, so that
+/// `bridge_kinds` of the capabilities and the connection test are right from
+/// the first request. One router sends each connect to the driver of the
+/// bridge's kind.
+/// What every producer id of the Kafka in route `route_id` starts with
+/// (`kafka::inbound::stream_id`): the deduplication marks of a route are the
+/// ones of its topic whose producer id begins with it.
+pub fn stream_id_prefix(route_id: &str) -> String {
+    format!("br:{route_id}:")
+}
+
+pub fn register_drivers() {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    supervisor::set_driver_factory(std::sync::Arc::new(drivers()));
+}
+
+#[cfg(test)]
+mod kind_router_tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+
+    use super::driver::{BridgeDriver, DriverError, DriverFactory, DriverSpec};
+    use super::model::BridgeKind;
+    use super::KindRouter;
+
+    /// Answers every connect with its own error code, so a test sees which
+    /// factory was asked.
+    struct Tagged(&'static str, BridgeKind);
+
+    #[async_trait]
+    impl DriverFactory for Tagged {
+        async fn connect(&self, _: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError> {
+            Err(DriverError::transient(self.0, "tagged"))
+        }
+        fn kinds(&self) -> Vec<BridgeKind> {
+            vec![self.1]
+        }
+    }
+
+    fn spec(kind: BridgeKind) -> DriverSpec {
+        DriverSpec {
+            kind,
+            instance_id: String::new(),
+            bridge_id: "b".into(),
+            endpoint: Default::default(),
+            auth: Default::default(),
+            limits: Default::default(),
+            tls: None,
+            secrets: Default::default(),
+            addresses: Vec::new(),
+            env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+            cursor: None,
+        }
+    }
+
+    fn router() -> KindRouter {
+        KindRouter::new(vec![
+            (
+                BridgeKind::Mqtt,
+                Arc::new(Tagged("from_mqtt", BridgeKind::Mqtt)),
+            ),
+            (
+                BridgeKind::Amqp,
+                Arc::new(Tagged("from_amqp", BridgeKind::Amqp)),
+            ),
+        ])
+    }
+
+    #[tokio::test]
+    async fn a_kind_that_is_not_advertised_still_connects() {
+        let router = router().not_advertised(BridgeKind::Amqp);
+
+        assert_eq!(router.kinds(), vec![BridgeKind::Mqtt, BridgeKind::Amqp]);
+        assert_eq!(router.advertised_kinds(), vec![BridgeKind::Mqtt]);
+        let amqp = router.connect(&spec(BridgeKind::Amqp)).await.err();
+        assert_eq!(amqp.map(|e| e.code), Some("from_amqp".to_string()));
+    }
+
+    #[test]
+    fn advertised_kinds_default_to_all_of_them() {
+        assert_eq!(
+            router().advertised_kinds(),
+            vec![BridgeKind::Mqtt, BridgeKind::Amqp]
+        );
+    }
+
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[test]
+    fn this_build_advertises_every_kind_it_registers() {
+        let router = super::drivers();
+
+        assert_eq!(router.advertised_kinds(), router.kinds());
+        for kind in [BridgeKind::Mqtt, BridgeKind::Amqp, BridgeKind::Kafka] {
+            assert!(router.advertised_kinds().contains(&kind), "{kind:?}");
+        }
+    }
 }

@@ -292,6 +292,7 @@ pub fn build_dlq_record(
         payload: original.payload.clone(),
         timestamp_ms: original.timestamp_ms,
         schema_id: original.schema_id,
+        seq: None,
     }
 }
 
@@ -472,6 +473,7 @@ pub fn build_publish_violation_record(
         payload: original.payload.clone(),
         timestamp_ms: original.timestamp_ms,
         schema_id: original.schema_id,
+        seq: None,
     }
 }
 
@@ -503,6 +505,7 @@ pub fn build_retry_record(
         payload: dlq_record.payload.clone(),
         timestamp_ms: dlq_record.timestamp_ms,
         schema_id: dlq_record.schema_id,
+        seq: None,
     }
 }
 
@@ -933,6 +936,7 @@ mod tests {
             payload: Bytes::from_static(b"payload-bytes"),
             timestamp_ms: 1_000,
             schema_id: 0,
+            seq: None,
         };
         let dlq_rec = build_dlq_record(
             "orders.created",
@@ -1024,6 +1028,7 @@ mod tests {
             payload: Bytes::from_static(b"{}"),
             timestamp_ms: 1_000,
             schema_id: 0,
+            seq: None,
         };
         let failed = build_dlq_record(
             "orders",

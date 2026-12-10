@@ -277,6 +277,7 @@ pub async fn run(env: PumpEnv) {
                     .records
                     .retain(|&(p, o)| p != partition || o >= earliest);
                 env.stats.note_data_gap(
+                    "offset_gap",
                     earliest.saturating_sub(requested),
                     &format!("records of '{topic}'/{partition} were removed by retention"),
                     env.now_ms(),

@@ -14,6 +14,7 @@ if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Do
 
 const W = await import('./bridge-windows.js');
 
+const norm = (s) => String(s).replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
 const typeInto = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('input', { bubbles: true })); el.dispatchEvent(new window.Event('change', { bubbles: true })); };
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -57,3 +58,45 @@ test('the password goes as a secret and is dropped after it was sent', async () 
 });
 
 const change = (el, value) => el.dispatchEvent(new window.CustomEvent('change', { detail: value }));
+
+const kafkaDetail = () => {
+  const d = detail();
+  d.config = { ...d.config, name: 'kafka-lab', kind: 'kafka', endpointJson: '{"hosts":["k1:9092"],"port":9092}', authJson: '{"mechanism":"none"}', routes: [
+    { routeId: 'k1', direction: 'in', topic: 'wyniki', enabled: true, externalJson: '{"topics":["lab.in"],"start":"latest"}', mappingJson: '{"key":"record_key","headers":{"copy":"all"}}', loopGuardJson: '{}', onRejectJson: '"quarantine"' },
+  ] };
+  return d;
+};
+
+test('moving the read position sends the target and, for a date, the time; a refused login holds the button', async () => {
+  const calls = [];
+  const api = { cursorReset: async (...args) => { calls.push(args); return { cursorRemoved: 0 }; } };
+  const d = kafkaDetail();
+  let done = null;
+  const win = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], figure: { positions: [{ topic: 'lab.in', partition: 0, nextOffset: 4, highWatermark: 9, lastTsMs: 1_700_000_000_000 }] }, describeError: String, onDone: (r) => { done = r; } });
+  const save = win.querySelector('[data-act="save"]');
+  assert.equal(save.hasAttribute('disabled'), false, 'the end is preselected, as the mockup shows');
+  change(win.querySelector('[data-role="to"]'), { value: 'start' });
+  save.click();
+  await tick();
+  assert.deepEqual(calls[0], ['b1', 'k1', 'earliest', null]);
+  assert.ok(done);
+
+  const dated = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], describeError: String, onDone: () => {} });
+  change(dated.querySelector('[data-role="to"]'), { value: 'date' });
+  assert.equal(dated.querySelector('[data-act="save"]').hasAttribute('disabled'), true, 'a date is needed');
+  typeInto(dated.querySelector('[data-field="at"]'), '2026-11-29 14:19');
+  assert.equal(dated.querySelector('[data-act="save"]').hasAttribute('disabled'), false);
+  dated.querySelector('[data-act="save"]').click();
+  await tick();
+  assert.equal(calls[1][2], 'timestamp');
+  assert.equal(typeof calls[1][3], 'number');
+
+  const refused = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], state: 'access_refused', describeError: String, onDone: () => {} });
+  change(refused.querySelector('[data-role="to"]'), { value: 'start' });
+  assert.equal(refused.querySelector('[data-act="save"]').hasAttribute('disabled'), true);
+});
+
+test('deleting a Kafka bridge with an in route says the read position goes too', () => {
+  const win = W.openDeleteWindow({ api: fakeApi().api, detail: kafkaDetail(), describeError: String, onDone: () => {} });
+  assert.match(norm(win.textContent), /miejsce czytania/i);
+});

@@ -2036,6 +2036,12 @@ pub struct PublishRecord {
     pub payload: Bytes,
     pub timestamp_ms: i64,
     pub schema_id: u32,
+    /// The record's number in its source stream (a bridge's source offset),
+    /// for exact per-record deduplication (PLAN-M5 18.5, variant B). Honored
+    /// only together with `PublishBatch::producer`: a partition group then
+    /// drops every record numbered at or below the mark the stream already
+    /// has there. `None`: the record is written unconditionally.
+    pub seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2215,6 +2221,12 @@ pub struct PublishResult {
     /// DLQ - lost. Reported so no caller mistakes a lost record for one
     /// that landed somewhere.
     pub schema_dropped: u32,
+    /// Records of a per-record producer stream (`PublishRecord::seq`) that
+    /// were dropped because the stream has a newer epoch on their partition:
+    /// a stale writer after a deliberate move of the source position. Neither
+    /// written nor dead-lettered, and not an error, so the caller
+    /// acknowledges them to its source.
+    pub fenced: u32,
 }
 
 impl PublishResult {
@@ -2258,6 +2270,21 @@ impl RecordFate {
             RecordFate::Accepted | RecordFate::Quarantined | RecordFate::Dropped
         )
     }
+}
+
+/// What `BusService::publish_each_quarantining` did with a run of records.
+#[derive(Debug, Clone)]
+pub struct BridgeWrite {
+    /// One fate per record, in order.
+    pub fates: Vec<RecordFate>,
+    /// How many of the `Accepted` records were not written because their
+    /// source stream has a newer epoch (`PublishResult::fenced`). They are
+    /// safe to acknowledge; the route counts them apart from the written.
+    pub fenced: u32,
+    /// How many of the `Accepted` records were not written because the topic
+    /// already had them (`PublishResult::deduplicated`: a replayed source
+    /// number or a repeated dedup key). Counted apart from the written.
+    pub deduplicated: u32,
 }
 
 /// What a bridge does with a message of an external system the topic refuses.
@@ -2357,6 +2384,33 @@ pub struct ReaderSchema {
 #[derive(Debug, Clone, Default)]
 pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
+}
+
+/// Where `BusService::read_bridge_cursor` starts reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BridgeLogFrom {
+    /// The newest `n` records.
+    Last(usize),
+    /// The records at and after this offset.
+    Offset(u64),
+    /// The `count` records before offset `end`: the next older page of a scan
+    /// backwards.
+    Before { end: u64, count: usize },
+}
+
+/// What `BusService::read_bridge_cursor` read: the records of the asked
+/// range (oldest first), and where the retained part of the topic begins and
+/// ends.
+#[derive(Debug, Clone, Default)]
+pub struct BridgeLogWindow {
+    pub records: Vec<FetchedRecordMeta>,
+    pub earliest_offset: u64,
+    pub high_watermark: u64,
+    /// The incarnation of the topic the window was read from
+    /// (`TopicConfig::generation`): a topic made again has another.
+    pub generation: u64,
+    /// When that incarnation was made (ms).
+    pub created_at_ms: i64,
 }
 
 /// Result of `BusService::peek` - a stateless, one-shot read for a UI
@@ -3492,6 +3546,9 @@ pub struct BusService {
     /// without finding them invalid; counted apart from
     /// `schema_violations_total` because they are not known to be invalid.
     schema_check_too_complex_total: AtomicU64,
+    /// Records of a per-record stream dropped because a number did not rise
+    /// within one call (a source that rewinds without a new epoch).
+    stream_seq_regressions_total: AtomicU64,
     /// Count of failures to write a `dlq`-mode quarantine copy to
     /// `__dlq.<topic>` (topic creation or the nested `publish` call itself
     /// failing - e.g. the DLQ topic's own `max_inline_bytes`/quota). This is
@@ -4017,6 +4074,7 @@ impl BusService {
             schema_compiles_total: AtomicU64::new(0),
             schema_violations_total: AtomicU64::new(0),
             schema_check_too_complex_total: AtomicU64::new(0),
+            stream_seq_regressions_total: AtomicU64::new(0),
             schema_dlq_write_failures_total: AtomicU64::new(0),
             derived_schema_cache: parking_lot::Mutex::new(lru::LruCache::new(
                 std::num::NonZeroUsize::new(256).expect("256 is nonzero"),
@@ -4659,6 +4717,25 @@ impl BusService {
     /// Schema compiles the validator cache ran (misses that paid for one).
     pub fn schema_compiles_total(&self) -> u64 {
         self.schema_compiles_total.load(Ordering::Relaxed)
+    }
+
+    /// The highest epoch among the deduplication marks that the in route
+    /// `route_id` left on `topic` (`0`: none). See `CursorStore::mark_epoch`.
+    pub fn stream_mark_epoch(
+        &self,
+        org_id: &str,
+        topic: &str,
+        route_id: &str,
+    ) -> Result<u32, BusServiceError> {
+        self.producer_seq
+            .max_epoch(org_id, topic, &bridge::stream_id_prefix(route_id))
+    }
+
+    /// Records dropped because their source number did not rise within one
+    /// call (`PublishRecord::seq`): a source that goes back without a new
+    /// epoch.
+    pub fn stream_seq_regressions_total(&self) -> u64 {
+        self.stream_seq_regressions_total.load(Ordering::Relaxed)
     }
 
     pub fn schema_check_too_complex_total(&self) -> u64 {
@@ -5773,7 +5850,13 @@ impl BusService {
             .iter()
             .map(|r| match &r.key {
                 Some(k) => partition_for_key(k, partitions),
-                None => self.next_round_robin(org_id, topic, partitions),
+                // A record of a source stream goes where its number says, so
+                // a replay of it lands on the partition whose mark can
+                // recognize it (a round-robin turn would not repeat).
+                None => match r.seq {
+                    Some(seq) if batch.producer.is_some() => (seq % u64::from(partitions)) as u32,
+                    _ => self.next_round_robin(org_id, topic, partitions),
+                },
             })
             .collect()
     }
@@ -7246,6 +7329,7 @@ impl BusService {
                     partitions: Vec::new(),
                     schema_rejected,
                     schema_dropped,
+                    fenced: 0,
                 });
             }
         }
@@ -7421,6 +7505,7 @@ impl BusService {
         let mut total_accepted = 0u32;
         let mut total_accepted_bytes = 0u64;
         let mut total_deduplicated = 0u32;
+        let mut total_fenced = 0u32;
         let mut any_replay = false;
         // Wraps an error observed partway through the loop below in
         // `PartialPublish` whenever an EARLIER partition group in this same
@@ -7440,7 +7525,91 @@ impl BusService {
             }
         };
 
-        for (partition, records) in groups {
+        for (partition, mut records) in groups {
+            // Layer 1, per-record mode (PLAN-M5 18.5, variant B): the records
+            // of a bridge's source stream carry their source number, and the
+            // group drops each one the stream's mark on THIS partition
+            // already covers. Still one fjall lookup per partition group.
+            //
+            // Whole-call refusals (field policy, size, schema routing, dedup
+            // key) were made above, before the groups were formed, so a call
+            // is refused as a whole or its groups are written one by one;
+            // no record is refused in between. A failure in between (not
+            // the leader, quota, ack timeout) leaves the earlier groups
+            // written and marked; the caller repeats the whole call and this
+            // filter writes only what is missing. What it cannot prevent
+            // (it is at-least-once at the edges): a group whose ack timed out
+            // after the append is written again by the repeat, because its
+            // mark is only saved after the acks; the same when saving the
+            // mark fails; and two writers of one stream that overlap.
+            let per_record = batch.producer.is_some()
+                && records.first().is_some_and(|r| r.seq.is_some());
+            if let (true, Some(identity)) = (per_record, &batch.producer) {
+                match self
+                    .producer_seq
+                    .stream_state(&ctx.org_id, topic, partition, identity)
+                    .map_err(|e| wrap_err(&acks, e))?
+                {
+                    producer::StreamState::Fenced { .. } => {
+                        total_fenced += records.len() as u32;
+                        continue;
+                    }
+                    producer::StreamState::Open {
+                        last_seq,
+                        offset,
+                        partitions: saved_partitions,
+                    } => {
+                        if saved_partitions != 0 && saved_partitions != cfg.partitions {
+                            tracing::warn!(
+                                org_id = %ctx.org_id, topic, partition,
+                                saved_partitions, partitions = cfg.partitions,
+                                "the mark of a stream was saved under another partition count; \
+                                 records may be written again"
+                            );
+                        }
+                        // A record passes only if it is numbered above
+                        // everything the stream has on this partition, the
+                        // earlier records of this call included: a number
+                        // that does not rise is a repeat of one written.
+                        let mut high = last_seq;
+                        let mut regressed = 0u64;
+                        let before = records.len();
+                        records.retain(|r| match r.seq {
+                            Some(seq) if high.is_some_and(|high| seq <= high) => {
+                                regressed += u64::from(high != last_seq);
+                                false
+                            }
+                            Some(seq) => {
+                                high = Some(seq);
+                                true
+                            }
+                            None => true,
+                        });
+                        if regressed > 0 {
+                            self.stream_seq_regressions_total
+                                .fetch_add(regressed, Ordering::Relaxed);
+                            tracing::warn!(
+                                org_id = %ctx.org_id, topic, partition, regressed,
+                                "records of a stream were numbered below earlier ones of the same call"
+                            );
+                        }
+                        let skipped = before - records.len();
+                        if skipped > 0 {
+                            any_replay = true;
+                            total_deduplicated += skipped as u32;
+                            if records.is_empty() {
+                                acks.push(PartitionAck {
+                                    partition,
+                                    base_offset: offset,
+                                    accepted: 0,
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+
             // Layer 1: producer idempotency (PLAN §3.1), one fjall lookup
             // per PARTITION GROUP (not per record), checked before the
             // engine append so a duplicate never touches the log.
@@ -7450,7 +7619,7 @@ impl BusService {
             // check per partition - a caller wanting one shared sequence
             // space must pass an explicit `partition` instead of relying
             // on per-record hashing.
-            if let Some(identity) = &batch.producer {
+            if let (false, Some(identity)) = (per_record, &batch.producer) {
                 let outcome = self
                     .producer_seq
                     .check(&ctx.org_id, topic, partition, identity)
@@ -7604,9 +7773,41 @@ impl BusService {
                 .iter()
                 .find(|(p, _)| *p == partition)
                 .map(|&(_, epoch)| epoch);
-            let append = match admitted {
-                Some(epoch) => part.append_batch_as_leader(wire, epoch),
-                None => part.append_batch(wire),
+            // The mark a replica needs to keep the stream's deduplication
+            // after a failover travels with the batch: noted by the writer
+            // thread once the batch has landed and its group is durable,
+            // just before the log end moves past it (so before a feeder can
+            // see the batch, and never for a batch that failed), shipped as
+            // `ReplProducerMark`.
+            let group_mark_seq = batch.producer.as_ref().map(|identity| {
+                if per_record {
+                    records.iter().filter_map(|r| r.seq).max().unwrap_or(identity.base_seq)
+                } else {
+                    identity.base_seq
+                }
+            });
+            let append = match (&batch.producer, group_mark_seq, coordinator.is_some()) {
+                (Some(identity), Some(base_seq), true) => {
+                    let ring = self.producer_seq.outbound_ring(&ctx.org_id, topic, partition);
+                    let mut mark = replication::frames::ReplProducerMark {
+                        producer_id: identity.producer_id.clone(),
+                        epoch: identity.epoch,
+                        base_offset: 0,
+                        base_seq,
+                    };
+                    part.append_batch_hooked(
+                        wire,
+                        admitted,
+                        Box::new(move |base_offset| {
+                            mark.base_offset = base_offset;
+                            producer::ProducerSeqStore::push_outbound(&ring, base_offset, mark);
+                        }),
+                    )
+                }
+                _ => match admitted {
+                    Some(epoch) => part.append_batch_as_leader(wire, epoch),
+                    None => part.append_batch(wire),
+                },
             }
             .map_err(|e| wrap_err(&acks, map_engine_error(e, topic, partition)))?;
             // Credited HERE, not after the loop: these bytes are durably on
@@ -7684,9 +7885,27 @@ impl BusService {
                 }
             }
             if let Some(identity) = &batch.producer {
-                self.producer_seq
-                    .record(&ctx.org_id, topic, partition, identity, append.base_offset)
-                    .map_err(|e| wrap_err(&acks, e))?;
+                if per_record {
+                    // The mark is the highest source number written here, not
+                    // the batch's `base_seq`.
+                    if let Some(last_seq) = group_mark_seq {
+                        self.producer_seq
+                            .record_seq(
+                                &ctx.org_id,
+                                topic,
+                                partition,
+                                identity,
+                                last_seq,
+                                append.base_offset,
+                                cfg.partitions,
+                            )
+                            .map_err(|e| wrap_err(&acks, e))?;
+                    }
+                } else {
+                    self.producer_seq
+                        .record(&ctx.org_id, topic, partition, identity, append.base_offset)
+                        .map_err(|e| wrap_err(&acks, e))?;
+                }
             }
         }
 
@@ -7736,6 +7955,7 @@ impl BusService {
             partitions: acks,
             schema_rejected: schema_rejected + forwarded.schema_rejected,
             schema_dropped: schema_dropped + forwarded.schema_dropped,
+            fenced: total_fenced + forwarded.fenced,
         })
     }
 
@@ -7782,6 +8002,16 @@ impl BusService {
     /// and nothing is acknowledged to the source for them. A quarantine copy
     /// that cannot be written is `Failed` too, never a silent loss.
     ///
+    /// `producer` names the source stream the records come from, when their
+    /// `PublishRecord::seq` carry its numbers: a record the stream already
+    /// wrote is skipped (also when the call is repeated after a failure), so
+    /// a replay after a restart writes nothing twice. The whole run goes in
+    /// one call, which refuses it as a whole before the first partition
+    /// group is written (field policy, size, dedup key, schema routing), so
+    /// the walk record by record that follows a refusal starts from a run
+    /// that wrote nothing, and its per-record publishes carry the numbers
+    /// too.
+    ///
     /// `origin` names the bridge route: the dead letters of the walk carry it
     /// (`dlq.bridge`, `dlq.bridge_id`, `dlq.bridge_route`,
     /// `dlq.bridge_direction`) next to `dlq.reason = bridge_rejected` and the
@@ -7793,12 +8023,13 @@ impl BusService {
         ctx: &BusCallContext,
         topic: &str,
         records: Vec<PublishRecord>,
+        producer: Option<producer::ProducerIdentity>,
         on_reject: RejectMode,
         origin: &dlq::BridgeDlqOrigin,
-    ) -> Vec<RecordFate> {
+    ) -> BridgeWrite {
         tokio::task::block_in_place(|| {
             dlq::with_bridge_origin(origin, || {
-                self.publish_each_quarantining_blocking(ctx, topic, records, on_reject)
+                self.publish_each_quarantining_blocking(ctx, topic, records, producer, on_reject)
             })
         })
     }
@@ -7808,45 +8039,65 @@ impl BusService {
         ctx: &BusCallContext,
         topic: &str,
         records: Vec<PublishRecord>,
+        producer: Option<producer::ProducerIdentity>,
         on_reject: RejectMode,
-    ) -> Vec<RecordFate> {
+    ) -> BridgeWrite {
         let total = records.len();
-        let fail_at = |done: Vec<RecordFate>, error: BusServiceError| {
+        let mut fenced = 0u32;
+        let mut deduplicated = 0u32;
+        let fail_at = |done: Vec<RecordFate>, fenced: u32, deduplicated: u32, error| {
             let mut fates = done;
             fates.push(RecordFate::failed(error));
             fates.resize_with(total, || RecordFate::NotAttempted);
-            fates
+            BridgeWrite {
+                fates,
+                fenced,
+                deduplicated,
+            }
         };
         if records.is_empty() {
-            return Vec::new();
+            return BridgeWrite {
+                fates: Vec::new(),
+                fenced,
+                deduplicated,
+            };
         }
         match self.publish(
             ctx,
             topic,
             PublishBatch {
                 partition: None,
-                producer: None,
+                producer: producer.clone(),
                 records: records.clone(),
             },
         ) {
             Ok(result) if result.schema_dropped > 0 => {
                 return fail_at(
                     Vec::new(),
+                    result.fenced,
+                    result.deduplicated,
                     BusServiceError::PartitionUnavailable {
                         reason: "a schema violation could not be quarantined".to_string(),
                     },
                 );
             }
-            Ok(_) => {
+            Ok(result) => {
                 let mut fates = vec![RecordFate::Accepted; total];
                 for index in dlq::take_bridge_rejections() {
                     if let Some(fate) = fates.get_mut(index) {
                         *fate = RecordFate::Quarantined;
                     }
                 }
-                return fates;
+                return BridgeWrite {
+                    fates,
+                    fenced: result.fenced,
+                    deduplicated: result.deduplicated,
+                };
             }
-            Err(e) if !is_record_refusal(&e) => return fail_at(Vec::new(), e),
+            // A call that failed reports no counts: its records are all
+            // `NotAttempted` (or the failed one) and are repeated, so what it
+            // fenced or skipped is counted when the repeat does it.
+            Err(e) if !is_record_refusal(&e) => return fail_at(Vec::new(), 0, 0, e),
             Err(_) => {}
         }
         let _ = dlq::take_bridge_rejections();
@@ -7858,22 +8109,30 @@ impl BusService {
                 topic,
                 PublishBatch {
                     partition: None,
-                    producer: None,
+                    producer: producer.clone(),
                     records: vec![record.clone()],
                 },
             ) {
                 Ok(result) if result.schema_dropped > 0 => {
                     return fail_at(
                         fates,
+                        fenced + result.fenced,
+                        deduplicated + result.deduplicated,
                         BusServiceError::PartitionUnavailable {
                             reason: "a schema violation could not be quarantined".to_string(),
                         },
                     );
                 }
-                Ok(_) if !dlq::take_bridge_rejections().is_empty() => {
+                Ok(result) if !dlq::take_bridge_rejections().is_empty() => {
+                    fenced += result.fenced;
+                    deduplicated += result.deduplicated;
                     fates.push(RecordFate::Quarantined)
                 }
-                Ok(_) => fates.push(RecordFate::Accepted),
+                Ok(result) => {
+                    fenced += result.fenced;
+                    deduplicated += result.deduplicated;
+                    fates.push(RecordFate::Accepted)
+                }
                 Err(e) if is_record_refusal(&e) => match on_reject {
                     RejectMode::Drop => fates.push(RecordFate::Dropped),
                     RejectMode::Quarantine => match self.quarantine_rejected(
@@ -7884,13 +8143,19 @@ impl BusService {
                         &record,
                     ) {
                         Ok(()) => fates.push(RecordFate::Quarantined),
-                        Err(write_error) => return fail_at(fates, write_error),
+                        Err(write_error) => {
+                            return fail_at(fates, fenced, deduplicated, write_error)
+                        }
                     },
                 },
-                Err(e) => return fail_at(fates, e),
+                Err(e) => return fail_at(fates, fenced, deduplicated, e),
             }
         }
-        fates
+        BridgeWrite {
+            fates,
+            fenced,
+            deduplicated,
+        }
     }
 
     /// The `bridge_rejected` copy of a record of an external system that
@@ -9679,6 +9944,7 @@ impl BusService {
             payload: Bytes::from(payload),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         };
         if let Err(e) = self.publish(
             &ctx,
@@ -9733,6 +9999,7 @@ impl BusService {
                 payload: Bytes::from(payload),
                 timestamp_ms: now,
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         self.publish(
@@ -9818,6 +10085,247 @@ impl BusService {
             from = last + 1;
         }
         Ok(out)
+    }
+
+    /// The context the bridges' own internal topics are read and written
+    /// under: the broker itself, so no browse audit row is written.
+    fn bridge_internal_ctx(&self, org_id: &str, origin: &str) -> BusCallContext {
+        BusCallContext {
+            instance_id: self.typed_instance_id(),
+            org_id: org_id.to_string(),
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: ActorKind::System,
+            correlation_id: None,
+            origin: origin.to_string(),
+        }
+    }
+
+    /// The id of this node in the cluster, empty on a single node.
+    pub fn local_node_label(&self) -> String {
+        self.replication()
+            .map(|c| c.local_node_id())
+            .unwrap_or_default()
+    }
+
+    /// The name of the cursor topic of `bridge_id`, which must be a UUID in
+    /// its canonical form: the name is built from it and nothing else.
+    fn bridge_cursor_name(bridge_id: &str) -> Result<String, BusServiceError> {
+        let canonical = uuid::Uuid::parse_str(bridge_id)
+            .map(|id| id.hyphenated().to_string())
+            .is_ok_and(|id| id == bridge_id);
+        if !canonical {
+            return Err(BusServiceError::InvalidArgument(
+                "a bridge id is a UUID".to_string(),
+            ));
+        }
+        Ok(topics::bridge_cursor_topic_name(bridge_id))
+    }
+
+    /// The cursor topic as this node has it, or `TopicNotFound`. It is never
+    /// made here (the bridge store makes it with the first in route): a node
+    /// whose copy of the topics lags would otherwise make a second
+    /// incarnation of a topic that exists, and `ensure_topic_incarnation`
+    /// would purge the log of the real one.
+    fn existing_cursor_topic(
+        &self,
+        org_id: &str,
+        name: &str,
+    ) -> Result<topics::TopicConfig, BusServiceError> {
+        topics::get_topic(&self.db, self.instance_id(), org_id, name)?.ok_or_else(|| {
+            BusServiceError::TopicNotFound {
+                name: name.to_string(),
+            }
+        })
+    }
+
+    /// Gives the one partition of the cursor topic its leader when it has
+    /// none yet (the row was made without a placement).
+    fn place_cursor_topic(
+        &self,
+        org_id: &str,
+        cfg: &topics::TopicConfig,
+    ) -> Result<(), BusServiceError> {
+        self.ensure_topic_incarnation(org_id, &cfg.name, cfg.generation)?;
+        let env = crate::services::environment::get_node_environment(&self.db);
+        self.place_unplaced_partitions(org_id, cfg, env);
+        Ok(())
+    }
+
+    /// Appends one record to the cursor topic of `bridge_id`
+    /// (`__bridge.<id>.cursor`). The topic is made with the bridge's first in
+    /// route; one that is not there fails the write (`TopicNotFound`). Its one
+    /// partition is led by the node that placed it; a write from another node
+    /// is handed to the leader.
+    pub fn append_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+        key: &str,
+        payload: Vec<u8>,
+        timestamp_ms: i64,
+    ) -> Result<(), BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        let cfg = self.existing_cursor_topic(org_id, &name)?;
+        self.place_cursor_topic(org_id, &cfg)?;
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        self.publish(
+            &ctx,
+            &name,
+            PublishBatch {
+                partition: None,
+                producer: None,
+                records: vec![PublishRecord {
+                    key: Some(Bytes::from(key.to_string())),
+                    headers: Vec::new(),
+                    payload: Bytes::from(payload),
+                    timestamp_ms,
+                    schema_id: 0,
+                    seq: None,
+                }],
+            },
+        )?;
+        Ok(())
+    }
+
+    /// A window of the cursor topic of `bridge_id` as this node holds it, or
+    /// `None` when the topic does not exist (it was deleted: the topic is made
+    /// with the bridge's first in route). A node that holds no replica of the
+    /// topic fails with `NotLeader`: it must not read "empty". The records are
+    /// the whole window; callers read a page at a time.
+    pub fn read_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+        from: BridgeLogFrom,
+    ) -> Result<Option<BridgeLogWindow>, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let topic = Self::bridge_cursor_name(bridge_id)?;
+        let Some(cfg) = topics::get_topic(&self.db, self.instance_id(), org_id, &topic)? else {
+            return Ok(None);
+        };
+        self.place_cursor_topic(org_id, &cfg)?;
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        let (_, part, served_by) = self.peek_partition(&ctx, &topic, 0)?;
+        let (start, end, earliest_offset, high_watermark) = read_stable(&part, served_by, || {
+            let reader = part.open_reader();
+            let high = read_bound(&part, &reader, served_by);
+            let earliest = reader.earliest_offset();
+            let (start, end) = match from {
+                BridgeLogFrom::Last(count) => (high.saturating_sub(count as u64), high),
+                BridgeLogFrom::Offset(offset) => (offset, high),
+                BridgeLogFrom::Before { end, count } => {
+                    let end = end.min(high);
+                    (end.saturating_sub(count as u64), end)
+                }
+            };
+            Ok((start.max(earliest), end, earliest, high))
+        })?;
+        let mut at = start;
+        let mut records = Vec::new();
+        'pages: while at < end {
+            let page = read_stable(&part, served_by, || {
+                Self::peek_page(
+                    &part,
+                    served_by,
+                    &topic,
+                    0,
+                    at,
+                    PEEK_MAX_RECORDS,
+                    PEEK_MAX_BYTES,
+                    None,
+                    &mut ScanBudget::default(),
+                )
+            })?;
+            let Some(last) = page.records.last().map(|r| r.offset) else {
+                break;
+            };
+            for record in page.records {
+                if record.offset >= end {
+                    break 'pages;
+                }
+                records.push(record);
+            }
+            at = last + 1;
+        }
+        Ok(Some(BridgeLogWindow {
+            records,
+            earliest_offset,
+            high_watermark,
+            generation: cfg.generation,
+            created_at_ms: cfg.created_at_ms,
+        }))
+    }
+
+    /// Deletes the cursor topic of `bridge_id` (the bridge is gone). `false`
+    /// when there was none.
+    pub fn delete_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        if topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_none() {
+            return Ok(false);
+        }
+        let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
+        self.remove_topic(&ctx, &name)?;
+        Ok(true)
+    }
+
+    /// Whether the cursor topic of `bridge_id` exists on this node.
+    pub fn has_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        Ok(topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_some())
+    }
+
+    /// Makes the cursor topic of `bridge_id` when it is not there; `true`
+    /// when it had to be made. Reads and writes never do this (a node whose
+    /// copy of the topics lags would make a second incarnation of a topic
+    /// that exists): only the administrator's move of a read position does,
+    /// as the explicit recovery of a cursor that was deleted.
+    ///
+    /// The topic row of this node is not proof the topic is gone: a node
+    /// whose copy lags has no row of a topic whose placements it already
+    /// holds. Any placement of the topic in the replicated assignments
+    /// therefore refuses the call (`TopicAlreadyExists`), and so does
+    /// assignments that cannot be read.
+    pub fn ensure_bridge_cursor(
+        &self,
+        org_id: &str,
+        bridge_id: &str,
+    ) -> Result<bool, BusServiceError> {
+        topics::validate_org_id(org_id)?;
+        let name = Self::bridge_cursor_name(bridge_id)?;
+        if topics::get_topic(&self.db, self.instance_id(), org_id, &name)?.is_some() {
+            return Ok(false);
+        }
+        if let Some(coordinator) = self.replication() {
+            let placed = coordinator
+                .instance_assignments()
+                .map_err(|e| BusServiceError::Db(format!("the assignments of the topic: {e}")))?
+                .iter()
+                .any(|a| a.org_id == org_id && a.topic == name);
+            if placed {
+                return Err(BusServiceError::TopicAlreadyExists { name });
+            }
+        }
+        topics::create_internal_topic(
+            &self.db,
+            self.instance_id(),
+            org_id,
+            &name,
+            topics::bridge_cursor_options(),
+            crate::services::environment::get_node_environment(&self.db),
+            now_ms(),
+        )?;
+        Ok(true)
     }
 
     /// Whether `handle` still matches this engine and its topics: the engine
@@ -10000,6 +10508,7 @@ impl BusService {
                 payload: record.payload.clone(),
                 timestamp_ms: record.timestamp_ms,
                 schema_id: record.schema_id,
+                seq: None,
             },
         };
         let mut dlq_record = dlq::build_dlq_record(
@@ -10126,6 +10635,7 @@ impl BusService {
             payload: rv.payload.clone(),
             timestamp_ms: view.header().base_timestamp_ms + rv.ts_delta_ms as i64,
             schema_id: rv.schema_id,
+            seq: None,
         }))
     }
 
@@ -10228,6 +10738,7 @@ impl BusService {
             payload: rv.payload.clone(),
             timestamp_ms: view.header().base_timestamp_ms + rv.ts_delta_ms as i64,
             schema_id: rv.schema_id,
+            seq: None,
         };
         let producer_id = dlq::retry_producer_id(dlq_cfg.generation, dlq_partition, dlq_offset);
         let target_partition = match &original.key {
@@ -11314,18 +11825,13 @@ impl replication::glue::PartitionProvider for BusService {
         }
     }
 
-    /// K-M2-6 (`ReplBatchHeader.producer`, PLAN-M2 §1b): unresolved gap
-    /// flagged in POSTEP's "fala 2" contract-closure list
-    /// (`ReplProducerMark.base_seq`) - `producer::ProducerSeqStore` only
-    /// exposes a FORWARD check (`check`/`record`, keyed by producer
-    /// identity), never a reverse "which producer identity landed at this
-    /// `base_offset`" lookup, so this cannot be answered from the current
-    /// store without adding a second index that nothing else in this file
-    /// needs. Always `None`: every batch this node leads replicates with no
-    /// producer mark, which - per `ReplProducerMark`'s own doc - degrades
-    /// only a follower's continuity of PRODUCER FENCING across a failover
-    /// (at-least-once delivery and ordering are unaffected either way).
-    /// Documented as a real, known gap, not silently wrong.
+    /// K-M2-6 (`ReplBatchHeader.producer`, PLAN-M2 §1b): the mark of the
+    /// batch at `base_offset`, when it was appended with a producer identity
+    /// by this node as the leader (`publish_routed` notes it from the
+    /// partition's writer thread as the offset is assigned). `None` for a
+    /// batch without a producer, one older than the last few of the
+    /// partition, or one this node did not write itself; a follower then has
+    /// no mark for it, which can only cause a repeat after a failover.
     fn producer_mark_for(
         &self,
         org: &str,
@@ -11333,8 +11839,8 @@ impl replication::glue::PartitionProvider for BusService {
         partition: u32,
         base_offset: u64,
     ) -> Option<replication::frames::ReplProducerMark> {
-        let _ = (org, topic, partition, base_offset);
-        None
+        self.producer_seq
+            .outbound_mark(org, topic, partition, base_offset)
     }
 
     /// `None` when the topic is unknown to this node - the caller (`Glue
@@ -12681,6 +13187,7 @@ mod tests {
             payload: Bytes::from(payload.to_string()),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         }
     }
 
@@ -12691,6 +13198,7 @@ mod tests {
             payload: Bytes::from(payload.to_string()),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         }
     }
 
@@ -12822,6 +13330,475 @@ mod tests {
             .unwrap();
         let fetched = handle.fetch(1024, 20).unwrap();
         assert_eq!(fetched.records.len(), 1);
+    }
+
+    // ---- Per-record source streams (PLAN-M5 18.5, variant B) -------------
+
+    fn stream_records(seqs: std::ops::Range<u64>, keyed: bool) -> Vec<PublishRecord> {
+        seqs.map(|seq| {
+            let payload = format!("r{seq}");
+            let mut r = if keyed {
+                record_with_key(&payload, &format!("key-{}", seq % 7))
+            } else {
+                record(&payload)
+            };
+            r.seq = Some(seq);
+            r
+        })
+        .collect()
+    }
+
+    fn stream_batch(epoch: u32, seqs: std::ops::Range<u64>, keyed: bool) -> PublishBatch {
+        PublishBatch {
+            partition: None,
+            producer: Some(producer::ProducerIdentity {
+                producer_id: "br:r-1:00ff:0".to_string(),
+                epoch,
+                base_seq: seqs.start,
+            }),
+            records: stream_records(seqs, keyed),
+        }
+    }
+
+    /// Every payload in the topic, partition by partition, in log order.
+    fn read_payloads(svc: &BusService, ctx: &BusCallContext, topic: &str) -> Vec<String> {
+        let handle = svc
+            .open_consumer(
+                ctx,
+                "stream-reader",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .unwrap();
+        let mut out = Vec::new();
+        loop {
+            let batch = handle.fetch(1024 * 1024, 20).unwrap();
+            if batch.records.is_empty() {
+                return out;
+            }
+            out.extend(
+                batch
+                    .records
+                    .iter()
+                    .map(|r| String::from_utf8_lossy(&r.payload).into_owned()),
+            );
+        }
+    }
+
+    fn sorted_numbers(payloads: &[String]) -> Vec<u64> {
+        let mut numbers: Vec<u64> = payloads
+            .iter()
+            .map(|p| p.trim_start_matches('r').parse().unwrap())
+            .collect();
+        numbers.sort_unstable();
+        numbers
+    }
+
+    #[test]
+    fn a_replayed_overlapping_run_writes_only_the_records_after_the_mark() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let first = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 0..5, false))
+            .unwrap();
+        assert_eq!((first.accepted, first.deduplicated, first.fenced), (5, 0, 0));
+
+        // The run after a restart starts before the mark and goes past it.
+        let overlap = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 3..8, false))
+            .unwrap();
+        assert_eq!(
+            (overlap.accepted, overlap.deduplicated, overlap.duplicate),
+            (3, 2, false)
+        );
+
+        // A run that is entirely behind the mark writes nothing.
+        let replay = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 0..8, false))
+            .unwrap();
+        assert_eq!(
+            (replay.accepted, replay.deduplicated, replay.duplicate),
+            (0, 8, true)
+        );
+
+        let expected: Vec<String> = (0..8).map(|n| format!("r{n}")).collect();
+        assert_eq!(read_payloads(&svc, &ctx, "orders.stream"), expected);
+    }
+
+    #[test]
+    fn a_replay_across_several_target_partitions_writes_nothing_twice() {
+        for keyed in [true, false] {
+            let (_tmp, svc) = test_service();
+            let ctx = test_ctx("org-1");
+            svc.create_topic(
+                &ctx,
+                "orders.stream",
+                topics::TopicOptions {
+                    partitions: Some(3),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+            let first = svc
+                .publish(&ctx, "orders.stream", stream_batch(1, 0..30, keyed))
+                .unwrap();
+            assert_eq!(first.accepted, 30);
+            assert!(first.partitions.len() > 1, "keyed={keyed}: spread out");
+
+            // The restart reads from a cursor that is behind the writes.
+            let replay = svc
+                .publish(&ctx, "orders.stream", stream_batch(1, 12..45, keyed))
+                .unwrap();
+            assert_eq!(
+                (replay.accepted, replay.deduplicated),
+                (15, 18),
+                "keyed={keyed}"
+            );
+
+            let stored = read_payloads(&svc, &ctx, "orders.stream");
+            assert_eq!(
+                sorted_numbers(&stored),
+                (0..45).collect::<Vec<u64>>(),
+                "keyed={keyed}: every record exactly once"
+            );
+        }
+    }
+
+    /// The groups of a call are written one after the other. A group that
+    /// fails leaves the earlier ones written and marked; the repeat of the
+    /// whole call writes only the groups that are missing.
+    #[test]
+    fn a_call_that_failed_between_two_partitions_is_completed_by_its_repeat() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(3),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(
+            1,
+            PartitionRole::Follower {
+                leader_node_id: "node-b".to_string(),
+                epoch: 1,
+            },
+        );
+        svc.set_replication(coord.clone());
+        for partition in [0, 2] {
+            open_leader_writes(&svc, &ctx, "orders.stream", partition);
+        }
+
+        let failed = svc.publish(&ctx, "orders.stream", stream_batch(1, 0..30, false));
+        assert!(failed.is_err(), "partition 1 cannot be written here");
+        let hw = svc
+            .partition_stats(&ctx, "orders.stream", 0)
+            .unwrap()
+            .high_watermark;
+        assert_eq!(hw, 10, "only partition 0 was written");
+
+        coord.set_partition_role(1, PartitionRole::Leader { epoch: 1 });
+        open_leader_writes(&svc, &ctx, "orders.stream", 1);
+        let repeat = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 0..30, false))
+            .unwrap();
+        assert_eq!((repeat.accepted, repeat.deduplicated), (20, 10));
+        assert_eq!(
+            sorted_numbers(&read_payloads(&svc, &ctx, "orders.stream")),
+            (0..30).collect::<Vec<u64>>()
+        );
+    }
+
+    /// Numbers that do not rise within one call are a source that went back
+    /// without a new epoch: the records are dropped and counted.
+    #[test]
+    fn records_whose_numbers_do_not_rise_within_a_call_are_dropped_and_counted() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut batch = stream_batch(1, 0..4, false);
+        batch.records.extend(stream_records(2..6, false));
+        let result = svc.publish(&ctx, "orders.stream", batch).unwrap();
+        assert_eq!((result.accepted, result.deduplicated), (6, 2));
+        assert_eq!(svc.stream_seq_regressions_total(), 2);
+        assert_eq!(
+            sorted_numbers(&read_payloads(&svc, &ctx, "orders.stream")),
+            (0..6).collect::<Vec<u64>>()
+        );
+    }
+
+    /// A route whose cursor was lost and made again starts above the epoch
+    /// its marks have, or what it writes would be fenced.
+    #[test]
+    fn the_epoch_of_a_routes_marks_is_found_by_its_producer_prefix() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.publish(&ctx, "orders.stream", stream_batch(3, 0..2, false))
+            .unwrap();
+        assert_eq!(svc.stream_mark_epoch("org-1", "orders.stream", "r-1").unwrap(), 3);
+        assert_eq!(svc.stream_mark_epoch("org-1", "orders.stream", "r-2").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_stream_that_is_moved_to_a_newer_epoch_passes_and_the_old_epoch_is_fenced() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.publish(&ctx, "orders.stream", stream_batch(1, 0..5, false))
+            .unwrap();
+
+        // A rewind to the start under epoch + 1 is Fresh: it is meant to be
+        // written again.
+        let rewound = svc
+            .publish(&ctx, "orders.stream", stream_batch(2, 0..5, false))
+            .unwrap();
+        assert_eq!((rewound.accepted, rewound.fenced), (5, 0));
+
+        // The writer of the old position is late: dropped, not an error, and
+        // not a dead letter.
+        let late = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 5..9, false))
+            .unwrap();
+        assert_eq!((late.accepted, late.fenced, late.duplicate), (0, 4, false));
+        assert!(late.partitions.is_empty());
+
+        // The new epoch goes on from its own mark.
+        let next = svc
+            .publish(&ctx, "orders.stream", stream_batch(2, 3..8, false))
+            .unwrap();
+        assert_eq!((next.accepted, next.deduplicated, next.fenced), (3, 2, 0));
+
+        assert_eq!(read_payloads(&svc, &ctx, "orders.stream").len(), 5 + 5 + 3);
+    }
+
+    /// A leader writes a stream; the mark its replication feeder ships for
+    /// each batch (`producer_mark_for`) is what a follower stores. After the
+    /// follower takes over, a replay of the source writes nothing twice.
+    #[test]
+    fn a_follower_that_took_over_skips_what_the_old_leader_wrote() {
+        let (_old_tmp, old) = test_service();
+        let (_new_tmp, new) = test_service();
+        let ctx = test_ctx("org-1");
+        for svc in [&old, &new] {
+            svc.create_topic(
+                &ctx,
+                "orders.stream",
+                topics::TopicOptions {
+                    partitions: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        old.set_replication(FakeCoordinator::leader(1));
+        open_leader_writes(&old, &ctx, "orders.stream", 0);
+
+        old.publish(&ctx, "orders.stream", stream_batch(1, 0..5, false))
+            .unwrap();
+        old.publish(&ctx, "orders.stream", stream_batch(1, 5..9, false))
+            .unwrap();
+
+        // What the feeder reads per batch, and the follower applies as in
+        // `run_follower_stream` (`record` keyed by the mark's own numbers).
+        for base_offset in [0u64, 5] {
+            let mark = replication::glue::PartitionProvider::producer_mark_for(
+                &old,
+                "org-1",
+                "orders.stream",
+                0,
+                base_offset,
+            )
+            .expect("the batch has a mark");
+            new.producer_seq
+                .record(
+                    "org-1",
+                    "orders.stream",
+                    0,
+                    &producer::ProducerIdentity {
+                        producer_id: mark.producer_id,
+                        epoch: mark.epoch,
+                        base_seq: mark.base_seq,
+                    },
+                    mark.base_offset,
+                )
+                .unwrap();
+        }
+        assert!(replication::glue::PartitionProvider::producer_mark_for(
+            &old,
+            "org-1",
+            "orders.stream",
+            0,
+            3
+        )
+        .is_none());
+
+        let replay = new
+            .publish(&ctx, "orders.stream", stream_batch(1, 3..12, false))
+            .unwrap();
+        assert_eq!((replay.accepted, replay.deduplicated), (3, 6));
+        assert_eq!(read_payloads(&new, &ctx, "orders.stream"), ["r9", "r10", "r11"]);
+    }
+
+    /// A mark above a log that was cut back is retracted, so a replay writes
+    /// the records the cut took away instead of skipping them.
+    #[test]
+    fn a_retracted_mark_lets_a_replay_write_the_cut_records_again() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.publish(&ctx, "orders.stream", stream_batch(1, 0..3, false))
+            .unwrap();
+        svc.publish(&ctx, "orders.stream", stream_batch(1, 3..6, false))
+            .unwrap();
+        // The log is cut back to offset 3: the mark of the second batch goes.
+        assert_eq!(svc.producer_seq.retract_to("org-1", "orders.stream", 0, 3).unwrap(), 1);
+        let replay = svc
+            .publish(&ctx, "orders.stream", stream_batch(1, 0..6, false))
+            .unwrap();
+        // There is one mark per stream and it pointed at the cut batch, so
+        // it is gone: the replay repeats the records below the cut (a
+        // repeat) and writes the ones above it (no loss).
+        assert_eq!((replay.accepted, replay.deduplicated), (6, 0));
+        let payloads = read_payloads(&svc, &ctx, "orders.stream");
+        assert!(["r3", "r4", "r5"].iter().all(|r| payloads.contains(&r.to_string())));
+    }
+
+    #[test]
+    fn two_streams_keep_separate_marks_on_the_same_partition() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders.stream",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut other = stream_batch(1, 0..3, false);
+        other.producer.as_mut().unwrap().producer_id = "br:r-1:00ff:1".to_string();
+        svc.publish(&ctx, "orders.stream", stream_batch(1, 0..3, false))
+            .unwrap();
+        let written = svc.publish(&ctx, "orders.stream", other).unwrap();
+        assert_eq!(written.accepted, 3, "another stream's mark does not apply");
+    }
+
+    /// Timing of the per-record filter on the publish path, for a bridge's
+    /// batch: `cargo test --lib per_record_filter_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing, not a check"]
+    fn per_record_filter_timing() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        for topic in ["t.plain", "t.stream", "t.batch"] {
+            svc.create_topic(
+                &ctx,
+                topic,
+                topics::TopicOptions {
+                    partitions: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        const BATCH: u64 = 256;
+        const ROUNDS: u64 = 400;
+        let payload = "x".repeat(256);
+        let make = |first: u64| -> Vec<PublishRecord> {
+            (first..first + BATCH)
+                .map(|n| {
+                    let mut r = record(&payload);
+                    r.seq = Some(n);
+                    r
+                })
+                .collect()
+        };
+        let time = |label: &str, topic: &str, producer: bool, per_record: bool, pass: u64| {
+            let started = Instant::now();
+            for round in 0..ROUNDS {
+                let first = (pass * ROUNDS + round) * BATCH;
+                let mut records = make(first);
+                if !per_record {
+                    records.iter_mut().for_each(|r| r.seq = None);
+                }
+                svc.publish(
+                    &ctx,
+                    topic,
+                    PublishBatch {
+                        partition: None,
+                        producer: producer.then(|| producer::ProducerIdentity {
+                            producer_id: "br:r-1:00ff:0".to_string(),
+                            epoch: 1,
+                            base_seq: first,
+                        }),
+                        records,
+                    },
+                )
+                .unwrap();
+            }
+            let secs = started.elapsed().as_secs_f64();
+            eprintln!(
+                "{label}: {:.0} records/s ({:.1} us per batch of {BATCH})",
+                (ROUNDS * BATCH) as f64 / secs,
+                secs * 1e6 / ROUNDS as f64
+            );
+        };
+        for pass in 0..3 {
+            time("no producer      ", "t.plain", false, false, pass);
+            time("per-record filter", "t.stream", true, true, pass);
+            time("batch producer   ", "t.batch", true, false, pass);
+        }
     }
 
     #[test]
@@ -14259,6 +15236,83 @@ mod tests {
         }
     }
 
+    /// The cursor topic of a bridge is made by the bridge store with the
+    /// first in route and by nothing else: a read of one that is not there
+    /// says so (`None`), a write to it fails, and a read on a node that holds
+    /// no replica of the one that is there fails instead of reading "empty".
+    #[test]
+    fn the_cursor_topic_of_a_bridge_is_never_made_by_a_read_or_a_write() {
+        let (_tmp, svc) = test_service();
+        let bridge = "0b7e5b9a-6d2c-4f1e-9a43-2f5a1c8d7e60";
+        let org = "org-1";
+        let window = || svc.read_bridge_cursor(org, bridge, BridgeLogFrom::Last(10));
+
+        assert!(window().unwrap().is_none());
+        let err = svc
+            .append_bridge_cursor(org, bridge, "r1", b"x".to_vec(), 1)
+            .unwrap_err();
+        assert!(
+            matches!(err, BusServiceError::TopicNotFound { .. }),
+            "{err:?}"
+        );
+        assert!(
+            topics::get_topic(
+                &svc.db,
+                svc.instance_id(),
+                org,
+                &topics::bridge_cursor_topic_name(bridge)
+            )
+            .unwrap()
+            .is_none(),
+            "a failed write left a topic"
+        );
+
+        topics::create_internal_topic(
+            &svc.db,
+            svc.instance_id(),
+            org,
+            &topics::bridge_cursor_topic_name(bridge),
+            topics::bridge_cursor_options(),
+            crate::services::environment::get_node_environment(&svc.db),
+            now_ms(),
+        )
+        .unwrap();
+        // Made and empty: a window with nothing in it, from offset 0.
+        let empty = window().unwrap().expect("the topic is there");
+        assert!(empty.records.is_empty());
+        assert_eq!((empty.earliest_offset, empty.high_watermark), (0, 0));
+        for n in 0..3 {
+            svc.append_bridge_cursor(org, bridge, "r1", vec![n], 10 + i64::from(n))
+                .unwrap();
+        }
+        // A page before an offset, and the tail from one.
+        let page = svc
+            .read_bridge_cursor(org, bridge, BridgeLogFrom::Before { end: 2, count: 5 })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            page.records.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        let tail = svc
+            .read_bridge_cursor(org, bridge, BridgeLogFrom::Offset(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(tail.records.len(), 1);
+        assert_eq!(tail.high_watermark, 3);
+
+        // A node with no replica of the partition does not read it as empty.
+        let coord = FakeCoordinator::leader(1);
+        coord.set_role(PartitionRole::Unavailable {
+            reason: UnavailableReason::NoIsr,
+        });
+        svc.set_replication(coord);
+        assert!(matches!(
+            window().unwrap_err(),
+            BusServiceError::NotLeader { .. }
+        ));
+    }
+
     /// What a real leader handle does when it takes a partition over
     /// (`Partition::open_leader_writes`): a `FakeCoordinator` admits writes
     /// as leader, so the partition must accept them.
@@ -14641,6 +15695,7 @@ mod tests {
                     }],
                     schema_rejected: 0,
                     schema_dropped: 0,
+                    fenced: 0,
                 }),
                 error: None,
             }),
@@ -14757,6 +15812,7 @@ mod tests {
                     payload: serde_bytes::ByteBuf::from(b"x".to_vec()),
                     timestamp_ms: 1,
                     schema_id: 0,
+                    seq: None,
                 }],
             }],
             reply_within_ms: 0,
@@ -14991,6 +16047,7 @@ mod tests {
             payload: Bytes::from(payload.to_string()),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         };
         svc.publish(
             &ctx,
@@ -16522,6 +17579,7 @@ mod tests {
                         payload: Bytes::from(payload),
                         timestamp_ms: now_ms(),
                         schema_id: 0,
+                        seq: None,
                     }],
                 },
             )
@@ -16656,6 +17714,7 @@ mod tests {
                             payload: Bytes::from(forbidden),
                             timestamp_ms: now_ms(),
                             schema_id: 0,
+                            seq: None,
                         }],
                     },
                 );

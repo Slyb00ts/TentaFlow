@@ -103,7 +103,7 @@ use crate::addon::permissions::PermissionChecker;
 use crate::auth::actor::ActorKind;
 use crate::bus::dlq::DLQ_TOPIC_PREFIX;
 use crate::bus::instance::BusInstanceId;
-use crate::bus::topics::RESERVED_PREFIX;
+use crate::bus::topics::{BRIDGE_TOPIC_PREFIX, RESERVED_PREFIX};
 use crate::bus::{BusAction, BusCallContext, BusServiceError, API_KEY_GROUP_PREFIX};
 use crate::db::repository;
 use crate::db::DbPool;
@@ -410,6 +410,12 @@ impl crate::bus::BusAuthorizer for InstanceBusAuthorizer {
         if actor == SYSTEM_ACTOR && topic.starts_with(RESERVED_PREFIX) {
             return Ok(());
         }
+        // The topics of the bridges (their read positions) are the broker's
+        // own: no user or addon, whatever the matrix or a default allow says,
+        // may write to them, read them or delete them.
+        if topic.starts_with(BRIDGE_TOPIC_PREFIX) {
+            return Err(denied(action, topic));
+        }
         let (acl_topic, base_action) = resolve_check(topic, action);
         let perm = required_permission(base_action);
         if !self
@@ -539,6 +545,29 @@ mod tests {
         assert!(auth
             .authorize(&c, BusAction::Consume, "orders.created")
             .is_err());
+    }
+
+    #[test]
+    fn the_topics_of_the_bridges_are_the_brokers_alone_whatever_a_user_is_granted() {
+        let (_d, pool) = open_pool();
+        let checker = checker(&pool);
+        for perm in ["bus.read", "bus.write", "bus.admin"] {
+            grant(&pool, &checker, &instance_a(), "u-admin", perm);
+        }
+        let auth = InstanceBusAuthorizer::new(pool.clone(), instance_a(), checker);
+        let topic = "__bridge.0b7e5b9a-6d2c-4f1e-9a43-2f5a1c8d7e60.cursor";
+        let user = ctx("org-1", "u-admin");
+        for action in [BusAction::Produce, BusAction::Consume, BusAction::Admin] {
+            assert!(auth.authorize(&user, action, topic).is_err(), "{action:?}");
+            // The same user may do it on an ordinary topic.
+            assert!(auth.authorize(&user, action, "orders.created").is_ok());
+        }
+        // The broker itself may: it writes the positions and deletes the
+        // topic with its bridge.
+        let system = ctx("org-1", SYSTEM_ACTOR);
+        for action in [BusAction::Produce, BusAction::Consume, BusAction::Admin] {
+            assert!(auth.authorize(&system, action, topic).is_ok(), "{action:?}");
+        }
     }
 
     #[test]

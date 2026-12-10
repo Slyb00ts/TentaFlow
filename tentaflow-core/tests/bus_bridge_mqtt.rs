@@ -253,6 +253,7 @@ async fn a_mask_and_a_hash_for_the_bridge_key_are_what_the_wire_carries() {
             ),
             timestamp_ms: now_ms(),
             schema_id: 0,
+            seq: None,
         })
         .collect();
     rig.publish_raw(&topic, Some(0), records);

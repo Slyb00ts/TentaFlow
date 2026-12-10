@@ -43,10 +43,13 @@ use crate::db::repository::bus_bridges::DbBusBridge;
 
 use super::audit::{self, BridgeAudit};
 use super::backoff::{Clock, SystemClock};
+use super::cursor_store::{BusCursorStore, CursorStore};
 use super::driver::{DriverFactory, DriverSpec, SharedConnection, UnavailableDriverFactory};
 use super::mapping::{RouteMapping, WireIdentity};
 use super::metrics::{self, BridgeLedger, BridgeMetrics};
-use super::model::{BridgeConfig, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES};
+use super::model::{
+    BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
+};
 use super::pump::{blocking, PumpEnv, PumpLimits, PumpTimings, RouteRuntime, IN_STABLE_ROLE};
 use super::status::{self, BridgeSnapshot, BridgeState, PumpStats, Sample, SNAPSHOT_VERSION};
 use super::store::{self, BridgeKeyError};
@@ -238,7 +241,7 @@ fn login_needs_password(auth: &serde_json::Map<String, serde_json::Value>) -> bo
         .and_then(|v| v.as_str())
         .is_some_and(|u| !u.is_empty());
     match auth.get("mechanism").and_then(|v| v.as_str()) {
-        Some("plain") => true,
+        Some("plain" | "scram_sha_256" | "scram_sha_512") => true,
         None => has_user,
         Some(_) => false,
     }
@@ -534,6 +537,10 @@ impl BridgeSupervisor {
         }
         let local = self.svc.local_db().clone();
         let ids: Vec<String> = gone.iter().map(|((_, id), _)| id.clone()).collect();
+        let cursors: Vec<(String, String)> = gone
+            .iter()
+            .map(|((org, id), _)| (org.clone(), id.clone()))
+            .collect();
         let groups: Vec<(String, String)> = gone
             .iter()
             .flat_map(|((org, _), e)| Self::out_groups_to_drop(e, org, &[]))
@@ -550,6 +557,17 @@ impl BridgeSupervisor {
         }))
         .await;
         self.delete_groups(groups).await;
+        // The read positions of its in routes go with the bridge, once the
+        // pumps that wrote them have ended.
+        let this = self.clone();
+        let _ = blocking(move || {
+            for (org, bridge_id) in cursors {
+                if let Err(e) = this.svc.delete_bridge_cursor(&org, &bridge_id) {
+                    tracing::warn!(bridge = %bridge_id, error = %e, "bridges: cannot remove the cursor topic of a deleted bridge");
+                }
+            }
+        })
+        .await;
         // A deleted bridge leaves nothing behind on this node.
         let _ = blocking(move || {
             for id in ids {
@@ -1047,6 +1065,33 @@ impl BridgeSupervisor {
             tls: built,
             secrets,
             addresses: Vec::new(),
+            env: self.svc.node_environment(),
+            // The in routes of a Kafka bridge keep their read position on the
+            // bus: a Kafka the bridge does not commit to has none for it.
+            cursor: (cfg.kind == BridgeKind::Kafka).then(|| {
+                Arc::new(
+                    BusCursorStore::new(
+                        self.svc.clone(),
+                        row.org_id.clone(),
+                        row.bridge_id.clone(),
+                        cfg.routes
+                            .iter()
+                            .map(|r| {
+                                (
+                                    r.route_id.clone(),
+                                    r.created_at_ms.unwrap_or(row.created_at_ms),
+                                )
+                            })
+                            .collect(),
+                    )
+                    .with_route_topics(
+                        cfg.routes
+                            .iter()
+                            .map(|r| (r.route_id.clone(), r.topic.clone()))
+                            .collect(),
+                    ),
+                ) as Arc<dyn CursorStore>
+            }),
         };
         let conn = SharedConnection::new(
             self.factory.clone(),
@@ -1932,11 +1977,12 @@ pub fn driver_factory() -> Arc<dyn DriverFactory> {
     factory_slot().read().clone()
 }
 
-/// The kinds the registered factory can connect, as the tokens of
-/// `BridgeKind::as_str`; empty while no driver is registered.
+/// The kinds the screens may offer (the registered ones minus those not
+/// advertised yet), as the tokens of `BridgeKind::as_str`; empty while no
+/// driver is registered.
 pub fn registered_kinds() -> Vec<String> {
     driver_factory()
-        .kinds()
+        .advertised_kinds()
         .into_iter()
         .map(|kind| kind.as_str().to_string())
         .collect()
@@ -2038,4 +2084,35 @@ pub async fn close_all(budget: Duration) {
     let all: Vec<Arc<BridgeSupervisor>> = registry().iter().map(|e| e.value().clone()).collect();
     registry().clear();
     futures::future::join_all(all.iter().map(|s| s.close(budget))).await;
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::login_needs_password;
+
+    fn auth(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().expect("object").clone()
+    }
+
+    #[test]
+    fn every_user_name_and_password_login_needs_the_password() {
+        for mechanism in ["plain", "scram_sha_256", "scram_sha_512"] {
+            assert!(
+                login_needs_password(&auth(
+                    serde_json::json!({"mechanism": mechanism, "username": "u"})
+                )),
+                "{mechanism}"
+            );
+        }
+        assert!(login_needs_password(&auth(
+            serde_json::json!({"username": "u"})
+        )));
+        assert!(!login_needs_password(&auth(serde_json::json!({}))));
+        assert!(!login_needs_password(&auth(
+            serde_json::json!({"mechanism": "none"})
+        )));
+        assert!(!login_needs_password(&auth(
+            serde_json::json!({"mechanism": "external"})
+        )));
+    }
 }

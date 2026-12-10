@@ -3,3 +3,8 @@
 # option") and scripts/native-libs/build-all.ps1 runs these scripts there.
 *.sh text eol=lf
 scripts/versions.env text eol=lf
+
+# Datasets that tentaflow-core/build.rs checks against their pinned SHA-256: a
+# CRLF checkout (Windows runners use core.autocrlf=true) changes the bytes and
+# the build fails, so Git never converts their line endings.
+tentaflow-core/src/processes/data/** -text

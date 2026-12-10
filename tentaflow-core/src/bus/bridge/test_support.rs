@@ -75,6 +75,8 @@ pub struct Roles {
     /// How many writes reached the acknowledgement wait (one per publish call
     /// per partition).
     writes: std::sync::atomic::AtomicUsize,
+    /// The topics the replicated assignments name (`instance_assignments`).
+    assigned: parking_lot::Mutex<Vec<String>>,
 }
 
 impl Roles {
@@ -85,7 +87,13 @@ impl Roles {
             fail_preflight: std::sync::atomic::AtomicBool::new(false),
             on_await: parking_lot::Mutex::new(None),
             writes: std::sync::atomic::AtomicUsize::new(0),
+            assigned: parking_lot::Mutex::new(Vec::new()),
         })
+    }
+    /// The cluster's assignments hold a placement of `topic`, whatever this
+    /// node's own rows say.
+    pub fn assign(&self, topic: &str) {
+        self.assigned.lock().push(topic.to_string());
     }
     pub fn once_during_write(&self, hook: impl FnOnce() + Send + 'static) {
         *self.on_await.lock() = Some(Box::new(hook));
@@ -174,6 +182,30 @@ impl ReplicationCoordinator for Roles {
     }
     fn local_node_id(&self) -> String {
         "node-test".to_string()
+    }
+    fn instance_assignments(
+        &self,
+    ) -> Result<Vec<crate::bus::replication::assignment::PartitionAssignment>, ReplError> {
+        Ok(self
+            .assigned
+            .lock()
+            .iter()
+            .map(
+                |topic| crate::bus::replication::assignment::PartitionAssignment {
+                    instance_id: INSTANCE.to_string(),
+                    org_id: ORG.to_string(),
+                    topic: topic.clone(),
+                    partition: 0,
+                    leader_node_id: "other-node".to_string(),
+                    replicas: vec!["other-node".to_string()],
+                    isr: vec!["other-node".to_string()],
+                    leader_epoch: 1,
+                    updated_at_ms: 0,
+                    topic_generation: 1,
+                    epoch_slots: Default::default(),
+                },
+            )
+            .collect())
     }
 }
 
@@ -388,6 +420,8 @@ impl Fixture {
                 tls: None,
                 secrets: Default::default(),
                 addresses: Vec::new(),
+                env: NodeEnvironment::Prod,
+                cursor: None,
             },
             vec![("10.0.0.7".to_string(), 1883)],
             NodeEnvironment::Prod,
@@ -458,6 +492,7 @@ impl Fixture {
                 payload: Bytes::from(p.to_string()),
                 timestamp_ms,
                 schema_id: 0,
+                seq: None,
             })
             .collect();
         sync(|| {

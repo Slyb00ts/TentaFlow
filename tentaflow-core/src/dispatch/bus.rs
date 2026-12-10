@@ -1825,6 +1825,22 @@ pub async fn bus_dispatch(
         BusPayload::BridgeKeySetActiveRequest { bridge_id, active } => {
             bridge::bridge_key_set_active_v1(ctx, instance_id, bridge_id.clone(), *active).await?
         }
+        BusPayload::BridgeCursorResetRequest {
+            bridge_id,
+            route_id,
+            to,
+            at_ms,
+        } => {
+            bridge::bridge_cursor_reset_v1(
+                ctx,
+                instance_id,
+                bridge_id.clone(),
+                route_id.clone(),
+                to.clone(),
+                *at_ms,
+            )
+            .await?
+        }
         BusPayload::BridgeSecretSetRequest {
             bridge_id,
             name,
@@ -1978,7 +1994,8 @@ pub async fn bus_dispatch(
         | BusPayload::BridgeRouteRemoveResponse { .. }
         | BusPayload::BridgeStatusResponse { .. }
         | BusPayload::BridgeTestResponse { .. }
-        | BusPayload::BridgeKeySetActiveResponse { .. } => {
+        | BusPayload::BridgeKeySetActiveResponse { .. }
+        | BusPayload::BridgeCursorResetResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "variant is not routed through bus_dispatch (UserSession tier)",
             ))
@@ -2174,6 +2191,10 @@ register_bus_variant!(
     "BusBridgeKeySetActiveRequest",
     "tentaflow_ws_handler_bus_bridge_key_set_active"
 );
+register_bus_variant!(
+    "BusBridgeCursorResetRequest",
+    "tentaflow_ws_handler_bus_bridge_cursor_reset"
+);
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
 // `bus_dispatch_admin` (`#[policy(Admin)]`, site-Admin session tier) via
@@ -2234,7 +2255,13 @@ async fn topic_list_v1(
     let topics =
         run_blocking(move || topics::list_topics(&db, &instance, &org_id).map_err(map_bus_error))
             .await?;
-    let wire: Vec<BusTopicSummaryWire> = topics.iter().map(topic_config_to_summary_wire).collect();
+    // The topics of the bridges are the broker's own: not for a user to see,
+    // write to or delete (the authorizer refuses it all).
+    let wire: Vec<BusTopicSummaryWire> = topics
+        .iter()
+        .filter(|topic| !topic.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+        .map(topic_config_to_summary_wire)
+        .collect();
     Ok(BusPayload::TopicListResponse { topics: wire })
 }
 
@@ -4985,7 +5012,10 @@ async fn stats_snapshot_v1(
     let bctx_groups = bctx.clone();
     let main_db = ctx.state.db.clone();
     let (topics, groups, keys) = run_blocking(move || {
-        let topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
+        let mut topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
+        // The topics of the bridges are the broker's own, not a figure of the
+        // overview.
+        topics.retain(|t| !t.name.starts_with(topics::BRIDGE_TOPIC_PREFIX));
         // Filtered here, once, exactly like `GroupList` (hidden `tf-*`
         // groups and groups of topics the caller may not read), so every
         // KPI/lag figure below derived from `groups` - `group_count`,
@@ -5743,7 +5773,10 @@ async fn replica_list_v1(
             .into_iter()
             .collect(),
             None => topics::list_topics(&db_for_snapshot, svc.instance_id(), &org_id_for_snapshot)
-                .map_err(map_bus_error)?,
+                .map_err(map_bus_error)?
+                .into_iter()
+                .filter(|t| !t.name.starts_with(topics::BRIDGE_TOPIC_PREFIX))
+                .collect(),
         };
         let mut partition_count = 0u32;
         let mut partitions_wire = Vec::new();
@@ -6747,6 +6780,7 @@ mod tests {
                             payload: Bytes::from(payload),
                             timestamp_ms,
                             schema_id: 0,
+                            seq: None,
                         })
                         .collect(),
                 },
@@ -6821,6 +6855,7 @@ mod tests {
                             payload: payload.clone(),
                             timestamp_ms: bus::now_ms(),
                             schema_id: 0,
+                            seq: None,
                         }],
                     },
                 )
@@ -7385,6 +7420,199 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()
+    }
+
+    /// A Kafka bridge as the wizard would send it, with `routes`.
+    fn kafka_bridge_wire(name: &str, routes: Vec<BusBridgeRouteWire>) -> BusBridgeConfigWire {
+        let mut wire = bridge_wire(name, "t");
+        wire.kind = "kafka".to_string();
+        wire.endpoint_json = r#"{"hosts":["kafka.example"],"port":9092}"#.to_string();
+        wire.auth_json = r#"{"mechanism":"none"}"#.to_string();
+        wire.routes = routes;
+        wire
+    }
+
+    fn kafka_route(direction: &str, topic: &str) -> BusBridgeRouteWire {
+        BusBridgeRouteWire {
+            route_id: String::new(),
+            direction: direction.to_string(),
+            topic: topic.to_string(),
+            enabled: true,
+            external_json: if direction == "in" {
+                r#"{"topics":["orders"]}"#.to_string()
+            } else {
+                r#"{"topic":"orders"}"#.to_string()
+            },
+            mapping_json: String::new(),
+            loop_guard_json: String::new(),
+            on_reject_json: String::new(),
+        }
+    }
+
+    /// Moving a read position is refused, before Kafka is asked, for what has
+    /// none to move or names no place; and it is `bus.bridge` + org Admin work
+    /// like every bridge call (see `every_bridge_handler_refuses...`).
+    #[tokio::test]
+    async fn a_read_position_move_refuses_what_cannot_have_one_without_asking_kafka() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+
+        let mqtt = detail_of_response(
+            bridge::bridge_create_v1(
+                &ctx,
+                inst,
+                bridge_wire(&format!("rp-{}", &tag[..8]), &topic),
+                false,
+            )
+            .await
+            .expect("create"),
+        );
+        let route = mqtt.config.routes[0].route_id.clone();
+        let refused = |result: Result<BusPayload, ProtocolError>| {
+            result.err().map(|e| (e.code, e.message)).expect("refused")
+        };
+        let (code, message) = refused(
+            bridge::bridge_cursor_reset_v1(
+                &ctx,
+                inst,
+                mqtt.bridge_id.clone(),
+                route.clone(),
+                "earliest".to_string(),
+                None,
+            )
+            .await,
+        );
+        assert_eq!(code, ProtocolErrorCode::BadRequest);
+        assert!(message.starts_with("bus.bridge_invalid"), "{message}");
+        assert!(message.contains("Kafka"), "{message}");
+
+        let kafka = detail_of_response(
+            bridge::bridge_create_v1(
+                &ctx,
+                inst,
+                kafka_bridge_wire(
+                    &format!("rk-{}", &tag[..8]),
+                    vec![kafka_route("out", &topic)],
+                ),
+                false,
+            )
+            .await
+            .expect("create a Kafka bridge"),
+        );
+        let out_route = kafka.config.routes[0].route_id.clone();
+        let (code, message) = refused(
+            bridge::bridge_cursor_reset_v1(
+                &ctx,
+                inst,
+                kafka.bridge_id.clone(),
+                out_route.clone(),
+                "latest".to_string(),
+                None,
+            )
+            .await,
+        );
+        assert_eq!(code, ProtocolErrorCode::BadRequest);
+        assert!(message.starts_with("bus.bridge_invalid"), "{message}");
+
+        let (code, message) = refused(
+            bridge::bridge_cursor_reset_v1(
+                &ctx,
+                inst,
+                kafka.bridge_id.clone(),
+                "no-such-route".to_string(),
+                "latest".to_string(),
+                None,
+            )
+            .await,
+        );
+        assert_eq!(
+            (code, message.as_str()),
+            (ProtocolErrorCode::NotFound, "bus.bridge_route_not_found")
+        );
+        let (code, message) = refused(
+            bridge::bridge_cursor_reset_v1(
+                &ctx,
+                inst,
+                "00000000-0000-4000-8000-000000000000".to_string(),
+                out_route.clone(),
+                "latest".to_string(),
+                None,
+            )
+            .await,
+        );
+        assert_eq!(
+            (code, message.as_str()),
+            (ProtocolErrorCode::NotFound, "bus.bridge_not_found")
+        );
+
+        for (to, at) in [("middle", None), ("timestamp", None), ("", Some(5))] {
+            let (code, message) = refused(
+                bridge::bridge_cursor_reset_v1(
+                    &ctx,
+                    inst,
+                    kafka.bridge_id.clone(),
+                    out_route.clone(),
+                    to.to_string(),
+                    at,
+                )
+                .await,
+            );
+            assert_eq!(code, ProtocolErrorCode::BadRequest, "{to}");
+            assert!(message.starts_with("bus.bridge_invalid"), "{message}");
+        }
+        assert!(
+            audit_rows(
+                &db,
+                "bus.bridge.cursor_reset",
+                &format!("bridge:{}", kafka.bridge_id)
+            )
+            .is_empty(),
+            "a refused move is not a move"
+        );
+    }
+
+    /// The answer to a delete says whether the bridge had a cursor topic (the
+    /// supervisors delete it with the bridge): only a Kafka bridge with an in
+    /// route has one.
+    #[tokio::test]
+    async fn deleting_a_bridge_says_whether_a_cursor_topic_goes_with_it() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let svc = bus::instance(&inst).expect("engine");
+        let inst = inst.as_str();
+        let (ctx, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let cursor_removed = |payload: BusPayload| match payload {
+            BusPayload::BridgeDeleteResponse { removal } => removal.cursor_removed,
+            other => panic!("unexpected {other:?}"),
+        };
+        for (suffix, routes, has_cursor) in [
+            ("in", vec![kafka_route("in", &topic)], true),
+            ("out", vec![kafka_route("out", &topic)], false),
+        ] {
+            let name = format!("cr-{suffix}-{}", &tag[..8]);
+            let created = detail_of_response(
+                bridge::bridge_create_v1(&ctx, inst, kafka_bridge_wire(&name, routes), false)
+                    .await
+                    .expect("create"),
+            );
+            assert_eq!(
+                svc.has_bridge_cursor(&org, &created.bridge_id).unwrap(),
+                has_cursor,
+                "{suffix}"
+            );
+            let gone = bridge::bridge_delete_v1(&ctx, inst, created.bridge_id.clone(), name)
+                .await
+                .expect("delete");
+            assert_eq!(cursor_removed(gone), has_cursor, "{suffix}");
+        }
     }
 
     #[tokio::test]

@@ -78,6 +78,15 @@ fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
                 message: e.message,
             })
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        super::model::BridgeKind::Kafka => {
+            super::kafka::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         _ => Ok(()),
     }
 }
@@ -379,40 +388,51 @@ async fn run_within(
         tls: built,
         secrets,
         addresses: resolved,
+        env,
+        cursor: None,
     };
     match tokio::time::timeout(budget(), factory.connect(&spec)).await {
         Ok(Ok(driver)) => {
-            steps.push(TestStep::ok(STEP_CONNECT, started, String::new()));
-            let started = Instant::now();
-            let routes = probe_routes(config);
-            let probed = tokio::time::timeout(budget(), driver.probe(&routes)).await;
-            driver.close().await;
-            steps.push(places_step(probed, started));
-            return steps;
+            // What the server announces besides the hosts we were given has
+            // to be reachable too: the connect step is not done before.
+            let reached = tokio::time::timeout(budget(), driver.check_endpoints()).await;
+            match reached {
+                Ok(Ok(count)) => {
+                    let detail = if count > 0 {
+                        format!("brokers={count}")
+                    } else {
+                        String::new()
+                    };
+                    steps.push(TestStep::ok(STEP_CONNECT, started, detail));
+                    let started = Instant::now();
+                    let routes = probe_routes(config);
+                    let probed = tokio::time::timeout(budget(), driver.probe(&routes)).await;
+                    driver.close().await;
+                    steps.push(places_step(probed, started));
+                    return steps;
+                }
+                Ok(Err(fault)) => {
+                    driver.close().await;
+                    steps.push(connect_failure(
+                        started,
+                        &fault.error,
+                        config.kind,
+                        Some(&fault.endpoint),
+                    ));
+                }
+                Err(_) => {
+                    driver.close().await;
+                    steps.push(TestStep::failed(
+                        STEP_CONNECT,
+                        started,
+                        "connect_failed",
+                        "check_server",
+                        "timeout=1".to_string(),
+                    ));
+                }
+            }
         }
-        Ok(Err(e)) => {
-            let (code, hint) = match (e.class, e.code.as_str()) {
-                (_, "tls_certificate" | "tls_handshake") => ("tls_invalid", "check_certificates"),
-                (ErrorClass::Auth, _) => ("auth_refused", "check_login"),
-                (ErrorClass::Config, _) => ("config_invalid", "fix_configuration"),
-                (ErrorClass::Unsupported, _) => ("driver_unavailable", "driver_unavailable"),
-                (ErrorClass::Transient, _) => ("connect_failed", "check_server"),
-            };
-            // The handshake goes to an address: no server name is sent. A
-            // failure that may be that is flagged so the screen can say so.
-            // AMQP sends the name, so only MQTT can be missing it.
-            let detail = if e.code == "tls_handshake" && config.kind == BridgeKind::Mqtt {
-                "sni=none".to_string()
-            } else if e.class == ErrorClass::Config && !e.code.starts_with("tls_") {
-                // A refused setting is named by its fixed code (a virtual host
-                // the login cannot open, an address the rules refuse), never
-                // by what the server said.
-                format!("code={}", e.code)
-            } else {
-                String::new()
-            };
-            steps.push(TestStep::failed(STEP_CONNECT, started, code, hint, detail));
-        }
+        Ok(Err(e)) => steps.push(connect_failure(started, &e, config.kind, None)),
         Err(_) => steps.push(TestStep::failed(
             STEP_CONNECT,
             started,
@@ -425,10 +445,43 @@ async fn run_within(
     steps
 }
 
+/// The `connect` step for a connection (or, with `endpoint`, an endpoint the
+/// server announced) that failed with `e`.
+fn connect_failure(
+    started: Instant,
+    e: &DriverError,
+    kind: BridgeKind,
+    endpoint: Option<&str>,
+) -> TestStep {
+    let (code, hint) = match (e.class, e.code.as_str()) {
+        (_, "tls_certificate" | "tls_handshake") => ("tls_invalid", "check_certificates"),
+        (ErrorClass::Auth, _) => ("auth_refused", "check_login"),
+        (ErrorClass::Config, _) => ("config_invalid", "fix_configuration"),
+        (ErrorClass::Unsupported, _) => ("driver_unavailable", "driver_unavailable"),
+        (ErrorClass::Transient, _) => ("connect_failed", "check_server"),
+    };
+    let mut detail = Vec::new();
+    if let Some(endpoint) = endpoint {
+        detail.push(format!("broker={endpoint}"));
+    }
+    // The handshake goes to an address: no server name is sent. A failure that
+    // may be that is flagged so the screen can say so. AMQP and Kafka send the
+    // name, so only MQTT can be missing it.
+    if e.code == "tls_handshake" && kind == BridgeKind::Mqtt {
+        detail.push("sni=none".to_string());
+    } else if e.class == ErrorClass::Config && !e.code.starts_with("tls_") {
+        // A refused setting is named by its fixed code (a virtual host the
+        // login cannot open, an address the rules refuse), never by what the
+        // server said.
+        detail.push(format!("code={}", e.code));
+    }
+    TestStep::failed(STEP_CONNECT, started, code, hint, detail.join(" "))
+}
+
 /// The routes whose places the test looks at: the enabled ones only, so a
 /// route that is switched off cannot fail the test. An out route with a
-/// destination expression loses its static routing key: the expression
-/// overrides it, so the key names no place that has to exist.
+/// destination expression loses its static routing key and topic: the
+/// expression overrides them, so they name no place that has to exist.
 fn probe_routes(config: &BridgeConfig) -> Vec<DriverRoute> {
     config
         .routes
@@ -442,8 +495,11 @@ fn probe_routes(config: &BridgeConfig) -> Vec<DriverRoute> {
                     .get("destination")
                     .is_some_and(|v| !v.is_null());
             if has_destination {
+                // The expression overrides the static place of the route: the
+                // routing key of AMQP, the topic of Kafka.
                 if let Some(map) = external.as_object_mut() {
                     map.remove("routing_key");
+                    map.remove("topic");
                 }
             }
             DriverRoute {
@@ -474,16 +530,23 @@ fn places_step(
         return TestStep::ok(STEP_PLACES, started, "none".to_string());
     }
     let mut will_create = false;
+    let mut unverified = false;
     for (route_id, state) in &found {
         match state {
             Ok(PlaceState::Exists) => {}
             Ok(PlaceState::WillCreate) => will_create = true,
+            Ok(PlaceState::ExistsRightsUnverified) => unverified = true,
             Err(e) => {
                 let (code, hint) = match e.code.as_str() {
-                    "exchange_not_found" | "queue_not_found" => ("place_missing", "check_places"),
+                    "exchange_not_found"
+                    | "queue_not_found"
+                    | "topic_not_found"
+                    | "partition_not_found" => ("place_missing", "check_places"),
                     "topic_not_authorized" => ("place_refused", "check_rights"),
                     "queue_locked" => ("queue_locked", "check_places"),
-                    "route_invalid" => ("config_invalid", "fix_configuration"),
+                    "route_invalid" | "config_invalid" | "too_many_partitions" => {
+                        ("config_invalid", "fix_configuration")
+                    }
                     _ => ("connect_failed", "check_server"),
                 };
                 return TestStep::failed(
@@ -496,11 +559,14 @@ fn places_step(
             }
         }
     }
-    let detail = if will_create {
+    let mut detail = if will_create {
         "create".to_string()
     } else {
         format!("places={}", found.len())
     };
+    if unverified {
+        detail.push_str(" rights=unverified");
+    }
     TestStep::ok(STEP_PLACES, started, detail)
 }
 

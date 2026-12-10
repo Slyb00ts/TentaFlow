@@ -63,7 +63,7 @@ import { drawBridgeDetail } from '/js/modules/tentabus/bridge-detail.js';
 import { openBridgeWizard } from '/js/modules/tentabus/bridge-wizard.js';
 import { bridgeApi } from '/js/modules/tentabus/bridge-api.js';
 import * as Bridge from '/js/modules/tentabus/bridge-model.js';
-import { openConnectionWindow, openPasswordWindow, openCertificateWindow, openPauseWindow, openEnableWindow, openDeleteWindow, openTestWindow, openRouteWindow, openRouteRemoveWindow, openTopicDeleteBlocked, openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
+import { openConnectionWindow, openPasswordWindow, openCertificateWindow, openPauseWindow, openEnableWindow, openDeleteWindow, openTestWindow, openRouteWindow, openRouteRemoveWindow, openCursorMoveWindow, openTopicDeleteBlocked, openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
 import '/js/components/tf-breadcrumb.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-tabs.js';
@@ -3200,6 +3200,21 @@ const bridgeContext = {
     else if (kind === 'route-edit') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
       if (route) nodeEnvironmentNow().then((nodeEnvironment) => openRouteWindow({ ...common, route, topics: bridgeTopicNames(), topicEnvironment: bridgeTopicEnvironment, nodeEnvironment, onDone: done('route_changed') }));
+    } else if (kind === 'cursor-move') {
+      const route = detail.config.routes.find((r) => r.routeId === action.routeId);
+      if (route) {
+        openCursorMoveWindow({
+          ...common,
+          route,
+          figure: bridgeFigures().get(route.routeId),
+          state: bridgeRow(state.view?.name)?.state || '',
+          onDone: async () => {
+            // The status is read again at once, so the card shows the new positions without waiting for the next poll.
+            state.bridge.notice = { key: 'cursor_moved', tone: 'success', title: I18n.t('tentabus_bridges.cursor.done', { route: Bridge.routePlace(route) }), text: '' };
+            await loadBridgeDetail({ force: true });
+          },
+        });
+      }
     } else if (kind === 'route-remove') {
       const route = detail.config.routes.find((r) => r.routeId === action.routeId);
       if (route) openRouteRemoveWindow({ ...common, route, onDone: done('route_removed') });

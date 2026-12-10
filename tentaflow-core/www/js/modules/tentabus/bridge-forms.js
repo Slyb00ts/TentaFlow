@@ -10,7 +10,7 @@
 // other than the input's own value.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
+import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-select.js';
@@ -53,6 +53,7 @@ export function kindCardsHtml(draftKind, availableKinds) {
 export function connectionFieldsHtml(draft, opts = {}) {
   const { secrets = true, files = true } = opts;
   const amqp = draft.kind === 'amqp';
+  const kafka = draft.kind === 'kafka';
   const choice = (role, value, items, labelKey) => `
     <tf-choice-group data-role="${role}" value="${escapeAttr(value)}" columns="${items.length}" aria-label="${escapeAttr(TB(labelKey))}">
       ${items.map(([v, icon]) => `<tf-choice-card value="${v}" icon="${icon}" heading="${escapeAttr(TB(`form.${role}_${v}`))}" description="${escapeAttr(TB(`form.${role}_${v}_desc`))}"></tf-choice-card>`).join('')}
@@ -60,6 +61,8 @@ export function connectionFieldsHtml(draft, opts = {}) {
   const advanced = `
     <tf-disclosure data-role="advanced" label="${escapeAttr(TB('form.advanced'))}">
       <div class="form-grid-2">
+        ${kafka ? `<tf-input data-field="clientId" label="${escapeAttr(TB('form.client_id'))}" hint="${escapeAttr(TB('form.client_id_hint'))}" value="${escapeAttr(draft.clientId)}" autocomplete="off" spellcheck="false"></tf-input>
+        <tf-select data-role="compression" label="${escapeAttr(TB('form.compression'))}" hint="${escapeAttr(TB('form.compression_hint'))}"></tf-select>` : ''}
         ${advancedEndpoint(draft.kind).map(([, field, , , dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
         ${LIMIT_KEYS.map(([, field, dflt]) => `<tf-input data-field="${field}" label="${escapeAttr(TB(`form.adv.${field}`))}" hint="${escapeAttr(TB(`form.adv.${field}_hint`))}" placeholder="${dflt}" inputmode="numeric" value="${escapeAttr(draft[field])}"></tf-input>`).join('')}
         <tf-input data-field="serverName" label="${escapeAttr(TB('form.server_name'))}" hint="${escapeAttr(TB('form.server_name_hint'))}" value="${escapeAttr(draft.serverName)}"></tf-input>
@@ -74,7 +77,7 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>`;
   return `
     <div class="form-grid-2">
-      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${amqp ? 'rabbitmq.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(amqp ? 'form.host_hint_amqp' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-input data-field="host" label="${escapeAttr(TB('form.host'))}" placeholder="${amqp ? 'rabbitmq.szpital.local' : kafka ? 'kafka.szpital.local' : 'mqtt.szpital.local'}" hint="${escapeAttr(TB(amqp ? 'form.host_hint_amqp' : kafka ? 'form.host_hint_kafka' : 'form.host_hint'))}" value="${escapeAttr(draft.host)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-field="port" label="${escapeAttr(TB('form.port'))}" inputmode="numeric" value="${escapeAttr(draft.port)}"></tf-input>
     </div>
     <div class="stack" data-role="extra-hosts" style="margin-top:12px">
@@ -83,7 +86,7 @@ export function connectionFieldsHtml(draft, opts = {}) {
     </div>
     ${amqp
     ? `<tf-input data-field="vhost" style="margin-top:12px" label="${escapeAttr(TB('form.vhost'))}" placeholder="/" hint="${escapeAttr(TB('form.vhost_hint'))}" value="${escapeAttr(draft.vhost)}" autocomplete="off" spellcheck="false"></tf-input>`
-    : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
+    : kafka ? '' : `<tf-select data-role="version" style="margin-top:12px" label="${escapeAttr(TB('form.version'))}" hint="${escapeAttr(TB('form.version_hint'))}"></tf-select>`}
     <div class="wizard-section-sub">${escapeHtml(TB('form.security'))}</div>
     ${choice('security', draft.security, [['off', 'unlock'], ['server', 'lock'], ['mutual', 'key']], 'form.security')}
     <div data-role="plain-warning"><tf-alert tone="warning" title="${escapeAttr(TB('form.plain_title'))}" message="${escapeAttr(TB('form.plain_text'))}"></tf-alert>
@@ -126,6 +129,11 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     minVersion.setOptions(TLS_MIN_VERSIONS.map((v) => ({ value: v || 'default', label: TB(`form.min_version_opt.${v ? v.replace('.', '_') : 'default'}`) })), draft.minVersion || 'default');
     minVersion.addEventListener('change', (e) => { draft.minVersion = e.detail.value === 'default' ? '' : e.detail.value; onChange(); });
   }
+  const compression = q(root, 'compression');
+  if (compression) {
+    compression.setOptions(COMPRESSIONS.map((v) => ({ value: v, label: TB(`form.compression_opt.${v}`) })), draft.compression);
+    compression.addEventListener('change', (e) => { draft.compression = e.detail.value; onChange(); });
+  }
   const advancedFields = [...advancedEndpoint(draft.kind).map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1])];
   const login = q(root, 'login');
   login.setOptions(loginModes(draft.kind).map((v) => ({ value: v, label: TB(`form.login_${v}`) })), draft.login);
@@ -135,11 +143,11 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   const problemsNow = () => connectionProblems(draft, { secretsSet: held() });
   const mark = () => {
     const p = problemsNow();
-    for (const name of ['host', 'port', 'vhost', 'username', 'password', 'pin', ...advancedFields]) {
+    for (const name of ['host', 'port', 'vhost', 'username', 'password', 'pin', 'clientId', ...advancedFields]) {
       const el = field(name);
       if (!el) continue;
       const code = p[name];
-      const key = RANGE_FIELDS.has(name) ? 'range' : name === 'host' && draft.kind === 'amqp' && code === 'invalid' ? 'host_invalid_amqp' : `${name}_${code}`;
+      const key = RANGE_FIELDS.has(name) ? 'range' : name === 'clientId' ? `client_id_${code}` : name === 'host' && draft.kind !== 'mqtt' && code === 'invalid' ? `host_invalid_${draft.kind}` : `${name}_${code}`;
       if (code && touched.has(name)) el.setAttribute('error', TB(`form.err.${key}`));
       else el.removeAttribute('error');
     }
@@ -153,7 +161,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     hostRows.querySelectorAll('[data-extra-host]').forEach((el) => {
       const i = Number(el.dataset.extraHost);
       const code = problems[i];
-      if (code && touchedHosts.has(i)) el.setAttribute('error', TB(`form.err.extra_host_${code === 'invalid' && draft.kind === 'amqp' ? 'invalid_amqp' : code}`));
+      if (code && touchedHosts.has(i)) el.setAttribute('error', TB(`form.err.extra_host_${code === 'invalid' && draft.kind !== 'mqtt' ? `invalid_${draft.kind}` : code}`));
       else el.removeAttribute('error');
     });
   };
@@ -191,7 +199,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
   });
   drawHosts();
 
-  for (const name of ['host', 'port', 'vhost', 'username', 'password', 'serverName', 'pin', ...advancedFields]) {
+  for (const name of ['host', 'port', 'vhost', 'username', 'password', 'serverName', 'pin', 'clientId', ...advancedFields]) {
     const el = field(name);
     if (!el) continue;
     const read = () => {
@@ -259,7 +267,12 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     q(root, 'plain-warning').hidden = draft.security !== 'off';
     q(root, 'tls-files').hidden = draft.security === 'off';
     q(root, 'mutual-files').hidden = draft.security !== 'mutual';
-    q(root, 'plain-login').hidden = draft.login !== 'plain';
+    q(root, 'plain-login').hidden = !loginHasPassword(draft.login);
+    // What a Kafka login is, said under the choice (a plain login without encryption sends the password as it is).
+    if (draft.kind === 'kafka') {
+      const desc = TB(draft.login === 'plain' ? 'form.login_plain_kafka_desc' : `form.login_${draft.login}_desc`);
+      if (login.getAttribute('hint') !== desc) login.setAttribute('hint', desc);
+    }
     q(root, 'external-note').hidden = draft.login !== 'external';
     // Without TLS there is nothing to pin: the field goes and its value is not sent.
     const pin = field('pin');
@@ -297,7 +310,14 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
   const hasOut = directions.some((d) => d !== 'in');
   const hasIn = directions.some((d) => d !== 'out');
   const amqp = draft.kind === 'amqp';
-  const outPart = amqp ? `
+  const kafka = draft.kind === 'kafka';
+  const lock = (text) => `<div class="tb-vr-lock">${sprite('lock')}<span>${escapeHtml(text)}</span></div>`;
+  const outPart = kafka ? `
+      <tf-input data-field="place" label="${escapeAttr(TB('route.kafka_topic'))}" placeholder="finanse.faktury" hint="${escapeAttr(TB('route.kafka_topic_hint'))}" value="${escapeAttr(draft.place)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-select data-role="partitioner" label="${escapeAttr(TB('route.partitioner'))}" hint="${escapeAttr(TB('route.partitioner_hint'))}"></tf-select>
+      <tf-input data-field="partition" label="${escapeAttr(TB('route.partition'))}" inputmode="numeric" value="${escapeAttr(draft.partition)}"></tf-input>
+      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_out_title'))}</div>
+      ${lock(TB('route.confirm_out_kafka'))}` : amqp ? `
       <tf-input data-field="exchange" label="${escapeAttr(TB('route.exchange'))}" hint="${escapeAttr(TB('route.exchange_hint'))}" value="${escapeAttr(draft.exchange)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-field="routingKey" label="${escapeAttr(TB('route.routing_key'))}" hint="${escapeAttr(TB('route.routing_key_hint'))}" value="${escapeAttr(draft.routingKey)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-checkbox data-role="mandatory" label="${escapeAttr(TB('route.mandatory'))}" description="${escapeAttr(TB('route.mandatory_desc'))}" ${draft.mandatory ? 'checked' : ''}></tf-checkbox>` : `
@@ -306,9 +326,17 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
       ${radio('confirmOut', draft.confirmOut, CONFIRM_OUT, 'route.out')}
       <tf-select data-role="retain" label="${escapeAttr(TB('route.retain'))}" hint="${escapeAttr(TB('route.retain_hint'))}"></tf-select>`;
   const keyPart = `
-      <tf-select data-role="keyMode" label="${escapeAttr(TB('route.key'))}" hint="${escapeAttr(TB(amqp ? 'route.key_hint_amqp' : 'route.key_hint_mqtt'))}"></tf-select>
+      <tf-select data-role="keyMode" label="${escapeAttr(TB('route.key'))}" hint="${escapeAttr(TB(amqp ? 'route.key_hint_amqp' : kafka ? 'route.key_hint_kafka' : 'route.key_hint_mqtt'))}"></tf-select>
       <tf-input data-field="keyExpr" data-role="key-expr" label="${escapeAttr(TB('route.key_expr'))}" placeholder="payload.patient" hint="${escapeAttr(TB('route.key_expr_hint'))}" value="${escapeAttr(draft.keyExpr)}" autocomplete="off" spellcheck="false"></tf-input>`;
-  const inPart = amqp ? `
+  const inPart = kafka ? `
+      <tf-input data-field="filters" label="${escapeAttr(TB('route.kafka_topics'))}" placeholder="rejestracja.wizyty" hint="${escapeAttr(TB('route.kafka_topics_hint'))}" value="${escapeAttr(draft.filters)}" autocomplete="off" spellcheck="false"></tf-input>
+      <tf-select data-role="start" label="${escapeAttr(TB('route.start'))}" hint="${escapeAttr(TB('route.start_hint'))}"></tf-select>
+      <tf-input data-field="startAt" label="${escapeAttr(TB('route.start_at'))}" placeholder="2026-11-29 14:19" hint="${escapeAttr(TB('route.start_at_hint', { zone: timeZoneName() }))}" value="${escapeAttr(draft.startAt)}" autocomplete="off" spellcheck="false"></tf-input>
+      ${keyPart}
+      <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_in_title'))}</div>
+      ${lock(TB('route.confirm_in_kafka'))}
+      <div class="wizard-section-sub">${escapeHtml(TB('route.reject_title'))}</div>
+      ${radio('onReject', draft.onReject, REJECT_MODES, 'route.reject')}` : amqp ? `
       <tf-input data-field="queue" label="${escapeAttr(TB('route.queue'))}" hint="${escapeAttr(TB('route.queue_hint'))}" value="${escapeAttr(draft.queue)}" autocomplete="off" spellcheck="false"></tf-input>
       <tf-checkbox data-role="createQueue" label="${escapeAttr(TB('route.create_queue'))}" description="${escapeAttr(TB('route.create_queue_desc'))}" ${draft.createQueue ? 'checked' : ''}></tf-checkbox>
       <tf-select data-role="queueType" label="${escapeAttr(TB('route.queue_type'))}" hint="${escapeAttr(TB('route.queue_type_hint'))}"></tf-select>
@@ -340,10 +368,11 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
     <tf-textarea data-field="headerList" data-role="header-list" label="${escapeAttr(TB('route.header_list'))}" rows="2" hint="${escapeAttr(TB('route.header_list_hint'))}" value="${escapeAttr(draft.headerList)}"></tf-textarea>
     <tf-disclosure data-role="route-advanced" label="${escapeAttr(TB('route.advanced'))}" ${hasOut && (draft.destination || draft.extraHeaders || draft.includeProvenance) ? 'open' : ''}>
       ${hasOut ? `<div data-role="out-advanced" class="stack">
-        <tf-input data-field="destination" label="${escapeAttr(TB('route.destination'))}" placeholder="'results/' + payload.ward" hint="${escapeAttr(TB(amqp ? 'route.destination_hint_amqp' : 'route.destination_hint_mqtt'))}" value="${escapeAttr(draft.destination)}" autocomplete="off" spellcheck="false"></tf-input>
-        <tf-textarea data-field="extraHeaders" label="${escapeAttr(TB('route.extra_headers'))}" rows="2" placeholder="source = 'tentaflow'" hint="${escapeAttr(TB(amqp ? 'route.extra_headers_hint_amqp' : 'route.extra_headers_hint_mqtt'))}" spellcheck="false" value="${escapeAttr(draft.extraHeaders)}"></tf-textarea>
+        <tf-input data-field="destination" label="${escapeAttr(TB('route.destination'))}" placeholder="'results/' + payload.ward" hint="${escapeAttr(TB(`route.destination_hint_${draft.kind}`))}" value="${escapeAttr(draft.destination)}" autocomplete="off" spellcheck="false"></tf-input>
+        <tf-textarea data-field="extraHeaders" label="${escapeAttr(TB('route.extra_headers'))}" rows="2" placeholder="source = 'tentaflow'" hint="${escapeAttr(TB(`route.extra_headers_hint_${draft.kind}`))}" spellcheck="false" value="${escapeAttr(draft.extraHeaders)}"></tf-textarea>
         <tf-checkbox data-role="include-provenance" label="${escapeAttr(TB('route.include_provenance'))}" description="${escapeAttr(TB('route.include_provenance_hint'))}" ${draft.includeProvenance ? 'checked' : ''}></tf-checkbox>
       </div>` : ''}
+      ${kafka && hasIn ? `<tf-input data-field="maxPartitions" data-role="max-partitions" label="${escapeAttr(TB('route.max_partitions'))}" hint="${escapeAttr(TB('route.max_partitions_hint'))}" placeholder="64" inputmode="numeric" value="${escapeAttr(draft.maxPartitions)}"></tf-input>` : ''}
       <div class="form-grid-2">
         <tf-select data-role="contentType" label="${escapeAttr(TB('route.content_type'))}" ${hasOut ? '' : 'hidden'}></tf-select>
         <tf-input data-field="contentFixed" data-role="content-fixed" label="${escapeAttr(TB('route.content_fixed'))}" placeholder="application/json" value="${escapeAttr(draft.contentFixed)}"></tf-input>
@@ -383,11 +412,16 @@ export function wireRouteFields(root, draft, ctx = {}) {
   select('headers', 'headers', HEADER_MODES, 'route.headers_opt');
   select('contentType', 'contentType', ['topic', 'fixed'], 'route.content_opt');
   select('queueType', 'queueType', QUEUE_TYPES, 'route.queue_type_opt');
+  select('partitioner', 'partitioner', PARTITIONERS, 'route.partitioner_opt');
+  select('start', 'start', KAFKA_START, 'route.start_opt');
   const keyMode = q(root, 'keyMode');
   if (keyMode) {
-    // `record` reads as the message id for AMQP and as "no key" for MQTT, whose messages carry none.
-    const word = (v) => TB(v === 'record' ? `route.key_opt.record_${draft.kind === 'amqp' ? 'amqp' : 'mqtt'}` : `route.key_opt.${v}`);
-    keyMode.setOptions(keyModes(draft.kind).map((v) => ({ value: v, label: word(v) })), draft.keyMode);
+    // `record` reads as the message id for AMQP, as "no key" for MQTT, whose messages carry none, and for Kafka as the key of the
+    // Kafka record (inbound) or the key of the TentaBus message (outbound).
+    const recordWord = () => (draft.kind === 'kafka' ? (draft.direction === 'out' ? 'record_out_kafka' : 'record_key_kafka') : `record_${draft.kind}`);
+    const fillKeyModes = () => keyMode.setOptions(keyModes(draft.kind).map((v) => ({ value: v, label: TB(`route.key_opt.${v === 'record' ? recordWord() : v}`) })), draft.keyMode);
+    fillKeyModes();
+    if (draft.kind === 'kafka') keyMode.addEventListener('keymodes-refresh', fillKeyModes);
     keyMode.addEventListener('change', (e) => { draft.keyMode = e.detail.value; show(); mark(); onChange(); });
   }
 
@@ -396,7 +430,7 @@ export function wireRouteFields(root, draft, ctx = {}) {
   }
   const direction = q(root, 'direction');
   if (lockDirection) direction.setAttribute('disabled', '');
-  direction.addEventListener('change', (e) => { draft.direction = e.detail.value; show(); mark(); onChange(); });
+  direction.addEventListener('change', (e) => { draft.direction = e.detail.value; keyMode?.dispatchEvent(new CustomEvent('keymodes-refresh')); show(); mark(); onChange(); });
 
   for (const name of fieldNames) {
     const el = field(name);
@@ -416,7 +450,7 @@ export function wireRouteFields(root, draft, ctx = {}) {
   function mark() {
     const p = problemsNow();
     const apply = (el, name) => {
-      if (p[name] && touched.has(name)) el.setAttribute('error', TB(`route.err.${routeErrorKey(name, p[name])}`));
+      if (p[name] && touched.has(name)) el.setAttribute('error', TB(`route.err.${routeErrorKey(name, p[name], draft.kind)}`));
       else el.removeAttribute('error');
     };
     apply(topicSel, 'topic');
@@ -431,6 +465,13 @@ export function wireRouteFields(root, draft, ctx = {}) {
     if (keyExpr) keyExpr.hidden = draft.keyMode !== 'cel';
     const queueType = q(root, 'queueType');
     if (queueType) queueType.hidden = !draft.createQueue;
+    // Kafka: the partition number only for "zawsze ta sama partycja", the date only for "od wybranej daty", and the limit of partitions belongs to an in route.
+    const partition = field('partition');
+    if (partition) partition.hidden = draft.partitioner !== 'fixed';
+    const startAt = field('startAt');
+    if (startAt) startAt.hidden = draft.start !== 'timestamp';
+    const maxPartitions = q(root, 'max-partitions');
+    if (maxPartitions) maxPartitions.hidden = draft.direction === 'out';
     q(root, 'header-list').hidden = draft.headers !== 'list';
     // The content type is set on what leaves for the other system: an in route has none to set.
     q(root, 'contentType').hidden = draft.direction === 'in';

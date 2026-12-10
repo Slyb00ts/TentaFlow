@@ -4511,10 +4511,17 @@ pub fn session_key(boot: &str, raw: &str) -> String {
 /// reads a different number, while the one that stays keeps its own.
 /// (Read from the kernel's configfs source - `configfs_new_inode` takes a
 /// new inode per item - not measured on rig11.) Empty where it cannot be
-/// read, which only loses this one distinction.
+/// read, which only loses this one distinction; configfs exists only on Linux,
+/// so elsewhere it is always empty.
+#[cfg(unix)]
 fn incarnation(dir: &Path) -> String {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(dir).map(|m| m.ino().to_string()).unwrap_or_default()
+}
+
+#[cfg(not(unix))]
+fn incarnation(_dir: &Path) -> String {
+    String::new()
 }
 
 /// A raw session key with the incarnation of the object it lives in

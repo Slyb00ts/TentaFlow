@@ -360,6 +360,8 @@ fn spec(port: u16, endpoint: Value) -> DriverSpec {
             host: "127.0.0.1".into(),
             addrs: vec![SocketAddr::from(([127, 0, 0, 1], port))],
         }],
+        env: tentaflow_protocol::environment::NodeEnvironment::Dev,
+        cursor: None,
     }
 }
 
@@ -434,6 +436,7 @@ fn out(payload: &str) -> OutMessage {
     OutMessage {
         destination: None,
         key: None,
+        partition: 0,
         headers: vec![("tf-hops".into(), Bytes::from_static(b"1"))],
         payload: Bytes::from(payload.to_string()),
         content_type: None,

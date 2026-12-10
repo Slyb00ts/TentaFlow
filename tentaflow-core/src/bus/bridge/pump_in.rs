@@ -32,10 +32,14 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
+use crate::bus::producer::ProducerIdentity;
 use crate::bus::{BusServiceError, PartitionRole, PublishRecord, RecordFate, RejectMode};
 
 use super::backoff::Backoff;
-use super::driver::{AckToken, BridgeDriver, DriverRoute, ErrorScope, InMessage, ReceiveLimits};
+use super::driver::{
+    AckToken, BridgeDriver, DriverRoute, EpochCheck, ErrorScope, InMessage, ReceiveLimits,
+    StreamSeq,
+};
 use super::mapping::{map_in, InMapped, RejectChoice, EXTERNAL_PREFIX};
 use super::pump::PumpEnv;
 use super::status::BridgeState;
@@ -141,7 +145,8 @@ pub async fn run(env: PumpEnv) {
                     // Messages, or a route the source says is established,
                     // prove the cause of an old error is gone; an empty batch
                     // from a client that is still connecting proves nothing.
-                    if !messages.is_empty() || driver.route_ready(&route) {
+                    let fault = driver.route_fault(&route);
+                    if fault.is_none() && (!messages.is_empty() || driver.route_ready(&route)) {
                         env.stats.clear_error_if(ErrorScope::Route);
                     }
                     env.set_state(BridgeState::Running, None);
@@ -160,6 +165,32 @@ pub async fn run(env: PumpEnv) {
                             env.now_ms(),
                         );
                     }
+                    // A fault that goes on beside the session proves nothing
+                    // is cured, and is counted once, when it first shows.
+                    if let Some(fault) = fault {
+                        env.stats.hold_fault(
+                            &fault.code,
+                            &fault.message,
+                            fault.scope,
+                            env.now_ms(),
+                        );
+                    }
+                    let gap = driver.take_gap(&route);
+                    if gap > 0 {
+                        env.stats.note_data_gap(
+                            "source_gap",
+                            gap,
+                            &format!(
+                                "{gap} messages were removed from the source by its retention \
+                                 before the route read them"
+                            ),
+                            env.now_ms(),
+                        );
+                    }
+                    env.stats
+                        .set_source_positions(driver.source_positions(&route));
+                    env.stats.set_cursor_reset(driver.cursor_reset(&route));
+                    env.stats.set_session_epoch(driver.cursor_epoch(&route));
                     if messages.is_empty() {
                         continue;
                     }
@@ -202,7 +233,7 @@ pub async fn run(env: PumpEnv) {
         env.stats
             .inflight_bytes
             .store(inflight as u64, Ordering::Relaxed);
-        let walk = resolve_in_order(&env, &batch.messages).await;
+        let walk = resolve_in_order(&env, driver.as_ref(), &route, &batch.messages).await;
         env.stats.inflight_bytes.store(0, Ordering::Relaxed);
 
         if leader_epoch(&env) != Some(epoch) {
@@ -232,6 +263,10 @@ pub async fn run(env: PumpEnv) {
             }
         }
         drop(route_guard);
+        env.stats
+            .set_source_positions(driver.source_positions(&route));
+        env.stats.set_cursor_reset(driver.cursor_reset(&route));
+        env.stats.set_session_epoch(driver.cursor_epoch(&route));
         if ack_failed {
             let wait = env.backoff_delay(&mut backoff);
             if env.sleep(wait).await {
@@ -295,7 +330,12 @@ enum Planned {
 }
 
 /// Maps the messages, writes them in order and resolves a contiguous prefix.
-async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
+async fn resolve_in_order(
+    env: &PumpEnv,
+    driver: &dyn BridgeDriver,
+    route: &DriverRoute,
+    messages: &[InMessage],
+) -> Walk {
     let topic = env.route.topic.as_str();
     let now = env.now_ms();
     // The dead letters of a topic inherit its payload limit, so a message the
@@ -316,7 +356,10 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                 Ok(InMapped::Publish(record)) if record.payload.len() > max => {
                     oversize(message, now, max)
                 }
-                Ok(InMapped::Publish(record)) => Planned::Publish(record),
+                Ok(InMapped::Publish(mut record)) => {
+                    record.seq = message.stream.as_ref().map(|stream| stream.seq);
+                    Planned::Publish(record)
+                }
                 Ok(InMapped::Loop(_)) => Planned::Loop,
                 Err(e) => Planned::Unreadable(raw_record(message, now), e.to_string()),
             }
@@ -379,57 +422,111 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
                     .iter()
                     .position(|p| !matches!(p, Planned::Publish(_)))
                     .map_or(plan.len(), |n| i + n);
-                let records: Vec<PublishRecord> = plan[i..end]
-                    .iter()
-                    .filter_map(|p| match p {
-                        Planned::Publish(r) => Some(r.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let bytes: u64 = records.iter().map(|r| r.payload.len() as u64).sum();
-                let fates = env
-                    .svc
-                    .publish_each_quarantining(
-                        &env.ctx,
-                        topic,
-                        records,
-                        mode,
-                        &env.dlq_origin("in"),
-                    )
-                    .await;
-                let mut written = 0u64;
+                let mut start = i;
                 let mut stopped = false;
-                for fate in &fates {
-                    match fate {
-                        RecordFate::Accepted => {
-                            written += 1;
-                            env.stats.clear_error_if(ErrorScope::Route);
-                            resolved.push(Resolved::Ack);
-                        }
-                        RecordFate::Dropped => {
-                            env.stats.dropped.fetch_add(1, Ordering::Relaxed);
-                            resolved.push(Resolved::Ack);
-                        }
-                        RecordFate::Quarantined => {
-                            env.stats.note_rejection(
-                                "bridge_rejected",
-                                "the topic refused the message; it is in the unprocessed ones",
-                                env.now_ms(),
-                            );
-                            resolved.push(Resolved::Reject);
-                        }
-                        RecordFate::Failed(error) => {
-                            note_publish_error(env, error);
-                            stopped = true;
-                            break;
-                        }
-                        RecordFate::NotAttempted => {
-                            stopped = true;
-                            break;
+                while start < end && !stopped {
+                    // One call per stream: the records of a Kafka partition are
+                    // numbered by their offsets, and the topic skips the ones
+                    // it already has from that stream.
+                    let sub_end = stream_run_end(messages, start, end);
+                    let records: Vec<PublishRecord> = plan[start..sub_end]
+                        .iter()
+                        .filter_map(|p| match p {
+                            Planned::Publish(r) => Some(r.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    let bytes: u64 = records.iter().map(|r| r.payload.len() as u64).sum();
+                    let write = env
+                        .svc
+                        .publish_each_quarantining(
+                            &env.ctx,
+                            topic,
+                            records,
+                            producer_identity(&messages[start]),
+                            mode,
+                            &env.dlq_origin("in"),
+                        )
+                        .await;
+                    let mut written = 0u64;
+                    let resolved_before = resolved.len();
+                    for fate in &write.fates {
+                        match fate {
+                            RecordFate::Accepted => {
+                                written += 1;
+                                env.stats.clear_error_if(ErrorScope::Route);
+                                resolved.push(Resolved::Ack);
+                            }
+                            RecordFate::Dropped => {
+                                env.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                                resolved.push(Resolved::Ack);
+                            }
+                            RecordFate::Quarantined => {
+                                env.stats.note_rejection(
+                                    "bridge_rejected",
+                                    "the topic refused the message; it is in the unprocessed ones",
+                                    env.now_ms(),
+                                );
+                                resolved.push(Resolved::Reject);
+                            }
+                            RecordFate::Failed(error) => {
+                                note_publish_error(env, error);
+                                stopped = true;
+                                break;
+                            }
+                            RecordFate::NotAttempted => {
+                                stopped = true;
+                                break;
+                            }
                         }
                     }
+                    if write.fenced > 0 {
+                        // The lead lost meanwhile: whoever leads now reads these
+                        // again, and nothing here is a fault of the route.
+                        if leader_epoch(env).is_none() {
+                            resolved.truncate(resolved_before);
+                            stopped = true;
+                            break;
+                        }
+                        // Fenced says the source stream moved to a newer
+                        // epoch. Nothing of the source says so: do not
+                        // acknowledge what was not written for it.
+                        let fenced_epoch = messages[start].stream.as_ref().map_or(0, |s| s.epoch);
+                        let checked = driver.epoch_moved(route, fenced_epoch).await;
+                        if checked == EpochCheck::Unknown {
+                            // The cursor cannot be read, so a move cannot
+                            // be told from a regression: keep the messages
+                            // at the source and ask again, with no fault.
+                            resolved.truncate(resolved_before);
+                            stopped = true;
+                            break;
+                        }
+                        if checked == EpochCheck::Regressed {
+                            env.stats.hold_fault(
+                                "epoch_regressed",
+                                "the topic holds marks of a newer epoch than the route's cursor; \
+                                 the messages are kept at the source",
+                                ErrorScope::Route,
+                                env.now_ms(),
+                            );
+                            resolved.truncate(resolved_before);
+                            stopped = true;
+                            break;
+                        }
+                        env.stats
+                            .fenced
+                            .fetch_add(u64::from(write.fenced), Ordering::Relaxed);
+                        written = written.saturating_sub(u64::from(write.fenced));
+                    }
+                    if write.deduplicated > 0 {
+                        env.stats
+                            .deduplicated
+                            .fetch_add(u64::from(write.deduplicated), Ordering::Relaxed);
+                        written = written.saturating_sub(u64::from(write.deduplicated));
+                    }
+                    env.stats.record_ok(written, bytes, env.now_ms());
+                    start = sub_end;
                 }
-                env.stats.record_ok(written, bytes, env.now_ms());
                 if stopped {
                     break;
                 }
@@ -438,6 +535,38 @@ async fn resolve_in_order(env: &PumpEnv, messages: &[InMessage]) -> Walk {
         }
     }
     Walk { resolved }
+}
+
+/// The end of the run that starts at `start` and comes from one stream of the
+/// source (or from none), within `..end`.
+fn stream_run_end(messages: &[InMessage], start: usize, end: usize) -> usize {
+    let first = messages[start].stream.as_ref();
+    let mut at = start + 1;
+    while at < end && same_stream(first, messages[at].stream.as_ref()) {
+        at += 1;
+    }
+    at
+}
+
+fn same_stream(a: Option<&StreamSeq>, b: Option<&StreamSeq>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.epoch == b.epoch
+                && (Arc::ptr_eq(&a.producer_id, &b.producer_id) || a.producer_id == b.producer_id)
+        }
+        _ => false,
+    }
+}
+
+/// What the topic keys the marks of the stream `first` belongs to by. The
+/// numbers travel on the records (`PublishRecord::seq`), not here.
+fn producer_identity(first: &InMessage) -> Option<ProducerIdentity> {
+    first.stream.as_ref().map(|stream| ProducerIdentity {
+        producer_id: stream.producer_id.to_string(),
+        epoch: stream.epoch,
+        base_seq: stream.seq,
+    })
 }
 
 fn note_publish_error(env: &PumpEnv, error: &BusServiceError) {
@@ -512,5 +641,6 @@ fn raw_record(message: &InMessage, now_ms: i64) -> PublishRecord {
         payload: message.payload.clone(),
         timestamp_ms: now_ms,
         schema_id: 0,
+        seq: None,
     }
 }

@@ -24,17 +24,19 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tentaflow_protocol::{
-    BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeErrorWire,
-    BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
+    BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeCursorResetWire, BusBridgeDetailWire,
+    BusBridgeErrorWire, BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
     BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
-    BusBridgeSecretInputWire, BusBridgeSecretWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
-    BusPayload, ProtocolError, ProtocolErrorCode,
+    BusBridgeSecretInputWire, BusBridgeSecretWire, BusBridgeSourcePositionWire,
+    BusBridgeSummaryWire, BusBridgeTestStepWire, BusPayload, ProtocolError, ProtocolErrorCode,
 };
 
 use super::{
     audit_acl_set, db_err, gate_bridge, require_topic_admin, run_blocking, Gate, HandlerContext,
     SubjectLabels,
 };
+use crate::bus::bridge::cursor_reset::{self, MoveError, MoveRequest};
+use crate::bus::bridge::driver::{ResetTo, SourcePosition};
 use crate::bus::bridge::model::{
     self, BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
 };
@@ -562,6 +564,107 @@ pub(super) fn require_nodes_ready(
 }
 
 // -----------------------------------------------------------------------------
+// Move the read position
+// -----------------------------------------------------------------------------
+
+fn move_refusal(e: MoveError) -> ProtocolError {
+    match e {
+        MoveError::NotFound => not_found(),
+        MoveError::RouteNotFound => ProtocolError::not_found("bus.bridge_route_not_found"),
+        MoveError::Invalid(detail) => invalid(detail),
+        // The source could not be asked, so nothing was moved; the code that
+        // follows says why (a stable token, never the server's text).
+        MoveError::Unreachable(code) => ProtocolError::new(
+            ProtocolErrorCode::NotAvailable,
+            format!("bus.bridge_cursor_unreachable: {code}"),
+        ),
+        MoveError::CursorUnavailable(detail) => {
+            tracing::warn!(error = %detail, "bridge cursor topic unavailable for a move");
+            ProtocolError::new(
+                ProtocolErrorCode::NotAvailable,
+                "bus.bridge_cursor_unavailable",
+            )
+        }
+        // Another move of the route won at the same time: ask again.
+        MoveError::Conflict => {
+            ProtocolError::new(ProtocolErrorCode::Conflict, "bus.bridge_cursor_conflict")
+        }
+        MoveError::Internal(detail) => {
+            tracing::warn!(error = %detail, "bridge read position move failed");
+            ProtocolError::internal("bus.bridge_cursor_failed")
+        }
+    }
+}
+
+/// Moves the read position of an in route of a Kafka bridge (all of its
+/// partitions) and audits it as `bus.bridge.cursor_reset`. The running route
+/// takes the new position up within a few seconds, on whichever node it runs.
+pub(super) async fn bridge_cursor_reset_v1(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bridge_id: String,
+    route_id: String,
+    to: String,
+    at_ms: Option<i64>,
+) -> Result<BusPayload, ProtocolError> {
+    let g = gate_bridge(ctx, instance_id)?;
+    let target = match to.as_str() {
+        "earliest" => ResetTo::Earliest,
+        "latest" => ResetTo::Latest,
+        "timestamp" => ResetTo::Timestamp(
+            at_ms.ok_or_else(|| invalid("a move to a time needs the time (at_ms)"))?,
+        ),
+        _ => return Err(invalid("to must be 'earliest', 'latest' or 'timestamp'")),
+    };
+    // What the cluster says of the bridge: a route that reads under an epoch
+    // the move has to go above, and a bridge whose login was refused (a move
+    // asks the source to log in too, and repeated refusals can lock the
+    // account).
+    let (ctx2, g2, bridge2, route2) = (ctx.clone(), g.clone(), bridge_id.clone(), route_id.clone());
+    let (epoch_floor, refused) = run_blocking(move || {
+        let reporters = expected_reporters(&ctx2, &g2);
+        let read = read_status(&g2.svc, &g2.org_id, reporters);
+        let mut floor = 0;
+        let mut refused = false;
+        for snapshot in read.snapshots.iter().filter(|s| s.bridge_id == bridge2) {
+            refused |= snapshot.state == status::BridgeState::AccessRefused;
+            for route in snapshot.routes.iter().filter(|r| r.route_id == route2) {
+                floor = floor.max(route.session_epoch);
+            }
+        }
+        Ok((floor, refused))
+    })
+    .await?;
+    if refused {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::NotAvailable,
+            "bus.bridge_cursor_access_refused",
+        ));
+    }
+    let moved = cursor_reset::move_read_position(
+        &g.svc,
+        &ctx.state.settings_cipher,
+        supervisor::driver_factory(),
+        MoveRequest {
+            org_id: &g.org_id,
+            bridge_id: &bridge_id,
+            route_id: &route_id,
+            to: target,
+            user_id: &g.user_id,
+            node_id: &ctx.state.local_node_id,
+            epoch_floor,
+        },
+    )
+    .await
+    .map_err(move_refusal)?;
+    Ok(BusPayload::BridgeCursorResetResponse {
+        route_id,
+        epoch: moved.epoch,
+        positions: moved.positions.iter().map(source_position_wire).collect(),
+    })
+}
+
+// -----------------------------------------------------------------------------
 // Status
 // -----------------------------------------------------------------------------
 
@@ -630,10 +733,35 @@ fn error_wire(error: &status::LastError, route_id: &str) -> BusBridgeErrorWire {
     }
 }
 
+/// The display names of the users who moved a read position, for the routes
+/// of `snapshots`. Blocking.
+fn reset_labels<'a>(
+    ctx: &HandlerContext,
+    g: &Gate,
+    snapshots: impl Iterator<Item = &'a BridgeSnapshot>,
+) -> Result<SubjectLabels, ProtocolError> {
+    let users: Vec<String> = snapshots
+        .flat_map(|s| s.routes.iter())
+        .filter_map(|r| r.cursor_reset.as_ref().map(|reset| reset.user_id.clone()))
+        .collect();
+    SubjectLabels::resolve(&ctx.state.db, &g.org_id, &[], &users)
+}
+
+fn source_position_wire(position: &SourcePosition) -> BusBridgeSourcePositionWire {
+    BusBridgeSourcePositionWire {
+        topic: position.topic.clone(),
+        partition: position.partition,
+        next_offset: position.next_offset,
+        high_watermark: position.high_watermark,
+        last_ts_ms: position.last_ts_ms,
+    }
+}
+
 fn node_status_wire(
     ctx: &HandlerContext,
     snapshot: &BridgeSnapshot,
     now: i64,
+    labels: &SubjectLabels,
 ) -> BusBridgeNodeStatusWire {
     let local = ctx.state.local_node_id.as_ref();
     let is_local = snapshot.node_id == local || snapshot.node_id == "local";
@@ -677,6 +805,21 @@ fn node_status_wire(
                     inflight_bytes: r.inflight_bytes,
                     last_ok_ms: r.last_ok_ms,
                     last_error: r.last_error.as_ref().map(|e| error_wire(e, &r.route_id)),
+                    source_positions: r
+                        .source_positions
+                        .iter()
+                        .map(source_position_wire)
+                        .collect(),
+                    cursor_reset: r
+                        .cursor_reset
+                        .as_ref()
+                        .map(|reset| BusBridgeCursorResetWire {
+                            at_ms: reset.at_ms,
+                            user_label: labels.actor(&reset.user_id).unwrap_or_default(),
+                            to: reset.to.clone(),
+                        }),
+                    deduplicated: r.deduplicated,
+                    fenced: r.fenced,
                 }
             })
             .collect(),
@@ -852,11 +995,14 @@ fn detail_of(
         .is_some_and(|k| k.is_active);
     let read = read_status(&g.svc, &g.org_id, expected_reporters(ctx, g));
     let now = bus::now_ms();
-    let mut status: Vec<BusBridgeNodeStatusWire> = read
-        .snapshots
-        .iter()
-        .filter(|s| s.bridge_id == row.bridge_id)
-        .map(|s| node_status_wire(ctx, s, now))
+    let own = || {
+        read.snapshots
+            .iter()
+            .filter(|s| s.bridge_id == row.bridge_id)
+    };
+    let reset_names = reset_labels(ctx, g, own())?;
+    let mut status: Vec<BusBridgeNodeStatusWire> = own()
+        .map(|s| node_status_wire(ctx, s, now, &reset_names))
         .collect();
     status.sort_by(|a, b| (!a.is_local, &a.node_id).cmp(&(!b.is_local, &b.node_id)));
     let labels = SubjectLabels::resolve(
@@ -1257,6 +1403,15 @@ pub(super) async fn bridge_delete_v1(
         ));
     }
     let consumers = route_consumer_groups(&g.svc, &row.key_uid, None).await?;
+    // The supervisor of each node deletes the cursor topic once its pumps
+    // have ended (a pump that still runs would write to it again), like the
+    // consumer groups above.
+    let (svc, org, id) = (g.svc.clone(), g.org_id.clone(), bridge_id.clone());
+    let cursor_removed = run_blocking(move || {
+        svc.has_bridge_cursor(&org, &id)
+            .map_err(|e| db_err("bridge cursor topic", anyhow::anyhow!("{e}")))
+    })
+    .await?;
     let (ctx2, g2) = (ctx.clone(), g.clone());
     let removal = run_blocking(move || {
         store::delete_bridge(
@@ -1276,6 +1431,7 @@ pub(super) async fn bridge_delete_v1(
             policies_removed: u32::try_from(removal.policies_removed).unwrap_or(u32::MAX),
             key_kept: removal.key_kept,
             consumers_removed: consumers,
+            cursor_removed,
         },
     })
 }
@@ -1587,11 +1743,10 @@ pub(super) async fn bridge_status_v1(
         let row = load_row(&ctx2, &g2, &bridge_id)?;
         let read = read_status(&g2.svc, &g2.org_id, expected_reporters(&ctx2, &g2));
         let now = bus::now_ms();
-        let mut status: Vec<BusBridgeNodeStatusWire> = read
-            .snapshots
-            .iter()
-            .filter(|s| s.bridge_id == bridge_id)
-            .map(|s| node_status_wire(&ctx2, s, now))
+        let own = || read.snapshots.iter().filter(|s| s.bridge_id == bridge_id);
+        let reset_names = reset_labels(&ctx2, &g2, own())?;
+        let mut status: Vec<BusBridgeNodeStatusWire> = own()
+            .map(|s| node_status_wire(&ctx2, s, now, &reset_names))
             .collect();
         status.sort_by(|a, b| (!a.is_local, &a.node_id).cmp(&(!b.is_local, &b.node_id)));
         let history = if include_history {

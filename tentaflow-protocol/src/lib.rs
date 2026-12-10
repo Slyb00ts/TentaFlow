@@ -73,11 +73,11 @@ pub use bus::{
     BusTopicStatsWire, BusTopicSummaryWire,
 };
 pub use bus::{
-    BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeErrorWire,
-    BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
+    BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeCursorResetWire, BusBridgeDetailWire,
+    BusBridgeErrorWire, BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
     BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
-    BusBridgeSecretInputWire, BusBridgeSecretValue, BusBridgeSecretWire, BusBridgeSummaryWire,
-    BusBridgeTestStepWire,
+    BusBridgeSecretInputWire, BusBridgeSecretValue, BusBridgeSecretWire,
+    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
 };
 pub use camera::{
     CameraAddOnvifRequest, CameraAddOnvifResponse, CameraAdminPayload, CameraDetectionsFrame,

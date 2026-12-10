@@ -426,6 +426,10 @@ wgpu = { workspace = true, default-features = true }
 # TentaBus MQTT bridge driver (bus/bridge/mqtt.rs). `use-rustls-no-provider`: every
 # TLS config is built by bus/bridge/tls.rs with the `ring` provider, never aws-lc.
 rumqttc = { workspace = true, features = ["use-rustls-no-provider"] }
+# TentaBus Kafka bridge driver (bus/bridge/kafka/). Vendored with the patches P1-P8 listed in
+# vendor/crates/rskafka/PATCHES.md. TLS is the `ring` provider (a rustls config built by
+# bus/bridge/tls.rs is passed in); no socks5; lz4 is the pure Rust lz4_flex (patch P6).
+rskafka = { workspace = true, features = ["compression-gzip", "compression-lz4", "compression-snappy", "compression-zstd", "transport-tls"] }
 # System trust roots for bridge TLS (`tls.mode = server` without a custom CA).
 rustls-native-certs = { workspace = true }
 # TentaBus AMQP 0-9-1 bridge driver (bus/bridge/amqp.rs). The features come from

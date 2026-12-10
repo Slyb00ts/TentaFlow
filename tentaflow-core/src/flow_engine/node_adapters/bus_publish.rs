@@ -233,6 +233,7 @@ impl NodeAdapter for BusPublishNodeAdapter {
             payload,
             timestamp_ms: chrono::Utc::now().timestamp_millis(),
             schema_id: 0,
+            seq: None,
         };
         let batch = PublishBatch {
             partition: None,
@@ -374,6 +375,7 @@ mod tests {
             partitions: Vec::new(),
             schema_rejected: 0,
             schema_dropped: 1,
+            fenced: 0,
         };
         record_publish_outcome(&mut out, &dropped);
         assert_eq!(out.meta["bus_publish_schema_dropped"], serde_json::json!(1));

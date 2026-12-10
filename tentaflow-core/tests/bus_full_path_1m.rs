@@ -232,6 +232,7 @@ fn make_record(producer: usize, seq: usize) -> PublishRecord {
         payload: make_payload(producer, seq),
         timestamp_ms: now_ms(),
         schema_id: 0,
+        seq: None,
     }
 }
 

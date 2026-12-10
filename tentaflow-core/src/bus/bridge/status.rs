@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::DbPool;
 
-use super::driver::ErrorScope;
+use super::cursor_store::CursorReset;
+use super::driver::{ErrorScope, SourcePosition};
 use super::metrics::BridgeLedger;
 use super::model::RouteDirection;
 
@@ -106,6 +107,12 @@ pub struct PumpStats {
     pub rejected: AtomicU64,
     pub loop_dropped: AtomicU64,
     pub dropped: AtomicU64,
+    /// In messages acknowledged without a write because their source stream
+    /// was moved to a newer epoch after they were read (a stale position).
+    pub fenced: AtomicU64,
+    /// In messages acknowledged without a write because the topic already had
+    /// them (a replay after a restart, per source number).
+    pub deduplicated: AtomicU64,
     pub gap_msgs: AtomicU64,
     pub inflight_bytes: AtomicU64,
     pub lag: AtomicU64,
@@ -113,6 +120,14 @@ pub struct PumpStats {
     /// yet (0: none). The age of that record is the out lag in seconds.
     pub head_ms: AtomicI64,
     pub last_ok_ms: AtomicI64,
+    /// How far an in route has read each partition of its source (sources
+    /// that keep a log); `lag` is what is left of it.
+    positions: parking_lot::Mutex<Vec<SourcePosition>>,
+    /// The last time an administrator moved the read position of the route.
+    cursor_reset: parking_lot::Mutex<Option<CursorReset>>,
+    /// The epoch of the last cursor session the route read under (0: none
+    /// yet): what a move of the read position has to go above.
+    session_epoch: AtomicU64,
     cell: parking_lot::Mutex<StateCell>,
     /// Set for the stats of a supervised pump: when the last owner lets go,
     /// the totals move into the ledger so the exported counters never fall.
@@ -173,12 +188,17 @@ impl PumpStats {
             errors: AtomicU64::new(0),
             rejected: AtomicU64::new(0),
             loop_dropped: AtomicU64::new(0),
+            fenced: AtomicU64::new(0),
+            deduplicated: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             gap_msgs: AtomicU64::new(0),
             inflight_bytes: AtomicU64::new(0),
             lag: AtomicU64::new(0),
             head_ms: AtomicI64::new(0),
             last_ok_ms: AtomicI64::new(0),
+            positions: parking_lot::Mutex::new(Vec::new()),
+            cursor_reset: parking_lot::Mutex::new(None),
+            session_epoch: AtomicU64::new(0),
             cell: parking_lot::Mutex::new(StateCell {
                 state: BridgeState::Idle,
                 since_ms: now_ms,
@@ -194,7 +214,16 @@ impl PumpStats {
     /// the old pump (its backlog, what it had in flight, its last state)
     /// does not.
     pub fn restart(&self, now_ms: i64) {
-        self.lag.store(0, Ordering::Relaxed);
+        // The backlog of a pump is its own, except what a source that keeps
+        // a log last said of it: a route that is down does not read, so
+        // that backlog does not go away, and showing none would hide it.
+        let kept: u64 = self
+            .positions
+            .lock()
+            .iter()
+            .map(SourcePosition::behind)
+            .sum();
+        self.lag.store(kept, Ordering::Relaxed);
         self.head_ms.store(0, Ordering::Relaxed);
         self.inflight_bytes.store(0, Ordering::Relaxed);
         let mut cell = self.cell.lock();
@@ -239,6 +268,21 @@ impl PumpStats {
         self.record(code, text, Some(scope), now_ms);
     }
 
+    /// A fault that goes on after the call that found it, shown as the last
+    /// error: counted when it first appears, and only shown again while it
+    /// stays.
+    pub fn hold_fault(&self, code: &str, text: &str, scope: ErrorScope, now_ms: i64) {
+        let shown = self
+            .cell
+            .lock()
+            .last_error
+            .as_ref()
+            .is_some_and(|last| last.code == code);
+        if !shown {
+            self.record_fault(code, text, scope, now_ms);
+        }
+    }
+
     fn record(&self, code: &str, text: &str, scope: Option<ErrorScope>, now_ms: i64) {
         self.errors.fetch_add(1, Ordering::Relaxed);
         let mut cell = self.cell.lock();
@@ -281,18 +325,58 @@ impl PumpStats {
         cell.error_scope = None;
     }
 
-    /// Messages the topic's retention removed before the pump read them: lost
-    /// for good. Counted in `gap_msgs` (never in `errors`, which are retried)
-    /// and shown as the last error `offset_gap`.
-    pub fn note_data_gap(&self, skipped: u64, text: &str, now_ms: i64) {
+    /// Messages the source's retention removed before the pump read them:
+    /// lost for good. Counted in `gap_msgs` (never in `errors`, which are
+    /// retried) and shown as the last error `code` (`offset_gap` for a
+    /// TentaBus topic, `source_gap` for an external log).
+    pub fn note_data_gap(&self, code: &str, skipped: u64, text: &str, now_ms: i64) {
         self.gap_msgs.fetch_add(skipped, Ordering::Relaxed);
         let mut cell = self.cell.lock();
         cell.last_error = Some(LastError {
-            code: "offset_gap".to_string(),
+            code: code.to_string(),
             text: clip(text),
             ms: now_ms,
         });
         cell.error_scope = None;
+    }
+
+    /// What the source of an in route says of how far it has been read. The
+    /// backlog (`lag`) is what the source holds beyond those positions.
+    pub fn set_source_positions(&self, positions: Vec<SourcePosition>) {
+        self.lag.store(
+            positions.iter().map(SourcePosition::behind).sum(),
+            Ordering::Relaxed,
+        );
+        *self.positions.lock() = positions;
+    }
+
+    /// The epoch of the cursor session the route reads under; a route with
+    /// none now keeps the last one it had.
+    pub fn set_session_epoch(&self, epoch: u32) {
+        if epoch > 0 {
+            self.session_epoch
+                .store(u64::from(epoch), Ordering::Relaxed);
+        }
+    }
+
+    pub fn session_epoch(&self) -> u32 {
+        u32::try_from(self.session_epoch.load(Ordering::Relaxed)).unwrap_or(u32::MAX)
+    }
+
+    pub fn source_positions(&self) -> Vec<SourcePosition> {
+        self.positions.lock().clone()
+    }
+
+    /// What the source says of the last manual move of the read position. A
+    /// route that has no session now keeps what it showed last.
+    pub fn set_cursor_reset(&self, reset: Option<CursorReset>) {
+        if reset.is_some() {
+            *self.cursor_reset.lock() = reset;
+        }
+    }
+
+    pub fn cursor_reset(&self) -> Option<CursorReset> {
+        self.cursor_reset.lock().clone()
     }
 
     pub fn record_ok(&self, msgs: u64, bytes: u64, now_ms: i64) {
@@ -322,11 +406,28 @@ pub struct RouteSnapshot {
     pub rejected: u64,
     pub dropped: u64,
     pub loop_dropped: u64,
+    /// `PumpStats::fenced`; absent from a snapshot of a node that predates it.
+    #[serde(default)]
+    pub fenced: u64,
+    /// `PumpStats::deduplicated`; absent from a snapshot of a node that
+    /// predates it.
+    #[serde(default)]
+    pub deduplicated: u64,
     pub gap_msgs: u64,
     pub inflight_bytes: u64,
     pub last_ok_ms: i64,
     #[serde(default)]
     pub last_error: Option<LastError>,
+    /// How far an in route has read each partition of its source.
+    #[serde(default)]
+    pub source_positions: Vec<SourcePosition>,
+    /// The last time an administrator moved the read position (who, when,
+    /// where to).
+    #[serde(default)]
+    pub cursor_reset: Option<CursorReset>,
+    /// The epoch of the cursor session of the route (0: none yet).
+    #[serde(default)]
+    pub session_epoch: u32,
 }
 
 /// A detail the UI translates: a stable `code` and the `key=value` facts it
@@ -427,10 +528,15 @@ pub fn route_snapshot(
         rejected,
         dropped,
         loop_dropped,
+        fenced: stats.map_or(0, |s| load(&s.fenced)),
+        deduplicated: stats.map_or(0, |s| load(&s.deduplicated)),
         gap_msgs: gap,
         inflight_bytes: inflight,
         last_ok_ms: stats.map_or(0, |s| s.last_ok_ms.load(Ordering::Relaxed)),
         last_error: stats.and_then(|s| s.last_error()),
+        source_positions: stats.map(|s| s.source_positions()).unwrap_or_default(),
+        cursor_reset: stats.and_then(|s| s.cursor_reset()),
+        session_epoch: stats.map_or(0, PumpStats::session_epoch),
     }
 }
 

@@ -15,11 +15,10 @@
 //     bridge, so what a test asserts is what a foreign client sees;
 //   * payload helpers that make a message id out of (partition, sequence).
 //
-// AMQP lives in its own section at the end (`AmqpBrokers`, `BridgeDef::amqp`,
-// `AmqpTap`, `amqp_feed`): a test of one protocol needs only that protocol's
-// broker. Adding Kafka later: a `Kafka*` section the same way, a factory in the
-// `KindRouter` of `Rig::supervisor_with`, a `BridgeDef::<kind>` constructor; the
-// rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
+// AMQP and Kafka live in their own sections at the end (`AmqpBrokers`,
+// `BridgeDef::amqp`, `AmqpTap`, `amqp_feed`; `KafkaBrokers`, `BridgeDef::kafka`,
+// `KafkaBrokers::read_all`): a test of one protocol needs only that protocol's
+// broker. The rest (`Rig`, payloads, readers, chaos helpers) does not name a protocol.
 // =============================================================================
 #![allow(dead_code, clippy::too_many_arguments)]
 
@@ -38,6 +37,7 @@ use serde_json::{json, Map, Value};
 use tentaflow_core::auth::actor::ActorKind;
 use tentaflow_core::bus::bridge::amqp::AmqpDriverFactory;
 use tentaflow_core::bus::bridge::backoff::SystemClock;
+use tentaflow_core::bus::bridge::kafka::KafkaDriverFactory;
 use tentaflow_core::bus::bridge::model::{
     BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection,
 };
@@ -228,7 +228,7 @@ pub fn wait_listening(addr: &Addr, within: Duration) {
 
 pub struct Toxiproxy {
     api: String,
-    /// The proxy of `toxiproxy.json` the toxics apply to (`mqtt` or `amqp`).
+    /// The proxy of `toxiproxy.json` the toxics apply to (`mqtt`, `amqp` or `kafka`).
     proxy: &'static str,
     http: reqwest::Client,
 }
@@ -241,6 +241,11 @@ impl Toxiproxy {
     /// The proxy in front of RabbitMQ.
     pub fn amqp(b: &AmqpBrokers) -> Self {
         Self::for_proxy(b.toxiproxy_api.clone(), "amqp")
+    }
+
+    /// The proxy in front of the PROXIED listener of the Kafka test broker.
+    pub fn kafka(b: &KafkaBrokers) -> Self {
+        Self::for_proxy(b.toxiproxy_api.clone(), "kafka")
     }
 
     fn for_proxy(api: Option<String>, proxy: &'static str) -> Self {
@@ -604,6 +609,7 @@ impl Rig {
                     payload: payload(partition, seq, size),
                     timestamp_ms: now_ms(),
                     schema_id: 0,
+                    seq: None,
                 })
                 .collect();
             // The bus meters publishers: a fast machine hits the quota and is
@@ -844,11 +850,30 @@ impl Rig {
     }
 
     pub fn supervisor_with(&self, config: SupervisorConfig) -> Arc<BridgeSupervisor> {
+        self.supervisor_using(config, KafkaDriverFactory::new())
+    }
+
+    /// A supervisor whose Kafka in routes stop as a crash does: the position
+    /// written when the route opened is all that is left, so the next session
+    /// certainly reads again what the first one wrote.
+    pub fn supervisor_with_crash_stops(&self) -> Arc<BridgeSupervisor> {
+        self.supervisor_using(
+            gate_supervisor_config(),
+            KafkaDriverFactory::with_crash_stops(),
+        )
+    }
+
+    fn supervisor_using(
+        &self,
+        config: SupervisorConfig,
+        kafka: KafkaDriverFactory,
+    ) -> Arc<BridgeSupervisor> {
         let sup = BridgeSupervisor::new(
             self.svc.clone(),
             Arc::new(KindRouter::new(vec![
                 (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
                 (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
+                (BridgeKind::Kafka, Arc::new(kafka)),
             ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),
@@ -2446,4 +2471,417 @@ pub async fn amqp_feed(
         })
         .collect();
     amqp_publish(b, queue, messages).await;
+}
+
+// ---------------------------------------------------------------------------
+// Kafka: where the brokers are, and what landed in them
+// ---------------------------------------------------------------------------
+
+/// How the chaos tests stop, freeze and kill a Kafka broker
+/// (`TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KafkaControl {
+    /// `docker stop/pause/kill` on the containers of `KafkaBrokers::containers`.
+    Docker,
+    /// `kill -9`, `kill -STOP/-CONT` on the pid in `pid_dir/broker-<node id>.pid`;
+    /// `ctl_dir/start-<node id>.sh` starts a stopped broker again.
+    Signal,
+}
+
+/// What `scripts/bus-bridge-gates.sh` (docker) or `scripts/bridges/with-kafka.sh`
+/// (a native broker) exports (`TENTAFLOW_BRIDGE_TEST_KAFKA_*`). Separate from
+/// `Brokers` so a test of one protocol does not need the other's broker. Users
+/// and rights are in `tests/bridges/kafka/users.conf`.
+#[derive(Debug, Clone)]
+pub struct KafkaBrokers {
+    /// PLAINTEXT listener: no login, the trusted admin channel (User:ANONYMOUS).
+    pub plain: Addr,
+    /// SASL_PLAINTEXT: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512.
+    pub sasl: Option<Addr>,
+    /// SASL_SSL: PLAIN and SCRAM-SHA-512 (SCRAM-SHA-256 is not enabled there).
+    pub sasl_ssl: Option<Addr>,
+    /// SSL with a required client certificate (mTLS; the CN is the user).
+    pub ssl: Option<Addr>,
+    /// The SASL listener behind toxiproxy (docker only).
+    pub proxy: Option<Addr>,
+    /// The brokers of the `kafka3` profile (or `--cluster3`), PLAINTEXT.
+    pub cluster: Vec<Addr>,
+    /// `tf`: read, write, describe, create, delete on `tf-*`.
+    pub user: String,
+    pub pass: String,
+    /// `ro`: read only.
+    pub ro_user: String,
+    pub ro_pass: String,
+    /// `admin`: super user.
+    pub admin_user: String,
+    pub admin_pass: String,
+    /// The user a certificate with CN `tf-bridge-client` is mapped to.
+    pub mtls_user: String,
+    pub toxiproxy_api: Option<String>,
+    pub control: KafkaControl,
+    /// Docker container of the single broker.
+    pub container: Option<String>,
+    /// Docker containers of the cluster's brokers, in the order of `cluster`.
+    pub containers: Vec<String>,
+    pub pid_dir: Option<PathBuf>,
+    pub ctl_dir: Option<PathBuf>,
+    /// Directory of the Kafka CLI tools on a native broker (`kafka-topics.sh`).
+    pub bin: Option<PathBuf>,
+    pub cert_dir: Option<PathBuf>,
+}
+
+pub fn kafka_brokers() -> KafkaBrokers {
+    let plain = var("TENTAFLOW_BRIDGE_TEST_KAFKA_URL").unwrap_or_else(|| {
+        panic!(
+            "TENTAFLOW_BRIDGE_TEST_KAFKA_URL is not set; run these tests through \
+             scripts/bus-bridge-gates.sh (it starts tests/bridges/docker-compose.yml) \
+             or scripts/bridges/with-kafka.sh"
+        )
+    });
+    let addr = |name: &str| var(name).map(|u| Addr::parse(&u));
+    let text = |name: &str, default: &str| var(name).unwrap_or_else(|| default.to_string());
+    let list = |name: &str| -> Vec<String> {
+        var(name)
+            .map(|v| {
+                v.split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let control = match var("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL").as_deref() {
+        Some("signal") => KafkaControl::Signal,
+        Some("docker") | None => KafkaControl::Docker,
+        Some(other) => {
+            panic!("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTROL must be docker or signal, not '{other}'")
+        }
+    };
+    KafkaBrokers {
+        plain: Addr::parse(&plain),
+        sasl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_URL"),
+        sasl_ssl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_SSL_URL"),
+        ssl: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_SSL_URL"),
+        proxy: addr("TENTAFLOW_BRIDGE_TEST_KAFKA_PROXY_URL"),
+        cluster: list("TENTAFLOW_BRIDGE_TEST_KAFKA_CLUSTER_URLS")
+            .iter()
+            .map(|u| Addr::parse(u))
+            .collect(),
+        user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_USER", "tf"),
+        pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_PASS", "tfpass"),
+        ro_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_RO_USER", "ro"),
+        ro_pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_RO_PASS", "ropass"),
+        admin_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_USER", "admin"),
+        admin_pass: text("TENTAFLOW_BRIDGE_TEST_KAFKA_ADMIN_PASS", "adminpass"),
+        mtls_user: text("TENTAFLOW_BRIDGE_TEST_KAFKA_MTLS_USER", "tf-bridge-client"),
+        toxiproxy_api: var("TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API"),
+        control,
+        container: var("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINER"),
+        containers: list("TENTAFLOW_BRIDGE_TEST_KAFKA_CONTAINERS"),
+        pid_dir: var("TENTAFLOW_BRIDGE_TEST_KAFKA_PID_DIR").map(PathBuf::from),
+        ctl_dir: var("TENTAFLOW_BRIDGE_TEST_KAFKA_CTL_DIR").map(PathBuf::from),
+        bin: var("TENTAFLOW_BRIDGE_TEST_KAFKA_BIN").map(PathBuf::from),
+        cert_dir: var("TENTAFLOW_BRIDGE_TEST_CERT_DIR").map(PathBuf::from),
+    }
+}
+
+impl KafkaBrokers {
+    pub fn need<'a>(what: &str, value: &'a Option<Addr>) -> &'a Addr {
+        value
+            .as_ref()
+            .unwrap_or_else(|| panic!("the Kafka {what} listener is not configured"))
+    }
+
+    pub fn cert(&self, file: &str) -> String {
+        let dir = self
+            .cert_dir
+            .as_ref()
+            .expect("TENTAFLOW_BRIDGE_TEST_CERT_DIR is not set");
+        std::fs::read_to_string(dir.join(file))
+            .unwrap_or_else(|e| panic!("certificate file {file}: {e}"))
+    }
+}
+
+/// A record read back from a Kafka topic.
+#[derive(Debug, Clone)]
+pub struct KafkaRecord {
+    pub partition: i32,
+    pub offset: i64,
+    pub key: Option<Vec<u8>>,
+    pub value: Vec<u8>,
+    pub headers: BTreeMap<String, Vec<u8>>,
+}
+
+impl KafkaRecord {
+    pub fn header(&self, name: &str) -> Option<&[u8]> {
+        self.headers.get(name).map(Vec::as_slice)
+    }
+}
+
+impl KafkaBrokers {
+    /// A plain client of the PLAINTEXT listener (the admin channel).
+    pub async fn client(&self) -> rskafka::client::Client {
+        rskafka::client::ClientBuilder::new(vec![self.plain.hostport()])
+            .build()
+            .await
+            .expect("kafka client")
+    }
+
+    /// Runs a Kafka tool (`kafka-topics`, `kafka-console-producer`) against the
+    /// PLAINTEXT listener, on the host (`bin`) or in the broker's container,
+    /// with `input` on its standard input. Returns what it printed.
+    pub fn tool(&self, tool: &str, args: &[String], input: Option<&str>) -> std::process::Output {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut command = if let Some(bin) = &self.bin {
+            let mut command = Command::new(bin.join(format!("{tool}.sh")));
+            command
+                .args(args)
+                .args(["--bootstrap-server", &self.plain.hostport()]);
+            command
+        } else if let Some(container) = &self.container {
+            let mut command = Command::new("docker");
+            command
+                .args([
+                    "exec",
+                    "-i",
+                    container,
+                    &format!("/opt/kafka/bin/{tool}.sh"),
+                ])
+                .args(args)
+                .args([
+                    "--bootstrap-server",
+                    &format!("localhost:{}", self.plain.port),
+                ]);
+            command
+        } else {
+            panic!("no Kafka tools: TENTAFLOW_BRIDGE_TEST_KAFKA_BIN or _CONTAINER is not set")
+        };
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("run {tool}: {e}"));
+        let mut stdin = child.stdin.take().expect("stdin");
+        if let Some(input) = input {
+            stdin
+                .write_all(input.as_bytes())
+                .expect("write to the tool");
+        }
+        drop(stdin);
+        let output = child.wait_with_output().expect("wait for the tool");
+        assert!(
+            output.status.success(),
+            "{tool} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
+    /// Makes a topic of `partitions` with the topic `configs` (`key=value`),
+    /// through the Kafka tools: the client library cannot set topic configs.
+    pub fn create_topic(&self, name: &str, partitions: u32, configs: &[&str]) {
+        let mut args: Vec<String> = ["--create", "--topic", name, "--replication-factor", "1"]
+            .map(String::from)
+            .into();
+        args.extend(["--partitions".to_string(), partitions.to_string()]);
+        for config in configs {
+            args.extend(["--config".to_string(), (*config).to_string()]);
+        }
+        self.tool("kafka-topics", &args, None);
+    }
+
+    /// Writes `key:value` lines to `topic` with the producer of the Kafka
+    /// tools, that is with the partitioner of the Java client.
+    pub fn java_produce(&self, topic: &str, lines: &[String]) {
+        let args: Vec<String> = [
+            "--topic",
+            topic,
+            "--property",
+            "parse.key=true",
+            "--property",
+            "key.separator=:",
+        ]
+        .map(String::from)
+        .into();
+        self.tool("kafka-console-producer", &args, Some(&lines.join("\n")));
+    }
+
+    /// Writes the payloads `payload(partition, n, size)` for `numbers` to one
+    /// partition of `topic`, in order, with the client library.
+    pub async fn produce(
+        &self,
+        topic: &str,
+        partition: i32,
+        numbers: std::ops::Range<u64>,
+        size: usize,
+    ) {
+        use rskafka::client::partition::{Compression, UnknownTopicHandling};
+        let client = self.client().await;
+        let writer = client
+            .partition_client(topic, partition, UnknownTopicHandling::Retry)
+            .await
+            .expect("partition client");
+        let records: Vec<rskafka::record::Record> = numbers
+            .map(|n| rskafka::record::Record {
+                key: Some(b"k".to_vec()),
+                value: Some(payload(partition as u32, n, size).to_vec()),
+                headers: BTreeMap::new(),
+                timestamp: rskafka::chrono::Utc::now(),
+            })
+            .collect();
+        for chunk in records.chunks(500) {
+            writer
+                .produce(chunk.to_vec(), Compression::NoCompression)
+                .await
+                .expect("produce");
+        }
+    }
+
+    /// Deletes the records of a partition before `offset` (the retention of a
+    /// broker that passed them), with `kafka-delete-records`.
+    pub fn delete_records_before(&self, topic: &str, partition: i32, offset: i64) {
+        let file = std::env::temp_dir().join(format!("tf-delete-{}.json", uuid::Uuid::new_v4()));
+        std::fs::write(
+            &file,
+            json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
+                .to_string(),
+        )
+        .expect("offsets file");
+        let args = vec!["--offset-json-file".to_string(), file.display().to_string()];
+        self.tool("kafka-delete-records", &args, None);
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// The names of the topics of the cluster.
+    pub async fn topic_names(&self) -> Vec<String> {
+        let client = self.client().await;
+        client
+            .list_topics()
+            .await
+            .expect("list topics")
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    /// Everything in `topic` (every partition, from the start to the end as it
+    /// is now), partition by partition, in log order. Empty for a topic that
+    /// does not exist.
+    pub async fn read_all(&self, topic: &str) -> Vec<KafkaRecord> {
+        use rskafka::client::partition::{OffsetAt, UnknownTopicHandling};
+        let client = self.client().await;
+        let Some(listed) = client
+            .list_topics()
+            .await
+            .expect("list topics")
+            .into_iter()
+            .find(|t| t.name == topic)
+        else {
+            return Vec::new();
+        };
+        let mut records = Vec::new();
+        for partition in listed.partitions {
+            let reader = client
+                .partition_client(topic, partition, UnknownTopicHandling::Retry)
+                .await
+                .expect("partition client");
+            let end = reader
+                .get_offset(OffsetAt::Latest)
+                .await
+                .expect("end offset");
+            let mut next = reader
+                .get_offset(OffsetAt::Earliest)
+                .await
+                .expect("start offset");
+            while next < end {
+                let (batch, _) = reader
+                    .fetch_records(next, 1..16 * 1024 * 1024, 500)
+                    .await
+                    .expect("fetch");
+                for fetched in batch {
+                    next = fetched.offset + 1;
+                    records.push(KafkaRecord {
+                        partition,
+                        offset: fetched.offset,
+                        key: fetched.record.key,
+                        value: fetched.record.value.unwrap_or_default(),
+                        headers: fetched.record.headers,
+                    });
+                }
+            }
+        }
+        records
+    }
+
+    /// Waits until `topic` holds `count` records and returns them.
+    pub async fn wait_records(
+        &self,
+        topic: &str,
+        count: usize,
+        within: Duration,
+    ) -> Vec<KafkaRecord> {
+        let started = Instant::now();
+        loop {
+            let records = self.read_all(topic).await;
+            if records.len() >= count || started.elapsed() > within {
+                return records;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
+impl BridgeDef {
+    /// A Kafka bridge (`kind=kafka`, SUM/tentabus/PLAN-M5-MOSTKI.md 18.8) with
+    /// `addr` as its only bootstrap host. `mechanism` is the `auth.mechanism`:
+    /// `none` sends no user, the others log in as the gate user `tf` (a TLS
+    /// listener also needs `.tls(..)`, a mutual one `{"mode": "mutual", ..}`).
+    pub fn kafka(name: &str, b: &KafkaBrokers, addr: &Addr, mechanism: &str) -> Self {
+        let (auth, secrets) = if mechanism == "none" {
+            (json!({"mechanism": "none"}), Vec::new())
+        } else {
+            (
+                json!({"mechanism": mechanism, "username": b.user}),
+                vec![("password".to_string(), b.pass.clone())],
+            )
+        };
+        Self {
+            kind: BridgeKind::Kafka,
+            name: name.to_string(),
+            endpoint: json!({"hosts": [addr.hostport()]}),
+            tls: Value::Null,
+            auth,
+            limits: Value::Null,
+            routes: Vec::new(),
+            secrets,
+        }
+    }
+}
+
+impl RouteDef {
+    /// TentaBus `topic` to the Kafka `kafka_topic` (partitioner `key`).
+    pub fn kafka_out(topic: &str, kafka_topic: &str) -> Self {
+        Self {
+            direction: RouteDirection::Out,
+            topic: topic.to_string(),
+            external: json!({"topic": kafka_topic}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+
+    /// The Kafka `topics` to the TentaBus `topic`, starting at `latest`.
+    pub fn kafka_in(topic: &str, kafka_topics: &[&str]) -> Self {
+        Self {
+            direction: RouteDirection::In,
+            topic: topic.to_string(),
+            external: json!({"topics": kafka_topics}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
 }

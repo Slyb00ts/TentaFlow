@@ -2564,6 +2564,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Bp::BridgeTestResponse { .. } => "BusBridgeTestResponse",
                 Bp::BridgeKeySetActiveRequest { .. } => "BusBridgeKeySetActiveRequest",
                 Bp::BridgeKeySetActiveResponse { .. } => "BusBridgeKeySetActiveResponse",
+                Bp::BridgeCursorResetRequest { .. } => "BusBridgeCursorResetRequest",
+                Bp::BridgeCursorResetResponse { .. } => "BusBridgeCursorResetResponse",
             }
         }
         MessageBody::TentaNasBody(p) => {

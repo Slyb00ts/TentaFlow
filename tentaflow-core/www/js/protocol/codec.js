@@ -13320,6 +13320,24 @@ export const encode = {
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+
+  /**
+   * BusPayload::BridgeCursorResetRequest (bus.bridge + org Admin) - moves the read position of an `in` route of a Kafka bridge, all its partitions at once. payload: { instanceId, bridgeId, routeId, to: 'earliest' | 'latest' | 'timestamp', atMs } (atMs, in ms, only with 'timestamp'). Answers { routeId, epoch, positions: [{ topic, partition, nextOffset, highWatermark, lastTsMs }] }. Refused with bus.bridge_cursor_unreachable when Kafka cannot be reached (nothing is moved). The status of the route then carries sourcePositions and cursorReset { atMs, userLabel, to }.
+   */
+  busBridgeCursorResetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const to = encode._busBridgeRequired(payload, 'to');
+    const atMs = payload.atMs ?? payload.at_ms ?? null;
+    if (to === 'timestamp' && (atMs == null || !Number.isFinite(Number(atMs)))) throw new Error('busBridgeCursorResetRequest: atMs is required for a move to a time');
+    const body = requests.encodeBusBridgeCursorResetRequest(
+      encode._busInstanceId(payload),
+      encode._busBridgeRequired(payload, 'bridgeId'),
+      encode._busBridgeRequired(payload, 'routeId'),
+      to,
+      to === 'timestamp' ? Number(atMs) : null,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
 };
 
 // =============================================================================

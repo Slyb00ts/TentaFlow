@@ -1,0 +1,122 @@
+use crate::protocol::messages::MetadataResponseBroker;
+use parking_lot::RwLock;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::fmt::{Display, Formatter};
+use tracing::info;
+
+#[derive(Debug, Default)]
+pub struct BrokerTopology {
+    /// Brokers keyed by broker ID
+    topology: RwLock<HashMap<i32, Broker>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Broker {
+    /// broker ID from the topology metadata
+    pub id: i32,
+    // TentaFlow patch P9: public so that `Client::brokers` can report them.
+    pub host: String,
+    pub port: i32,
+}
+
+impl Display for Broker {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        // TentaFlow patch P2: an IPv6 literal from the metadata is written as `[v6]:port`.
+        if self.host.contains(':') && !self.host.starts_with('[') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
+
+impl<'a> From<&'a MetadataResponseBroker> for Broker {
+    fn from(b: &'a MetadataResponseBroker) -> Self {
+        Self {
+            id: b.node_id.0,
+            host: b.host.0.clone(),
+            port: b.port.0,
+        }
+    }
+}
+
+impl BrokerTopology {
+    pub fn is_empty(&self) -> bool {
+        self.topology.read().is_empty()
+    }
+
+    /// Returns the broker for the provided broker ID
+    pub async fn get_broker(&self, broker_id: i32) -> Option<Broker> {
+        self.topology.read().get(&broker_id).cloned()
+    }
+
+    /// Returns a list of all brokers
+    pub fn get_brokers(&self) -> Vec<Broker> {
+        self.topology.read().values().cloned().collect()
+    }
+
+    /// Updates with the provided broker metadata
+    pub fn update(&self, brokers: &[MetadataResponseBroker]) {
+        let mut topology = self.topology.write();
+        for broker in brokers {
+            match topology.entry(broker.node_id.0) {
+                Entry::Occupied(mut o) => {
+                    let current = o.get_mut();
+                    if current.host != broker.host.0 || current.port != broker.port.0 {
+                        let new = Broker::from(broker);
+                        info!(
+                            broker=broker.node_id.0,
+                            current=%current,
+                            new=%new,
+                            "Broker update",
+                        );
+                        *current = new;
+                    }
+                }
+                Entry::Vacant(v) => {
+                    let new = Broker::from(broker);
+                    info!(
+                        broker=broker.node_id.0,
+                        new=%new,
+                        "New broker",
+                    );
+                    v.insert(new);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::primitives::{Int32, String_};
+
+    fn broker(host: &str) -> Broker {
+        Broker::from(&MetadataResponseBroker {
+            node_id: Int32(1),
+            host: String_(host.to_owned()),
+            port: Int32(9093),
+            rack: None,
+        })
+    }
+
+    // TentaFlow patch P2 tests.
+
+    #[test]
+    fn display_brackets_ipv6_literals() {
+        assert_eq!(broker("2001:db8::1").to_string(), "[2001:db8::1]:9093");
+        assert_eq!(broker("::1").to_string(), "[::1]:9093");
+    }
+
+    #[test]
+    fn display_keeps_names_and_ipv4_and_bracketed_hosts() {
+        assert_eq!(
+            broker("kafka-1.example").to_string(),
+            "kafka-1.example:9093"
+        );
+        assert_eq!(broker("10.1.2.3").to_string(), "10.1.2.3:9093");
+        assert_eq!(broker("[::1]").to_string(), "[::1]:9093");
+    }
+}

@@ -455,6 +455,7 @@ pub fn map_out(
     Ok(OutMessage {
         destination,
         key,
+        partition: i32::try_from(record.partition).unwrap_or(i32::MAX),
         headers,
         payload: record.payload.clone(),
         content_type,
@@ -555,6 +556,7 @@ pub fn map_in(
         payload: message.payload.clone(),
         timestamp_ms: now_ms,
         schema_id: 0,
+        seq: None,
     }))
 }
 
@@ -586,6 +588,12 @@ mod tests {
     }
 
     #[test]
+    fn out_carries_the_tentabus_partition_of_the_record() {
+        let msg = map_out(&record(vec![]), &identity(), &RouteMapping::default()).unwrap();
+        assert_eq!(msg.partition, 2);
+    }
+
+    #[test]
     fn an_evaluation_error_never_quotes_payload_values() {
         // Adding a string to a number makes the interpreter quote both
         // operands in its own message.
@@ -611,6 +619,7 @@ mod tests {
                 .collect(),
             payload: Bytes::from_static(b"{}"),
             correlation_id: Some("corr-1".to_string()),
+            stream: None,
             token: AckToken(1),
         }
     }

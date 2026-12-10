@@ -522,7 +522,8 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
         mainline=error,\
         rumqttc::v5::state=error,\
         lapin=warn,\
-        lapin::returned_messages=error";
+        lapin::returned_messages=error,\
+        rskafka=warn";
     // `rumqttc::v5::state` warns "UnsubAck ... NoSubscriptionExisted" for every
     // wake-up UNSUBSCRIBE of the MQTT bridge (tf-wake/..., by design). Only
     // that module is lowered; the rest of rumqttc keeps its warnings.
@@ -538,6 +539,9 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
     // these directives are appended after RUST_LOG below, where they win.
     // lapin's info and debug lines (connection closed, channel created,
     // heartbeat) are not used by anything here.
+    // rskafka (the Kafka bridge) is held at `warn` the same way: its debug and
+    // trace lines carry the cluster metadata, the text of the SASL exchange
+    // and the positions of the records that are read.
     // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED

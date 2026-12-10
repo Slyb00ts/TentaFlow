@@ -19972,6 +19972,40 @@
       "sub": "Ma własny klucz i wszystkie trasy.",
       "title": "Mostek {name} jest gotowy"
     },
+    "cursor": {
+      "title": "Miejsce czytania tras z zewnątrz",
+      "sub": "Dokąd mostek doczytał w zewnętrznym topiku Kafki. Przesunięcie pozwala pominąć albo powtórzyć wiadomości, więc zapisuje się w dzienniku audytu.",
+      "none_mqtt": "W MQTT miejsce czytania pamięta pośrednik, nie mostek, więc nie ma czego przesuwać. Po przerwie pośrednik poda wiadomości, które czekały, jeśli sesja mostka jeszcze żyje.",
+      "none_amqp": "W RabbitMQ wiadomości czekają w kolejce, a mostek potwierdza je po zapisaniu. Miejsca czytania nie ma, można tylko opróżnić kolejkę po stronie RabbitMQ.",
+      "col_at": "Doczytane do",
+      "col_waiting": "Czeka w Kafce",
+      "moved_by": "przesunięte {when} ({user})",
+      "move": "Przesuń…",
+      "window_title": "Przesuń miejsce czytania: {name}",
+      "to": "Dokąd przesunąć",
+      "to_end": "Na koniec",
+      "to_end_desc": "Pomiń {count} wiadomości, które czekają w Kafce. Mostek zacznie od nowych, we wszystkich {partitions} partycjach.",
+      "to_start": "Na początek",
+      "to_start_desc": "Przeczytaj wszystko jeszcze raz od najstarszej wiadomości, która jeszcze jest w Kafce. Wiadomości, które już przyszły, wejdą do topiku drugi raz.",
+      "to_date": "Na wybraną datę",
+      "to_date_desc": "W każdej partycji zacznij od pierwszej wiadomości zapisanej w Kafce o podanej godzinie albo później. Pojedynczej partycji nie przesuwa się osobno, bo wiadomości trafiłyby do topiku w złej kolejności.",
+      "warn_title": "Przesunięcie wpływa na dane",
+      "warn_text": "Przesunięcie na początek powtórzy wiadomości w topiku {topic}, a na koniec je pominie. Tego nie da się cofnąć.",
+      "will": "mostek na chwilę zatrzyma trasę {route}, ustawi nowe miejsce i wznowi czytanie. Przesunięcie zapisze się w dzienniku audytu razem ze starym i nowym miejscem.",
+      "blocked_title": "Teraz nie da się przesunąć miejsca czytania",
+      "blocked_text": "Mostek nie jest połączony z Kafką. Bez połączenia nie może ustawić miejsca w partycjach. Popraw połączenie, a potem wróć tutaj.",
+      "blocked_note": "Przesunięcie jest zablokowane do czasu odzyskania połączenia",
+      "save": "Przesuń",
+      "done": "Przesunięto miejsce czytania trasy {route}.",
+      "err": {
+        "unreachable": "Nie udało się połączyć z Kafką, więc miejsca czytania nie przesunięto.",
+        "unavailable": "Nie można teraz odczytać zapisanego miejsca czytania, więc go nie przesunięto. Spróbuj za chwilę.",
+        "failed": "Nie udało się przesunąć miejsca czytania. Spróbuj ponownie.",
+        "conflict": "Ktoś przesunął to miejsce w tej samej chwili. Sprawdź nowe miejsce i spróbuj ponownie.",
+        "access_refused": "Kafka odmawia logowania mostkowi, więc miejsca czytania nie przesunięto. Popraw hasło w sekcji Połączenie."
+      },
+      "none_routes": "Ten mostek nie ma tras z zewnątrz, więc nie ma czego przesuwać."
+    },
     "delete": {
       "confirm": "Usuń mostek {name}",
       "everything": "Mostek {name} przestanie działać i zniknie.",
@@ -19983,7 +20017,8 @@
       "impact_topics": "Topiki i ich wiadomości zostają.",
       "irreversible": "Tego nie da się cofnąć.",
       "retype": "Aby potwierdzić, wpisz nazwę mostka:",
-      "title": "Usuń mostek {name}"
+      "title": "Usuń mostek {name}",
+      "cursor_kafka": "Zapamiętane miejsce czytania w Kafce przepadnie. Gdy utworzysz mostek od nowa, trasa z zewnątrz zacznie od miejsca, które wybierzesz, a nie tam, gdzie skończyła. Jeśli chcesz je zachować, wstrzymaj mostek zamiast go usuwać."
     },
     "denied": {
       "how": "Jak uzyskać dostęp",
@@ -20123,7 +20158,15 @@
         "requestTimeoutMs": "Czas na odpowiedź (ms)",
         "requestTimeoutMs_hint": "Od 1000 do 300000.",
         "sessionExpiryS": "Czas pamiętania sesji (s)",
-        "sessionExpiryS_hint": "Od 60 do 604800 sekund."
+        "sessionExpiryS_hint": "Od 60 do 604800 sekund.",
+        "batchBytes": "Największa paczka do jednej partycji (bajty)",
+        "batchBytes_hint": "Od 1024 do 16777216. Kafka domyślnie przyjmuje paczki do około 1 MB. Puste: 1000000.",
+        "metadataRefreshS": "Co ile sprawdzać układ klastra (s)",
+        "metadataRefreshS_hint": "Od 10 do 3600. Wtedy mostek zauważa nowe partycje i zmianę serwera prowadzącego. Puste: 60.",
+        "fetchMaxWaitMs": "Jak długo czekać na nowe wiadomości (ms)",
+        "fetchMaxWaitMs_hint": "Od 10 do 10000. Dłużej to mniej zapytań do Kafki przy małym ruchu, krócej to mniejsze opóźnienie. Puste: 500.",
+        "fetchMaxBytes": "Największa porcja z jednej partycji (bajty)",
+        "fetchMaxBytes_hint": "Od 65536 do 16777216. Tyle najwyżej mostek odbiera naraz z jednej partycji. Puste: 1048576."
       },
       "advanced": "Zaawansowane ustawienia połączenia",
       "ca": "Certyfikat urzędu (CA)",
@@ -20142,7 +20185,10 @@
         "port_invalid": "Port to liczba od 1 do 65535.",
         "range": "Liczba poza dozwolonym zakresem.",
         "username_empty": "Podaj login.",
-        "vhost_invalid": "Od 1 do 255 bajtów, bez znaków sterujących."
+        "vhost_invalid": "Od 1 do 255 bajtów, bez znaków sterujących.",
+        "host_invalid_kafka": "Wpisz sam adres, bez kafka://, loginu i ścieżki.",
+        "extra_host_invalid_kafka": "Wpisz sam adres, bez kafka://, loginu i ścieżki.",
+        "client_id_invalid": "Od 1 do 255 znaków: litery, cyfry, kropka, podkreślnik i minus."
       },
       "external_note": "Serwer rozpozna mostek po certyfikacie klienta z zabezpieczenia.",
       "extra_host": "Serwer zapasowy {n}",
@@ -20203,7 +20249,24 @@
         "1_2": "TLS 1.2 lub nowszy",
         "1_3": "Tylko TLS 1.3",
         "default": "Domyślnie (TLS 1.2 lub 1.3)"
-      }
+      },
+      "host_hint_kafka": "Sama nazwa lub adres IP jednego z serwerów Kafki, bez kafka:// i bez loginu. Resztę klastra mostek pozna od Kafki.",
+      "login_plain_kafka_desc": "Login i hasło (SASL PLAIN). Bez szyfrowania hasło idzie jawnym tekstem.",
+      "login_scram256_desc": "Login i hasło, ale hasło nie przechodzi przez sieć.",
+      "login_scram512_desc": "Jak SCRAM-SHA-256, z mocniejszym skrótem. Wybierz ten, który włączył administrator Kafki.",
+      "client_id": "Identyfikator klienta (client.id)",
+      "client_id_hint": "Pod tą nazwą administrator Kafki widzi mostek w logach i limitach. Puste: nazwa nadana przez TentaBus.",
+      "compression": "Kompresja wysyłanych wiadomości",
+      "compression_hint": "Dotyczy tras na zewnątrz. Wiadomości z Kafki mostek rozpakuje w każdym z tych formatów.",
+      "compression_opt": {
+        "none": "Bez kompresji",
+        "gzip": "gzip",
+        "snappy": "Snappy",
+        "lz4": "LZ4",
+        "zstd": "Zstandard (zstd)"
+      },
+      "login_scram256": "SCRAM-SHA-256",
+      "login_scram512": "SCRAM-SHA-512"
     },
     "integ": {
       "access": {
@@ -20285,7 +20348,8 @@
       "state": "Zmiana stanu",
       "test": "Sprawdzono połączenie",
       "unencrypted_confirmed": "Potwierdzono połączenie bez szyfrowania",
-      "update": "Zmieniono ustawienia"
+      "update": "Zmieniono ustawienia",
+      "cursor_reset": "Przesunięto miejsce czytania"
     },
     "journal_key": {
       "attempted": "próba: {value}",
@@ -20324,7 +20388,10 @@
       "ok": "udane",
       "out": "na zewnątrz",
       "skipped": "pominięty",
-      "yes": "tak"
+      "yes": "tak",
+      "earliest": "początek",
+      "latest": "koniec",
+      "timestamp": "wybraną datę"
     },
     "key_disable": {
       "audit": "Zapisze się w dzienniku audytu.",
@@ -20392,7 +20459,21 @@
       "topic": "Błąd topiku",
       "topic_missing": "Topik nie istnieje",
       "topic_not_authorized": "Serwer nie pozwala na to miejsce",
-      "vhost_not_allowed": "Brak dostępu do hosta wirtualnego"
+      "vhost_not_allowed": "Brak dostępu do hosta wirtualnego",
+      "topic_not_found": "Kafka nie ma takiego topiku",
+      "partition_not_found": "Topik nie ma takiej partycji",
+      "too_many_partitions": "Topik ma więcej partycji, niż trasa może czytać",
+      "source_gap": "Kafka usunęła wiadomości, zanim mostek je przeczytał",
+      "source_reset": "Miejsce czytania jest za końcem topiku Kafki (topik utworzony od nowa?)",
+      "cursor_lost": "Zapamiętane miejsce czytania przepadło",
+      "cursor_write": "Nie udało się zapisać miejsca czytania",
+      "sasl_mechanism": "Kafka nie przyjmuje wybranego sposobu logowania",
+      "clock_skew": "Kafka odrzuca czas wiadomości: zegar tego node’a jest przesunięty",
+      "topic_required": "Trasa nie ma topiku ani wyrażenia, które by go podało",
+      "invalid_topic_name": "Wyrażenie podało nazwę, która nie może być topikiem Kafki",
+      "cursor_read": "Nie udało się odczytać zapisanego miejsca czytania",
+      "epoch_regressed": "Zapisane miejsce czytania jest starsze niż to, z którego trasa już czyta. Wiadomości czekają w Kafce",
+      "stream_id_collision": "Dwie partycje Kafki dostały ten sam identyfikator strumienia w TentaBus. Trasa się zatrzymała"
     },
     "list": {
       "add": "Dodaj mostek",
@@ -20536,7 +20617,12 @@
         "routing_key_empty": "Przy giełdzie domyślnej podaj klucz trasowania (nazwę kolejki).",
         "topic_empty": "Wybierz topik.",
         "topic_reserved": "Topiki systemowe nie mogą mieć trasy.",
-        "topic_unknown": "Nie ma takiego topiku."
+        "topic_unknown": "Nie ma takiego topiku.",
+        "partition_range": "Liczba od 0 do 9999.",
+        "start_at_invalid": "Podaj datę i godzinę w formacie RRRR-MM-DD GG:MM.",
+        "kafka_topic_invalid": "Do 249 znaków: litery, cyfry, kropka, podkreślnik i minus, bez „__” na początku.",
+        "kafka_topics_count": "Od 1 do 16 różnych topików.",
+        "max_partitions_range": "Liczba od 1 do 256."
       },
       "exchange": "Giełda (exchange)",
       "exchange_hint": "Giełda RabbitMQ, do której mostek wysyła. Puste: giełda domyślna, która kieruje do kolejki o nazwie równej kluczowi trasowania.",
@@ -20573,7 +20659,9 @@
         "cel": "Wyliczony z wiadomości (wyrażenie)",
         "none": "Bez klucza",
         "record_amqp": "Identyfikator wiadomości",
-        "record_mqtt": "Bez klucza"
+        "record_mqtt": "Bez klucza",
+        "record_key_kafka": "Klucz z Kafki",
+        "record_out_kafka": "Klucz wiadomości z TentaBus"
       },
       "lacks": {
         "contentFixed": "Podaj typ treści.",
@@ -20666,7 +20754,35 @@
       "extra_destination": "Miejsce docelowe: {expr}",
       "extra_headers_line": "Dodane nagłówki: {names}",
       "extra_provenance": "Wysyła nagłówki pochodzenia",
-      "enable_resumes": "Włączenie trasy wznawia ją od ostatniej potwierdzonej wiadomości: zostanie wysłane wszystko, co opublikowano w topiku, gdy była wyłączona."
+      "enable_resumes": "Włączenie trasy wznawia ją od ostatniej potwierdzonej wiadomości: zostanie wysłane wszystko, co opublikowano w topiku, gdy była wyłączona.",
+      "kafka_topic": "Topik Kafki",
+      "kafka_topic_hint": "Do tego topiku w Kafce mostek wysyła wiadomości. Jeśli nie istnieje, sprawdzenie połączenia to zgłosi.",
+      "partitioner": "Podział na partycje Kafki",
+      "partitioner_opt": {
+        "key": "Według klucza wiadomości (ten sam klucz zawsze trafia w to samo miejsce)",
+        "round": "Równomiernie, bez względu na klucz",
+        "fixed": "Zawsze ta sama partycja"
+      },
+      "partitioner_hint": "Wiadomości bez klucza trafiają do partycji o tym samym numerze co w TentaBus, więc zachowują kolejność.",
+      "partition": "Numer partycji",
+      "kafka_topics": "Topiki Kafki do czytania",
+      "kafka_topics_hint": "Jeden topik albo kilka, oddzielone przecinkami.",
+      "start": "Od którego miejsca zacząć czytać",
+      "start_hint": "Dotyczy tylko pierwszego uruchomienia trasy. Potem mostek wznawia od miejsca, w którym skończył. „Od początku” na dużym topiku zaleje TentaBus starymi wiadomościami.",
+      "start_opt": {
+        "latest": "Od teraz: tylko nowe wiadomości (zalecane)",
+        "earliest": "Od początku topiku Kafki",
+        "timestamp": "Od wybranej daty"
+      },
+      "start_at": "Od kiedy",
+      "max_partitions": "Najwięcej partycji czytanych przez trasę",
+      "max_partitions_hint": "Od 1 do 256. Każda partycja to osobne zapytania do Kafki i część pamięci mostka. Puste: 64.",
+      "confirm_out_kafka": "Kafka potwierdza zapis dopiero, gdy wszystkie jej kopie mają wiadomość, więc nic nie ginie przy awarii jednego serwera. Szybszego potwierdzania (tylko serwer prowadzący) w tej wersji nie ma.",
+      "confirm_in_kafka": "Mostek zapamiętuje, dokąd doczytał w Kafce, dopiero po zapisaniu wiadomości w TentaBus. Po awarii część wiadomości może się powtórzyć, ale żadna nie przepada.",
+      "key_hint_kafka": "Klucz decyduje o partycji i zachowaniu kolejności. Domyślnie mostek bierze klucz wiadomości z Kafki.",
+      "destination_hint_kafka": "Opcjonalnie. Wyrażenie CEL, które daje topik Kafki każdej wiadomości, np. 'wyniki.' + payload.oddzial. Ma pierwszeństwo przed topikiem powyżej; gdy puste, używany jest topik powyżej.",
+      "start_at_hint": "Czas lokalny przeglądarki, strefa {zone}. Najpóźniej za dobę.",
+      "extra_headers_hint_kafka": "Opcjonalnie. Jeden w linii: nazwa = wyrażenie CEL, np. zrodlo = 'tentaflow'. Nazwy tf.*, tf-msg-id, tf-bridge-origin i tf-hops są zarezerwowane. Trafiają do nagłówków wiadomości w Kafce."
     },
     "routes": {
       "add": "Dodaj trasę",
@@ -20744,7 +20860,9 @@
       "where_stale": "ostatni raport {ago}",
       "where_state": "Stan",
       "where_this": "(ten node)",
-      "where_title": "Gdzie działa"
+      "where_title": "Gdzie działa",
+      "routes_deduplicated": "Pominięto jako powtórki: {count}",
+      "routes_fenced": "Pominięto po przesunięciu miejsca czytania: {count}"
     },
     "summary": {
       "address": "Adres",
@@ -20795,7 +20913,9 @@
         "fix_configuration": "Popraw ustawienia mostka.",
         "fix_hosts": "Popraw adres serwera.",
         "check_vhost": "Sprawdź, czy host wirtualny istnieje i czy login ma do niego prawa w RabbitMQ.",
-        "check_rights": "Sprawdź w RabbitMQ, czy login ma prawo zapisu do giełdy lub odczytu kolejki (uprawnienia hosta wirtualnego)."
+        "check_rights": "Sprawdź w RabbitMQ, czy login ma prawo zapisu do giełdy lub odczytu kolejki (uprawnienia hosta wirtualnego).",
+        "check_places_kafka": "Utwórz brakujący topik w Kafce albo popraw trasę.",
+        "check_rights_kafka": "Sprawdź w Kafce, czy login ma prawo zapisu do topiku albo odczytu z niego (uprawnienia ACL)."
       },
       "lead": "Sprawdzamy z tego node, krok po kroku. Nic nie zmieniamy i nie wysyłamy żadnej wiadomości.",
       "loopback_dev_only": "Adresy loopback i localhost są dozwolone tylko w środowisku Dev.",
@@ -20825,7 +20945,9 @@
         "places": "Miejsca włączonych tras istnieją.",
         "places_create": "Miejsca włączonych tras są gotowe. Brakującą kolejkę mostek utworzy przy pierwszym uruchomieniu trasy.",
         "places_none": "Nie ma miejsc do sprawdzenia.",
-        "tls": "Certyfikaty w porządku."
+        "tls": "Certyfikaty w porządku.",
+        "places_unverified": "Topiki istnieją. Prawa konta mostka sprawdzi dopiero pierwsza wiadomość.",
+        "connect_brokers": "Połączono i zalogowano. Sprawdzono też serwery klastra, o których powiedziała Kafka: {count}."
       },
       "ok_address": "Znaleziono {addresses} {a|adres|adresy|adresów} dla {hosts} {h|serwera|serwerów|serwerów}.",
       "ok_driver": "Rodzaj {kind} jest obsługiwany.",
@@ -20849,7 +20971,8 @@
       },
       "timeout": "Przekroczono czas.",
       "title": "Sprawdź połączenie mostka {name}",
-      "where": "Sprawdzono z node {node}."
+      "where": "Sprawdzono z node {node}.",
+      "broker_named": "Dotyczy serwera {broker}."
     },
     "topic_block": {
       "hint": "Usuń te trasy albo wskaż w nich inny topik, a potem wróć do usuwania. Wiadomości w topiku nie zostały ruszone.",

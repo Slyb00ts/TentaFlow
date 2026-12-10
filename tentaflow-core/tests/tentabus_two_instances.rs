@@ -90,6 +90,7 @@ fn publish_record(payload: &str) -> PublishRecord {
         payload: Bytes::from(payload.to_string()),
         timestamp_ms: now_ms(),
         schema_id: 0,
+        seq: None,
     }
 }
 

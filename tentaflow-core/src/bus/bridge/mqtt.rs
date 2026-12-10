@@ -2405,6 +2405,7 @@ impl InShared {
             headers,
             payload: publish.payload,
             correlation_id: publish.correlation,
+            stream: None,
             token: AckToken(token),
         };
         let mut state = self.state.lock();

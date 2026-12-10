@@ -246,7 +246,8 @@ reqwest = {version = "0.13.3", default-features = false}
 ron = "0.8"
 roxmltree = "0.21.1"
 rsa = "0.9"
-rumqttc = {version = "=0.25.1", default-features = false}
+rskafka = {version = "=0.6.0", default-features = false}
+rumqttc ={version = "=0.25.1", default-features = false}
 rusqlite = "0.39.0"
 rust_xlsxwriter = "0.99.1"
 rustc-hash = "2.1.2"
@@ -443,3 +444,6 @@ path = "vendor/crates/pdfium-render"
 
 [patch.crates-io.rumqttc]
 path = "vendor/crates/rumqttc"
+
+[patch.crates-io.rskafka]
+path = "vendor/crates/rskafka"

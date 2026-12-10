@@ -295,8 +295,11 @@ pub fn run() -> Result<()> {
     // Inicjalizacja tracing
     // lapin logs a returned message with its payload and, at trace, whole
     // frames: bridge payloads are medical data. These directives come after
-    // RUST_LOG so that even RUST_LOG=trace cannot bring them back.
-    const LAPIN_FILTER: &str = "lapin=warn,lapin::returned_messages=error";
+    // RUST_LOG so that even RUST_LOG=trace cannot bring them back. rskafka
+    // (the Kafka bridge) is held at `warn` for the same reason: its debug and
+    // trace lines carry the cluster metadata, the text of the SASL exchange
+    // and the positions of the records that are read.
+    const LAPIN_FILTER: &str = "lapin=warn,lapin::returned_messages=error,rskafka=warn";
     let base = std::env::var("RUST_LOG")
         .ok()
         .filter(|value| EnvFilter::try_new(value).is_ok())

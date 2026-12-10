@@ -25,6 +25,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 
 use super::addr_guard;
 use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
+use super::cursor_store::{CursorReset, CursorStore};
 use super::model::{BridgeKind, BridgeSecret};
 use super::tls::TlsBuilt;
 
@@ -111,6 +112,10 @@ pub struct OutMessage {
     /// does; otherwise the driver uses the route's own `external` settings.
     pub destination: Option<String>,
     pub key: Option<Bytes>,
+    /// The TentaBus partition of the record. Kafka sends a message without a
+    /// key to the partition of the same number, which keeps the order of the
+    /// source partition.
+    pub partition: i32,
     pub headers: Vec<(String, Bytes)>,
     pub payload: Bytes,
     pub content_type: Option<String>,
@@ -154,7 +159,26 @@ pub struct InMessage {
     /// The protocol's correlation field (MQTT v5 Correlation Data, AMQP
     /// `correlation_id`, a Kafka header), as text.
     pub correlation_id: Option<String>,
+    /// Where it sits in an ordered stream of the source that the driver can
+    /// replay exactly (a Kafka partition); `None` for a source that cannot.
+    pub stream: Option<StreamSeq>,
     pub token: AckToken,
+}
+
+/// The place of a message in a replayable stream of its source: what the
+/// topic needs to recognize the same message when it comes again after a
+/// restart (PLAN-M5-MOSTKI 18.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamSeq {
+    /// The stream's identity, stable across restarts and the same for every
+    /// message of the stream (`br:<route>:<hash of the topic>:<partition>`).
+    pub producer_id: Arc<str>,
+    /// Constant while the read position is only advanced; raised when it is
+    /// moved, so that a deliberate rewind passes the filter and a writer of
+    /// the old position is fenced.
+    pub epoch: u32,
+    /// The message's number in the stream (a Kafka offset); rises along it.
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -175,6 +199,62 @@ pub struct DriverRoute {
 // Driver
 // ---------------------------------------------------------------------------
 
+/// How far an in route has read one partition of its source, for the status.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourcePosition {
+    pub topic: String,
+    pub partition: i32,
+    /// The offset of the next record to read: everything before it is in
+    /// TentaBus.
+    pub next_offset: i64,
+    /// The end of the partition at the source, as of the last fetch (never
+    /// below `next_offset`).
+    pub high_watermark: i64,
+    /// The source's timestamp (ms) of the last record behind `next_offset`.
+    pub last_ts_ms: i64,
+}
+
+impl SourcePosition {
+    /// What the source holds that the route has not read yet.
+    pub fn behind(&self) -> u64 {
+        u64::try_from(self.high_watermark.saturating_sub(self.next_offset)).unwrap_or(0)
+    }
+}
+
+/// What `BridgeDriver::epoch_moved` found out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpochCheck {
+    /// A newer epoch of the cursor exists: the fenced messages were stale.
+    Moved,
+    /// None does: the fence is a fault of the route.
+    Regressed,
+    /// The cursor could not be read, so it cannot be told.
+    Unknown,
+}
+
+/// Where an administrator moves the read position of an in route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetTo {
+    /// The oldest record the source still has, in every partition.
+    Earliest,
+    /// The end of every partition: only what comes later is read.
+    Latest,
+    /// The first record at or after this time (ms), in every partition; a
+    /// partition with no such record goes to its end.
+    Timestamp(i64),
+}
+
+impl ResetTo {
+    /// The token the wire and the audit log use.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Earliest => "earliest",
+            Self::Latest => "latest",
+            Self::Timestamp(_) => "timestamp",
+        }
+    }
+}
+
 /// What `BridgeDriver::probe` found for one route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceState {
@@ -182,6 +262,19 @@ pub enum PlaceState {
     Exists,
     /// The place is missing and the route is set to create it.
     WillCreate,
+    /// The place exists, but the server does not say what the login may do
+    /// there: the right to use it is not verified.
+    ExistsRightsUnverified,
+}
+
+/// An endpoint the server announced that cannot be reached: `endpoint` names
+/// it (its `host:port` when that looks like one, else a label the driver
+/// chose: the server's text is not echoed unchecked), `error` what went
+/// wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointFault {
+    pub endpoint: String,
+    pub error: DriverError,
 }
 
 #[async_trait]
@@ -240,6 +333,71 @@ pub trait BridgeDriver: Send + Sync {
         0
     }
 
+    /// How many messages of `route` the source removed before the route read
+    /// them (retention) since the last call: they are gone for good. Only
+    /// sources that keep a log. Default: none.
+    fn take_gap(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// Whether the read position of `route` was moved on (a newer epoch of
+    /// its cursor exists), asked when the topic reports that it dropped
+    /// messages of a stale epoch (`BridgeWrite::fenced`).
+    /// `EpochCheck::Regressed` says the messages were not stale: the epochs
+    /// disagree for another reason and the pump must not acknowledge them.
+    /// `EpochCheck::Unknown` says the cursor could not be read to tell: the
+    /// pump holds the messages back and asks again, with no fault shown.
+    /// Default `Moved`: only a driver that numbers its messages
+    /// (`InMessage::stream`) can be fenced.
+    ///
+    /// `epoch` is the epoch of the messages that were fenced: the cursor has
+    /// moved when it is above it (a newer session, or a newer record), not
+    /// when it is merely different from the session's own.
+    async fn epoch_moved(&self, _route: &DriverRoute, _epoch: u32) -> EpochCheck {
+        EpochCheck::Moved
+    }
+
+    /// The epoch of the cursor session `route` reads under now, `0` when it
+    /// has none. Reported in the status so that a move of the read position
+    /// goes above it (a lower epoch would not be taken up). Default: none.
+    fn cursor_epoch(&self, _route: &DriverRoute) -> u32 {
+        0
+    }
+
+    /// What is wrong with `route` without ending its session: the pump keeps
+    /// the session (and gives it back when the lead is lost) and the status
+    /// shows the fault until the driver stops reporting it. The driver holds
+    /// back new messages meanwhile. Default: nothing.
+    fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
+        None
+    }
+
+    /// How far `route` has read each partition of its source, for the status
+    /// and the backlog. Default: the source has no positions.
+    fn source_positions(&self, _route: &DriverRoute) -> Vec<SourcePosition> {
+        Vec::new()
+    }
+
+    /// The last time an administrator moved the read position of `route`, as
+    /// the cursor of the live session has it. Default: the source has none.
+    fn cursor_reset(&self, _route: &DriverRoute) -> Option<CursorReset> {
+        None
+    }
+
+    /// Where `to` puts the read position of `route` in every partition of its
+    /// source, with the end of each partition: asks the source, changes
+    /// nothing. The caller writes the answer to the cursor. Default: the
+    /// source has no read position to move.
+    async fn plan_reset(
+        &self,
+        _route: &DriverRoute,
+        _to: ResetTo,
+    ) -> Result<Vec<SourcePosition>, DriverError> {
+        Err(DriverError::unsupported(
+            "this source has no read position to move",
+        ))
+    }
+
     /// Checks where each route's messages go or come from, without sending
     /// or reading any: the answer has one entry per route that has such a
     /// place, in the order of `routes`. Default: nothing to check (the source
@@ -249,6 +407,16 @@ pub trait BridgeDriver: Send + Sync {
         _routes: &[DriverRoute],
     ) -> Vec<(String, Result<PlaceState, DriverError>)> {
         Vec::new()
+    }
+
+    /// Opens a connection to every endpoint the server announces besides the
+    /// ones the bridge was configured with, and answers how many it reached
+    /// (the brokers a Kafka cluster names: an advertised listener that points
+    /// nowhere is the commonest mistake of its configuration, and nothing
+    /// else shows it before the first message). Only the connection test
+    /// asks. Default: the server announces none.
+    async fn check_endpoints(&self) -> Result<usize, EndpointFault> {
+        Ok(0)
     }
 
     /// Ends the connection (the bridge is retired or the node stops).
@@ -276,8 +444,19 @@ pub struct DriverSpec {
     /// (`addr_guard`). A driver MUST connect to these addresses and to no
     /// other: the host text is only for SNI and certificate verification. A
     /// second lookup could answer differently (DNS rebinding) and walk past
-    /// the checks.
+    /// the checks. Kafka is the one exception: the brokers the cluster
+    /// announces are not among these, and the driver resolves every one of
+    /// them again through the same guard (`addr_guard::resolve_checked` under
+    /// `env`), at the moment it connects.
     pub addresses: Vec<ResolvedHost>,
+    /// The environment of the node. A driver that has to find addresses the
+    /// runtime did not resolve (the brokers a Kafka cluster announces) checks
+    /// them with `addr_guard` under this environment.
+    pub env: NodeEnvironment,
+    /// Where an in route keeps its read position, for a source that has none
+    /// of its own for the bridge (Kafka). `None` where there is nothing to
+    /// keep (and in the connection test, which reads nothing).
+    pub cursor: Option<Arc<dyn CursorStore>>,
 }
 
 impl std::fmt::Debug for DriverSpec {
@@ -301,11 +480,16 @@ pub struct ResolvedHost {
 pub trait DriverFactory: Send + Sync {
     async fn connect(&self, spec: &DriverSpec) -> Result<Arc<dyn BridgeDriver>, DriverError>;
 
-    /// The kinds this factory can open a connection for; what
-    /// `BusCapabilitiesWire::bridge_kinds` reports. Empty for a factory that
-    /// opens none.
+    /// The kinds this factory can open a connection for (the connection test
+    /// asks this). Empty for a factory that opens none.
     fn kinds(&self) -> Vec<BridgeKind> {
         Vec::new()
+    }
+
+    /// The kinds the screens may offer: `kinds` minus those registered ahead
+    /// of their screens. What `BusCapabilitiesWire::bridge_kinds` reports.
+    fn advertised_kinds(&self) -> Vec<BridgeKind> {
+        self.kinds()
     }
 }
 
@@ -538,6 +722,9 @@ pub(crate) mod mock {
         /// `Some`: that receive fails; `None`: it answers an empty batch.
         receive_fail: VecDeque<Option<DriverError>>,
         route_unready: bool,
+        /// `epoch_moved` answers `false` (the cursor has no newer epoch).
+        epoch_still: bool,
+        route_fault: Option<DriverError>,
         received_calls: usize,
         closed: bool,
         discarded: Vec<String>,
@@ -559,6 +746,14 @@ pub(crate) mod mock {
         pub fn push_inbound(&self, messages: Vec<InMessage>) {
             self.state.lock().inbound.extend(messages);
         }
+        /// Whether `epoch_moved` says the position was moved (default yes).
+        pub fn set_epoch_moved(&self, moved: bool) {
+            self.state.lock().epoch_still = !moved;
+        }
+        /// What `route_fault` says (default: nothing).
+        pub fn set_route_fault(&self, fault: Option<DriverError>) {
+            self.state.lock().route_fault = fault;
+        }
         /// Every message delivered so far, in order.
         pub fn sent(&self) -> Vec<OutMessage> {
             self.state.lock().sent.clone()
@@ -568,6 +763,9 @@ pub(crate) mod mock {
         }
         pub fn released(&self) -> usize {
             self.state.lock().released
+        }
+        pub fn receive_calls(&self) -> usize {
+            self.state.lock().received_calls
         }
         pub fn acked(&self) -> Vec<AckToken> {
             self.state.lock().acked.clone()
@@ -668,6 +866,18 @@ pub(crate) mod mock {
             !self.state.lock().route_unready
         }
 
+        async fn epoch_moved(&self, _route: &DriverRoute, _epoch: u32) -> EpochCheck {
+            if self.state.lock().epoch_still {
+                EpochCheck::Regressed
+            } else {
+                EpochCheck::Moved
+            }
+        }
+
+        fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
+            self.state.lock().route_fault.clone()
+        }
+
         async fn release(&self, _route: &DriverRoute) {
             self.state.lock().released += 1;
         }
@@ -752,6 +962,15 @@ pub(crate) mod mock {
         fn route_ready(&self, route: &DriverRoute) -> bool {
             self.0.route_ready(route)
         }
+        async fn epoch_moved(&self, route: &DriverRoute, epoch: u32) -> EpochCheck {
+            self.0.epoch_moved(route, epoch).await
+        }
+        fn cursor_epoch(&self, route: &DriverRoute) -> u32 {
+            self.0.cursor_epoch(route)
+        }
+        fn route_fault(&self, route: &DriverRoute) -> Option<DriverError> {
+            self.0.route_fault(route)
+        }
         async fn release(&self, route: &DriverRoute) {
             self.0.release(route).await
         }
@@ -781,6 +1000,8 @@ mod tests {
             tls: None,
             secrets: BTreeMap::new(),
             addresses: Vec::new(),
+            env: NodeEnvironment::Dev,
+            cursor: None,
         }
     }
 

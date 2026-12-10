@@ -291,6 +291,7 @@ impl GlueLeaderFactory {
             assignment.partition,
             assignment.topic_generation,
         )?;
+        reconcile_producer_marks(provider.as_ref(), assignment, &partition)?;
         // Becoming leader: this partition's `high_watermark` is now driven
         // by ack-quorum bookkeeping (`PartitionLeader::recompute_hw`), not
         // the engine's own M1 `FollowLeo` default (PLAN-M2 §1a's
@@ -1163,13 +1164,41 @@ impl GlueFollowerFactory {
         let provider = self.provider.upgrade().ok_or_else(|| {
             ReplError::Internal("partition provider dropped - engine already stopped".to_string())
         })?;
-        provider.partition(
+        let partition = provider.partition(
             &assignment.org_id,
             &assignment.topic,
             assignment.partition,
             assignment.topic_generation,
-        )
+        )?;
+        reconcile_producer_marks(provider.as_ref(), assignment, &partition)?;
+        Ok(partition)
     }
+}
+
+/// Retracts the producer marks the log no longer backs: a mark whose batch
+/// starts at or above the log end. A cut (`Truncate`, the cut to the
+/// committed offset) does it itself, but a failed or missed one, a torn tail
+/// that `Partition::open` dropped, or an `acks=leader` truncation leave marks
+/// above the log, and a replay would then skip records that are gone. Done
+/// whenever a partition is handed to a leader or follower stream, so such a
+/// mark does not outlive the next reopen. Cheap: a prefix scan of the
+/// partition's own marks.
+fn reconcile_producer_marks(
+    provider: &dyn PartitionProvider,
+    assignment: &PartitionAssignment,
+    partition: &Partition,
+) -> Result<(), ReplError> {
+    provider
+        .follower_stores()
+        .producer_seq
+        .retract_to(
+            &assignment.org_id,
+            &assignment.topic,
+            assignment.partition,
+            partition.log_end_offset(),
+        )
+        .map(|_| ())
+        .map_err(|e| ReplError::Internal(format!("reconciling the producer marks: {e}")))
 }
 
 fn log_position(partition: &Partition) -> LogPosition {
@@ -1252,10 +1281,28 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
 
     fn cut_to_committed(&self, assignment: &PartitionAssignment) -> Result<LogPosition, ReplError> {
         let partition = self.open_partition(assignment)?;
-        partition
+        let new_leo = partition
             .truncate_to_offset_for_leader_authority(partition.committed_offset())
             .map_err(|e| {
                 ReplError::Internal(format!("cutting the log to its committed offset: {e}"))
+            })?;
+        // Marks of producers above the cut would outlive the records they
+        // stand for (see `ProducerSeqStore::retract_to`). The provider is
+        // there: `open_partition` just used it.
+        let provider = self.provider.upgrade().ok_or_else(|| {
+            ReplError::Internal("partition provider dropped - engine already stopped".to_string())
+        })?;
+        provider
+            .follower_stores()
+            .producer_seq
+            .retract_to(
+                &assignment.org_id,
+                &assignment.topic,
+                assignment.partition,
+                new_leo,
+            )
+            .map_err(|e| {
+                ReplError::Internal(format!("retracting the producer marks of the cut: {e}"))
             })?;
         Ok(log_position(&partition))
     }
@@ -1654,7 +1701,7 @@ mod tests {
 
     use crate::bus::dlq::DiscardStore;
     use crate::bus::groups::GroupOffsetStore;
-    use crate::bus::producer::ProducerSeqStore;
+    use crate::bus::producer::{ProducerIdentity, ProducerSeqStore};
     use tentaflow_bus::{Durability, RollPolicy};
     use tokio::io::split;
 
@@ -2154,6 +2201,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(part.log_end_offset(), 1);
+    }
+
+    /// The producer marks follow the log: a mark of a batch the cut to the
+    /// committed offset took away is retracted with it, and one a log lost
+    /// some other way (a torn tail, a missed `Truncate`) is retracted when the
+    /// partition is next handed to a stream.
+    #[tokio::test]
+    async fn producer_marks_above_the_log_are_retracted_by_the_cut_and_on_open() {
+        let cluster = FakeNodeProvider::new();
+        let mut a = assignment(&["l", "f1"], "l", &["l", "f1"], 4);
+        a.partition = 3;
+        let part = cluster
+            .partition("org-1", "orders", 3, a.topic_generation)
+            .unwrap();
+        part.set_hw_tracking(HwTracking::Manual);
+        part.set_leader_epoch(3).unwrap();
+        publish_n(&part, 5, "r").await;
+        part.set_committed_offset(2);
+        let marks = cluster.follower_stores().producer_seq;
+        let identity = |id: &str| ProducerIdentity {
+            producer_id: id.to_string(),
+            epoch: 1,
+            base_seq: 0,
+        };
+        let seq_of = |id: &str| match marks
+            .stream_state("org-1", "orders", 3, &identity(id))
+            .unwrap()
+        {
+            crate::bus::producer::StreamState::Open { last_seq, .. } => last_seq,
+            other => panic!("unexpected {other:?}"),
+        };
+        for (id, seq, offset) in [("below", 4, 1u64), ("above", 8, 3), ("past_the_log", 9, 7)] {
+            marks
+                .record_seq("org-1", "orders", 3, &identity(id), seq, offset, 0)
+                .unwrap();
+        }
+        let factory = GlueFollowerFactory::new(
+            "f1",
+            NodeEnvironment::Prod,
+            Arc::clone(&cluster) as Arc<dyn PartitionProvider>,
+            fast_follower_config(),
+        );
+
+        // Handing the partition to a stream drops the mark past the log end.
+        factory.local_log_position(&a).expect("local log");
+        assert_eq!(
+            (seq_of("below"), seq_of("above"), seq_of("past_the_log")),
+            (Some(4), Some(8), None)
+        );
+
+        // The cut to the committed offset (2) takes the batch at 3 with it.
+        factory.cut_to_committed(&a).expect("cut");
+        assert_eq!((seq_of("below"), seq_of("above")), (Some(4), None));
     }
 
     /// `AuditLogReplAudit::failover` must produce EXACTLY the `dispatch/
