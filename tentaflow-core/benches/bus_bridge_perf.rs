@@ -14,11 +14,19 @@
 //   G-0   N messages TentaBus -> broker -> TentaBus with 3 broker restarts and
 //         one kill -9 of the node: 0 lost (N = 1 000 000 unless scaled down)
 //   G-R   RSS per active route <= 64 MiB, and a soak with no growth
+//   G-K1  Kafka, 1 KiB, a topic of 6 partitions (RF 1, acks all), no compression (the verdict) and
+//         lz4 (informative), uniform keys (the parts k1out and k1in, PLAN-M5-MOSTKI 18.13):
+//         out >= 80 percent of the raw rskafka producer of the same process and run (the same
+//         partitions, compression and batch_bytes, one request in flight per partition,
+//         partitions independent); in >= 80 percent of min(raw fetch of all partitions at once
+//         with the data dropped, raw `publish_each_quarantining` of the same records) (K-D7).
+//         Informative rows: lz4, SCRAM, TLS (SASL_SSL), batch 10 000, a TentaBus topic of
+//         6 partitions, 64 source partitions in, RSS and the p99 latency of out.
 //   G-A1  AMQP, 1 KiB (section 17.10; the parts a1out, a1in and the raw ceiling a1ceil, below):
 //         out with confirms >= 80 percent of the raw lapin 1 x 1 publisher measured in the
 //         same run (see "Ratio gates"); in with prefetch 500 >= 30 000 msg/s
 //
-// Ratio gates (the owner's decision): G-M1 QoS 0 and G-A1 out are not an absolute number
+// Ratio gates (the owner's decision): G-M1 QoS 0, G-A1 out, G-K1 out and G-K1 in are not an absolute number
 // but a share of what the broker and the client library give with no bridge on the same
 // host: after every bridge run the same process measures the raw publisher (rumqttc
 // QoS 0 window 1000 for MQTT; lapin, one connection, one channel, confirms, window 1000
@@ -26,7 +34,7 @@
 // count. The verdict line prints the bridge rate, the ceiling, the ratio, the threshold
 // (0.80) and PASS or FAIL, on the run with the median ratio; a ceiling that could not
 // be measured makes the gate BLOCKED, never PASS. Every other gate keeps its absolute
-// number. `TENTAFLOW_BRIDGE_M1_REPEAT` / `_A1_REPEAT` repeat the pair (default 1).
+// number. `TENTAFLOW_BRIDGE_M1_REPEAT` / `_A1_REPEAT` / `_K1_REPEAT` repeat the pair (default 1).
 //
 // What is measured: a real `BusService`, the real supervisor and MQTT driver,
 // against the mosquitto of `tests/bridges/docker-compose.yml`, on one machine.
@@ -38,7 +46,10 @@
 //                                                 a1out,a1in,a1ceil,a1chan are the AMQP ones and need
 //                                                 only the RabbitMQ of the `amqp` compose profile
 //   TENTAFLOW_BRIDGE_PERF_N=200000               messages per throughput run
-//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO   the ratio thresholds (default 0.80)
+//   k1out,k1in are the Kafka ones and need only the Kafka of the `kafka` compose profile
+//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80)
+//   TENTAFLOW_BRIDGE_K1_ONLY=none|lz4|scram|tls|batch10000|tb6|p64   one row (no verdict)
+//   TENTAFLOW_BRIDGE_K1_SKIP_CEILING=1           the bridge alone, for a profiler (no verdict)
 //   TENTAFLOW_BRIDGE_G0_TOTAL=1000000            G-0 size
 //   TENTAFLOW_BRIDGE_G0_RATE=0                   G-0 generator rate (0 = as fast as it goes)
 //   TENTAFLOW_BRIDGE_SOAK_SECS=3600              soak length
@@ -48,6 +59,9 @@
 mod common;
 
 use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use tentaflow_core::bus::{PublishBatch, PublishRecord};
 
 use common::*;
 
@@ -102,7 +116,18 @@ fn status_kib(field: &str) -> u64 {
                 .find(|l| l.starts_with(field))
                 .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
         })
+        .or_else(ps_rss_kib)
         .unwrap_or(0)
+}
+
+/// The resident size from `ps` where there is no /proc (macOS; no peak there,
+/// so the peak field shows the current size).
+fn ps_rss_kib() -> Option<u64> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 /// What the C allocator holds, in MiB: (in use, free inside its arenas, mapped
@@ -1435,6 +1460,14 @@ async fn raw_publish_striped(
 fn load_average() -> String {
     std::fs::read_to_string("/proc/loadavg")
         .ok()
+        .or_else(|| {
+            // macOS: `{ 3.08 3.90 3.77 }`.
+            let out = std::process::Command::new("sysctl")
+                .args(["-n", "vm.loadavg"])
+                .output()
+                .ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).replace(['{', '}'], ""))
+        })
         .and_then(|l| l.split_whitespace().next().map(str::to_string))
         .unwrap_or_else(|| "?".into())
 }
@@ -1683,6 +1716,889 @@ async fn a1_ceiling(a: &AmqpBrokers, n: u64) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// G-K1: the Kafka bridge against the raw rskafka client (ratio gates)
+// ---------------------------------------------------------------------------
+
+/// The `batch_bytes` of the bridge's connection and of the raw producer.
+const K1_BATCH_BYTES: usize = 1_000_000;
+/// What the pump hands the driver per `receive` is up to `max_inflight_msgs`;
+/// one stream (Kafka partition) run of it is at most this many records.
+const K1_STREAM_CHUNK: usize = 256;
+
+#[derive(Clone, Copy, PartialEq)]
+enum K1Listener {
+    /// PLAINTEXT, no login.
+    Plain,
+    /// SASL_PLAINTEXT with SCRAM-SHA-256.
+    Scram,
+    /// SASL_SSL with SCRAM-SHA-512 and the test CA.
+    Tls,
+}
+
+/// One row of a G-K1 table.
+#[derive(Clone, Copy)]
+struct K1Row {
+    label: &'static str,
+    compression: &'static str,
+    listener: K1Listener,
+    /// Partitions of the Kafka topic.
+    partitions: u32,
+    /// Partitions of the TentaBus topic.
+    tb_partitions: u32,
+    /// `max_inflight_msgs` of the route: how many messages one pump pass moves.
+    batch: u64,
+    /// The row that gives the verdict.
+    gate: bool,
+    /// Also measure the raw ceiling of this row (the others print the bridge only).
+    ceiling: bool,
+}
+
+const fn k1_row(label: &'static str) -> K1Row {
+    K1Row {
+        label,
+        compression: "none",
+        listener: K1Listener::Plain,
+        partitions: 6,
+        tb_partitions: 1,
+        batch: 1000,
+        gate: false,
+        ceiling: false,
+    }
+}
+
+fn k1_rows(out: bool) -> Vec<K1Row> {
+    let gate = K1Row {
+        gate: true,
+        ceiling: true,
+        ..k1_row("none")
+    };
+    let mut rows = vec![
+        gate,
+        K1Row {
+            compression: "lz4",
+            ceiling: true,
+            ..k1_row("lz4")
+        },
+        K1Row {
+            listener: K1Listener::Scram,
+            ..k1_row("scram")
+        },
+        K1Row {
+            listener: K1Listener::Tls,
+            ..k1_row("tls")
+        },
+    ];
+    if out {
+        rows.push(K1Row {
+            batch: 10_000,
+            ..k1_row("batch10000")
+        });
+        rows.push(K1Row {
+            tb_partitions: 6,
+            ..k1_row("tb6")
+        });
+    } else {
+        rows.push(K1Row {
+            partitions: 64,
+            ..k1_row("p64")
+        });
+        rows.push(K1Row {
+            tb_partitions: 6,
+            ..k1_row("tb6")
+        });
+    }
+    rows
+}
+
+fn k1_wire(compression: &str) -> rskafka::client::partition::Compression {
+    use rskafka::client::partition::Compression as Wire;
+    match compression {
+        "lz4" => Wire::Lz4,
+        "gzip" => Wire::Gzip,
+        "snappy" => Wire::Snappy,
+        "zstd" => Wire::Zstd,
+        _ => Wire::NoCompression,
+    }
+}
+
+fn k1_only() -> Option<String> {
+    std::env::var("TENTAFLOW_BRIDGE_K1_ONLY").ok()
+}
+
+/// A diagnostic run for a profiler: the bridge alone, no ceiling, no verdict.
+fn k1_skip_ceiling() -> bool {
+    std::env::var("TENTAFLOW_BRIDGE_K1_SKIP_CEILING").is_ok()
+}
+
+fn k1_key(seq: u64) -> Vec<u8> {
+    format!("key-0-{seq}").into_bytes()
+}
+
+/// The bridge of a row: the listener, the compression and the batch size.
+fn k1_bridge(k: &KafkaBrokers, name: &str, row: &K1Row) -> Result<BridgeDef, String> {
+    let def = match row.listener {
+        K1Listener::Plain => BridgeDef::kafka(name, k, &k.plain, "none"),
+        K1Listener::Scram => {
+            let addr = k
+                .sasl
+                .as_ref()
+                .ok_or("no SASL listener (TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_URL)")?;
+            BridgeDef::kafka(name, k, addr, "scram_sha_256")
+        }
+        K1Listener::Tls => {
+            let addr = k
+                .sasl_ssl
+                .as_ref()
+                .ok_or("no SASL_SSL listener (TENTAFLOW_BRIDGE_TEST_KAFKA_SASL_SSL_URL)")?;
+            if k.cert_dir.is_none() {
+                return Err("TENTAFLOW_BRIDGE_TEST_CERT_DIR is not set".into());
+            }
+            BridgeDef::kafka(name, k, addr, "scram_sha_512")
+                .tls(serde_json::json!({"mode": "server", "ca_pem": k.cert("ca.crt")}))
+        }
+    };
+    Ok(def
+        .endpoint("compression", serde_json::json!(row.compression))
+        .endpoint("batch_bytes", serde_json::json!(K1_BATCH_BYTES))
+        .limit("max_inflight_msgs", serde_json::json!(row.batch)))
+}
+
+fn k1_delete_topic(k: &KafkaBrokers, topic: &str) {
+    let args = [
+        "--delete".to_string(),
+        "--topic".to_string(),
+        topic.to_string(),
+    ];
+    k.tool("kafka-topics", &args, None);
+}
+
+/// Records written to a topic, summed over its partitions.
+async fn k1_end_total(k: &KafkaBrokers, topic: &str, partitions: u32) -> Result<u64, String> {
+    use rskafka::client::partition::{OffsetAt, UnknownTopicHandling};
+    let client = k.client().await;
+    let mut total = 0;
+    for p in 0..partitions as i32 {
+        let part = client
+            .partition_client(topic, p, UnknownTopicHandling::Retry)
+            .await
+            .map_err(|e| e.to_string())?;
+        total += part
+            .get_offset(OffsetAt::Latest)
+            .await
+            .map_err(|e| e.to_string())? as u64;
+    }
+    Ok(total)
+}
+
+/// What a raw measurement took.
+struct RawRun {
+    rate: f64,
+    seconds: f64,
+}
+
+impl RawRun {
+    fn show(&self) -> String {
+        format!("{:.0} msg/s in {:.2}s", self.rate, self.seconds)
+    }
+}
+
+/// The records of `n` messages, by Kafka partition, in order. The key decides
+/// the partition as it does in the bridge (murmur2), so the spread is the same.
+fn k1_records_by_partition(n: u64, partitions: u32) -> Vec<Vec<rskafka::record::Record>> {
+    use tentaflow_core::bus::bridge::kafka::murmur2::partition_for_key;
+    let mut out: Vec<Vec<rskafka::record::Record>> = (0..partitions).map(|_| Vec::new()).collect();
+    for seq in 0..n {
+        let key = k1_key(seq);
+        let p = partition_for_key(&key, partitions).expect("partitions") as usize;
+        out[p].push(rskafka::record::Record {
+            key: Some(key),
+            value: Some(payload(0, seq, SIZE).to_vec()),
+            headers: Default::default(),
+            timestamp: rskafka::chrono::Utc::now(),
+        });
+    }
+    out
+}
+
+/// The raw producer: one `PartitionClient` per partition on one client (one
+/// connection per broker), each partition its own task sending its requests
+/// one after the other (one request in flight per partition, the partitions
+/// independent), requests of at most `K1_BATCH_BYTES` of key and value.
+async fn k1_raw_produce(
+    k: &KafkaBrokers,
+    topic: &str,
+    partitions: u32,
+    n: u64,
+    compression: &str,
+) -> Result<RawRun, String> {
+    use rskafka::client::partition::UnknownTopicHandling;
+    let client = k.client().await;
+    let wire = k1_wire(compression);
+    let mut tasks = Vec::new();
+    for (p, records) in k1_records_by_partition(n, partitions)
+        .into_iter()
+        .enumerate()
+    {
+        let part = client
+            .partition_client(topic, p as i32, UnknownTopicHandling::Retry)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut requests: Vec<Vec<rskafka::record::Record>> = Vec::new();
+        let mut bytes = 0;
+        for record in records {
+            let size =
+                record.key.as_ref().map_or(0, Vec::len) + record.value.as_ref().map_or(0, Vec::len);
+            if requests.is_empty() || bytes + size > K1_BATCH_BYTES {
+                requests.push(Vec::new());
+                bytes = 0;
+            }
+            bytes += size;
+            requests.last_mut().expect("a request").push(record);
+        }
+        tasks.push((part, requests));
+    }
+    let started = Instant::now();
+    let handles: Vec<_> = tasks
+        .into_iter()
+        .map(|(part, requests)| {
+            tokio::spawn(async move {
+                for request in requests {
+                    part.produce(request, wire)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok::<(), String>(())
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.await.map_err(|e| e.to_string())??;
+    }
+    let seconds = started.elapsed().as_secs_f64().max(1e-6);
+    Ok(RawRun {
+        rate: n as f64 / seconds,
+        seconds,
+    })
+}
+
+/// The raw producer in the shape of the bridge's pump: batches of `batch`
+/// messages in sequence, each batch cut by partition, the partitions of a
+/// batch produced side by side and all of them awaited before the next batch
+/// starts. Informative: it separates what the pump's shape costs (the barrier
+/// and the small requests) from what the bridge's own code costs.
+async fn k1_raw_lockstep(
+    k: &KafkaBrokers,
+    topic: &str,
+    partitions: u32,
+    n: u64,
+    compression: &str,
+    batch: u64,
+) -> Result<RawRun, String> {
+    use rskafka::client::partition::UnknownTopicHandling;
+    use tentaflow_core::bus::bridge::kafka::murmur2::partition_for_key;
+    let client = k.client().await;
+    let wire = k1_wire(compression);
+    let mut parts = Vec::new();
+    for p in 0..partitions as i32 {
+        parts.push(std::sync::Arc::new(
+            client
+                .partition_client(topic, p, UnknownTopicHandling::Retry)
+                .await
+                .map_err(|e| e.to_string())?,
+        ));
+    }
+    let mut batches: Vec<Vec<(usize, Vec<rskafka::record::Record>)>> = Vec::new();
+    let mut seq = 0;
+    while seq < n {
+        let end = (seq + batch).min(n);
+        let mut by_partition: Vec<Vec<rskafka::record::Record>> =
+            (0..partitions).map(|_| Vec::new()).collect();
+        for seq in seq..end {
+            let key = k1_key(seq);
+            let p = partition_for_key(&key, partitions).expect("partitions") as usize;
+            by_partition[p].push(rskafka::record::Record {
+                key: Some(key),
+                value: Some(payload(0, seq, SIZE).to_vec()),
+                headers: Default::default(),
+                timestamp: rskafka::chrono::Utc::now(),
+            });
+        }
+        batches.push(
+            by_partition
+                .into_iter()
+                .enumerate()
+                .filter(|(_, records)| !records.is_empty())
+                .collect(),
+        );
+        seq = end;
+    }
+    let started = Instant::now();
+    for groups in batches {
+        let sends: Vec<_> = groups
+            .into_iter()
+            .map(|(p, records)| {
+                let part = parts[p].clone();
+                tokio::spawn(
+                    async move { part.produce(records, wire).await.map_err(|e| e.to_string()) },
+                )
+            })
+            .collect();
+        for send in sends {
+            send.await.map_err(|e| e.to_string())??;
+        }
+    }
+    let seconds = started.elapsed().as_secs_f64().max(1e-6);
+    Ok(RawRun {
+        rate: n as f64 / seconds,
+        seconds,
+    })
+}
+
+/// The raw reader: every partition fetched at once by its own task with the
+/// bridge's fetch size and wait, the records counted and dropped.
+async fn k1_raw_fetch(
+    k: &KafkaBrokers,
+    topic: &str,
+    partitions: u32,
+    n: u64,
+) -> Result<RawRun, String> {
+    use rskafka::client::partition::{OffsetAt, UnknownTopicHandling};
+    let client = k.client().await;
+    let mut parts = Vec::new();
+    for p in 0..partitions as i32 {
+        let part = client
+            .partition_client(topic, p, UnknownTopicHandling::Retry)
+            .await
+            .map_err(|e| e.to_string())?;
+        let end = part
+            .get_offset(OffsetAt::Latest)
+            .await
+            .map_err(|e| e.to_string())?;
+        parts.push((part, end));
+    }
+    // The bridge asks min(fetch_max_bytes, budget / partitions) and 500 ms.
+    let max_bytes = (1_048_576i32)
+        .min(8 * 1024 * 1024 / partitions as i32)
+        .max(65_536);
+    let started = Instant::now();
+    let handles: Vec<_> = parts
+        .into_iter()
+        .map(|(part, end)| {
+            tokio::spawn(async move {
+                let mut next = 0i64;
+                let mut seen = 0u64;
+                while next < end {
+                    let (records, _) = part
+                        .fetch_records(next, 1..max_bytes, 500)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    for fetched in &records {
+                        next = fetched.offset + 1;
+                    }
+                    seen += records.len() as u64;
+                }
+                Ok::<u64, String>(seen)
+            })
+        })
+        .collect();
+    let mut total = 0;
+    for handle in handles {
+        total += handle.await.map_err(|e| e.to_string())??;
+    }
+    if total != n {
+        return Err(format!("the raw reader saw {total} of {n}"));
+    }
+    let seconds = started.elapsed().as_secs_f64().max(1e-6);
+    Ok(RawRun {
+        rate: n as f64 / seconds,
+        seconds,
+    })
+}
+
+/// The raw write into TentaBus: the same records as the pump hands over, in
+/// runs of one stream (a Kafka partition, numbered by offset, with a producer
+/// identity) of `K1_STREAM_CHUNK`, the streams taken in turn, through
+/// `publish_each_quarantining` and nothing else.
+async fn k1_raw_publish(rig: &Rig, topic: &str, partitions: u32, n: u64) -> Result<RawRun, String> {
+    use tentaflow_core::bus::dlq::BridgeDlqOrigin;
+    use tentaflow_core::bus::producer::ProducerIdentity;
+    use tentaflow_core::bus::{RecordFate, RejectMode};
+    let mut streams: Vec<std::vec::IntoIter<(u64, PublishRecord)>> = {
+        let mut by_partition: Vec<Vec<(u64, PublishRecord)>> =
+            (0..partitions).map(|_| Vec::new()).collect();
+        for seq in 0..n {
+            let key = k1_key(seq);
+            let p = tentaflow_core::bus::bridge::kafka::murmur2::partition_for_key(&key, partitions)
+                .expect("partitions") as usize;
+            let offset = by_partition[p].len() as u64;
+            by_partition[p].push((
+                offset,
+                PublishRecord {
+                    key: Some(Bytes::from(key)),
+                    headers: Vec::new(),
+                    payload: payload(0, seq, SIZE),
+                    timestamp_ms: now_ms(),
+                    schema_id: 0,
+                    seq: Some(offset),
+                },
+            ));
+        }
+        by_partition.into_iter().map(Vec::into_iter).collect()
+    };
+    let origin = BridgeDlqOrigin {
+        bridge_id: "perf".into(),
+        bridge: "perf".into(),
+        route_id: "perf".into(),
+        direction: "in",
+        external: String::new(),
+    };
+    let mut calls = Vec::new();
+    loop {
+        let mut any = false;
+        for (p, stream) in streams.iter_mut().enumerate() {
+            let chunk: Vec<(u64, PublishRecord)> = stream.by_ref().take(K1_STREAM_CHUNK).collect();
+            if chunk.is_empty() {
+                continue;
+            }
+            any = true;
+            let identity = ProducerIdentity {
+                producer_id: format!("br:perf:{p}"),
+                epoch: 1,
+                base_seq: chunk[0].0,
+            };
+            calls.push((
+                identity,
+                chunk.into_iter().map(|(_, r)| r).collect::<Vec<_>>(),
+            ));
+        }
+        if !any {
+            break;
+        }
+    }
+    let ctx = rig.admin();
+    let started = Instant::now();
+    for (identity, records) in calls {
+        let count = records.len();
+        let write = rig
+            .svc
+            .publish_each_quarantining(
+                &ctx,
+                topic,
+                records,
+                Some(identity),
+                RejectMode::Quarantine,
+                &origin,
+            )
+            .await;
+        let refused = write
+            .fates
+            .iter()
+            .find(|f| !matches!(f, RecordFate::Accepted));
+        if write.fates.len() != count || refused.is_some() {
+            return Err(format!("the raw write was refused: {refused:?}"));
+        }
+    }
+    let seconds = started.elapsed().as_secs_f64().max(1e-6);
+    Ok(RawRun {
+        rate: n as f64 / seconds,
+        seconds,
+    })
+}
+
+/// RSS now and the peak so far, in MiB (Linux; zeros elsewhere).
+fn rss_mib() -> (u64, u64) {
+    (status_kib("VmRSS") / 1024, status_kib("VmHWM") / 1024)
+}
+
+/// G-K1 out: `n` preloaded messages of 1 KiB with uniform keys out through
+/// one route to a topic of `row.partitions`.
+async fn measure_k1_out(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<Run, String> {
+    let rig = Rig::new();
+    let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let (topic, ktopic) = (format!("kperf.{run}.out"), format!("tf-kperf-{run}-out"));
+    rig.topic(&topic, row.tb_partitions);
+    k.create_topic(&ktopic, row.partitions, &[]);
+    let def = k1_bridge(k, &format!("kperf-{run}"), row)?;
+    let bridge = rig.create_bridge(def.route(RouteDef::kafka_out(&topic, &ktopic)));
+    rig.set_enabled(&bridge, true);
+    let mut next = 0;
+    while next < n {
+        let end = (next + 50_000).min(n);
+        for partition in 0..row.tb_partitions {
+            // The keys are the same on every TentaBus partition: split the range.
+            let span = end - next;
+            let from = next + span * u64::from(partition) / u64::from(row.tb_partitions);
+            let to = next + span * u64::from(partition + 1) / u64::from(row.tb_partitions);
+            rig.publish_seq(&topic, partition, from..to, SIZE, &[], true);
+        }
+        next = end;
+    }
+    println!(
+        "K1 WINDOW out {} begins (pid {})",
+        row.label,
+        std::process::id()
+    );
+    let sup = rig.supervisor();
+    let result = timed(
+        n,
+        k.container.as_deref(),
+        || route_msgs(&sup, &bridge, 0),
+        Duration::from_secs(300),
+    )
+    .await;
+    let written = if result.is_ok() {
+        Some(k1_end_total(k, &ktopic, row.partitions).await)
+    } else {
+        None
+    };
+    sup.close(Duration::from_secs(5)).await;
+    k1_delete_topic(k, &ktopic);
+    match written {
+        Some(Ok(total)) if total != n => Err(format!("Kafka holds {total} of {n} records")),
+        Some(Err(e)) => Err(e),
+        _ => result,
+    }
+}
+
+/// G-K1 in: `n` records of 1 KiB waiting in the topic, taken in from the start.
+/// Returns the run and, for a row with a ceiling, the two raw readings of the
+/// same records (the raw fetch of all partitions and the raw TentaBus write).
+async fn measure_k1_in(
+    k: &KafkaBrokers,
+    row: &K1Row,
+    n: u64,
+) -> Result<
+    (
+        Run,
+        Option<(Result<RawRun, String>, Result<RawRun, String>)>,
+    ),
+    String,
+> {
+    let rig = Rig::new();
+    let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let (topic, ktopic) = (format!("kperf.{run}.in"), format!("tf-kperf-{run}-in"));
+    rig.topic(&topic, row.tb_partitions);
+    k.create_topic(&ktopic, row.partitions, &[]);
+    // The backlog is there before the bridge starts, so the measured part is
+    // the bridge taking in a backlog, not the feeder's speed.
+    k1_raw_produce(k, &ktopic, row.partitions, n, row.compression).await?;
+    let def = k1_bridge(k, &format!("kperfin-{run}"), row)?;
+    let bridge = rig.create_bridge(def.route(
+        RouteDef::kafka_in(&topic, &[&ktopic]).external("start", serde_json::json!("earliest")),
+    ));
+    rig.set_enabled(&bridge, true);
+    println!(
+        "K1 WINDOW in {} begins (pid {})",
+        row.label,
+        std::process::id()
+    );
+    let sup = rig.supervisor();
+    let result = timed(
+        n,
+        k.container.as_deref(),
+        || rig.count(&topic),
+        Duration::from_secs(300),
+    )
+    .await;
+    sup.close(Duration::from_secs(5)).await;
+    let ceilings = if result.is_ok() && row.ceiling && !k1_skip_ceiling() {
+        let fetch = k1_raw_fetch(k, &ktopic, row.partitions, n).await;
+        let other = Rig::new();
+        other.topic(&topic, row.tb_partitions);
+        let write = k1_raw_publish(&other, &topic, row.partitions, n).await;
+        Some((fetch, write))
+    } else {
+        None
+    };
+    k1_delete_topic(k, &ktopic);
+    result.map(|r| (r, ceilings))
+}
+
+/// The raw out ceiling of a row: a fresh topic of the same partitions.
+async fn k1_out_ceiling(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<RawRun, String> {
+    let ktopic = format!(
+        "tf-kperf-{}-raw",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    );
+    k.create_topic(&ktopic, row.partitions, &[]);
+    let result = k1_raw_produce(k, &ktopic, row.partitions, n, row.compression).await;
+    let written = k1_end_total(k, &ktopic, row.partitions).await;
+    k1_delete_topic(k, &ktopic);
+    let run = result?;
+    match written {
+        Ok(total) if total == n => Ok(run),
+        Ok(total) => Err(format!("the raw producer left {total} of {n} records")),
+        Err(e) => Err(e),
+    }
+}
+
+async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
+    let repeat = env_u64("TENTAFLOW_BRIDGE_K1_REPEAT", 1).max(1);
+    let (name, threshold) = if out {
+        ("G-K1 out", ratio_gate("K1_OUT_RATIO", 0.80))
+    } else {
+        ("G-K1 in", ratio_gate("K1_IN_RATIO", 0.80))
+    };
+    let only = k1_only();
+    let mut gated = false;
+    for row in k1_rows(out) {
+        if only.as_deref().is_some_and(|o| o != row.label) {
+            continue;
+        }
+        let runs = if row.gate { repeat } else { 1 };
+        // (bridge, ceiling) of each run of the gate row.
+        let mut pairs: Vec<(f64, f64)> = Vec::new();
+        let mut finished = 0;
+        for i in 1..=runs {
+            let load = load_average();
+            let (rss_before, _) = rss_mib();
+            let tag = format!(
+                "{name} {} compression={} batch={} partitions={} tb_partitions={} n={n} run {i}/{runs} (load {load})",
+                row.label, row.compression, row.batch, row.partitions, row.tb_partitions
+            );
+            let ceiling: Result<f64, String>;
+            let bridge_rate;
+            if out {
+                match measure_k1_out(k, &row, n).await {
+                    Ok(r) => {
+                        let (rss, peak) = rss_mib();
+                        println!(
+                            "RESULT {tag}: {} (RSS {rss_before} -> {rss} MiB, peak {peak} MiB)",
+                            r.show()
+                        );
+                        bridge_rate = r.rate;
+                    }
+                    Err(e) => {
+                        println!("RESULT {tag}: {e}");
+                        if row.gate {
+                            v.verdict(name, false, &format!("{}: {e}", row.label));
+                            gated = true;
+                        }
+                        break;
+                    }
+                }
+                if row.gate && !k1_skip_ceiling() {
+                    let ktopic = format!(
+                        "tf-kperf-{}-lock",
+                        &uuid::Uuid::new_v4().simple().to_string()[..10]
+                    );
+                    k.create_topic(&ktopic, row.partitions, &[]);
+                    match k1_raw_lockstep(k, &ktopic, row.partitions, n, row.compression, row.batch)
+                        .await
+                    {
+                        Ok(c) => println!(
+                            "RESULT {name} {} raw producer in the pump's shape (batches of {}, partitions side by side, a barrier per batch) n={n} run {i}/{runs}: {}",
+                            row.label,
+                            row.batch,
+                            c.show()
+                        ),
+                        Err(e) => println!("RESULT {name} {} raw lockstep producer: {e}", row.label),
+                    }
+                    k1_delete_topic(k, &ktopic);
+                }
+                ceiling = if row.ceiling && !k1_skip_ceiling() {
+                    match k1_out_ceiling(k, &row, n).await {
+                        Ok(c) => {
+                            println!(
+                                "RESULT {name} {} raw rskafka producer ceiling n={n} run {i}/{runs}: bridge {bridge_rate:.0} msg/s, ceiling {:.0} msg/s, ratio {:.2}; {}",
+                                row.label,
+                                c.rate,
+                                bridge_rate / c.rate.max(1.0),
+                                c.show()
+                            );
+                            Ok(c.rate)
+                        }
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Err("not measured".into())
+                };
+            } else {
+                match measure_k1_in(k, &row, n).await {
+                    Ok((r, raw)) => {
+                        let (rss, peak) = rss_mib();
+                        println!(
+                            "RESULT {tag}: {} (RSS {rss_before} -> {rss} MiB, peak {peak} MiB)",
+                            r.show()
+                        );
+                        bridge_rate = r.rate;
+                        ceiling = match raw {
+                            Some((fetch, write)) => {
+                                println!(
+                                    "RESULT {name} {} raw ceilings n={n} run {i}/{runs}: fetch {}, publish_each_quarantining {}",
+                                    row.label,
+                                    fetch.as_ref().map_or_else(|e| e.clone(), RawRun::show),
+                                    write.as_ref().map_or_else(|e| e.clone(), RawRun::show),
+                                );
+                                match (fetch, write) {
+                                    (Ok(f), Ok(w)) => {
+                                        let ceiling = f.rate.min(w.rate);
+                                        println!(
+                                            "RESULT {name} {} ceiling = min(fetch, publish): bridge {bridge_rate:.0} msg/s, ceiling {ceiling:.0} msg/s, ratio {:.2}",
+                                            row.label,
+                                            bridge_rate / ceiling.max(1.0)
+                                        );
+                                        Ok(ceiling)
+                                    }
+                                    (Err(e), _) | (_, Err(e)) => Err(e),
+                                }
+                            }
+                            None => Err("not measured".into()),
+                        };
+                    }
+                    Err(e) => {
+                        println!("RESULT {tag}: {e}");
+                        if row.gate {
+                            v.verdict(name, false, &format!("{}: {e}", row.label));
+                            gated = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            finished += 1;
+            if row.gate {
+                match ceiling {
+                    Ok(c) => pairs.push((bridge_rate, c)),
+                    // BLOCKED unless this is a diagnostic run without ceilings.
+                    Err(e) if !k1_skip_ceiling() => {
+                        v.blocked(name, &format!("the raw ceiling could not be measured: {e}"));
+                        gated = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        if row.gate && finished == runs && pairs.len() as u64 == runs {
+            gated = true;
+            v.ratio(
+                name,
+                &format!("{} compression, batch {}", row.compression, row.batch),
+                &pairs,
+                threshold,
+            );
+        }
+    }
+    if !gated && only.is_some() {
+        println!("NOTE {name}: the selected row is not the gate row, no verdict");
+    }
+    if out && only.is_none() {
+        k1_latency(k).await;
+    }
+}
+
+/// End-to-end latency of an out route at a modest rate (an informative row of
+/// G-K1): TentaBus publish to the moment a reader of the Kafka topic has the
+/// record, p50 and p99.
+async fn k1_latency(k: &KafkaBrokers) {
+    use rskafka::client::partition::{OffsetAt, UnknownTopicHandling};
+    let rig = Rig::new();
+    let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
+    let (topic, ktopic) = (format!("kperf.{run}.lat"), format!("tf-kperf-{run}-lat"));
+    let row = k1_row("latency");
+    rig.topic(&topic, 1);
+    k.create_topic(&ktopic, row.partitions, &[]);
+    let def = match k1_bridge(k, &format!("kperflat-{run}"), &row) {
+        Ok(def) => def,
+        Err(e) => return println!("RESULT G-K1 latency: {e}"),
+    };
+    let bridge = rig.create_bridge(def.route(RouteDef::kafka_out(&topic, &ktopic)));
+    rig.set_enabled(&bridge, true);
+    let sup = rig.supervisor();
+    if wait_running(&sup, &bridge, 0, Duration::from_secs(60))
+        .await
+        .is_none()
+    {
+        return println!("RESULT G-K1 latency: the route never ran");
+    }
+    let client = k.client().await;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lags = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<u64>::new()));
+    let epoch = Instant::now();
+    let mut readers = Vec::new();
+    for p in 0..row.partitions as i32 {
+        let part = client
+            .partition_client(&ktopic, p, UnknownTopicHandling::Retry)
+            .await
+            .expect("partition client");
+        let (stop, lags) = (stop.clone(), lags.clone());
+        readers.push(tokio::spawn(async move {
+            let mut next = part.get_offset(OffsetAt::Latest).await.unwrap_or(0);
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let Ok((records, _)) = part.fetch_records(next, 1..1_048_576, 20).await else {
+                    continue;
+                };
+                let now = epoch.elapsed().as_micros() as u64;
+                let mut lags = lags.lock();
+                for fetched in records {
+                    next = fetched.offset + 1;
+                    let value = fetched.record.value.unwrap_or_default();
+                    if let Some(sent) = value.get(..8).and_then(|b| b.try_into().ok()) {
+                        lags.push(now.saturating_sub(u64::from_le_bytes(sent)));
+                    }
+                }
+            }
+        }));
+    }
+    // 1000 msg/s for 10 s, one record at a time.
+    let rate = 1000u64;
+    let total = rate * 10;
+    let begun = Instant::now();
+    for i in 0..total {
+        let due = begun + Duration::from_micros(i * 1_000_000 / rate);
+        tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+        let mut body = vec![b'x'; SIZE];
+        body[..8].copy_from_slice(&(epoch.elapsed().as_micros() as u64).to_le_bytes());
+        let record = PublishRecord {
+            key: Some(Bytes::from(k1_key(i))),
+            headers: Vec::new(),
+            payload: Bytes::from(body),
+            timestamp_ms: now_ms(),
+            schema_id: 0,
+            seq: None,
+        };
+        let _ = sync(|| {
+            rig.svc.publish(
+                &rig.admin(),
+                &topic,
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![record],
+                },
+            )
+        });
+    }
+    wait_until(Duration::from_secs(10), || {
+        lags.lock().len() as u64 >= total
+    })
+    .await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for reader in readers {
+        let _ = reader.await;
+    }
+    let mut lags = lags.lock().clone();
+    lags.sort_unstable();
+    if lags.is_empty() {
+        println!("RESULT G-K1 latency: nothing arrived");
+    } else {
+        let at =
+            |q: f64| lags[((lags.len() as f64 * q) as usize).min(lags.len() - 1)] as f64 / 1000.0;
+        println!(
+            "RESULT G-K1 latency out {rate} msg/s, {} of {total} seen: p50 {:.1} ms, p99 {:.1} ms, max {:.1} ms (load {})",
+            lags.len(),
+            at(0.5),
+            at(0.99),
+            at(1.0),
+            load_average()
+        );
+    }
+    sup.close(Duration::from_secs(5)).await;
+    k1_delete_topic(k, &ktopic);
+}
+
 /// Heap profile of the soak: build with `RUSTFLAGS="--cfg bridge_dhat"` and the
 /// soak writes `TENTAFLOW_BRIDGE_DHAT_FILE` (default dhat-heap.json) when its
 /// sampling loop ends, while the bridges are still running.
@@ -1717,6 +2633,10 @@ fn main() {
         .iter()
         .any(|p| wants(p))
         .then(amqp_brokers);
+    let kafka = ["k1out", "k1in"]
+        .iter()
+        .any(|p| wants(p))
+        .then(kafka_brokers);
     if let Some(b) = &mqtt {
         println!(
             "bus_bridge_perf: broker {} (container {}), messages of {SIZE} bytes, n={n}",
@@ -1729,6 +2649,14 @@ fn main() {
             "bus_bridge_perf: RabbitMQ {} (container {}), messages of {SIZE} bytes, n={n}, pid {}",
             a.plain.hostport(),
             a.container.as_deref().unwrap_or("?"),
+            std::process::id()
+        );
+    }
+    if let Some(k) = &kafka {
+        println!(
+            "bus_bridge_perf: Kafka {} (container {}), messages of {SIZE} bytes, n={n}, pid {}",
+            k.plain.hostport(),
+            k.container.as_deref().unwrap_or("?"),
             std::process::id()
         );
     }
@@ -1773,6 +2701,14 @@ fn main() {
                 a1_channels(a, n).await;
             }
         }
+        if let Some(k) = &kafka {
+            if wants("k1out") {
+                gate_k1(k, &mut v, n, true).await;
+            }
+            if wants("k1in") {
+                gate_k1(k, &mut v, n, false).await;
+            }
+        }
     });
     // Verdicts owed by the selected parts: G-M1 two (QoS 1 and QoS 0 rows, none
     // when one variant is picked for a profiler), G-M2, G-R and the soak one each,
@@ -1780,6 +2716,9 @@ fn main() {
     let m1_filtered = std::env::var("TENTAFLOW_BRIDGE_M1_ONLY").is_ok();
     // G-A1: one verdict each for out and in, none when one variant is picked.
     let a1_filtered = std::env::var("TENTAFLOW_BRIDGE_A1_ONLY").is_ok();
+    // G-K1: one verdict each for out and in, none when one row is picked or
+    // the ceilings are skipped for a profiler.
+    let k1_filtered = k1_only().is_some() || k1_skip_ceiling();
     let expected = [
         (wants("m1") && !m1_filtered, 2),
         (wants("m2"), 1),
@@ -1788,6 +2727,8 @@ fn main() {
         (wants("g0"), 1),
         (wants("a1out") && !a1_filtered, 1),
         (wants("a1in") && !a1_filtered, 1),
+        (wants("k1out") && !k1_filtered, 1),
+        (wants("k1in") && !k1_filtered, 1),
     ]
     .iter()
     .filter(|(selected, _)| *selected)

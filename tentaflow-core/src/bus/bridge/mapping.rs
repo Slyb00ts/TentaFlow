@@ -369,7 +369,9 @@ pub fn is_reserved_extra_header(name: &str) -> bool {
 }
 
 /// The headers of a fetched record as text pairs (non-UTF-8 names dropped).
-fn text_headers(record: &FetchedRecordMeta) -> Vec<(String, Bytes)> {
+/// Taken once per record by the out pump and handed to `loop_verdict` and
+/// `map_out_with`.
+pub fn text_headers(record: &FetchedRecordMeta) -> Vec<(String, Bytes)> {
     record
         .headers
         .iter()
@@ -381,21 +383,21 @@ fn text_headers(record: &FetchedRecordMeta) -> Vec<(String, Bytes)> {
         .collect()
 }
 
-/// The hop count and origin check for a record about to leave.
-pub fn record_loop_verdict(
-    record: &FetchedRecordMeta,
-    identity: &WireIdentity,
-    mapping: &RouteMapping,
-) -> LoopVerdict {
-    loop_verdict(&text_headers(record), identity, mapping)
-}
-
 pub fn map_out(
     record: &FetchedRecordMeta,
     identity: &WireIdentity,
     mapping: &RouteMapping,
 ) -> Result<OutMessage, MapError> {
-    let all_headers = text_headers(record);
+    map_out_with(record, text_headers(record), identity, mapping)
+}
+
+/// `map_out` for a caller that already has the record's `text_headers`.
+pub fn map_out_with(
+    record: &FetchedRecordMeta,
+    all_headers: Vec<(String, Bytes)>,
+    identity: &WireIdentity,
+    mapping: &RouteMapping,
+) -> Result<OutMessage, MapError> {
     let scope = Scope {
         payload: &record.payload,
         key: record.key.as_deref(),

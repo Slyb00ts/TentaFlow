@@ -41,7 +41,7 @@ use crate::bus::{
 
 use super::backoff::Backoff;
 use super::driver::{DriverError, ErrorScope, SendOutcome};
-use super::mapping::{map_out, record_loop_verdict, LoopVerdict};
+use super::mapping::{loop_verdict, map_out_with, text_headers, LoopVerdict};
 use super::pump::{blocking, PumpEnv, FETCH_MAX_BYTES};
 use super::status::BridgeState;
 
@@ -433,7 +433,8 @@ async fn send_batch(
             fates[i] = Some(Fate::Delivered);
             continue;
         }
-        match record_loop_verdict(record, &env.identity, &env.route.mapping) {
+        let headers = text_headers(record);
+        match loop_verdict(&headers, &env.identity, &env.route.mapping) {
             LoopVerdict::Pass => {}
             _ => {
                 // A record that came in through a bridge and has crossed the
@@ -452,7 +453,7 @@ async fn send_batch(
             )));
             continue;
         }
-        match map_out(record, &env.identity, &env.route.mapping) {
+        match map_out_with(record, headers, &env.identity, &env.route.mapping) {
             Ok(message) => {
                 inflight += record.payload.len() as u64;
                 to_send.push((i, message));

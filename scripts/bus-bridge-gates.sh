@@ -9,7 +9,8 @@
 #       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
 #       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1) i Kafka
 #       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; nie
-#       jest w domyslnym BRIDGE_PROTOCOLS, dopoki nie ma bramki wydajnosci: K9).
+#       jest w domyslnym BRIDGE_PROTOCOLS, dopoki werdykty G-K1 nie sa PASS
+#       albo nie ma decyzji wlasciciela: M5-WYNIKI.md, sekcja K9).
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -25,10 +26,11 @@
 #   BRIDGE_PROTOCOLS=amqp BRIDGE_STAGES="chaos perf" ./scripts/bus-bridge-gates.sh   # chaos i G-A1
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
 #   BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES="tests chaos" ./scripts/bus-bridge-gates.sh   # Kafka: integration and chaos (3-broker profile kafka3 too)
-#   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only; its perf stage is BLOCKED until the bench part exists (K9)
-#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1
+#   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only (tests, chaos, perf G-K1)
+#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1 only (3 repeats by default)
+#   TENTAFLOW_BRIDGE_K1_REPEAT=1 TENTAFLOW_BRIDGE_GATE_K1_OUT_RATIO=0.1 ...   # a calibration run (the override is printed)
 #   TENTAFLOW_BRIDGE_M1_REPEAT=3 TENTAFLOW_BRIDGE_A1_REPEAT=3 ...   # powtorzenia bramek ilorazowych
-#                           (G-M1 QoS0 i G-A1 out: >= 80% surowego sufitu z tego samego przebiegu;
+#                           (G-M1 QoS0, G-A1 out, G-K1 out i in: >= 80% surowego sufitu z tego samego przebiegu;
 #                           bez zmierzonego sufitu werdykt to BLOCKED; reszta bramek ma progi bezwzgledne)
 #
 # Zmienne:
