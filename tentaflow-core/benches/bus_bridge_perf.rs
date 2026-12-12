@@ -58,7 +58,7 @@
 //                                                 only the RabbitMQ of the `amqp` compose profile
 //   TENTAFLOW_BRIDGE_PERF_N=200000               messages per throughput run
 //   k1out,k1in are the Kafka ones and need only the Kafka of the `kafka` compose profile
-//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80; G-K1 out 0.25)
+//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80; G-K1 out 0.25, in 0.50)
 //   TENTAFLOW_BRIDGE_K1_ONLY=none|lz4|scram|tls|batch10000|tb6|p64   one row (no verdict)
 //   TENTAFLOW_BRIDGE_K1_SKIP_CEILING=1           the bridge alone, for a profiler (no verdict)
 //   TENTAFLOW_BRIDGE_PERF_CPUS=0-1               pin the whole process (the bridge arm and the ceiling arm alike,
@@ -2496,11 +2496,12 @@ async fn k1_out_ceiling(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<RawRun,
 }
 
 /// The owner's thresholds (12.12) for the Kafka bridge as a share of the raw client on the same
-/// host. Out is a regression guard at what the barrier per batch allows (one connection, six
+/// host, both regression guards. Out: what the barrier per batch allows (one connection, six
 /// produce requests in lockstep: the raw client in the pump's shape reaches about 0.4); the
-/// idempotent producer that would lift it is a separate task. In keeps the 0.80 target.
+/// idempotent producer that would lift it is a separate task. In: 0.50 against about 0.60 measured
+/// (engine CPU and the allocator); more arenas and no engine record clone are separate tasks.
 const K1_OUT_RATIO: f64 = 0.25;
-const K1_IN_RATIO: f64 = 0.80;
+const K1_IN_RATIO: f64 = 0.50;
 
 async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
     let repeat = env_u64("TENTAFLOW_BRIDGE_K1_REPEAT", 1).max(1);

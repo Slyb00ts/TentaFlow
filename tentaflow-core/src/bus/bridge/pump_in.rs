@@ -121,6 +121,11 @@ struct Pending {
     /// The records of `messages`, mapped ahead of the write; `None` when they
     /// are to be mapped when the batch is written (a tail that is tried again).
     plan: Option<Plan>,
+    /// Per message: written by an earlier pass over this batch and counted
+    /// then (a tail that is tried again does not write it, charge its quota or
+    /// count it a second time). Dropped with the batch on a loss of the lead
+    /// or of the connection.
+    written: Vec<bool>,
 }
 
 /// The messages of a batch mapped to what is written for each, and the size
@@ -390,6 +395,7 @@ pub async fn run(env: PumpEnv) {
                     }
                     pending = Some(Pending {
                         driver: driver.clone(),
+                        written: vec![false; messages.len()],
                         messages,
                         plan: received.plan,
                     });
@@ -458,7 +464,15 @@ pub async fn run(env: PumpEnv) {
             Some(plan) if plan.max == planner.max() => plan,
             _ => planner.plan(&batch.messages),
         };
-        let walk = resolve_in_order(&env, driver.as_ref(), &route, &batch.messages, plan).await;
+        let walk = resolve_in_order(
+            &env,
+            driver.as_ref(),
+            &route,
+            &batch.messages,
+            plan,
+            &mut batch.written,
+        )
+        .await;
         env.stats
             .inflight_bytes
             .store(held_ahead(&ahead), Ordering::Relaxed);
@@ -512,6 +526,7 @@ pub async fn run(env: PumpEnv) {
             continue;
         }
         batch.messages.drain(..resolved_count);
+        batch.written.drain(..resolved_count);
         if batch.messages.is_empty() {
             continue;
         }
@@ -578,6 +593,7 @@ async fn resolve_in_order(
     route: &DriverRoute,
     messages: &[InMessage],
     plan: Plan,
+    written: &mut [bool],
 ) -> Walk {
     let topic = env.route.topic.as_str();
     let mut plan = plan.items;
@@ -639,8 +655,17 @@ async fn resolve_in_order(
                     .iter()
                     .position(|p| !matches!(p, Planned::Publish(_)))
                     .map_or(plan.len(), |n| i + n);
-                let (prefix, stopped) =
-                    write_run(env, driver, route, messages, &mut plan, i..end, mode).await;
+                let (prefix, stopped) = write_run(
+                    env,
+                    driver,
+                    route,
+                    messages,
+                    &mut plan,
+                    written,
+                    i..end,
+                    mode,
+                )
+                .await;
                 resolved.extend(prefix);
                 if stopped {
                     break;
@@ -659,9 +684,12 @@ async fn resolve_in_order(
 /// messages: its marks are only sound when its records reach the topic in the
 /// order the source numbered them, while nothing orders one producer against
 /// another.
-fn lanes_of(messages: &[InMessage], range: std::ops::Range<usize>) -> Vec<Vec<Vec<usize>>> {
+fn lanes_of(
+    messages: &[InMessage],
+    positions: impl Iterator<Item = usize>,
+) -> Vec<Vec<Vec<usize>>> {
     let mut lanes: Vec<Vec<Vec<usize>>> = Vec::new();
-    for at in range {
+    for at in positions {
         let stream = messages[at].stream.as_ref();
         let lane = lanes.iter_mut().find(|lane| {
             same_producer(
@@ -702,12 +730,23 @@ fn lanes_of(messages: &[InMessage], range: std::ops::Range<usize>) -> Vec<Vec<Ve
 /// is therefore written only for a record that comes before every unresolved
 /// one, which the pump acknowledges, so a repeat of the batch never writes it
 /// twice.
+///
+/// What a pass wrote and counted is remembered in `written`: a repeat of the
+/// batch (a tail behind a failure) takes those messages as resolved without
+/// publishing them again, so they are neither charged to the quota and the
+/// storage ceiling a second time nor counted as repeats of our own writes.
+///
+/// A fault of one run is shown only after the whole range was settled, and the
+/// last error is cleared only for a record of the prefix that goes to the
+/// source: a run that was written does not wipe the fault of one that was not.
+#[allow(clippy::too_many_arguments)]
 async fn write_run(
     env: &PumpEnv,
     driver: &dyn BridgeDriver,
     route: &DriverRoute,
     messages: &[InMessage],
     plan: &mut [Planned],
+    written: &mut [bool],
     range: std::ops::Range<usize>,
     mode: RejectMode,
 ) -> (Vec<Resolved>, bool) {
@@ -724,8 +763,17 @@ async fn write_run(
     let mut fate_at: Vec<Option<Resolved>> = vec![None; range.len()];
     // Messages of a run the first phase failed to write: the walk stops there.
     let mut blocked = vec![false; range.len()];
+    // Messages the topic took in this pass (the last error is cleared for them).
+    let mut accepted_at = vec![false; range.len()];
+    let mut late = Late::default();
+    for at in range.clone() {
+        if written[at] {
+            plan[at] = Planned::Taken;
+            fate_at[at - start] = Some(Resolved::Ack);
+        }
+    }
 
-    let lanes = lanes_of(messages, range.clone());
+    let lanes = lanes_of(messages, range.clone().filter(|&at| !written[at]));
     if lanes.len() > 1 && env.svc.lanes_may_overlap(&env.ctx, topic) {
         let mut engine_lanes: Vec<Vec<StreamRun>> = Vec::with_capacity(lanes.len());
         for lane in &lanes {
@@ -766,9 +814,19 @@ async fn write_run(
                         fenced,
                         deduplicated,
                     };
-                    let fates =
-                        settle(env, driver, route, messages, group, &sizes, start, write).await;
+                    let fates = settle(
+                        env, driver, route, messages, group, &sizes, start, write, &mut late,
+                    )
+                    .await;
                     for (&at, fate) in group.iter().zip(fates) {
+                        if fate.is_some() {
+                            written[at] = true;
+                            accepted_at[at - start] = true;
+                        } else {
+                            // Written, but not yet to be told to the source
+                            // (a fence the cursor does not explain).
+                            blocked[at - start] = true;
+                        }
                         fate_at[at - start] = fate;
                     }
                 }
@@ -778,7 +836,7 @@ async fn write_run(
                     }
                 }
                 LaneOutcome::Failed(error) => {
-                    note_publish_error(env, &error);
+                    late.errors.push(Arc::new(error));
                     for &at in group {
                         blocked[at - start] = true;
                     }
@@ -810,6 +868,12 @@ async fn write_run(
             }
             group.push(next);
         }
+        debug_assert!(
+            group
+                .iter()
+                .all(|&at| matches!(plan[at], Planned::Publish(_))),
+            "a message the walk writes is still to be published"
+        );
         let records: Vec<PublishRecord> = group
             .iter()
             .filter_map(
@@ -819,6 +883,7 @@ async fn write_run(
                 },
             )
             .collect();
+        debug_assert_eq!(records.len(), group.len());
         let write = env
             .svc
             .publish_each_quarantining(
@@ -830,9 +895,20 @@ async fn write_run(
                 &env.dlq_origin("in"),
             )
             .await;
-        let fates = settle(env, driver, route, messages, &group, &sizes, start, write).await;
+        let accepted: Vec<bool> = write
+            .fates
+            .iter()
+            .map(|fate| matches!(fate, RecordFate::Accepted))
+            .collect();
+        let fates = settle(
+            env, driver, route, messages, &group, &sizes, start, write, &mut late,
+        )
+        .await;
         let whole = fates.iter().all(Option::is_some);
-        for (&at, fate) in group.iter().zip(fates) {
+        for (k, (&at, fate)) in group.iter().zip(fates).enumerate() {
+            if fate.is_some() {
+                accepted_at[at - start] = accepted.get(k).copied().unwrap_or(false);
+            }
             fate_at[at - start] = fate;
         }
         if !whole {
@@ -843,7 +919,36 @@ async fn write_run(
 
     let prefix: Vec<Resolved> = fate_at.iter().map_while(|fate| *fate).collect();
     let stopped = prefix.len() < fate_at.len();
+    if accepted_at[..prefix.len()].iter().any(|&taken| taken) {
+        env.stats.clear_error_if(ErrorScope::Route);
+    }
+    late.show(env);
     (prefix, stopped)
+}
+
+/// Faults found while a range was settled, shown once it is: a run that was
+/// written must not clear the fault of one that was not.
+#[derive(Default)]
+struct Late {
+    errors: Vec<Arc<BusServiceError>>,
+    regressed: bool,
+}
+
+impl Late {
+    fn show(self, env: &PumpEnv) {
+        for error in &self.errors {
+            note_publish_error(env, error);
+        }
+        if self.regressed {
+            env.stats.hold_fault(
+                "epoch_regressed",
+                "the topic holds marks of a newer epoch than the route's cursor; \
+                 the messages are kept at the source",
+                ErrorScope::Route,
+                env.now_ms(),
+            );
+        }
+    }
 }
 
 /// What one run's write means for the route: its counters and, for each
@@ -858,6 +963,7 @@ async fn settle(
     sizes: &[u64],
     start: usize,
     write: BridgeWrite,
+    late: &mut Late,
 ) -> Vec<Option<Resolved>> {
     let mut accepted = 0u64;
     let mut accepted_bytes = 0u64;
@@ -867,7 +973,6 @@ async fn settle(
             RecordFate::Accepted => {
                 accepted += 1;
                 accepted_bytes += sizes[at - start];
-                env.stats.clear_error_if(ErrorScope::Route);
                 fates.push(Some(Resolved::Ack));
             }
             RecordFate::Dropped => {
@@ -883,7 +988,7 @@ async fn settle(
                 fates.push(Some(Resolved::Reject));
             }
             RecordFate::Failed(error) => {
-                note_publish_error(env, error);
+                late.errors.push(error.clone());
                 break;
             }
             RecordFate::NotAttempted => break,
@@ -909,13 +1014,7 @@ async fn settle(
                 // ask again, with no fault.
                 EpochCheck::Unknown => fates.clear(),
                 EpochCheck::Regressed => {
-                    env.stats.hold_fault(
-                        "epoch_regressed",
-                        "the topic holds marks of a newer epoch than the route's cursor; \
-                         the messages are kept at the source",
-                        ErrorScope::Route,
-                        env.now_ms(),
-                    );
+                    late.regressed = true;
                     fates.clear();
                 }
                 EpochCheck::Moved => {

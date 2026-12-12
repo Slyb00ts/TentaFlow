@@ -9,7 +9,8 @@
 // bridge soak on rig26 grew 11 MiB with the default (21 arenas holding 45 MiB
 // of free blocks) and 4 MiB with two arenas, at the same live heap. Two arenas
 // also made the bridge pumps' parallel writes wait on the allocator (Kafka in
-// route: 0.47 of the raw client with two, 0.65 with four), so the cap is four.
+// route: 0.47 of the raw client with two, 0.60 to 0.65 with four), so the cap is four.
+// The 60-minute soak with four arenas grew 6 MiB (limit 8), two arenas grew 5.
 
 /// Arenas when the operator does not choose a number.
 pub const DEFAULT_MAX_ARENAS: i32 = 4;

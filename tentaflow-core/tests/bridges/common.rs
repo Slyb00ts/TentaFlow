@@ -2742,16 +2742,54 @@ impl KafkaBrokers {
     /// Deletes the records of a partition before `offset` (the retention of a
     /// broker that passed them), with `kafka-delete-records`.
     pub fn delete_records_before(&self, topic: &str, partition: i32, offset: i64) {
-        let file = std::env::temp_dir().join(format!("tf-delete-{}.json", uuid::Uuid::new_v4()));
-        std::fs::write(
-            &file,
-            json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
-                .to_string(),
-        )
-        .expect("offsets file");
-        let args = vec!["--offset-json-file".to_string(), file.display().to_string()];
+        use std::io::Write;
+        use std::process::Stdio;
+        let offsets = json!({"partitions": [{"topic": topic, "partition": partition, "offset": offset}], "version": 1})
+            .to_string();
+        let name = format!("tf-delete-{}.json", uuid::Uuid::new_v4());
+        // The tool reads the file where it runs: on the host, or in the
+        // broker's container, where the file is written through its stdin.
+        let (path, in_container) = match (&self.bin, &self.container) {
+            (None, Some(container)) => {
+                let path = format!("/tmp/{name}");
+                let mut child = Command::new("docker")
+                    .args([
+                        "exec",
+                        "-i",
+                        container,
+                        "sh",
+                        "-c",
+                        &format!("cat > {path}"),
+                    ])
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .expect("write the offsets file in the container");
+                child
+                    .stdin
+                    .take()
+                    .expect("stdin")
+                    .write_all(offsets.as_bytes())
+                    .expect("offsets file");
+                assert!(child.wait().expect("wait").success(), "offsets file");
+                (path, true)
+            }
+            _ => {
+                let file = std::env::temp_dir().join(&name);
+                std::fs::write(&file, &offsets).expect("offsets file");
+                (file.display().to_string(), false)
+            }
+        };
+        let args = vec!["--offset-json-file".to_string(), path.clone()];
         self.tool("kafka-delete-records", &args, None);
-        let _ = std::fs::remove_file(file);
+        if in_container {
+            if let Some(container) = &self.container {
+                let _ = Command::new("docker")
+                    .args(["exec", container, "rm", "-f", &path])
+                    .output();
+            }
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// The names of the topics of the cluster.

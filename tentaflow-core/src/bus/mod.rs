@@ -2323,6 +2323,12 @@ static LANE_THREADS: AtomicUsize = AtomicUsize::new(0);
 struct LaneThreads(usize);
 
 impl LaneThreads {
+    /// Gives back the threads that could not be started.
+    fn keep(&mut self, started: usize) {
+        LANE_THREADS.fetch_sub(self.0 - started, Ordering::AcqRel);
+        self.0 = started;
+    }
+
     fn take(wanted: usize) -> Self {
         let mut taken = 0;
         let _ = LANE_THREADS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
@@ -8133,14 +8139,23 @@ impl BusService {
                     *written[at].lock() = self.publish_lane_whole(ctx, topic, lane, origin);
                 }
             };
-            let helpers = LaneThreads::take(lane_count.saturating_sub(1));
+            let mut helpers = LaneThreads::take(lane_count.saturating_sub(1));
             std::thread::scope(|scope| {
+                let mut started = 0;
                 for _ in 0..helpers.0 {
-                    scope.spawn(|| {
-                        let _entered = runtime.as_ref().map(|handle| handle.enter());
-                        work();
-                    });
+                    // A thread that cannot be started leaves its lanes to the
+                    // others: the caller works through the lanes too.
+                    let spawned = std::thread::Builder::new()
+                        .name("tentabus-bridge-lane".to_string())
+                        .spawn_scoped(scope, || {
+                            let _entered = runtime.as_ref().map(|handle| handle.enter());
+                            work();
+                        });
+                    if spawned.is_ok() {
+                        started += 1;
+                    }
                 }
+                helpers.keep(started);
                 work();
             });
             drop(helpers);
@@ -8192,10 +8207,22 @@ impl BusService {
                         records: run.records.clone(),
                     },
                 );
-                let _ = dlq::take_bridge_rejections();
-                answer
+                let diverted = !dlq::take_bridge_rejections().is_empty();
+                (answer, diverted)
             });
+            let (answer, diverted) = answer;
             let outcome = match answer {
+                // A topic whose validation changed since `lanes_may_overlap`
+                // diverts records: that is a write behind a possible failure,
+                // so it is not reported as written.
+                Ok(result)
+                    if diverted || result.schema_rejected > 0 || result.schema_dropped > 0 =>
+                {
+                    LaneOutcome::Failed(BusServiceError::PartitionUnavailable {
+                        reason: "the topic's schema validation changed during the write"
+                            .to_string(),
+                    })
+                }
                 Ok(result) => LaneOutcome::Written {
                     fenced: result.fenced,
                     deduplicated: result.deduplicated,

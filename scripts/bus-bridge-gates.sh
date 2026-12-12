@@ -8,10 +8,10 @@
 #       (benches/bus_bridge_perf.rs), `docker compose down -v`.
 #       Dzis MQTT (Mosquitto 2: user/haslo, TLS, mTLS; EMQX 5; toxiproxy) i
 #       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1) i Kafka
-#       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; nie
-#       jest w domyslnym BRIDGE_PROTOCOLS, dopoki werdykty G-K1 nie sa PASS
-#       albo nie ma decyzji wlasciciela: M5-WYNIKI.md, sekcje K9 i K9d; progi
-#       G-K1: out 0.25 (straznik regresji), in 0.80, patrz benches/bus_bridge_perf.rs).
+#       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; w
+#       domyslnym BRIDGE_PROTOCOLS od M5-K9e, po decyzji wlasciciela o progach G-K1
+#       jako strazniku regresji: out 0.25, in 0.50, patrz benches/bus_bridge_perf.rs
+#       i M5-WYNIKI.md, sekcje K9d i K9e).
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -42,7 +42,7 @@
 #   LOG_DIR                 gdzie trafiaja logi (domyslnie nowy katalog tymczasowy, nie jest kasowany)
 #   BUS_GATES_PROFILE       release (domyslnie) albo np. release-fast
 #   BUS_GATES_SKIP_BRIDGES  1 = nie rob nic, kod wyjscia 0
-#   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp"; "amqp" nazwany samodzielnie podnosi
+#   BRIDGE_PROTOCOLS        domyslnie "mqtt amqp kafka"; "amqp" nazwany samodzielnie podnosi
 #                           tylko RabbitMQ (profil compose `amqp`), "mqtt" tylko Mosquitto,
 #                           "kafka" tylko Kafke (profil `kafka`; w stage chaos tez `kafka3`).
 #                           A Kafka stage whose test target or bench part does not exist
@@ -89,7 +89,7 @@ if [[ "$BUS_GATES_PROFILE" == "release" ]]; then
 else
     CARGO_PROFILE_FLAG=(--profile "$BUS_GATES_PROFILE")
 fi
-BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt amqp}"
+BRIDGE_PROTOCOLS="${BRIDGE_PROTOCOLS:-mqtt amqp kafka}"
 BRIDGE_STAGES="${BRIDGE_STAGES:-tests chaos perf}"
 BRIDGE_EMQX="${BRIDGE_EMQX:-1}"
 BRIDGE_KEEP_BROKERS="${BRIDGE_KEEP_BROKERS:-0}"
