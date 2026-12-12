@@ -115,7 +115,7 @@ pub mod topics;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -2285,6 +2285,58 @@ pub struct BridgeWrite {
     /// already had them (`PublishResult::deduplicated`: a replayed source
     /// number or a repeated dedup key). Counted apart from the written.
     pub deduplicated: u32,
+}
+
+/// The records of one source stream, of one epoch, in a batch for
+/// `BusService::publish_lanes_whole`.
+#[derive(Debug, Clone)]
+pub struct StreamRun {
+    pub records: Vec<PublishRecord>,
+    /// The stream the records' `seq` numbers belong to (`None`: unnumbered).
+    pub producer: Option<producer::ProducerIdentity>,
+}
+
+/// What `BusService::publish_lanes_whole` made of one run.
+#[derive(Debug)]
+pub enum LaneOutcome {
+    /// Every record is in the topic or was skipped by the stream's marks.
+    Written { fenced: u32, deduplicated: u32 },
+    /// The topic refused a record of the run before it wrote anything: the
+    /// run is handed back to be walked record by record.
+    Refused(Vec<PublishRecord>),
+    /// The write failed; part of it may be written and marked.
+    Failed(BusServiceError),
+    /// An earlier run of the lane did not finish, so this one was not tried;
+    /// its records come back.
+    NotAttempted(Vec<PublishRecord>),
+}
+
+/// The most threads, beyond the callers' own, that all calls of
+/// `publish_lanes_whole` in the process use at one time.
+const MAX_LANE_THREADS: usize = 8;
+
+/// Threads of `publish_lanes_whole` that run now. A call gets what is free
+/// and does the rest of its lanes on its own thread, so a busy process never
+/// waits for a thread and never spawns more than the cap.
+static LANE_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+struct LaneThreads(usize);
+
+impl LaneThreads {
+    fn take(wanted: usize) -> Self {
+        let mut taken = 0;
+        let _ = LANE_THREADS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
+            taken = wanted.min(MAX_LANE_THREADS.saturating_sub(busy));
+            Some(busy + taken)
+        });
+        Self(taken)
+    }
+}
+
+impl Drop for LaneThreads {
+    fn drop(&mut self) {
+        LANE_THREADS.fetch_sub(self.0, Ordering::AcqRel);
+    }
 }
 
 /// What a bridge does with a message of an external system the topic refuses.
@@ -8032,6 +8084,129 @@ impl BusService {
                 self.publish_each_quarantining_blocking(ctx, topic, records, producer, on_reject)
             })
         })
+    }
+
+    /// The records of several source streams written side by side, each run
+    /// by ONE call of `publish`: the part of a bridge write that is safe to do
+    /// concurrently. A lane is the runs of one producer (a run differs from
+    /// the one before it in the epoch, which a call carries once); lanes touch
+    /// different marks, and the runs of a lane go one after the other, so a
+    /// stream is never written out of order. A run that is not `Written` ends
+    /// its lane (the runs behind it are `NotAttempted`).
+    ///
+    /// Nothing here quarantines. A run the topic refuses is handed back
+    /// (`Refused`) untouched, because a dead letter written now, behind a
+    /// failure in another lane, would be written again when the caller
+    /// repeats the batch: the caller walks the refused records in the order
+    /// received and stops at the first failure.
+    ///
+    /// Only for a topic `lanes_may_overlap` allows.
+    pub async fn publish_lanes_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lanes: Vec<Vec<StreamRun>>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<Vec<LaneOutcome>> {
+        tokio::task::block_in_place(|| {
+            let lane_count = lanes.len();
+            let slots: Vec<parking_lot::Mutex<Option<Vec<StreamRun>>>> = lanes
+                .into_iter()
+                .map(|lane| parking_lot::Mutex::new(Some(lane)))
+                .collect();
+            let written: Vec<parking_lot::Mutex<Vec<LaneOutcome>>> = (0..lane_count)
+                .map(|_| parking_lot::Mutex::new(Vec::new()))
+                .collect();
+            let next = AtomicUsize::new(0);
+            let runtime = tokio::runtime::Handle::try_current().ok();
+            let span = tracing::Span::current();
+            let work = || {
+                let _in_span = span.enter();
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(slot) = slots.get(at) else {
+                        break;
+                    };
+                    let Some(lane) = slot.lock().take() else {
+                        continue;
+                    };
+                    *written[at].lock() = self.publish_lane_whole(ctx, topic, lane, origin);
+                }
+            };
+            let helpers = LaneThreads::take(lane_count.saturating_sub(1));
+            std::thread::scope(|scope| {
+                for _ in 0..helpers.0 {
+                    scope.spawn(|| {
+                        let _entered = runtime.as_ref().map(|handle| handle.enter());
+                        work();
+                    });
+                }
+                work();
+            });
+            drop(helpers);
+            written.into_iter().map(|slot| slot.into_inner()).collect()
+        })
+    }
+
+    /// Whether the writes of several lanes to `topic` may run side by side. A
+    /// topic with an idempotency key does not: two lanes meet in the key store
+    /// (a key is committed only after its append, so both would write it). A
+    /// topic that diverts schema violations (`validation = dlq`) does not
+    /// either: it writes its dead letters inside the publish, ahead of a
+    /// failure in another lane that makes the caller repeat the batch.
+    pub fn lanes_may_overlap(&self, ctx: &BusCallContext, topic: &str) -> bool {
+        self.topic_config(&ctx.org_id, topic).is_ok_and(|cfg| {
+            cfg.idempotency_key.is_none() && cfg.validation != topics::ValidationMode::Dlq
+        })
+    }
+
+    /// The runs of one lane, in order, until one is not written.
+    fn publish_lane_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lane: Vec<StreamRun>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<LaneOutcome> {
+        let mut outcomes: Vec<LaneOutcome> = Vec::with_capacity(lane.len());
+        let mut ended = false;
+        for run in lane {
+            if ended {
+                outcomes.push(LaneOutcome::NotAttempted(run.records));
+                continue;
+            }
+            if run.records.is_empty() {
+                outcomes.push(LaneOutcome::Written {
+                    fenced: 0,
+                    deduplicated: 0,
+                });
+                continue;
+            }
+            let answer = dlq::with_bridge_origin(origin, || {
+                let answer = self.publish(
+                    ctx,
+                    topic,
+                    PublishBatch {
+                        partition: None,
+                        producer: run.producer.clone(),
+                        records: run.records.clone(),
+                    },
+                );
+                let _ = dlq::take_bridge_rejections();
+                answer
+            });
+            let outcome = match answer {
+                Ok(result) => LaneOutcome::Written {
+                    fenced: result.fenced,
+                    deduplicated: result.deduplicated,
+                },
+                Err(e) if is_record_refusal(&e) => LaneOutcome::Refused(run.records),
+                Err(e) => LaneOutcome::Failed(e),
+            };
+            ended = !matches!(outcome, LaneOutcome::Written { .. });
+            outcomes.push(outcome);
+        }
+        outcomes
     }
 
     fn publish_each_quarantining_blocking(

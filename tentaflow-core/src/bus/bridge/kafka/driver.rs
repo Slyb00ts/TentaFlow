@@ -235,6 +235,17 @@ impl BridgeDriver for KafkaDriver {
         self.inbound.receive(&source, route, limits).await
     }
 
+    fn prepare_out(&self, batch: &mut [OutMessage]) {
+        super::out::prebuild(batch);
+    }
+
+    // Tokens settle one record at a time by their slot, the position of a
+    // partition moves to the last record settled, and `release` ends the
+    // session whatever is held: two batches in hand lose nothing.
+    fn receive_ahead(&self) -> bool {
+        true
+    }
+
     async fn ack(&self, route: &DriverRoute, tokens: &[AckToken]) -> Result<(), DriverError> {
         self.inbound.settle(route, tokens);
         Ok(())

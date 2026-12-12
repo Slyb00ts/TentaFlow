@@ -10,7 +10,8 @@
 #       AMQP (RabbitMQ 4.4: testy integracyjne, chaos, bramka G-A1) i Kafka
 #       (Apache Kafka 4.4, KRaft: testy integracyjne, chaos, bramka G-K1; nie
 #       jest w domyslnym BRIDGE_PROTOCOLS, dopoki werdykty G-K1 nie sa PASS
-#       albo nie ma decyzji wlasciciela: M5-WYNIKI.md, sekcja K9).
+#       albo nie ma decyzji wlasciciela: M5-WYNIKI.md, sekcje K9 i K9d; progi
+#       G-K1: out 0.25 (straznik regresji), in 0.80, patrz benches/bus_bridge_perf.rs).
 #
 #       Wzor: scripts/bus-gates.sh (ten sam format PASS/FAIL/BLOCKED i te same
 #       zmienne profilu). Wlaczany do niego jako osobna sekcja `bridge`
@@ -27,7 +28,11 @@
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
 #   BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES="tests chaos" ./scripts/bus-bridge-gates.sh   # Kafka: integration and chaos (3-broker profile kafka3 too)
 #   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only (tests, chaos, perf G-K1)
-#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1 only (3 repeats by default)
+#   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1 only (5 repeats, N=800000 by default)
+#   TENTAFLOW_BRIDGE_PERF_CPUS=0-1 ...   # G-K1 on a shared host: the bench pins itself (both arms) to these CPUs;
+#                           the bench prints the load and the CPU clock at the start and the end of every run and
+#                           waits while the host's load is above TENTAFLOW_BRIDGE_PERF_MAX_LOAD (30). Protocol: header
+#                           of benches/bus_bridge_perf.rs
 #   TENTAFLOW_BRIDGE_K1_REPEAT=1 TENTAFLOW_BRIDGE_GATE_K1_OUT_RATIO=0.1 ...   # a calibration run (the override is printed)
 #   TENTAFLOW_BRIDGE_M1_REPEAT=3 TENTAFLOW_BRIDGE_A1_REPEAT=3 ...   # powtorzenia bramek ilorazowych
 #                           (G-M1 QoS0, G-A1 out, G-K1 out i in: >= 80% surowego sufitu z tego samego przebiegu;
@@ -449,7 +454,7 @@ stage_kafka() {
                         "$ROOT/tentaflow-core/benches/bus_bridge_perf.rs" '"k1out"' && continue
                     run_stage "bridge: kafka perf gates $kafka_parts (bus_bridge_perf)" 1 \
                         env "TENTAFLOW_BRIDGE_PERF_ONLY=$kafka_parts" \
-                        "TENTAFLOW_BRIDGE_K1_REPEAT=${TENTAFLOW_BRIDGE_K1_REPEAT:-3}" \
+                        "TENTAFLOW_BRIDGE_K1_REPEAT=${TENTAFLOW_BRIDGE_K1_REPEAT:-5}" \
                         cargo bench -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --bench bus_bridge_perf
                 fi
                 ;;

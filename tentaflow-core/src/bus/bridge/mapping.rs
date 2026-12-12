@@ -469,6 +469,7 @@ pub fn map_out(
         content_type,
         correlation_id: correlation::from_fetched_headers(&record.headers),
         msg_id,
+        prebuilt: None,
     })
 }
 

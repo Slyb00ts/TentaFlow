@@ -263,9 +263,18 @@ impl OutState {
         &self,
         cluster: &C,
         route: &DriverRoute,
-        batch: Vec<OutMessage>,
+        mut batch: Vec<OutMessage>,
     ) -> Result<Vec<SendOutcome>, DriverError> {
         let (settings, turn) = self.route_settings(route)?;
+        // The records the pump built ahead of the send (`prebuild`), by index;
+        // a record that is sent again (a refused request is halved) is built
+        // from its message.
+        let ready = Mutex::new(
+            batch
+                .iter_mut()
+                .map(|message| message.prebuilt.take())
+                .collect::<Vec<Option<Record>>>(),
+        );
         if settings.topic.is_none() && batch.iter().any(|m| m.destination.is_none()) {
             return Err(DriverError::config(
                 "topic_required",
@@ -367,7 +376,7 @@ impl OutState {
         let ran = futures::future::join_all(
             groups
                 .iter()
-                .map(|group| self.run_group(cluster, group, &batch, timestamp)),
+                .map(|group| self.run_group(cluster, group, &batch, timestamp, &ready)),
         )
         .await;
         let mut answered = false;
@@ -484,6 +493,7 @@ impl OutState {
         group: &Group<'_>,
         batch: &[OutMessage],
         timestamp: DateTime<Utc>,
+        ready: &Mutex<Vec<Option<Record>>>,
     ) -> Vec<(usize, Settled)> {
         let mut results = Vec::with_capacity(group.indices.len());
         // Requests still to send, the next one on top.
@@ -495,7 +505,16 @@ impl OutState {
                 results.extend(part.iter().map(|&i| (i, outcome.clone())));
                 continue;
             }
-            let records = part.iter().map(|&i| record(&batch[i], timestamp)).collect();
+            let records = {
+                let mut ready = ready.lock();
+                part.iter()
+                    .map(|&i| {
+                        ready[i]
+                            .take()
+                            .unwrap_or_else(|| record(&batch[i], timestamp))
+                    })
+                    .collect()
+            };
             match cluster
                 .produce(
                     group.topic,
@@ -624,6 +643,18 @@ fn cut<'a>(indices: &'a [usize], batch: &[OutMessage], limit: usize) -> Vec<&'a 
         requests.push(&indices[start..]);
     }
     requests
+}
+
+/// Builds the records of `batch` ahead of its send (`OutMessage::prebuilt`).
+/// The batch gets one timestamp, as `send` gives it one; a prebuilt batch is
+/// stamped when it is prepared, which is one batch (a few milliseconds)
+/// before it is sent; a record built again for a retry or a bisection is stamped
+/// at send time.
+pub fn prebuild(batch: &mut [OutMessage]) {
+    let timestamp = Utc::now();
+    for message in batch {
+        message.prebuilt = Some(record(message, timestamp));
+    }
 }
 
 /// The record of a message. A header name that comes twice is kept once (the

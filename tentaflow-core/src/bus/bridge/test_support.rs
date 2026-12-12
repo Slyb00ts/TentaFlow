@@ -69,6 +69,8 @@ pub struct Roles {
     /// While set, every write is refused at preflight (a retryable failure:
     /// the role itself still reads as leader).
     fail_preflight: std::sync::atomic::AtomicBool,
+    /// While set, writes to this `(topic, partition)` are refused at preflight.
+    fail_partition: parking_lot::Mutex<Option<(String, u32)>>,
     /// Runs once, inside the next write that reaches its acknowledgement wait:
     /// a test uses it to change something DURING a batch.
     on_await: parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -85,6 +87,7 @@ impl Roles {
             default: parking_lot::Mutex::new(PartitionRole::Leader { epoch: 1 }),
             per: parking_lot::Mutex::new(HashMap::new()),
             fail_preflight: std::sync::atomic::AtomicBool::new(false),
+            fail_partition: parking_lot::Mutex::new(None),
             on_await: parking_lot::Mutex::new(None),
             writes: std::sync::atomic::AtomicUsize::new(0),
             assigned: parking_lot::Mutex::new(Vec::new()),
@@ -94,6 +97,17 @@ impl Roles {
     /// node's own rows say.
     pub fn assign(&self, topic: &str) {
         self.assigned.lock().push(topic.to_string());
+    }
+    /// While `fail` is set every write is refused at preflight.
+    pub fn fail_writes(&self, fail: bool) {
+        self.fail_preflight
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// While set, writes to this partition of `topic` (and no other) are
+    /// refused at preflight; `None` ends it.
+    pub fn fail_partition(&self, which: Option<(&str, u32)>) {
+        *self.fail_partition.lock() =
+            which.map(|(topic, partition)| (topic.to_string(), partition));
     }
     pub fn once_during_write(&self, hook: impl FnOnce() + Send + 'static) {
         *self.on_await.lock() = Some(Box::new(hook));
@@ -130,6 +144,11 @@ impl ReplicationCoordinator for Roles {
         if self
             .fail_preflight
             .load(std::sync::atomic::Ordering::SeqCst)
+            || self
+                .fail_partition
+                .lock()
+                .as_ref()
+                .is_some_and(|(t, p)| t == topic && *p == partition)
         {
             return Err(ReplError::NotAReplica {
                 topic: topic.to_string(),

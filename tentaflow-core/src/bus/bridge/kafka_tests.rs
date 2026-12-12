@@ -2710,6 +2710,7 @@ mod connection {
             content_type: Some("text/plain".to_string()),
             correlation_id: None,
             msg_id: "n/t/0/1".to_string(),
+            prebuilt: None,
         }
     }
 
@@ -3175,6 +3176,7 @@ mod out_routes {
             content_type: None,
             correlation_id: None,
             msg_id: format!("n/t/0/{value}"),
+            prebuilt: None,
         }
     }
 

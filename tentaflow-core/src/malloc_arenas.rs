@@ -7,10 +7,12 @@
 // with many busy threads (tokio workers and blocking pool, fjall, r2d2) keeps
 // growing in resident memory while its live heap stays flat. The 60-minute
 // bridge soak on rig26 grew 11 MiB with the default (21 arenas holding 45 MiB
-// of free blocks) and 4 MiB with two arenas, at the same live heap.
+// of free blocks) and 4 MiB with two arenas, at the same live heap. Two arenas
+// also made the bridge pumps' parallel writes wait on the allocator (Kafka in
+// route: 0.47 of the raw client with two, 0.65 with four), so the cap is four.
 
 /// Arenas when the operator does not choose a number.
-pub const DEFAULT_MAX_ARENAS: i32 = 2;
+pub const DEFAULT_MAX_ARENAS: i32 = 4;
 
 /// Caps glibc malloc arenas at [`DEFAULT_MAX_ARENAS`]. When `MALLOC_ARENA_MAX`
 /// is set, glibc reads it itself and this leaves it alone. Call it first thing

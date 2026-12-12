@@ -36,6 +36,17 @@
 // be measured makes the gate BLOCKED, never PASS. Every other gate keeps its absolute
 // number. `TENTAFLOW_BRIDGE_M1_REPEAT` / `_A1_REPEAT` / `_K1_REPEAT` repeat the pair (default 1).
 //
+// Measurement protocol of G-K1 on a shared host (M5-K9d; the gate script sets it): N = 800 000
+// (every run at least 3 s at the rates seen so far; the org's publish metering is off for both
+// arms, see `k1_unmetered`) unless `TENTAFLOW_BRIDGE_PERF_N` says otherwise (a run shorter than 3 s is flagged), five
+// repeats (`TENTAFLOW_BRIDGE_K1_REPEAT=5`, the verdict is the run with the median ratio), the
+// process pinned to a fixed CPU set with the bridge and the ceiling arms in the one pinned
+// process, the one-minute load and the CPU clock of the pinned CPUs (`/proc/cpuinfo`, mean of the
+// set) printed at the start of every run and at its end, and a run that would start above
+// `TENTAFLOW_BRIDGE_PERF_MAX_LOAD` waits for the load to fall. Pinning cuts the variance that the
+// scheduler's placement of the pump's threads adds (K9c); it changes the absolute rates, never
+// the fairness of the ratio, because both arms get the same CPUs.
+//
 // What is measured: a real `BusService`, the real supervisor and MQTT driver,
 // against the mosquitto of `tests/bridges/docker-compose.yml`, on one machine.
 // A rate is taken from the first sample in which the route had delivered
@@ -47,9 +58,14 @@
 //                                                 only the RabbitMQ of the `amqp` compose profile
 //   TENTAFLOW_BRIDGE_PERF_N=200000               messages per throughput run
 //   k1out,k1in are the Kafka ones and need only the Kafka of the `kafka` compose profile
-//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80)
+//   TENTAFLOW_BRIDGE_GATE_M1_QOS0_RATIO / _A1_OUT_RATIO / _K1_OUT_RATIO / _K1_IN_RATIO   the ratio thresholds (default 0.80; G-K1 out 0.25)
 //   TENTAFLOW_BRIDGE_K1_ONLY=none|lz4|scram|tls|batch10000|tb6|p64   one row (no verdict)
 //   TENTAFLOW_BRIDGE_K1_SKIP_CEILING=1           the bridge alone, for a profiler (no verdict)
+//   TENTAFLOW_BRIDGE_PERF_CPUS=0-1               pin the whole process (the bridge arm and the ceiling arm alike,
+//                                                 they run in this one process) to these CPUs (Linux, `sched_setaffinity`;
+//                                                 `taskset -c` on the binary does the same)
+//   TENTAFLOW_BRIDGE_PERF_MAX_LOAD=30            a run does not start while the host's one-minute load is above this
+//                                                 (it waits up to 10 minutes, then the gate is BLOCKED)
 //   TENTAFLOW_BRIDGE_G0_TOTAL=1000000            G-0 size
 //   TENTAFLOW_BRIDGE_G0_RATE=0                   G-0 generator rate (0 = as fast as it goes)
 //   TENTAFLOW_BRIDGE_SOAK_SECS=3600              soak length
@@ -1481,6 +1497,120 @@ fn load_average() -> String {
         .unwrap_or_else(|| "?".into())
 }
 
+/// The CPUs this process may run on, as the kernel lists them (`0-1,4`), or
+/// `?` where the platform has no such list.
+fn allowed_cpu_list() -> String {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+                .map(|l| l.trim().to_string())
+        })
+        .unwrap_or_else(|| "?".into())
+}
+
+/// `0-1,4` as CPU numbers.
+fn parse_cpu_list(list: &str) -> Vec<usize> {
+    let mut cpus = Vec::new();
+    for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                if let (Ok(a), Ok(b)) = (a.parse::<usize>(), b.parse::<usize>()) {
+                    cpus.extend(a..=b);
+                }
+            }
+            None => cpus.extend(part.parse::<usize>()),
+        }
+    }
+    cpus
+}
+
+/// Pins the process to `TENTAFLOW_BRIDGE_PERF_CPUS` before any thread exists,
+/// so every thread of the bridge arm and of the ceiling arm inherits the set.
+#[cfg(target_os = "linux")]
+fn pin_to_requested_cpus() {
+    let Ok(list) = std::env::var("TENTAFLOW_BRIDGE_PERF_CPUS") else {
+        return;
+    };
+    let cpus = parse_cpu_list(&list);
+    if cpus.is_empty() {
+        eprintln!("bus_bridge_perf: TENTAFLOW_BRIDGE_PERF_CPUS={list} names no CPU, ignored");
+        return;
+    }
+    // SAFETY: `set` is a zeroed `cpu_set_t` that `CPU_SET` fills within its size.
+    let result = unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        for cpu in cpus {
+            if cpu < libc::CPU_SETSIZE as usize {
+                libc::CPU_SET(cpu, &mut set);
+            }
+        }
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set)
+    };
+    if result != 0 {
+        eprintln!(
+            "bus_bridge_perf: sched_setaffinity({list}) failed: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_to_requested_cpus() {}
+
+/// The clock of the CPUs this process may run on right now (`/proc/cpuinfo`,
+/// the MHz the kernel last saw): `mean/min/max MHz`, or `?` where unknown. An
+/// instantaneous reading, not a window average: `perf stat -e cycles:u,task-clock`
+/// around the binary gives the effective clock of a whole run.
+fn clock_mhz() -> String {
+    let allowed = parse_cpu_list(&allowed_cpu_list());
+    let Ok(info) = std::fs::read_to_string("/proc/cpuinfo") else {
+        return "?".into();
+    };
+    let mut mhz: Vec<f64> = Vec::new();
+    let mut cpu: Option<usize> = None;
+    for line in info.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        match name.trim() {
+            "processor" => cpu = value.trim().parse().ok(),
+            "cpu MHz" => {
+                if cpu.is_some_and(|c| allowed.contains(&c)) {
+                    mhz.extend(value.trim().parse::<f64>());
+                }
+            }
+            _ => {}
+        }
+    }
+    if mhz.is_empty() {
+        return "?".into();
+    }
+    let mean = mhz.iter().sum::<f64>() / mhz.len() as f64;
+    let min = mhz.iter().cloned().fold(f64::MAX, f64::min);
+    let max = mhz.iter().cloned().fold(0.0, f64::max);
+    format!("{mean:.0}/{min:.0}/{max:.0} MHz")
+}
+
+/// Waits (up to ten minutes) until the host's one-minute load is at most
+/// `TENTAFLOW_BRIDGE_PERF_MAX_LOAD` (30): a run on a busy shared host says
+/// nothing about the bridge. `false` when the load did not fall.
+async fn wait_for_quiet_host() -> bool {
+    let max = env_u64("TENTAFLOW_BRIDGE_PERF_MAX_LOAD", 30) as f64;
+    for _ in 0..60 {
+        match load_average().parse::<f64>() {
+            Ok(load) if load > max => {
+                println!("NOTE host load {load} is above {max}, the run waits");
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
 /// Raw publisher by connections x channels (G-A1 out: what limits one route).
 /// `TENTAFLOW_BRIDGE_A1_SHAPES` lists the shapes, `CxH` with C connections and H
 /// channels each (default `1x1,1x2,1x4,2x1`); one run per shape and call, so
@@ -2220,10 +2350,27 @@ fn rss_mib() -> (u64, u64) {
     (status_kib("VmRSS") / 1024, status_kib("VmHWM") / 1024)
 }
 
+/// Takes the org's publish metering off for a G-K1 rig: the default quota is a bucket of
+/// 200 000 messages that refills at 200 000 a second, which a run of 400 000 messages
+/// with a ceiling above 200 000 a second would measure instead of the code (the raw
+/// `publish_each_quarantining` arm was refused with `QuotaExceeded` at N = 400 000).
+/// Both arms of a pair run unmetered.
+fn k1_unmetered(rig: &Rig) {
+    rig.svc.quota().set_org_quota(
+        &rig.org,
+        tentaflow_core::bus::quota::QuotaConfig {
+            produce_msgs_per_sec: 0,
+            produce_bytes_per_sec: 0,
+            ..Default::default()
+        },
+    );
+}
+
 /// G-K1 out: `n` preloaded messages of 1 KiB with uniform keys out through
 /// one route to a topic of `row.partitions`.
 async fn measure_k1_out(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<Run, String> {
     let rig = Rig::new();
+    k1_unmetered(&rig);
     let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
     let (topic, ktopic) = (format!("kperf.{run}.out"), format!("tf-kperf-{run}-out"));
     rig.topic(&topic, row.tb_partitions);
@@ -2287,6 +2434,7 @@ async fn measure_k1_in(
     String,
 > {
     let rig = Rig::new();
+    k1_unmetered(&rig);
     let run = uuid::Uuid::new_v4().simple().to_string()[..10].to_string();
     let (topic, ktopic) = (format!("kperf.{run}.in"), format!("tf-kperf-{run}-in"));
     rig.topic(&topic, row.tb_partitions);
@@ -2318,6 +2466,7 @@ async fn measure_k1_in(
     let ceilings = if result.is_ok() && row.ceiling && !k1_skip_ceiling() {
         let fetch = k1_raw_fetch(k, &ktopic, row.partitions, n).await;
         let other = Rig::new();
+        k1_unmetered(&other);
         other.topic(&topic, row.tb_partitions);
         let write = k1_raw_publish(&other, &topic, row.partitions, n).await;
         Some((fetch, write))
@@ -2346,12 +2495,19 @@ async fn k1_out_ceiling(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<RawRun,
     }
 }
 
+/// The owner's thresholds (12.12) for the Kafka bridge as a share of the raw client on the same
+/// host. Out is a regression guard at what the barrier per batch allows (one connection, six
+/// produce requests in lockstep: the raw client in the pump's shape reaches about 0.4); the
+/// idempotent producer that would lift it is a separate task. In keeps the 0.80 target.
+const K1_OUT_RATIO: f64 = 0.25;
+const K1_IN_RATIO: f64 = 0.80;
+
 async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
     let repeat = env_u64("TENTAFLOW_BRIDGE_K1_REPEAT", 1).max(1);
     let (name, threshold) = if out {
-        ("G-K1 out", ratio_gate("K1_OUT_RATIO", 0.80))
+        ("G-K1 out", ratio_gate("K1_OUT_RATIO", K1_OUT_RATIO))
     } else {
-        ("G-K1 in", ratio_gate("K1_IN_RATIO", 0.80))
+        ("G-K1 in", ratio_gate("K1_IN_RATIO", K1_IN_RATIO))
     };
     let only = k1_only();
     let mut gated = false;
@@ -2364,10 +2520,16 @@ async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
         let mut pairs: Vec<(f64, f64)> = Vec::new();
         let mut finished = 0;
         for i in 1..=runs {
+            if !wait_for_quiet_host().await {
+                v.blocked(name, "the host's load stayed above the limit");
+                gated = true;
+                break;
+            }
             let load = load_average();
+            let clock = clock_mhz();
             let (rss_before, _) = rss_mib();
             let tag = format!(
-                "{name} {} compression={} batch={} partitions={} tb_partitions={} n={n} run {i}/{runs} (load {load})",
+                "{name} {} compression={} batch={} partitions={} tb_partitions={} n={n} run {i}/{runs} (load {load}, clock {clock})",
                 row.label, row.compression, row.batch, row.partitions, row.tb_partitions
             );
             let ceiling: Result<f64, String>;
@@ -2381,6 +2543,12 @@ async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
                             r.show()
                         );
                         bridge_rate = r.rate;
+                        if r.seconds < 3.0 {
+                            println!(
+                                "NOTE {name} {} run {i}/{runs} lasted {:.2} s, under the 3 s of the protocol: raise TENTAFLOW_BRIDGE_PERF_N",
+                                row.label, r.seconds
+                            );
+                        }
                     }
                     Err(e) => {
                         println!("RESULT {tag}: {e}");
@@ -2436,6 +2604,12 @@ async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
                             r.show()
                         );
                         bridge_rate = r.rate;
+                        if r.seconds < 3.0 {
+                            println!(
+                                "NOTE {name} {} run {i}/{runs} lasted {:.2} s, under the 3 s of the protocol: raise TENTAFLOW_BRIDGE_PERF_N",
+                                row.label, r.seconds
+                            );
+                        }
                         ceiling = match raw {
                             Some((fetch, write)) => {
                                 println!(
@@ -2470,6 +2644,13 @@ async fn gate_k1(k: &KafkaBrokers, v: &mut Verdicts, n: u64, out: bool) {
                     }
                 }
             }
+            println!(
+                "RESULT {name} {} run {i}/{runs} end: load {}, clock {}, cpus {}",
+                row.label,
+                load_average(),
+                clock_mhz(),
+                allowed_cpu_list()
+            );
             finished += 1;
             if row.gate {
                 match ceiling {
@@ -2733,7 +2914,15 @@ fn main() {
     }
     let only = std::env::var("TENTAFLOW_BRIDGE_PERF_ONLY").unwrap_or_else(|_| "m1,m2,r,g0".into());
     let wants = |name: &str| only.split(',').any(|p| p.trim() == name);
-    let n = env_u64("TENTAFLOW_BRIDGE_PERF_N", 200_000);
+    pin_to_requested_cpus();
+    let kafka_parts = only
+        .split(',')
+        .any(|p| matches!(p.trim(), "k1out" | "k1in"));
+    // A Kafka gate run is at least 3 s long on the rigs of the plan (K9c.9).
+    let n = env_u64(
+        "TENTAFLOW_BRIDGE_PERF_N",
+        if kafka_parts { 800_000 } else { 200_000 },
+    );
     // A run of AMQP parts needs only RabbitMQ and one of MQTT parts only Mosquitto.
     let mqtt = ["m1", "ceil", "m2", "r", "soak", "g0"]
         .iter()
@@ -2764,10 +2953,13 @@ fn main() {
     }
     if let Some(k) = &kafka {
         println!(
-            "bus_bridge_perf: Kafka {} (container {}), messages of {SIZE} bytes, n={n}, pid {}",
+            "bus_bridge_perf: Kafka {} (container {}), messages of {SIZE} bytes, n={n}, pid {}, cpus {}, load {}, clock {}",
             k.plain.hostport(),
             k.container.as_deref().unwrap_or("?"),
-            std::process::id()
+            std::process::id(),
+            allowed_cpu_list(),
+            load_average(),
+            clock_mhz()
         );
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()

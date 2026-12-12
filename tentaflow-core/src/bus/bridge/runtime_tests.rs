@@ -344,6 +344,213 @@ async fn in_pump_writes_each_message_of_a_replayed_stream_once_and_drops_a_fence
     task.await.expect("pump ends");
 }
 
+/// The pump receives the next batch while it writes this one, but never writes
+/// or acknowledges it before the one ahead of it: a batch whose write failed
+/// is tried again first, and the source hears of the messages in the order it
+/// sent them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_prepares_the_next_batch_yet_acknowledges_in_order_after_a_failed_write() {
+    let fx = Fixture::new(&[("t.in9", 1)], vec![RouteSpec::inbound("t.in9")], true);
+    let roles = fx.roles.clone().expect("roles");
+    fx.driver.set_receive_ahead(true);
+    roles.fail_writes(true);
+    // Two streams interleaved, in batches of two.
+    fx.driver.push_inbound(vec![
+        streamed(1, "p0", 1, 0),
+        streamed(2, "p1", 1, 0),
+        streamed(3, "p0", 1, 1),
+        streamed(4, "p1", 1, 1),
+        streamed(5, "p0", 1, 2),
+        streamed(6, "p1", 1, 2),
+    ]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_batch_msgs = 2;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    // The second batch is in hand while the first cannot be written.
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 2).await);
+    assert!(
+        fx.driver.acked().is_empty(),
+        "nothing is acknowledged unwritten"
+    );
+    assert!(fx.read_all("t.in9").is_empty());
+
+    roles.fail_writes(false);
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 6).await);
+    assert_eq!(
+        fx.driver.acked(),
+        (1..=6).map(AckToken).collect::<Vec<_>>(),
+        "acknowledged in the order received"
+    );
+    let stored: Vec<String> = fx.read_all("t.in9").into_iter().map(|r| r.2).collect();
+    let of = |producer: &str| -> Vec<String> {
+        stored
+            .iter()
+            .filter(|p| p.starts_with(producer))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(
+        of("p0"),
+        ["p0#0", "p0#1", "p0#2"],
+        "a stream keeps its order"
+    );
+    assert_eq!(of("p1"), ["p1#0", "p1#1", "p1#2"]);
+    assert_eq!(stored.len(), 6, "each message written once");
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// A key that the topic routes to `partition` of `partitions`.
+fn key_for(partition: u32, partitions: u32) -> Bytes {
+    (0..)
+        .map(|n| Bytes::from(format!("k{n}")))
+        .find(|key| crate::bus::partition_for_key(key, partitions) == partition)
+        .expect("a key exists")
+}
+
+fn keyed(n: u64, producer: &str, seq: u64, key: &Bytes, payload: &str) -> InMessage {
+    InMessage {
+        key: Some(key.clone()),
+        payload: Bytes::from(payload.to_string()),
+        ..streamed(n, producer, 1, seq)
+    }
+}
+
+/// One producer's write fails while another's is written and a third holds a
+/// message the topic refuses: the refused one is quarantined once, when the
+/// batch is repeated, not once per attempt, and the producer that was written
+/// is skipped by its marks, not counted twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_quarantines_a_refused_message_once_when_another_producer_fails_in_the_batch() {
+    let fx = Fixture::new(&[("t.in10", 2)], vec![RouteSpec::inbound("t.in10")], true);
+    let roles = fx.roles.clone().expect("roles");
+    write_rule(&fx, "t.in10");
+    roles.fail_partition(Some(("t.in10", 0)));
+    let (to_failing, to_working) = (key_for(0, 2), key_for(1, 2));
+    let good = r#"{"id":2}"#;
+    fx.driver.push_inbound(vec![
+        keyed(1, "p0", 0, &to_failing, r#"{"id":1}"#),
+        keyed(2, "p1", 0, &to_working, good),
+        keyed(3, "p2", 0, &to_working, r#"{"id":3,"secret":"x"}"#),
+    ]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    // The producer that can be written is, and the batch keeps repeating
+    // without a dead letter behind the failure.
+    assert!(eventually(WAIT, || fx.read_all("t.in10").len() == 1).await);
+    assert!(eventually(WAIT, || stats.errors.load(Ordering::Relaxed) >= 2).await);
+    assert!(fx.driver.acked().is_empty() && fx.driver.rejected().is_empty());
+    assert!(fx.read_all(&dlq_topic_name("t.in10")).is_empty());
+
+    roles.fail_partition(None);
+    assert!(
+        eventually(WAIT, || {
+            fx.driver.acked().len() + fx.driver.rejected().len() == 3
+        })
+        .await
+    );
+    assert_eq!(fx.driver.acked(), vec![AckToken(1), AckToken(2)]);
+    assert_eq!(fx.driver.rejected(), vec![AckToken(3)]);
+    assert_eq!(fx.read_all("t.in10").len(), 2, "each message once");
+    assert_eq!(fx.read_all(&dlq_topic_name("t.in10")).len(), 1);
+    assert_eq!(stats.rejected.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.msgs.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        stats.bytes.load(Ordering::Relaxed),
+        (r#"{"id":1}"#.len() + good.len()) as u64
+    );
+    assert!(stats.deduplicated.load(Ordering::Relaxed) >= 1);
+    assert_eq!(stats.fenced.load(Ordering::Relaxed), 0);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// Two producers write a record with the same idempotency key in one batch:
+/// the topic keeps one of them, whichever lane would have been first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_keeps_one_record_per_idempotency_key_across_the_producers_of_a_batch() {
+    let fx = Fixture::new(&[], vec![RouteSpec::inbound("t.in11")], true);
+    let admin = admin_ctx();
+    fx.svc
+        .create_topic(
+            &admin,
+            "t.in11",
+            crate::bus::topics::TopicOptions {
+                partitions: Some(1),
+                idempotency_key: Some("key".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("topic");
+    fx.svc
+        .local_partition(&admin, "t.in11", 0)
+        .expect("partition")
+        .open_leader_writes();
+    let (same, other) = (Bytes::from("same"), Bytes::from("other"));
+    fx.driver.push_inbound(vec![
+        keyed(1, "p0", 0, &same, "from p0"),
+        keyed(2, "p1", 0, &same, "from p1"),
+        keyed(3, "p0", 1, &other, "second of p0"),
+        keyed(4, "p1", 1, &same, "again from p1"),
+    ]);
+    let env = fx.pump_env(0, fx.connection());
+    let cancel = env.cancel.clone();
+    let stats = env.stats.clone();
+    let task = tokio::spawn(pump_in::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.acked().len() == 4).await);
+    let stored: Vec<String> = fx.read_all("t.in11").into_iter().map(|r| r.2).collect();
+    assert_eq!(stored, ["from p0", "second of p0"]);
+    assert_eq!(stats.deduplicated.load(Ordering::Relaxed), 2);
+    assert_eq!(stats.errors.load(Ordering::Relaxed), 0);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// A write that failed leaves a tail and a batch already received behind it;
+/// when the lead is lost before the tail is tried again, the route is given
+/// back and no receive of the prepared batch opens its session again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn in_pump_leaves_no_session_open_when_the_lead_is_lost_with_a_batch_prepared() {
+    let fx = Fixture::new(&[("t.in12", 1)], vec![RouteSpec::inbound("t.in12")], true);
+    let roles = fx.roles.clone().expect("roles");
+    fx.driver.set_receive_ahead(true);
+    roles.fail_writes(true);
+    fx.driver.push_inbound(
+        (1..=6)
+            .map(|n| streamed(n, "p0", 1, n - 1))
+            .collect::<Vec<_>>(),
+    );
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_batch_msgs = 2;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_in::run(env));
+    assert!(eventually(WAIT, || fx.driver.receive_calls() >= 2).await);
+
+    roles.set("t.in12", 0, Roles::follower(2));
+    assert!(
+        eventually(WAIT, || fx.driver.released() >= 1
+            && !fx.driver.session_open())
+        .await
+    );
+    let calls = fx.driver.receive_calls();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!fx.driver.session_open(), "the session stays given back");
+    assert_eq!(fx.driver.receive_calls(), calls, "nothing is received");
+    assert!(fx.driver.acked().is_empty());
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
 /// The topic says a stream is at a newer epoch, the cursor of the route says
 /// it is not: nothing is acknowledged for the stale messages and the route
 /// shows `epoch_regressed` instead of dropping them.

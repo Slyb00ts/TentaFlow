@@ -63,7 +63,7 @@ use crate::bus::{
 
 use super::backoff::Backoff;
 use super::driver::OutMessage;
-use super::driver::{DriverError, ErrorScope, SendOutcome};
+use super::driver::{BridgeDriver, DriverError, ErrorScope, SendOutcome};
 use super::mapping::{loop_verdict, map_out, LoopVerdict, RouteMapping, WireIdentity};
 use super::pump::{blocking, PumpEnv, FETCH_MAX_BYTES};
 use super::status::{BridgeState, PumpStats};
@@ -98,8 +98,11 @@ struct Prepared {
     batch: FetchedBatch,
     /// One slot per record; filled for the ones that need no send.
     fates: Vec<Option<Fate>>,
-    /// The messages to send and the index of the record each came from.
-    to_send: Vec<(usize, OutMessage)>,
+    /// The messages to send, with what the driver made of them ahead of the
+    /// send (`BridgeDriver::prepare_out`), and the index of the record each
+    /// came from.
+    to_send: Vec<OutMessage>,
+    send_indices: Vec<usize>,
     /// Payload bytes to send; counted in `PumpStats::inflight_bytes` for as
     /// long as this value lives, sent or dropped.
     inflight: u64,
@@ -128,12 +131,13 @@ struct FetchAsk {
 fn spawn_fetch(
     handle: Arc<ConsumerHandle>,
     preparer: Arc<Preparer>,
+    driver: Arc<dyn BridgeDriver>,
     ahead: DeliveredAhead,
     ask: FetchAsk,
 ) -> tokio::task::JoinHandle<Result<Prepared, BusServiceError>> {
     tokio::task::spawn_blocking(move || {
         let batch = handle.fetch_up_to(ask.max_bytes, ask.max_records, ask.wait_ms)?;
-        Ok(prepare(&preparer, batch, &ahead))
+        Ok(prepare(&preparer, driver.as_ref(), batch, &ahead))
     })
 }
 
@@ -346,7 +350,13 @@ pub async fn run(env: PumpEnv) {
         };
         let fetching = match current.next.take() {
             Some(prefetched) => prefetched,
-            None => spawn_fetch(handle.clone(), preparer.clone(), ahead.clone(), ask),
+            None => spawn_fetch(
+                handle.clone(),
+                preparer.clone(),
+                driver.clone(),
+                ahead.clone(),
+                ask,
+            ),
         };
         let fetched = fetching.await.ok();
         let mut prepared = match fetched {
@@ -463,6 +473,7 @@ pub async fn run(env: PumpEnv) {
                 current.next = Some(spawn_fetch(
                     handle.clone(),
                     preparer.clone(),
+                    driver.clone(),
                     ahead.clone(),
                     ask,
                 ));
@@ -529,9 +540,15 @@ fn note_open_error(env: &PumpEnv, error: &BusServiceError) {
 
 /// Applies the loop guard, the size limit and the mapping to a fetched batch.
 /// Runs on a blocking thread, while the batch before it is being sent.
-fn prepare(preparer: &Preparer, batch: FetchedBatch, ahead: &DeliveredAhead) -> Prepared {
+fn prepare(
+    preparer: &Preparer,
+    driver: &dyn BridgeDriver,
+    batch: FetchedBatch,
+    ahead: &DeliveredAhead,
+) -> Prepared {
     let mut fates: Vec<Option<Fate>> = vec![None; batch.records.len()];
     let mut to_send = Vec::with_capacity(batch.records.len());
+    let mut send_indices = Vec::with_capacity(batch.records.len());
     let mut inflight = 0u64;
     let mut loop_dropped = 0u64;
     for (i, record) in batch.records.iter().enumerate() {
@@ -563,11 +580,15 @@ fn prepare(preparer: &Preparer, batch: FetchedBatch, ahead: &DeliveredAhead) -> 
         match map_out(record, &preparer.identity, &preparer.mapping) {
             Ok(message) => {
                 inflight += record.payload.len() as u64;
-                to_send.push((i, message));
+                to_send.push(message);
+                send_indices.push(i);
             }
             Err(e) => fates[i] = Some(Fate::Permanent(e.to_string())),
         }
     }
+    // Off the send path: what the driver builds per message (the Kafka
+    // records) is built here, while the batch before this one is being sent.
+    driver.prepare_out(&mut to_send);
     preparer
         .stats
         .inflight_bytes
@@ -577,6 +598,7 @@ fn prepare(preparer: &Preparer, batch: FetchedBatch, ahead: &DeliveredAhead) -> 
         batch,
         fates,
         to_send,
+        send_indices,
         inflight,
         loop_dropped,
     }
@@ -590,14 +612,13 @@ async fn send_prepared(
     prepared: &mut Prepared,
 ) -> (Vec<Fate>, bool) {
     let mut fates = std::mem::take(&mut prepared.fates);
-    let to_send = std::mem::take(&mut prepared.to_send);
+    let messages = std::mem::take(&mut prepared.to_send);
+    let indices = std::mem::take(&mut prepared.send_indices);
     // Whether the connection is to be dropped: the driver said it is unusable
     // or left a message undelivered for a reason that may be the connection.
     // A broker's verdict on one message, or a failure of one route, is not.
     let mut suspect = false;
-    if !to_send.is_empty() {
-        let indices: Vec<usize> = to_send.iter().map(|(i, _)| *i).collect();
-        let messages = to_send.into_iter().map(|(_, m)| m).collect::<Vec<_>>();
+    if !messages.is_empty() {
         match driver.send(route, messages).await {
             Ok(outcomes) if outcomes.len() == indices.len() => {
                 env.conn.note_ok();
