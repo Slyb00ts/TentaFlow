@@ -272,8 +272,10 @@ async fn timed(
 ) -> Result<Run, String> {
     let begun = Instant::now();
     let mut first: Option<(Instant, u64, f64, Kernel, Option<u64>)> = None;
-    let mut broker = String::new();
-    let mut sampled = false;
+    // `docker stats` takes about a second: it runs beside the polling, never in it. A
+    // poll that waits for it ends the window late, so every run that is over within about
+    // two seconds is reported at the same N / 2.05 s whatever the bridge did.
+    let mut broker_sample: Option<tokio::task::JoinHandle<String>> = None;
     loop {
         let done = progress();
         let now = Instant::now();
@@ -287,15 +289,20 @@ async fn timed(
             ));
         }
         if let Some((t0, d0, c0, k0, b0)) = first {
-            if !sampled && now.duration_since(t0) > Duration::from_secs(1) {
-                sampled = true;
-                let cpu = broker_cpu(container);
-                broker = cpu;
+            if broker_sample.is_none() && now.duration_since(t0) > Duration::from_secs(1) {
+                let container = container.map(str::to_string);
+                broker_sample = Some(tokio::task::spawn_blocking(move || {
+                    broker_cpu(container.as_deref())
+                }));
             }
             if done >= n {
                 let secs = now.duration_since(t0).as_secs_f64().max(1e-6);
                 let k1 = kernel_counters();
                 let b1 = broker_cgroup_usec(container);
+                let broker = match broker_sample.take() {
+                    Some(sample) => sample.await.unwrap_or_default(),
+                    None => String::new(),
+                };
                 let messages = (n - d0).max(1) as f64;
                 return Ok(Run {
                     rate: (n - d0) as f64 / secs,
