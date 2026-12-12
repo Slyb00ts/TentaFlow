@@ -2725,8 +2725,8 @@ impl KafkaBrokers {
             .expect("partition client");
         let records: Vec<rskafka::record::Record> = numbers
             .map(|n| rskafka::record::Record {
-                key: Some(b"k".to_vec()),
-                value: Some(payload(partition as u32, n, size).to_vec()),
+                key: Some(Bytes::from_static(b"k")),
+                value: Some(payload(partition as u32, n, size)),
                 headers: BTreeMap::new(),
                 timestamp: rskafka::chrono::Utc::now(),
             })
@@ -2805,9 +2805,14 @@ impl KafkaBrokers {
                     records.push(KafkaRecord {
                         partition,
                         offset: fetched.offset,
-                        key: fetched.record.key,
-                        value: fetched.record.value.unwrap_or_default(),
-                        headers: fetched.record.headers,
+                        key: fetched.record.key.map(|key| key.to_vec()),
+                        value: fetched.record.value.unwrap_or_default().to_vec(),
+                        headers: fetched
+                            .record
+                            .headers
+                            .into_iter()
+                            .map(|(name, value)| (name, value.to_vec()))
+                            .collect(),
                     });
                 }
             }

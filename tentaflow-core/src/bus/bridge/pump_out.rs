@@ -25,6 +25,28 @@
 // the next round does not send them a second time. Counting: a record counts
 // as delivered once, in the round whose commit moves the offset past it, never
 // when it is skipped.
+//
+// Preparing the next batch overlaps with sending this one: as soon as a batch
+// is in hand, the next one is fetched and mapped (loop guard, size limit,
+// `map_out`) on a blocking thread while the driver sends and the pump commits
+// this one. Only that preparation overlaps. The sends stay strictly one batch
+// after the other, so nothing in the external system can overtake a record of
+// its partition, and a batch that does not complete drops the prepared one with
+// the handle (it is fetched again from the committed offset, like any record
+// left unresolved). The preparation sees the `DeliveredAhead` of the moment it
+// starts: the commit of the batch before it prunes only offsets below that
+// batch, and a batch that fails never reaches the next one.
+//
+// A prepared batch was authorized and projected when it was fetched, and the
+// pause, the read right, the field policy and the offset resets are looked at
+// only by a fetch. So a prepared batch must go straight from its fetch to the
+// driver: every round that does not (no connection, lost lead, any failure)
+// drops the whole consumer, prepared batch included, and the next consumer
+// fetches again from the committed offset. The window left is the one send
+// the preparation overlaps. The memory budget (`max_inflight_bytes`) covers
+// the batch in hand and the prepared one, so each fetch asks for half of it;
+// the status counts the bytes of both. A consumer dropped while its fetch is
+// still running lets that fetch finish on its own.
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,10 +62,11 @@ use crate::bus::{
 };
 
 use super::backoff::Backoff;
+use super::driver::OutMessage;
 use super::driver::{DriverError, ErrorScope, SendOutcome};
-use super::mapping::{loop_verdict, map_out_with, text_headers, LoopVerdict};
+use super::mapping::{loop_verdict, map_out, LoopVerdict, RouteMapping, WireIdentity};
 use super::pump::{blocking, PumpEnv, FETCH_MAX_BYTES};
-use super::status::BridgeState;
+use super::status::{BridgeState, PumpStats};
 
 /// What became of one fetched record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +79,62 @@ enum Fate {
 struct Open {
     handle: Arc<ConsumerHandle>,
     led: Vec<u32>,
+    /// The next batch, fetched and mapped while the one in hand is sent.
+    next: Option<tokio::task::JoinHandle<Result<Prepared, BusServiceError>>>,
+}
+
+/// What preparing a batch needs; made once per pump.
+struct Preparer {
+    identity: WireIdentity,
+    mapping: RouteMapping,
+    max_msg_bytes: usize,
+    stats: Arc<PumpStats>,
+}
+
+/// A fetched batch with the loop guard, the size limit and the mapping applied:
+/// what is left to do is the send.
+struct Prepared {
+    stats: Arc<PumpStats>,
+    batch: FetchedBatch,
+    /// One slot per record; filled for the ones that need no send.
+    fates: Vec<Option<Fate>>,
+    /// The messages to send and the index of the record each came from.
+    to_send: Vec<(usize, OutMessage)>,
+    /// Payload bytes to send; counted in `PumpStats::inflight_bytes` for as
+    /// long as this value lives, sent or dropped.
+    inflight: u64,
+    /// Records the loop guard kept here; counted when the batch is sent, not
+    /// when it is prepared, so a dropped batch does not count twice.
+    loop_dropped: u64,
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        self.stats
+            .inflight_bytes
+            .fetch_sub(self.inflight, Ordering::Relaxed);
+    }
+}
+
+/// What one fetch asks of the consumer.
+#[derive(Clone, Copy)]
+struct FetchAsk {
+    max_bytes: usize,
+    max_records: usize,
+    wait_ms: u32,
+}
+
+/// Fetches and prepares a batch on a blocking thread.
+fn spawn_fetch(
+    handle: Arc<ConsumerHandle>,
+    preparer: Arc<Preparer>,
+    ahead: DeliveredAhead,
+    ask: FetchAsk,
+) -> tokio::task::JoinHandle<Result<Prepared, BusServiceError>> {
+    tokio::task::spawn_blocking(move || {
+        let batch = handle.fetch_up_to(ask.max_bytes, ask.max_records, ask.wait_ms)?;
+        Ok(prepare(&preparer, batch, &ahead))
+    })
 }
 
 /// The result of settling one batch.
@@ -77,7 +156,7 @@ const IDLE_POLL_CAP: Duration = Duration::from_secs(1);
 /// the driver, so the memory survives a reset of the connection; it is lost
 /// with the pump and on a change of the led partitions (the next one starts
 /// from the committed offset and sends them again, which at-least-once allows).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct DeliveredAhead {
     pub(super) records: BTreeSet<(u32, u64)>,
 }
@@ -125,6 +204,12 @@ pub async fn run(env: PumpEnv) {
     let group = env.group();
     let driver_route = env.driver_route();
     let mut ahead = DeliveredAhead::default();
+    let preparer = Arc::new(Preparer {
+        identity: env.identity.clone(),
+        mapping: env.route.mapping.clone(),
+        max_msg_bytes: env.limits.max_msg_bytes,
+        stats: env.stats.clone(),
+    });
 
     while !env.cancelled() {
         // What this node leads of the topic, looked at every round: a lost
@@ -172,6 +257,8 @@ pub async fn run(env: PumpEnv) {
         let driver = match env.conn.get().await {
             Ok(driver) => driver,
             Err(e) => {
+                // Nothing prepared waits out the backoff (see the head).
+                open = None;
                 env.note_connect_error(&e);
                 let wait = env.backoff_delay(&mut backoff);
                 if env.sleep(wait).await {
@@ -226,6 +313,7 @@ pub async fn run(env: PumpEnv) {
                     open = Some(Open {
                         handle: starting,
                         led: led.clone(),
+                        next: None,
                     });
                 }
                 Some(Err(e)) => {
@@ -246,18 +334,23 @@ pub async fn run(env: PumpEnv) {
                 }
             }
         }
-        let Some(current) = open.as_ref() else {
+        let Some(current) = open.as_mut() else {
             continue;
         };
         let handle = current.handle.clone();
 
-        let max_bytes = FETCH_MAX_BYTES.min(env.limits.max_inflight_bytes);
-        let max_records = env.limits.max_batch_msgs;
-        let wait_ms = env.timings.fetch_wait_ms;
-        let fetching = handle.clone();
-        let fetched = blocking(move || fetching.fetch_up_to(max_bytes, max_records, wait_ms)).await;
-        let batch = match fetched {
-            Some(Ok(batch)) => batch,
+        let ask = FetchAsk {
+            max_bytes: FETCH_MAX_BYTES.min(env.limits.max_inflight_bytes / 2),
+            max_records: env.limits.max_batch_msgs,
+            wait_ms: env.timings.fetch_wait_ms,
+        };
+        let fetching = match current.next.take() {
+            Some(prefetched) => prefetched,
+            None => spawn_fetch(handle.clone(), preparer.clone(), ahead.clone(), ask),
+        };
+        let fetched = fetching.await.ok();
+        let mut prepared = match fetched {
+            Some(Ok(prepared)) => prepared,
             Some(Err(BusServiceError::GroupPaused { .. })) => {
                 env.set_state(BridgeState::PausedByAdmin, None);
                 if env.sleep(env.timings.paused).await {
@@ -284,6 +377,11 @@ pub async fn run(env: PumpEnv) {
                 );
                 let seeking = handle.clone();
                 let _ = blocking(move || seeking.seek_to_earliest(&topic, partition)).await;
+                // The fetch that failed may have read the partitions before
+                // this one and moved their cursors; those records are lost to
+                // this handle. The next consumer starts at the committed
+                // offsets (the seek committed this partition's).
+                open = None;
                 continue;
             }
             Some(Err(
@@ -308,6 +406,8 @@ pub async fn run(env: PumpEnv) {
                 continue;
             }
             None => {
+                // The fetch task panicked, perhaps after it moved cursors.
+                open = None;
                 let wait = env.backoff_delay(&mut backoff);
                 if env.sleep(wait).await {
                     break;
@@ -316,6 +416,7 @@ pub async fn run(env: PumpEnv) {
             }
         };
         env.set_state(BridgeState::Running, None);
+        let batch = &prepared.batch;
         env.stats.head_ms.store(
             batch
                 .records
@@ -351,13 +452,28 @@ pub async fn run(env: PumpEnv) {
             continue;
         }
         empty_rounds = 0;
+        env.stats
+            .loop_dropped
+            .fetch_add(prepared.loop_dropped, Ordering::Relaxed);
 
+        // The next batch is fetched and mapped while this one is sent and
+        // committed (see the head of the file).
+        if !env.cancelled() {
+            if let Some(current) = open.as_mut() {
+                current.next = Some(spawn_fetch(
+                    handle.clone(),
+                    preparer.clone(),
+                    ahead.clone(),
+                    ask,
+                ));
+            }
+        }
         let (fates, connection_suspect) =
-            send_batch(&env, &driver_route, &driver, &batch, &ahead).await;
+            send_prepared(&env, &driver_route, &driver, &mut prepared).await;
         if connection_suspect {
             env.conn.invalidate(&driver).await;
         }
-        let settled = settle(&env, &handle, &group, &batch, &fates, &mut ahead).await;
+        let settled = settle(&env, &handle, &group, &prepared.batch, &fates, &mut ahead).await;
         let dropped = ahead.enforce_cap(env.limits.max_batch_msgs.max(1));
         if dropped > 0 {
             tracing::warn!(
@@ -367,7 +483,7 @@ pub async fn run(env: PumpEnv) {
                  offset; the oldest are kept, the rest will be sent again"
             );
         }
-        env.stats.inflight_bytes.store(0, Ordering::Relaxed);
+        drop(prepared);
         env.stats
             .record_ok(settled.delivered, settled.delivered_bytes, env.now_ms());
         if settled.complete {
@@ -411,21 +527,13 @@ fn note_open_error(env: &PumpEnv, error: &BusServiceError) {
     }
 }
 
-/// Maps and sends a batch; one fate per fetched record, in order.
-async fn send_batch(
-    env: &PumpEnv,
-    route: &super::driver::DriverRoute,
-    driver: &Arc<dyn super::driver::BridgeDriver>,
-    batch: &FetchedBatch,
-    ahead: &DeliveredAhead,
-) -> (Vec<Fate>, bool) {
+/// Applies the loop guard, the size limit and the mapping to a fetched batch.
+/// Runs on a blocking thread, while the batch before it is being sent.
+fn prepare(preparer: &Preparer, batch: FetchedBatch, ahead: &DeliveredAhead) -> Prepared {
     let mut fates: Vec<Option<Fate>> = vec![None; batch.records.len()];
-    // Whether the connection is to be dropped: the driver said it is unusable
-    // or left a message undelivered for a reason that may be the connection.
-    // A broker's verdict on one message, or a failure of one route, is not.
-    let mut suspect = false;
-    let mut to_send = Vec::new();
+    let mut to_send = Vec::with_capacity(batch.records.len());
     let mut inflight = 0u64;
+    let mut loop_dropped = 0u64;
     for (i, record) in batch.records.iter().enumerate() {
         if ahead.contains(record.partition, record.offset) {
             // The external system took it in an earlier round, behind a record
@@ -433,27 +541,26 @@ async fn send_batch(
             fates[i] = Some(Fate::Delivered);
             continue;
         }
-        let headers = text_headers(record);
-        match loop_verdict(&headers, &env.identity, &env.route.mapping) {
+        match loop_verdict(&record.headers, &preparer.identity, &preparer.mapping) {
             LoopVerdict::Pass => {}
             _ => {
                 // A record that came in through a bridge and has crossed the
                 // hop limit (or came from this very bridge) stays here: it
                 // counts as handled so the group moves on.
-                env.stats.loop_dropped.fetch_add(1, Ordering::Relaxed);
+                loop_dropped += 1;
                 fates[i] = Some(Fate::Delivered);
                 continue;
             }
         }
-        if record.payload.len() > env.limits.max_msg_bytes {
+        if record.payload.len() > preparer.max_msg_bytes {
             fates[i] = Some(Fate::Permanent(format!(
                 "message of {} bytes exceeds the limit of {}",
                 record.payload.len(),
-                env.limits.max_msg_bytes
+                preparer.max_msg_bytes
             )));
             continue;
         }
-        match map_out_with(record, headers, &env.identity, &env.route.mapping) {
+        match map_out(record, &preparer.identity, &preparer.mapping) {
             Ok(message) => {
                 inflight += record.payload.len() as u64;
                 to_send.push((i, message));
@@ -461,7 +568,33 @@ async fn send_batch(
             Err(e) => fates[i] = Some(Fate::Permanent(e.to_string())),
         }
     }
-    env.stats.inflight_bytes.store(inflight, Ordering::Relaxed);
+    preparer
+        .stats
+        .inflight_bytes
+        .fetch_add(inflight, Ordering::Relaxed);
+    Prepared {
+        stats: preparer.stats.clone(),
+        batch,
+        fates,
+        to_send,
+        inflight,
+        loop_dropped,
+    }
+}
+
+/// Sends a prepared batch; one fate per fetched record, in order.
+async fn send_prepared(
+    env: &PumpEnv,
+    route: &super::driver::DriverRoute,
+    driver: &Arc<dyn super::driver::BridgeDriver>,
+    prepared: &mut Prepared,
+) -> (Vec<Fate>, bool) {
+    let mut fates = std::mem::take(&mut prepared.fates);
+    let to_send = std::mem::take(&mut prepared.to_send);
+    // Whether the connection is to be dropped: the driver said it is unusable
+    // or left a message undelivered for a reason that may be the connection.
+    // A broker's verdict on one message, or a failure of one route, is not.
+    let mut suspect = false;
     if !to_send.is_empty() {
         let indices: Vec<usize> = to_send.iter().map(|(i, _)| *i).collect();
         let messages = to_send.into_iter().map(|(_, m)| m).collect::<Vec<_>>();

@@ -841,7 +841,8 @@ where
 {
     fn write(&self, writer: &mut W) -> Result<(), WriteError> {
         // TODO: it would be nice if we could avoid the copy here by writing the records and then seeking back.
-        let mut buf = vec![];
+        // TentaFlow patch P15: sized for the batches, so the buffer is not grown by doubling.
+        let mut buf = Vec::with_capacity(self.0.iter().map(|batch| batch.encoded_len_hint()).sum());
         for record in &self.0 {
             record.write(&mut buf)?;
         }

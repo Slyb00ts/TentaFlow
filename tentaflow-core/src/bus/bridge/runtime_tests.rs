@@ -109,6 +109,95 @@ async fn a_failed_send_never_moves_the_offset_and_the_batch_is_retried() {
     task.await.expect("pump ends");
 }
 
+/// The next batch is fetched and mapped while this one is sent, but never sent
+/// before it is settled: a record that stops its partition in the first batch
+/// is retried before anything of the prepared second batch goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_record_of_the_first_batch_is_retried_before_the_prepared_batch_is_sent() {
+    use super::driver::SendOutcome;
+
+    let fx = Fixture::new(&[("t.order", 1)], vec![RouteSpec::out("t.order")], true);
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        SendOutcome::Transient("broker_restarting".to_string()),
+    ]));
+    fx.publish("t.order", Some(0), &["m0", "m1", "m2", "m3", "m4", "m5"]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_batch_msgs = 2;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.driver.sent().len() == 6).await);
+    assert_eq!(
+        payloads(&fx.driver.sent()),
+        ["m0", "m1", "m2", "m3", "m4", "m5"]
+    );
+    assert!(eventually(WAIT, || fx.committed(0, "t.order", 0) == 6).await);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// A permanent refusal that the dead-letter policy answers with "try again"
+/// stops the walk like a transient one: the batch prepared behind it is
+/// dropped with the consumer, and the refused record is sent before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_record_that_is_retried_goes_out_before_the_prepared_batch() {
+    use super::driver::SendOutcome;
+
+    let fx = Fixture::new(&[("t.refuse", 1)], vec![RouteSpec::out("t.refuse")], true);
+    fx.driver.script_send(SendScript::Outcomes(vec![
+        SendOutcome::Delivered,
+        SendOutcome::Permanent("rejected by the peer".to_string()),
+    ]));
+    fx.publish("t.refuse", Some(0), &["m0", "m1", "m2", "m3"]);
+    let mut env = fx.pump_env(0, fx.connection());
+    env.limits.max_batch_msgs = 2;
+    let cancel = env.cancel.clone();
+    let task = tokio::spawn(pump_out::run(env));
+
+    assert!(eventually(WAIT, || fx.committed(0, "t.refuse", 0) == 4).await);
+    assert_eq!(payloads(&fx.driver.sent()), ["m0", "m1", "m2", "m3"]);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
+/// The batch prepared while the first one is sent was fetched under the
+/// authorization of that moment. When the connection is lost and the group is
+/// paused before the pump gets it back, that batch must not be sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_batch_prepared_before_the_connection_dropped_is_not_sent_after_a_pause() {
+    let fx = Fixture::new(&[("t.stale", 1)], vec![RouteSpec::out("t.stale")], true);
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    fx.driver.script_send(SendScript::Hold(gate.clone()));
+    fx.publish("t.stale", Some(0), &["m0", "m1", "m2", "m3"]);
+    let conn = fx.connection();
+    let mut env = fx.pump_env(0, conn.clone());
+    env.limits.max_batch_msgs = 2;
+    let (cancel, stats, group) = (env.cancel.clone(), env.stats.clone(), env.group());
+    let task = tokio::spawn(pump_out::run(env));
+
+    // The first batch waits in the driver; the second is fetched and mapped,
+    // and the status counts the bytes of both (4 + 4).
+    assert!(eventually(WAIT, || stats.inflight_bytes.load(Ordering::Relaxed) == 8).await);
+    fx.factory
+        .fail_connects(DriverError::transient("connection_refused", "down"), 3);
+    conn.close().await;
+    fx.svc
+        .pause_group(&admin_ctx(), &group, "t.stale")
+        .expect("pause");
+    gate.notify_one();
+
+    assert!(eventually(WAIT, || stats.state().0 == BridgeState::PausedByAdmin).await);
+    assert!(fx.factory.connects() >= 4, "the pump reconnected");
+    assert_eq!(payloads(&fx.driver.sent()), ["m0", "m1"]);
+    assert_eq!(stats.inflight_bytes.load(Ordering::Relaxed), 0);
+
+    cancel.cancel();
+    task.await.expect("pump ends");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_record_that_came_from_this_bridge_is_not_sent_back() {
     let fx = Fixture::new(&[("t.loop", 1)], vec![RouteSpec::out("t.loop")], true);

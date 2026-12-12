@@ -55,6 +55,8 @@
 //   TENTAFLOW_BRIDGE_SOAK_SECS=3600              soak length
 // =============================================================================
 
+#![allow(unexpected_cfgs)] // `bridge_count_allocs` is set on the command line, see `counting`
+
 #[path = "../tests/bridges/common.rs"]
 mod common;
 
@@ -1912,8 +1914,8 @@ fn k1_records_by_partition(n: u64, partitions: u32) -> Vec<Vec<rskafka::record::
         let key = k1_key(seq);
         let p = partition_for_key(&key, partitions).expect("partitions") as usize;
         out[p].push(rskafka::record::Record {
-            key: Some(key),
-            value: Some(payload(0, seq, SIZE).to_vec()),
+            key: Some(Bytes::from(key)),
+            value: Some(payload(0, seq, SIZE)),
             headers: Default::default(),
             timestamp: rskafka::chrono::Utc::now(),
         });
@@ -1947,8 +1949,8 @@ async fn k1_raw_produce(
         let mut requests: Vec<Vec<rskafka::record::Record>> = Vec::new();
         let mut bytes = 0;
         for record in records {
-            let size =
-                record.key.as_ref().map_or(0, Vec::len) + record.value.as_ref().map_or(0, Vec::len);
+            let size = record.key.as_ref().map_or(0, Bytes::len)
+                + record.value.as_ref().map_or(0, Bytes::len);
             if requests.is_empty() || bytes + size > K1_BATCH_BYTES {
                 requests.push(Vec::new());
                 bytes = 0;
@@ -2018,8 +2020,8 @@ async fn k1_raw_lockstep(
             let key = k1_key(seq);
             let p = partition_for_key(&key, partitions).expect("partitions") as usize;
             by_partition[p].push(rskafka::record::Record {
-                key: Some(key),
-                value: Some(payload(0, seq, SIZE).to_vec()),
+                key: Some(Bytes::from(key)),
+                value: Some(payload(0, seq, SIZE)),
                 headers: Default::default(),
                 timestamp: rskafka::chrono::Utc::now(),
             });
@@ -2240,6 +2242,7 @@ async fn measure_k1_out(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<Run, St
         std::process::id()
     );
     let sup = rig.supervisor();
+    let heap = alloc_counting_begin();
     let result = timed(
         n,
         k.container.as_deref(),
@@ -2247,6 +2250,7 @@ async fn measure_k1_out(k: &KafkaBrokers, row: &K1Row, n: u64) -> Result<Run, St
         Duration::from_secs(300),
     )
     .await;
+    alloc_counting_report("G-K1 out", heap, n);
     let written = if result.is_ok() {
         Some(k1_end_total(k, &ktopic, row.partitions).await)
     } else {
@@ -2294,6 +2298,7 @@ async fn measure_k1_in(
         std::process::id()
     );
     let sup = rig.supervisor();
+    let heap = alloc_counting_begin();
     let result = timed(
         n,
         k.container.as_deref(),
@@ -2301,6 +2306,7 @@ async fn measure_k1_in(
         Duration::from_secs(300),
     )
     .await;
+    alloc_counting_report("G-K1 in", heap, n);
     sup.close(Duration::from_secs(5)).await;
     let ceilings = if result.is_ok() && row.ceiling && !k1_skip_ceiling() {
         let fetch = k1_raw_fetch(k, &ktopic, row.partitions, n).await;
@@ -2605,6 +2611,103 @@ async fn k1_latency(k: &KafkaBrokers) {
 #[cfg(bridge_dhat)]
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
+
+/// Counts the heap calls of the process while `TENTAFLOW_BRIDGE_COUNT_ALLOCS`
+/// is set, so a K1 row can print the allocations per message on any machine.
+/// Only in a build made with `--cfg bridge_count_allocs` on this target (for
+/// example `cargo rustc --profile release-fast --bench bus_bridge_perf -- --cfg
+/// bridge_count_allocs`): the default bench keeps the system allocator, so a
+/// gate run pays nothing for it. A `realloc` counts as one call of
+/// each kind; the counters are read around the measured window.
+#[cfg(all(bridge_count_allocs, not(bridge_dhat)))]
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+    pub static ON: AtomicBool = AtomicBool::new(false);
+    pub static MALLOCS: AtomicU64 = AtomicU64::new(0);
+    pub static FREES: AtomicU64 = AtomicU64::new(0);
+    pub static BYTES: AtomicU64 = AtomicU64::new(0);
+
+    pub struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if ON.load(Relaxed) {
+                MALLOCS.fetch_add(1, Relaxed);
+                BYTES.fetch_add(layout.size() as u64, Relaxed);
+            }
+            System.alloc(layout)
+        }
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            if ON.load(Relaxed) {
+                MALLOCS.fetch_add(1, Relaxed);
+                BYTES.fetch_add(layout.size() as u64, Relaxed);
+            }
+            System.alloc_zeroed(layout)
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if ON.load(Relaxed) {
+                FREES.fetch_add(1, Relaxed);
+            }
+            System.dealloc(ptr, layout)
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if ON.load(Relaxed) {
+                MALLOCS.fetch_add(1, Relaxed);
+                FREES.fetch_add(1, Relaxed);
+                BYTES.fetch_add(new_size as u64, Relaxed);
+            }
+            System.realloc(ptr, layout, new_size)
+        }
+    }
+
+    /// (mallocs, frees, bytes) so far.
+    pub fn read() -> (u64, u64, u64) {
+        (
+            MALLOCS.load(Relaxed),
+            FREES.load(Relaxed),
+            BYTES.load(Relaxed),
+        )
+    }
+}
+
+#[cfg(all(bridge_count_allocs, not(bridge_dhat)))]
+#[global_allocator]
+static COUNTING: counting::Counting = counting::Counting;
+
+/// Starts counting heap calls when `TENTAFLOW_BRIDGE_COUNT_ALLOCS` is set.
+#[cfg(all(bridge_count_allocs, not(bridge_dhat)))]
+fn alloc_counting_begin() -> (u64, u64, u64) {
+    if std::env::var("TENTAFLOW_BRIDGE_COUNT_ALLOCS").is_ok() {
+        counting::ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    counting::read()
+}
+
+#[cfg(not(all(bridge_count_allocs, not(bridge_dhat))))]
+fn alloc_counting_begin() -> (u64, u64, u64) {
+    (0, 0, 0)
+}
+
+/// Prints the heap calls per message since `begin`, when counting is on.
+#[cfg(all(bridge_count_allocs, not(bridge_dhat)))]
+fn alloc_counting_report(what: &str, begin: (u64, u64, u64), n: u64) {
+    if !counting::ON.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let end = counting::read();
+    let per = |a: u64, b: u64| (a - b) as f64 / n as f64;
+    println!(
+        "RESULT {what} heap calls per message (the whole process, route and feeder): malloc {:.1}, free {:.1}, {:.0} bytes",
+        per(end.0, begin.0),
+        per(end.1, begin.1),
+        per(end.2, begin.2)
+    );
+}
+
+#[cfg(not(all(bridge_count_allocs, not(bridge_dhat))))]
+fn alloc_counting_report(_what: &str, _begin: (u64, u64, u64), _n: u64) {}
 
 fn main() {
     // The same arena cap as the server binary, so the soak measures what

@@ -2298,7 +2298,7 @@ mod connection {
         let connection = Arc::new(open_connection(&plain_spec(broker.port)).await);
         let record = || rskafka::record::Record {
             key: None,
-            value: Some(b"x".to_vec()),
+            value: Some(bytes::Bytes::from_static(b"x")),
             headers: std::collections::BTreeMap::new(),
             timestamp: rskafka::chrono::Utc::now(),
         };
@@ -2974,7 +2974,7 @@ mod out_routes {
         fn values(&self) -> Vec<String> {
             self.records
                 .iter()
-                .map(|r| String::from_utf8(r.value.clone().unwrap()).unwrap())
+                .map(|r| String::from_utf8(r.value.clone().unwrap().to_vec()).unwrap())
                 .collect()
         }
     }
@@ -3935,7 +3935,12 @@ mod out_routes {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        assert_eq!(record.headers, expected);
+        let sent: BTreeMap<String, Vec<u8>> = record
+            .headers
+            .iter()
+            .map(|(name, value)| (name.clone(), value.to_vec()))
+            .collect();
+        assert_eq!(sent, expected);
         assert!(record.timestamp >= before);
     }
 
@@ -4159,8 +4164,8 @@ mod in_routes {
 
     fn record_with(value: Option<&str>, ts_ms: i64) -> Record {
         Record {
-            key: Some(b"k".to_vec()),
-            value: value.map(|v| v.as_bytes().to_vec()),
+            key: Some(bytes::Bytes::from_static(b"k")),
+            value: value.map(|v| bytes::Bytes::copy_from_slice(v.as_bytes())),
             headers: BTreeMap::new(),
             timestamp: Utc.timestamp_millis_opt(ts_ms).unwrap(),
         }
@@ -5317,7 +5322,7 @@ mod in_routes {
     async fn another_record_behind_the_position_is_a_reset_even_when_its_time_is_the_same() {
         let mut again = log_of(0..10);
         for (n, record) in again.records.iter_mut().enumerate() {
-            record.value = Some(format!("other{n}").into_bytes());
+            record.value = Some(format!("other{n}").into());
         }
         let fake = Fake::with("orders", vec![again]);
         let rig = Rig::over(
@@ -5735,15 +5740,21 @@ mod in_routes {
     #[tokio::test]
     async fn a_record_becomes_a_message_with_its_identity_and_a_tombstone_says_so() {
         let mut full = record_with(Some("payload"), 7000);
+        full.headers.insert(
+            "correlation-id".into(),
+            bytes::Bytes::from_static(b"abc-123"),
+        );
+        full.headers.insert(
+            "content-type".into(),
+            bytes::Bytes::from_static(b"application/json"),
+        );
         full.headers
-            .insert("correlation-id".into(), b"abc-123".to_vec());
-        full.headers
-            .insert("content-type".into(), b"application/json".to_vec());
-        full.headers.insert("bin".into(), vec![0xff, 0x00, 0xfe]);
+            .insert("bin".into(), bytes::Bytes::from_static(&[0xff, 0x00, 0xfe]));
         // What only the bridge may say.
-        full.headers.insert("kafka.tombstone".into(), b"1".to_vec());
         full.headers
-            .insert("kafka.topic".into(), b"forged".to_vec());
+            .insert("kafka.tombstone".into(), bytes::Bytes::from_static(b"1"));
+        full.headers
+            .insert("kafka.topic".into(), bytes::Bytes::from_static(b"forged"));
         let gone = record_with(None, 8000);
         let fake = Fake::with(
             "orders",

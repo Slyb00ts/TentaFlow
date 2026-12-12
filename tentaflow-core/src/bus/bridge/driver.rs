@@ -706,6 +706,11 @@ pub(crate) mod mock {
     pub enum SendScript {
         /// The connection fails: `Err` for the whole call.
         Fail(DriverError),
+        /// The call answers with these outcomes, one per message; a count that
+        /// differs from the batch is answered as it is and delivers nothing.
+        Outcomes(Vec<SendOutcome>),
+        /// The call waits for this notification, then delivers everything.
+        Hold(Arc<tokio::sync::Notify>),
     }
 
     #[derive(Default)]
@@ -793,6 +798,14 @@ pub(crate) mod mock {
             };
             let outcomes = match script {
                 Some(SendScript::Fail(e)) => return Err(e),
+                Some(SendScript::Outcomes(outcomes)) if outcomes.len() != batch.len() => {
+                    return Ok(outcomes)
+                }
+                Some(SendScript::Outcomes(outcomes)) => outcomes,
+                Some(SendScript::Hold(gate)) => {
+                    gate.notified().await;
+                    vec![SendOutcome::Delivered; batch.len()]
+                }
                 None => vec![SendOutcome::Delivered; batch.len()],
             };
             let mut state = self.state.lock();

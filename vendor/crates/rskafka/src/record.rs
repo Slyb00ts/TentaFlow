@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 
 /// High-level record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
-    pub key: Option<Vec<u8>>,
-    pub value: Option<Vec<u8>>,
-    pub headers: BTreeMap<String, Vec<u8>>,
+    // TentaFlow patch P15: key, value and header values are `Bytes`, so a record is built from shared buffers (a
+    // clone is a counter increment) and written to the wire without a copy of its own.
+    pub key: Option<Bytes>,
+    pub value: Option<Bytes>,
+    pub headers: BTreeMap<String, Bytes>,
     pub timestamp: DateTime<Utc>,
 }
 
@@ -40,11 +43,14 @@ mod tests {
     #[test]
     fn test_approximate_size() {
         let record = Record {
-            key: Some(vec![0; 23]),
-            value: Some(vec![0; 45]),
-            headers: vec![("a".to_string(), vec![0; 5]), ("b".to_string(), vec![0; 7])]
-                .into_iter()
-                .collect(),
+            key: Some(Bytes::from(vec![0; 23])),
+            value: Some(Bytes::from(vec![0; 45])),
+            headers: vec![
+                ("a".to_string(), Bytes::from(vec![0; 5])),
+                ("b".to_string(), Bytes::from(vec![0; 7])),
+            ]
+            .into_iter()
+            .collect(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };
 

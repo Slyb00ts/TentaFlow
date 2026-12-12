@@ -73,6 +73,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use parking_lot::Mutex;
 use rskafka::client::partition::{Compression, PartitionClient, UnknownTopicHandling};
 use rskafka::client::{Client, ClientBuilder};
@@ -621,11 +622,11 @@ fn kafka_records(partition: u32, range: std::ops::Range<u64>, distinct_keys: boo
     range
         .map(|n| Record {
             key: Some(if distinct_keys {
-                format!("{partition}-{n}").into_bytes()
+                Bytes::from(format!("{partition}-{n}"))
             } else {
-                b"k".to_vec()
+                Bytes::from_static(b"k")
             }),
-            value: Some(payload(partition, n, SIZE).to_vec()),
+            value: Some(payload(partition, n, SIZE)),
             headers: BTreeMap::new(),
             timestamp: rskafka::chrono::Utc::now(),
         })

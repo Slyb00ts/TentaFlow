@@ -40,6 +40,23 @@ const FINGERPRINT_SPAN: usize = 256;
 /// be told again after a restart. The hash is FNV-1a, spelled out here
 /// because its value is persisted and must not change with a library.
 pub fn fingerprint(record: &Record) -> u32 {
+    fingerprint_of(
+        record.key.as_deref(),
+        record.value.as_deref(),
+        record
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_ref())),
+    )
+}
+
+/// `fingerprint` of the parts of a record: a caller that keeps only the key
+/// and the value of a record without headers makes the same hash later.
+pub fn fingerprint_of<'a>(
+    key: Option<&[u8]>,
+    value: Option<&[u8]>,
+    headers: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> u32 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     fn mix(hash: &mut u64, bytes: &[u8]) {
@@ -62,9 +79,9 @@ pub fn fingerprint(record: &Record) -> u32 {
         }
     }
     let mut hash = OFFSET;
-    field(&mut hash, record.key.as_deref());
-    field(&mut hash, record.value.as_deref());
-    for (name, value) in &record.headers {
+    field(&mut hash, key);
+    field(&mut hash, value);
+    for (name, value) in headers {
         field(&mut hash, Some(name.as_bytes()));
         field(&mut hash, Some(value));
     }

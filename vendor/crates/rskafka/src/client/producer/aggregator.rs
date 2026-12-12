@@ -147,17 +147,18 @@ mod tests {
 
     use super::*;
 
+    // TentaFlow patch P15: `Bytes` in the test records.
     #[test]
     fn test_record_aggregator() {
         let r1 = Record {
-            key: Some(vec![0; 45]),
-            value: Some(vec![0; 2]),
+            key: Some(vec![0; 45].into()),
+            value: Some(vec![0; 2].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(1337).unwrap(),
         };
 
         let r2 = Record {
-            value: Some(vec![0; 34]),
+            value: Some(vec![0; 34].into()),
             ..r1.clone()
         };
 

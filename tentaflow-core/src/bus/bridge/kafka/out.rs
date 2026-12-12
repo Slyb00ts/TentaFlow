@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use parking_lot::Mutex;
 use rskafka::chrono::{DateTime, Utc};
 use rskafka::client::partition::Compression;
@@ -102,6 +103,10 @@ impl Cluster for Connection {
         Connection::produce(self, topic, partition, records, compression).await
     }
 }
+
+/// The most groups of a batch that are found by a scan; a batch of a handful
+/// of partitions (the usual one) is cheaper to scan than to hash by name.
+const SCAN_GROUPS: usize = 32;
 
 /// The settings of the bridge that out routes use.
 #[derive(Debug, Clone, Copy)]
@@ -274,11 +279,18 @@ impl OutState {
         // Where each message goes; the names an expression made are checked.
         let mut destinations: Vec<Option<(&str, TopicSource)>> = Vec::with_capacity(batch.len());
         let mut wanted: BTreeMap<&str, TopicSource> = BTreeMap::new();
+        // The name checked last: a route sends nearly all its messages to one
+        // topic, and its name is not checked or looked up again for each.
+        let mut previous: Option<(&str, TopicSource)> = None;
         for (i, message) in batch.iter().enumerate() {
             let (name, source) = match &message.destination {
                 Some(name) => (name.as_str(), TopicSource::Expression),
                 None => (fixed_topic, TopicSource::Fixed),
             };
+            if previous == Some((name, source)) {
+                destinations.push(previous);
+                continue;
+            }
             if name.is_empty() || validate_topic_name(name).is_err() {
                 settled[i] = Some(Settled::Out(SendOutcome::Permanent(
                     PERMANENT_INVALID_TOPIC_NAME.to_string(),
@@ -290,12 +302,15 @@ impl OutState {
             if source == TopicSource::Fixed {
                 *entry = source;
             }
-            destinations.push(Some((name, source)));
+            previous = Some((name, source));
+            destinations.push(previous);
         }
 
         let known = self.resolve(cluster, &wanted).await;
         let mut groups: Vec<Group> = Vec::new();
-        let mut group_of: HashMap<(&str, i32), usize> = HashMap::new();
+        // Past `SCAN_GROUPS` groups (many topics from an expression) the
+        // groups are found by hash instead of by a scan.
+        let mut group_of: Option<HashMap<(&str, i32), usize>> = None;
         for (i, message) in batch.iter().enumerate() {
             let Some((topic, source)) = destinations[i] else {
                 continue;
@@ -306,18 +321,42 @@ impl OutState {
             };
             match placed {
                 Ok(partition) => {
-                    let next = groups.len();
-                    let at = *group_of.entry((topic, partition)).or_insert(next);
-                    if at == next {
-                        groups.push(Group {
-                            topic,
-                            partition,
-                            // The topic of the route wins over the same name
-                            // from an expression: its failures are the route's.
-                            source: wanted[topic],
-                            indices: Vec::new(),
-                        });
-                    }
+                    let found = match &group_of {
+                        Some(index) => index.get(&(topic, partition)).copied(),
+                        None => groups
+                            .iter()
+                            .position(|g| g.partition == partition && g.topic == topic),
+                    };
+                    let at = match found {
+                        Some(at) => at,
+                        None => {
+                            groups.push(Group {
+                                topic,
+                                partition,
+                                // The topic of the route wins over the same name
+                                // from an expression: its failures are the route's.
+                                source: wanted[topic],
+                                indices: Vec::new(),
+                            });
+                            let at = groups.len() - 1;
+                            match &mut group_of {
+                                Some(index) => {
+                                    index.insert((topic, partition), at);
+                                }
+                                None if groups.len() > SCAN_GROUPS => {
+                                    group_of = Some(
+                                        groups
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(at, g)| ((g.topic, g.partition), at))
+                                            .collect(),
+                                    );
+                                }
+                                None => {}
+                            }
+                            at
+                        }
+                    };
                     groups[at].indices.push(i);
                 }
                 Err(early) => settled[i] = Some(early),
@@ -588,28 +627,29 @@ fn cut<'a>(indices: &'a [usize], batch: &[OutMessage], limit: usize) -> Vec<&'a 
 }
 
 /// The record of a message. A header name that comes twice is kept once (the
-/// last), as `Record.headers` is a map.
+/// last), as `Record.headers` is a map. Key, value and header values are
+/// shares of the message's `Bytes`: nothing of the payload is copied here.
 fn record(message: &OutMessage, timestamp: DateTime<Utc>) -> Record {
-    let mut headers: BTreeMap<String, Vec<u8>> = message
+    let mut headers: BTreeMap<String, Bytes> = message
         .headers
         .iter()
-        .map(|(name, value)| (name.clone(), value.to_vec()))
+        .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     if let Some(content_type) = &message.content_type {
         headers.insert(
             CONTENT_TYPE_HEADER.to_string(),
-            content_type.as_bytes().to_vec(),
+            Bytes::copy_from_slice(content_type.as_bytes()),
         );
     }
     if let Some(correlation_id) = &message.correlation_id {
         headers.insert(
             CORRELATION_ID_HEADER.to_string(),
-            correlation_id.as_bytes().to_vec(),
+            Bytes::copy_from_slice(correlation_id.as_bytes()),
         );
     }
     Record {
-        key: message.key.as_ref().map(|key| key.to_vec()),
-        value: Some(message.payload.to_vec()),
+        key: message.key.clone(),
+        value: Some(message.payload.clone()),
         headers,
         timestamp,
     }

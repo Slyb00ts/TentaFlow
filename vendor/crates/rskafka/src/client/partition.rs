@@ -1271,13 +1271,14 @@ mod tests {
         }
     }
 
+    // TentaFlow patch P15: `Bytes` in the test records.
     fn data(base_offset: i64, n: i32, producer_id: i64, transactional: bool) -> RecordBatch {
         let records = (0..n)
             .map(|i| ProtocolRecord {
                 timestamp_delta: 0,
                 offset_delta: i,
                 key: None,
-                value: Some(format!("v{}", base_offset + i as i64).into_bytes()),
+                value: Some(format!("v{}", base_offset + i as i64).into()),
                 headers: vec![],
             })
             .collect();

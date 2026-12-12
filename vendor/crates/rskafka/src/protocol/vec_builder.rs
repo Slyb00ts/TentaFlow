@@ -91,10 +91,13 @@ impl VecBuilder<u8> {
                 .remaining_elements
                 .min(self.elements_per_block - buf.len());
 
-            let buf_start_pos = buf.len();
-            buf.resize(buf.len() + to_read, 0);
-
-            reader.read_exact(&mut buf[buf_start_pos..])?;
+            // TentaFlow patch P15: read into the spare capacity (reserved above) instead of zero-filling `to_read`
+            // bytes first and overwriting them. A short read is the same `UnexpectedEof` as `read_exact` gave.
+            let mut limited = std::io::Read::take(&mut *reader, to_read as u64);
+            let read = std::io::Read::read_to_end(&mut limited, buf)?;
+            if read < to_read {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
             self.remaining_elements -= to_read;
         }
 

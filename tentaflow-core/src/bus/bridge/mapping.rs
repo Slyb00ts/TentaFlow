@@ -201,16 +201,18 @@ impl RouteMapping {
 // ---------------------------------------------------------------------------
 
 /// The scope of an expression.
-pub struct Scope<'a> {
+pub struct Scope<'a, K: AsRef<[u8]>> {
     pub payload: &'a [u8],
     pub key: Option<&'a [u8]>,
-    pub headers: &'a [(String, Bytes)],
+    /// Header names are text (`String`, or the raw `Bytes` of a fetched
+    /// record: a name that is not UTF-8 is left out of the expression's view).
+    pub headers: &'a [(K, Bytes)],
     pub topic: &'a str,
     pub partition: u32,
     pub offset: u64,
 }
 
-fn eval(expression: &str, scope: &Scope<'_>) -> Result<Value, MapError> {
+fn eval<K: AsRef<[u8]>>(expression: &str, scope: &Scope<'_, K>) -> Result<Value, MapError> {
     let payload = serde_json::from_slice::<Value>(scope.payload)
         .map(FlowValue::Json)
         .unwrap_or_else(|_| FlowValue::Text(String::from_utf8_lossy(scope.payload).into_owned()));
@@ -222,11 +224,12 @@ fn eval(expression: &str, scope: &Scope<'_>) -> Result<Value, MapError> {
         scope
             .headers
             .iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
+            .filter_map(|(k, v)| {
+                let name = std::str::from_utf8(k.as_ref()).ok()?;
+                Some((
+                    name.to_string(),
                     Value::String(String::from_utf8_lossy(v).into_owned()),
-                )
+                ))
             })
             .collect(),
     );
@@ -265,7 +268,7 @@ fn eval(expression: &str, scope: &Scope<'_>) -> Result<Value, MapError> {
 /// A CEL result as text: a string or a number. Anything else (null, bool,
 /// object) is an error, like a dedup key (a missing field would otherwise
 /// become the same key for every message).
-fn eval_text(expression: &str, scope: &Scope<'_>) -> Result<String, MapError> {
+fn eval_text<K: AsRef<[u8]>>(expression: &str, scope: &Scope<'_, K>) -> Result<String, MapError> {
     match eval(expression, scope)? {
         Value::String(s) => Ok(s),
         Value::Number(n) => Ok(n.to_string()),
@@ -291,35 +294,41 @@ pub struct WireIdentity {
     /// The 8 hex digits of the instance id.
     pub instance8: String,
     pub bridge8: String,
+    /// `<instance8>.<bridge8>`, made once: every out message carries it.
+    origin: Bytes,
 }
 
 impl WireIdentity {
     pub fn new(instance_id: &str, bridge_id: &str) -> Self {
+        let instance8: String = instance_id
+            .rsplit('-')
+            .next()
+            .unwrap_or(instance_id)
+            .chars()
+            .take(8)
+            .collect();
+        let bridge8: String = bridge_id.chars().take(8).collect();
+        let origin = Bytes::from(format!("{instance8}.{bridge8}"));
         Self {
-            instance8: instance_id
-                .rsplit('-')
-                .next()
-                .unwrap_or(instance_id)
-                .chars()
-                .take(8)
-                .collect(),
-            bridge8: bridge_id.chars().take(8).collect(),
+            instance8,
+            bridge8,
+            origin,
         }
     }
 
     pub fn origin(&self) -> String {
-        format!("{}.{}", self.instance8, self.bridge8)
+        String::from_utf8_lossy(&self.origin).into_owned()
     }
 }
 
-fn header_text<'a>(headers: &'a [(String, Bytes)], name: &str) -> Option<&'a str> {
+fn header_text<'a, K: AsRef<[u8]>>(headers: &'a [(K, Bytes)], name: &str) -> Option<&'a str> {
     headers
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .find(|(k, _)| k.as_ref().eq_ignore_ascii_case(name.as_bytes()))
         .and_then(|(_, v)| std::str::from_utf8(v).ok())
 }
 
-fn hops_of(headers: &[(String, Bytes)]) -> u32 {
+fn hops_of<K: AsRef<[u8]>>(headers: &[(K, Bytes)]) -> u32 {
     header_text(headers, HOPS_HEADER)
         .and_then(|h| h.trim().parse::<u32>().ok())
         .unwrap_or(0)
@@ -335,8 +344,8 @@ pub enum LoopVerdict {
     TooManyHops,
 }
 
-pub fn loop_verdict(
-    headers: &[(String, Bytes)],
+pub fn loop_verdict<K: AsRef<[u8]>>(
+    headers: &[(K, Bytes)],
     identity: &WireIdentity,
     mapping: &RouteMapping,
 ) -> LoopVerdict {
@@ -344,7 +353,10 @@ pub fn loop_verdict(
         return LoopVerdict::TooManyHops;
     }
     if !mapping.allow_echo
-        && header_text(headers, ORIGIN_HEADER) == Some(identity.origin().as_str())
+        && headers
+            .iter()
+            .find(|(k, _)| k.as_ref().eq_ignore_ascii_case(ORIGIN_HEADER.as_bytes()))
+            .is_some_and(|(_, v)| v.as_ref() == identity.origin.as_ref())
     {
         return LoopVerdict::Echo;
     }
@@ -354,6 +366,15 @@ pub fn loop_verdict(
 // ---------------------------------------------------------------------------
 // Out: a fetched record to an external message
 // ---------------------------------------------------------------------------
+
+/// The text of a hop count; the usual small counts are not allocated.
+fn hops_value(hops: u32) -> Bytes {
+    const SMALL: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
+    match SMALL.get(hops as usize) {
+        Some(text) => Bytes::from_static(text.as_bytes()),
+        None => Bytes::from(hops.to_string()),
+    }
+}
 
 fn is_managed(name: &str) -> bool {
     [MSG_ID_HEADER, ORIGIN_HEADER, HOPS_HEADER]
@@ -368,40 +389,19 @@ pub fn is_reserved_extra_header(name: &str) -> bool {
     is_managed(name) || name.starts_with("tf.")
 }
 
-/// The headers of a fetched record as text pairs (non-UTF-8 names dropped).
-/// Taken once per record by the out pump and handed to `loop_verdict` and
-/// `map_out_with`.
-pub fn text_headers(record: &FetchedRecordMeta) -> Vec<(String, Bytes)> {
-    record
-        .headers
-        .iter()
-        .filter_map(|(k, v)| {
-            std::str::from_utf8(k)
-                .ok()
-                .map(|k| (k.to_string(), v.clone()))
-        })
-        .collect()
-}
-
 pub fn map_out(
     record: &FetchedRecordMeta,
     identity: &WireIdentity,
     mapping: &RouteMapping,
 ) -> Result<OutMessage, MapError> {
-    map_out_with(record, text_headers(record), identity, mapping)
-}
-
-/// `map_out` for a caller that already has the record's `text_headers`.
-pub fn map_out_with(
-    record: &FetchedRecordMeta,
-    all_headers: Vec<(String, Bytes)>,
-    identity: &WireIdentity,
-    mapping: &RouteMapping,
-) -> Result<OutMessage, MapError> {
+    // The headers stay the raw `Bytes` of the fetch: a name that is not UTF-8
+    // is skipped where it is looked at, so no per-record copy of the headers
+    // is made for the loop guard, the copy rules and the hop count.
+    let all_headers = &record.headers;
     let scope = Scope {
         payload: &record.payload,
         key: record.key.as_deref(),
-        headers: &all_headers,
+        headers: all_headers,
         topic: &record.topic,
         partition: record.partition,
         offset: record.offset,
@@ -418,8 +418,11 @@ pub fn map_out_with(
         .map(|d| eval_text(d, &scope))
         .transpose()?;
 
-    let mut headers: Vec<(String, Bytes)> = Vec::new();
-    for (name, value) in &all_headers {
+    let mut headers: Vec<(String, Bytes)> = Vec::with_capacity(all_headers.len() + 3);
+    for (raw_name, value) in all_headers {
+        let Ok(name) = std::str::from_utf8(raw_name) else {
+            continue;
+        };
         if is_managed(name) {
             continue;
         }
@@ -432,7 +435,7 @@ pub fn map_out_with(
             HeaderCopy::Allow(names) => names.iter().any(|n| n.eq_ignore_ascii_case(name)),
         };
         if copy || (mapping.include_provenance && name.starts_with("tf.")) {
-            headers.push((name.clone(), value.clone()));
+            headers.push((name.to_string(), value.clone()));
         }
     }
     for (name, expression) in &mapping.extra_headers {
@@ -443,17 +446,20 @@ pub fn map_out_with(
         "{}/{}/{}/{}",
         identity.instance8, record.topic, record.partition, record.offset
     );
-    headers.push((MSG_ID_HEADER.to_string(), Bytes::from(msg_id.clone())));
-    headers.push((ORIGIN_HEADER.to_string(), Bytes::from(identity.origin())));
+    headers.push((
+        MSG_ID_HEADER.to_string(),
+        Bytes::copy_from_slice(msg_id.as_bytes()),
+    ));
+    headers.push((ORIGIN_HEADER.to_string(), identity.origin.clone()));
     headers.push((
         HOPS_HEADER.to_string(),
-        Bytes::from((hops_of(&all_headers) + 1).to_string()),
+        hops_value(hops_of(all_headers).saturating_add(1)),
     ));
 
     let content_type = mapping
         .fixed_content_type
         .clone()
-        .or_else(|| header_text(&all_headers, "tf.content_type").map(str::to_string));
+        .or_else(|| header_text(all_headers, "tf.content_type").map(str::to_string));
     Ok(OutMessage {
         destination,
         key,

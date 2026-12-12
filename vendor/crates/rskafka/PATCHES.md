@@ -441,6 +441,35 @@ says the topic is another one, without a fetch.
 Tests: `client::mod::tests::the_leader_epochs_are_listed_for_the_partitions_that_report_one`; the typed error is
 exercised through the real `get_from` path by `tentaflow-core` (`kafka_tests::connection::a_leader_the_metadata_lost_is_an_election_not_a_protocol_error`).
 
+## P15: `Bytes` in a record, no intermediate buffers on write, no zero fill on read
+
+Files: `src/record.rs`, `src/protocol/record.rs`, `src/protocol/primitives.rs` (`Records::write`),
+`src/protocol/vec_builder.rs`, `src/protocol/frame.rs`, and the test records of `src/client/consumer.rs`,
+`src/client/producer.rs`, `src/client/producer/aggregator.rs`, `src/client/partition.rs`.
+
+Measured in the G-K1 bridge bench (M5-K9b): a produce of 1 KiB records cost about 17 KiB of heap traffic and 51 heap
+calls per message, most of it in this crate.
+
+- `Record::key`, `Record::value`, the header values of `Record` and of the protocol `Record`/`RecordHeader` are
+  `Bytes` (were `Vec<u8>`). A producer that holds its payload as `Bytes` (TentaBus does) hands it over by a counter
+  increment instead of a copy, and a retry of a failed produce clones the records instead of copying them. Header names
+  stay `String`. A fetched record's key and value are the `Vec` that was read, turned into `Bytes` without a copy.
+- `Record::write` (protocol) computes the length of the record first (`body_len`) and writes the fields straight to the
+  writer. Upstream wrote them to a `Vec` of its own, which grew by doubling (several reallocations for a 1 KiB value),
+  and then copied it.
+- `RecordBatch::write` and `Records::write` size their buffers from the records (`encoded_len_hint`: exact without
+  compression, an upper bound with it) so the 1 MB request is not grown by doubling. Not removed: a batch is still
+  copied twice on the way out (batch body into the `Records` buffer, that buffer into the request, as upstream, whose
+  TODO says the same), and the length of a record is computed up to three times (the hint of `Records::write`, the hint
+  of `RecordBatch::write`, and the write itself); `Record::body_len` is about 2% of the profile.
+- `VecBuilder::read_exact` reads into the spare capacity it reserved (`Read::take` and `read_to_end`) instead of
+  zero-filling the bytes and overwriting them; `AsyncMessageRead::read_message` reads a response into a `Vec` with
+  capacity (`AsyncReadExt::read_buf` on a `take`) instead of `vec![0; len]`. A short read is still `UnexpectedEof`.
+
+The wire format is unchanged. Tests: `protocol::record::tests::test_record_written_length_matches_the_computed_one`
+(the length prefix at the sizes where a varint grows a byte), the round trips and the batch tests of the crate (the
+proptest strategies for the `Bytes` fields are in `protocol/record.rs`), and the mock broker of `tentaflow-core`.
+
 ## Live check
 
 `tests/tentaflow_live.rs`, against Apache Kafka 4.4.0 (KRaft, single node, `auto.create.topics.enable=true`):

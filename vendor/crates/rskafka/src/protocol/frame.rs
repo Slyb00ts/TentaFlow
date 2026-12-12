@@ -69,8 +69,15 @@ where
             });
         }
 
-        let mut buf = vec![0u8; len];
-        self.read_exact(&mut buf).await?;
+        // TentaFlow patch P15: the message is read into spare capacity instead of a zero-filled buffer (a fetch
+        // response is up to megabytes, and `vec![0; len]` wrote all of it once before the socket overwrote it).
+        let mut buf = Vec::with_capacity(len);
+        let mut message = (&mut *self).take(len as u64);
+        while buf.len() < len {
+            if message.read_buf(&mut buf).await? == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        }
         Ok(buf)
     }
 }

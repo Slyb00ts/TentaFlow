@@ -69,7 +69,7 @@ use super::super::driver::{
 };
 use super::super::mapping::EXTERNAL_PREFIX;
 use super::conn::{Connection, Fetched, TopicView};
-use super::cursor::{fingerprint, RouteCursor};
+use super::cursor::{fingerprint, fingerprint_of, RouteCursor};
 use super::driver::{check_topic, Right};
 use super::errors::{classify, Failure, FaultKind, TopicSource, Verdict};
 use super::out::CORRELATION_ID_HEADER;
@@ -316,9 +316,46 @@ struct Entry {
     next: i64,
     bytes: usize,
     ts_ms: i64,
-    /// The fingerprint of the record (`cursor::fingerprint`).
-    identity: u32,
+    /// The fingerprint of the record (`cursor::fingerprint`), made when it is
+    /// needed.
+    identity: Behind,
     done: bool,
+}
+
+/// The fingerprint of a record handed out. Only the record behind a position
+/// that is saved needs one, and a settle moves a run of records at once, so
+/// the hash (a serial chain over up to 1 KiB of the record) is made for the
+/// last of the run and not for each. A record without headers keeps its key and
+/// value (shares of what the message carries, no copy); one with headers is
+/// hashed at once, which is rare for a source topic.
+enum Behind {
+    Known(u32),
+    Parts {
+        key: Option<Bytes>,
+        value: Option<Bytes>,
+    },
+}
+
+impl Behind {
+    fn of(record: &Record) -> Self {
+        if record.headers.is_empty() {
+            Self::Parts {
+                key: record.key.clone(),
+                value: record.value.clone(),
+            }
+        } else {
+            Self::Known(fingerprint(record))
+        }
+    }
+
+    fn fingerprint(&self) -> u32 {
+        match self {
+            Self::Known(hash) => *hash,
+            Self::Parts { key, value } => {
+                fingerprint_of(key.as_deref(), value.as_deref(), std::iter::empty())
+            }
+        }
+    }
 }
 
 /// The records handed out, in the order of the slots of their tokens.
@@ -337,17 +374,12 @@ impl Handed {
     /// Marks the record of `slot` settled: `(partition index, position,
     /// bytes, timestamp, fingerprint)`, `None` when it was settled before or
     /// is unknown.
-    fn settle(&mut self, slot: u64) -> Option<(usize, i64, usize, i64, u32)> {
+    fn settle(&mut self, slot: u64) -> Option<(usize, i64, usize, i64, Behind)> {
         let at = usize::try_from(slot.checked_sub(self.base)?).ok()?;
         let entry = self.entries.get_mut(at).filter(|entry| !entry.done)?;
         entry.done = true;
-        let settled = (
-            entry.part,
-            entry.next,
-            entry.bytes,
-            entry.ts_ms,
-            entry.identity,
-        );
+        let identity = std::mem::replace(&mut entry.identity, Behind::Known(0));
+        let settled = (entry.part, entry.next, entry.bytes, entry.ts_ms, identity);
         while self.entries.front().is_some_and(|entry| entry.done) {
             self.entries.pop_front();
             self.base += 1;
@@ -763,7 +795,7 @@ impl InState {
                     next: buffered.offset + 1,
                     bytes: buffered.size,
                     ts_ms: buffered.record.timestamp.timestamp_millis(),
-                    identity: fingerprint(&buffered.record),
+                    identity: Behind::of(&buffered.record),
                     done: false,
                 });
                 out.push(message(part, buffered, AckToken(tag | slot)));
@@ -1068,6 +1100,9 @@ impl InState {
         };
         let mut freed = 0;
         let mut touched: Vec<usize> = Vec::new();
+        // The last record of each partition that this call settles: the
+        // position moves there once, with its fingerprint.
+        let mut last: Vec<(usize, i64, i64, Behind)> = Vec::new();
         {
             let mut handed = session.handed.lock();
             for AckToken(token) in tokens {
@@ -1076,7 +1111,11 @@ impl InState {
                 }
                 if let Some((part, next, bytes, ts_ms, identity)) = handed.settle(token & SLOT_MASK)
                 {
-                    session.cursor.advance(part, next, Some((ts_ms, identity)));
+                    match last.iter_mut().find(|(p, ..)| *p == part) {
+                        Some(entry) if next > entry.1 => *entry = (part, next, ts_ms, identity),
+                        Some(_) => {}
+                        None => last.push((part, next, ts_ms, identity)),
+                    }
                     freed += bytes;
                     if let Some(part) = session.parts.read().get(part) {
                         part.outstanding.fetch_sub(1, Ordering::SeqCst);
@@ -1086,6 +1125,11 @@ impl InState {
                     }
                 }
             }
+        }
+        for (part, next, ts_ms, identity) in last {
+            session
+                .cursor
+                .advance(part, next, Some((ts_ms, identity.fingerprint())));
         }
         let parts = session.parts.read().clone();
         for index in touched {

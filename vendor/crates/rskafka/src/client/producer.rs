@@ -732,10 +732,11 @@ mod tests {
         }
     }
 
+    // TentaFlow patch P15: `Bytes` in the test record.
     fn record() -> Record {
         Record {
-            key: Some(vec![0; 4]),
-            value: Some(vec![0; 6]),
+            key: Some(vec![0; 4].into()),
+            value: Some(vec![0; 6].into()),
             headers: Default::default(),
             timestamp: Utc.timestamp_millis_opt(320).unwrap(),
         }
