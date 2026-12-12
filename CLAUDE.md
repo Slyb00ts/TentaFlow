@@ -480,6 +480,9 @@ Host fns `directory_users/groups/roles/org_v1` (scope `directory.read`) expose t
 catalog. Rust addons get typed UI catalog v1 bindings via `scripts/gen-rust.sh` →
 `addon-sdk/sdk/src/ui_v1/` (same codegen pipeline as C#/Python).
 
+On macOS (no NativeAOT-LLVM host package) `build.rs` publishes C# addons in the image of
+`scripts/dotnet-addons/Dockerfile` (pins only from `versions.env`); no Docker daemon = warning + skip.
+
 Tool/block registries live only in memory: at boot `register_installed_runtimes`
 restores tools and custom flow blocks from every ENABLED row in `addons` (aliases
 stay as the DB left them; instances start via auto-start) - a restart must not hide

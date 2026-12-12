@@ -8,6 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// Translation table rules shared with the crate, so the build refuses exactly
+// what Core would refuse at runtime.
+#[allow(dead_code)]
+#[path = "src/addon/i18n_tables.rs"]
+mod i18n_tables;
+
 fn main() {
     let out_dir_env = PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
@@ -91,7 +97,6 @@ fn main() {
     let addons_dir = Path::new("addons");
     rerun_if_changed_recursive(addons_dir);
     if let Ok(entries) = std::fs::read_dir(addons_dir) {
-
         for entry in entries.flatten() {
             let addon_dir = entry.path();
             if !addon_dir.is_dir() {
@@ -107,6 +112,16 @@ fn main() {
             if addon_dir.file_name().and_then(|n| n.to_str()) == Some("malicious-addon") {
                 continue;
             }
+
+            // Checked for every bundled addon, also in fast builds that skip
+            // the WASM: a missing locale or a drifted key set fails the build.
+            let i18n_files = match i18n_tables::check_bundled_tables(&addon_dir) {
+                Ok(files) => files,
+                Err(e) => panic!(
+                    "\n\nAddon '{}' - translation tables: {e}\n",
+                    addon_dir.display()
+                ),
+            };
 
             // The manifest `runtime` field is the source of truth for which
             // toolchain builds the addon (must match language_adapter.rs):
@@ -193,6 +208,7 @@ fn main() {
                         addon_name, bad_imports
                     );
                 }
+                require_wire_rev_export(&wasm_path, &addon_name);
                 let bundle_addon_dir = bundle_dir.join(&addon_name);
                 std::fs::create_dir_all(&bundle_addon_dir).unwrap();
                 std::fs::copy(&wasm_path, bundle_addon_dir.join("addon.wasm")).unwrap();
@@ -212,6 +228,7 @@ fn main() {
                     &bundle_addon_dir.join("migrations"),
                 );
                 copy_dir_flat(&addon_dir.join("flows"), &bundle_addon_dir.join("flows"));
+                bundle_i18n(&bundle_addon_dir, &i18n_files);
                 bundled_addons.push(BundledAddonInfo {
                     name: addon_name,
                     bundle_path: bundle_addon_dir,
@@ -259,20 +276,12 @@ fn main() {
                         addon_name
                     );
                 }
-                Ok(s) => {
-                    println!(
-                        "cargo:warning=Addon '{}' - blad kompilacji WASM (kod: {}), pomijam",
-                        addon_name, s
-                    );
-                    continue;
-                }
-                Err(e) => {
-                    println!(
-                        "cargo:warning=Addon '{}' - nie udalo sie uruchomic cargo: {}, pomijam",
-                        addon_name, e
-                    );
-                    continue;
-                }
+                // A bundled Rust addon that does not build must fail the build:
+                // skipping it shipped a binary with the addon silently missing.
+                // The child's compiler output went to this script's stderr, which
+                // cargo prints together with the panic.
+                Ok(s) => panic!("Addon '{addon_name}' - WASM build failed ({s})"),
+                Err(e) => panic!("Addon '{addon_name}' - could not run cargo: {e}"),
             }
 
             // Znajdz skompilowany .wasm - nazwa crate z Cargo.toml (zamien '-' na '_')
@@ -284,12 +293,11 @@ fn main() {
                 .join(&wasm_filename);
 
             if !wasm_path.exists() {
-                println!(
-                    "cargo:warning=Addon '{}' - brak pliku .wasm: {}, pomijam",
+                panic!(
+                    "Addon '{}' - built but no .wasm at {}",
                     addon_name,
                     wasm_path.display()
                 );
-                continue;
             }
 
             // Validate WASM imports - all host functions MUST use the
@@ -306,6 +314,7 @@ fn main() {
                     addon_name, bad_imports
                 );
             }
+            require_wire_rev_export(&wasm_path, &addon_name);
 
             // Skopiuj bundle (wasm + metadane) do OUT_DIR
             let bundle_addon_dir = bundle_dir.join(&addon_name);
@@ -351,6 +360,8 @@ fn main() {
                     }
                 }
             }
+
+            bundle_i18n(&bundle_addon_dir, &i18n_files);
 
             bundled_addons.push(BundledAddonInfo {
                 name: addon_name,
@@ -636,73 +647,18 @@ fn pinned_version(key: &str) -> Option<String> {
 /// addonu). Zwraca sciezke do wynikowego .wasm albo None (skip z warningiem) -
 /// jak Rustowa sciezka przy braku targetu wasm32-wasip1.
 fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
-    let dotnet_ok = Command::new("dotnet")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    if !dotnet_ok {
-        println!(
-            "cargo:warning=Addon '{}' - pomijam: brak dotnet SDK w PATH \
-             (zainstaluj .NET 10 SDK aby budowac addony C#)",
-            addon_name
-        );
-        return None;
-    }
-
-    let Some(wasi_sdk) = resolve_wasi_sdk() else {
-        println!(
-            "cargo:warning=Addon '{}' - pomijam: brak WASI SDK \
-             (instaluje go scripts/setup.sh / scripts\\setup.ps1 do cache \
-             native-libs; albo ustaw WASI_SDK_PATH)",
-            addon_name
-        );
-        return None;
+    // NativeAOT-LLVM ships host packages for linux-x64, linux-arm64 and
+    // win-x64 only, so on macOS the publish runs in a Linux container.
+    let published = if cfg!(target_os = "macos") {
+        publish_dotnet_in_container(addon_dir, addon_name)
+    } else {
+        publish_dotnet_native(addon_dir, addon_name)
     };
-
-    let status = Command::new("dotnet")
-        .args(["publish", "-c", "Release", "-r", "wasi-wasm"])
-        .current_dir(addon_dir)
-        .env("WASI_SDK_PATH", &wasi_sdk)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .status();
-
-    match status {
-        Ok(s) if s.success() => {}
-        Ok(s) => {
-            println!(
-                "cargo:warning=Addon '{}' - blad dotnet publish (kod: {}), pomijam",
-                addon_name, s
-            );
-            return None;
-        }
-        Err(e) => {
-            println!(
-                "cargo:warning=Addon '{}' - nie udalo sie uruchomic dotnet: {}, pomijam",
-                addon_name, e
-            );
-            return None;
-        }
+    if !published {
+        return None;
     }
 
-    // Wynik: bin/Release/net*/wasi-wasm/publish/<Assembly>.wasm - bierzemy
-    // jedyny plik .wasm z katalogu publish.
-    let release_dir = addon_dir.join("bin/Release");
-    let mut wasm_files: Vec<PathBuf> = Vec::new();
-    if let Ok(tfms) = std::fs::read_dir(&release_dir) {
-        for tfm in tfms.flatten() {
-            let publish = tfm.path().join("wasi-wasm/publish");
-            if let Ok(files) = std::fs::read_dir(&publish) {
-                for f in files.flatten() {
-                    let p = f.path();
-                    if p.extension().map(|e| e == "wasm").unwrap_or(false) {
-                        wasm_files.push(p);
-                    }
-                }
-            }
-        }
-    }
+    let mut wasm_files = published_dotnet_wasm(addon_dir);
     match wasm_files.len() {
         1 => {
             println!(
@@ -725,6 +681,375 @@ fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
             );
             None
         }
+    }
+}
+
+/// Every .wasm in `bin/Release/<tfm>/wasi-wasm/publish/` - the location both
+/// publish paths deliver to.
+fn published_dotnet_wasm(addon_dir: &Path) -> Vec<PathBuf> {
+    let mut wasm_files: Vec<PathBuf> = Vec::new();
+    if let Ok(tfms) = std::fs::read_dir(addon_dir.join("bin/Release")) {
+        for tfm in tfms.flatten() {
+            let publish = tfm.path().join("wasi-wasm/publish");
+            if let Ok(files) = std::fs::read_dir(&publish) {
+                for f in files.flatten() {
+                    let p = f.path();
+                    if p.extension().map(|e| e == "wasm").unwrap_or(false) {
+                        wasm_files.push(p);
+                    }
+                }
+            }
+        }
+    }
+    wasm_files
+}
+
+/// `dotnet publish` on the host (Linux, Windows). Returns false after a
+/// warning when the toolchain is missing or the publish fails.
+fn publish_dotnet_native(addon_dir: &Path, addon_name: &str) -> bool {
+    let dotnet_ok = Command::new("dotnet")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !dotnet_ok {
+        println!(
+            "cargo:warning=Addon '{}' - pomijam: brak dotnet SDK w PATH \
+             (zainstaluj .NET 10 SDK aby budowac addony C#)",
+            addon_name
+        );
+        return false;
+    }
+
+    let Some(wasi_sdk) = resolve_wasi_sdk() else {
+        println!(
+            "cargo:warning=Addon '{}' - pomijam: brak WASI SDK \
+             (instaluje go scripts/setup.sh / scripts\\setup.ps1 do cache \
+             native-libs; albo ustaw WASI_SDK_PATH)",
+            addon_name
+        );
+        return false;
+    };
+
+    let status = Command::new("dotnet")
+        .args(["publish", "-c", "Release", "-r", "wasi-wasm"])
+        .current_dir(addon_dir)
+        .env("WASI_SDK_PATH", &wasi_sdk)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .status();
+
+    match status {
+        Ok(s) if s.success() => true,
+        Ok(s) => {
+            println!(
+                "cargo:warning=Addon '{}' - blad dotnet publish (kod: {}), pomijam",
+                addon_name, s
+            );
+            false
+        }
+        Err(e) => {
+            println!(
+                "cargo:warning=Addon '{}' - nie udalo sie uruchomic dotnet: {}, pomijam",
+                addon_name, e
+            );
+            false
+        }
+    }
+}
+
+/// Named volume holding the container's NuGet cache across builds.
+const DOTNET_ADDON_NUGET_VOLUME: &str = "tentaflow-dotnet-addons-nuget";
+
+/// `dotnet publish` inside the image of `scripts/dotnet-addons/Dockerfile`.
+/// The repo is mounted read-only at its host path, with only the addon and
+/// the SDK project (both write `obj/`) writable, and the container runs as
+/// the host uid. The result is copied into the native publish location only
+/// when its bytes changed. A stamp of the inputs skips the container when
+/// nothing changed since the last successful publish.
+fn publish_dotnet_in_container(addon_dir: &Path, addon_name: &str) -> bool {
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let repo_root = manifest_dir.parent().unwrap_or(&manifest_dir).to_path_buf();
+    let addon_dir = match addon_dir.canonicalize() {
+        Ok(p) => p,
+        Err(e) => {
+            println!("cargo:warning=Addon '{addon_name}' - {e}, pomijam");
+            return false;
+        }
+    };
+    // Both bundled C# addons reference this project (ProjectReference).
+    let sdk_dir = repo_root.join("tentaflow-sdk-dotnet/TentaFlow.Sdk");
+    let dockerfile = repo_root.join("scripts/dotnet-addons/Dockerfile");
+    println!("cargo:rerun-if-changed={}", dockerfile.display());
+
+    let Some((image, build_args, platform)) = dotnet_addon_image(&dockerfile) else {
+        println!(
+            "cargo:warning=Addon '{addon_name}' - pomijam: brak pinow obrazu .NET \
+             w scripts/versions.env lub {}",
+            dockerfile.display()
+        );
+        return false;
+    };
+
+    let inputs = dotnet_addon_inputs_hash(
+        &[&addon_dir, &sdk_dir],
+        &[
+            &repo_root.join("tentaflow-core/addons/Directory.Build.props"),
+            &repo_root.join("scripts/versions.env"),
+        ],
+        &image,
+    );
+    let work_dir = addon_dir.join("obj/tentaflow-docker");
+    let stamp = work_dir.join("inputs.sha256");
+    if std::fs::read_to_string(&stamp).is_ok_and(|s| s == inputs)
+        && published_dotnet_wasm(&addon_dir).len() == 1
+    {
+        return true;
+    }
+
+    match Command::new("docker")
+        .args(["version", "--format", "{{.Server.Version}}"])
+        .output()
+    {
+        Ok(o) if o.status.success() => {}
+        Ok(_) => {
+            println!(
+                "cargo:warning=Addon '{addon_name}' - pomijam: demon Dockera nie odpowiada \
+                 (macOS buduje addony C# w kontenerze; uruchom: colima start --cpu 4 --memory 4)"
+            );
+            return false;
+        }
+        Err(_) => {
+            println!(
+                "cargo:warning=Addon '{addon_name}' - pomijam: brak docker w PATH \
+                 (macOS buduje addony C# w kontenerze; brew install colima docker \
+                 && colima start --cpu 4 --memory 4)"
+            );
+            return false;
+        }
+    }
+
+    let image_present = Command::new("docker")
+        .args(["image", "inspect", "--format", "{{.Id}}", &image])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !image_present {
+        let mut build = Command::new("docker");
+        build.args(["build", "--platform", platform, "-t", &image]);
+        for (key, value) in &build_args {
+            build.arg("--build-arg").arg(format!("{key}={value}"));
+        }
+        build.arg(dockerfile.parent().unwrap());
+        if !build.status().is_ok_and(|s| s.success()) {
+            println!("cargo:warning=Addon '{addon_name}' - blad budowania obrazu {image}, pomijam");
+            return false;
+        }
+    }
+
+    let stage = work_dir.join("publish");
+    let _ = std::fs::remove_dir_all(&stage);
+    let id = |flag: &str| {
+        Command::new("id")
+            .arg(flag)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let (Some(uid), Some(gid)) = (id("-u"), id("-g")) else {
+        println!("cargo:warning=Addon '{addon_name}' - nie mozna ustalic uid/gid, pomijam");
+        return false;
+    };
+    // `--mount`, not `-v`: with Colima a `-v` whose source and target are the
+    // same host path ending in `:ro` mounts under a mangled target name.
+    let bind = |path: &Path, readonly: bool| {
+        let path = path.display();
+        let ro = if readonly { ",readonly" } else { "" };
+        format!("type=bind,src={path},dst={path}{ro}")
+    };
+    let status = Command::new("docker")
+        .args(["run", "--rm", "--platform", platform])
+        .arg("--user")
+        .arg(format!("{uid}:{gid}"))
+        .arg("--mount")
+        .arg(format!(
+            "type=volume,src={DOTNET_ADDON_NUGET_VOLUME},dst=/nuget"
+        ))
+        .arg("--mount")
+        .arg(bind(&repo_root, true))
+        .arg("--mount")
+        .arg(bind(&addon_dir, false))
+        .arg("--mount")
+        .arg(bind(&sdk_dir, false))
+        .arg("-w")
+        .arg(&addon_dir)
+        .arg(&image)
+        .args([
+            "dotnet",
+            "publish",
+            "-c",
+            "Release",
+            "-r",
+            "wasi-wasm",
+            "-o",
+        ])
+        .arg(&stage)
+        .status();
+    match status {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            println!(
+                "cargo:warning=Addon '{addon_name}' - blad dotnet publish w kontenerze (kod: {s}), pomijam"
+            );
+            return false;
+        }
+        Err(e) => {
+            println!(
+                "cargo:warning=Addon '{addon_name}' - nie udalo sie uruchomic docker: {e}, pomijam"
+            );
+            return false;
+        }
+    }
+
+    let staged: Vec<PathBuf> = std::fs::read_dir(&stage)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .collect();
+    // The build step of the publish created bin/Release/<tfm>/wasi-wasm.
+    let rid_dirs: Vec<PathBuf> = std::fs::read_dir(addon_dir.join("bin/Release"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("wasi-wasm"))
+        .filter(|p| p.is_dir())
+        .collect();
+    let ([wasm], [rid_dir]) = (staged.as_slice(), rid_dirs.as_slice()) else {
+        println!(
+            "cargo:warning=Addon '{addon_name}' - oczekiwano jednego .wasm i jednego \
+             bin/Release/<tfm>/wasi-wasm, jest {} i {}, pomijam",
+            staged.len(),
+            rid_dirs.len()
+        );
+        return false;
+    };
+    let bytes = match std::fs::read(wasm) {
+        Ok(b) => b,
+        Err(e) => {
+            println!(
+                "cargo:warning=Addon '{addon_name}' - {}: {e}, pomijam",
+                wasm.display()
+            );
+            return false;
+        }
+    };
+    write_if_changed(
+        &rid_dir.join("publish").join(wasm.file_name().unwrap()),
+        bytes,
+    );
+    write_if_changed(&stamp, inputs);
+    true
+}
+
+/// Image tag and build args of the .NET addon image. Every value comes from
+/// scripts/versions.env and the tag is a hash of the Dockerfile plus those
+/// values, so the image is built once per set of pins.
+fn dotnet_addon_image(
+    dockerfile: &Path,
+) -> Option<(String, Vec<(&'static str, String)>, &'static str)> {
+    use sha2::{Digest, Sha256};
+    let (platform, wasi_host, wasi_sha_key) = match std::env::consts::ARCH {
+        "aarch64" => ("linux/arm64", "arm64-linux", "WASI_SDK_SHA256_LINUX_ARM64"),
+        _ => (
+            "linux/amd64",
+            "x86_64-linux",
+            "WASI_SDK_SHA256_LINUX_X86_64",
+        ),
+    };
+    let build_args = vec![
+        ("DOTNET_SDK_IMAGE", pinned_version("DOTNET_SDK_IMAGE")?),
+        ("DOTNET_SDK_CHANNEL", pinned_version("DOTNET_SDK_CHANNEL")?),
+        (
+            "DOTNET_SDK_IMAGE_DIGEST",
+            pinned_version("DOTNET_SDK_IMAGE_DIGEST")?,
+        ),
+        ("WASI_SDK_VERSION", pinned_version("WASI_SDK_VERSION")?),
+        ("WASI_SDK_HOST", wasi_host.to_string()),
+        ("WASI_SDK_SHA256", pinned_version(wasi_sha_key)?),
+    ];
+    let mut hasher = Sha256::new();
+    hasher.update(std::fs::read(dockerfile).ok()?);
+    hasher.update(platform.as_bytes());
+    for (key, value) in &build_args {
+        hasher.update([0u8]);
+        hasher.update(key.as_bytes());
+        hasher.update(b"=");
+        hasher.update(value.as_bytes());
+    }
+    let tag = hex::encode(hasher.finalize());
+    Some((
+        format!("tentaflow-dotnet-addons:{}", &tag[..16]),
+        build_args,
+        platform,
+    ))
+}
+
+/// Hash of everything a container publish reads: the source trees without
+/// their `bin/` and `obj/` outputs, the shared props and pins, and the image.
+/// Files under `dirs` are also registered with rerun-if-changed, which brings
+/// SDK edits into the change detection of the addons that embed it.
+fn dotnet_addon_inputs_hash(dirs: &[&Path], files: &[&Path], image: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut paths: Vec<PathBuf> = files.iter().map(|p| p.to_path_buf()).collect();
+    for dir in dirs {
+        for entry in walkdir::WalkDir::new(dir)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                !matches!(e.file_name().to_str(), Some("bin" | "obj"))
+                    && !hash_should_skip(&e.file_name().to_string_lossy())
+            })
+            .flatten()
+        {
+            if entry.file_type().is_file() {
+                println!("cargo:rerun-if-changed={}", entry.path().display());
+                paths.push(entry.into_path());
+            }
+        }
+    }
+    paths.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(image.as_bytes());
+    for path in &paths {
+        hasher.update([0u8]);
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update([0u8]);
+        hasher.update(std::fs::read(path).unwrap_or_default());
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// Writes the checked translation tables into the bundle, replacing what an
+/// earlier build left there: a locale file removed from the source must not
+/// survive in `OUT_DIR` and be embedded again.
+fn bundle_i18n(bundle_addon_dir: &Path, files: &[(String, String)]) {
+    let dest = bundle_addon_dir.join(i18n_tables::I18N_DIR);
+    if files.is_empty() {
+        let _ = std::fs::remove_dir_all(&dest);
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(&dest) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !files.iter().any(|(kept, _)| *kept == name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    for (name, content) in files {
+        write_if_changed(&dest.join(name), content);
     }
 }
 
@@ -819,6 +1144,8 @@ fn generate_bundled_rs(out_dir: &Path, addons: &[BundledAddonInfo]) {
     code.push_str("    pub migrations: &'static [(&'static str, &'static str)],\n");
     code.push_str("    /// Pliki flow JSON addona\n");
     code.push_str("    pub flows: &'static [(&'static str, &'static str)],\n");
+    code.push_str("    /// Translation tables `(\"<locale>.json\", content)`, sorted by name\n");
+    code.push_str("    pub i18n: &'static [(&'static str, &'static str)],\n");
     code.push_str("}\n\n");
 
     code.push_str("/// Lista wszystkich wbudowanych addonow\n");
@@ -917,6 +1244,23 @@ fn generate_bundled_rs(out_dir: &Path, addons: &[BundledAddonInfo]) {
                     "            (\"{}\", include_str!(\"{}\")),\n",
                     name,
                     escape_path(&path)
+                ));
+            }
+        }
+        code.push_str("        ],\n");
+
+        code.push_str("        i18n: &[\n");
+        let i18n_path = addon.bundle_path.join(i18n_tables::I18N_DIR);
+        if i18n_path.exists() {
+            let mut tables = std::fs::read_dir(&i18n_path)
+                .map(|entries| entries.flatten().collect::<Vec<_>>())
+                .unwrap_or_default();
+            tables.sort_by_key(|entry| entry.file_name());
+            for table in tables {
+                code.push_str(&format!(
+                    "            (\"{}\", include_str!(\"{}\")),\n",
+                    table.file_name().to_string_lossy(),
+                    escape_path(&table.path())
                 ));
             }
         }
@@ -1251,7 +1595,11 @@ fn collect_wwwroot_files(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf
             collect_wwwroot_files(base, &path, out);
         } else if path.is_file() {
             // Fixtures are test data for the *.test.js / benchmark files; they must not ship in the embedded UI.
-            if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-fixture.js")) {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("-fixture.js"))
+            {
                 continue;
             }
             let rel = path
@@ -2493,7 +2841,12 @@ fn compute_source_hash(root: &Path) -> String {
             panic!("cannot hash runtime source {}: {error}", root.display())
         });
         let mut hasher = Sha256::new();
-        hasher.update(root.file_name().expect("source filename").to_string_lossy().as_bytes());
+        hasher.update(
+            root.file_name()
+                .expect("source filename")
+                .to_string_lossy()
+                .as_bytes(),
+        );
         hasher.update([0u8]);
         hasher.update(bytes);
         return hex::encode(hasher.finalize());
@@ -3136,7 +3489,12 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
 /// (iOS Lockdown Mode disables it in every WKWebView). Optional by design - no
 /// wasm2js in PATH removes a stale twin and warns, the dashboard then simply has
 /// no fallback.
-fn emit_js_twin(binding: &BrowserWasmBinding, label: &str, generated_dir: &Path, out_js_dir: &Path) {
+fn emit_js_twin(
+    binding: &BrowserWasmBinding,
+    label: &str,
+    generated_dir: &Path,
+    out_js_dir: &Path,
+) {
     let twin = out_js_dir.join(format!("{}_asm.js", binding.out_name));
     let wasm = generated_dir.join(format!("{}_bg.wasm", binding.out_name));
     // Beside the bindgen directory, not in it: that one is copied into `www/js`.
@@ -3160,7 +3518,10 @@ fn emit_js_twin(binding: &BrowserWasmBinding, label: &str, generated_dir: &Path,
         _ => None,
     };
     let i64_results = i64_result_exports(&wasm);
-    let Some(module) = produced.as_deref().and_then(|js| asm_module_to_factory(js, &i64_results)) else {
+    let Some(module) = produced
+        .as_deref()
+        .and_then(|js| asm_module_to_factory(js, &i64_results))
+    else {
         let _ = std::fs::remove_file(&twin);
         println!(
             "cargo:warning={label}: no wasm2js (install binaryen) or it failed, \
@@ -3334,6 +3695,47 @@ fn validate_wasm_imports(wasm_path: &Path) -> Result<(), String> {
     } else {
         Err(bad.join("\n"))
     }
+}
+
+/// Core refuses to start a module without `tentaflow_wire_rev`, so a bundled
+/// addon missing it would ship and then never run; fail the build instead.
+fn require_wire_rev_export(wasm_path: &Path, addon_name: &str) {
+    const EXPORT: &str = "tentaflow_wire_rev";
+    let bytes = std::fs::read(wasm_path)
+        .unwrap_or_else(|e| panic!("Addon '{addon_name}' - cannot read WASM: {e}"));
+    let mut pos = 8;
+    while pos < bytes.len() {
+        let section_id = bytes[pos];
+        pos += 1;
+        let (section_len, adv) = read_leb128_u32(&bytes[pos..]);
+        pos += adv;
+        let section_end = pos + section_len as usize;
+        if section_id == 7 {
+            let mut p = pos;
+            let (count, adv) = read_leb128_u32(&bytes[p..]);
+            p += adv;
+            for _ in 0..count {
+                let (name_len, adv) = read_leb128_u32(&bytes[p..]);
+                p += adv;
+                let name = &bytes[p..p + name_len as usize];
+                p += name_len as usize;
+                let kind = bytes[p];
+                p += 1;
+                let (_idx, adv) = read_leb128_u32(&bytes[p..]);
+                p += adv;
+                if kind == 0 && name == EXPORT.as_bytes() {
+                    return;
+                }
+            }
+            break;
+        }
+        pos = section_end;
+    }
+    panic!(
+        "\n\nAddon '{addon_name}' - the WASM module does not export `{EXPORT}`.\n\
+         Rust addons get it from tentaflow-addon-sdk; an addon without the SDK must \
+         export `{EXPORT}() -> i32` returning tentaflow_sdk_spec::ADDON_WIRE_REV.\n"
+    );
 }
 
 fn read_leb128_u32(bytes: &[u8]) -> (u32, usize) {
