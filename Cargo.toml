@@ -68,7 +68,6 @@ members = [
     "tentaflow-slam",
     "tentaflow-transport",
     "tentaflow-ui",
-    "tentaflow-ui-schema",
     "tentaflow-voice",
     "tentaflow-voxel-wasm",
     "tentaflow-wrappers",
@@ -287,7 +286,6 @@ tentaflow-sdk-spec = {path = "tentaflow-sdk-spec"}
 tentaflow-slam = {path = "tentaflow-slam"}
 tentaflow-transport = {path = "tentaflow-transport"}
 tentaflow-ui = {path = "tentaflow-ui"}
-tentaflow-ui-schema = {path = "tentaflow-ui-schema"}
 tentaflow-voice = {path = "tentaflow-voice"}
 tentaflow-wrappers = {path = "tentaflow-wrappers"}
 tentaflow-zvec = {path = "tentaflow-zvec"}

@@ -60,19 +60,44 @@ pub const NODE_STATUS_KEY_PREFIX: &str = "__node_status/";
 /// ("ready" | "unsupported" | "init_error"). Best-effort: a status write must
 /// never fail the reconcile that produced it.
 pub fn record_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str, detail: &str) {
-    let node_id =
-        crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
     let value = serde_json::json!({ "status": status, "detail": detail }).to_string();
     if let Err(e) = crate::db::repository::upsert_addon_config_value(
         db,
         addon_id,
-        &format!("{NODE_STATUS_KEY_PREFIX}{node_id}"),
+        &local_node_status_key(),
         &value,
         false,
         None,
     ) {
         tracing::warn!("native app '{addon_id}': node status write failed: {e}");
     }
+}
+
+/// Drops THIS node's status row of `addon_id` when it records `status`; any
+/// other status is left alone. Best-effort, like [`record_node_status`].
+pub fn clear_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str) {
+    let key = local_node_status_key();
+    let holds = crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|(rest, value, _)| {
+            rest.is_empty()
+                && serde_json::from_str::<serde_json::Value>(&value)
+                    .ok()
+                    .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s == status))
+                    .unwrap_or(false)
+        });
+    if holds {
+        if let Err(e) = crate::db::repository::delete_addon_config_value(db, addon_id, &key) {
+            tracing::warn!("addon '{addon_id}': node status clear failed: {e}");
+        }
+    }
+}
+
+fn local_node_status_key() -> String {
+    let node_id =
+        crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
+    format!("{NODE_STATUS_KEY_PREFIX}{node_id}")
 }
 
 /// One entry of the teardown manifest: what uninstall is about to remove (or

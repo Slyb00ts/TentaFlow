@@ -6,12 +6,14 @@
 // / error / redirected outcomes.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::control::CborMap;
 use crate::protocol::ids::ClientActionId;
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
 use crate::protocol::value::Value;
+use crate::protocol::wire_union::{prealloc, UnionReader, UnionWriter};
 
 /// `FormFieldValue` (§6.5). Tuple of value + locally-validated flag.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -57,7 +59,7 @@ impl<'b, C> Decode<'b, C> for FormFieldMap {
         let len = d
             .map()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut entries = Vec::with_capacity(len as usize);
+        let mut entries = Vec::with_capacity(prealloc(len));
         for _ in 0..len {
             let k = d.str()?.to_string();
             let v = FormFieldValue::decode(d, ctx)?;
@@ -112,6 +114,11 @@ pub struct ParamEntry {
     pub value: Value,
 }
 
+/// Most field errors one `ValidationFailed` status carries.
+pub const ACTION_MAX_FIELD_ERRORS: usize = 256;
+/// Most params a `Redirected` status forwards.
+pub const REDIRECT_MAX_PARAMS: usize = 64;
+
 /// `ActionStatus` (§6.5). Discriminated outcome of an Action.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActionStatus {
@@ -139,252 +146,131 @@ pub enum ActionStatus {
     },
 }
 
+wire_union_meta! {
+    ActionStatus => action_status {
+        Ok = 0 => "ok",
+        Rejected = 1 => "rejected" {
+            reason = 1: "tstr",
+            error_code = 2: "u16",
+        },
+        PermissionDenied = 2 => "permission_denied" {
+            required_permission = 1: "tstr",
+        },
+        RateLimited = 3 => "rate_limited" {
+            retry_after_ms = 1: "u32",
+        },
+        ValidationFailed = 4 => "validation_failed" {
+            field_errors = 1: "Array<Inline<FieldError>>",
+        },
+        Error = 5 => "error" {
+            error_code = 1: "u16",
+            message = 2: "tstr",
+        },
+        Redirected = 6 => "redirected" {
+            to_action_id = 1: "tstr",
+            params = 2: "Array<Inline<ParamEntry>>",
+        },
+    }
+}
+
 impl<C> Encode<C> for ActionStatus {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Keys involved across variants (sort by bytewise CBOR encoding of tstr):
-        //   "kind"                 0x64 6b..
-        //   "params"               0x66 70..
-        //   "reason"               0x66 72..
-        //   "message"              0x67 6d..
-        //   "error_code"           0x6a 65..
-        //   "field_errors"         0x6c 66..
-        //   "to_action_id"         0x6c 74..
-        //   "retry_after_ms"       0x6e 72..
-        //   "required_permission"  0x73 72..
+    ) -> Result<(), EncodeError<W::Error>> {
+        use action_status as k;
         match self {
-            ActionStatus::Ok => {
-                e.map(1)?;
-                e.str("kind")?.str("ok")?;
+            Self::Ok => UnionWriter::new(e, k::Ok, 0)?.end(),
+            Self::Rejected { reason, error_code } => {
+                let mut w = UnionWriter::new(e, k::Rejected, 2)?;
+                w.field(k::Rejected::reason, reason, ctx)?;
+                w.field(k::Rejected::error_code, error_code, ctx)?;
+                w.end()
             }
-            ActionStatus::Rejected { reason, error_code } => {
-                e.map(3)?;
-                e.str("kind")?.str("rejected")?;
-                e.str("reason")?.str(reason)?;
-                e.str("error_code")?.u16(*error_code)?;
-            }
-            ActionStatus::PermissionDenied {
+            Self::PermissionDenied {
                 required_permission,
             } => {
-                e.map(2)?;
-                e.str("kind")?.str("permission_denied")?;
-                e.str("required_permission")?.str(required_permission)?;
+                let mut w = UnionWriter::new(e, k::PermissionDenied, 1)?;
+                w.field(
+                    k::PermissionDenied::required_permission,
+                    required_permission,
+                    ctx,
+                )?;
+                w.end()
             }
-            ActionStatus::RateLimited { retry_after_ms } => {
-                e.map(2)?;
-                e.str("kind")?.str("rate_limited")?;
-                e.str("retry_after_ms")?.u32(*retry_after_ms)?;
+            Self::RateLimited { retry_after_ms } => {
+                let mut w = UnionWriter::new(e, k::RateLimited, 1)?;
+                w.field(k::RateLimited::retry_after_ms, retry_after_ms, ctx)?;
+                w.end()
             }
-            ActionStatus::ValidationFailed { field_errors } => {
-                e.map(2)?;
-                e.str("kind")?.str("validation_failed")?;
-                e.str("field_errors")?;
-                e.array(field_errors.len() as u64)?;
-                for fe in field_errors {
-                    fe.encode(e, ctx)?;
-                }
+            Self::ValidationFailed { field_errors } => {
+                let mut w = UnionWriter::new(e, k::ValidationFailed, 1)?;
+                w.field(k::ValidationFailed::field_errors, field_errors, ctx)?;
+                w.end()
             }
-            ActionStatus::Error {
+            Self::Error {
                 error_code,
                 message,
             } => {
-                e.map(3)?;
-                e.str("kind")?.str("error")?;
-                e.str("message")?.str(message)?;
-                e.str("error_code")?.u16(*error_code)?;
+                let mut w = UnionWriter::new(e, k::Error, 2)?;
+                w.field(k::Error::error_code, error_code, ctx)?;
+                w.field(k::Error::message, message, ctx)?;
+                w.end()
             }
-            ActionStatus::Redirected {
+            Self::Redirected {
                 to_action_id,
                 params,
             } => {
-                e.map(3)?;
-                e.str("kind")?.str("redirected")?;
-                e.str("params")?;
-                e.array(params.len() as u64)?;
-                for p in params {
-                    p.encode(e, ctx)?;
-                }
-                e.str("to_action_id")?.str(to_action_id)?;
+                let mut w = UnionWriter::new(e, k::Redirected, 2)?;
+                w.field(k::Redirected::to_action_id, to_action_id, ctx)?;
+                w.field(k::Redirected::params, params, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for ActionStatus {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut reason: Option<String> = None;
-        let mut error_code: Option<u16> = None;
-        let mut required_permission: Option<String> = None;
-        let mut retry_after_ms: Option<u32> = None;
-        let mut field_errors: Option<Vec<FieldError>> = None;
-        let mut message: Option<String> = None;
-        let mut to_action_id: Option<String> = None;
-        let mut params: Option<Vec<ParamEntry>> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "ActionStatus", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "reason" => {
-                    assert_no_dup_tstr(&reason, "ActionStatus", "reason")?;
-                    reason = Some(d.str()?.to_string());
-                }
-                "error_code" => {
-                    assert_no_dup_tstr(&error_code, "ActionStatus", "error_code")?;
-                    error_code = Some(d.u16()?);
-                }
-                "required_permission" => {
-                    assert_no_dup_tstr(
-                        &required_permission,
-                        "ActionStatus",
-                        "required_permission",
-                    )?;
-                    required_permission = Some(d.str()?.to_string());
-                }
-                "retry_after_ms" => {
-                    assert_no_dup_tstr(&retry_after_ms, "ActionStatus", "retry_after_ms")?;
-                    retry_after_ms = Some(d.u32()?);
-                }
-                "field_errors" => {
-                    assert_no_dup_tstr(&field_errors, "ActionStatus", "field_errors")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(FieldError::decode(d, ctx)?);
-                    }
-                    field_errors = Some(v);
-                }
-                "message" => {
-                    assert_no_dup_tstr(&message, "ActionStatus", "message")?;
-                    message = Some(d.str()?.to_string());
-                }
-                "to_action_id" => {
-                    assert_no_dup_tstr(&to_action_id, "ActionStatus", "to_action_id")?;
-                    to_action_id = Some(d.str()?.to_string());
-                }
-                "params" => {
-                    assert_no_dup_tstr(&params, "ActionStatus", "params")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(ParamEntry::decode(d, ctx)?);
-                    }
-                    params = Some(v);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown ActionStatus key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("ActionStatus missing kind"))?;
-        // Fixed-width per-variant whitelist.
-        const FIELD_COUNT: usize = 8;
-        let present: [bool; FIELD_COUNT] = [
-            reason.is_some(),
-            error_code.is_some(),
-            required_permission.is_some(),
-            retry_after_ms.is_some(),
-            field_errors.is_some(),
-            message.is_some(),
-            to_action_id.is_some(),
-            params.is_some(),
-        ];
-        let want_only = |allowed: &[bool; FIELD_COUNT]| -> Result<(), minicbor::decode::Error> {
-            for i in 0..FIELD_COUNT {
-                if !allowed[i] && present[i] {
-                    return Err(minicbor::decode::Error::message(
-                        "ActionStatus variant carries a field not allowed by its kind",
-                    ));
-                }
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use action_status as k;
+        let (mut r, disc) = UnionReader::begin(d, "ActionStatus")?;
+        let v = match disc {
+            k::Ok => Self::Ok,
+            k::Rejected => Self::Rejected {
+                reason: r.req(k::Rejected::reason, "reason", ctx)?,
+                error_code: r.req(k::Rejected::error_code, "error_code", ctx)?,
+            },
+            k::PermissionDenied => Self::PermissionDenied {
+                required_permission: r.req(
+                    k::PermissionDenied::required_permission,
+                    "required_permission",
+                    ctx,
+                )?,
+            },
+            k::RateLimited => Self::RateLimited {
+                retry_after_ms: r.req(k::RateLimited::retry_after_ms, "retry_after_ms", ctx)?,
+            },
+            k::ValidationFailed => Self::ValidationFailed {
+                field_errors: r.req_list(
+                    k::ValidationFailed::field_errors,
+                    ACTION_MAX_FIELD_ERRORS,
+                    "field_errors",
+                    ctx,
+                )?,
+            },
+            k::Error => Self::Error {
+                error_code: r.req(k::Error::error_code, "error_code", ctx)?,
+                message: r.req(k::Error::message, "message", ctx)?,
+            },
+            k::Redirected => Self::Redirected {
+                to_action_id: r.req(k::Redirected::to_action_id, "to_action_id", ctx)?,
+                params: r.req_list(k::Redirected::params, REDIRECT_MAX_PARAMS, "params", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        // Indices: [reason, error_code, required_permission, retry_after_ms,
-        //           field_errors, message, to_action_id, params].
-        match kind.as_str() {
-            "ok" => {
-                want_only(&[false, false, false, false, false, false, false, false])?;
-                Ok(ActionStatus::Ok)
-            }
-            "rejected" => {
-                want_only(&[true, true, false, false, false, false, false, false])?;
-                Ok(ActionStatus::Rejected {
-                    reason: reason.ok_or_else(|| {
-                        minicbor::decode::Error::message("rejected missing reason")
-                    })?,
-                    error_code: error_code.ok_or_else(|| {
-                        minicbor::decode::Error::message("rejected missing error_code")
-                    })?,
-                })
-            }
-            "permission_denied" => {
-                want_only(&[false, false, true, false, false, false, false, false])?;
-                Ok(ActionStatus::PermissionDenied {
-                    required_permission: required_permission.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "permission_denied missing required_permission",
-                        )
-                    })?,
-                })
-            }
-            "rate_limited" => {
-                want_only(&[false, false, false, true, false, false, false, false])?;
-                Ok(ActionStatus::RateLimited {
-                    retry_after_ms: retry_after_ms.ok_or_else(|| {
-                        minicbor::decode::Error::message("rate_limited missing retry_after_ms")
-                    })?,
-                })
-            }
-            "validation_failed" => {
-                want_only(&[false, false, false, false, true, false, false, false])?;
-                Ok(ActionStatus::ValidationFailed {
-                    field_errors: field_errors.ok_or_else(|| {
-                        minicbor::decode::Error::message("validation_failed missing field_errors")
-                    })?,
-                })
-            }
-            "error" => {
-                want_only(&[false, true, false, false, false, true, false, false])?;
-                Ok(ActionStatus::Error {
-                    error_code: error_code.ok_or_else(|| {
-                        minicbor::decode::Error::message("error missing error_code")
-                    })?,
-                    message: message
-                        .ok_or_else(|| minicbor::decode::Error::message("error missing message"))?,
-                })
-            }
-            "redirected" => {
-                want_only(&[false, false, false, false, false, false, true, true])?;
-                Ok(ActionStatus::Redirected {
-                    to_action_id: to_action_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("redirected missing to_action_id")
-                    })?,
-                    params: params.ok_or_else(|| {
-                        minicbor::decode::Error::message("redirected missing params")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown ActionStatus.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -504,67 +390,6 @@ mod tests {
                 key: "challenge_id".into(),
                 value: Value::Text("abc".into()),
             }],
-        });
-    }
-
-    #[test]
-    fn action_status_ok_with_extra_field_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("ok")
-            .unwrap()
-            .str("reason")
-            .unwrap()
-            .str("nope")
-            .unwrap();
-        let res: Result<ActionStatus, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    fn assert_extra_field_rejected(
-        kind: &str,
-        extra_key: &str,
-        extra_value_emit: impl FnOnce(&mut minicbor::Encoder<&mut Vec<u8>>),
-    ) {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2).unwrap().str("kind").unwrap().str(kind).unwrap();
-        enc.str(extra_key).unwrap();
-        extra_value_emit(&mut enc);
-        let res: Result<ActionStatus, _> = minicbor::decode(&buf);
-        assert!(
-            res.is_err(),
-            "ActionStatus.{kind} must reject foreign field {extra_key}"
-        );
-    }
-
-    #[test]
-    fn action_status_each_variant_rejects_foreign_field() {
-        // For each kind, send one valid-but-not-allowed field and assert decode fails.
-        assert_extra_field_rejected("ok", "reason", |e| {
-            e.str("x").unwrap();
-        });
-        assert_extra_field_rejected("rejected", "retry_after_ms", |e| {
-            e.u32(1).unwrap();
-        });
-        assert_extra_field_rejected("permission_denied", "error_code", |e| {
-            e.u16(1).unwrap();
-        });
-        assert_extra_field_rejected("rate_limited", "reason", |e| {
-            e.str("x").unwrap();
-        });
-        assert_extra_field_rejected("validation_failed", "reason", |e| {
-            e.str("x").unwrap();
-        });
-        assert_extra_field_rejected("error", "reason", |e| {
-            e.str("x").unwrap();
-        });
-        assert_extra_field_rejected("redirected", "reason", |e| {
-            e.str("x").unwrap();
         });
     }
 

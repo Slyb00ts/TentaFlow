@@ -199,7 +199,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia AddonManager - udostepnia ui_panels cache dla Apps menu.
+    /// Ustawia AddonManager - UI actions, panel lifecycle and the Apps menu.
     pub fn with_addon_manager(
         mut self,
         addon_manager: Option<Arc<crate::addon::AddonManager>>,
@@ -1061,6 +1061,10 @@ pub fn build_app_state(
         ),
         agent_run_manager: crate::agents::agent_run_manager_global(),
     });
+    crate::dispatch::ui_channel::install_stream_completion(
+        &state,
+        crate::dispatch::ui_lanes::global(),
+    );
     state
 }
 

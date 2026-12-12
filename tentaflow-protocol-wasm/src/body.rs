@@ -10,6 +10,14 @@ use ciborium::value::Value;
 use tentaflow_codec_core::{decode_body, IntRepr, Sink};
 use wasm_bindgen::prelude::*;
 
+/// Number up to 2^53-1, BigInt beyond - the one integer rule of every decoded value.
+pub(crate) fn int_to_js(value: IntRepr) -> JsValue {
+    match value {
+        IntRepr::Number(number) => JsValue::from_f64(number),
+        IntRepr::BigInt(big) => JsValue::bigint_from_str(&big.to_string()),
+    }
+}
+
 struct JsSink;
 
 impl Sink for JsSink {
@@ -24,10 +32,7 @@ impl Sink for JsSink {
     }
 
     fn int(&mut self, value: IntRepr) -> JsValue {
-        match value {
-            IntRepr::Number(number) => JsValue::from_f64(number),
-            IntRepr::BigInt(big) => JsValue::bigint_from_str(&big.to_string()),
-        }
+        int_to_js(value)
     }
 
     fn float(&mut self, value: f64) -> JsValue {

@@ -136,7 +136,13 @@ pub fn install_instance(
     {
         let pkg_manifest = parse_manifest_toml(&pkg.manifest_json)?;
         if pkg_manifest.is_native() {
-            return install_native_instance(db, &pkg.manifest_json, package_id, package_version, name);
+            return install_native_instance(
+                db,
+                &pkg.manifest_json,
+                package_id,
+                package_version,
+                name,
+            );
         }
     }
 
@@ -368,12 +374,14 @@ pub fn teardown_plan(addon_id: &str, db: &DbPool) -> Result<Vec<PlannedTeardown>
         manifest.is_native(),
         crate::addon::native_apps::hooks_for(&row.package_id),
     ) {
-        (true, Some(hooks)) => (hooks.teardown_plan)(&crate::addon::native_apps::NativeAppContext {
-            db,
-            addon_id,
-            org_id,
-            data_dir,
-        })?,
+        (true, Some(hooks)) => {
+            (hooks.teardown_plan)(&crate::addon::native_apps::NativeAppContext {
+                db,
+                addon_id,
+                org_id,
+                data_dir,
+            })?
+        }
         _ => vec![crate::addon::native_apps::TeardownEntry {
             path: data_dir,
             kind: "data_dir",
@@ -451,7 +459,11 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
                     info!(
                         "native app '{}' teardown: {} {:?} ({}, {} bytes)",
                         addon_id,
-                        if p.entry.removed { "removing" } else { "keeping" },
+                        if p.entry.removed {
+                            "removing"
+                        } else {
+                            "keeping"
+                        },
                         p.entry.path,
                         p.entry.description,
                         p.size_bytes
@@ -878,6 +890,16 @@ fn install_core(
     // visible to invokers for an addon that is not actually installed.
     // Fail-fast validation before any DB write - materialize recompiles+registers.
     let _ = compile_flow_templates(&manifest, addon_dir)?;
+
+    // Translation tables go into every PanelShell: a table the loader would
+    // reject at runtime (bad name, shape or size) fails the install instead,
+    // with the same rules the build applies to bundled addons.
+    crate::addon::i18n_tables::read_tables(addon_dir).map_err(|e| {
+        anyhow::anyhow!(
+            "Addon '{}': translation tables rejected: {e}",
+            manifest.addon_id
+        )
+    })?;
 
     let wasm_size = wasm_bytes.len() as i64;
 
@@ -1707,6 +1729,22 @@ fn apply_addon_sql_migrations(
     // CLI surface; until then every install is owned by `org-default`,
     // matching the v32 backfill for `addons.org_id`.
     let org_id = crate::services::org::DEFAULT_ORG_ID;
+    // Declared before the migrations run: a migration commits per file, and
+    // any write between the commit creating a local table and this record
+    // would have been captured (or a replicated write to it applied). Naming a
+    // table that does not exist yet classifies nothing.
+    crate::addon::storage_sql::set_addon_local_tables(
+        org_id,
+        &manifest.addon_id,
+        &manifest.local_tables,
+    )
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "addon '{}': cannot record [[local_table]] (code {})",
+            manifest.addon_id,
+            e.as_i32()
+        )
+    })?;
     match crate::addon::migrations::apply_migrations(
         &manifest.addon_id,
         &manifest.version,
@@ -1720,6 +1758,11 @@ fn apply_addon_sql_migrations(
                 "addon '{}': SQL storage gotowy ({} migracji zaaplikowanych w tej sesji)",
                 manifest.addon_id, n
             );
+            // A replicated write that named a table or column this schema
+            // lacked may apply now.
+            if n > 0 {
+                crate::sync::runtime::addon_schema_changed(&manifest.addon_id);
+            }
             Ok(())
         }
         Err(e) => {
@@ -1813,8 +1856,29 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
         keep_ids.push(entry.permission_id);
     }
 
-    // `keep_ids` carries the synthetic entry too, so the diff-delete below never
-    // removes it.
+    // A declared local capability that needs the admin's approval gets a
+    // catalog row too, so the matrix has a default cell to allow it. Like
+    // "llm" it is catalogued, never granted.
+    let mut sort_order = keep_ids.len() as i32;
+    for kind in manifest.local_capabilities.iter().flatten() {
+        let Some((display_name, description)) = kind.approval_label() else {
+            continue;
+        };
+        let entry = repository::DbAddonPermissionCatalogEntry {
+            addon_id: addon_id.clone(),
+            permission_id: kind.permission_id(),
+            display_name: display_name.to_string(),
+            description: description.to_string(),
+            risk: "medium".to_string(),
+            sort_order,
+        };
+        sort_order += 1;
+        repository::upsert_permission_catalog(db, &entry)?;
+        keep_ids.push(entry.permission_id);
+    }
+
+    // `keep_ids` carries the synthetic entries too, so the diff-delete below
+    // never removes them.
     repository::delete_permission_catalog_missing(db, addon_id, &keep_ids)?;
 
     // 2. OAuth providers - upsert deklaracji
@@ -2418,8 +2482,14 @@ pub fn rebind_instance_connection(
         )?;
         sync_network_rules(&tx, addon_id, &manifest.network_rules)?;
         for rule in &manifest.network_rules {
-            let allowed = policy.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&rule.host));
-            let blocked = policy.blocked_hosts.iter().any(|h| h.eq_ignore_ascii_case(&rule.host));
+            let allowed = policy
+                .allowed_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&rule.host));
+            let blocked = policy
+                .blocked_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&rule.host));
             if allowed && !blocked {
                 tx.execute(
                     "UPDATE addon_network_rules \
@@ -2590,9 +2660,14 @@ fn validate_manifest(manifest: &AddonManifest) -> Result<()> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == '+')
     {
-        bail!("addon.version contains disallowed characters (allowed: a-z, 0-9, '.', '-', '_', '+')");
+        bail!(
+            "addon.version contains disallowed characters (allowed: a-z, 0-9, '.', '-', '_', '+')"
+        );
     }
-    for (field, value) in [("addon.id", &manifest.addon_id), ("addon.version", &manifest.version)] {
+    for (field, value) in [
+        ("addon.id", &manifest.addon_id),
+        ("addon.version", &manifest.version),
+    ] {
         if value.chars().all(|c| c == '.') {
             bail!("{field} must not be a dot-only path segment");
         }
@@ -3114,6 +3189,19 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
                     .get("description_key")
                     .and_then(|x| x.as_str())
                     .map(String::from),
+                layout: match tbl.get("layout") {
+                    None => crate::addon::AppLayout::default(),
+                    Some(toml::Value::String(value)) => crate::addon::AppLayout::parse(value)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "application.layout '{value}' unknown, expected \"default\" or \"workspace\""
+                            )
+                        })?,
+                    Some(other) => bail!(
+                        "application.layout must be a string (got {})",
+                        other.type_str()
+                    ),
+                },
             };
             section.validate()?;
             Some(section)
@@ -3142,6 +3230,8 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let runtime_overrides = parse_runtime_section(top.get("runtime"))?;
     let robot = parse_robot_section(top.get("robot"));
     let install_steps = crate::addon::install_steps::parse_install_steps(top.get("install_step"))?;
+    let local_capabilities = parse_local_capabilities(top.get("local_capabilities"))?;
+    let local_tables = parse_local_tables(top.get("local_table"), storage.as_ref())?;
 
     crate::addon::manifest::validate_manifest_extensions(
         storage.as_ref(),
@@ -3235,9 +3325,120 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         runtime_overrides,
         robot,
         install_steps,
+        local_capabilities,
+        local_tables,
     };
     validate_platform_contract(&manifest)?;
     Ok(manifest)
+}
+
+/// Parses `[local_capabilities]`: one key, `declarations`, listing distinct
+/// `LocalAction` kinds by their wire name (`"confirm"`, `"copy"`). An unknown
+/// kind, key or duplicate is an error, so a typo cannot silently drop a
+/// capability the addon relies on. `None` when the table is absent.
+pub(crate) fn parse_local_capabilities(
+    value: Option<&toml::Value>,
+) -> Result<Option<Vec<crate::addon::permissions::LocalActionKind>>> {
+    use crate::addon::permissions::LocalActionKind;
+    let Some(value) = value else { return Ok(None) };
+    let table = value
+        .as_table()
+        .ok_or_else(|| anyhow::anyhow!("[local_capabilities] must be a TOML table"))?;
+    if let Some(key) = table.keys().find(|key| key.as_str() != "declarations") {
+        bail!("[local_capabilities] has unknown key '{key}', expected only 'declarations'");
+    }
+    let entries = match table.get("declarations") {
+        None => return Ok(Some(Vec::new())),
+        Some(toml::Value::Array(entries)) => entries,
+        Some(other) => bail!(
+            "local_capabilities.declarations must be an array of strings (got {})",
+            other.type_str()
+        ),
+    };
+    let mut kinds = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let name = entry.as_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "local_capabilities.declarations entries must be strings (got {})",
+                entry.type_str()
+            )
+        })?;
+        let kind = LocalActionKind::from_name(name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "local_capabilities.declarations: unknown kind '{name}', expected one of: {}",
+                LocalActionKind::ALL
+                    .iter()
+                    .map(|k| k.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        if kinds.contains(&kind) {
+            bail!("local_capabilities.declarations lists '{name}' twice");
+        }
+        kinds.push(kind);
+    }
+    Ok(Some(kinds))
+}
+
+/// Parses `[[local_table]]`: tables of the addon's SQL database whose rows
+/// belong to this node only (derived indexes, per-node clocks). Each entry has
+/// exactly one key, `name`, a plain SQL identifier. Names are compared
+/// case-insensitively, as SQLite does.
+pub(crate) fn parse_local_tables(
+    value: Option<&toml::Value>,
+    storage: Option<&crate::addon::manifest::StorageConfig>,
+) -> Result<Vec<String>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[local_table]] must be an array of tables"))?;
+    if !entries.is_empty() && !storage.is_some_and(|storage| storage.sql) {
+        bail!("[[local_table]] needs [storage] sql = true");
+    }
+    let mut names: Vec<String> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let table = entry
+            .as_table()
+            .ok_or_else(|| anyhow::anyhow!("[[local_table]] entries must be tables"))?;
+        if let Some(key) = table.keys().find(|key| key.as_str() != "name") {
+            bail!("[[local_table]] has unknown key '{key}', expected only 'name'");
+        }
+        let name = table
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("[[local_table]] needs a string 'name'"))?;
+        let valid = name.len() <= 64
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            bail!("[[local_table]] name '{name}' is not a plain SQL identifier");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.starts_with("sqlite_") || lower.starts_with("__tentaflow_") {
+            bail!("[[local_table]] name '{name}' is reserved");
+        }
+        if names.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            bail!("[[local_table]] lists '{name}' twice");
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
+/// `[local_capabilities]` of a stored manifest, without parsing the rest of
+/// it (the permission checker reads every installed addon's on refresh).
+pub(crate) fn local_capabilities_of_manifest(
+    manifest_toml: &str,
+) -> Result<Option<Vec<crate::addon::permissions::LocalActionKind>>> {
+    let parsed: toml::Value =
+        toml::from_str(manifest_toml).map_err(|e| anyhow::anyhow!("invalid TOML: {e}"))?;
+    parse_local_capabilities(parsed.get("local_capabilities"))
 }
 
 /// Parses the optional `[native]` section (app-platform native packages).
@@ -3263,7 +3464,10 @@ fn parse_native_section(
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
         routes,
-        db_file: tbl.get("db_file").and_then(|x| x.as_str()).map(String::from),
+        db_file: tbl
+            .get("db_file")
+            .and_then(|x| x.as_str())
+            .map(String::from),
         i18n_namespace: tbl
             .get("i18n_namespace")
             .and_then(|x| x.as_str())
@@ -3284,7 +3488,9 @@ fn parse_native_section(
 
 /// Parses `[[uses_app]]` dependency declarations.
 fn parse_uses_apps(value: Option<&toml::Value>) -> Result<Vec<crate::addon::UsesAppDecl>> {
-    let Some(v) = value else { return Ok(Vec::new()) };
+    let Some(v) = value else {
+        return Ok(Vec::new());
+    };
     let arr = v
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("uses_app must be an array of tables ([[uses_app]])"))?;
@@ -3308,7 +3514,9 @@ fn parse_uses_apps(value: Option<&toml::Value>) -> Result<Vec<crate::addon::Uses
 
 /// Parses `[[uses_service]]` engine dependency declarations.
 fn parse_uses_services(value: Option<&toml::Value>) -> Result<Vec<crate::addon::UsesServiceDecl>> {
-    let Some(v) = value else { return Ok(Vec::new()) };
+    let Some(v) = value else {
+        return Ok(Vec::new());
+    };
     let arr = v.as_array().ok_or_else(|| {
         anyhow::anyhow!("uses_service must be an array of tables ([[uses_service]])")
     })?;
@@ -4476,16 +4684,108 @@ mod tests {
         std::fs::write(tmp.path().join("manifest.toml"), manifest).unwrap();
         std::fs::write(tmp.path().join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
 
-        let catalog = install_package_to_catalog(tmp.path(), &db).unwrap_err().to_string();
+        let catalog = install_package_to_catalog(tmp.path(), &db)
+            .unwrap_err()
+            .to_string();
         assert!(catalog.contains("[[graph_collection]]"), "{catalog}");
         let installed = install(tmp.path(), &db).unwrap_err().to_string();
         assert!(installed.contains("[[graph_collection]]"), "{installed}");
-        assert!(crate::db::repository::get_addon_package(&db, "legacy-rag", "1.0.0")
+        assert!(
+            crate::db::repository::get_addon_package(&db, "legacy-rag", "1.0.0")
+                .unwrap()
+                .is_none()
+        );
+        assert!(crate::db::repository::get_addon(&db, "legacy-rag")
             .unwrap()
             .is_none());
-        assert!(crate::db::repository::get_addon(&db, "legacy-rag").unwrap().is_none());
 
-        assert_eq!(parse_manifest_toml(manifest).unwrap().addon_id, "legacy-rag");
+        assert_eq!(
+            parse_manifest_toml(manifest).unwrap().addon_id,
+            "legacy-rag"
+        );
+    }
+
+    /// A package whose translation tables the runtime loader would reject
+    /// is refused at install with the build's rules, before any DB row.
+    #[test]
+    fn a_package_with_an_invalid_translation_table_is_refused() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let manifest = "[addon]\nid = \"bad-texts\"\nname = \"Bad\"\nversion = \"1.0.0\"\n\
+             wasm_file = \"addon.wasm\"\n";
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("manifest.toml"), manifest).unwrap();
+        std::fs::write(tmp.path().join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        let i18n = tmp.path().join("i18n");
+        std::fs::create_dir_all(&i18n).unwrap();
+        std::fs::write(i18n.join("en.json"), r#"{"a.title": {"nested": "x"}}"#).unwrap();
+
+        let err = install(tmp.path(), &db).unwrap_err().to_string();
+        assert!(err.contains("translation tables rejected"), "{err}");
+        assert!(err.contains("en.json"), "{err}");
+        assert!(crate::db::repository::get_addon(&db, "bad-texts")
+            .unwrap()
+            .is_none());
+
+        std::fs::write(i18n.join("en.json"), r#"{"a.title": "Texts"}"#).unwrap();
+        std::fs::write(i18n.join("Polish.json"), r#"{"a.title": "x"}"#).unwrap();
+        let err = install(tmp.path(), &db).unwrap_err().to_string();
+        assert!(err.contains("Polish.json"), "{err}");
+    }
+
+    const BASE_MANIFEST: &str =
+        "[addon]\nid = \"m\"\nname = \"M\"\nversion = \"1.0.0\"\nwasm_file = \"addon.wasm\"\n";
+
+    #[test]
+    fn application_layout_parses_and_rejects_unknown_values() {
+        use crate::addon::AppLayout;
+        let parse = |layout: &str| {
+            parse_manifest_toml(&format!(
+                "{BASE_MANIFEST}\n[application]\nentry_panel = \"main\"\ntitle = \"M\"\nicon = \"grid\"\n{layout}"
+            ))
+        };
+        let layout_of = |m: AddonManifest| m.application.expect("[application]").layout;
+        assert_eq!(layout_of(parse("").unwrap()), AppLayout::Default);
+        assert_eq!(
+            layout_of(parse("layout = \"workspace\"\n").unwrap()),
+            AppLayout::Workspace
+        );
+        assert_eq!(
+            layout_of(parse("layout = \"default\"\n").unwrap()),
+            AppLayout::Default
+        );
+        let err = parse("layout = \"fullscreen\"\n").unwrap_err().to_string();
+        assert!(err.contains("fullscreen"), "{err}");
+        assert!(parse("layout = 1\n").is_err());
+    }
+
+    #[test]
+    fn local_capabilities_parse_and_reject_unknown_values() {
+        use crate::addon::permissions::LocalActionKind as K;
+        let parse = |table: &str| parse_manifest_toml(&format!("{BASE_MANIFEST}\n{table}"));
+        assert_eq!(parse("").unwrap().local_capabilities, None);
+        assert_eq!(
+            parse("[local_capabilities]\ndeclarations = [\"confirm\", \"copy\"]\n")
+                .unwrap()
+                .local_capabilities,
+            Some(vec![K::Confirm, K::Copy])
+        );
+        assert_eq!(
+            parse("[local_capabilities]\n").unwrap().local_capabilities,
+            Some(vec![])
+        );
+        for bad in [
+            "[local_capabilities]\ndeclarations = [\"Copy\"]\n",
+            "[local_capabilities]\ndeclarations = [\"teleport\"]\n",
+            "[local_capabilities]\ndeclarations = [\"copy\", \"copy\"]\n",
+            "[local_capabilities]\ndeclarations = \"copy\"\n",
+            "[local_capabilities]\ndeclarations = []\nextra = true\n",
+        ] {
+            assert!(parse(bad).is_err(), "accepted: {bad}");
+        }
+        // A top-level key must come before the first table.
+        assert!(parse_manifest_toml(&format!("local_capabilities = 3\n{BASE_MANIFEST}")).is_err());
     }
 
     #[test]
@@ -4516,8 +4816,10 @@ mod tests {
         let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
         let package = "[addon]\nid = \"robot\"\nname = \"Robot\"\nversion = \"1.0.0\"\nwasm_file = \"addon.wasm\"\n\n\
              [[network_rule]]\nid = \"signaling\"\nhost = \"${ip}\"\nport = 9991\nprotocol = \"tcp\"\n";
-        crate::db::repository::upsert_addon_package(&db, "robot", "1.0.0", "Robot", package, "h", "bundled")
-            .unwrap();
+        crate::db::repository::upsert_addon_package(
+            &db, "robot", "1.0.0", "Robot", package, "h", "bundled",
+        )
+        .unwrap();
         let mut config = std::collections::BTreeMap::new();
         config.insert("ip".to_string(), "192.168.0.190".to_string());
         let instance = rewrite_manifest_for_instance(package, ADDON, "Pies", &config).unwrap();
@@ -4543,8 +4845,15 @@ mod tests {
             None,
         )
         .unwrap();
-        crate::db::repository::upsert_addon_config_value(&db, ADDON, "ip", "192.168.0.190", false, None)
-            .unwrap();
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            ADDON,
+            "ip",
+            "192.168.0.190",
+            false,
+            None,
+        )
+        .unwrap();
         (db, ADDON)
     }
 
@@ -4562,35 +4871,75 @@ mod tests {
     #[test]
     fn rebind_moves_rule_to_new_ip_and_waits_for_approval() {
         let (db, addon) = rebind_fixture(&["192.168.0.190"]);
-        assert!(rebind_instance_connection(&db, addon, None).unwrap().is_none(), "unchanged config");
+        assert!(
+            rebind_instance_connection(&db, addon, None)
+                .unwrap()
+                .is_none(),
+            "unchanged config"
+        );
 
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "192.168.50.250", false, None)
-            .unwrap();
-        let manifest = rebind_instance_connection(&db, addon, Some("admin")).unwrap().expect("rule moved");
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "192.168.50.250",
+            false,
+            None,
+        )
+        .unwrap();
+        let manifest = rebind_instance_connection(&db, addon, Some("admin"))
+            .unwrap()
+            .expect("rule moved");
         assert_eq!(manifest.network_rules[0].host, "192.168.50.250");
         let rule = signaling_rule(&db, addon);
         assert_eq!(rule.host, "192.168.50.250");
-        assert!(!rule.approved, "a moved target is not approved by the save itself");
-        let stored = crate::db::repository::get_addon(&db, addon).unwrap().unwrap().manifest_json;
+        assert!(
+            !rule.approved,
+            "a moved target is not approved by the save itself"
+        );
+        let stored = crate::db::repository::get_addon(&db, addon)
+            .unwrap()
+            .unwrap()
+            .manifest_json;
         assert!(stored.contains("192.168.50.250") && !stored.contains("192.168.0.190"));
     }
 
     #[test]
     fn rebind_approves_host_already_on_the_allow_list() {
         let (db, addon) = rebind_fixture(&["192.168.0.190", "192.168.50.250"]);
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "192.168.50.250", false, None)
-            .unwrap();
-        rebind_instance_connection(&db, addon, Some("admin")).unwrap().expect("rule moved");
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "192.168.50.250",
+            false,
+            None,
+        )
+        .unwrap();
+        rebind_instance_connection(&db, addon, Some("admin"))
+            .unwrap()
+            .expect("rule moved");
         assert!(signaling_rule(&db, addon).approved);
     }
 
     #[test]
     fn rebind_rejects_a_host_carrying_a_port() {
         let (db, addon) = rebind_fixture(&[]);
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "10.0.0.1:80", false, None)
-            .unwrap();
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "10.0.0.1:80",
+            false,
+            None,
+        )
+        .unwrap();
         assert!(rebind_instance_connection(&db, addon, None).is_err());
-        assert_eq!(signaling_rule(&db, addon).host, "192.168.0.190", "nothing half-applied");
+        assert_eq!(
+            signaling_rule(&db, addon).host,
+            "192.168.0.190",
+            "nothing half-applied"
+        );
     }
 
     /// rewrite_manifest_for_instance nadpisuje [addon].id i [addon].name, a manifest
@@ -5517,6 +5866,55 @@ slot = "sidebar"
         assert_eq!(fm.body, "Body\r\n");
     }
 
+    fn local_tables_of(toml_text: &str, sql: bool) -> Result<Vec<String>> {
+        let value: toml::Value = toml::from_str(toml_text).expect("toml");
+        let storage: crate::addon::manifest::StorageConfig =
+            toml::from_str(&format!("sql = {sql}")).expect("storage");
+        parse_local_tables(value.get("local_table"), Some(&storage))
+    }
+
+    #[test]
+    fn local_tables_parse_plain_identifiers_only() {
+        assert_eq!(
+            local_tables_of(
+                "[[local_table]]\nname = \"note_fts\"\n[[local_table]]\nname = \"Feed_Clock\"\n",
+                true
+            )
+            .expect("valid"),
+            vec!["note_fts", "Feed_Clock"]
+        );
+        assert!(local_tables_of("", true).expect("none").is_empty());
+        for (text, needle) in [
+            (
+                "[[local_table]]\nname = \"a\"\nsync = false\n",
+                "unknown key 'sync'",
+            ),
+            (
+                "[[local_table]]\nname = \"1x\"\n",
+                "not a plain SQL identifier",
+            ),
+            (
+                "[[local_table]]\nname = \"a b\"\n",
+                "not a plain SQL identifier",
+            ),
+            ("[[local_table]]\nname = \"__tentaflow_x\"\n", "reserved"),
+            ("[[local_table]]\nname = \"sqlite_stat1\"\n", "reserved"),
+            (
+                "[[local_table]]\nname = \"a\"\n[[local_table]]\nname = \"A\"\n",
+                "twice",
+            ),
+            ("[[local_table]]\n", "needs a string 'name'"),
+            ("local_table = \"a\"\n", "array of tables"),
+        ] {
+            let err = local_tables_of(text, true).expect_err(text).to_string();
+            assert!(err.contains(needle), "{text}: {err}");
+        }
+        let err = local_tables_of("[[local_table]]\nname = \"a\"\n", false)
+            .expect_err("needs sql")
+            .to_string();
+        assert!(err.contains("[storage] sql = true"), "{err}");
+    }
+
     fn skill_test_manifest(addon_id: &str) -> AddonManifest {
         let toml = format!(
             "[addon]\nid = \"{addon_id}\"\nname = \"Skill Test\"\nversion = \"0.1.0\"\nwasm_file = \"addon.wasm\"\ndescription = \"Manifest description\"\n"
@@ -5812,7 +6210,13 @@ slot = "sidebar"
             std::fs::write(dir.join("manifest.toml"), manifest).unwrap();
             std::fs::write(dir.join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
             crate::db::repository::upsert_addon_package(
-                &db, "aliaspkg", "1.0.0", "Alias Pkg", manifest, "h", "bundled",
+                &db,
+                "aliaspkg",
+                "1.0.0",
+                "Alias Pkg",
+                manifest,
+                "h",
+                "bundled",
             )
             .unwrap();
             let config = std::collections::BTreeMap::new();
@@ -5837,7 +6241,11 @@ slot = "sidebar"
                     .unwrap();
                 rows
             };
-            assert_eq!(rows, vec![first.clone()], "no orphan row of the failed install");
+            assert_eq!(
+                rows,
+                vec![first.clone()],
+                "no orphan row of the failed install"
+            );
 
             let owner: String = db
                 .read()
@@ -5850,7 +6258,10 @@ slot = "sidebar"
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(owner, first, "the failed install must not take the alias over");
+            assert_eq!(
+                owner, first,
+                "the failed install must not take the alias over"
+            );
         });
     }
 }

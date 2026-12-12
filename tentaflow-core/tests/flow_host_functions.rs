@@ -23,6 +23,7 @@ use tentaflow_core::flow_runtime::parser::{compile, parse_flow_definition};
 use tentaflow_core::flow_runtime::registry;
 use tentaflow_core::flow_runtime::scheduler::FlowScheduler;
 use tentaflow_core::flow_runtime::types::CompiledFlow;
+use tentaflow_sdk_spec::{FlowInvocationStatus, Value};
 
 fn fresh_db() -> tentaflow_core::db::DbPool {
     tentaflow_core::db::init(Path::new(":memory:")).expect("test db")
@@ -89,7 +90,6 @@ fn make_state(
             tentaflow_core::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
         ),
         router: None,
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }
@@ -111,7 +111,7 @@ async fn flow_invoke_denied_without_permission() {
     let state = make_state(db, &addon, vec![]);
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
-        input_toml: None,
+        input: None,
         wait_ms: 100,
     };
     let out =
@@ -128,7 +128,7 @@ async fn flow_invoke_denied_without_permission() {
 async fn flow_invoke_permission_check_precedes_payload_parse() {
     // A caller without `flow.invoke` must be rejected with Permission even when
     // the operator payload is malformed. If the capability check did not run
-    // first, dispatch_invoke would parse `input_toml`, hit the bad-input branch
+    // first, dispatch_invoke would convert the input, hit the bad-input branch
     // and return Operation instead - proving the permission boundary sits ahead
     // of attacker-controlled payload parsing.
     let db = fresh_db();
@@ -140,7 +140,7 @@ async fn flow_invoke_permission_check_precedes_payload_parse() {
     let state = make_state(db, &addon, vec![]);
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
-        input_toml: Some("this = is = not = valid = toml".to_string()),
+        input: Some(Value::Null),
         wait_ms: 100,
     };
     let out =
@@ -167,7 +167,7 @@ async fn flow_invoke_ok_with_permission_returns_completed() {
     let state = make_state(db, &addon, vec![flow_api::PERM_FLOW_INVOKE.to_string()]);
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
-        input_toml: None,
+        input: None,
         wait_ms: 5000,
     };
     let out =
@@ -176,10 +176,10 @@ async fn flow_invoke_ok_with_permission_returns_completed() {
             .expect("join");
     match out {
         flow_api::DispatchOutcome::Ok(o) => {
-            assert_eq!(o.status, "completed", "got {:?}", o);
+            assert_eq!(o.status, FlowInvocationStatus::Completed, "got {:?}", o);
             assert!(o.finished_at.is_some());
             assert_eq!(o.operators_total, 2);
-            assert!(o.result_toml.is_some());
+            assert!(o.result.is_some());
         }
         flow_api::DispatchOutcome::Err(e) => panic!("expected Ok, got Err({:?})", e),
     }
@@ -241,10 +241,10 @@ async fn flow_invoke_sync_returns_completed_within_wait_ms() {
     .await
     .expect("join")
     .expect("run_invoke ok");
-    assert_eq!(out.status, "completed");
+    assert_eq!(out.status, FlowInvocationStatus::Completed);
     assert_eq!(out.operators_total, 2);
     assert!(out.finished_at.is_some());
-    assert!(out.result_toml.is_some());
+    assert!(out.result.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -273,10 +273,10 @@ async fn flow_invoke_async_returns_running_when_wait_ms_zero() {
     .await
     .expect("join")
     .expect("run_invoke ok");
-    assert_eq!(out.status, "running");
+    assert_eq!(out.status, FlowInvocationStatus::Running);
     assert!(out.finished_at.is_none());
-    // result_toml is only populated on terminal Completed, never on running.
-    assert!(out.result_toml.is_none());
+    // result is only populated on terminal Completed, never on running.
+    assert!(out.result.is_none());
     // Let the background task drain so the test runtime shuts down cleanly.
     tokio::time::sleep(Duration::from_millis(200)).await;
 }

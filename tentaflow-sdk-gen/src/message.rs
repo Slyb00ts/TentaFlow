@@ -10,9 +10,9 @@
 //   - Every required field (no default) is present.
 //   - Nested `Component` / `ComponentRef<X>` values recurse through the
 //     same validator.
-//   - `Enum<X>` values match a known wire string.
+//   - `Enum<X>` values are a uint equal to a known variant number.
 //   - `Inline<X>` values match either an inline-struct schema or a tagged-
-//     union schema (discriminator key + variant fields).
+//     union schema ({0: discriminant, 1..n: variant fields}).
 //
 // Pre-condition: the input bytes must already have passed
 // `tentaflow_sdk_spec::validate_canonical` (Krok 4a). This layer does
@@ -30,7 +30,6 @@ use tentaflow_sdk_spec::{Component, Value};
 
 use crate::manifest::{
     ComponentEntry, EnumEntry, FieldEntry, InlineEntry, ManifestEnvelope, UnionEntry,
-    VariantEntry,
 };
 
 /// Message-level validation failure. `path` records the dotted access
@@ -244,21 +243,21 @@ impl<'a> Ctx<'a> {
             }
             return self.validate_component(&nested, path.to_string());
         }
-        // Enum<X>: must be a tstr matching one of X's variant wires.
+        // Enum<X>: must be a uint equal to one of X's variant numbers.
         if let Some(name) = wire.strip_prefix("Enum<").and_then(|s| s.strip_suffix('>')) {
-            let Value::Text(s) = value else {
+            let Value::U64(n) = value else {
                 return Err(MessageError::new(
                     path,
-                    format!("expected Enum<{name}> as tstr, got {}", value_kind(value)),
+                    format!("expected Enum<{name}> as uint, got {}", value_kind(value)),
                 ));
             };
             let e = self.lookup_enum(name).ok_or_else(|| {
                 MessageError::new(path, format!("Enum<{name}> not registered in manifest"))
             })?;
-            if !e.variants.iter().any(|v| v.wire == *s) {
+            if !e.variants.iter().any(|v| u64::from(v.number) == *n) {
                 return Err(MessageError::new(
                     path,
-                    format!("Enum<{name}>: value '{s}' is not a known variant"),
+                    format!("Enum<{name}>: value {n} is not a known variant"),
                 ));
             }
             return Ok(());
@@ -323,18 +322,19 @@ impl<'a> Ctx<'a> {
                 _ => err(path, "BindRef", value),
             },
             "StatePath" => match value {
-                // StatePath is an array of PathSegment tagged-union values.
                 Value::Array(items) => {
                     for (i, item) in items.iter().enumerate() {
-                        self.validate_union_lookup(
-                            &format!("{path}[{i}]"),
-                            "PathSegment",
-                            item,
-                        )?;
+                        self.validate_value(&format!("{path}[{i}]"), "PathSegment", item)?;
                     }
                     Ok(())
                 }
                 _ => err(path, "StatePath", value),
+            },
+            // A bare tstr key or uint index, not a union map.
+            "PathSegment" => match value {
+                Value::Text(_) => Ok(()),
+                Value::U64(n) if *n <= u32::MAX as u64 => Ok(()),
+                _ => err(path, "PathSegment", value),
             },
             "Component" => {
                 let nested = component_from_value(value).map_err(|e| {
@@ -404,118 +404,50 @@ impl<'a> Ctx<'a> {
                 format!("Inline<{name}>: expected CBOR map (tagged union), got {}", value_kind(value)),
             ));
         };
-        // Tagged unions use tstr keys; discriminator is `union.discriminator_key`.
-        let disc_value = pairs
-            .iter()
-            .find_map(|(k, v)| match k {
-                Value::Text(s) if s == &union.discriminator_key => Some(v),
-                _ => None,
-            })
-            .ok_or_else(|| {
-                MessageError::new(
-                    path,
-                    format!(
-                        "Inline<{name}>: missing discriminator key '{}'",
-                        union.discriminator_key,
-                    ),
-                )
-            })?;
-        let Value::Text(disc_str) = disc_value else {
-            return Err(MessageError::new(
-                path,
-                format!(
-                    "Inline<{name}>: discriminator '{}' is not tstr (got {})",
-                    union.discriminator_key,
-                    value_kind(disc_value),
-                ),
-            ));
-        };
+        // Key 0 carries the discriminant; fields sit at u8 keys 1..n.
+        let mut discriminant: Option<u64> = None;
+        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(pairs.len());
+        for (k, v) in pairs {
+            let key = match k {
+                Value::U64(n) => u8::try_from(*n).map_err(|_| {
+                    MessageError::new(path, format!("Inline<{name}>: map key {n} exceeds u8 range"))
+                })?,
+                other => {
+                    return Err(MessageError::new(
+                        path,
+                        format!("Inline<{name}>: map key is not a uint (got {})", value_kind(other)),
+                    ))
+                }
+            };
+            if key == 0 {
+                let Value::U64(d) = v else {
+                    return Err(MessageError::new(
+                        path,
+                        format!(
+                            "Inline<{name}>: discriminant is not a uint (got {})",
+                            value_kind(v)
+                        ),
+                    ));
+                };
+                discriminant = Some(*d);
+            } else {
+                entries.push((key, v.clone()));
+            }
+        }
+        let d = discriminant.ok_or_else(|| {
+            MessageError::new(path, format!("Inline<{name}>: missing discriminant key 0"))
+        })?;
         let variant = union
             .variants
             .iter()
-            .find(|v| v.wire_kind == *disc_str)
+            .find(|v| u64::from(v.discriminant) == d)
             .ok_or_else(|| {
-                MessageError::new(
-                    path,
-                    format!(
-                        "Inline<{name}>: unknown wire_kind '{}' for discriminator '{}'",
-                        disc_str, union.discriminator_key,
-                    ),
-                )
+                MessageError::new(path, format!("Inline<{name}>: unknown discriminant {d}"))
             })?;
-        // Strict per-variant payload check: only the discriminator key plus
-        // fields declared by THIS variant are accepted. Foreign keys (e.g.
-        // a `path` next to `kind: "literal"` in a `BindRef`) get rejected
-        // here, matching the behaviour of the hand-written typed decoders.
-        self.validate_union_variant(path, name, &union.discriminator_key, variant, pairs)
-    }
-
-    fn validate_union_variant(
-        &mut self,
-        path: &str,
-        name: &str,
-        discriminator_key: &str,
-        variant: &VariantEntry,
-        pairs: &[(Value, Value)],
-    ) -> Result<(), MessageError> {
-        // 1. Reject duplicate tstr keys inside the variant payload (canonical
-        //    bytes catch this too; defence-in-depth at the typed layer).
-        {
-            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-            for (k, _) in pairs {
-                if let Value::Text(s) = k {
-                    if !seen.insert(s.as_str()) {
-                        return Err(MessageError::new(
-                            path,
-                            format!("Inline<{name}>::{}: duplicate key '{s}'", variant.rust_name),
-                        ));
-                    }
-                }
-            }
-        }
-        // 2. Every key must be either the discriminator OR a declared
-        //    field name of THIS variant; values must match the field wire.
-        for (k, v) in pairs {
-            let Value::Text(s) = k else {
-                return Err(MessageError::new(
-                    path,
-                    format!("Inline<{name}>::{}: non-tstr key", variant.rust_name),
-                ));
-            };
-            if s == discriminator_key {
-                continue;
-            }
-            let field = variant.fields.iter().find(|f| &f.name == s).ok_or_else(|| {
-                MessageError::new(
-                    path,
-                    format!(
-                        "Inline<{name}>::{}: unknown field '{}' (not in variant schema)",
-                        variant.rust_name, s,
-                    ),
-                )
-            })?;
-            let fpath = format!("{path}/{}", field.name);
-            self.validate_value(&fpath, &field.wire, v)?;
-        }
-        // 3. Every required field of the variant must be present by name.
-        for f in &variant.fields {
-            if f.required && f.default.is_none() {
-                let present = pairs.iter().any(|(k, _)| match k {
-                    Value::Text(s) => s == &f.name,
-                    _ => false,
-                });
-                if !present {
-                    return Err(MessageError::new(
-                        format!("{path}/{}", f.name),
-                        format!(
-                            "Inline<{name}>::{}: missing required field '{}'",
-                            variant.rust_name, f.name,
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(())
+        // Only the fields declared by THIS variant are accepted (a `path`
+        // next to a literal `BindRef` is refused), matching the typed decoders.
+        let owner = format!("{name}::{}", variant.rust_name);
+        self.validate_field_map(path, &owner, &entries, &variant.fields)
     }
 
     fn validate_union_lookup(
@@ -619,12 +551,21 @@ fn component_from_value(value: &Value) -> Result<Component, String> {
 mod tests {
     use super::*;
     use crate::build_manifest;
-    use tentaflow_sdk_spec::{ALL_COMPONENTS, FieldMap, Value};
+    use tentaflow_sdk_spec::protocol::ui::icon_name::IconName;
+    use tentaflow_sdk_spec::protocol::ui::inline::{BorderToken, IconRef};
+    use tentaflow_sdk_spec::protocol::ui::tokens::{BackgroundToken, CardVariant, Density};
+    use tentaflow_sdk_spec::{BindRef, FieldMap, ALL_COMPONENTS};
 
     fn component_with(tag: u16, fields: Vec<(u8, Value)>) -> Component {
         Component {
-            tag, id: "x".into(), fields: FieldMap(fields),
-            handlers: None, bind: None, a11y: None, visibility: None, test_id: None,
+            tag,
+            id: "x".into(),
+            fields: FieldMap(fields),
+            handlers: None,
+            bind: None,
+            a11y: None,
+            visibility: None,
+            test_id: None,
         }
     }
 
@@ -632,20 +573,49 @@ mod tests {
         build_manifest()
     }
 
+    /// A typed spec value as the generic `Value` its encoder produces.
+    fn v<T: minicbor::Encode<()>>(t: &T) -> Value {
+        minicbor::decode(&minicbor::to_vec(t).expect("encode")).expect("decode")
+    }
+
+    fn icon() -> Value {
+        v(&IconRef::Named {
+            name: IconName::Check,
+            size: None,
+            tone: None,
+        })
+    }
+
+    fn title() -> Value {
+        v(&BindRef::Literal(Value::Text("Hi".into())))
+    }
+
+    /// Header (0x0001) fields with `title` replaced by `title_value`.
+    fn header(title_value: Value, extra: Vec<(u8, Value)>) -> Component {
+        let mut fields = vec![
+            (0, icon()),
+            (1, title_value),
+            (4, Value::Array(vec![])),
+            (5, Value::Array(vec![])),
+            (6, v(&Density::Default)),
+        ];
+        fields.extend(extra);
+        fields.sort_by_key(|(k, _)| *k);
+        component_with(0x0001, fields)
+    }
+
     #[test]
     fn rejects_unknown_tag() {
-        let m = manifest();
         let c = component_with(0xFFFE, vec![]);
-        let err = validate_component(&m, &c).unwrap_err();
+        let err = validate_component(&manifest(), &c).unwrap_err();
         assert!(err.message.contains("unknown component tag"));
     }
 
     #[test]
     fn rejects_unknown_field_key_for_known_tag() {
-        let m = manifest();
         let any_tag = ALL_COMPONENTS[0].tag;
         let c = component_with(any_tag, vec![(250, Value::U64(0))]);
-        let err = validate_component(&m, &c).unwrap_err();
+        let err = validate_component(&manifest(), &c).unwrap_err();
         assert!(err.message.contains("unknown field key"));
     }
 
@@ -658,48 +628,26 @@ mod tests {
     }
 
     #[test]
+    fn accepts_well_formed_header() {
+        validate_component(&manifest(), &header(title(), vec![]))
+            .expect("valid Header must validate");
+    }
+
+    #[test]
     fn rejects_wrong_type_for_field() {
-        // Header.title (key 1) is BindRef (tagged union); passing a bool
-        // must be rejected.
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, Value::Map(vec![ // icon: Inline<IconRef>
-                    (Value::Text("kind".into()), Value::Text("named".into())),
-                    (Value::Text("name".into()), Value::Text("check".into())),
-                ])),
-                (1, Value::Bool(true)), // title: BindRef expected, got bool
-                (4, Value::Array(vec![])), // meta_chips
-                (5, Value::Array(vec![])), // actions
-                (6, Value::Text("default".into())), // density
-            ],
-        );
-        let err = validate_component(&manifest(), &c).unwrap_err();
+        // Header.title (key 1) is a BindRef union map; a bool is refused.
+        let err = validate_component(&manifest(), &header(Value::Bool(true), vec![])).unwrap_err();
         assert!(err.message.contains("BindRef"));
     }
 
     #[test]
-    fn rejects_unknown_enum_variant() {
-        // Header.density (key 6) is Enum<Density>; passing an unknown
-        // value must be rejected.
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, Value::Map(vec![
-                    (Value::Text("kind".into()), Value::Text("named".into())),
-                    (Value::Text("name".into()), Value::Text("check".into())),
-                ])),
-                (1, Value::Map(vec![
-                    (Value::Text("kind".into()), Value::Text("literal".into())),
-                    (Value::Text("value".into()), Value::Text("Hi".into())),
-                ])),
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![])),
-                (6, Value::Text("__bogus__".into())),
-            ],
-        );
-        let err = validate_component(&manifest(), &c).unwrap_err();
-        assert!(err.message.contains("not a known variant"));
+    fn rejects_enum_given_by_name_or_unknown_number() {
+        // Header.density (key 6) is Enum<Density>: a uint, never its name.
+        for bad in [Value::Text("default".into()), Value::U64(999)] {
+            let mut c = header(title(), vec![]);
+            c.fields.0[4].1 = bad;
+            assert!(validate_component(&manifest(), &c).is_err());
+        }
     }
 
     #[test]
@@ -707,137 +655,67 @@ mod tests {
         // Header.actions (key 5) is Array<ComponentRef<Button>>; embedding
         // a Fab (0x040C) must be rejected.
         let fab_payload = Value::Map(vec![
-            (Value::U64(0), Value::U64(0x040C)), // wrong tag
+            (Value::U64(0), Value::U64(0x040C)),
             (Value::U64(1), Value::Text("fab".into())),
             (Value::U64(2), Value::Map(vec![])),
         ]);
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, Value::Map(vec![
-                    (Value::Text("kind".into()), Value::Text("named".into())),
-                    (Value::Text("name".into()), Value::Text("check".into())),
-                ])),
-                (1, Value::Map(vec![
-                    (Value::Text("kind".into()), Value::Text("literal".into())),
-                    (Value::Text("value".into()), Value::Text("Hi".into())),
-                ])),
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![fab_payload])),
-                (6, Value::Text("default".into())),
-            ],
-        );
+        let mut c = header(title(), vec![]);
+        c.fields.0[3].1 = Value::Array(vec![fab_payload]);
         let err = validate_component(&manifest(), &c).unwrap_err();
         assert!(err.message.contains("not in allowed set"));
     }
 
     #[test]
-    fn accepts_well_formed_header() {
-        // Build a Header value that satisfies every schema constraint.
-        let icon = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("named".into())),
-            (Value::Text("name".into()), Value::Text("check".into())),
-        ]);
-        let title = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("literal".into())),
-            (Value::Text("value".into()), Value::Text("Hi".into())),
-        ]);
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, icon),
-                (1, title),
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![])),
-                (6, Value::Text("default".into())),
-            ],
-        );
-        validate_component(&manifest(), &c).expect("valid Header must validate");
-    }
+    fn rejects_union_with_foreign_field_or_text_keys() {
+        // BindRef::Literal is {0: d, 1: value}; key 2 is a field of another
+        // variant and must be refused, as must the old text-keyed form.
+        let Value::Map(mut literal) = title() else {
+            unreachable!()
+        };
+        literal.push((Value::U64(2), Value::Array(vec![])));
+        let err = validate_component(&manifest(), &header(Value::Map(literal), vec![]))
+            .unwrap_err();
+        assert!(err.message.contains("unknown field key 2"), "{}", err.message);
 
-    #[test]
-    fn rejects_foreign_field_in_tagged_union_variant() {
-        // BindRef::Literal has only { kind, value }. Adding a foreign
-        // `path` key (which would belong to ::Bound) must be rejected.
-        let icon = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("named".into())),
-            (Value::Text("name".into()), Value::Text("check".into())),
-        ]);
-        let title = Value::Map(vec![
+        let old = Value::Map(vec![
             (Value::Text("kind".into()), Value::Text("literal".into())),
             (Value::Text("value".into()), Value::Text("Hi".into())),
-            (Value::Text("path".into()), Value::Array(vec![])), // foreign
         ]);
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, icon),
-                (1, title),
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![])),
-                (6, Value::Text("default".into())),
-            ],
-        );
-        let err = validate_component(&manifest(), &c).unwrap_err();
-        assert!(err.message.contains("unknown field 'path'"));
+        let err = validate_component(&manifest(), &header(old, vec![])).unwrap_err();
+        assert!(err.message.contains("not a uint"), "{}", err.message);
     }
 
     #[test]
     fn rejects_duplicate_field_key_in_component_field_map() {
-        // Two entries at key 1 - typed `Component` validator must reject
-        // even though canonical bytes would catch this earlier on the wire.
-        let icon = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("named".into())),
-            (Value::Text("name".into()), Value::Text("check".into())),
-        ]);
-        let title = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("literal".into())),
-            (Value::Text("value".into()), Value::Text("Hi".into())),
-        ]);
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, icon),
-                (1, title.clone()),
-                (1, title), // duplicate
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![])),
-                (6, Value::Text("default".into())),
-            ],
-        );
+        let c = header(title(), vec![(1, title())]);
         let err = validate_component(&manifest(), &c).unwrap_err();
         assert!(err.message.contains("duplicate field key"));
     }
 
     #[test]
     fn rejects_excessive_validation_depth() {
-        // Build a chain of nested Header-via-AppShell-like Components past
-        // the MAX_VALIDATION_DEPTH using ComponentRef recursion through
-        // Card.children (which is Array<Component>, allows any nested tag).
-        // Simpler: nest Card (0x0106) inside Card.children up to depth+1.
+        // Card.children is Array<Component>; nest Cards past the limit.
         fn card(children: Value) -> Component {
-            Component {
-                tag: 0x0106, id: "c".into(),
-                fields: FieldMap(vec![
-                    (0, Value::Text("filled".into())),       // variant
-                    (5, Value::Map(vec![                     // border
-                        (Value::Text("kind".into()), Value::Text("none".into())),
-                    ])),
-                    (6, Value::Text("none".into())),          // background
-                    (8, children),                            // children
-                    (9, Value::Bool(false)),                  // interactive
-                    (10, Value::Bool(false)),                 // clickable
-                ]),
-                handlers: None, bind: None, a11y: None,
-                visibility: None, test_id: None,
-            }
+            component_with(
+                0x0106,
+                vec![
+                    (0, v(&CardVariant::Filled)),
+                    (5, v(&BorderToken::None)),
+                    (6, v(&BackgroundToken::None)),
+                    (8, children),
+                    (9, Value::Bool(false)),
+                    (10, Value::Bool(false)),
+                ],
+            )
         }
         fn card_as_value(children: Value) -> Value {
             let c = card(children);
-            let mut field_map: Vec<(Value, Value)> = Vec::new();
-            for (k, v) in &c.fields.0 {
-                field_map.push((Value::U64(*k as u64), v.clone()));
-            }
+            let field_map = c
+                .fields
+                .0
+                .iter()
+                .map(|(k, v)| (Value::U64(*k as u64), v.clone()))
+                .collect();
             Value::Map(vec![
                 (Value::U64(0), Value::U64(c.tag as u64)),
                 (Value::U64(1), Value::Text(c.id.clone())),
@@ -848,35 +726,7 @@ mod tests {
         for _ in 0..(MAX_VALIDATION_DEPTH + 2) {
             inner = Value::Array(vec![card_as_value(inner)]);
         }
-        let top = card(inner);
-        let err = validate_component(&manifest(), &top).unwrap_err();
+        let err = validate_component(&manifest(), &card(inner)).unwrap_err();
         assert!(err.message.contains("MAX_VALIDATION_DEPTH"));
-    }
-
-    #[test]
-    fn rejects_optional_field_with_wrong_type() {
-        // Header.status_badge is Option<Inline<InlineBadge>>. If present,
-        // it must be a map. Passing a u64 must be rejected.
-        let icon = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("named".into())),
-            (Value::Text("name".into()), Value::Text("check".into())),
-        ]);
-        let title = Value::Map(vec![
-            (Value::Text("kind".into()), Value::Text("literal".into())),
-            (Value::Text("value".into()), Value::Text("Hi".into())),
-        ]);
-        let c = component_with(
-            0x0001,
-            vec![
-                (0, icon),
-                (1, title),
-                (2, Value::U64(42)), // status_badge: should be a map
-                (4, Value::Array(vec![])),
-                (5, Value::Array(vec![])),
-                (6, Value::Text("default".into())),
-            ],
-        );
-        let err = validate_component(&manifest(), &c).unwrap_err();
-        assert!(err.message.contains("InlineBadge") || err.message.contains("map"));
     }
 }

@@ -25,6 +25,7 @@ pub struct VisionInferRequest {
     /// Nazwa zdeployowanego serwisu (klucz w `vision::registry`). Caller
     /// dostaje to z `service_name` zwroconej przez deploy handler.
     pub service_name: String,
+    #[serde(with = "serde_bytes")]
     pub image: Vec<u8>,
     pub format: VisionImageFormat,
 }

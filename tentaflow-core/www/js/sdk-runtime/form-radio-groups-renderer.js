@@ -9,6 +9,7 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
@@ -195,11 +196,18 @@ function applyTextBind(element, bindRef, ctx) {
 /// sync with the bound store path and re-dispatches the component's raw
 /// 'change' ({ value: string }) as the SDK 'change' ({ value, kind }) payload.
 function bindGroupSelection(group, options, bindPath, ctx) {
+  const toGroupValue = (current) => {
+    const match = options.find((opt) => selectValueEquals(opt.value, current));
+    return match ? String(match.value.value) : '';
+  };
+  // A two_way bind writes through the group's `value` setter, which emits
+  // 'change'; it must write the same value as the sync below, so a store
+  // value no option carries never reaches the group.
+  registerTwoWayValueAdapter(group, toGroupValue);
   const syncChecked = () => {
     let current;
     try { current = ctx.store.read(bindPath); } catch { current = undefined; }
-    const match = options.find((opt) => selectValueEquals(opt.value, current));
-    group.setAttribute('value', match ? String(match.value.value) : '');
+    group.setAttribute('value', toGroupValue(current));
   };
   syncChecked();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, syncChecked));

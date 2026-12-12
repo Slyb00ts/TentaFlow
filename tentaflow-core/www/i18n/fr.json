@@ -2079,6 +2079,8 @@
     "registries": "Registres",
     "catalog": "Catalogue de services",
     "logout": "Déconnexion",
+    "sidebar_collapse": "Réduire la barre latérale",
+    "sidebar_expand": "Développer la barre latérale",
     "addons": "Addons",
     "users": "Utilisateurs",
     "access_keys": "Accès et clés API",
@@ -4271,6 +4273,7 @@
       "node_status_ready": "Nœuds prêts",
       "node_status_unsupported": "Nœuds non pris en charge",
       "node_status_init_error": "Nœuds en erreur",
+      "node_status_wire_rev_refused": "Nœuds refusant cette version du module",
       "node_status_unknown": "Nœuds inconnus",
       "instances_count": "{n} {n|instance|instances}"
     },
@@ -4456,7 +4459,13 @@
     "quick_added_toast": "« {host} » ajouté à la liste des autorisés"
   },
   "addon": {
-    "disabled": "Désactivé"
+    "disabled": "Désactivé",
+    "action_not_sent": "Le panneau se reconnecte - l'action n'a pas été envoyée.",
+    "edit_held": "Non enregistré - envoi dès le retour de la connexion",
+    "edit_not_saved": "La dernière modification n'a pas été enregistrée",
+    "action_failed": "L'action a échoué. Réessayez.",
+    "action_time_limit": "L'action a pris trop de temps et a été interrompue (erreur {code}).",
+    "action_failed_code": "L'action a échoué (erreur {code}). Réessayez."
   },
   "addon_toggle": {
     "enabling": "Activation…",
@@ -4464,6 +4473,10 @@
     "success_enabled": "Extension activée",
     "success_disabled": "Extension désactivée",
     "error": "Impossible de basculer l'extension"
+  },
+  "addon_wire_rev": {
+    "missing": "Ce module complémentaire a été créé pour une version antérieure de TentaFlow et ne peut pas s'exécuter ici : il ne déclare pas sa révision de format (requise : {expected}). Installez une mise à jour du module.",
+    "mismatch": "Ce module complémentaire utilise la révision de format {found}, mais ce nœud exige {expected}. Il ne sera pas démarré ; installez une version du module conçue pour ce nœud."
   },
   "addon_uninstall": {
     "confirm_title": "Désinstaller l'extension",
@@ -13013,10 +13026,6 @@
         "diff_now_optional": "le champ « {field} » n’est plus obligatoire",
         "diff_other": "Les changements par rapport à la version {version} ne touchent ni la liste des champs ni les champs obligatoires.",
         "same_as": "Le texte est identique à la version {version}.",
-        "impact_new": "la version {version} est créée.",
-        "impact_check": "Le serveur vérifie d’abord la compatibilité « {compat} » avec la version {version} ; il n’ajoute pas une version incompatible.",
-        "impact_topics": "{n|Le topic|Les topics} {topics} {n|vérifie|vérifient} alors les messages selon elle.",
-        "impact_no_topics": "Aucun topic n’utilise encore ce modèle.",
         "button": "Ajouter la version",
         "refused": "La version {version} n’a pas été ajoutée.",
         "refused_withdrawn": "Le modèle a été retiré - on ne lui ajoute plus de versions.",
@@ -19542,10 +19551,26 @@
     "bad_regex": "Expression régulière invalide",
     "folded_lines": "{n} {n|ligne|lignes}"
   },
+  "palette": {
+    "label": "Palette de commandes",
+    "placeholder": "Rechercher écrans, applications et commandes…",
+    "results_label": "Résultats",
+    "results_count": "{n} {n|résultat|résultats}",
+    "empty": "Aucun résultat",
+    "loading": "Recherche…",
+    "error": "La recherche a échoué",
+    "hint_move": "déplacer",
+    "hint_open": "ouvrir",
+    "hint_close": "fermer",
+    "section_navigation": "Aller à",
+    "section_commands": "Commandes",
+    "section_panel_commands": "Commandes du panneau",
+    "cmd_toggle_sidebar": "Réduire ou développer la barre latérale",
+    "cmd_language": "Langue : {lang}"
+  },
   "components": {
     "filter_chips_clear": "Effacer les filtres",
     "search_placeholder": "Rechercher…",
-    "command_palette_empty": "Aucun résultat",
     "addon_frame_title": "Interface de l’addon : {addon}",
     "addon_frame_loading": "Chargement de l’addon…",
     "addon_frame_no_source": "Aucune source pour le bundle d’interface",
@@ -21032,5 +21057,18 @@
       "vis_sees_own": "règle propre, à définir après la création",
       "vis_title": "Comment le pont voit les données envoyées à l'extérieur"
     }
+  },
+  "addon_perf": {
+    "title": "Temps des actions de l'extension",
+    "subtitle": "Panneau développeur : aller-retour de l'action et premier rendu",
+    "ack": "Aller-retour",
+    "render": "Jusqu'au rendu",
+    "ack_samples": "Échantillons aller-retour",
+    "render_samples": "Échantillons de rendu",
+    "pending": "En attente de rendu",
+    "reset": "Réinitialiser",
+    "local": "Action locale",
+    "local_samples": "Échantillons d'actions locales",
+    "first_interaction": "Première interaction"
   }
 }

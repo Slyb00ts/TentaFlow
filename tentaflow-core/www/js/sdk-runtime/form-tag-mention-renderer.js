@@ -29,6 +29,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  sameFieldsUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 
@@ -233,7 +236,7 @@ function renderTagInput(component, ctx) {
 // =============================================================================
 
 export const MENTIONINPUT_TAG = 0x0309;
-const MENTIONINPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
+const MENTIONINPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
 function renderMentionInput(component, ctx) {
   assertOnlyKnownFields(component.fields, MENTIONINPUT_FIELD_KEYS, 'MentionInput');
@@ -370,6 +373,7 @@ export function registerFormTagMentionRenderers() {
   if (!lookupComponentRenderer(TAGINPUT_TAG)) {
     registerComponentRenderer(TAGINPUT_TAG, renderTagInput);
   }
+  if (!lookupComponentUpdater(TAGINPUT_TAG)) registerComponentUpdater(TAGINPUT_TAG, sameFieldsUpdate);
   if (!lookupComponentRenderer(MENTIONINPUT_TAG)) {
     registerComponentRenderer(MENTIONINPUT_TAG, renderMentionInput);
   }

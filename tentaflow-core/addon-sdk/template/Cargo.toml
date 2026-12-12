@@ -1,6 +1,6 @@
 [package]
 name = "tentaflow-addon-template"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Przykladowy addon dla TentaFlow - szablon do tworzenia wlasnych addonow"
 

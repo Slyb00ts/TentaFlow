@@ -230,6 +230,20 @@ pub fn addon_toggle(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     let Some(prev) = enabled_old else {
         return Err(ProtocolError::not_found("addon nie istnieje"));
     };
+    // An addon that cannot start is refused before the flag flips, so it
+    // never shows as enabled while unstartable. A wire revision refusal keeps
+    // the stable prefix the dashboard localizes.
+    if payload.enabled && !prev {
+        if let Some(mgr) = ctx.state.addon_manager.as_ref() {
+            if let Err(e) = mgr.verify_wire_rev(&payload.addon_id) {
+                let message = match e.downcast_ref::<crate::addon::AddonWireRevRefused>() {
+                    Some(refused) => refused.to_string(),
+                    None => format!("addon cannot start: {e:#}"),
+                };
+                return Err(ProtocolError::new(ProtocolErrorCode::Conflict, message));
+            }
+        }
+    }
     let updated = repository::set_addon_enabled(&ctx.state.db, &payload.addon_id, payload.enabled)
         .map_err(db_err)?;
     if !updated {

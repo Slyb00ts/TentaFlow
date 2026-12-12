@@ -4,18 +4,23 @@
 // instances. Local actions run client-side; Backend actions emit `Action` to
 // the addon; Both emit Action AND apply an optimistic patch. Recursion limits
 // (depth ≤8, total steps ≤16, Sequence ≤8 items, no nested Sequence, no
-// cycles) are enforced by `Handler::validate()`.
+// cycles, list-op bounds) are enforced by `Handler::validate()`; state-root
+// rules (local writes, list ops included, only under `__draft` /
+// `__optimistic` / `__ui`, `include_state` only under `__ui`, optimistic ops
+// limited to set / delete / merge_map) by `Handler::validate_paths()`.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::control::CborMap;
 
-use super::bind::StatePath;
-use super::patch::PatchOp;
+use super::bind::{roots, BindRef, StatePath};
+use super::patch::{PatchOp, PatchOpKind};
 use super::tokens::ScrollBehavior;
-use super::validation::{StateCondition, ValidationRule};
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use super::validation::{StateCondition, ValidationRule, VALIDATION_MAX_RULES};
+use crate::protocol::wire_union::{count, UnionReader, UnionWriter};
 
 /// Total recursion depth limit (Confirm/Conditional/Debounce nesting). §10.3.
 pub const HANDLER_MAX_RECURSION_DEPTH: usize = 8;
@@ -25,6 +30,32 @@ pub const HANDLER_MAX_TOTAL_STEPS: usize = 16;
 pub const SEQUENCE_MAX_ITEMS: usize = 8;
 /// Maximum Debounce delay milliseconds. §10.3.
 pub const DEBOUNCE_MAX_MS: u32 = 5000;
+/// Maximum `include_state` paths of one Backend/Both handler. §10.3.
+pub const INCLUDE_STATE_MAX_PATHS: usize = 16;
+/// Most optimistic patch ops one Backend/Both handler carries.
+pub const OPTIMISTIC_MAX_OPS: usize = 64;
+/// Largest `max_len` of a `ListAdd` (elements of one client-side list). §10.3.
+pub const LIST_MAX_LEN: u32 = 256;
+
+wire_enum! {
+    /// Ordering lane the host runs a Backend/Both action on. Actions of one
+    /// user on one panel share a lane: `serial` runs them one after another,
+    /// `latest` keeps only the newest queued call of the same action and
+    /// supersedes an older one still running, `stream` is long work Core
+    /// delivers without holding the addon instance.
+    pub enum ActionLane {
+        Serial = 0 => "serial",
+        Latest = 1 => "latest",
+        Stream = 2 => "stream",
+    }
+}
+
+/// A handler without a `lane` key runs on the serial lane.
+impl Default for ActionLane {
+    fn default() -> Self {
+        Self::Serial
+    }
+}
 
 /// What happens after a Backend/Both action fails on the wire (§10.3).
 #[derive(Debug, Clone, PartialEq)]
@@ -34,86 +65,47 @@ pub enum FailurePolicy {
     Custom { action: LocalAction },
 }
 
+wire_union_meta! {
+    FailurePolicy => failure_policy {
+        Toast = 0 => "toast",
+        RevertOptimistic = 1 => "revert_optimistic",
+        Custom = 2 => "custom" { action = 1: "Inline<LocalAction>" },
+    }
+}
+
 impl<C> Encode<C> for FailurePolicy {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical: "action"(0x66..) > "kind"(0x64..). Emit kind first.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use failure_policy as k;
         match self {
-            FailurePolicy::Toast => {
-                e.map(1)?;
-                e.str("kind")?.str("toast")?;
-            }
-            FailurePolicy::RevertOptimistic => {
-                e.map(1)?;
-                e.str("kind")?.str("revert_optimistic")?;
-            }
-            FailurePolicy::Custom { action } => {
-                e.map(2)?;
-                e.str("kind")?.str("custom")?;
-                e.str("action")?;
-                action.encode(e, ctx)?;
+            Self::Toast => UnionWriter::new(e, k::Toast, 0)?.end(),
+            Self::RevertOptimistic => UnionWriter::new(e, k::RevertOptimistic, 0)?.end(),
+            Self::Custom { action } => {
+                let mut w = UnionWriter::new(e, k::Custom, 1)?;
+                w.field(k::Custom::action, action, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for FailurePolicy {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut action: Option<LocalAction> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "FailurePolicy", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "action" => {
-                    assert_no_dup_tstr(&action, "FailurePolicy", "action")?;
-                    action = Some(LocalAction::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown FailurePolicy key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("FailurePolicy missing kind"))?;
-        match kind.as_str() {
-            "toast" => {
-                if action.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "FailurePolicy.toast must not carry action",
-                    ));
-                }
-                Ok(FailurePolicy::Toast)
-            }
-            "revert_optimistic" => {
-                if action.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "FailurePolicy.revert_optimistic must not carry action",
-                    ));
-                }
-                Ok(FailurePolicy::RevertOptimistic)
-            }
-            "custom" => Ok(FailurePolicy::Custom {
-                action: action.ok_or_else(|| {
-                    minicbor::decode::Error::message("FailurePolicy.custom missing action")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown FailurePolicy.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use failure_policy as k;
+        let (mut r, disc) = UnionReader::begin(d, "FailurePolicy")?;
+        let v = match disc {
+            k::Toast => Self::Toast,
+            k::RevertOptimistic => Self::RevertOptimistic,
+            k::Custom => Self::Custom {
+                action: r.req(k::Custom::action, "action", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -180,615 +172,357 @@ pub enum LocalAction {
         else_branch: Option<Box<Handler>>,
     },
     Noop,
+    /// Adds the resolved `value` (a literal, a bound path or a record) to
+    /// the array at `path` unless the same element is already there. Two
+    /// maps that both carry a text `id` are the same element when their ids
+    /// are equal; any other two values when they are deeply equal. A path
+    /// that holds no array counts as empty. When the array would exceed
+    /// `max_len`, the oldest elements (from the start) are dropped. With
+    /// `select_path`, the element's selection id - its `id` for such a map,
+    /// else the value itself - is then written there too, also when it was
+    /// already present (open a tab and activate it), exactly what a `List`
+    /// with that `selected_path` reads. A null value, or a record whose `id`
+    /// field resolves to null, does nothing.
+    ListAdd {
+        path: StatePath,
+        value: BindRef,
+        max_len: u32,
+        select_path: Option<StatePath>,
+    },
+    /// Removes every element that is the same as the resolved `value` (as
+    /// in `ListAdd`) from the array at `path`. With `select_path`: when it
+    /// held the removed element's selection id, it moves to the selection id
+    /// of the element that took its place, else of the one before, and is
+    /// deleted when the array became empty (close the active tab).
+    ListRemove {
+        path: StatePath,
+        value: BindRef,
+        select_path: Option<StatePath>,
+    },
+    /// Moves the first element that is the same as the resolved `value` (as
+    /// in `ListAdd`) by `delta` positions in the array at `path`, clamped to
+    /// its ends. An absent element does nothing.
+    ListMove {
+        path: StatePath,
+        value: BindRef,
+        delta: i64,
+    },
+    /// Fires every `Debounce` of the panel still waiting for its timer now,
+    /// instead of after its delay (a save shortcut saving the pending edit).
+    /// A debounce that is not waiting is untouched.
+    FlushDebounce,
+}
+
+wire_union_meta! {
+    LocalAction => local_action {
+        ShowModal = 0 => "show_modal" { slot_id = 1: "tstr" },
+        HideModal = 1 => "hide_modal" { slot_id = 1: "tstr" },
+        ToggleSlot = 2 => "toggle_slot" { slot_id = 1: "tstr" },
+        SetState = 3 => "set_state" { path = 1: "StatePath", value = 2: "Value" },
+        DeleteState = 4 => "delete_state" { path = 1: "StatePath" },
+        Toggle = 5 => "toggle" { path = 1: "StatePath" },
+        Increment = 6 => "increment" { path = 1: "StatePath", delta = 2: "i64" },
+        Navigate = 7 => "navigate" { panel_id = 1: "tstr" },
+        Focus = 8 => "focus" { component_id = 1: "tstr" },
+        Scroll = 9 => "scroll" {
+            component_id = 1: "tstr",
+            behavior = 2: "Enum<ScrollBehavior>",
+        },
+        Copy = 10 => "copy" { value = 1: "tstr" },
+        Confirm = 11 => "confirm" {
+            title = 1: "tstr",
+            message = 2: "tstr",
+            destructive = 3: "bool",
+            then = 4: "Inline<Handler>",
+        },
+        Validate = 12 => "validate" {
+            field_component_id = 1: "tstr",
+            rules = 2: "Array<Inline<ValidationRule>>",
+            on_invalid = 3: "Inline<LocalAction>",
+        },
+        Debounce = 13 => "debounce" { ms = 1: "u32", then = 2: "Inline<Handler>" },
+        Sequence = 14 => "sequence" { steps = 1: "Array<Inline<Handler>>" },
+        Conditional = 15 => "conditional" {
+            when = 1: "Inline<StateCondition>",
+            then = 2: "Inline<Handler>",
+            else_branch = 3: "Option<Inline<Handler>>",
+        },
+        Noop = 16 => "noop",
+        ListAdd = 17 => "list_add" {
+            path = 1: "StatePath",
+            value = 2: "BindRef",
+            max_len = 3: "u32",
+            select_path = 4: "Option<StatePath>",
+        },
+        ListRemove = 18 => "list_remove" {
+            path = 1: "StatePath",
+            value = 2: "BindRef",
+            select_path = 3: "Option<StatePath>",
+        },
+        ListMove = 19 => "list_move" {
+            path = 1: "StatePath",
+            value = 2: "BindRef",
+            delta = 3: "i64",
+        },
+        FlushDebounce = 20 => "flush_debounce",
+    }
 }
 
 impl<C> Encode<C> for LocalAction {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+    ) -> Result<(), EncodeError<W::Error>> {
+        use local_action as k;
         match self {
-            LocalAction::ShowModal { slot_id } => {
-                emit_single_tstr(e, "show_modal", "slot_id", slot_id)?;
+            Self::ShowModal { slot_id } => {
+                let mut w = UnionWriter::new(e, k::ShowModal, 1)?;
+                w.field(k::ShowModal::slot_id, slot_id, ctx)?;
+                w.end()
             }
-            LocalAction::HideModal { slot_id } => {
-                emit_single_tstr(e, "hide_modal", "slot_id", slot_id)?;
+            Self::HideModal { slot_id } => {
+                let mut w = UnionWriter::new(e, k::HideModal, 1)?;
+                w.field(k::HideModal::slot_id, slot_id, ctx)?;
+                w.end()
             }
-            LocalAction::ToggleSlot { slot_id } => {
-                emit_single_tstr(e, "toggle_slot", "slot_id", slot_id)?;
+            Self::ToggleSlot { slot_id } => {
+                let mut w = UnionWriter::new(e, k::ToggleSlot, 1)?;
+                w.field(k::ToggleSlot::slot_id, slot_id, ctx)?;
+                w.end()
             }
-            LocalAction::SetState { path, value } => {
-                // Canonical: kind(0x64..) < path(0x64..) < value(0x65..).
-                e.map(3)?;
-                e.str("kind")?.str("set_state")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::SetState { path, value } => {
+                let mut w = UnionWriter::new(e, k::SetState, 2)?;
+                w.field(k::SetState::path, path, ctx)?
+                    .field(k::SetState::value, value, ctx)?;
+                w.end()
             }
-            LocalAction::DeleteState { path } => {
-                e.map(2)?;
-                e.str("kind")?.str("delete_state")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::DeleteState { path } => {
+                let mut w = UnionWriter::new(e, k::DeleteState, 1)?;
+                w.field(k::DeleteState::path, path, ctx)?;
+                w.end()
             }
-            LocalAction::Toggle { path } => {
-                e.map(2)?;
-                e.str("kind")?.str("toggle")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::Toggle { path } => {
+                let mut w = UnionWriter::new(e, k::Toggle, 1)?;
+                w.field(k::Toggle::path, path, ctx)?;
+                w.end()
             }
-            LocalAction::Increment { path, delta } => {
-                // Encoded keys with full byte prefix:
-                //   "kind"=0x64 6b.., "path"=0x64 70.., "delta"=0x65 64..
-                // Canonical sort: kind < path < delta.
-                e.map(3)?;
-                e.str("kind")?.str("increment")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                e.str("delta")?.i64(*delta)?;
+            Self::Increment { path, delta } => {
+                let mut w = UnionWriter::new(e, k::Increment, 2)?;
+                w.field(k::Increment::path, path, ctx)?
+                    .field(k::Increment::delta, delta, ctx)?;
+                w.end()
             }
-            LocalAction::Navigate { panel_id } => {
-                emit_single_tstr(e, "navigate", "panel_id", panel_id)?;
+            Self::Navigate { panel_id } => {
+                let mut w = UnionWriter::new(e, k::Navigate, 1)?;
+                w.field(k::Navigate::panel_id, panel_id, ctx)?;
+                w.end()
             }
-            LocalAction::Focus { component_id } => {
-                emit_single_tstr(e, "focus", "component_id", component_id)?;
+            Self::Focus { component_id } => {
+                let mut w = UnionWriter::new(e, k::Focus, 1)?;
+                w.field(k::Focus::component_id, component_id, ctx)?;
+                w.end()
             }
-            LocalAction::Scroll {
+            Self::Scroll {
                 component_id,
                 behavior,
             } => {
-                // Canonical: behavior(0x68..) > kind(0x64..) > component_id(0x6c..) - recheck:
-                //   "behavior"=0x68 ..; "kind"=0x64 ..; "component_id"=0x6c ..
-                // Order: kind(0x64) < behavior(0x68) < component_id(0x6c).
-                e.map(3)?;
-                e.str("kind")?.str("scroll")?;
-                e.str("behavior")?;
-                behavior.encode(e, ctx)?;
-                e.str("component_id")?.str(component_id)?;
+                let mut w = UnionWriter::new(e, k::Scroll, 2)?;
+                w.field(k::Scroll::component_id, component_id, ctx)?.field(
+                    k::Scroll::behavior,
+                    behavior,
+                    ctx,
+                )?;
+                w.end()
             }
-            LocalAction::Copy { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("copy")?;
-                e.str("value")?.str(value)?;
+            Self::Copy { value } => {
+                let mut w = UnionWriter::new(e, k::Copy, 1)?;
+                w.field(k::Copy::value, value, ctx)?;
+                w.end()
             }
-            LocalAction::Confirm {
+            Self::Confirm {
                 title,
                 message,
                 destructive,
                 then,
             } => {
-                // Keys: destructive(0x6b..), kind(0x64..), message(0x67..), then(0x64..), title(0x65..)
-                // Sort by full bytes:
-                //   "kind" 0x64 6b..
-                //   "then" 0x64 74..        ('t' > 'k' so kind < then)
-                //   "title" 0x65 74..
-                //   "message" 0x67 6d..
-                //   "destructive" 0x6b 64..
-                e.map(5)?;
-                e.str("kind")?.str("confirm")?;
-                e.str("then")?;
-                then.encode(e, ctx)?;
-                e.str("title")?.str(title)?;
-                e.str("message")?.str(message)?;
-                e.str("destructive")?.bool(*destructive)?;
+                let mut w = UnionWriter::new(e, k::Confirm, 4)?;
+                w.field(k::Confirm::title, title, ctx)?
+                    .field(k::Confirm::message, message, ctx)?
+                    .field(k::Confirm::destructive, destructive, ctx)?
+                    .field(k::Confirm::then, then, ctx)?;
+                w.end()
             }
-            LocalAction::Validate {
+            Self::Validate {
                 field_component_id,
                 rules,
                 on_invalid,
             } => {
-                // Keys: field_component_id(0x72..), kind(0x64..), on_invalid(0x6a..), rules(0x65..)
-                //   "kind" 0x64..
-                //   "rules" 0x65..
-                //   "on_invalid" 0x6a..
-                //   "field_component_id" 0x72..
-                e.map(4)?;
-                e.str("kind")?.str("validate")?;
-                e.str("rules")?;
-                e.array(rules.len() as u64)?;
-                for r in rules {
-                    r.encode(e, ctx)?;
-                }
-                e.str("on_invalid")?;
-                on_invalid.encode(e, ctx)?;
-                e.str("field_component_id")?.str(field_component_id)?;
+                let mut w = UnionWriter::new(e, k::Validate, 3)?;
+                w.field(k::Validate::field_component_id, field_component_id, ctx)?
+                    .field(k::Validate::rules, rules, ctx)?
+                    .field(k::Validate::on_invalid, on_invalid, ctx)?;
+                w.end()
             }
-            LocalAction::Debounce { ms, then } => {
-                // Keys: kind(0x64..), ms(0x62..), then(0x64..)
-                //   "ms" 0x62 6d 73          (header 0x62 - shortest)
-                //   "kind" 0x64..
-                //   "then" 0x64..
-                // → ms, kind, then.
-                e.map(3)?;
-                e.str("ms")?.u32(*ms)?;
-                e.str("kind")?.str("debounce")?;
-                e.str("then")?;
-                then.encode(e, ctx)?;
+            Self::Debounce { ms, then } => {
+                let mut w = UnionWriter::new(e, k::Debounce, 2)?;
+                w.field(k::Debounce::ms, ms, ctx)?
+                    .field(k::Debounce::then, then, ctx)?;
+                w.end()
             }
-            LocalAction::Sequence { steps } => {
-                // Keys: kind(0x64..), steps(0x65..)
-                e.map(2)?;
-                e.str("kind")?.str("sequence")?;
-                e.str("steps")?;
-                e.array(steps.len() as u64)?;
-                for s in steps {
-                    s.encode(e, ctx)?;
-                }
+            Self::Sequence { steps } => {
+                let mut w = UnionWriter::new(e, k::Sequence, 1)?;
+                w.field(k::Sequence::steps, steps, ctx)?;
+                w.end()
             }
-            LocalAction::Conditional {
+            Self::Conditional {
                 when,
                 then,
                 else_branch,
             } => {
-                // Keys: else(0x64..), kind(0x64..), then(0x64..), when(0x64..)
-                //   "else" 0x64 65 6c 73 65   ('e' < 'k', 't', 'w')
-                //   "kind" 0x64 6b ..
-                //   "then" 0x64 74 ..
-                //   "when" 0x64 77 ..
-                // → else, kind, then, when.
-                let n = if else_branch.is_some() { 4 } else { 3 };
-                e.map(n)?;
-                if let Some(eb) = else_branch {
-                    e.str("else")?;
-                    eb.encode(e, ctx)?;
-                }
-                e.str("kind")?.str("conditional")?;
-                e.str("then")?;
-                then.encode(e, ctx)?;
-                e.str("when")?;
-                when.encode(e, ctx)?;
+                let mut w =
+                    UnionWriter::new(e, k::Conditional, count(2, &[else_branch.is_some()]))?;
+                w.field(k::Conditional::when, when, ctx)?
+                    .field(k::Conditional::then, then, ctx)?
+                    .opt(k::Conditional::else_branch, else_branch, ctx)?;
+                w.end()
             }
-            LocalAction::Noop => {
-                e.map(1)?;
-                e.str("kind")?.str("noop")?;
+            Self::Noop => UnionWriter::new(e, k::Noop, 0)?.end(),
+            Self::ListAdd {
+                path,
+                value,
+                max_len,
+                select_path,
+            } => {
+                let mut w = UnionWriter::new(e, k::ListAdd, count(3, &[select_path.is_some()]))?;
+                w.field(k::ListAdd::path, path, ctx)?
+                    .field(k::ListAdd::value, value, ctx)?
+                    .field(k::ListAdd::max_len, max_len, ctx)?
+                    .opt(k::ListAdd::select_path, select_path, ctx)?;
+                w.end()
             }
+            Self::ListRemove {
+                path,
+                value,
+                select_path,
+            } => {
+                let mut w = UnionWriter::new(e, k::ListRemove, count(2, &[select_path.is_some()]))?;
+                w.field(k::ListRemove::path, path, ctx)?
+                    .field(k::ListRemove::value, value, ctx)?
+                    .opt(k::ListRemove::select_path, select_path, ctx)?;
+                w.end()
+            }
+            Self::ListMove { path, value, delta } => {
+                let mut w = UnionWriter::new(e, k::ListMove, 3)?;
+                w.field(k::ListMove::path, path, ctx)?
+                    .field(k::ListMove::value, value, ctx)?
+                    .field(k::ListMove::delta, delta, ctx)?;
+                w.end()
+            }
+            Self::FlushDebounce => UnionWriter::new(e, k::FlushDebounce, 0)?.end(),
         }
-        Ok(())
     }
 }
 
-fn emit_single_tstr<W: minicbor::encode::Write>(
-    e: &mut Encoder<W>,
-    kind: &str,
-    key: &str,
-    value: &str,
-) -> Result<(), minicbor::encode::Error<W::Error>> {
-    // 'key' name was chosen so that it sorts AFTER 'kind' canonically - we
-    // assert that statically by emitting kind first.
-    e.map(2)?;
-    e.str("kind")?.str(kind)?;
-    e.str(key)?.str(value)?;
-    Ok(())
-}
-
 impl<'b, C> Decode<'b, C> for LocalAction {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut slot_id: Option<String> = None;
-        let mut path: Option<StatePath> = None;
-        let mut value: Option<crate::protocol::value::Value> = None;
-        let mut delta: Option<i64> = None;
-        let mut panel_id: Option<String> = None;
-        let mut component_id: Option<String> = None;
-        let mut behavior: Option<ScrollBehavior> = None;
-        let mut copy_value: Option<String> = None;
-        let mut title: Option<String> = None;
-        let mut message: Option<String> = None;
-        let mut destructive: Option<bool> = None;
-        let mut then: Option<Box<Handler>> = None;
-        let mut field_component_id: Option<String> = None;
-        let mut rules: Option<Vec<ValidationRule>> = None;
-        let mut on_invalid: Option<Box<LocalAction>> = None;
-        let mut ms: Option<u32> = None;
-        let mut steps: Option<Vec<Handler>> = None;
-        let mut when_cond: Option<StateCondition> = None;
-        let mut else_branch: Option<Box<Handler>> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "LocalAction", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "slot_id" => {
-                    assert_no_dup_tstr(&slot_id, "LocalAction", "slot_id")?;
-                    slot_id = Some(d.str()?.to_string());
-                }
-                "path" => {
-                    assert_no_dup_tstr(&path, "LocalAction", "path")?;
-                    path = Some(StatePath::decode(d, ctx)?);
-                }
-                "value" => {
-                    if value.is_some() || copy_value.is_some() {
-                        return Err(minicbor::decode::Error::message(
-                            "LocalAction: duplicate key 'value'",
-                        ));
-                    }
-                    match kind.as_deref() {
-                        Some("copy") => copy_value = Some(d.str()?.to_string()),
-                        _ => {
-                            value = Some(crate::protocol::value::Value::decode(d, ctx)?);
-                        }
-                    }
-                }
-                "delta" => {
-                    assert_no_dup_tstr(&delta, "LocalAction", "delta")?;
-                    delta = Some(d.i64()?);
-                }
-                "panel_id" => {
-                    assert_no_dup_tstr(&panel_id, "LocalAction", "panel_id")?;
-                    panel_id = Some(d.str()?.to_string());
-                }
-                "component_id" => {
-                    assert_no_dup_tstr(&component_id, "LocalAction", "component_id")?;
-                    component_id = Some(d.str()?.to_string());
-                }
-                "behavior" => {
-                    assert_no_dup_tstr(&behavior, "LocalAction", "behavior")?;
-                    behavior = Some(ScrollBehavior::decode(d, ctx)?);
-                }
-                "title" => {
-                    assert_no_dup_tstr(&title, "LocalAction", "title")?;
-                    title = Some(d.str()?.to_string());
-                }
-                "message" => {
-                    assert_no_dup_tstr(&message, "LocalAction", "message")?;
-                    message = Some(d.str()?.to_string());
-                }
-                "destructive" => {
-                    assert_no_dup_tstr(&destructive, "LocalAction", "destructive")?;
-                    destructive = Some(d.bool()?);
-                }
-                "then" => {
-                    assert_no_dup_tstr(&then, "LocalAction", "then")?;
-                    then = Some(Box::new(Handler::decode(d, ctx)?));
-                }
-                "field_component_id" => {
-                    assert_no_dup_tstr(&field_component_id, "LocalAction", "field_component_id")?;
-                    field_component_id = Some(d.str()?.to_string());
-                }
-                "rules" => {
-                    assert_no_dup_tstr(&rules, "LocalAction", "rules")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(ValidationRule::decode(d, ctx)?);
-                    }
-                    rules = Some(v);
-                }
-                "on_invalid" => {
-                    assert_no_dup_tstr(&on_invalid, "LocalAction", "on_invalid")?;
-                    on_invalid = Some(Box::new(LocalAction::decode(d, ctx)?));
-                }
-                "ms" => {
-                    assert_no_dup_tstr(&ms, "LocalAction", "ms")?;
-                    ms = Some(d.u32()?);
-                }
-                "steps" => {
-                    assert_no_dup_tstr(&steps, "LocalAction", "steps")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(Handler::decode(d, ctx)?);
-                    }
-                    steps = Some(v);
-                }
-                "when" => {
-                    assert_no_dup_tstr(&when_cond, "LocalAction", "when")?;
-                    when_cond = Some(StateCondition::decode(d, ctx)?);
-                }
-                "else" => {
-                    assert_no_dup_tstr(&else_branch, "LocalAction", "else")?;
-                    else_branch = Some(Box::new(Handler::decode(d, ctx)?));
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown LocalAction key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("LocalAction missing kind"))?;
-        // Helper to assert only specified groups of fields are present.
-        // We define a compact closure with bool flags per slot.
-        struct Allow {
-            slot_id: bool,
-            path: bool,
-            value: bool,
-            delta: bool,
-            panel_id: bool,
-            component_id: bool,
-            behavior: bool,
-            copy_value: bool,
-            title: bool,
-            message: bool,
-            destructive: bool,
-            then: bool,
-            field_component_id: bool,
-            rules: bool,
-            on_invalid: bool,
-            ms: bool,
-            steps: bool,
-            when_cond: bool,
-            else_branch: bool,
-        }
-        let check_extras = |a: Allow| -> Result<(), minicbor::decode::Error> {
-            if !a.slot_id && slot_id.is_some()
-                || !a.path && path.is_some()
-                || !a.value && value.is_some()
-                || !a.delta && delta.is_some()
-                || !a.panel_id && panel_id.is_some()
-                || !a.component_id && component_id.is_some()
-                || !a.behavior && behavior.is_some()
-                || !a.copy_value && copy_value.is_some()
-                || !a.title && title.is_some()
-                || !a.message && message.is_some()
-                || !a.destructive && destructive.is_some()
-                || !a.then && then.is_some()
-                || !a.field_component_id && field_component_id.is_some()
-                || !a.rules && rules.is_some()
-                || !a.on_invalid && on_invalid.is_some()
-                || !a.ms && ms.is_some()
-                || !a.steps && steps.is_some()
-                || !a.when_cond && when_cond.is_some()
-                || !a.else_branch && else_branch.is_some()
-            {
-                return Err(minicbor::decode::Error::message(
-                    "LocalAction variant carries fields not allowed by its kind",
-                ));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use local_action as k;
+        let (mut r, disc) = UnionReader::begin(d, "LocalAction")?;
+        let v = match disc {
+            k::ShowModal => Self::ShowModal {
+                slot_id: r.req(k::ShowModal::slot_id, "slot_id", ctx)?,
+            },
+            k::HideModal => Self::HideModal {
+                slot_id: r.req(k::HideModal::slot_id, "slot_id", ctx)?,
+            },
+            k::ToggleSlot => Self::ToggleSlot {
+                slot_id: r.req(k::ToggleSlot::slot_id, "slot_id", ctx)?,
+            },
+            k::SetState => Self::SetState {
+                path: r.req(k::SetState::path, "path", ctx)?,
+                value: r.value(k::SetState::value, "value")?,
+            },
+            k::DeleteState => Self::DeleteState {
+                path: r.req(k::DeleteState::path, "path", ctx)?,
+            },
+            k::Toggle => Self::Toggle {
+                path: r.req(k::Toggle::path, "path", ctx)?,
+            },
+            k::Increment => Self::Increment {
+                path: r.req(k::Increment::path, "path", ctx)?,
+                delta: r.req(k::Increment::delta, "delta", ctx)?,
+            },
+            k::Navigate => Self::Navigate {
+                panel_id: r.req(k::Navigate::panel_id, "panel_id", ctx)?,
+            },
+            k::Focus => Self::Focus {
+                component_id: r.req(k::Focus::component_id, "component_id", ctx)?,
+            },
+            k::Scroll => Self::Scroll {
+                component_id: r.req(k::Scroll::component_id, "component_id", ctx)?,
+                behavior: r.req(k::Scroll::behavior, "behavior", ctx)?,
+            },
+            k::Copy => Self::Copy {
+                value: r.req(k::Copy::value, "value", ctx)?,
+            },
+            k::Confirm => Self::Confirm {
+                title: r.req(k::Confirm::title, "title", ctx)?,
+                message: r.req(k::Confirm::message, "message", ctx)?,
+                destructive: r.req(k::Confirm::destructive, "destructive", ctx)?,
+                then: r.req(k::Confirm::then, "then", ctx)?,
+            },
+            k::Validate => Self::Validate {
+                field_component_id: r.req(
+                    k::Validate::field_component_id,
+                    "field_component_id",
+                    ctx,
+                )?,
+                rules: r.req_list(k::Validate::rules, VALIDATION_MAX_RULES, "rules", ctx)?,
+                on_invalid: r.req(k::Validate::on_invalid, "on_invalid", ctx)?,
+            },
+            k::Debounce => Self::Debounce {
+                ms: r.req(k::Debounce::ms, "ms", ctx)?,
+                then: r.req(k::Debounce::then, "then", ctx)?,
+            },
+            k::Sequence => Self::Sequence {
+                steps: r.req_list(k::Sequence::steps, SEQUENCE_MAX_ITEMS, "steps", ctx)?,
+            },
+            k::Conditional => Self::Conditional {
+                when: r.req(k::Conditional::when, "when", ctx)?,
+                then: r.req(k::Conditional::then, "then", ctx)?,
+                else_branch: r.opt(k::Conditional::else_branch, ctx)?,
+            },
+            k::Noop => Self::Noop,
+            k::ListAdd => Self::ListAdd {
+                path: r.req(k::ListAdd::path, "path", ctx)?,
+                value: r.req(k::ListAdd::value, "value", ctx)?,
+                max_len: r.req(k::ListAdd::max_len, "max_len", ctx)?,
+                select_path: r.opt(k::ListAdd::select_path, ctx)?,
+            },
+            k::ListRemove => Self::ListRemove {
+                path: r.req(k::ListRemove::path, "path", ctx)?,
+                value: r.req(k::ListRemove::value, "value", ctx)?,
+                select_path: r.opt(k::ListRemove::select_path, ctx)?,
+            },
+            k::ListMove => Self::ListMove {
+                path: r.req(k::ListMove::path, "path", ctx)?,
+                value: r.req(k::ListMove::value, "value", ctx)?,
+                delta: r.req(k::ListMove::delta, "delta", ctx)?,
+            },
+            k::FlushDebounce => Self::FlushDebounce,
+            other => return Err(r.unknown_variant(other)),
         };
-        let none = Allow {
-            slot_id: false,
-            path: false,
-            value: false,
-            delta: false,
-            panel_id: false,
-            component_id: false,
-            behavior: false,
-            copy_value: false,
-            title: false,
-            message: false,
-            destructive: false,
-            then: false,
-            field_component_id: false,
-            rules: false,
-            on_invalid: false,
-            ms: false,
-            steps: false,
-            when_cond: false,
-            else_branch: false,
-        };
-        match kind.as_str() {
-            "show_modal" => {
-                check_extras(Allow {
-                    slot_id: true,
-                    ..none
-                })?;
-                Ok(LocalAction::ShowModal {
-                    slot_id: slot_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("show_modal missing slot_id")
-                    })?,
-                })
-            }
-            "hide_modal" => {
-                check_extras(Allow {
-                    slot_id: true,
-                    ..none
-                })?;
-                Ok(LocalAction::HideModal {
-                    slot_id: slot_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("hide_modal missing slot_id")
-                    })?,
-                })
-            }
-            "toggle_slot" => {
-                check_extras(Allow {
-                    slot_id: true,
-                    ..none
-                })?;
-                Ok(LocalAction::ToggleSlot {
-                    slot_id: slot_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("toggle_slot missing slot_id")
-                    })?,
-                })
-            }
-            "set_state" => {
-                check_extras(Allow {
-                    path: true,
-                    value: true,
-                    ..none
-                })?;
-                Ok(LocalAction::SetState {
-                    path: path.ok_or_else(|| {
-                        minicbor::decode::Error::message("set_state missing path")
-                    })?,
-                    value: value.ok_or_else(|| {
-                        minicbor::decode::Error::message("set_state missing value")
-                    })?,
-                })
-            }
-            "delete_state" => {
-                check_extras(Allow { path: true, ..none })?;
-                Ok(LocalAction::DeleteState {
-                    path: path.ok_or_else(|| {
-                        minicbor::decode::Error::message("delete_state missing path")
-                    })?,
-                })
-            }
-            "toggle" => {
-                check_extras(Allow { path: true, ..none })?;
-                Ok(LocalAction::Toggle {
-                    path: path
-                        .ok_or_else(|| minicbor::decode::Error::message("toggle missing path"))?,
-                })
-            }
-            "increment" => {
-                check_extras(Allow {
-                    path: true,
-                    delta: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Increment {
-                    path: path.ok_or_else(|| {
-                        minicbor::decode::Error::message("increment missing path")
-                    })?,
-                    delta: delta.ok_or_else(|| {
-                        minicbor::decode::Error::message("increment missing delta")
-                    })?,
-                })
-            }
-            "navigate" => {
-                check_extras(Allow {
-                    panel_id: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Navigate {
-                    panel_id: panel_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("navigate missing panel_id")
-                    })?,
-                })
-            }
-            "focus" => {
-                check_extras(Allow {
-                    component_id: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Focus {
-                    component_id: component_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("focus missing component_id")
-                    })?,
-                })
-            }
-            "scroll" => {
-                check_extras(Allow {
-                    component_id: true,
-                    behavior: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Scroll {
-                    component_id: component_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("scroll missing component_id")
-                    })?,
-                    behavior: behavior.ok_or_else(|| {
-                        minicbor::decode::Error::message("scroll missing behavior")
-                    })?,
-                })
-            }
-            "copy" => {
-                check_extras(Allow {
-                    copy_value: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Copy {
-                    value: copy_value
-                        .ok_or_else(|| minicbor::decode::Error::message("copy missing value"))?,
-                })
-            }
-            "confirm" => {
-                check_extras(Allow {
-                    title: true,
-                    message: true,
-                    destructive: true,
-                    then: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Confirm {
-                    title: title
-                        .ok_or_else(|| minicbor::decode::Error::message("confirm missing title"))?,
-                    message: message.ok_or_else(|| {
-                        minicbor::decode::Error::message("confirm missing message")
-                    })?,
-                    destructive: destructive.ok_or_else(|| {
-                        minicbor::decode::Error::message("confirm missing destructive")
-                    })?,
-                    then: then
-                        .ok_or_else(|| minicbor::decode::Error::message("confirm missing then"))?,
-                })
-            }
-            "validate" => {
-                check_extras(Allow {
-                    field_component_id: true,
-                    rules: true,
-                    on_invalid: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Validate {
-                    field_component_id: field_component_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("validate missing field_component_id")
-                    })?,
-                    rules: rules.ok_or_else(|| {
-                        minicbor::decode::Error::message("validate missing rules")
-                    })?,
-                    on_invalid: on_invalid.ok_or_else(|| {
-                        minicbor::decode::Error::message("validate missing on_invalid")
-                    })?,
-                })
-            }
-            "debounce" => {
-                check_extras(Allow {
-                    ms: true,
-                    then: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Debounce {
-                    ms: ms
-                        .ok_or_else(|| minicbor::decode::Error::message("debounce missing ms"))?,
-                    then: then
-                        .ok_or_else(|| minicbor::decode::Error::message("debounce missing then"))?,
-                })
-            }
-            "sequence" => {
-                check_extras(Allow {
-                    steps: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Sequence {
-                    steps: steps.ok_or_else(|| {
-                        minicbor::decode::Error::message("sequence missing steps")
-                    })?,
-                })
-            }
-            "conditional" => {
-                check_extras(Allow {
-                    when_cond: true,
-                    then: true,
-                    else_branch: true,
-                    ..none
-                })?;
-                Ok(LocalAction::Conditional {
-                    when: when_cond.ok_or_else(|| {
-                        minicbor::decode::Error::message("conditional missing when")
-                    })?,
-                    then: then.ok_or_else(|| {
-                        minicbor::decode::Error::message("conditional missing then")
-                    })?,
-                    else_branch,
-                })
-            }
-            "noop" => {
-                check_extras(none)?;
-                Ok(LocalAction::Noop)
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown LocalAction.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
 /// Top-level handler attached to a Component event (§10.3).
+///
+/// `include_state` lists `__ui` paths whose current values the client adds
+/// to the action's params (keyed by the path) when it sends the action - the
+/// only way client-owned view state reaches the addon. It is encoded only
+/// when non-empty.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Handler {
     Local(LocalAction),
@@ -797,198 +531,153 @@ pub enum Handler {
         params: CborMap,
         optimistic: Option<Vec<PatchOp>>,
         on_failure: FailurePolicy,
+        lane: ActionLane,
+        include_state: Vec<StatePath>,
     },
     Both {
         action_id: String,
         params: CborMap,
         optimistic: Vec<PatchOp>,
         on_failure: FailurePolicy,
+        lane: ActionLane,
+        include_state: Vec<StatePath>,
     },
 }
 
+wire_union_meta! {
+    Handler => handler {
+        Local = 0 => "local" { action = 1: "Inline<LocalAction>" },
+        Backend = 1 => "backend" {
+            action_id = 1: "tstr",
+            params = 2: "CborMap",
+            optimistic = 3: "Option<Array<Inline<PatchOp>>>",
+            on_failure = 4: "Inline<FailurePolicy>",
+            lane = 5: "Option<Enum<ActionLane>>" => "ActionLane::Serial",
+            include_state = 6: "Option<Array<StatePath>>" => "[]",
+        },
+        Both = 2 => "both" {
+            action_id = 1: "tstr",
+            params = 2: "CborMap",
+            optimistic = 3: "Array<Inline<PatchOp>>",
+            on_failure = 4: "Inline<FailurePolicy>",
+            lane = 5: "Option<Enum<ActionLane>>" => "ActionLane::Serial",
+            include_state = 6: "Option<Array<StatePath>>" => "[]",
+        },
+    }
+}
+
 impl<C> Encode<C> for Handler {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Keys across Handler variants:
-        //   "action"     (0x66..)
-        //   "action_id"  (0x69..)
-        //   "kind"       (0x64..)
-        //   "on_failure" (0x6a..)
-        //   "optimistic" (0x6a..)
-        //   "params"     (0x66..)
-        // Canonical bytewise:
-        //   "kind" (0x64..) <
-        //   "action" (0x66 61..) < "params" (0x66 70..) <
-        //   "action_id" (0x69..) <
-        //   "on_failure" (0x6a 6f..) < "optimistic" (0x6a 70..)
+    ) -> Result<(), EncodeError<W::Error>> {
+        use handler as k;
+        // `lane` is omitted for the serial default and `include_state` when
+        // empty, so a handler naming neither carries neither key.
         match self {
-            Handler::Local(action) => {
-                e.map(2)?;
-                e.str("kind")?.str("local")?;
-                e.str("action")?;
-                action.encode(e, ctx)?;
+            Self::Local(action) => {
+                let mut w = UnionWriter::new(e, k::Local, 1)?;
+                w.field(k::Local::action, action, ctx)?;
+                w.end()
             }
-            Handler::Backend {
+            Self::Backend {
                 action_id,
                 params,
                 optimistic,
                 on_failure,
+                lane,
+                include_state,
             } => {
-                let n = if optimistic.is_some() { 5 } else { 4 };
-                e.map(n)?;
-                e.str("kind")?.str("backend")?;
-                e.str("params")?;
-                params.encode(e, ctx)?;
-                e.str("action_id")?.str(action_id)?;
-                e.str("on_failure")?;
-                on_failure.encode(e, ctx)?;
-                if let Some(ops) = optimistic {
-                    e.str("optimistic")?;
-                    e.array(ops.len() as u64)?;
-                    for op in ops {
-                        op.encode(e, ctx)?;
-                    }
+                use k::Backend as f;
+                let serial = *lane == ActionLane::Serial;
+                let n = count(
+                    3,
+                    &[optimistic.is_some(), !serial, !include_state.is_empty()],
+                );
+                let mut w = UnionWriter::new(e, k::Backend, n)?;
+                w.field(f::action_id, action_id, ctx)?
+                    .field(f::params, params, ctx)?
+                    .opt(f::optimistic, optimistic, ctx)?
+                    .field(f::on_failure, on_failure, ctx)?;
+                if !serial {
+                    w.field(f::lane, lane, ctx)?;
                 }
+                if !include_state.is_empty() {
+                    w.field(f::include_state, include_state, ctx)?;
+                }
+                w.end()
             }
-            Handler::Both {
+            Self::Both {
                 action_id,
                 params,
                 optimistic,
                 on_failure,
+                lane,
+                include_state,
             } => {
-                e.map(5)?;
-                e.str("kind")?.str("both")?;
-                e.str("params")?;
-                params.encode(e, ctx)?;
-                e.str("action_id")?.str(action_id)?;
-                e.str("on_failure")?;
-                on_failure.encode(e, ctx)?;
-                e.str("optimistic")?;
-                e.array(optimistic.len() as u64)?;
-                for op in optimistic {
-                    op.encode(e, ctx)?;
+                use k::Both as f;
+                let serial = *lane == ActionLane::Serial;
+                let n = count(4, &[!serial, !include_state.is_empty()]);
+                let mut w = UnionWriter::new(e, k::Both, n)?;
+                w.field(f::action_id, action_id, ctx)?
+                    .field(f::params, params, ctx)?
+                    .field(f::optimistic, optimistic, ctx)?
+                    .field(f::on_failure, on_failure, ctx)?;
+                if !serial {
+                    w.field(f::lane, lane, ctx)?;
                 }
+                if !include_state.is_empty() {
+                    w.field(f::include_state, include_state, ctx)?;
+                }
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for Handler {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut local_action: Option<LocalAction> = None;
-        let mut action_id: Option<String> = None;
-        let mut params: Option<CborMap> = None;
-        let mut optimistic: Option<Vec<PatchOp>> = None;
-        let mut on_failure: Option<FailurePolicy> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "Handler", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "action" => {
-                    assert_no_dup_tstr(&local_action, "Handler", "action")?;
-                    local_action = Some(LocalAction::decode(d, ctx)?);
-                }
-                "action_id" => {
-                    assert_no_dup_tstr(&action_id, "Handler", "action_id")?;
-                    action_id = Some(d.str()?.to_string());
-                }
-                "params" => {
-                    assert_no_dup_tstr(&params, "Handler", "params")?;
-                    params = Some(CborMap::decode(d, ctx)?);
-                }
-                "optimistic" => {
-                    assert_no_dup_tstr(&optimistic, "Handler", "optimistic")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(PatchOp::decode(d, ctx)?);
-                    }
-                    optimistic = Some(v);
-                }
-                "on_failure" => {
-                    assert_no_dup_tstr(&on_failure, "Handler", "on_failure")?;
-                    on_failure = Some(FailurePolicy::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown Handler key: {other}"
-                    )))
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use handler as k;
+        let (mut r, disc) = UnionReader::begin(d, "Handler")?;
+        let v = match disc {
+            k::Local => Self::Local(r.req(k::Local::action, "action", ctx)?),
+            k::Backend => {
+                use k::Backend as f;
+                Self::Backend {
+                    action_id: r.req(f::action_id, "action_id", ctx)?,
+                    params: r.req(f::params, "params", ctx)?,
+                    optimistic: r.list(f::optimistic, OPTIMISTIC_MAX_OPS, ctx)?,
+                    on_failure: r.req(f::on_failure, "on_failure", ctx)?,
+                    lane: r.opt_or_default(f::lane, "lane", ctx)?,
+                    include_state: r.list_or_empty(
+                        f::include_state,
+                        INCLUDE_STATE_MAX_PATHS,
+                        "include_state",
+                        ctx,
+                    )?,
                 }
             }
-        }
-        let kind = kind.ok_or_else(|| minicbor::decode::Error::message("Handler missing kind"))?;
-        match kind.as_str() {
-            "local" => {
-                if action_id.is_some()
-                    || params.is_some()
-                    || optimistic.is_some()
-                    || on_failure.is_some()
-                {
-                    return Err(minicbor::decode::Error::message(
-                        "Handler.local must only carry action",
-                    ));
+            k::Both => {
+                use k::Both as f;
+                Self::Both {
+                    action_id: r.req(f::action_id, "action_id", ctx)?,
+                    params: r.req(f::params, "params", ctx)?,
+                    optimistic: r.req_list(f::optimistic, OPTIMISTIC_MAX_OPS, "optimistic", ctx)?,
+                    on_failure: r.req(f::on_failure, "on_failure", ctx)?,
+                    lane: r.opt_or_default(f::lane, "lane", ctx)?,
+                    include_state: r.list_or_empty(
+                        f::include_state,
+                        INCLUDE_STATE_MAX_PATHS,
+                        "include_state",
+                        ctx,
+                    )?,
                 }
-                Ok(Handler::Local(local_action.ok_or_else(|| {
-                    minicbor::decode::Error::message("Handler.local missing action")
-                })?))
             }
-            "backend" => {
-                if local_action.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "Handler.backend must not carry action",
-                    ));
-                }
-                Ok(Handler::Backend {
-                    action_id: action_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.backend missing action_id")
-                    })?,
-                    params: params.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.backend missing params")
-                    })?,
-                    optimistic,
-                    on_failure: on_failure.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.backend missing on_failure")
-                    })?,
-                })
-            }
-            "both" => {
-                if local_action.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "Handler.both must not carry action",
-                    ));
-                }
-                Ok(Handler::Both {
-                    action_id: action_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.both missing action_id")
-                    })?,
-                    params: params.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.both missing params")
-                    })?,
-                    optimistic: optimistic.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.both missing optimistic")
-                    })?,
-                    on_failure: on_failure.ok_or_else(|| {
-                        minicbor::decode::Error::message("Handler.both missing on_failure")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown Handler.kind: {other}"
-            ))),
-        }
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -1001,6 +690,10 @@ pub enum HandlerValidationError {
     NestedSequence,
     DebounceMsTooLarge,
     DebounceMsZero,
+    /// `ListAdd.max_len` outside `1..=LIST_MAX_LEN`.
+    ListMaxLen,
+    /// A list op whose `value` is not a literal, a bound path or a record.
+    ListValue,
 }
 
 impl core::fmt::Display for HandlerValidationError {
@@ -1027,6 +720,10 @@ impl core::fmt::Display for HandlerValidationError {
                 "Debounce.ms exceeds DEBOUNCE_MAX_MS ({DEBOUNCE_MAX_MS})"
             ),
             Self::DebounceMsZero => write!(f, "Debounce.ms must be > 0"),
+            Self::ListMaxLen => write!(f, "ListAdd.max_len must be 1..=LIST_MAX_LEN ({LIST_MAX_LEN})"),
+            Self::ListValue => {
+                write!(f, "a list op value must be a literal, a bound path or a record")
+            }
         }
     }
 }
@@ -1046,6 +743,219 @@ impl LocalAction {
     pub fn validate(&self) -> Result<(), HandlerValidationError> {
         let mut steps = 0usize;
         validate_local(self, 0, &mut steps, false)
+    }
+}
+
+/// Reasons `Handler::validate_paths` rejects a tree (§8.3, §10.3.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandlerPathError {
+    /// A SetState / DeleteState / Toggle / Increment path is empty or its
+    /// root is not one of [`super::bind::LOCAL_WRITABLE_ROOTS`].
+    LocalWriteOutsideLocalRoots,
+    /// An `include_state` path does not start with `__ui`.
+    IncludeStateOutsideUi,
+    /// More than [`INCLUDE_STATE_MAX_PATHS`] `include_state` paths.
+    IncludeStateTooMany,
+    /// An optimistic op other than set / delete / merge_map. Array ops and
+    /// increment are refused: the client reverts an optimistic edit by
+    /// restoring a snapshot of the touched path, which is only exact for
+    /// ops that replace or remove the value at that path.
+    OptimisticOpNotAllowed,
+    /// An optimistic op on an empty path or on a root the addon's own
+    /// StatePatch may not write either (`__system`, `__user`, `__ui`,
+    /// `__item`).
+    OptimisticPathReserved,
+}
+
+impl core::fmt::Display for HandlerPathError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::LocalWriteOutsideLocalRoots => write!(
+                f,
+                "local state writes must target __draft, __optimistic or __ui"
+            ),
+            Self::IncludeStateOutsideUi => write!(f, "include_state paths must start with __ui"),
+            Self::IncludeStateTooMany => write!(
+                f,
+                "include_state carries more than INCLUDE_STATE_MAX_PATHS ({INCLUDE_STATE_MAX_PATHS}) paths"
+            ),
+            Self::OptimisticOpNotAllowed => write!(
+                f,
+                "optimistic ops are limited to set, delete and merge_map"
+            ),
+            Self::OptimisticPathReserved => write!(
+                f,
+                "optimistic ops cannot target an empty path or __system, __user, __ui, __item"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for HandlerPathError {}
+
+/// Roots an optimistic op may not touch: the addon cannot write them with a
+/// StatePatch either, so a prediction of its answer never lands there.
+const OPTIMISTIC_FORBIDDEN_ROOTS: &[&str] = &[roots::SYSTEM, roots::USER, roots::UI, roots::ITEM];
+
+impl Handler {
+    /// Validate the state paths of the whole handler tree (nested Confirm,
+    /// Debounce, Sequence, Conditional, Validate.on_invalid and custom
+    /// failure actions included). Independent of [`Handler::validate`], which
+    /// checks size limits; Core runs both.
+    pub fn validate_paths(&self) -> Result<(), HandlerPathError> {
+        match self {
+            Handler::Local(action) => action.validate_paths(),
+            Handler::Backend {
+                optimistic,
+                on_failure,
+                include_state,
+                ..
+            } => {
+                check_include_state(include_state)?;
+                if let Some(ops) = optimistic {
+                    check_optimistic(ops)?;
+                }
+                check_failure_policy(on_failure)
+            }
+            Handler::Both {
+                optimistic,
+                on_failure,
+                include_state,
+                ..
+            } => {
+                check_include_state(include_state)?;
+                check_optimistic(optimistic)?;
+                check_failure_policy(on_failure)
+            }
+        }
+    }
+}
+
+impl LocalAction {
+    /// Wire discriminant of the variant (`local_action::SetState`, ...): the
+    /// key Core approves a local capability by, never a text kind.
+    pub fn discriminant(&self) -> u16 {
+        use local_action as k;
+        match self {
+            LocalAction::ShowModal { .. } => k::ShowModal,
+            LocalAction::HideModal { .. } => k::HideModal,
+            LocalAction::ToggleSlot { .. } => k::ToggleSlot,
+            LocalAction::SetState { .. } => k::SetState,
+            LocalAction::DeleteState { .. } => k::DeleteState,
+            LocalAction::Toggle { .. } => k::Toggle,
+            LocalAction::Increment { .. } => k::Increment,
+            LocalAction::Navigate { .. } => k::Navigate,
+            LocalAction::Focus { .. } => k::Focus,
+            LocalAction::Scroll { .. } => k::Scroll,
+            LocalAction::Copy { .. } => k::Copy,
+            LocalAction::Confirm { .. } => k::Confirm,
+            LocalAction::Validate { .. } => k::Validate,
+            LocalAction::Debounce { .. } => k::Debounce,
+            LocalAction::Sequence { .. } => k::Sequence,
+            LocalAction::Conditional { .. } => k::Conditional,
+            LocalAction::Noop => k::Noop,
+            LocalAction::ListAdd { .. } => k::ListAdd,
+            LocalAction::ListRemove { .. } => k::ListRemove,
+            LocalAction::ListMove { .. } => k::ListMove,
+            LocalAction::FlushDebounce => k::FlushDebounce,
+        }
+    }
+
+    /// Path rules of [`Handler::validate_paths`] for a stand-alone local
+    /// action (e.g. `SidebarItem.local_action`).
+    pub fn validate_paths(&self) -> Result<(), HandlerPathError> {
+        match self {
+            LocalAction::SetState { path, .. }
+            | LocalAction::DeleteState { path }
+            | LocalAction::Toggle { path }
+            | LocalAction::Increment { path, .. } => {
+                if path.is_locally_writable() {
+                    Ok(())
+                } else {
+                    Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+                }
+            }
+            LocalAction::ListAdd {
+                path, select_path, ..
+            }
+            | LocalAction::ListRemove {
+                path, select_path, ..
+            } => {
+                let writable = path.is_locally_writable()
+                    && select_path
+                        .as_ref()
+                        .is_none_or(StatePath::is_locally_writable);
+                if writable {
+                    Ok(())
+                } else {
+                    Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+                }
+            }
+            LocalAction::ListMove { path, .. } => {
+                if path.is_locally_writable() {
+                    Ok(())
+                } else {
+                    Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+                }
+            }
+            LocalAction::ShowModal { .. }
+            | LocalAction::HideModal { .. }
+            | LocalAction::ToggleSlot { .. }
+            | LocalAction::Navigate { .. }
+            | LocalAction::Focus { .. }
+            | LocalAction::Scroll { .. }
+            | LocalAction::Copy { .. }
+            | LocalAction::Noop
+            | LocalAction::FlushDebounce => Ok(()),
+            LocalAction::Confirm { then, .. } | LocalAction::Debounce { then, .. } => {
+                then.validate_paths()
+            }
+            LocalAction::Validate { on_invalid, .. } => on_invalid.validate_paths(),
+            LocalAction::Sequence { steps } => steps.iter().try_for_each(Handler::validate_paths),
+            LocalAction::Conditional {
+                then, else_branch, ..
+            } => {
+                then.validate_paths()?;
+                match else_branch {
+                    Some(eb) => eb.validate_paths(),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+fn check_include_state(paths: &[StatePath]) -> Result<(), HandlerPathError> {
+    if paths.len() > INCLUDE_STATE_MAX_PATHS {
+        return Err(HandlerPathError::IncludeStateTooMany);
+    }
+    if paths.iter().all(|p| p.root_key() == Some(roots::UI)) {
+        Ok(())
+    } else {
+        Err(HandlerPathError::IncludeStateOutsideUi)
+    }
+}
+
+fn check_optimistic(ops: &[PatchOp]) -> Result<(), HandlerPathError> {
+    for op in ops {
+        if !matches!(
+            op.op,
+            PatchOpKind::Set { .. } | PatchOpKind::Delete | PatchOpKind::MergeMap { .. }
+        ) {
+            return Err(HandlerPathError::OptimisticOpNotAllowed);
+        }
+        match op.path.root_key() {
+            Some(root) if !OPTIMISTIC_FORBIDDEN_ROOTS.contains(&root) => {}
+            _ => return Err(HandlerPathError::OptimisticPathReserved),
+        }
+    }
+    Ok(())
+}
+
+fn check_failure_policy(policy: &FailurePolicy) -> Result<(), HandlerPathError> {
+    match policy {
+        FailurePolicy::Custom { action } => action.validate_paths(),
+        FailurePolicy::Toast | FailurePolicy::RevertOptimistic => Ok(()),
     }
 }
 
@@ -1080,6 +990,13 @@ fn validate_handler(
     }
 }
 
+fn check_list_value(value: &BindRef) -> Result<(), HandlerValidationError> {
+    match value {
+        BindRef::Literal(_) | BindRef::Bound(_) | BindRef::Record { .. } => Ok(()),
+        _ => Err(HandlerValidationError::ListValue),
+    }
+}
+
 fn validate_local(
     a: &LocalAction,
     depth: usize,
@@ -1105,7 +1022,17 @@ fn validate_local(
         | LocalAction::Focus { .. }
         | LocalAction::Scroll { .. }
         | LocalAction::Copy { .. }
-        | LocalAction::Noop => Ok(()),
+        | LocalAction::Noop
+        | LocalAction::FlushDebounce => Ok(()),
+        LocalAction::ListAdd { value, max_len, .. } => {
+            if *max_len == 0 || *max_len > LIST_MAX_LEN {
+                return Err(HandlerValidationError::ListMaxLen);
+            }
+            check_list_value(value)
+        }
+        LocalAction::ListRemove { value, .. } | LocalAction::ListMove { value, .. } => {
+            check_list_value(value)
+        }
         LocalAction::Confirm { then, .. } => {
             validate_handler(then, depth + 1, steps, inside_sequence)
         }
@@ -1149,6 +1076,8 @@ fn validate_local(
 mod tests {
     use super::*;
     use crate::protocol::ui::bind::{PathSegment, StatePath};
+    use crate::protocol::ui::validation::StateCondition;
+    use crate::protocol::value::Value;
 
     fn rt<T>(v: T)
     where
@@ -1169,6 +1098,7 @@ mod tests {
             slot_id: "x".into(),
         });
         rt(LocalAction::Noop);
+        rt(LocalAction::FlushDebounce);
         rt(LocalAction::Increment {
             path: StatePath::new(vec![PathSegment::Key("__draft".into())]),
             delta: -1,
@@ -1191,7 +1121,46 @@ mod tests {
             params: CborMap::default(),
             optimistic: Some(vec![]),
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         });
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn minimal_backend(lane: ActionLane) -> Handler {
+        Handler::Backend {
+            action_id: "a".into(),
+            params: CborMap::default(),
+            optimistic: None,
+            on_failure: FailurePolicy::Toast,
+            lane,
+            include_state: Vec::new(),
+        }
+    }
+
+    /// `{0: backend, 1: "a", 2: {}, 4: {0: toast}}`: a serial lane has no key.
+    const BACKEND_WITHOUT_LANE_HEX: &str = "a4000101616102a004a10000";
+
+    #[test]
+    fn serial_lane_is_omitted_and_other_lanes_take_key_5() {
+        let bytes = minicbor::to_vec(minimal_backend(ActionLane::Serial)).unwrap();
+        assert_eq!(hex(&bytes), BACKEND_WITHOUT_LANE_HEX);
+        let h: Handler = minicbor::decode(&unhex(BACKEND_WITHOUT_LANE_HEX)).unwrap();
+        assert_eq!(h, minimal_backend(ActionLane::Serial));
+        let bytes = minicbor::to_vec(minimal_backend(ActionLane::Latest)).unwrap();
+        assert_eq!(hex(&bytes), "a5000101616102a004a100000501");
+        rt(minimal_backend(ActionLane::Latest));
+        rt(minimal_backend(ActionLane::Stream));
     }
 
     #[test]
@@ -1203,6 +1172,8 @@ mod tests {
             on_failure: FailurePolicy::Custom {
                 action: LocalAction::Noop,
             },
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         });
     }
 
@@ -1217,6 +1188,8 @@ mod tests {
                 params: CborMap::default(),
                 optimistic: None,
                 on_failure: FailurePolicy::RevertOptimistic,
+                lane: ActionLane::Serial,
+                include_state: Vec::new(),
             }),
         }));
     }
@@ -1348,5 +1321,339 @@ mod tests {
             result,
             Err(HandlerValidationError::DepthExceeded) | Err(HandlerValidationError::StepsExceeded)
         ));
+    }
+
+    fn key(k: &str) -> PathSegment {
+        PathSegment::Key(k.into())
+    }
+
+    fn path(keys: &[&str]) -> StatePath {
+        StatePath::new(keys.iter().map(|k| key(k)).collect())
+    }
+
+    fn backend_with_state(include_state: Vec<StatePath>) -> Handler {
+        Handler::Backend {
+            action_id: "a".into(),
+            params: CborMap::default(),
+            optimistic: None,
+            on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state,
+        }
+    }
+
+    #[test]
+    fn include_state_is_last_key_and_roundtrips() {
+        let h = backend_with_state(vec![path(&["__ui", "tab"])]);
+        let bytes = minicbor::to_vec(&h).unwrap();
+        // The map grows to 5 entries and `include_state` is key 6, last.
+        let body = &BACKEND_WITHOUT_LANE_HEX[2..];
+        let path_hex = hex(&minicbor::to_vec(path(&["__ui", "tab"])).unwrap());
+        assert_eq!(hex(&bytes), format!("a5{body}0681{path_hex}"));
+        rt(h);
+        rt(Handler::Both {
+            action_id: "s".into(),
+            params: CborMap::default(),
+            optimistic: vec![],
+            on_failure: FailurePolicy::RevertOptimistic,
+            lane: ActionLane::Latest,
+            include_state: vec![path(&["__ui", "a"]), path(&["__ui", "b"])],
+        });
+    }
+
+    #[test]
+    fn include_state_over_limit_is_rejected_on_decode() {
+        let mut bytes = Vec::new();
+        let mut e = minicbor::Encoder::new(&mut bytes);
+        use handler::Backend as k;
+        e.map(5)
+            .unwrap()
+            .u8(0)
+            .unwrap()
+            .u16(handler::Backend)
+            .unwrap();
+        e.u8(k::action_id).unwrap().str("a").unwrap();
+        e.u8(k::params).unwrap().map(0).unwrap();
+        e.u8(k::on_failure).unwrap();
+        FailurePolicy::Toast.encode(&mut e, &mut ()).unwrap();
+        e.u8(k::include_state).unwrap();
+        e.array(INCLUDE_STATE_MAX_PATHS as u64 + 1).unwrap();
+        for _ in 0..=INCLUDE_STATE_MAX_PATHS {
+            path(&["__ui"]).encode(&mut e, &mut ()).unwrap();
+        }
+        assert!(minicbor::decode::<Handler>(&bytes).is_err());
+    }
+
+    fn set_state(p: StatePath) -> Handler {
+        Handler::Local(LocalAction::SetState {
+            path: p,
+            value: crate::protocol::value::Value::Bool(true),
+        })
+    }
+
+    #[test]
+    fn local_writes_allowed_only_under_local_roots() {
+        for root in ["__draft", "__optimistic", "__ui"] {
+            assert_eq!(set_state(path(&[root, "x"])).validate_paths(), Ok(()));
+        }
+        for root in [
+            "__committed",
+            "__system",
+            "__user",
+            "__item",
+            "notes",
+            "__ui.x",
+        ] {
+            assert_eq!(
+                set_state(path(&[root, "x"])).validate_paths(),
+                Err(HandlerPathError::LocalWriteOutsideLocalRoots),
+                "{root}"
+            );
+        }
+        assert_eq!(
+            set_state(StatePath::default()).validate_paths(),
+            Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+        );
+        let toggle = Handler::Local(LocalAction::Toggle {
+            path: StatePath::new(vec![PathSegment::Index(0)]),
+        });
+        assert_eq!(
+            toggle.validate_paths(),
+            Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+        );
+    }
+
+    #[test]
+    fn local_write_rule_reaches_nested_handlers() {
+        let bad = set_state(path(&["notes", "x"]));
+        let nested = [
+            Handler::Local(LocalAction::Confirm {
+                title: "t".into(),
+                message: "m".into(),
+                destructive: false,
+                then: Box::new(bad.clone()),
+            }),
+            Handler::Local(LocalAction::Sequence {
+                steps: vec![Handler::Local(LocalAction::Noop), bad.clone()],
+            }),
+            Handler::Local(LocalAction::Conditional {
+                when: StateCondition::IsTruthy {
+                    path: path(&["notes"]),
+                },
+                then: Box::new(Handler::Local(LocalAction::Noop)),
+                else_branch: Some(Box::new(bad.clone())),
+            }),
+            Handler::Local(LocalAction::Debounce {
+                ms: 100,
+                then: Box::new(bad),
+            }),
+            Handler::Local(LocalAction::Validate {
+                field_component_id: "f".into(),
+                rules: vec![],
+                on_invalid: Box::new(LocalAction::DeleteState {
+                    path: path(&["notes"]),
+                }),
+            }),
+            Handler::Backend {
+                action_id: "a".into(),
+                params: CborMap::default(),
+                optimistic: None,
+                on_failure: FailurePolicy::Custom {
+                    action: LocalAction::Increment {
+                        path: path(&["count"]),
+                        delta: 1,
+                    },
+                },
+                lane: ActionLane::Serial,
+                include_state: Vec::new(),
+            },
+        ];
+        for h in nested {
+            assert_eq!(
+                h.validate_paths(),
+                Err(HandlerPathError::LocalWriteOutsideLocalRoots),
+                "{h:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn include_state_only_names_ui_paths() {
+        assert_eq!(
+            backend_with_state(vec![path(&["__ui", "tab"]), path(&["__ui"])]).validate_paths(),
+            Ok(())
+        );
+        for bad in [
+            path(&["__draft", "x"]),
+            path(&["notes"]),
+            path(&["x", "__ui"]),
+            StatePath::default(),
+        ] {
+            assert_eq!(
+                backend_with_state(vec![bad.clone()]).validate_paths(),
+                Err(HandlerPathError::IncludeStateOutsideUi),
+                "{bad:?}"
+            );
+        }
+        let too_many = vec![path(&["__ui"]); INCLUDE_STATE_MAX_PATHS + 1];
+        assert_eq!(
+            backend_with_state(too_many).validate_paths(),
+            Err(HandlerPathError::IncludeStateTooMany)
+        );
+    }
+
+    fn both_with(op: PatchOpKind, p: StatePath) -> Handler {
+        Handler::Both {
+            action_id: "a".into(),
+            params: CborMap::default(),
+            optimistic: vec![PatchOp { path: p, op }],
+            on_failure: FailurePolicy::RevertOptimistic,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn optimistic_ops_limited_to_set_delete_merge_map() {
+        let target = path(&["notes", "n1", "title"]);
+        for ok in [
+            PatchOpKind::Set {
+                value: Value::Text("x".into()),
+            },
+            PatchOpKind::Delete,
+            PatchOpKind::MergeMap {
+                value: CborMap::default(),
+            },
+        ] {
+            assert_eq!(both_with(ok, target.clone()).validate_paths(), Ok(()));
+        }
+        for bad in [
+            PatchOpKind::AppendArray { value: Value::Null },
+            PatchOpKind::PrependArray { value: Value::Null },
+            PatchOpKind::InsertArray {
+                index: 0,
+                value: Value::Null,
+            },
+            PatchOpKind::RemoveArray { index: 0 },
+            PatchOpKind::Increment { delta: 1 },
+        ] {
+            assert_eq!(
+                both_with(bad, target.clone()).validate_paths(),
+                Err(HandlerPathError::OptimisticOpNotAllowed)
+            );
+        }
+        for root in ["__ui", "__system", "__user", "__item"] {
+            assert_eq!(
+                both_with(PatchOpKind::Delete, path(&[root, "x"])).validate_paths(),
+                Err(HandlerPathError::OptimisticPathReserved),
+                "{root}"
+            );
+        }
+    }
+
+    fn tab_value() -> BindRef {
+        BindRef::Bound(path(&["__item", "id"]))
+    }
+
+    fn list_add(select: Option<StatePath>) -> LocalAction {
+        LocalAction::ListAdd {
+            path: path(&["__ui", "tabs"]),
+            value: tab_value(),
+            max_len: 12,
+            select_path: select,
+        }
+    }
+
+    /// FlushDebounce is the unit map `{0: 20}`.
+    #[test]
+    fn list_op_golden_bytes() {
+        assert_eq!(
+            hex(&minicbor::to_vec(&LocalAction::FlushDebounce).unwrap()),
+            "a10014"
+        );
+        // {0: list_add, 1: [], 2: {0: literal, 1: "a"}, 3: 2}
+        let a = LocalAction::ListAdd {
+            path: StatePath::default(),
+            value: BindRef::Literal(Value::Text("a".into())),
+            max_len: 2,
+            select_path: None,
+        };
+        assert_eq!(
+            hex(&minicbor::to_vec(&a).unwrap()),
+            "a40011018002a200000161610302"
+        );
+        // {0: list_move, 1: [], 2: {0: literal, 1: "a"}, 3: 1}
+        let m = LocalAction::ListMove {
+            path: StatePath::default(),
+            value: BindRef::Literal(Value::Text("a".into())),
+            delta: 1,
+        };
+        assert_eq!(
+            hex(&minicbor::to_vec(&m).unwrap()),
+            "a40013018002a200000161610301"
+        );
+    }
+
+    #[test]
+    fn list_ops_limits_and_paths() {
+        assert_eq!(list_add(None).validate(), Ok(()));
+        for max_len in [0, LIST_MAX_LEN + 1] {
+            let a = LocalAction::ListAdd {
+                path: path(&["__ui", "tabs"]),
+                value: tab_value(),
+                max_len,
+                select_path: None,
+            };
+            assert_eq!(a.validate(), Err(HandlerValidationError::ListMaxLen));
+        }
+        let counted = LocalAction::ListRemove {
+            path: path(&["__ui", "tabs"]),
+            value: BindRef::CollectionCount {
+                collection_id: "n".into(),
+                conditions: vec![],
+            },
+            select_path: None,
+        };
+        assert_eq!(counted.validate(), Err(HandlerValidationError::ListValue));
+        // A record builds the element from a bound id and fixed fields.
+        let tab = LocalAction::ListAdd {
+            path: path(&["__ui", "tabs"]),
+            value: BindRef::Record {
+                fields: vec![
+                    crate::protocol::ui::inline::RecordField {
+                        name: "id".into(),
+                        value: tab_value(),
+                    },
+                    crate::protocol::ui::inline::RecordField {
+                        name: "kind".into(),
+                        value: BindRef::Literal(Value::Text("note".into())),
+                    },
+                ],
+            },
+            max_len: 12,
+            select_path: Some(path(&["__ui", "active_tab"])),
+        };
+        assert_eq!(tab.validate(), Ok(()));
+        let bytes = minicbor::to_vec(&tab).unwrap();
+        assert_eq!(minicbor::decode::<LocalAction>(&bytes).unwrap(), tab);
+
+        assert_eq!(
+            list_add(Some(path(&["__ui", "active"]))).validate_paths(),
+            Ok(())
+        );
+        assert_eq!(
+            list_add(Some(path(&["active"]))).validate_paths(),
+            Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+        );
+        let outside = LocalAction::ListMove {
+            path: path(&["tabs"]),
+            value: tab_value(),
+            delta: 1,
+        };
+        assert_eq!(
+            outside.validate_paths(),
+            Err(HandlerPathError::LocalWriteOutsideLocalRoots)
+        );
+        assert_eq!(list_add(None).discriminant(), local_action::ListAdd);
     }
 }

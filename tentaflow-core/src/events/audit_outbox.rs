@@ -173,7 +173,8 @@ fn defer(events_pool: &DbPool, id: i64, attempts: i64, error: &str) -> Result<()
 
 /// Exponential, capped. Computed from the attempt count stored in the row, so
 /// the schedule survives a restart instead of resetting to "immediately".
-fn backoff_seconds(attempts: i64) -> i64 {
+/// Shared with `addon_audit_outbox`.
+pub(super) fn backoff_seconds(attempts: i64) -> i64 {
     let shift = attempts.clamp(1, 16) - 1;
     BASE_BACKOFF_SECONDS
         .saturating_mul(1i64 << shift)

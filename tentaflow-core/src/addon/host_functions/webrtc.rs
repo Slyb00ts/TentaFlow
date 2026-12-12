@@ -22,8 +22,8 @@ use tentaflow_hardware::webrtc::{
 };
 use tentaflow_sdk_spec::{
     WebRtcCloseInput, WebRtcConnectInput, WebRtcConnectOutput, WebRtcDrainInput,
-    WebRtcDrainOutputRef, WebRtcMessage, WebRtcSendInput, WebRtcSetAnswerInput, WebRtcStateInput,
-    WebRtcStateOutput, WebRtcStatusOutput,
+    WebRtcDrainOutputRef, WebRtcMessage, WebRtcPeerState, WebRtcSendInput, WebRtcSetAnswerInput,
+    WebRtcStateInput, WebRtcStateOutput, WebRtcStatusOutput,
 };
 
 use super::abi_helpers::PayloadKind;
@@ -117,6 +117,17 @@ fn audit(
         result,
         reason,
     );
+}
+
+fn wire_peer_state(state: ChannelState) -> WebRtcPeerState {
+    match state {
+        ChannelState::New => WebRtcPeerState::New,
+        ChannelState::Connecting => WebRtcPeerState::Connecting,
+        ChannelState::Connected => WebRtcPeerState::Connected,
+        ChannelState::Disconnected => WebRtcPeerState::Disconnected,
+        ChannelState::Failed => WebRtcPeerState::Failed,
+        ChannelState::Closed => WebRtcPeerState::Closed,
+    }
 }
 
 fn to_message(m: DcInbound) -> WebRtcMessage {
@@ -508,7 +519,7 @@ pub fn webrtc_state_v1(
 
     let queue_len = run_async(async { entry.chan.queue_len().await }) as u32;
     let out = WebRtcStateOutput {
-        peer_state: entry.chan.state().as_str().to_string(),
+        peer_state: wire_peer_state(entry.chan.state()),
         dc_open: entry.chan.dc_open(),
         dropped_count: entry.chan.dropped_count(),
         queue_len,
@@ -659,7 +670,11 @@ pub fn webrtc_drain_v1(
         if remaining > 0 {
             // A backlog left behind by the drain budget: the addon will only see
             // it next tick, so it is latency the robot did not cause.
-            crate::services::pipeline_rate::note("webrtc.drain_left_behind", &addon_id, remaining as u64);
+            crate::services::pipeline_rate::note(
+                "webrtc.drain_left_behind",
+                &addon_id,
+                remaining as u64,
+            );
         }
         ops.dropped_count = entry.chan.dropped_count();
         ops.queue_len = remaining as u32;
@@ -784,6 +799,9 @@ mod tests {
     #[test]
     fn route_source_is_the_address_the_kernel_sends_from() {
         // Loopback is always routable and is answered from itself.
-        assert_eq!(route_source_ipv4(Ipv4Addr::LOCALHOST), Some(Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            route_source_ipv4(Ipv4Addr::LOCALHOST),
+            Some(Ipv4Addr::LOCALHOST)
+        );
     }
 }

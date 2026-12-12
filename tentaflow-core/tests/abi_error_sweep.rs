@@ -413,22 +413,22 @@ fn trigger_camera_vendor_unsupported_via_camera_add() {
         memory_limit: 16 * 1024 * 1024,
         router: None,
         oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     };
 
-    // A vendor outside the addable whitelist must reject with
+    // A known vendor outside the addable set (a WebRTC camera is created by the
+    // phone pairing, never by an addon) must reject with
     // CameraVendorUnsupported before any other validation runs.
     let input = tentaflow_sdk_spec::CameraAddInput {
         display_name: "Test cam".to_string(),
-        vendor: "made_up_vendor".to_string(),
+        vendor: tentaflow_sdk_spec::CameraVendor::Webrtc,
         url: "http://example.com/stream".to_string(),
         target_fps: Some(15),
         analysis_fps: Some(10),
         resolution_width: None,
         resolution_height: None,
-        retention_class: Some("C".to_string()),
+        retention_class: Some(tentaflow_sdk_spec::RetentionClass::C),
         profile: Some("default".to_string()),
         credentials_b64: None,
         onvif_profile_token: None,
@@ -439,7 +439,7 @@ fn trigger_camera_vendor_unsupported_via_camera_add() {
     assert_eq!(
         rc,
         AbiError::CameraVendorUnsupported.as_i32(),
-        "camera_add with an unknown vendor must return CameraVendorUnsupported (14), got {rc}"
+        "camera_add with a non-addable vendor must return CameraVendorUnsupported (14), got {rc}"
     );
 }
 
@@ -482,7 +482,6 @@ fn camera_add_permission_check_precedes_payload_decode() {
         memory_limit: 16 * 1024 * 1024,
         router: None,
         oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     };

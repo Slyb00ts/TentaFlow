@@ -1,20 +1,26 @@
 // =============================================================================
 // Plik: addon/host_functions/web_research.rs
 // Opis: Addon host function for the Core web research service: search, read URL
-//       and read search results through one JSON ABI.
+//       and read search results. The ABI is the typed CBOR of
+//       `tentaflow_sdk_spec::protocol::web_research`; the service keeps its own
+//       types, converted here.
 // =============================================================================
 
-use super::abi_helpers::{enforce_payload_size, write_output_with_retry_semantics, PayloadKind};
-use super::{
-    audit_log_with_risk, check_permission, get_memory, read_guest_bytes, AddonState, WasmCaller,
-};
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::{read_input_cbor, write_cbor_capped};
+use super::{audit_log_with_risk, check_permission, get_memory, AddonState, WasmCaller};
 use crate::addon::errors::AbiError;
 use crate::addon::rate_limiter::ResourceType;
 use crate::audit::RiskClass;
 use crate::web_research::{
-    self, ReadMode, ReadSearchResultsRequest, ReadUrlRequest, WebResearchRequest,
+    self, ReadMode, ReadSearchResultsRequest, ReadUrlRequest, SearchProviderConfig,
+    WebResearchRequest,
 };
 use tentaflow_protocol::mesh::{MeshCommandResponsePayload, MeshCommandType};
+use tentaflow_sdk_spec::{
+    WebPage, WebReadMode, WebResearchInput, WebResearchOutput, WebSearchHit, WebSearchProvider,
+    WebSearchProviderKind, WebSearchResults, WebSkippedResult,
+};
 
 const PERM_WEB_RESEARCH: &str = "web.research";
 
@@ -42,15 +48,24 @@ pub fn web_research_v1(
         return AbiError::Permission.as_i32();
     }
 
-    if let Err(e) = enforce_payload_size(input_len.max(0) as usize, PayloadKind::ServiceCall) {
-        audit_web_research(
-            caller.data(),
-            "web_research.call",
-            "error",
-            Some("payload_too_large"),
-        );
-        return e.as_i32();
-    }
+    let input: WebResearchInput = match read_input_cbor(
+        &memory,
+        &caller,
+        input_ptr,
+        input_len,
+        PayloadKind::ServiceCall,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            audit_web_research(
+                caller.data(),
+                "web_research.call",
+                "error",
+                Some("invalid_input"),
+            );
+            return e.as_i32();
+        }
+    };
 
     if let Some(ref rate_limiter) = caller.data().rate_limiter {
         let addon_id = caller.data().addon_id.clone();
@@ -64,39 +79,16 @@ pub fn web_research_v1(
                 "error",
                 Some("rate_limit_exceeded"),
             );
-            return super::ABI_ERR_RATE_LIMIT;
+            return AbiError::QuotaExceeded.as_i32();
         }
         rate_limiter.record_usage(&addon_id, ResourceType::HttpRequests, 1);
     }
 
-    let input = match read_guest_bytes(&memory, &caller, input_ptr, input_len) {
-        Some(bytes) => bytes,
-        None => return AbiError::Operation.as_i32(),
-    };
-    let request: WebResearchRequest = match serde_json::from_slice(input) {
-        Ok(v) => v,
-        Err(e) => {
-            audit_web_research(
-                caller.data(),
-                "web_research.call",
-                "error",
-                Some("invalid_json"),
-            );
-            let payload = error_payload(&format!("invalid request json: {}", e));
-            return write_output_with_retry_semantics(
-                &memory,
-                &mut caller,
-                payload.as_bytes(),
-                out_ptr,
-                out_cap,
-                out_len_ptr,
-            );
-        }
-    };
-    let response = match execute_request(caller.data(), request) {
-        Ok(v) => {
+    let request = service_request(input, caller.data().user_id.clone());
+    let output = match execute_request(caller.data(), request).and_then(output_of) {
+        Ok(output) => {
             audit_web_research(caller.data(), "web_research.call", "ok", None);
-            serde_json::to_vec(&v)
+            output
         }
         Err(e) => {
             audit_web_research(
@@ -105,36 +97,172 @@ pub fn web_research_v1(
                 "error",
                 Some("operation_failed"),
             );
-            Ok(error_payload(&e.to_string()).into_bytes())
+            WebResearchOutput {
+                error: Some(e.to_string()),
+                ..Default::default()
+            }
         }
     };
 
-    match response {
-        Ok(bytes) => write_output_with_retry_semantics(
-            &memory,
-            &mut caller,
-            &bytes,
-            out_ptr,
-            out_cap,
-            out_len_ptr,
-        ),
-        Err(_) => AbiError::Operation.as_i32(),
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &output,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
+}
+
+/// The service request of an addon's input. The browser context of a page
+/// read is always the calling user's: the addon does not choose it.
+fn service_request(input: WebResearchInput, user_id: Option<String>) -> WebResearchRequest {
+    let mode = |m: Option<WebReadMode>| match m.unwrap_or(WebReadMode::Auto) {
+        WebReadMode::Auto => ReadMode::Auto,
+        WebReadMode::Static => ReadMode::Static,
+        WebReadMode::Browser => ReadMode::Browser,
+    };
+    let size = |v: Option<u32>, default: usize| v.map_or(default, |n| n as usize);
+    match input {
+        WebResearchInput::Search {
+            query,
+            limit,
+            provider,
+            language,
+            time_range,
+        } => WebResearchRequest::Search(web_research::SearchRequest {
+            query,
+            limit: size(limit, web_research::default_limit()),
+            provider: provider.map(provider_config),
+            language,
+            time_range: time_range.map(|t| t.as_str().to_string()),
+        }),
+        WebResearchInput::ReadUrl {
+            url,
+            max_chars,
+            mode: m,
+        } => WebResearchRequest::ReadUrl(ReadUrlRequest {
+            url,
+            max_chars: size(max_chars, web_research::default_max_chars()),
+            mode: mode(m),
+            user_id,
+        }),
+        WebResearchInput::ReadSearchResults {
+            query,
+            search_limit,
+            read_limit,
+            max_chars_per_page,
+            provider,
+            mode: m,
+        } => WebResearchRequest::ReadSearchResults(ReadSearchResultsRequest {
+            query,
+            search_limit: size(search_limit, web_research::default_limit()),
+            read_limit: size(read_limit, web_research::default_read_limit()),
+            max_chars_per_page: size(max_chars_per_page, web_research::default_max_chars()),
+            provider: provider.map(provider_config),
+            mode: mode(m),
+            user_id,
+        }),
     }
 }
 
-fn error_payload(message: &str) -> String {
-    serde_json::json!({
-        "type": "error",
-        "error": message,
+fn provider_config(provider: WebSearchProvider) -> SearchProviderConfig {
+    match provider {
+        WebSearchProvider::Searxng { base_url } => SearchProviderConfig::Searxng {
+            base_url,
+            internal: false,
+        },
+        WebSearchProvider::Brave { endpoint, api_key } => {
+            SearchProviderConfig::Brave { endpoint, api_key }
+        }
+        WebSearchProvider::Tavily {
+            endpoint,
+            api_key,
+            search_depth,
+        } => SearchProviderConfig::Tavily {
+            endpoint,
+            api_key,
+            search_depth: search_depth.map(|d| d.as_str().to_string()),
+        },
+        WebSearchProvider::Duckduckgo { endpoint } => SearchProviderConfig::Duckduckgo { endpoint },
+    }
+}
+
+fn output_of(
+    response: web_research::WebResearchResponse,
+) -> web_research::Result<WebResearchOutput> {
+    Ok(match response {
+        web_research::WebResearchResponse::Search(search) => WebResearchOutput {
+            search: Some(search_results(search)?),
+            ..Default::default()
+        },
+        web_research::WebResearchResponse::ReadUrl(page) => WebResearchOutput {
+            pages: vec![web_page(page)],
+            ..Default::default()
+        },
+        web_research::WebResearchResponse::ReadSearchResults(read) => WebResearchOutput {
+            search: Some(search_results(read.search)?),
+            pages: read.pages.into_iter().map(web_page).collect(),
+            skipped: read
+                .skipped
+                .into_iter()
+                .map(|s| WebSkippedResult {
+                    url: s.url,
+                    reason: s.reason,
+                })
+                .collect(),
+            error: None,
+        },
     })
-    .to_string()
+}
+
+fn search_results(search: web_research::SearchResponse) -> web_research::Result<WebSearchResults> {
+    let provider = WebSearchProviderKind::from_name(&search.provider).ok_or_else(|| {
+        web_research::WebResearchError::SearchProvider(format!(
+            "unknown search provider '{}'",
+            search.provider
+        ))
+    })?;
+    Ok(WebSearchResults {
+        query: search.query,
+        provider,
+        results: search
+            .results
+            .into_iter()
+            .map(|r| WebSearchHit {
+                title: r.title,
+                url: r.url,
+                snippet: r.snippet,
+                source: r.source,
+                rank: u32::try_from(r.rank).unwrap_or(u32::MAX),
+            })
+            .collect(),
+    })
+}
+
+fn web_page(page: web_research::ReadPageResult) -> WebPage {
+    WebPage {
+        url: page.url,
+        final_url: page.final_url,
+        title: page.title,
+        text: page.text,
+        excerpt: page.excerpt,
+        status: page.status,
+        content_type: page.content_type,
+        fetched_at: page.fetched_at,
+        method: page.extraction.method,
+        char_count: page.extraction.char_count as u64,
+        word_count: page.extraction.word_count as u64,
+        quality_score: page.extraction.quality_score,
+        truncated: page.extraction.truncated,
+    }
 }
 
 fn execute_request(
     state: &AddonState,
-    mut request: WebResearchRequest,
+    request: WebResearchRequest,
 ) -> web_research::Result<web_research::WebResearchResponse> {
-    set_user_id(&mut request, state.user_id.as_deref());
     match request {
         WebResearchRequest::Search(req) => {
             execute_search_request(state, req).map(web_research::WebResearchResponse::Search)
@@ -408,21 +536,6 @@ mod navigation_tests {
         let short = ["A", "B", "C"].join("\n");
 
         assert!(!is_navigation_page(&short));
-    }
-}
-
-fn set_user_id(request: &mut WebResearchRequest, user_id: Option<&str>) {
-    let Some(user_id) = user_id else {
-        return;
-    };
-    match request {
-        WebResearchRequest::ReadUrl(req) if req.user_id.is_none() => {
-            req.user_id = Some(user_id.to_string());
-        }
-        WebResearchRequest::ReadSearchResults(req) if req.user_id.is_none() => {
-            req.user_id = Some(user_id.to_string());
-        }
-        _ => {}
     }
 }
 

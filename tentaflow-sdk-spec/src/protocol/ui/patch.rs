@@ -5,13 +5,15 @@
 // Tagged union schema lives in catalog §6.4 of ADDON_BINARY_PROTOCOL_v1.md.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::control::CborMap;
 use crate::protocol::value::Value;
 
 use super::bind::StatePath;
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use crate::protocol::wire_union::{UnionReader, UnionWriter};
 
 /// Single mutation applied at a state path.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -36,205 +38,103 @@ pub enum PatchOpKind {
     Increment { delta: i64 },
 }
 
+wire_union_meta! {
+    PatchOpKind => patch_op_kind {
+        Set = 0 => "set" { value = 1: "Value" },
+        Delete = 1 => "delete",
+        AppendArray = 2 => "append_array" { value = 1: "Value" },
+        PrependArray = 3 => "prepend_array" { value = 1: "Value" },
+        InsertArray = 4 => "insert_array" { index = 1: "u32", value = 2: "Value" },
+        RemoveArray = 5 => "remove_array" { index = 1: "u32" },
+        MergeMap = 6 => "merge_map" { value = 1: "CborMap" },
+        Increment = 7 => "increment" { delta = 1: "i64" },
+    }
+}
+
 impl<C> Encode<C> for PatchOpKind {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order across all variants by full encoded tstr bytes:
-        //   "kind"  (0x64 6b 69 6e 64)
-        //   "delta" (0x65 64 65 6c 74 61)
-        //   "index" (0x65 69 6e 64 65 78)
-        //   "value" (0x65 76 61 6c 75 65)
-        // So when both 'delta' and 'value' present: kind < delta < value.
-        // When 'index' and 'value' present: kind < index < value.
-        // When only 'value' present: kind < value.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use patch_op_kind as k;
         match self {
-            PatchOpKind::Set { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("set")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::Set { value } => {
+                let mut w = UnionWriter::new(e, k::Set, 1)?;
+                w.field(k::Set::value, value, ctx)?;
+                w.end()
             }
-            PatchOpKind::Delete => {
-                e.map(1)?;
-                e.str("kind")?.str("delete")?;
+            Self::Delete => UnionWriter::new(e, k::Delete, 0)?.end(),
+            Self::AppendArray { value } => {
+                let mut w = UnionWriter::new(e, k::AppendArray, 1)?;
+                w.field(k::AppendArray::value, value, ctx)?;
+                w.end()
             }
-            PatchOpKind::AppendArray { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("append_array")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::PrependArray { value } => {
+                let mut w = UnionWriter::new(e, k::PrependArray, 1)?;
+                w.field(k::PrependArray::value, value, ctx)?;
+                w.end()
             }
-            PatchOpKind::PrependArray { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("prepend_array")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::InsertArray { index, value } => {
+                let mut w = UnionWriter::new(e, k::InsertArray, 2)?;
+                w.field(k::InsertArray::index, index, ctx)?.field(
+                    k::InsertArray::value,
+                    value,
+                    ctx,
+                )?;
+                w.end()
             }
-            PatchOpKind::InsertArray { index, value } => {
-                e.map(3)?;
-                e.str("kind")?.str("insert_array")?;
-                e.str("index")?.u32(*index)?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
+            Self::RemoveArray { index } => {
+                let mut w = UnionWriter::new(e, k::RemoveArray, 1)?;
+                w.field(k::RemoveArray::index, index, ctx)?;
+                w.end()
             }
-            PatchOpKind::RemoveArray { index } => {
-                e.map(2)?;
-                e.str("kind")?.str("remove_array")?;
-                e.str("index")?.u32(*index)?;
+            Self::MergeMap { value } => {
+                let mut w = UnionWriter::new(e, k::MergeMap, 1)?;
+                w.field(k::MergeMap::value, value, ctx)?;
+                w.end()
             }
-            PatchOpKind::MergeMap { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("merge_map")?;
-                e.str("value")?;
-                value.encode(e, ctx)?;
-            }
-            PatchOpKind::Increment { delta } => {
-                e.map(2)?;
-                e.str("kind")?.str("increment")?;
-                e.str("delta")?.i64(*delta)?;
+            Self::Increment { delta } => {
+                let mut w = UnionWriter::new(e, k::Increment, 1)?;
+                w.field(k::Increment::delta, delta, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for PatchOpKind {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        let mut index: Option<u32> = None;
-        let mut delta: Option<i64> = None;
-        let mut map_value: Option<CborMap> = None;
-        // For 'value' we need to know whether to decode as Value or CborMap.
-        // Strategy: read raw key, peek which kind we're in. For canonical
-        // encoding 'kind' comes before 'value' so we already know by then.
-        // Fallback for non-canonical input: defer decision by buffering as Value
-        // first, then converting if necessary. Here we use kind to dispatch.
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "PatchOpKind", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "index" => {
-                    assert_no_dup_tstr(&index, "PatchOpKind", "index")?;
-                    index = Some(d.u32()?);
-                }
-                "delta" => {
-                    assert_no_dup_tstr(&delta, "PatchOpKind", "delta")?;
-                    delta = Some(d.i64()?);
-                }
-                "value" => {
-                    if value.is_some() || map_value.is_some() {
-                        return Err(minicbor::decode::Error::message(
-                            "PatchOpKind: duplicate key 'value'",
-                        ));
-                    }
-                    match kind.as_deref() {
-                        Some("merge_map") => map_value = Some(CborMap::decode(d, ctx)?),
-                        _ => value = Some(Value::decode(d, ctx)?),
-                    }
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown PatchOpKind key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("PatchOpKind missing kind"))?;
-        let no_extras = |allow_value: bool,
-                         allow_index: bool,
-                         allow_delta: bool,
-                         allow_map_value: bool|
-         -> Result<(), minicbor::decode::Error> {
-            if !allow_value && value.is_some()
-                || !allow_index && index.is_some()
-                || !allow_delta && delta.is_some()
-                || !allow_map_value && map_value.is_some()
-            {
-                return Err(minicbor::decode::Error::message(
-                    "PatchOpKind variant carries fields not allowed by its kind",
-                ));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use patch_op_kind as k;
+        let (mut r, disc) = UnionReader::begin(d, "PatchOpKind")?;
+        let v = match disc {
+            k::Set => Self::Set {
+                value: r.value(k::Set::value, "value")?,
+            },
+            k::Delete => Self::Delete,
+            k::AppendArray => Self::AppendArray {
+                value: r.value(k::AppendArray::value, "value")?,
+            },
+            k::PrependArray => Self::PrependArray {
+                value: r.value(k::PrependArray::value, "value")?,
+            },
+            k::InsertArray => Self::InsertArray {
+                index: r.req(k::InsertArray::index, "index", ctx)?,
+                value: r.value(k::InsertArray::value, "value")?,
+            },
+            k::RemoveArray => Self::RemoveArray {
+                index: r.req(k::RemoveArray::index, "index", ctx)?,
+            },
+            k::MergeMap => Self::MergeMap {
+                value: r.req(k::MergeMap::value, "value", ctx)?,
+            },
+            k::Increment => Self::Increment {
+                delta: r.req(k::Increment::delta, "delta", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "set" => {
-                no_extras(true, false, false, false)?;
-                Ok(PatchOpKind::Set {
-                    value: value.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.set missing value")
-                    })?,
-                })
-            }
-            "delete" => {
-                no_extras(false, false, false, false)?;
-                Ok(PatchOpKind::Delete)
-            }
-            "append_array" => {
-                no_extras(true, false, false, false)?;
-                Ok(PatchOpKind::AppendArray {
-                    value: value.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.append_array missing value")
-                    })?,
-                })
-            }
-            "prepend_array" => {
-                no_extras(true, false, false, false)?;
-                Ok(PatchOpKind::PrependArray {
-                    value: value.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.prepend_array missing value")
-                    })?,
-                })
-            }
-            "insert_array" => {
-                no_extras(true, true, false, false)?;
-                Ok(PatchOpKind::InsertArray {
-                    index: index.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.insert_array missing index")
-                    })?,
-                    value: value.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.insert_array missing value")
-                    })?,
-                })
-            }
-            "remove_array" => {
-                no_extras(false, true, false, false)?;
-                Ok(PatchOpKind::RemoveArray {
-                    index: index.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.remove_array missing index")
-                    })?,
-                })
-            }
-            "merge_map" => {
-                no_extras(false, false, false, true)?;
-                Ok(PatchOpKind::MergeMap {
-                    value: map_value.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.merge_map missing value")
-                    })?,
-                })
-            }
-            "increment" => {
-                no_extras(false, false, true, false)?;
-                Ok(PatchOpKind::Increment {
-                    delta: delta.ok_or_else(|| {
-                        minicbor::decode::Error::message("PatchOpKind.increment missing delta")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown PatchOpKind.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -291,23 +191,5 @@ mod tests {
             value: CborMap(vec![("k".into(), Value::U64(7))]),
         });
         rt(PatchOpKind::Increment { delta: -3 });
-    }
-
-    #[test]
-    fn delete_with_extra_value_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("delete")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u8(1)
-            .unwrap();
-        let res: Result<PatchOpKind, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 }

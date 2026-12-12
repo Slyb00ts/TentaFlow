@@ -3,7 +3,7 @@
     "type": "notes.search",
     "title": "Szukaj w notatkach",
     "category": "Notes",
-    "description": "Hybrydowe wyszukiwanie w notatkach (wektory + graf powiązań) z ACL użytkownika flow.",
+    "description": "Wyszukiwanie w notatkach użytkownika flow: znaczenie (wektory + graf powiązań) połączone ze słowami (pełnotekstowo, także tagi) według pozycji w obu listach. Bez notatek z kosza i bez dostępu.",
     "inputs": [
       { "name": "query", "type": "text", "required": true }
     ],
@@ -15,7 +15,7 @@
     "type": "notes.create",
     "title": "Utwórz notatkę",
     "category": "Notes",
-    "description": "Tworzy notatkę użytkownika flow (tytuł, treść, opcjonalne tagi) i kolejkuje analizę auto-grafu.",
+    "description": "Tworzy notatkę użytkownika flow w katalogu głównym (tytuł, treść, opcjonalne tagi jawne). Tagi #tag i wiki-linki [[Tytuł]] z treści są indeksowane od razu; kolejkuje analizę auto-grafu.",
     "inputs": [
       { "name": "note", "type": "json", "required": true }
     ],
@@ -27,7 +27,7 @@
     "type": "notes.append",
     "title": "Dopisz do notatki",
     "category": "Notes",
-    "description": "Dopisuje treść na końcu istniejącej notatki (wymaga uprawnienia do edycji).",
+    "description": "Dopisuje treść na końcu istniejącej notatki (wymaga uprawnienia do edycji, nie dla notatek w koszu). Nie nadpisuje równoległej zmiany innej osoby.",
     "inputs": [
       { "name": "input", "type": "json", "required": true }
     ],

@@ -1,0 +1,275 @@
+/* ===== File: n10.css - N10 Telefon: gallery of four phone frames, touch sizes, sheets, toolbar docked above a drawn keyboard, graph controls ===== */
+/*
+   Builds on the phone layout of shared/notatki.css (container query on .screen-frame below 720 px) and adds what a real
+   phone needs. Everything is scoped to .nt-gallery; np-* are the additions of this screen. Only tokens from
+   shared/styles.css and shared/notatki.css are used.
+
+   Sheets: .np-sheet inside a clipping host; the open state is data-open on the sheet, the height stop is data-snap
+   (half | full). A sheet moves with transform only. While a finger drags it, .is-dragging switches the transition off.
+   Touch targets are at least 44 px: the control itself, or a ::after hit area around a smaller visual.
+   .app[data-np-kbd="on"] = the drawn keyboard is up: toolbar and keyboard replace the mode bar (.nt-modebar) and the status bar.
+   Everything that floats (graph search, filter button, suggestions, palette sheet) uses the shared surface .nt-float.
+*/
+
+.nt-gallery .app [hidden] { display: none !important; }
+
+/* ----- Gallery: four frames in a row, two rows of two on narrower windows ----- */
+.nt-gallery .np-row { display: grid; grid-template-columns: repeat(4, 410px); justify-content: center; gap: 30px 28px; padding: 24px 24px 40px; }
+@media (max-width: 1799px) { .nt-gallery .np-row { grid-template-columns: repeat(2, 410px); } }
+@media (max-width: 899px) { .nt-gallery .np-row { grid-template-columns: minmax(0, 410px); padding: 12px 0 28px; } }
+.np-item { min-width: 0; margin: 0; }
+.np-item .nt-gallery-caption { display: flex; flex-direction: column; gap: 3px; margin-top: 12px; padding: 0 16px; line-height: 1.5; }
+.np-item .nt-gallery-caption b { font-size: 13px; color: var(--text); }
+
+/* =============================================================================
+   1. Touch sizes of the shared controls
+   ============================================================================= */
+.nt-gallery .app { --nt-bar: 48px; }
+.nt-gallery .nt-tip { display: none; }
+.nt-gallery .nt-icon-btn { width: 44px; height: 44px; border-radius: 11px; }
+.nt-gallery .nt-icon-btn .icon { width: 20px; height: 20px; }
+.nt-gallery .mobile-bar { flex-basis: 48px; padding-left: 2px; }
+.nt-gallery .mobile-bar .nav-toggle { width: 44px; height: 44px; }
+.nt-gallery .app .btn { min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 14px; justify-content: center; }
+.nt-gallery .tf-menu button, .nt-gallery .tf-menu a { min-height: 44px; font-size: 14px; }
+.nt-gallery .nt-toast { font-size: 13px; }
+.nt-gallery .nt-toast-undo { min-height: 44px; padding: 0 12px; }
+.nt-gallery .window-close { width: 44px; height: 44px; }
+.nt-gallery .nt-nav-item { height: 44px; font-size: 15px; padding-right: 12px; }
+.nt-gallery .nt-nav-item .icon { width: 18px; height: 18px; }
+.nt-gallery .nt-nav-count { font-size: 12px; }
+.nt-gallery .nt-sec-head { height: 44px; font-size: 11px; }
+/* folders stay expanded on a phone: the small chevron is not a target, a tap selects the folder */
+.nt-gallery .nt-tree-toggle { pointer-events: none; }
+/* nothing waits for hover: the folder menu button is always there; a tag opens its menu on a long press (contextmenu) */
+.nt-gallery .nt-nav-more { display: grid; width: 44px; height: 44px; margin-right: -12px; }
+.nt-gallery .nt-nav-more .icon { width: 18px; height: 18px; }
+.nt-gallery .nt-nav-item:hover .nt-nav-count:has(~ .nt-nav-more) { display: inline; }
+.nt-gallery .nt-tagchip .nt-chip-more { display: none; }
+.nt-gallery .nt-tagchip:hover .n:has(~ .nt-chip-more) { display: inline; }
+.nt-gallery .nt-sec-act { top: 0; right: 0; width: 44px; height: 44px; }
+.nt-gallery .nt-sec-act .icon { width: 18px; height: 18px; }
+.nt-gallery .nt-tb-pop .nt-tb-btn { height: 44px; font-size: 14px; }
+.nt-gallery .nt-list-tags { display: none; }
+.nt-gallery .nt-check-row { height: 44px; font-size: 14px; }
+.nt-gallery .nt-linkrow { height: 44px; font-size: 14px; }
+.nt-gallery .nt-outline button { min-height: 44px; font-size: 14px; }
+.nt-gallery .nt-search-field { height: 48px; }
+.nt-gallery .nt-search-field input, .nt-gallery .nt-filter input { font-size: 16px; }
+.nt-gallery .nt-status { flex-basis: 44px; font-size: 12px; }
+.nt-gallery .nt-seg { height: 36px; }
+.nt-gallery .nt-seg button { position: relative; min-width: 44px; justify-content: center; }
+.nt-gallery .nt-seg button::after { content: ''; position: absolute; inset: -6px 0; }
+.nt-gallery .nt-seg button .icon { width: 15px; height: 15px; }
+.nt-gallery .nt-tasks > li { min-height: 44px; padding-top: 9px; padding-bottom: 9px; }
+.nt-gallery .nt-tasks > li + li { margin-top: 0; }
+.nt-gallery .nt-tasks > li::before { top: 14px; }
+.nt-gallery .nt-tasks > li[data-checked="true"]::after { top: 17px; }
+/* small pills keep their size; a ::after area makes them a 44 px target */
+.nt-gallery .nt-tagchip, .nt-gallery .nt-meta .btn, .nt-gallery .nt-meta .chip { position: relative; }
+.nt-gallery .nt-tagchip { height: 34px; padding: 0 12px; border-radius: 17px; font-size: 13px; }
+.nt-gallery .nt-tagcloud { gap: 10px 8px; padding: 5px 8px 10px; }
+.nt-gallery .nt-meta .btn { min-height: 34px; padding: 0 12px; border-radius: 17px; font-size: 12px; }
+.nt-gallery .nt-meta .chip { min-height: 26px; padding: 0 10px; }
+.nt-gallery .nt-tagchip::after, .nt-gallery .nt-meta .btn::after { content: ''; position: absolute; inset: -6px 0; }
+.nt-gallery .nt-meta .chip.nt-chip-btn::after { content: ''; position: absolute; inset: -10px 0; }
+.nt-gallery .nt-meta { gap: 12px 10px; padding-right: 48px; }
+.nt-gallery .nt-meta > .nt-icon-btn { top: -6px; }
+
+/* =============================================================================
+   2. Sheets
+   ============================================================================= */
+.np-sheet-host { position: absolute; inset: 0; z-index: 14; overflow: hidden; pointer-events: none; }
+.np-scrim { position: absolute; inset: 0; background: var(--nt-scrim); opacity: 0; transition: opacity var(--dur) var(--ease); }
+.np-sheet-host[data-open] > .np-scrim { opacity: 1; pointer-events: auto; }
+.np-sheet {
+  position: absolute; left: 0; right: 0; display: flex; flex-direction: column; background: var(--bg-2); box-shadow: var(--shadow-lg);
+  pointer-events: auto; transition: transform var(--dur-slow) var(--ease-emph);
+}
+.np-sheet.is-dragging { transition: none; }
+.np-sheet.is-top { top: 0; max-height: 88%; border-bottom: 1px solid var(--border-hover); border-radius: 0 0 20px 20px; transform: translateY(-104%); }
+.np-sheet.is-top[data-open="true"] { transform: none; }
+.np-sheet.is-bottom {
+  --np-peek: 300px;
+  bottom: 0; height: var(--np-h, 80%); border: 1px solid var(--border-hover); border-bottom: 0; border-radius: 20px 20px 0 0; transform: translateY(104%);
+}
+.np-sheet.is-bottom[data-open="true"] { transform: translateY(calc(100% - var(--np-peek))); }
+.np-sheet.is-bottom[data-open="true"][data-snap="full"] { transform: none; }
+.np-sheet-head { flex: 0 0 48px; display: flex; align-items: center; padding: 0 2px 0 16px; font-size: 15px; font-weight: 800; color: var(--text); }
+.np-sheet-head > span { flex: 1; min-width: 0; }
+.np-sheet-body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 16px 20px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.np-sheet-note { margin: 10px 0 14px; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.np-grab { position: relative; flex: 0 0 24px; display: grid; place-items: center; cursor: grab; touch-action: none; }
+.np-grab::after { content: ''; position: absolute; inset: -10px 0; }
+.np-grab i { width: 40px; height: 4px; border-radius: 2px; background: var(--border-hover); }
+.np-grab:focus-visible i { background: var(--accent-1); }
+.nt-gallery .nt-shell .np-grab:focus-visible { outline: none; }
+.np-sheet.is-top .np-grab { cursor: pointer; }
+
+/* =============================================================================
+   3. Lista: scope button in the header, sections in the top sheet, scope chips
+   ============================================================================= */
+.nt-gallery .nt-side-head { gap: 0; padding: 0 2px 0 6px; }
+.nt-gallery .nt-side-head [data-nt-toggle="side"] { display: none; }
+.nt-gallery .nt-side-title { padding-left: 10px; font-size: 16px; }
+.np-scope {
+  flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 0; border-radius: 11px;
+  background: transparent; color: var(--text); cursor: pointer; font: inherit; text-align: left; transition: background-color var(--dur-fast) var(--ease);
+}
+.np-scope:active { background: var(--bg-3); }
+.np-scope-name { min-width: 0; font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-scope-count { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.np-scope .icon { width: 16px; height: 16px; color: var(--text-3); transition: transform var(--dur) var(--ease); }
+.np-scope[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.nt-gallery .np-sheet .nt-nav { flex: 1; min-height: 0; max-height: none; padding: 0 8px 4px; }
+.np-chips { flex: 0 0 auto; display: flex; gap: 6px; padding: 4px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.np-chips::-webkit-scrollbar { display: none; }
+.np-chip { flex: 0 0 auto; height: 44px; display: inline-flex; align-items: center; padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; }
+.np-chip > span {
+  height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; border: 1px solid var(--border); border-radius: 17px; background: var(--bg-3);
+  font-size: 13px; font-weight: 600; white-space: nowrap; transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.np-chip i { font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.np-chip[data-kind="tag"] > span::before { content: '#'; margin-right: -4px; color: var(--k-tag); font-weight: 800; }
+.np-chip.active > span { border-color: var(--accent-1); background: var(--nt-tint); color: var(--text); }
+.nt-gallery [data-pane="notatki"] > .nt-listbox { border-top: 0; }
+.nt-gallery [data-pane="notatki"] > .nt-listbox > .nt-list-head { display: none; }
+.nt-gallery .nt-list-tools { gap: 2px; padding: 2px 4px 8px 12px; }
+.nt-gallery .nt-filter { height: 44px; padding: 0 0 0 12px; border-radius: 12px; }
+.nt-gallery .nt-filter .icon { width: 16px; height: 16px; }
+.nt-gallery .nt-filter-clear { width: 44px; height: 42px; }
+.nt-gallery .nt-filter-clear .icon { width: 14px; height: 14px; }
+.nt-gallery .nt-list { --nt-row: 80px; }
+.nt-gallery .nt-search .nt-list { --nt-row: 92px; }
+.nt-gallery .nt-row-top { height: 20px; }
+.nt-gallery .nt-row-title { font-size: 15px; }
+.nt-gallery .nt-row-ex { height: 36px; font-size: 13px; line-height: 18px; }
+.nt-gallery .nt-row-ex.is-one { height: 18px; }
+/* nothing is revealed by hover on a phone: row actions are always there */
+.nt-gallery .nt-row-acts { right: 4px; bottom: 50%; transform: translateY(50%); opacity: 1; }
+.nt-gallery .nt-row-acts .nt-icon-btn { width: 44px; height: 44px; background: transparent; }
+.nt-gallery [data-row="trash"] .nt-row { padding-right: 96px; }
+
+/* =============================================================================
+   4. Edytor: one note, toolbar docked above the keyboard, context as a bottom sheet
+   ============================================================================= */
+.nt-gallery .nt-tabs { gap: 0; padding: 0 2px; }
+/* Graf and Szukaj fill their zone on a phone and are left through the mode bar, so they need no top bar */
+.nt-gallery .nt-shell[data-mode="graf"] .nt-tabs, .nt-gallery .nt-shell[data-mode="szukaj"] .nt-tabs { display: none; }
+.nt-gallery .nt-tabs-list, .nt-gallery .nt-tabs > [data-cmd="note.new"], .nt-gallery .nt-tabs-spacer { display: none; }
+.np-doc-title { flex: 1; min-width: 0; align-self: center; display: flex; flex-direction: column; padding: 0 6px; }
+.np-doc-name { font-size: 15px; font-weight: 700; line-height: 20px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-doc-title .nt-save { font-size: 11px; line-height: 15px; }
+.np-doc-title .nt-save .icon { width: 12px; height: 12px; }
+.nt-gallery .nt-note-head { padding-top: 12px; }
+.nt-gallery .nt-title-row > .nt-icon-btn { margin-top: -8px; }
+/* the save state is in the top bar on a phone, and a wrapped meta row needs no dividers */
+.nt-gallery .nt-meta > .nt-save, .nt-gallery .nt-meta > .nt-meta-sep { display: none; }
+
+.nt-gallery .nt-toolbar { position: static; flex: 0 0 auto; display: none; align-items: center; border-bottom: 0; background: var(--bg-2); }
+.nt-gallery .app[data-np-kbd="on"] .nt-toolbar { display: flex; }
+.nt-gallery .nt-shell .nt-toolbar-row {
+  flex: 1; min-width: 0; height: 52px; padding-inline: 4px 20px; justify-content: flex-start;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+}
+.nt-gallery .nt-shell .nt-toolbar-row::-webkit-scrollbar { display: none; }
+.nt-gallery .nt-shell .nt-toolbar .nt-tb-btn { width: 44px; height: 44px; border-radius: 10px; }
+.nt-gallery .nt-toolbar .nt-tb-btn .icon { width: 19px; height: 19px; }
+.nt-gallery .nt-shell .nt-toolbar-row .nt-tb-select { width: 104px; padding: 0 8px 0 12px; font-size: 14px; }
+.nt-gallery .nt-shell .nt-toolbar-row .nt-tb-select.is-size { width: 64px; }
+.nt-gallery .nt-toolbar .nt-tb-select .icon { width: 14px; height: 14px; }
+.nt-gallery .nt-shell .nt-toolbar-row .nt-tb-group + .nt-tb-group::before { height: 22px; margin: 0 4px; }
+.nt-gallery .nt-shell .nt-toolbar .np-kbd-hide { flex: 0 0 48px; width: 48px; height: 52px; border-left: 1px solid var(--border); border-radius: 0; }
+
+/* drawn keyboard: a picture of the system keyboard, not a control */
+.np-kbd { display: none; flex: 0 0 auto; padding: 8px 4px 22px; border-top: 1px solid var(--border); background: var(--bg-3); user-select: none; }
+.nt-gallery .app[data-np-kbd="on"] .np-kbd { display: block; }
+.np-kbd-row { display: flex; justify-content: center; gap: 5px; }
+.np-kbd-row + .np-kbd-row { margin-top: 8px; }
+.np-key { flex: 0 0 33px; height: 42px; display: grid; place-items: center; border-radius: 6px; background: var(--bg-card-hover); box-shadow: 0 1px 0 var(--bg); color: var(--text); font-size: 17px; }
+.np-key.is-mod { flex-basis: 46px; background: var(--bg-card); color: var(--text-2); font-size: 13px; font-weight: 600; }
+.np-key.is-mod .icon { width: 18px; height: 18px; }
+.np-key.is-space { flex: 1 1 auto; font-size: 13px; color: var(--text-3); }
+.np-key.is-wide { flex-basis: 84px; }
+.np-key.is-gap { flex: 1 1 auto; background: transparent; box-shadow: none; }
+.nt-gallery .app[data-np-kbd="on"] .nt-shell > .nt-modebar, .nt-gallery .app[data-np-kbd="on"] .nt-status { display: none; }
+.nt-gallery .app[data-np-kbd="on"] .nt-toasts { bottom: 290px; }
+
+/* the context zone is a clipping host above the dock (mode bar, or toolbar + keyboard); the sheet lives inside it */
+.nt-gallery .nt-shell { --np-dock: 56px; }
+.nt-gallery .app[data-np-kbd="on"] .nt-shell { --np-dock: 275px; }
+.nt-gallery .nt-shell[data-zone="ctx"] > .nt-work { display: flex; }
+.nt-gallery .nt-shell > .nt-ctx {
+  display: block; position: absolute; left: 0; right: 0; top: 56px; bottom: var(--np-dock); z-index: 20; flex: none; overflow: hidden;
+  border: 0; background: transparent; pointer-events: none; animation: none;
+}
+.nt-gallery .nt-ctx > .np-sheet { --np-h: 100%; --np-peek: 252px; }
+.nt-gallery .nt-ctx-head { flex-basis: 48px; padding: 0 2px 0 6px; }
+.nt-gallery .nt-ctx-tab { min-width: 44px; justify-content: center; padding: 0 11px; font-size: 14px; }
+.nt-gallery .nt-ctx-body { padding: 12px 14px 24px; animation: none; }
+.nt-gallery .nt-card-title { font-size: 14px; }
+
+/* =============================================================================
+   5. Graf: map on the whole zone, floating search and filter button, node sheet
+   ============================================================================= */
+.np-graph { overflow: hidden; }
+.np-graph-canvas { position: absolute; left: 0; right: 0; top: 62px; bottom: var(--np-graph-bottom, 0px); }
+.np-graph-marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.np-ring { position: absolute; width: 32px; height: 32px; margin: -16px 0 0 -16px; border: 2px solid var(--text); border-radius: 50%; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-1) 40%, transparent); }
+.np-graph-top { position: absolute; left: 10px; right: 10px; top: 10px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; }
+/* the search field, the filter button and the suggestions float over the map: they carry .nt-float (shared surface) */
+.nt-gallery .np-graph-search { height: 44px; padding: 0 0 0 14px; border-radius: 22px; }
+.nt-gallery .np-fab { position: relative; border-radius: 50%; color: var(--text-2); }
+.nt-gallery .np-fab[aria-expanded="true"] { border-color: var(--accent-1); color: var(--text); }
+.np-fab-badge { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center; border-radius: 9px; background: var(--accent-1); color: white; font-size: 11px; font-weight: 800; }
+.np-suggest { flex: 1 0 100%; overflow: hidden; border-radius: 14px; }
+.np-suggest button {
+  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; background: transparent; color: var(--text);
+  cursor: pointer; font: inherit; font-size: 14px; text-align: left;
+}
+.np-suggest button + button { border-top: 1px solid var(--nt-line); }
+.np-suggest button > span:not(.m) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-suggest .m { font-size: 12px; color: var(--text-3); }
+.np-suggest-none { padding: 13px 14px; font-size: 13px; color: var(--text-3); }
+.np-graph .np-sheet.is-bottom { --np-h: 84%; --np-peek: 318px; }
+/* the filter sheet is as tall as its few rows */
+.np-graph .np-sheet[data-np-sheet="graph-filter"] { height: auto; max-height: 84%; --np-peek: 200px; }
+.np-check-fixed { cursor: default; padding-left: 26px; }
+.np-node-head { display: flex; align-items: flex-start; gap: 10px; }
+.np-node-head .nt-kdot { width: 10px; height: 10px; margin-top: 8px; }
+.np-node-title { flex: 1; min-width: 0; padding-top: 1px; }
+.np-node-title b { display: block; font-size: 17px; font-weight: 800; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+.np-node-title span { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.np-node-head .nt-icon-btn { margin: -8px -12px 0 0; }
+.np-node-ex { margin-top: 6px; font-size: 13px; line-height: 1.55; color: var(--text-2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.np-node-acts { display: flex; gap: 8px; margin-top: 12px; }
+.np-node-acts .btn { flex: 1; }
+.np-node-links { margin: 14px -8px 0; }
+.np-node-links .nt-ctx-sec-title { margin: 0 8px 4px; }
+.np-node-links .nt-linkrow .nt-kdot { margin: 0 3px; }
+.np-node-links .nt-linkrow .m { font-size: 12px; }
+
+/* =============================================================================
+   6. Paleta: a sheet on the full height of the phone
+   ============================================================================= */
+@keyframes npSheetUp { from { transform: translateY(100%); } to { transform: none; } }
+.nt-gallery .nt-palette-backdrop { align-items: flex-end; padding: 0; }
+.nt-gallery .nt-palette {
+  width: 100%; height: calc(100% - 40px); max-height: none; border-width: 1px 0 0; border-radius: 20px 20px 0 0;
+  animation: npSheetUp var(--dur-slow) var(--ease-emph) both;
+}
+.nt-gallery .nt-palette::before { content: ''; flex: 0 0 auto; align-self: center; width: 40px; height: 4px; margin: 9px 0 1px; border-radius: 2px; background: var(--border-hover); }
+.nt-gallery .nt-pal-input { padding: 4px 4px 8px 16px; }
+.nt-gallery .nt-pal-input input { height: 44px; font-size: 17px; }
+.nt-gallery .nt-pal-input kbd, .nt-gallery .nt-pal-foot { display: none; }
+.np-pal-cancel { flex: 0 0 auto; height: 44px; padding: 0 12px; border: 0; border-radius: 11px; background: transparent; color: var(--k-note); cursor: pointer; font: inherit; font-size: 15px; font-weight: 600; }
+.nt-gallery .nt-pal-list { padding: 4px 8px 16px; }
+.nt-gallery .nt-pal-item { min-height: 48px; padding: 6px 12px; font-size: 15px; }
+.nt-gallery .nt-pal-item > .icon { width: 18px; height: 18px; }
+.nt-gallery .nt-pal-item .m { font-size: 12px; }
+.nt-gallery .nt-pal-sec { padding: 12px 12px 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-gallery .nt-palette { animation: none !important; }
+  .np-sheet, .np-scrim { transition-duration: .001ms !important; }
+}

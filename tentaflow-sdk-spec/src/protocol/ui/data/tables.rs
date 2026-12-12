@@ -6,9 +6,11 @@ use super::super::super::value::Value;
 use super::super::actions::Button;
 use super::super::bind::{BindRef, StatePath};
 use super::super::component::{Component, FieldMap};
-use super::super::inline::{TableColumn, TablePagination};
+use super::super::inline::{CollectionQuery, TableColumn, TablePagination};
 use super::super::molecules::EmptyState;
-use super::super::tokens::{Density, EmptyCellVariant, TableSelectMode, TableVariant, TreeVariant};
+use super::super::tokens::{
+    Density, EmptyCellVariant, ListOrientation, TableSelectMode, TableVariant, TreeVariant,
+};
 use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_ref_tag_decode,
     ensure_ref_tag_encode, ensure_tag, missing_field, unknown_field, IntoComponentError,
@@ -71,6 +73,10 @@ impl Table {
         }
         for b in &self.bulk_actions {
             ensure_ref_tag_encode(b.tag, Button::TAG, "Table", "bulk_actions")?;
+        }
+        for col in &self.columns {
+            col.validate_template()
+                .map_err(minicbor::encode::Error::message)?;
         }
         let mut e: Vec<(u8, Value)> = Vec::with_capacity(18);
         e.push((0, encode_to_value(&self.columns)?));
@@ -148,8 +154,13 @@ impl Table {
                 other => return Err(unknown_field("Table", *other)),
             }
         }
+        let columns: Vec<super::super::inline::TableColumn> = columns.unwrap_or_default();
+        for col in &columns {
+            col.validate_template()
+                .map_err(minicbor::decode::Error::message)?;
+        }
         Ok(Table {
-            columns: columns.unwrap_or_default(),
+            columns,
             rows_path: rows_path.ok_or_else(|| missing_field("Table", "rows_path"))?,
             row_key_field: row_key_field.ok_or_else(|| missing_field("Table", "row_key_field"))?,
             variant: variant.ok_or_else(|| missing_field("Table", "variant"))?,
@@ -196,6 +207,11 @@ impl Table {
 // -----------------------------------------------------------------------------
 
 /// Lightweight virtual/non-virtual list (catalog §4 0x0212). Handler: `"item_click"`.
+///
+/// Items come from exactly one source: the array at `items_path`, or the
+/// collection `collection_id` declared in `PanelShell.collections` (then
+/// `items_path` is the empty path). `item_template_id` names a
+/// `PanelShell.templates` entry instantiated per item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub items_path: StatePath,
@@ -206,16 +222,62 @@ pub struct List {
     /// `ComponentRef<EmptyState>` (tag 0x0003).
     pub empty_state: Option<Component>,
     pub max_visible: Option<u32>,
+    /// Collection the list renders instead of `items_path`.
+    pub collection_id: Option<String>,
+    /// Filter / sort / text search the client applies to the items.
+    pub query: Option<CollectionQuery>,
+    /// Fixed row height in CSS pixels; a virtualised list positions rows
+    /// from it without measuring them.
+    pub row_height_px: Option<u32>,
+    /// `__ui` path holding the id of the selected item (an item's `id`, or
+    /// the item itself when it is text). The client highlights that row;
+    /// with focus in the list, ArrowUp / ArrowDown move the selection along
+    /// the rendered order (after `query`) and Enter fires `item_click` for
+    /// it. A click writes the path before `item_click` fires, so a handler
+    /// may read the clicked id from it. All of this stays in the browser.
+    pub selected_path: Option<StatePath>,
+    /// Row direction; absent = vertical. A horizontal list is not
+    /// virtualised (it shows every item in one row).
+    pub orientation: Option<ListOrientation>,
 }
 
 impl List {
     pub const TAG: u16 = 0x0212;
 
+    /// One item source, a valid query, a non-zero row height and a
+    /// selection path under `__ui`.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match (&self.collection_id, self.items_path.is_empty()) {
+            (Some(id), true) if !id.is_empty() => {}
+            (None, false) => {}
+            (Some(_), _) => {
+                return Err("List: collection_id needs an empty items_path and a non-empty id")
+            }
+            (None, true) => return Err("List: items_path or collection_id is required"),
+        }
+        if let Some(q) = &self.query {
+            q.validate()?;
+        }
+        if self.row_height_px == Some(0) {
+            return Err("List: row_height_px must be > 0");
+        }
+        if self.orientation == Some(ListOrientation::Horizontal) && self.virtualize {
+            return Err("List: a horizontal list cannot be virtualized");
+        }
+        if let Some(p) = &self.selected_path {
+            if p.root_key() != Some(crate::protocol::ui::bind::roots::UI) {
+                return Err("List: selected_path must start with __ui");
+            }
+        }
+        Ok(())
+    }
+
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
         if let Some(es) = &self.empty_state {
             ensure_ref_tag_encode(es.tag, EmptyState::TAG, "List", "empty_state")?;
         }
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(7);
+        self.validate().map_err(minicbor::encode::Error::message)?;
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(12);
         e.push((0, encode_to_value(&self.items_path)?));
         e.push((1, encode_to_value(&self.item_template_id)?));
         e.push((2, encode_to_value(&self.divider)?));
@@ -226,6 +288,21 @@ impl List {
         }
         if let Some(m) = &self.max_visible {
             e.push((6, encode_to_value(m)?));
+        }
+        if let Some(c) = &self.collection_id {
+            e.push((7, encode_to_value(c)?));
+        }
+        if let Some(q) = &self.query {
+            e.push((8, encode_to_value(q)?));
+        }
+        if let Some(h) = &self.row_height_px {
+            e.push((9, encode_to_value(h)?));
+        }
+        if let Some(p) = &self.selected_path {
+            e.push((10, encode_to_value(p)?));
+        }
+        if let Some(o) = &self.orientation {
+            e.push((11, encode_to_value(o)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -240,6 +317,11 @@ impl List {
         let mut virtualize = None;
         let mut empty_state = None;
         let mut max_visible = None;
+        let mut collection_id = None;
+        let mut query = None;
+        let mut row_height_px = None;
+        let mut selected_path = None;
+        let mut orientation = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => items_path = Some(decode_from_value(v)?),
@@ -249,10 +331,15 @@ impl List {
                 4 => virtualize = Some(decode_from_value(v)?),
                 5 => empty_state = Some(decode_from_value(v)?),
                 6 => max_visible = Some(decode_from_value(v)?),
+                7 => collection_id = Some(decode_from_value(v)?),
+                8 => query = Some(decode_from_value(v)?),
+                9 => row_height_px = Some(decode_from_value(v)?),
+                10 => selected_path = Some(decode_from_value(v)?),
+                11 => orientation = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("List", *other)),
             }
         }
-        Ok(List {
+        let list = List {
             items_path: items_path.ok_or_else(|| missing_field("List", "items_path"))?,
             item_template_id: item_template_id
                 .ok_or_else(|| missing_field("List", "item_template_id"))?,
@@ -267,7 +354,14 @@ impl List {
                 es
             },
             max_visible,
-        })
+            collection_id,
+            query,
+            row_height_px,
+            selected_path,
+            orientation,
+        };
+        list.validate().map_err(minicbor::decode::Error::message)?;
+        Ok(list)
     }
 }
 

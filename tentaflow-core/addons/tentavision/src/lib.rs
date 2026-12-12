@@ -10,6 +10,8 @@ static BUILD_TS: &str = "20260614-1500";
 
 extern crate alloc;
 
+#[macro_use]
+mod i18n;
 mod db;
 
 use alloc::string::String;
@@ -17,13 +19,19 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use i18n::{Tk, Txt};
+use serde::{Deserialize, Serialize};
 use serde_json::{self, json, Value as JsonValue};
+use tentaflow_addon_sdk::{
+    alias_list_available, json_to_value, read_event_delivery, read_json_tool_request, ui_v1,
+    value_to_json, write_json_response, AliasGrantStatus, AvailableAlias,
+};
 use tentaflow_sdk_spec::protocol::camera::{
-    CameraAddInput, CameraAddOutput, CameraCvPipelineDeleteOut, CameraCvPipelineIdInput,
-    CameraCvPipelineOut, CameraCvPipelineSaveInput, CameraCvPipelineSaveOut,
-    CameraCvPipelineSummary, CameraCvPipelinesOut, CameraDiscoverOut, CameraIdInput,
-    CameraRemoveOut, CameraTestConnectionInput, CameraTestConnectionOut, DiscoveredCameraOut,
-    LocalCameraDeviceOut, LocalCameraDevicesOut, CAMERA_DEFAULT_ANALYSIS_FPS,
+    CameraAccessLevel, CameraAddInput, CameraAddOutput, CameraCvPipelineDeleteOut,
+    CameraCvPipelineIdInput, CameraCvPipelineOut, CameraCvPipelineSaveInput,
+    CameraCvPipelineSaveOut, CameraCvPipelineSummary, CameraCvPipelinesOut, CameraDiscoverOut,
+    CameraIdInput, CameraRemoveOut, CameraTestConnectionInput, CameraTestConnectionOut,
+    DiscoveredCameraOut, LocalCameraDeviceOut, LocalCameraDevicesOut, CAMERA_DEFAULT_ANALYSIS_FPS,
 };
 use tentaflow_sdk_spec::protocol::control::CborMap;
 use tentaflow_sdk_spec::protocol::recording::{
@@ -55,9 +63,9 @@ use tentaflow_sdk_spec::protocol::ui::{
     tokens::*,
 };
 use tentaflow_sdk_spec::{
-    CachePolicy, Component, FailurePolicy, Handler, HandlerMap, PanelShell, PatchOp, PatchOpKind,
-    PathSegment, SlotContent, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
-    StatePatch, StatePath, UiPayload, Value,
+    ActionLane, CachePolicy, Component, FailurePolicy, Handler, HandlerMap, PanelShell, PatchOp,
+    PatchOpKind, PathSegment, SlotContent, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility,
+    StateEntry, StatePath, UiPayload, Value,
 };
 
 // =============================================================================
@@ -66,23 +74,8 @@ use tentaflow_sdk_spec::{
 
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
-    fn ui_render_cbor(cbor_ptr: i32, cbor_len: i32) -> i32;
     fn store_get(key_ptr: i32, key_len: i32, out_ptr: i32, out_cap: i32) -> i32;
     fn store_set(key_ptr: i32, key_len: i32, val_ptr: i32, val_len: i32) -> i32;
-    fn event_publish(
-        event_type_ptr: i32,
-        event_type_len: i32,
-        payload_ptr: i32,
-        payload_len: i32,
-    ) -> i32;
-    fn ui_notify(
-        title_ptr: i32,
-        title_len: i32,
-        body_ptr: i32,
-        body_len: i32,
-        level_ptr: i32,
-        level_len: i32,
-    ) -> i32;
     fn log_info(msg_ptr: i32, msg_len: i32) -> i32;
     fn log_warn(msg_ptr: i32, msg_len: i32) -> i32;
     fn log_error(msg_ptr: i32, msg_len: i32) -> i32;
@@ -161,18 +154,6 @@ extern "C" {
         out_cap: i32,
         out_len_ptr: i32,
     ) -> i32;
-    fn llm_generate(
-        prompt_ptr: i32,
-        prompt_len: i32,
-        model_ptr: i32,
-        model_len: i32,
-        options_ptr: i32,
-        options_len: i32,
-        out_ptr: i32,
-        out_cap: i32,
-        out_len_ptr: i32,
-    ) -> i32;
-    fn alias_list_available_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
     fn recording_list_v1(
         input_ptr: i32,
         input_len: i32,
@@ -201,18 +182,21 @@ extern "C" {
         out_cap: i32,
         out_len_ptr: i32,
     ) -> i32;
-    fn event_subscribe(
-        event_type_ptr: i32,
-        event_type_len: i32,
-        filter_json_ptr: i32,
-        filter_json_len: i32,
-    ) -> i32;
+    fn event_subscribe(input_ptr: i32, input_len: i32) -> i32;
 }
 
 /// Subscribes the addon to a system event type so its `on_event` is invoked for
-/// each matching event. No filter (pass 0/0). Needs the `events` permission.
+/// each matching event, without a filter. Needs the `events` permission.
+/// Returns the subscription id or a negative error code.
 fn subscribe_event(event_type: &str) -> i32 {
-    unsafe { event_subscribe(event_type.as_ptr() as i32, event_type.len() as i32, 0, 0) }
+    let input = tentaflow_sdk_spec::EventSubscribeInput {
+        event_type: event_type.to_string(),
+        filter: None,
+    };
+    match minicbor::to_vec(&input) {
+        Ok(bytes) => unsafe { event_subscribe(bytes.as_ptr() as i32, bytes.len() as i32) },
+        Err(_) => -2,
+    }
 }
 
 /// Event type the camera_alert flow node emits on an alarm verdict.
@@ -238,20 +222,6 @@ mod log {
         unsafe {
             log_error(msg.as_ptr() as i32, msg.len() as i32);
         }
-    }
-}
-
-fn notify(title: &str, body: &str) {
-    let level = "info";
-    unsafe {
-        ui_notify(
-            title.as_ptr() as i32,
-            title.len() as i32,
-            body.as_ptr() as i32,
-            body.len() as i32,
-            level.as_ptr() as i32,
-            level.len() as i32,
-        );
     }
 }
 
@@ -394,23 +364,31 @@ fn host_list_accessible_cameras() -> Result<Vec<tentaflow_sdk_spec::CameraInfoOu
     Ok(out.camera)
 }
 
-/// Detection zones held by CORE (`cameras.zones_json`) - the polygons the vision
-/// engine actually filters on. Normalized 0.0-1.0, JSON `[[[x,y],...],...]`.
+/// Detection zones held by CORE - the polygons the vision engine actually
+/// filters on, normalized 0.0-1.0 as `[[[x,y],...],...]`. The zone editor
+/// works with their JSON text, so the wrappers convert at this edge.
 fn host_camera_zones_get(camera_id: &str) -> Result<String, AbiError> {
     let input = tentaflow_sdk_spec::CameraIdInput {
         camera_id: camera_id.into(),
     };
     let out: tentaflow_sdk_spec::CameraZonesOut = call_cbor_in_out(&input, camera_zones_get_v1)?;
-    Ok(out.zones_json)
+    zones_text(&out.zones)
 }
 
 fn host_camera_zones_set(camera_id: &str, zones_json: &str) -> Result<String, AbiError> {
+    let json: JsonValue = serde_json::from_str(zones_json).map_err(|_| AbiError::Operation)?;
     let input = tentaflow_sdk_spec::CameraZonesSetInput {
         camera_id: camera_id.into(),
-        zones_json: zones_json.into(),
+        zones: json_to_value(&json).map_err(|_| AbiError::Operation)?,
     };
     let out: tentaflow_sdk_spec::CameraZonesOut = call_cbor_in_out(&input, camera_zones_set_v1)?;
-    Ok(out.zones_json)
+    zones_text(&out.zones)
+}
+
+fn zones_text(zones: &tentaflow_sdk_spec::Value) -> Result<String, AbiError> {
+    value_to_json(zones)
+        .map(|json| json.to_string())
+        .map_err(|_| AbiError::Operation)
 }
 
 /// Reads one camera's authoritative info from core (carries `analysis_flow_id`,
@@ -472,7 +450,7 @@ fn host_cv_pipelines_list() -> Result<Vec<CameraCvPipelineSummary>, AbiError> {
     Ok(out.pipelines)
 }
 
-/// Fetches one pipeline with its full `{"stages":[...]}` JSON body.
+/// Fetches one pipeline with its full `{"stages":[...]}` body.
 fn host_cv_pipeline_get(id: &str) -> Result<CameraCvPipelineOut, AbiError> {
     let input = CameraCvPipelineIdInput { id: id.into() };
     call_cbor_in_out(&input, camera_cv_pipeline_get_v1)
@@ -483,12 +461,12 @@ fn host_cv_pipeline_get(id: &str) -> Result<CameraCvPipelineOut, AbiError> {
 fn host_cv_pipeline_save(
     id: Option<&str>,
     name: &str,
-    pipeline_json: &str,
+    pipeline: tentaflow_sdk_spec::Value,
 ) -> Result<CameraCvPipelineSaveOut, AbiError> {
     let input = CameraCvPipelineSaveInput {
         id: id.map(String::from),
         name: name.into(),
-        pipeline_json: pipeline_json.into(),
+        pipeline,
     };
     call_cbor_in_out(&input, camera_cv_pipeline_save_v1)
 }
@@ -500,109 +478,14 @@ fn host_cv_pipeline_delete(id: &str) -> Result<CameraCvPipelineDeleteOut, AbiErr
     call_cbor_in_out(&input, camera_cv_pipeline_delete_v1)
 }
 
-/// Reads a JSON response from a host function with the read-only
-/// `(out_ptr, out_cap, out_len_ptr)` ABI shape. The alias discovery host
-/// functions emit JSON (not CBOR), so they need their own decode path. Returns
-/// the parsed `serde_json::Value` (the addon has serde_json but not serde-derive).
-fn call_json_out_value(
-    host_fn: unsafe extern "C" fn(i32, i32, i32) -> i32,
-) -> Result<JsonValue, AbiError> {
-    let mut cap = 16384usize;
-    loop {
-        let mut out = vec![0u8; cap];
-        let mut out_len: i32 = 0;
-        let ret = unsafe {
-            host_fn(
-                out.as_mut_ptr() as i32,
-                out.len() as i32,
-                &mut out_len as *mut i32 as i32,
-            )
-        };
-        if ret == AbiError::OutputBufferTooSmall as i32 {
-            cap = (out_len as usize).max(cap.saturating_mul(2));
-            continue;
-        }
-        if ret != 0 {
-            return Err(AbiError::from_code(ret));
-        }
-        out.truncate(out_len as usize);
-        return serde_json::from_slice(&out).map_err(|_| AbiError::Operation);
+/// Chip tone of a grant status: usable = success, pending = warning,
+/// denied = critical.
+fn grant_tone(status: AliasGrantStatus) -> &'static str {
+    match status {
+        AliasGrantStatus::Granted | AliasGrantStatus::AutoGranted => "success",
+        AliasGrantStatus::Pending => "warning",
+        AliasGrantStatus::Denied => "critical",
     }
-}
-
-/// One alias/model TentaVision may consume, as reported by the access-control
-/// grant system via `alias_list_available_v1`. Mirrors the host
-/// `AvailableAliasOut` schema.
-#[derive(Debug, Clone)]
-struct AvailableAlias {
-    alias_id: String,
-    target_model: Option<String>,
-    methods: Vec<String>,
-    grant_status: String,
-    visibility: Option<String>,
-    active: bool,
-    required: bool,
-}
-
-impl AvailableAlias {
-    /// `true` when the addon may actually use this alias (grant resolved).
-    fn is_usable(&self) -> bool {
-        matches!(self.grant_status.as_str(), "granted" | "auto_granted")
-    }
-    /// Tone for the grant-status chip: granted/auto_granted=success,
-    /// pending=warning, denied/other=critical.
-    fn status_tone(&self) -> &'static str {
-        match self.grant_status.as_str() {
-            "granted" | "auto_granted" => "success",
-            "pending" => "warning",
-            _ => "critical",
-        }
-    }
-}
-
-fn parse_available_alias(v: &JsonValue) -> Option<AvailableAlias> {
-    let alias_id = v.get("alias_id")?.as_str()?.to_string();
-    let methods = v
-        .get("methods")
-        .and_then(|m| m.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| s.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(AvailableAlias {
-        alias_id,
-        target_model: v
-            .get("target_model")
-            .and_then(|x| x.as_str())
-            .map(String::from),
-        methods,
-        grant_status: v
-            .get("grant_status")
-            .and_then(|x| x.as_str())
-            .unwrap_or("pending")
-            .to_string(),
-        visibility: v
-            .get("visibility")
-            .and_then(|x| x.as_str())
-            .map(String::from),
-        active: v.get("active").and_then(|x| x.as_bool()).unwrap_or(false),
-        required: v.get("required").and_then(|x| x.as_bool()).unwrap_or(false),
-    })
-}
-
-/// Lists the aliases/models this addon was GRANTED to consume. All grant
-/// statuses are surfaced (granted/auto_granted/pending/denied) so the Bindings
-/// UI can show an honest assignment surface rather than a hardcoded list.
-fn alias_list_available() -> Result<Vec<AvailableAlias>, AbiError> {
-    let resp = call_json_out_value(alias_list_available_v1)?;
-    let arr = resp
-        .get("aliases")
-        .and_then(|a| a.as_array())
-        .cloned()
-        .unwrap_or_default();
-    Ok(arr.iter().filter_map(parse_available_alias).collect())
 }
 
 fn camera_add(spec: CameraAddInput) -> Result<CameraAddOutput, AbiError> {
@@ -627,9 +510,15 @@ fn camera_local_devices() -> Result<Vec<LocalCameraDeviceOut>, AbiError> {
     Ok(out.devices)
 }
 
+/// The wizard and the camera rows keep the vendor as its wire name; it becomes
+/// the typed vendor here, at the host boundary.
+fn camera_vendor(name: &str) -> Result<tentaflow_sdk_spec::CameraVendor, AbiError> {
+    tentaflow_sdk_spec::CameraVendor::from_name(name).ok_or(AbiError::CameraVendorUnsupported)
+}
+
 fn camera_test_connection(vendor: &str, url: &str) -> Result<CameraTestConnectionOut, AbiError> {
     let input = CameraTestConnectionInput {
-        vendor: vendor.to_string(),
+        vendor: camera_vendor(vendor)?,
         url: url.to_string(),
     };
     call_cbor_in_out(&input, camera_test_connection_v1)
@@ -690,8 +579,32 @@ fn host_recording_get_url(recording_ref: &str, ttl_secs: u64) -> Result<UrlOut, 
 const ADDON_ID: &str = "tentavision";
 const PANEL_ID: &str = "overview";
 
-static PANEL_EPOCH: AtomicU64 = AtomicU64::new(1);
-static STATE_REVISION: AtomicU64 = AtomicU64::new(0);
+/// Panel epoch of the call in progress. Every browser tab has its own epoch and
+/// one pooled instance serves them all, so it is set at the start of EVERY UI
+/// call (panel open, action) from what the host passed, never carried over from
+/// an earlier call. State revisions are the host's to assign.
+static CALL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// User of the call in progress, set from the host's request at the start of
+/// every `on_request` like `CALL_EPOCH`. Keys per-user rows of the addon
+/// database; never carried into a later call.
+static CALL_USER: Mutex<String> = Mutex::new(String::new());
+
+fn set_call_user(user_id: &str) {
+    let mut guard = match CALL_USER.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    guard.clear();
+    guard.push_str(user_id);
+}
+
+fn call_user() -> String {
+    match CALL_USER.lock() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
+    }
+}
 
 /// Installs a process-wide panic hook exactly once. Without it a guest panic
 /// surfaces on the host only as a bare wasm trap with numeric `fnNNN` frames,
@@ -751,21 +664,18 @@ fn begin_ids(scope: &str) {
     }
 }
 
-fn send_ui(payload: &UiPayload) -> i32 {
-    let mut buf = Vec::with_capacity(4096);
-    if minicbor::encode(payload, &mut buf).is_err() {
-        log::error("TentaVision: CBOR encode failed");
-        return -1;
+/// Sends one UI message; a refusal (tab closed meanwhile, call superseded by a
+/// newer one) leaves nothing to repaint, so it is logged and dropped.
+fn send_ui(payload: &UiPayload) {
+    if let Err(e) = ui_v1::render(payload) {
+        log::error(&alloc::format!(
+            "TentaVision: ui message not delivered: {e}"
+        ));
     }
-    let ret = unsafe { ui_render_cbor(buf.as_ptr() as i32, buf.len() as i32) };
-    if ret < 0 {
-        log::error("TentaVision: ui_render_cbor returned error");
-    }
-    ret
 }
 
 fn send_panel_shell(layout: Component, slots: Vec<SlotDecl>, initial_state: Vec<StateEntry>) {
-    let epoch = PANEL_EPOCH.load(Ordering::Relaxed);
+    let epoch = CALL_EPOCH.load(Ordering::Relaxed);
     let payload = UiPayload::PanelShell(PanelShell {
         addon_id: ADDON_ID.into(),
         panel_id: PANEL_ID.into(),
@@ -774,6 +684,12 @@ fn send_panel_shell(layout: Component, slots: Vec<SlotDecl>, initial_state: Vec<
         slots,
         initial_state,
         initial_commands: vec![],
+        ui: None,
+        templates: Vec::new(),
+        collections: Vec::new(),
+        i18n: None,
+        shortcuts: Vec::new(),
+        palette: None,
     });
     send_ui(&payload);
 }
@@ -791,7 +707,7 @@ fn send_slot_content_with_overlay(
     fragment: Component,
     overlay: Option<Vec<StateEntry>>,
 ) {
-    let epoch = PANEL_EPOCH.load(Ordering::Relaxed);
+    let epoch = CALL_EPOCH.load(Ordering::Relaxed);
     let payload = UiPayload::SlotContent(SlotContent {
         addon_id: ADDON_ID.into(),
         panel_id: PANEL_ID.into(),
@@ -807,7 +723,7 @@ fn send_state_patch(key: &str, value: Value) {
     send_state_patches(vec![(key.into(), value)]);
 }
 
-/// Applies several store keys in one atomic `StatePatch` (single revision bump).
+/// Applies several store keys in one atomic `StatePatch`.
 /// The reactive wizard uses this so that, e.g., advancing a step toggles the
 /// step visibility flags and footer-button flags together without the client
 /// observing a half-applied intermediate state.
@@ -815,9 +731,7 @@ fn send_state_patches(pairs: Vec<(String, Value)>) {
     if pairs.is_empty() {
         return;
     }
-    let base = STATE_REVISION.load(Ordering::Relaxed);
-    let new_rev = base + 1;
-    let epoch = PANEL_EPOCH.load(Ordering::Relaxed);
+    let epoch = CALL_EPOCH.load(Ordering::Relaxed);
     let ops = pairs
         .into_iter()
         .map(|(key, value)| PatchOp {
@@ -825,18 +739,10 @@ fn send_state_patches(pairs: Vec<(String, Value)>) {
             op: PatchOpKind::Set { value },
         })
         .collect();
-    let payload = UiPayload::StatePatch(StatePatch {
-        addon_id: ADDON_ID.into(),
-        panel_id: PANEL_ID.into(),
-        panel_epoch: epoch,
-        base_revision: base,
-        new_revision: new_rev,
-        ops,
-    });
-    // The host advances its expected revision only when it accepts the patch;
-    // advancing locally on rejection would drift the counters apart forever.
-    if send_ui(&payload) == 0 {
-        STATE_REVISION.store(new_rev, Ordering::Relaxed);
+    if let Err(e) = ui_v1::render_state_patch(ADDON_ID, PANEL_ID, epoch, ops) {
+        log::error(&alloc::format!(
+            "TentaVision: state patch not delivered: {e}"
+        ));
     }
 }
 
@@ -844,8 +750,8 @@ fn send_state_patches(pairs: Vec<(String, Value)>) {
 // Component construction helpers - typed structs from tentaflow-sdk-spec
 // =============================================================================
 
-fn lit(s: &str) -> BindRef {
-    BindRef::Literal(Value::Text(s.into()))
+fn lit(s: impl Into<Txt>) -> BindRef {
+    s.into().bind()
 }
 
 /// A reactive `BindRef` pointing at a top-level store key. Lets text/alert
@@ -869,7 +775,7 @@ fn with_visible(mut component: Component, key: &str) -> Component {
     component
 }
 
-fn with_a11y_label(mut component: Component, label: &str) -> Component {
+fn with_a11y_label(mut component: Component, label: impl Into<Txt>) -> Component {
     component.a11y = Some(Accessibility {
         label: Some(lit(label)),
         ..Default::default()
@@ -952,7 +858,7 @@ fn parse_icon_name(s: &str) -> IconName {
     }
 }
 
-fn text(content: &str) -> Component {
+fn text(content: impl Into<Txt>) -> Component {
     TextComp {
         content: lit(content),
         style: TextStyle::Body,
@@ -967,7 +873,7 @@ fn text(content: &str) -> Component {
     .expect("Text")
 }
 
-fn text_styled(content: &str, style: &str) -> Component {
+fn text_styled(content: impl Into<Txt>, style: &str) -> Component {
     let ts = match style {
         "body_strong" => TextStyle::BodyStrong,
         "caption" => TextStyle::Caption,
@@ -1012,7 +918,7 @@ fn text_bound(key: &str) -> Component {
     .expect("Text")
 }
 
-fn text_colored(content: &str, style: &str, color: &str) -> Component {
+fn text_colored(content: impl Into<Txt>, style: &str, color: &str) -> Component {
     let ts = match style {
         "body_strong" => TextStyle::BodyStrong,
         "caption" => TextStyle::Caption,
@@ -1032,7 +938,7 @@ fn text_colored(content: &str, style: &str, color: &str) -> Component {
     .expect("Text")
 }
 
-fn heading(level: u8, content: &str) -> Component {
+fn heading(level: u8, content: impl Into<Txt>) -> Component {
     HeadingComp {
         content: lit(content),
         level,
@@ -1043,7 +949,7 @@ fn heading(level: u8, content: &str) -> Component {
     .expect("Heading")
 }
 
-fn badge(label: &str, variant: &str) -> Component {
+fn badge(label: impl Into<Txt>, variant: &str) -> Component {
     let bv = match variant {
         "danger" | "critical" => BadgeVariant::Solid,
         "warning" => BadgeVariant::Soft,
@@ -1070,7 +976,7 @@ fn badge(label: &str, variant: &str) -> Component {
     .expect("Badge")
 }
 
-fn chip(label: &str, _variant: &str) -> Component {
+fn chip(label: impl Into<Txt>, _variant: &str) -> Component {
     ChipComp {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
@@ -1085,7 +991,7 @@ fn chip(label: &str, _variant: &str) -> Component {
     .expect("Chip")
 }
 
-fn chip_with_icon(label: &str, _variant: &str, icon: &str) -> Component {
+fn chip_with_icon(label: impl Into<Txt>, _variant: &str, icon: &str) -> Component {
     ChipComp {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
@@ -1100,7 +1006,7 @@ fn chip_with_icon(label: &str, _variant: &str, icon: &str) -> Component {
     .expect("Chip")
 }
 
-fn chip_toned(label: &str, tone_str: &str) -> Component {
+fn chip_toned(label: impl Into<Txt>, tone_str: &str) -> Component {
     ChipComp {
         variant: ChipVariant::Soft,
         tone: parse_tone(tone_str),
@@ -1115,7 +1021,7 @@ fn chip_toned(label: &str, tone_str: &str) -> Component {
     .expect("Chip")
 }
 
-fn chip_toned_icon(label: &str, tone_str: &str, icon: &str) -> Component {
+fn chip_toned_icon(label: impl Into<Txt>, tone_str: &str, icon: &str) -> Component {
     ChipComp {
         variant: ChipVariant::Soft,
         tone: parse_tone(tone_str),
@@ -1131,9 +1037,9 @@ fn chip_toned_icon(label: &str, tone_str: &str, icon: &str) -> Component {
 }
 
 fn stat_card(
-    value: &str,
-    label: &str,
-    sublabel: Option<&str>,
+    value: impl Into<Txt>,
+    label: impl Into<Txt>,
+    sublabel: Option<Txt>,
     icon: Option<&str>,
     accent: Option<&str>,
 ) -> Component {
@@ -1157,7 +1063,7 @@ fn stat_card(
     .expect("StatCard")
 }
 
-fn button(label: &str, action: &str, variant: &str) -> Component {
+fn button(label: impl Into<Txt>, action: &str, variant: &str) -> Component {
     let mut c = ButtonComp {
         variant: parse_button_variant(variant),
         tone: Tone::Neutral,
@@ -1179,12 +1085,14 @@ fn button(label: &str, action: &str, variant: &str) -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c
 }
 
-fn button_with_icon(label: &str, action: &str, variant: &str, icon: &str) -> Component {
+fn button_with_icon(label: impl Into<Txt>, action: &str, variant: &str, icon: &str) -> Component {
     let mut c = ButtonComp {
         variant: parse_button_variant(variant),
         tone: Tone::Neutral,
@@ -1206,12 +1114,19 @@ fn button_with_icon(label: &str, action: &str, variant: &str, icon: &str) -> Com
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c
 }
 
-fn button_with_params(label: &str, action: &str, variant: &str, params: CborMap) -> Component {
+fn button_with_params(
+    label: impl Into<Txt>,
+    action: &str,
+    variant: &str,
+    params: CborMap,
+) -> Component {
     let mut c = ButtonComp {
         variant: parse_button_variant(variant),
         tone: Tone::Neutral,
@@ -1233,6 +1148,8 @@ fn button_with_params(label: &str, action: &str, variant: &str, params: CborMap)
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c
@@ -1257,12 +1174,14 @@ fn icon_button(icon: &str, action: &str, variant: &str) -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c
 }
 
-fn link(label: &str, panel_id: &str) -> Component {
+fn link(label: impl Into<Txt>, panel_id: &str) -> Component {
     let mut c = LinkComp {
         label: lit(label),
         underline: LinkUnderline::Hover,
@@ -1279,12 +1198,14 @@ fn link(label: &str, panel_id: &str) -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     c
 }
 
-fn card(title: Option<&str>, children: Vec<Component>) -> Component {
+fn card(title: Option<Txt>, children: Vec<Component>) -> Component {
     if let Some(t) = title {
         SectionCard {
             title: lit(t),
@@ -1325,14 +1246,14 @@ fn card(title: Option<&str>, children: Vec<Component>) -> Component {
     }
 }
 
-fn card_with_icon(title: &str, _icon: &str, children: Vec<Component>) -> Component {
+fn card_with_icon(title: impl Into<Txt>, _icon: &str, children: Vec<Component>) -> Component {
     card_with_icon_action(title, _icon, None, children)
 }
 
 fn card_with_icon_action(
-    title: &str,
+    title: impl Into<Txt>,
     _icon: &str,
-    action_label: Option<&str>,
+    action_label: Option<Txt>,
     children: Vec<Component>,
 ) -> Component {
     let header_actions = match action_label {
@@ -1498,6 +1419,7 @@ fn table(columns: Vec<Value>, _rows: Vec<Value>) -> Component {
                 sortable: false,
                 hidden_by_default: false,
                 sticky_left: false,
+                template_id: None,
             }
         })
         .collect();
@@ -1546,10 +1468,11 @@ fn avatar(initials: &str, size: &str) -> Component {
     .expect("Avatar")
 }
 
-fn empty_state(title: &str, message: Option<&str>, icon: Option<&str>) -> Component {
+fn empty_state(title: impl Into<Txt>, message: Option<Txt>, icon: Option<&str>) -> Component {
+    let title = title.into();
     let built = EmptyStateComp {
         icon: icon_named(parse_icon_name(icon.unwrap_or("info"))),
-        heading: lit(title),
+        heading: lit(&title),
         message: message.map(lit),
         primary_action: None,
         secondary_action: None,
@@ -1590,7 +1513,7 @@ fn spinner(size: &str) -> Component {
     .expect("Spinner")
 }
 
-fn alert(message: &str, tone: &str) -> Component {
+fn alert(message: impl Into<Txt>, tone: &str) -> Component {
     AlertComp {
         tone: parse_tone(tone),
         variant: AlertVariant::Default,
@@ -1636,7 +1559,7 @@ fn progress_bar(value: f64, max: f64) -> Component {
     .expect("ProgressBar")
 }
 
-fn key_value(items: Vec<(&str, &str)>) -> Component {
+fn key_value(items: Vec<(Txt, Txt)>) -> Component {
     let kv_items: Vec<KvItem> = items
         .into_iter()
         .map(|(k, v)| KvItem {
@@ -1710,7 +1633,7 @@ fn nav_tabs(items: Vec<NavTab>, active_id: &str) -> Component {
     .expect("NavTabs")
 }
 
-fn input(label: &str, placeholder: &str, field_id: &str) -> Component {
+fn input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field_id: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     Input {
         r#type: InputType::Text,
@@ -1738,7 +1661,7 @@ fn input(label: &str, placeholder: &str, field_id: &str) -> Component {
     .expect("Input")
 }
 
-fn number_input(label: &str, placeholder: &str, field_id: &str) -> Component {
+fn number_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field_id: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     Input {
         r#type: InputType::Number,
@@ -1766,7 +1689,7 @@ fn number_input(label: &str, placeholder: &str, field_id: &str) -> Component {
     .expect("Input")
 }
 
-fn select(label: &str, options: Vec<SelectOption>, field_id: &str) -> Component {
+fn select(label: impl Into<Txt>, options: Vec<SelectOption>, field_id: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Select;
     Select {
         bind_path: StatePath::new(vec![PathSegment::Key(field_id.into())]),
@@ -1787,16 +1710,14 @@ fn select(label: &str, options: Vec<SelectOption>, field_id: &str) -> Component 
 /// Text input that mirrors its value into backend wizard state on every change
 /// via the `wizard-field-change` action, tagged with `field`. Used by every
 /// per-type wizard field so step navigation never loses typed values.
-fn wizard_input(label: &str, placeholder: &str, field: &str, password: bool) -> Component {
+fn wizard_input(
+    label: impl Into<Txt>,
+    placeholder: Option<Txt>,
+    field: &str,
+    password: bool,
+) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
-    // An empty placeholder literal (`Some(Text("")))`) is meaningless and some
-    // optional credential fields pass "" - encode it as absent rather than a
-    // zero-length literal so the field stays canonical.
-    let placeholder_ref = if placeholder.is_empty() {
-        None
-    } else {
-        Some(lit(placeholder))
-    };
+    let placeholder_ref = placeholder.map(lit);
     let mut comp = Input {
         r#type: if password {
             InputType::Password
@@ -1838,14 +1759,96 @@ fn wizard_input(label: &str, placeholder: &str, field: &str, password: bool) -> 
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
+/// Browser-owned (`__ui`) paths of the wizard's camera credentials. The
+/// addon never mirrors them into its own state: the finish button sends them
+/// with the submit action (`include_state`, keyed by the dotted path) and the
+/// submit passes them on only in the camera-add job's params.
+const UI_CRED_USER: &str = "__ui.camera_add_user";
+const UI_CRED_PASS: &str = "__ui.camera_add_password";
+
+/// Credential input bound to a `__ui` path. It has no change handler: typing
+/// a password must not send it to the addon on every keystroke.
+fn wizard_credential_input(label: impl Into<Txt>, ui_path: &str, password: bool) -> Component {
+    use tentaflow_sdk_spec::protocol::ui::form::Input;
+    Input {
+        r#type: if password {
+            InputType::Password
+        } else {
+            InputType::Text
+        },
+        bind_path: ui_v1::state_path(ui_path),
+        placeholder: None,
+        label: Some(lit(label)),
+        hint: None,
+        leading_icon: None,
+        trailing_icon: None,
+        prefix: None,
+        suffix: None,
+        validators: vec![],
+        max_length: None,
+        min_length: None,
+        pattern: None,
+        autocomplete: None,
+        input_mode: None,
+        disabled: None,
+        readonly: None,
+        error: None,
+        size: InputSize::Md,
+        variant: None,
+    }
+    .into_component(next_id())
+    .expect("Input")
+}
+
+/// The "Add camera" button: it empties the credential fields in the browser
+/// (the addon cannot write `__ui`) before the wizard opens, so credentials
+/// typed for an earlier camera are never offered for the next one.
+fn add_camera_button() -> Component {
+    let mut button = button_with_icon(Tk("tv.add_camera"), "camera-add-show", "primary", "plus");
+    let clear = |path: &str| {
+        Handler::Local(tentaflow_sdk_spec::LocalAction::SetState {
+            path: ui_v1::state_path(path),
+            value: Value::Text(String::new()),
+        })
+    };
+    if let Some(HandlerMap(handlers)) = button.handlers.as_mut() {
+        for (_, handler) in handlers.iter_mut() {
+            let open = core::mem::replace(
+                handler,
+                Handler::Local(tentaflow_sdk_spec::LocalAction::Noop),
+            );
+            *handler = Handler::Local(tentaflow_sdk_spec::LocalAction::Sequence {
+                steps: vec![clear(UI_CRED_USER), clear(UI_CRED_PASS), open],
+            });
+        }
+    }
+    button
+}
+
+/// The wizard's finish button, sending the `__ui` credentials with the click.
+fn camera_add_submit_button() -> Component {
+    let mut button = button(Tk("tv.finish"), "camera-add-submit", "primary");
+    if let Some(HandlerMap(handlers)) = button.handlers.as_mut() {
+        for (_, handler) in handlers.iter_mut() {
+            if let Handler::Backend { include_state, .. } = handler {
+                include_state.push(ui_v1::state_path(UI_CRED_USER));
+                include_state.push(ui_v1::state_path(UI_CRED_PASS));
+            }
+        }
+    }
+    button
+}
+
 /// Select that commits its picked value to backend wizard state on change,
 /// tagged with `field` (used for the USB device dropdown).
-fn wizard_select(label: &str, options: Vec<SelectOption>, field: &str) -> Component {
+fn wizard_select(label: impl Into<Txt>, options: Vec<SelectOption>, field: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Select;
     let mut comp = Select {
         bind_path: StatePath::new(vec![PathSegment::Key(field.into())]),
@@ -1870,12 +1873,14 @@ fn wizard_select(label: &str, options: Vec<SelectOption>, field: &str) -> Compon
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
-fn toggle(label: &str, field_id: &str) -> Component {
+fn toggle(label: impl Into<Txt>, field_id: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Toggle;
     Toggle {
         bind_path: StatePath::new(vec![PathSegment::Key(field_id.into())]),
@@ -1892,7 +1897,7 @@ fn toggle(label: &str, field_id: &str) -> Component {
 
 /// Single-handle slider bound to `field_id`, showing its current value. Used by
 /// the profiles builder's quick-params (FPS sampling, detection confidence).
-fn slider(label: &str, field_id: &str, min: f64, max: f64, step: f64) -> Component {
+fn slider(label: impl Into<Txt>, field_id: &str, min: f64, max: f64, step: f64) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Slider;
     Slider {
         bind_path: StatePath::new(vec![PathSegment::Key(field_id.into())]),
@@ -1932,7 +1937,7 @@ fn mono_block(content: &str) -> Component {
     .expect("MonoBlock")
 }
 
-fn gate_screen(title: &str, message: &str, icon: &str) -> Component {
+fn gate_screen(title: impl Into<Txt>, message: impl Into<Txt>, icon: &str) -> Component {
     GateScreenComp {
         icon: icon_named(parse_icon_name(icon)),
         title: lit(title),
@@ -1969,10 +1974,14 @@ fn sparkline(_points: Vec<f64>) -> Component {
 }
 
 // =============================================================================
-// In-WASM ephemeral panel state
+// Panel view state - one per (user, panel epoch), stored in `panel_views`
 // =============================================================================
 
+#[derive(Serialize, Deserialize)]
 struct PanelState {
+    /// Locale of the browser that opened the panel; server-side texts (table
+    /// cells, store values) resolve in it.
+    locale: String,
     current_panel: String,
     add_form_visible: bool,
     wizard_step: u8,
@@ -1994,8 +2003,8 @@ struct PanelState {
     recordings_plate_query: String,
     recordings_adr_query: String,
     cv_pipelines: CvPipelinesState,
-    error_message: Option<String>,
-    success_message: Option<String>,
+    error_message: Option<Txt>,
+    success_message: Option<Txt>,
     discover: DiscoverState,
     profiles: ProfilesState,
     alarms: AlarmsState,
@@ -2013,7 +2022,7 @@ struct PanelState {
 /// the raw typed text (validation is host-side on save); `params` preserves any
 /// non-edited stage params (crop pads etc.) verbatim across an edit round-trip,
 /// with `ocr_mode` folded back into it on save.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct StageDraft {
     stage_id: String,
     /// "detect" | "classify" | "ocr" | "embed".
@@ -2054,6 +2063,7 @@ impl StageDraft {
 /// View state for the CV-pipeline manager on the Cameras tab: the pipeline
 /// list, the pending-delete arming and the stage editor draft. Pipelines
 /// persist core-side (`camera_cv_pipelines`); nothing here survives a close.
+#[derive(Serialize, Deserialize)]
 struct CvPipelinesState {
     manager_visible: bool,
     editor_visible: bool,
@@ -2088,6 +2098,7 @@ impl CvPipelinesState {
 /// the user can move back and forth between steps before committing. None of it
 /// survives a panel close - a half-finished wizard restarts from step 0, which
 /// is the intended behaviour until `onboarding_completed` is written.
+#[derive(Serialize, Deserialize)]
 struct OnboardingState {
     step: u8,
     /// Chosen deployment role (key from ONBOARDING_ROLES), persisted on finish
@@ -2126,6 +2137,7 @@ impl OnboardingState {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct AuditState {
     date_preset: String,
     users: Vec<String>,
@@ -2173,6 +2185,7 @@ impl AuditState {
 /// `evidence_recipients` settings key); this struct only holds the transient UI
 /// state: which forms are open, the pending delete arming and the bound draft
 /// fields for the create-package and add-recipient forms.
+#[derive(Serialize, Deserialize)]
 struct EvidenceState {
     package_form_visible: bool,
     form_alarm_id: String,
@@ -2209,6 +2222,7 @@ impl EvidenceState {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct SettingsState {
     // Working edits keyed by the stable setting key (see the SETTINGS field
     // catalog). A key present here overrides what was loaded from the DB until
@@ -2244,6 +2258,7 @@ impl SettingsState {
 // The Re-ID legal gate keeps no ephemeral state: every gate condition is read
 // from (and written to) the persisted settings table, so the gate's open/closed
 // verdict survives panel reopen and process restart.
+#[derive(Serialize, Deserialize)]
 struct ReidState;
 impl ReidState {
     const fn new() -> Self {
@@ -2256,6 +2271,7 @@ impl ReidState {
 /// authoritative. `editing_id` distinguishes create from edit. `pending_remove`
 /// arms the delete-confirmation bar. `budget_editing` shows the VRAM budget
 /// editor and `budget_draft` mirrors that input.
+#[derive(Serialize, Deserialize)]
 struct ModelsState {
     expanded_id: Option<String>,
     form_visible: bool,
@@ -2321,6 +2337,7 @@ impl ModelsState {
 /// whether the add-zone form / add-rule form is open, the pending delete arming,
 /// and the bound draft fields for the two forms. The zone geometry itself is read
 /// from the database on every render - there is no in-memory zone cache.
+#[derive(Serialize, Deserialize)]
 struct ZonesState {
     selected_camera_id: Option<String>,
     zone_form_visible: bool,
@@ -2378,6 +2395,7 @@ impl ZonesState {
 /// builder form (left/right of the mockup): a draft profile being created or the
 /// snapshot of the profile under edit. `builder_visible` gates whether the
 /// builder section is shown above the library table.
+#[derive(Serialize, Deserialize)]
 struct ProfilesState {
     category: String,
     builder_visible: bool,
@@ -2467,6 +2485,7 @@ impl ProfilesState {
 /// `status_view` is the left-feed tab: "open" (undecided), "all", or "closed"
 /// (decided). `severity_filter` further narrows by severity. `note` is the
 /// operator's draft note for the selected alarm, mirrored from the textarea.
+#[derive(Serialize, Deserialize)]
 struct AlarmsState {
     selected_id: Option<String>,
     severity_filter: String,
@@ -2502,7 +2521,7 @@ impl AlarmsState {
 
 /// One resolved search hit shown as a result card: the alarm row plus the raw
 /// vector similarity score (only meaningful for the semantic text mode).
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct SearchHit {
     alarm: db::AlarmRow,
     score: f32,
@@ -2513,9 +2532,11 @@ struct SearchHit {
 /// attribute SQL); `ModelUnavailable` is the honest message when the embedding
 /// model is not deployed; `Placeholder` is the honest "needs vision pipeline"
 /// message for image/plate modes only.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 enum SearchOutcome {
     Empty,
+    /// A text search runs as the job with this id.
+    Pending(String),
     Results(Vec<SearchHit>),
     ModelUnavailable,
     Placeholder,
@@ -2528,6 +2549,7 @@ enum SearchOutcome {
 /// embedding + vector store; attribute search runs a real SQL query; image/plate
 /// keep an honest placeholder because they need the (not-yet-wired) vision
 /// pipeline. Submit NEVER fabricates result cards.
+#[derive(Serialize, Deserialize)]
 struct SearchState {
     /// The mode the last submit ran in (so the result area matches it even
     /// before the next render reads the persisted mode).
@@ -2551,7 +2573,7 @@ impl SearchState {
 /// The five camera source types the backend supports. Drives every per-step
 /// branch of the add-camera wizard. `vendor()` maps each type to the stable
 /// TentaFlow vendor string the `camera_add` host function expects.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum SourceType {
     Onvif,
     Rtsp,
@@ -2594,6 +2616,7 @@ impl SourceType {
 }
 
 /// One locally enumerated USB/v4l2 device offered in the wizard's device select.
+#[derive(Serialize, Deserialize)]
 struct LocalDevice {
     device_path: String,
     label: String,
@@ -2604,6 +2627,7 @@ struct LocalDevice {
 /// field is committed to the backend on input change (`wizard-field-change`) so
 /// the test step and submit read consistent values across step navigation
 /// instead of relying on a single live form snapshot.
+#[derive(Serialize, Deserialize)]
 struct DiscoverState {
     source_type: Option<SourceType>,
     // ONVIF discovery results.
@@ -2619,10 +2643,8 @@ struct DiscoverState {
     rtsp_url: String,
     mjpeg_url: String,
     file_path: String,
-    cred_user: String,
-    cred_pass: String,
     // Step 3 connection test outcome (real probe, never faked).
-    test_result: Option<Result<String, String>>,
+    test_result: Option<Result<Txt, Txt>>,
     testing: bool,
     // Step 4 metadata.
     name: String,
@@ -2634,8 +2656,9 @@ struct DiscoverState {
     // Analytics profile chosen in step 4. Committed from the profile select so
     // the pick is authoritative on submit instead of a frontend-only value.
     profile: String,
-    error_message: Option<String>,
+    error_message: Option<Txt>,
 }
+#[derive(Serialize, Deserialize)]
 struct DiscoveredCam {
     vendor: String,
     url: String,
@@ -2656,8 +2679,6 @@ impl DiscoverState {
             rtsp_url: String::new(),
             mjpeg_url: String::new(),
             file_path: String::new(),
-            cred_user: String::new(),
-            cred_pass: String::new(),
             test_result: None,
             testing: false,
             name: String::new(),
@@ -2674,7 +2695,7 @@ impl DiscoverState {
     /// Resolves the effective (vendor, url) for the current source type from the
     /// committed wizard fields. Returns `Err` with a user-facing message when the
     /// required field for the chosen type is missing or malformed.
-    fn resolve_target(&self) -> Result<(String, String, Option<String>), &'static str> {
+    fn resolve_target(&self) -> Result<(String, String, Option<String>), Tk> {
         match self.source_type {
             Some(SourceType::Onvif) => {
                 if let Some(i) = self.selected_index {
@@ -2688,39 +2709,39 @@ impl DiscoverState {
                 }
                 let url = self.onvif_url.trim();
                 if url.is_empty() {
-                    return Err("Wybierz wykrytą kamerę ONVIF lub podaj adres URL urządzenia.");
+                    return Err(Tk("tv.select_a_discovered_onvif_camera_or"));
                 }
                 if !(url.starts_with("http://") || url.starts_with("https://")) {
-                    return Err("Adres ONVIF musi zaczynać się od http:// lub https://.");
+                    return Err(Tk("tv.the_onvif_address_must_start_with_http"));
                 }
                 Ok(("onvif".to_string(), url.to_string(), None))
             }
             Some(SourceType::Rtsp) => {
                 let url = self.rtsp_url.trim();
                 if url.is_empty() {
-                    return Err("Podaj adres strumienia RTSP.");
+                    return Err(Tk("tv.enter_the_rtsp_stream_address"));
                 }
                 let lower = url.to_ascii_lowercase();
                 if !(lower.starts_with("rtsp://") || lower.starts_with("rtsps://")) {
-                    return Err("Adres RTSP musi zaczynać się od rtsp:// lub rtsps://.");
+                    return Err(Tk("tv.the_rtsp_address_must_start_with_rtsp_or"));
                 }
                 Ok(("rtsp".to_string(), url.to_string(), None))
             }
             Some(SourceType::Mjpeg) => {
                 let url = self.mjpeg_url.trim();
                 if url.is_empty() {
-                    return Err("Podaj adres strumienia MJPEG (HTTP).");
+                    return Err(Tk("tv.enter_the_mjpeg_stream_address_http"));
                 }
                 let lower = url.to_ascii_lowercase();
                 if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-                    return Err("Adres MJPEG musi zaczynać się od http:// lub https://.");
+                    return Err(Tk("tv.the_mjpeg_address_must_start_with_http"));
                 }
                 Ok(("mjpeg".to_string(), url.to_string(), None))
             }
             Some(SourceType::Usb) => {
                 let path = self.usb_device_path.trim();
                 if path.is_empty() {
-                    return Err("Wybierz lub podaj ścieżkę urządzenia (np. /dev/video0).");
+                    return Err(Tk("tv.select_or_enter_the_device_path_e_g_dev"));
                 }
                 let vendor = self
                     .usb_devices
@@ -2733,11 +2754,11 @@ impl DiscoverState {
             Some(SourceType::File) => {
                 let path = self.file_path.trim();
                 if path.is_empty() {
-                    return Err("Podaj ścieżkę pliku wideo.");
+                    return Err(Tk("tv.enter_the_video_file_path"));
                 }
                 Ok(("fake_file".to_string(), path.to_string(), None))
             }
-            None => Err("Wybierz typ źródła kamery."),
+            None => Err(Tk("tv.select_the_camera_source_type")),
         }
     }
     fn retention_or_default(&self) -> &str {
@@ -2787,6 +2808,7 @@ impl DiscoverState {
 impl PanelState {
     const fn new() -> Self {
         Self {
+            locale: String::new(),
             current_panel: String::new(),
             add_form_visible: false,
             wizard_step: 0,
@@ -2822,7 +2844,20 @@ impl PanelState {
     }
 }
 
-static STATE: Mutex<PanelState> = Mutex::new(PanelState::new());
+/// The view of the panel the current call serves. Loaded on first use from
+/// `panel_views` for (call user, call epoch) and written back by `end_call`.
+/// Calls of one panel never overlap (Core runs them one at a time on the
+/// panel's lane), so loading and storing the whole view is safe on any worker.
+static VIEW: Mutex<Option<CallView>> = Mutex::new(None);
+
+struct CallView {
+    state: PanelState,
+    /// The JSON the view was loaded from, so an unchanged view is not written.
+    stored: String,
+}
+
+/// A view no call touched for this long belongs to a closed tab.
+const PANEL_VIEW_TTL_SECS: i64 = 7 * 24 * 3600;
 
 /// Rows computed by `build_cameras_content` and handed to `render_panel` so the
 /// cameras Table mounts with its rows already in the slot's state_overlay
@@ -2850,11 +2885,79 @@ fn with_state<F, R>(f: F) -> R
 where
     F: FnOnce(&mut PanelState) -> R,
 {
-    let mut guard = match STATE.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
+    let mut guard = VIEW.lock().unwrap_or_else(|p| p.into_inner());
+    let view = guard.get_or_insert_with(load_view);
+    f(&mut view.state)
+}
+
+fn load_view() -> CallView {
+    let stored = match db::load_panel_view(&call_user(), CALL_EPOCH.load(Ordering::Relaxed)) {
+        Ok(stored) => stored.unwrap_or_default(),
+        Err(e) => {
+            log::warn(&alloc::format!(
+                "TentaVision: panel view read failed: {:?}",
+                e
+            ));
+            String::new()
+        }
     };
-    f(&mut guard)
+    let state = serde_json::from_str(&stored).unwrap_or_else(|_| PanelState::new());
+    i18n::set_call_locale(&state.locale);
+    CallView { state, stored }
+}
+
+/// Starts a call for panel `epoch` of the user set by `set_call_user`. Nothing
+/// of an earlier call, whoever made it, is carried over.
+fn begin_call(epoch: u64) {
+    CALL_EPOCH.store(epoch, Ordering::Relaxed);
+    *VIEW.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    i18n::set_call_locale("");
+    for pending in [
+        &PENDING_CAMERA_ROWS,
+        &PENDING_PROFILE_ROWS,
+        &PENDING_MODEL_ROWS,
+        &PENDING_ZONE_ROWS,
+        &PENDING_RULE_ROWS,
+        &PENDING_EVIDENCE_ROWS,
+        &PENDING_RECIPIENT_ROWS,
+        &PENDING_RECORDING_ROWS,
+    ] {
+        *pending.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// Starts a call that serves the browser and so needs the panel's locale
+/// before anything renders.
+fn begin_ui_call(epoch: u64) {
+    begin_call(epoch);
+    with_state(|_| ());
+}
+
+/// Writes the call's view back when the call changed it.
+fn end_call() {
+    let Some(view) = VIEW.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+        return;
+    };
+    let json = match serde_json::to_string(&view.state) {
+        Ok(json) => json,
+        Err(e) => {
+            log::error(&alloc::format!(
+                "TentaVision: panel view encode failed: {}",
+                e
+            ));
+            return;
+        }
+    };
+    if json == view.stored {
+        return;
+    }
+    let epoch = CALL_EPOCH.load(Ordering::Relaxed);
+    if let Err(e) = db::save_panel_view(&call_user(), epoch, &json, db::now_secs()) {
+        log::error(&alloc::format!(
+            "TentaVision: panel view write failed: {:?}",
+            e
+        ));
+    }
 }
 
 fn set_current_panel(panel: &str) {
@@ -2867,19 +2970,6 @@ fn set_current_panel(panel: &str) {
 // =============================================================================
 // Lifecycle
 // =============================================================================
-
-// Guest memory exports for host → guest data transfer (on_panel_open, on_request)
-#[no_mangle]
-pub extern "C" fn alloc(size: i32) -> i32 {
-    let layout = std::alloc::Layout::from_size_align(size as usize, 8).unwrap();
-    unsafe { std::alloc::alloc(layout) as i32 }
-}
-
-#[no_mangle]
-pub extern "C" fn dealloc(ptr: i32, size: i32) {
-    let layout = std::alloc::Layout::from_size_align(size as usize, 8).unwrap();
-    unsafe { std::alloc::dealloc(ptr as *mut u8, layout) }
-}
 
 #[no_mangle]
 pub extern "C" fn on_install() -> i32 {
@@ -2909,20 +2999,21 @@ pub extern "C" fn on_stop() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn on_event(input_ptr: i32, input_len: i32) -> i32 {
-    let bytes = unsafe { core::slice::from_raw_parts(input_ptr as *const u8, input_len as usize) };
-    let event: JsonValue = match serde_json::from_slice(bytes) {
-        Ok(v) => v,
-        Err(_) => return 0,
+    let Ok(event) = read_event_delivery(input_ptr, input_len) else {
+        return 0;
     };
-    if event.get("event_type").and_then(|v| v.as_str()) == Some(CAMERA_ALARM_EVENT) {
-        handle_camera_alarm_event(event.get("payload").unwrap_or(&JsonValue::Null));
+    if event.event_type == CAMERA_ALARM_EVENT {
+        match value_to_json(&event.payload) {
+            Ok(payload) => handle_camera_alarm_event(&payload),
+            Err(e) => log::warn(&alloc::format!(
+                "TentaVision: camera.alarm bez postaci JSON: {}",
+                e
+            )),
+        }
     }
     0
 }
 
-/// Persists a `camera.alarm` event (emitted by the camera_alert flow node) as a
-/// row in the addon's alarms table. Best-effort: a malformed payload or DB error
-/// is logged, not fatal (the event bus must not be wedged by one bad alarm).
 fn handle_camera_alarm_event(payload: &JsonValue) {
     let camera_id = payload
         .get("camera_id")
@@ -2957,19 +3048,48 @@ fn handle_camera_alarm_event(payload: &JsonValue) {
 /// Called by host when user opens a panel on an already-running instance.
 /// Re-emits PanelShell + SlotContent without restarting the addon.
 #[no_mangle]
-pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    panel_id_ptr: i32,
+    panel_id_len: i32,
+    epoch: i64,
+    ctx_ptr: i32,
+    ctx_len: i32,
+) -> i32 {
     install_panic_hook();
     let panel_id = read_guest_string(panel_id_ptr, panel_id_len);
-    PANEL_EPOCH.store(epoch as u64, core::sync::atomic::Ordering::Relaxed);
+    let ctx = ui_v1::panel_open_context(ctx_ptr, ctx_len);
+    let (user, locale) = ctx.map(|c| (c.user_id, c.locale)).unwrap_or_default();
+    set_call_user(&user);
+    begin_call(epoch as u64);
     log::info(&alloc::format!(
         "TentaVision: on_panel_open panel='{}' epoch={}",
         panel_id,
         epoch
     ));
-    // A fresh panel open starts a new view context; carrying a transient
-    // success/error banner over from the previous session would surface stale
-    // toasts (e.g. "Kamera dodana") on an unrelated tab.
-    with_state(|s| s.clear_messages());
+    let now = db::now_secs();
+    // Every open gets a new epoch and so a new view; views of tabs that were
+    // closed long ago go with it.
+    if let Err(e) = db::clear_panel_views(&user, epoch as u64, now - PANEL_VIEW_TTL_SECS) {
+        log::warn(&alloc::format!(
+            "TentaVision: panel view cleanup failed: {:?}",
+            e
+        ));
+    }
+    let mut state = PanelState::new();
+    state.locale = locale;
+    i18n::set_call_locale(&state.locale);
+    *VIEW.lock().unwrap_or_else(|p| p.into_inner()) = Some(CallView {
+        state,
+        stored: String::new(),
+    });
+    // A reopened panel starts without a submit in flight: a completion that
+    // never reached this tab must not keep its finish button refused.
+    if let Err(e) = db::clear_camera_add_submits(epoch as u64, now - CAMERA_ADD_SUBMIT_HOLD_SECS) {
+        log::warn(&alloc::format!(
+            "TentaVision: czyszczenie blokad dodawania kamery nieudane: {}",
+            abi_message(e)
+        ));
+    }
     send_initial_shell();
     let target = if panel_id.is_empty() {
         "overview"
@@ -2977,6 +3097,7 @@ pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64
         &panel_id
     };
     render_panel(target);
+    end_call();
     0
 }
 
@@ -2989,19 +3110,19 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_guest_string(input_ptr, input_len);
-    let request: JsonValue = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             log::error(&alloc::format!(
-                "TentaVision: invalid on_request JSON: {}",
+                "TentaVision: invalid on_request input: {}",
                 e
             ));
             return 1;
         }
     };
-    let tool = request.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(JsonValue::Null);
+    let tool = request.tool.as_str();
+    let params = request.params;
+    set_call_user(&request.user_id);
 
     let action = tool
         .strip_prefix("ui.dashboard.")
@@ -3020,8 +3141,31 @@ pub extern "C" fn on_request(
         .or_else(|| tool.strip_prefix("ui.settings."));
 
     let response = match action {
-        Some(a) => handle_action(a, &params),
-        None => json!({ "error": alloc::format!("unknown tool '{}'", tool) }),
+        // The host-validated epoch of the acting tab addresses this call's
+        // messages; a pooled instance serves every tab.
+        Some(a) => match params.get("__panel_epoch").and_then(JsonValue::as_u64) {
+            Some(epoch) => {
+                begin_ui_call(epoch);
+                let response = handle_action(a, &params);
+                end_call();
+                response
+            }
+            None => json!({ "error": "UI action without __panel_epoch" }),
+        },
+        // A background job started by a panel action reports to the tab that
+        // started it; its epoch travels in the job's own params.
+        None => match tool.strip_prefix("job.") {
+            Some(job) => match params.get(JOB_EPOCH_PARAM).and_then(JsonValue::as_u64) {
+                Some(epoch) => {
+                    begin_call(epoch);
+                    let response = handle_job(job, &params);
+                    end_call();
+                    response
+                }
+                None => json!({ "ok": false, "error": "job without panel epoch" }),
+            },
+            None => json!({ "error": alloc::format!("unknown tool '{}'", tool) }),
+        },
     };
 
     // Each handler owns its own UI side effects: panel/tab navigation and modal
@@ -3030,16 +3174,7 @@ pub extern "C" fn on_request(
     // global re-render was the source of the modal tearing down and inputs
     // losing focus on every wizard interaction.
 
-    let response_str = response.to_string();
-    let written = write_guest_string(out_ptr, out_cap, &response_str);
-    if written < 0 {
-        return 2;
-    }
-    unsafe {
-        let p = out_len_ptr as *mut i32;
-        *p = response_str.len() as i32;
-    }
-    0
+    write_json_response(out_ptr, out_cap, out_len_ptr, &response)
 }
 
 // =============================================================================
@@ -3054,17 +3189,6 @@ fn read_guest_string(ptr: i32, len: i32) -> String {
         let slice = core::slice::from_raw_parts(ptr as *const u8, len as usize);
         String::from_utf8_lossy(slice).into_owned()
     }
-}
-
-fn write_guest_string(ptr: i32, cap: i32, s: &str) -> i32 {
-    let bytes = s.as_bytes();
-    if bytes.len() > cap as usize {
-        return -1;
-    }
-    unsafe {
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
-    }
-    bytes.len() as i32
 }
 
 // =============================================================================
@@ -3119,12 +3243,6 @@ fn send_initial_shell() {
             max_payload_bytes: Some(64 * 1024),
         },
     ];
-    // The frontend resets its reactive store revision to 0 whenever it receives
-    // a PanelShell (new shell/epoch). Reset the guest counter in lockstep so the
-    // first StatePatch after this shell carries base_revision = 0; otherwise a
-    // stale (higher) base from a previous shell would be rejected by the host
-    // and the UI would never update.
-    STATE_REVISION.store(0, Ordering::Relaxed);
     send_panel_shell(layout, slots, vec![]);
 }
 
@@ -3138,6 +3256,9 @@ fn build_shell_layout() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Navigation/selection: only the newest one is worth painting.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
     stack_v(vec![nav])
@@ -3647,7 +3768,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
                 s.cv_pipelines.editor_visible = true;
                 s.cv_pipelines.editing_id = None;
                 s.cv_pipelines.pending_remove = None;
-                s.cv_pipelines.name = "Nowy pipeline".to_string();
+                s.cv_pipelines.name = Tk("tv.new_pipeline").text();
                 s.cv_pipelines.stages = vec![StageDraft::new_detect()];
             });
             render_panel("cameras");
@@ -3963,9 +4084,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
         "model-benchmark" | "model-upload-onnx" => {
             with_state(|s| {
                 s.clear_messages();
-                s.success_message = Some(
-                    "Ta operacja wymaga uruchomionego runtime inferencji (brak backendu).".into(),
-                );
+                s.success_message = Some(Tk("tv.this_operation_requires_a_running").into());
             });
             render_panel("models");
             json!({"ok":true,"noop":true})
@@ -4036,7 +4155,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
                         s.zones.frame_data_uri = frame;
                         if !found {
                             s.error_message =
-                                Some("Brak zapisanej klatki z tej kamery - nagraj zdarzenie, aby uzyskać tło edytora.".into());
+                                Some(Tk("tv.no_saved_frame_from_this_camera_record").into());
                         }
                     });
                     render_panel("zones");
@@ -4187,9 +4306,9 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
                 .to_string();
             with_state(|s| {
                 s.clear_messages();
-                s.success_message = Some(alloc::format!(
-                    "Generowanie dokumentu '{}' zostanie podłączone do backendu zgodności.",
-                    kind.to_uppercase()
+                s.success_message = Some(tx!(
+                    "tv.generating_the_document_will_be",
+                    name = kind.to_uppercase()
                 ));
             });
             render_panel("audit");
@@ -4243,8 +4362,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
         "evidence-download" | "evidence-verify" | "evidence-sign" => {
             with_state(|s| {
                 s.clear_messages();
-                s.success_message =
-                    Some("Podpis HSM/TSA wymaga skonfigurowanego modułu - brak backendu.".into());
+                s.success_message = Some(Tk("tv.hsm_tsa_signing_requires_a_configured").into());
             });
             render_panel("evidence");
             json!({"ok":true,"noop":true})
@@ -4325,7 +4443,124 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
         "onboarding-finish" => handle_onboarding_finish(),
         "onboarding-restart" => handle_onboarding_restart(),
         "binding-target-change" => handle_binding_target_change(params),
+        // Completion actions of background jobs: host-only, never declared by
+        // the panel, so a browser cannot call them.
+        DONE_CAMERAS_REFRESH => done_cameras_refresh(params),
+        DONE_WIZARD_TEST => done_wizard_test(params),
+        DONE_CAMERA_ADD => done_camera_add(params),
+        DONE_DISCOVER => done_discover(params),
+        DONE_SEMANTIC_SEARCH => done_semantic_search(params),
+        DONE_SEARCH_REINDEX => done_search_reindex(params),
+        DONE_STORAGE_PROBE => done_storage_probe(params),
         _ => json!({"error": alloc::format!("unknown action '{}'", action)}),
+    }
+}
+
+// =============================================================================
+// Background jobs (`job.<name>`)
+// =============================================================================
+//
+// A panel action has 2 s. Camera probes (5 s per camera, ONVIF resolve up to
+// 10 s), ONVIF discovery (a 3 s listening window) and every embedding call
+// (a cold model takes far longer) run as user jobs instead: the action starts
+// the job and returns, Core runs `job.<name>` as the same user on a pooled
+// worker, and the completion action repaints the panel. A job may land on a
+// worker other than the one holding this tab's in-memory panel state, so its
+// params carry everything it needs and it touches no `PanelState`.
+
+/// Param carrying the starting tab's epoch into a job.
+const JOB_EPOCH_PARAM: &str = "panel_epoch";
+
+const JOB_CAMERAS_REFRESH: &str = "cameras-refresh";
+const JOB_WIZARD_TEST: &str = "wizard-test";
+const JOB_CAMERA_ADD: &str = "camera-add";
+const JOB_DISCOVER: &str = "discover-scan";
+const JOB_SEMANTIC_SEARCH: &str = "semantic-search";
+const JOB_SEARCH_REINDEX: &str = "search-reindex";
+const JOB_INDEX_ALARM: &str = "index-alarm";
+const JOB_STORAGE_PROBE: &str = "storage-probe";
+
+/// Completion action ids. None may appear in a component or handler of the
+/// panel: Core refuses a completion the browser could call.
+const DONE_CAMERAS_REFRESH: &str = "cameras-refresh-done";
+const DONE_WIZARD_TEST: &str = "wizard-test-done";
+const DONE_CAMERA_ADD: &str = "camera-add-done";
+const DONE_DISCOVER: &str = "discover-scan-done";
+const DONE_SEMANTIC_SEARCH: &str = "semantic-search-done";
+const DONE_SEARCH_REINDEX: &str = "search-reindex-done";
+const DONE_STORAGE_PROBE: &str = "storage-probe-done";
+
+/// Starts job `name` for the tab of the current call. The error is the text
+/// to show.
+fn start_job(name: &str, mut params: JsonValue, on_complete: Option<&str>) -> Result<String, Txt> {
+    params[JOB_EPOCH_PARAM] = json!(CALL_EPOCH.load(Ordering::Relaxed));
+    tentaflow_addon_sdk::job_start(name, &params, on_complete)
+        .map(|id| id.as_str().to_string())
+        .map_err(|e| match e {
+            tentaflow_addon_sdk::AbiError::QuotaExceeded => {
+                Tk("tv.too_many_jobs_in_the_queue_try_again_in").into()
+            }
+            other => tx!(
+                "tv.could_not_start_the_job",
+                other = alloc::format!("{:?}", other)
+            ),
+        })
+}
+
+/// True when the job running this call was cancelled or passed its deadline.
+fn job_interrupted() -> bool {
+    matches!(
+        tentaflow_addon_sdk::job_state(),
+        Ok(tentaflow_addon_sdk::JobState::Cancelled | tentaflow_addon_sdk::JobState::TimedOut)
+    )
+}
+
+fn handle_job(name: &str, params: &JsonValue) -> JsonValue {
+    match name {
+        JOB_CAMERAS_REFRESH => job_cameras_refresh(),
+        JOB_WIZARD_TEST => job_wizard_test(params),
+        JOB_CAMERA_ADD => job_camera_add(params),
+        JOB_DISCOVER => job_discover(),
+        JOB_SEMANTIC_SEARCH => job_semantic_search(params),
+        JOB_SEARCH_REINDEX => job_search_reindex(),
+        JOB_INDEX_ALARM => {
+            let id = params
+                .get("alarm_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            index_alarm_by_id(id);
+            json!({"ok": true})
+        }
+        JOB_STORAGE_PROBE => job_storage_probe(),
+        other => json!({"ok": false, "error": alloc::format!("unknown job '{}'", other)}),
+    }
+}
+
+/// How a job ended, read from its completion params.
+#[derive(Debug, PartialEq)]
+enum JobEnd {
+    /// The handler returned; its JSON result.
+    Returned(JsonValue),
+    /// The handler failed or ran past its 10 min; the text to show.
+    Failed(Txt),
+}
+
+fn job_end(params: &JsonValue) -> JobEnd {
+    match params.get("status").and_then(|v| v.as_str()).unwrap_or("") {
+        "ok" => JobEnd::Returned(params.get("result").cloned().unwrap_or(JsonValue::Null)),
+        "timed_out" => JobEnd::Failed(Tk("tv.the_job_time_limit_was_exceeded_10_min").into()),
+        _ => JobEnd::Failed(match params.get("error").and_then(|v| v.as_str()) {
+            Some(error) => error.into(),
+            None => Tk("tv.job_error").into(),
+        }),
+    }
+}
+
+/// Repaints `panel` only when it is the one on screen: a completion must not
+/// pull the user away from the panel they moved to while the job ran.
+fn render_if_current(panel: &str) {
+    if with_state(|s| s.current_panel == panel) {
+        render_panel(panel);
     }
 }
 
@@ -4356,7 +4591,7 @@ fn handle_camera_add_show() -> JsonValue {
                 .map(|d| LocalDevice {
                     device_path: d.device_path,
                     label: d.label,
-                    vendor: d.vendor,
+                    vendor: d.vendor.as_str().to_string(),
                 })
                 .collect();
         }
@@ -4453,8 +4688,6 @@ fn handle_wizard_field_change(params: &JsonValue) -> JsonValue {
         "mjpeg_url" => s.discover.mjpeg_url = value,
         "usb_device_path" => s.discover.usb_device_path = value,
         "file_path" => s.discover.file_path = value,
-        "cred_user" => s.discover.cred_user = value,
-        "cred_pass" => s.discover.cred_pass = value,
         "name" => s.discover.name = value,
         "retention" => s.discover.retention = value,
         "fps" => s.discover.fps = value,
@@ -4465,9 +4698,10 @@ fn handle_wizard_field_change(params: &JsonValue) -> JsonValue {
     json!({"ok":true})
 }
 
-/// Runs a real `camera_test_connection` probe for the resolved per-type target
-/// and patches the step-3 result flags + text. Never fabricates success. Pure
-/// `StatePatch`: the test block visibility and message follow the store.
+/// Starts a real `camera_test_connection` probe for the resolved per-type
+/// target and patches the step-3 spinner; `wizard-test-done` patches the
+/// result flags + text. Never fabricates success. Pure `StatePatch`: the test
+/// block visibility and message follow the store.
 fn handle_wizard_test() -> JsonValue {
     let target = with_state(|s| {
         s.discover.testing = true;
@@ -4475,9 +4709,6 @@ fn handle_wizard_test() -> JsonValue {
         s.error_message = None;
         s.discover.resolve_target()
     });
-    // Emit the spinner state as its own patch BEFORE the blocking probe so the
-    // client paints the "testing" block; otherwise the only patch would arrive
-    // after the probe returns and the spinner would never be seen.
     send_state_patches(with_state(|s| wizard_test_pairs(&s.discover)));
     let (vendor, url) = match target {
         Ok((v, u, _)) => (v, u),
@@ -4486,25 +4717,62 @@ fn handle_wizard_test() -> JsonValue {
             // dedicated error path), not the wizard-wide error alert.
             let pairs = with_state(|s| {
                 s.discover.testing = false;
-                s.discover.test_result = Some(Err(msg.to_string()));
+                s.discover.test_result = Some(Err(msg.into()));
                 wizard_test_pairs(&s.discover)
             });
             send_state_patches(pairs);
             return json!({"ok":false,"error":"invalid target"});
         }
     };
-    let result = camera_test_connection(&vendor, &url);
+    // The probe waits up to 5 s for the camera: a job.
+    match start_job(
+        JOB_WIZARD_TEST,
+        json!({"vendor": vendor, "url": url}),
+        Some(DONE_WIZARD_TEST),
+    ) {
+        Ok(job) => json!({"ok":true,"job_id":job}),
+        Err(msg) => {
+            apply_wizard_test_result(Err(msg));
+            json!({"ok":false})
+        }
+    }
+}
+
+fn job_wizard_test(params: &JsonValue) -> JsonValue {
+    let vendor = params["vendor"].as_str().unwrap_or("");
+    let url = params["url"].as_str().unwrap_or("");
+    match camera_test_connection(vendor, url) {
+        Ok(out) => json!({"ok": out.ok, "message": out.message}),
+        Err(e) => {
+            json!({"ok": false, "message": tx!("tv.test_failed", error = abi_message(e)).to_json()})
+        }
+    }
+}
+
+fn done_wizard_test(params: &JsonValue) -> JsonValue {
+    let result = match job_end(params) {
+        JobEnd::Returned(r) => {
+            let message = Txt::from_json(&r["message"]).unwrap_or_else(|| "".into());
+            if r["ok"] == json!(true) {
+                Ok(message)
+            } else {
+                Err(message)
+            }
+        }
+        JobEnd::Failed(msg) => Err(tx!("tv.test_failed_2", message = msg)),
+    };
+    apply_wizard_test_result(result);
+    json!({"ok":true})
+}
+
+/// Ends the step-3 test: stores the outcome and patches the result block.
+fn apply_wizard_test_result(result: Result<Txt, Txt>) {
     let pairs = with_state(|s| {
         s.discover.testing = false;
-        s.discover.test_result = Some(match result {
-            Ok(out) if out.ok => Ok(out.message),
-            Ok(out) => Err(out.message),
-            Err(e) => Err(alloc::format!("Test nieudany: {}", abi_message(e))),
-        });
+        s.discover.test_result = Some(result);
         wizard_test_pairs(&s.discover)
     });
     send_state_patches(pairs);
-    json!({"ok":true})
 }
 
 /// Advances the wizard, gating each transition on the current step's required
@@ -4518,7 +4786,9 @@ fn handle_wizard_next() -> JsonValue {
         0 => {
             let chosen = with_state(|s| s.discover.source_type.is_some());
             if !chosen {
-                send_state_patches(wizard_error_pairs(Some("Wybierz typ źródła kamery.")));
+                send_state_patches(wizard_error_pairs(Some(
+                    Tk("tv.select_the_camera_source_type").into(),
+                )));
                 return json!({"ok":false,"error":"no source type"});
             }
             with_state(|s| {
@@ -4544,7 +4814,7 @@ fn handle_wizard_next() -> JsonValue {
                     json!({"ok":true})
                 }
                 Err(msg) => {
-                    send_state_patches(wizard_error_pairs(Some(msg)));
+                    send_state_patches(wizard_error_pairs(Some(msg.into())));
                     json!({"ok":false,"error":"invalid target"})
                 }
             }
@@ -4589,32 +4859,47 @@ fn advance_patch(step: u8) {
 /// Reports a submit failure: surfaces the message in the wizard-wide error alert
 /// (`wiz_error` + `wiz_has_error`) so it is visible inside the open modal, since
 /// the wizard no longer re-renders the body on each action.
-fn submit_fail(msg: &str, err_code: &str) -> JsonValue {
+fn submit_fail(msg: impl Into<Txt>, err_code: &str) -> JsonValue {
+    let msg = msg.into();
     with_state(|s| {
-        s.error_message = Some(msg.to_string());
+        s.error_message = Some(msg.clone());
     });
     send_state_patches(wizard_error_pairs(Some(msg)));
     json!({"ok":false,"error":err_code})
 }
 
-fn handle_camera_add_submit(_params: &JsonValue) -> JsonValue {
-    let (target, name, fps, analysis_fps, profile, source_type, cred_user, cred_pass) =
-        with_state(|s| {
-            (
-                s.discover.resolve_target(),
-                s.discover.name.trim().to_string(),
-                s.discover.fps_value(),
-                s.discover.analysis_fps_value(),
-                s.discover.profile_or_default().to_string(),
-                s.discover.source_type,
-                s.discover.cred_user.trim().to_string(),
-                s.discover.cred_pass.trim().to_string(),
-            )
-        });
+/// How long a camera-add submit holds its panel: the job's 10 min deadline
+/// plus margin. A submit whose completion never ran (Core restarted, the tab
+/// closed) stops blocking the panel after this.
+const CAMERA_ADD_SUBMIT_HOLD_SECS: i64 = 660;
+
+/// Text value of an action param, trimmed; empty when absent.
+fn param_text(params: &JsonValue, key: &str) -> String {
+    params[key].as_str().unwrap_or("").trim().to_string()
+}
+
+fn handle_camera_add_submit(params: &JsonValue) -> JsonValue {
+    let (target, name, fps, analysis_fps, profile, source_type) = with_state(|s| {
+        (
+            s.discover.resolve_target(),
+            s.discover.name.trim().to_string(),
+            s.discover.fps_value(),
+            s.discover.analysis_fps_value(),
+            s.discover.profile_or_default().to_string(),
+            s.discover.source_type,
+        )
+    });
+    // The credentials arrive with this click only; they are never stored by
+    // the addon, and leave this call only inside the job's params.
+    let cred_user = param_text(params, UI_CRED_USER);
+    let cred_pass = param_text(params, UI_CRED_PASS);
     with_state(|s| s.clear_messages());
 
     if name.is_empty() || name.chars().count() > 60 {
-        return submit_fail("Nazwa musi mieć 1–60 znaków.", "invalid name");
+        return submit_fail(
+            Tk("tv.the_name_must_be_1_60_characters_long"),
+            "invalid name",
+        );
     }
     let (vendor, url, profile_token) = match target {
         Ok(t) => t,
@@ -4624,112 +4909,225 @@ fn handle_camera_add_submit(_params: &JsonValue) -> JsonValue {
         Ok(c) => c,
         Err(msg) => return submit_fail(msg, "invalid credentials"),
     };
+    let (onvif_url, rtsp_url) = match source_type {
+        Some(SourceType::Onvif) => (url.clone(), String::new()),
+        _ => (String::new(), url.clone()),
+    };
 
-    // Register the camera with the CORE ingest supervisor - THIS starts the
-    // RTSP→fMP4 pipeline that feeds the live `camera:<id>` stream. Without it the
-    // live tile has no producer and hangs on "Łączenie ze strumieniem…". The
-    // core camera_id (cam_<uuid>) becomes the addon row id so the row, the live
-    // stream and the detection overlay all key on the same id.
+    // The finish button is hidden while a submit runs; a second click that
+    // raced the patch must not register the camera twice. The hold lives in
+    // the addon database, so whichever pooled worker runs the completion
+    // releases it.
+    let user = call_user();
+    let epoch = CALL_EPOCH.load(Ordering::Relaxed);
+    let now = db::now_secs();
+    match db::claim_camera_add_submit(&user, epoch, now, now - CAMERA_ADD_SUBMIT_HOLD_SECS) {
+        Ok(true) => {}
+        Ok(false) => return json!({"ok":false,"error":"submit in progress"}),
+        Err(e) => {
+            return submit_fail(
+                &tx!(
+                    "tv.could_not_start_adding_the_camera",
+                    error = abi_message(e)
+                ),
+                "submit not claimed",
+            )
+        }
+    }
+
+    // Registering with the core ingest supervisor resolves ONVIF profiles (up
+    // to 10 s) and the reachability probe waits up to 5 s more: a job. The
+    // credentials live only in the job's params, which Core never logs.
+    let job_params = json!({
+        "name": name,
+        "vendor": vendor,
+        "url": url,
+        "fps": fps,
+        "analysis_fps": analysis_fps,
+        "profile": profile,
+        "credentials_b64": credentials_b64,
+        "profile_token": profile_token,
+        "onvif_url": onvif_url,
+        "rtsp_url": rtsp_url,
+    });
+    match start_job(JOB_CAMERA_ADD, job_params, Some(DONE_CAMERA_ADD)) {
+        Ok(job) => {
+            let mut pairs = wizard_error_pairs(None);
+            pairs.push(("wiz_show_finish".into(), Value::Bool(false)));
+            send_state_patches(pairs);
+            json!({"ok":true,"job_id":job})
+        }
+        Err(msg) => {
+            release_camera_add_submit(&user, epoch);
+            submit_fail(&msg, "job not started")
+        }
+    }
+}
+
+fn release_camera_add_submit(user: &str, epoch: u64) {
+    if let Err(e) = db::release_camera_add_submit(user, epoch) {
+        log::warn(&alloc::format!(
+            "TentaVision: zwolnienie blokady dodawania kamery nieudane: {}",
+            abi_message(e)
+        ));
+    }
+}
+
+/// Registers the camera with the CORE ingest supervisor - THIS starts the
+/// RTSP→fMP4 pipeline that feeds the live `camera:<id>` stream. Without it the
+/// live tile has no producer and hangs on "Łączenie ze strumieniem…". The core
+/// camera_id (cam_<uuid>) becomes the addon row id so the row, the live stream
+/// and the detection overlay all key on the same id.
+fn job_camera_add(p: &JsonValue) -> JsonValue {
+    let text = |key: &str| p[key].as_str().unwrap_or("").to_string();
+    let opt_text = |key: &str| p[key].as_str().map(str::to_string);
+    let fps = p["fps"].as_u64().unwrap_or(0) as u32;
+    let analysis_fps = p["analysis_fps"].as_u64().unwrap_or(0) as u32;
+    let (name, vendor, url, profile) = (text("name"), text("vendor"), text("url"), text("profile"));
+    let wire_vendor = match camera_vendor(&vendor) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "error": tx!("tv.could_not_start_the_camera_in_the_core", error = abi_message(e)).to_json(),
+            });
+        }
+    };
     let input = CameraAddInput {
         display_name: name.clone(),
-        vendor: vendor.clone(),
+        vendor: wire_vendor,
         url: url.clone(),
         target_fps: Some(fps),
         resolution_width: None,
         resolution_height: None,
         retention_class: None,
         profile: Some(profile.clone()),
-        credentials_b64,
-        onvif_profile_token: profile_token,
+        credentials_b64: opt_text("credentials_b64"),
+        onvif_profile_token: opt_text("profile_token"),
         analysis_fps: Some(analysis_fps),
     };
     let added = match camera_add(input) {
         Ok(o) => o,
         Err(e) => {
-            return submit_fail(
-                &alloc::format!(
-                    "Nie udało się uruchomić kamery w rdzeniu: {}",
-                    abi_message(e)
-                ),
-                &alloc::format!("{}", e),
-            )
+            return json!({
+                "ok": false,
+                "error": tx!("tv.could_not_start_the_camera_in_the_core", error = abi_message(e)).to_json(),
+            });
         }
     };
 
     // The cameras list reads from the addon DB; persist the row under the core id
     // so live/zones/overlay resolve the same camera. Status comes from a real
     // reachability probe (re-probable later via "Odśwież status").
-    let (onvif_url, rtsp_url) = match source_type {
-        Some(SourceType::Onvif) => (url.clone(), String::new()),
-        _ => (String::new(), url.clone()),
-    };
-    let status = match camera_test_connection(&vendor, &url) {
+    let status = match camera_test_connection(vendor.as_str(), &url) {
         Ok(out) if out.ok => "online",
         _ => "offline",
     };
     let new_cam = db::NewCamera {
-        name: name.clone(),
-        location: profile.clone(),
-        rtsp_url,
-        onvif_url,
+        name,
+        location: profile,
+        rtsp_url: text("rtsp_url"),
+        onvif_url: text("onvif_url"),
         status: status.into(),
         fps: i64::from(fps),
         detectors: vendor,
         analysis_fps: i64::from(analysis_fps),
     };
     match db::insert_camera_with_id(&added.camera_id, &new_cam) {
-        Ok(()) => {
+        Ok(()) => json!({"ok":true,"camera_id":added.camera_id}),
+        Err(e) => {
+            json!({"ok":false,"error":tx!("tv.save_error", error = abi_message(e)).to_json()})
+        }
+    }
+}
+
+fn done_camera_add(params: &JsonValue) -> JsonValue {
+    // The completion runs for the user and panel that submitted, on whichever
+    // worker Core picked.
+    release_camera_add_submit(&call_user(), CALL_EPOCH.load(Ordering::Relaxed));
+    let failure = match job_end(params) {
+        JobEnd::Returned(r) if r["ok"] == json!(true) => {
+            let id = r["camera_id"].as_str().unwrap_or("").to_string();
             with_state(|s| {
                 s.add_form_visible = false;
                 s.discover.reset();
-                s.success_message = Some(alloc::format!("Kamera dodana ({}).", added.camera_id));
+                s.success_message = Some(tx!("tv.camera_added", id = id));
             });
-            render_panel("cameras");
-            json!({"ok":true,"camera_id":added.camera_id})
+            render_if_current("cameras");
+            return json!({"ok":true});
         }
-        Err(e) => submit_fail(
-            &alloc::format!("Błąd zapisu: {}", abi_message(e)),
-            &alloc::format!("{}", e),
-        ),
-    }
+        JobEnd::Returned(r) => {
+            Txt::from_json(&r["error"]).unwrap_or_else(|| Tk("tv.could_not_add_the_camera").into())
+        }
+        JobEnd::Failed(msg) => tx!("tv.could_not_add_the_camera_2", message = msg),
+    };
+    with_state(|s| s.error_message = Some(failure.clone()));
+    let mut pairs = wizard_error_pairs(Some(failure.clone()));
+    pairs.push(("wiz_show_finish".into(), Value::Bool(true)));
+    send_state_patches(pairs);
+    json!({"ok":false})
 }
 
 /// Per-row probe target: ONVIF cameras probe their device-service URL, MJPEG
 /// rows (vendor persisted in `detectors`) probe their HTTP URL, everything
 /// else probes the RTSP(S) URL. Returns (vendor, url) for `camera_test_connection`.
-fn camera_row_probe_target(c: &db::CameraRow) -> (String, String) {
+fn camera_row_probe_target(c: &db::CameraRow) -> (tentaflow_sdk_spec::CameraVendor, String) {
+    use tentaflow_sdk_spec::CameraVendor;
     if !c.onvif_url.trim().is_empty() {
-        ("onvif".to_string(), c.onvif_url.clone())
+        (CameraVendor::Onvif, c.onvif_url.clone())
     } else if c.detectors == "mjpeg" {
-        ("mjpeg".to_string(), c.rtsp_url.clone())
+        (CameraVendor::Mjpeg, c.rtsp_url.clone())
     } else {
-        ("rtsp".to_string(), c.rtsp_url.clone())
+        (CameraVendor::Rtsp, c.rtsp_url.clone())
+    }
+}
+
+/// Starts the re-probe of every camera's reachability. Probes are sequential
+/// and take up to 5 s each (ONVIF resolve up to 10 s), so they run as a job;
+/// `cameras-refresh-done` reports the count and repaints the Cameras tab.
+fn handle_camera_refresh_status() -> JsonValue {
+    with_state(|s| s.clear_messages());
+    match start_job(JOB_CAMERAS_REFRESH, json!({}), Some(DONE_CAMERAS_REFRESH)) {
+        Ok(job) => {
+            with_state(|s| {
+                s.success_message = Some(Tk("tv.checking_camera_availability").into());
+            });
+            render_panel("cameras");
+            json!({"ok":true,"job_id":job})
+        }
+        Err(msg) => {
+            with_state(|s| s.error_message = Some(msg.clone()));
+            render_panel("cameras");
+            json!({"ok":false,"error":msg})
+        }
     }
 }
 
 /// Re-probes every camera's reachability and persists the resulting online/offline
-/// status, then re-renders the Cameras tab. This is the truthful source of status
-/// for cameras added before liveness probing existed (and after a camera goes up
-/// or down). Sequential by design - at large fleet sizes this should move to the
-/// core ingest supervisor's health, but for operator-driven refresh it is fine.
-fn handle_camera_refresh_status() -> JsonValue {
-    with_state(|s| s.clear_messages());
+/// status. This is the truthful source of status for cameras added before
+/// liveness probing existed (and after a camera goes up or down). Sequential by
+/// design - at large fleet sizes this should move to the core ingest
+/// supervisor's health, but for operator-driven refresh it is fine.
+fn job_cameras_refresh() -> JsonValue {
     let cameras = match db::list_cameras() {
         Ok(c) => c,
         Err(e) => {
-            with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się pobrać kamer: {}",
-                    abi_message(e)
-                ));
+            return json!({
+                "ok": false,
+                "error": tx!("tv.could_not_fetch_cameras", error = abi_message(e)).to_json(),
             });
-            render_panel("cameras");
-            return json!({"ok":false,"error":alloc::format!("{}",e)});
         }
     };
     let mut online = 0usize;
     let total = cameras.len();
+    let mut interrupted = false;
     for c in &cameras {
+        // Each probe can take seconds; a cancelled or late job stops here and
+        // keeps the statuses probed so far.
+        if job_interrupted() {
+            interrupted = true;
+            break;
+        }
         let (vendor, url) = camera_row_probe_target(c);
         if url.trim().is_empty() {
             let _ = db::set_camera_status(&c.id, "offline");
@@ -4742,7 +5140,7 @@ fn handle_camera_refresh_status() -> JsonValue {
         if !is_valid_camera_id(&c.id) {
             let input = CameraAddInput {
                 display_name: c.name.clone(),
-                vendor: vendor.clone(),
+                vendor,
                 url: url.clone(),
                 target_fps: Some(c.fps as u32),
                 resolution_width: None,
@@ -4754,7 +5152,7 @@ fn handle_camera_refresh_status() -> JsonValue {
                 analysis_fps: Some(c.analysis_fps.clamp(0, 30) as u32),
             };
             if let Ok(added) = camera_add(input) {
-                let probed = match camera_test_connection(&vendor, &url) {
+                let probed = match camera_test_connection(vendor.as_str(), &url) {
                     Ok(out) if out.ok => "online",
                     _ => "offline",
                 };
@@ -4778,7 +5176,7 @@ fn handle_camera_refresh_status() -> JsonValue {
             // Core registration failed (e.g. needs credentials) - keep the row,
             // just record reachability so the operator sees the real state.
         }
-        let status = match camera_test_connection(&vendor, &url) {
+        let status = match camera_test_connection(vendor.as_str(), &url) {
             Ok(out) if out.ok => "online",
             _ => "offline",
         };
@@ -4787,15 +5185,39 @@ fn handle_camera_refresh_status() -> JsonValue {
             online += 1;
         }
     }
+    json!({"ok":true,"online":online,"total":total,"interrupted":interrupted})
+}
+
+fn done_cameras_refresh(params: &JsonValue) -> JsonValue {
+    let outcome = job_end(params);
     with_state(|s| {
-        s.success_message = Some(alloc::format!(
-            "Odświeżono status: {}/{} online.",
-            online,
-            total
-        ));
+        s.clear_messages();
+        match &outcome {
+            JobEnd::Returned(r) if r["ok"] == json!(true) => {
+                let online = r["online"].as_u64().unwrap_or(0);
+                let total = r["total"].as_u64().unwrap_or(0);
+                s.success_message = Some(if r["interrupted"] == json!(true) {
+                    tx!(
+                        "tv.refresh_interrupted_online",
+                        online = online,
+                        total = total
+                    )
+                } else {
+                    tx!("tv.status_refreshed_online", online = online, total = total)
+                });
+            }
+            JobEnd::Returned(r) => {
+                s.error_message = Some(
+                    Txt::from_json(&r["error"]).unwrap_or_else(|| Tk("tv.refresh_error").into()),
+                );
+            }
+            JobEnd::Failed(msg) => {
+                s.error_message = Some(tx!("tv.status_refresh_failed", message = msg));
+            }
+        }
     });
-    render_panel("cameras");
-    json!({"ok":true,"online":online,"total":total})
+    render_if_current("cameras");
+    json!({"ok":true})
 }
 
 fn handle_camera_remove(params: &JsonValue) -> JsonValue {
@@ -4808,7 +5230,7 @@ fn handle_camera_remove(params: &JsonValue) -> JsonValue {
     with_state(|s| s.clear_messages());
     if camera_id.is_empty() {
         with_state(|s| {
-            s.error_message = Some("Wybierz kamerę do usunięcia.".to_string());
+            s.error_message = Some(Tk("tv.select_a_camera_to_remove").into());
         });
         return json!({"ok":false,"error":"empty camera_id"});
     }
@@ -4821,9 +5243,9 @@ fn handle_camera_remove(params: &JsonValue) -> JsonValue {
         Ok(()) | Err(AbiError::NotFound) => {}
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Błąd usuwania z rdzenia: {}",
-                    abi_message(e)
+                s.error_message = Some(tx!(
+                    "tv.error_removing_from_the_core",
+                    error = abi_message(e)
                 ));
             });
             return json!({"ok":false,"error":alloc::format!("{}",e)});
@@ -4833,13 +5255,13 @@ fn handle_camera_remove(params: &JsonValue) -> JsonValue {
         Ok(_) => {
             with_state(|s| {
                 s.camera_pending_remove = None;
-                s.success_message = Some("Kamera usunięta.".to_string());
+                s.success_message = Some(Tk("tv.camera_removed").into());
             });
             json!({"ok":true})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania: {}", abi_message(e)));
+                s.error_message = Some(tx!("tv.removal_error", error = abi_message(e)));
             });
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -4865,7 +5287,7 @@ fn handle_camera_flow_change(params: &JsonValue) -> JsonValue {
     with_state(|s| s.clear_messages());
     if camera_id.is_empty() {
         with_state(|s| {
-            s.error_message = Some("Brak kamery do przypisania flow.".to_string());
+            s.error_message = Some(Tk("tv.no_camera_to_assign_the_flow_to").into());
         });
         return json!({"ok":false,"error":"empty camera_id"});
     }
@@ -4879,9 +5301,9 @@ fn handle_camera_flow_change(params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.camera_flow_edit = None;
                 s.success_message = Some(if flow.is_some() {
-                    "Przypisano flow analizy do kamery.".to_string()
+                    Tk("tv.the_analysis_flow_has_been_assigned_to").into()
                 } else {
-                    "Usunięto przypisanie flow (wbudowana analiza).".to_string()
+                    Tk("tv.the_flow_assignment_has_been_removed").into()
                 });
             });
             render_panel("cameras");
@@ -4889,10 +5311,7 @@ fn handle_camera_flow_change(params: &JsonValue) -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się przypisać flow: {}",
-                    abi_message(e)
-                ));
+                s.error_message = Some(tx!("tv.could_not_assign_the_flow", error = abi_message(e)));
             });
             render_panel("cameras");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -4976,27 +5395,29 @@ fn stage_draft_from_json(v: &JsonValue) -> StageDraft {
     }
 }
 
-/// Parses a stored pipeline JSON body into editor drafts.
-fn pipeline_stages_from_json(pipeline_json: &str) -> Result<Vec<StageDraft>, String> {
-    let v: JsonValue = serde_json::from_str(pipeline_json)
-        .map_err(|e| alloc::format!("nieprawidłowy JSON pipeline'u: {}", e))?;
+/// Reads a stored pipeline body into editor drafts.
+fn pipeline_stages_from_value(
+    pipeline: &tentaflow_sdk_spec::Value,
+) -> Result<Vec<StageDraft>, Txt> {
+    let v: JsonValue = value_to_json(pipeline)
+        .map_err(|e| tx!("tv.invalid_pipeline_json", error = e.to_string()))?;
     let stages = v
         .get("stages")
         .and_then(|s| s.as_array())
-        .ok_or_else(|| "pipeline nie zawiera listy etapów".to_string())?;
+        .ok_or_else(|| Txt::from(Tk("tv.the_pipeline_contains_no_list_of_stages")))?;
     Ok(stages.iter().map(stage_draft_from_json).collect())
 }
 
-/// Serializes the editor drafts back into the pipeline JSON body. Only shape
+/// Builds the pipeline body from the editor drafts. Only shape
 /// errors that would make the JSON unbuildable (empty ids, non-numeric fps /
 /// threshold) are caught here - the authoritative validation (stage refs,
 /// class patterns, alias existence) runs host-side on save.
-fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
+fn pipeline_from_draft(stages: &[StageDraft]) -> Result<tentaflow_sdk_spec::Value, Txt> {
     let mut out: Vec<JsonValue> = Vec::new();
     for st in stages {
         let stage_id = st.stage_id.trim();
         if stage_id.is_empty() {
-            return Err("każdy etap musi mieć ID".to_string());
+            return Err(Tk("tv.every_stage_must_have_an_id").into());
         }
         let mut obj = serde_json::Map::new();
         obj.insert("stage_id".into(), json!(stage_id));
@@ -5007,9 +5428,11 @@ fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
             let mut m = serde_json::Map::new();
             m.insert("kind".into(), json!("frame"));
             if !st.fps.trim().is_empty() {
-                let fps: u32 = st.fps.trim().parse().map_err(|_| {
-                    alloc::format!("etap '{}': FPS musi być liczbą całkowitą", stage_id)
-                })?;
+                let fps: u32 = st
+                    .fps
+                    .trim()
+                    .parse()
+                    .map_err(|_| tx!("tv.stage_fps_must_be_an_integer", stage_id = stage_id))?;
                 m.insert("fps".into(), json!(fps));
             }
             m
@@ -5029,12 +5452,12 @@ fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
         obj.insert("input".into(), JsonValue::Object(input));
         if st.op == "detect" && !st.threshold.trim().is_empty() {
             // Tolerate the Polish decimal comma in the threshold input.
-            let t: f64 = st
-                .threshold
-                .trim()
-                .replace(',', ".")
-                .parse()
-                .map_err(|_| alloc::format!("etap '{}': próg musi być liczbą 0–1", stage_id))?;
+            let t: f64 = st.threshold.trim().replace(',', ".").parse().map_err(|_| {
+                tx!(
+                    "tv.stage_the_threshold_must_be_a_number_0_1",
+                    stage_id = stage_id
+                )
+            })?;
             obj.insert("threshold".into(), json!(t));
         }
         let mut params = st.params.clone();
@@ -5061,8 +5484,8 @@ fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
         }
         out.push(JsonValue::Object(obj));
     }
-    serde_json::to_string(&json!({ "stages": out }))
-        .map_err(|e| alloc::format!("serializacja pipeline'u nie powiodła się: {}", e))
+    json_to_value(&json!({ "stages": out }))
+        .map_err(|e| tx!("tv.pipeline_serialization_failed", error = e.to_string()))
 }
 
 /// First detect stage id of the draft - the default parent for new crop stages.
@@ -5092,7 +5515,7 @@ fn handle_camera_pipeline_change(params: &JsonValue) -> JsonValue {
     with_state(|s| s.clear_messages());
     if camera_id.is_empty() {
         with_state(|s| {
-            s.error_message = Some("Brak kamery do przypisania pipeline'u.".to_string());
+            s.error_message = Some(Tk("tv.no_camera_to_assign_the_pipeline_to").into());
         });
         return json!({"ok":false,"error":"empty camera_id"});
     }
@@ -5106,9 +5529,9 @@ fn handle_camera_pipeline_change(params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.camera_pipeline_edit = None;
                 s.success_message = Some(if pipeline.is_some() {
-                    "Przypisano pipeline analizy do kamery.".to_string()
+                    Tk("tv.the_analysis_pipeline_has_been_assigned").into()
                 } else {
-                    "Kamera wróciła do domyślnego pipeline'u analizy.".to_string()
+                    Tk("tv.the_camera_is_back_on_the_default").into()
                 });
             });
             render_panel("cameras");
@@ -5116,9 +5539,9 @@ fn handle_camera_pipeline_change(params: &JsonValue) -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się przypisać pipeline'u: {}",
-                    abi_message(e)
+                s.error_message = Some(tx!(
+                    "tv.could_not_assign_the_pipeline",
+                    error = abi_message(e)
                 ));
             });
             render_panel("cameras");
@@ -5140,7 +5563,7 @@ fn handle_pipeline_edit(params: &JsonValue) -> JsonValue {
         return json!({"ok":false,"error":"empty pipeline_id"});
     }
     match host_cv_pipeline_get(&id) {
-        Ok(p) => match pipeline_stages_from_json(&p.pipeline_json) {
+        Ok(p) => match pipeline_stages_from_value(&p.pipeline) {
             Ok(stages) => {
                 with_state(|s| {
                     s.cv_pipelines.editor_visible = true;
@@ -5154,8 +5577,7 @@ fn handle_pipeline_edit(params: &JsonValue) -> JsonValue {
             }
             Err(e) => {
                 with_state(|s| {
-                    s.error_message =
-                        Some(alloc::format!("Nie udało się wczytać pipeline'u: {}", e));
+                    s.error_message = Some(tx!("tv.could_not_load_the_pipeline", error = e));
                 });
                 render_panel("cameras");
                 json!({"ok":false,"error":e})
@@ -5163,9 +5585,9 @@ fn handle_pipeline_edit(params: &JsonValue) -> JsonValue {
         },
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się pobrać pipeline'u: {}",
-                    abi_message(e)
+                s.error_message = Some(tx!(
+                    "tv.could_not_fetch_the_pipeline",
+                    error = abi_message(e)
                 ));
             });
             render_panel("cameras");
@@ -5188,12 +5610,12 @@ fn handle_pipeline_duplicate(params: &JsonValue) -> JsonValue {
         return json!({"ok":false,"error":"empty pipeline_id"});
     }
     match host_cv_pipeline_get(&id) {
-        Ok(p) => match pipeline_stages_from_json(&p.pipeline_json) {
+        Ok(p) => match pipeline_stages_from_value(&p.pipeline) {
             Ok(stages) => {
                 with_state(|s| {
                     s.cv_pipelines.editor_visible = true;
                     s.cv_pipelines.editing_id = None;
-                    s.cv_pipelines.name = alloc::format!("{} (kopia)", p.name);
+                    s.cv_pipelines.name = tx!("tv.copy", name = p.name).text();
                     s.cv_pipelines.stages = stages;
                     s.cv_pipelines.pending_remove = None;
                 });
@@ -5202,8 +5624,7 @@ fn handle_pipeline_duplicate(params: &JsonValue) -> JsonValue {
             }
             Err(e) => {
                 with_state(|s| {
-                    s.error_message =
-                        Some(alloc::format!("Nie udało się wczytać pipeline'u: {}", e));
+                    s.error_message = Some(tx!("tv.could_not_load_the_pipeline", error = e));
                 });
                 render_panel("cameras");
                 json!({"ok":false,"error":e})
@@ -5211,9 +5632,9 @@ fn handle_pipeline_duplicate(params: &JsonValue) -> JsonValue {
         },
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się pobrać pipeline'u: {}",
-                    abi_message(e)
+                s.error_message = Some(tx!(
+                    "tv.could_not_fetch_the_pipeline",
+                    error = abi_message(e)
                 ));
             });
             render_panel("cameras");
@@ -5239,25 +5660,25 @@ fn handle_pipeline_remove(params: &JsonValue) -> JsonValue {
         Ok(out) if out.deleted => {
             with_state(|s| {
                 s.cv_pipelines.pending_remove = None;
-                s.success_message = Some("Pipeline usunięty.".to_string());
+                s.success_message = Some(Tk("tv.pipeline_removed").into());
             });
             render_panel("cameras");
             json!({"ok":true})
         }
         Ok(out) => {
-            let reason = out.error.unwrap_or_else(|| "odmowa".to_string());
+            let reason = out.error.map_or_else(|| Tk("tv.refusal").into(), Txt::from);
             with_state(|s| {
                 s.cv_pipelines.pending_remove = None;
-                s.error_message = Some(alloc::format!("Nie można usunąć pipeline'u: {}", reason));
+                s.error_message = Some(tx!("tv.cannot_remove_the_pipeline", reason = reason));
             });
             render_panel("cameras");
             json!({"ok":false,"error":reason})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Błąd usuwania pipeline'u: {}",
-                    abi_message(e)
+                s.error_message = Some(tx!(
+                    "tv.error_removing_the_pipeline",
+                    error = abi_message(e)
                 ));
             });
             render_panel("cameras");
@@ -5378,32 +5799,32 @@ fn handle_pipeline_save() -> JsonValue {
         (
             s.cv_pipelines.editing_id.clone(),
             s.cv_pipelines.name.trim().to_string(),
-            pipeline_json_from_draft(&s.cv_pipelines.stages),
+            pipeline_from_draft(&s.cv_pipelines.stages),
         )
     });
     if name.is_empty() {
         with_state(|s| {
-            s.error_message = Some("Podaj nazwę pipeline'u.".to_string());
+            s.error_message = Some(Tk("tv.enter_the_pipeline_name").into());
         });
         render_panel("cameras");
         return json!({"ok":false,"error":"empty name"});
     }
-    let pipeline_json = match json_result {
+    let pipeline = match json_result {
         Ok(j) => j,
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Nie można zapisać: {}", e));
+                s.error_message = Some(tx!("tv.cannot_save", error = e));
             });
             render_panel("cameras");
             return json!({"ok":false,"error":e});
         }
     };
-    match host_cv_pipeline_save(editing_id.as_deref(), &name, &pipeline_json) {
+    match host_cv_pipeline_save(editing_id.as_deref(), &name, pipeline) {
         Ok(out) => match out.id {
             Some(_) => {
                 with_state(|s| {
                     s.cv_pipelines.close_editor();
-                    s.success_message = Some("Pipeline zapisany.".to_string());
+                    s.success_message = Some(Tk("tv.pipeline_saved").into());
                 });
                 render_panel("cameras");
                 json!({"ok":true})
@@ -5411,9 +5832,9 @@ fn handle_pipeline_save() -> JsonValue {
             None => {
                 let reason = out
                     .error
-                    .unwrap_or_else(|| "walidacja odrzucona".to_string());
+                    .map_or_else(|| Tk("tv.validation_rejected").into(), Txt::from);
                 with_state(|s| {
-                    s.error_message = Some(alloc::format!("Pipeline odrzucony: {}", reason));
+                    s.error_message = Some(tx!("tv.pipeline_rejected", reason = reason));
                 });
                 render_panel("cameras");
                 json!({"ok":false,"error":reason})
@@ -5421,8 +5842,7 @@ fn handle_pipeline_save() -> JsonValue {
         },
         Err(e) => {
             with_state(|s| {
-                s.error_message =
-                    Some(alloc::format!("Błąd zapisu pipeline'u: {}", abi_message(e)));
+                s.error_message = Some(tx!("tv.error_saving_the_pipeline", error = abi_message(e)));
             });
             render_panel("cameras");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -5496,7 +5916,9 @@ fn handle_profile_add_submit() -> JsonValue {
     with_state(|s| s.clear_messages());
 
     if name.is_empty() || name.chars().count() > 60 {
-        with_state(|s| s.error_message = Some("Nazwa profilu musi mieć 1–60 znaków.".into()));
+        with_state(|s| {
+            s.error_message = Some(Tk("tv.the_profile_name_must_be_1_60_characters").into())
+        });
         render_panel("profiles");
         return json!({"ok":false,"error":"invalid name"});
     }
@@ -5515,7 +5937,9 @@ fn handle_profile_add_submit() -> JsonValue {
                     db::update_profile(&row).map(|_| id)
                 }
                 Ok(None) => {
-                    with_state(|s| s.error_message = Some("Profil nie istnieje.".into()));
+                    with_state(|s| {
+                        s.error_message = Some(Tk("tv.the_profile_does_not_exist").into())
+                    });
                     render_panel("profiles");
                     return json!({"ok":false,"error":"not found"});
                 }
@@ -5540,14 +5964,14 @@ fn handle_profile_add_submit() -> JsonValue {
             with_state(|s| {
                 s.profiles.builder_visible = false;
                 s.profiles.editing_id = None;
-                s.success_message = Some(alloc::format!("Profil zapisany ({}).", id));
+                s.success_message = Some(tx!("tv.profile_saved", id = id));
             });
             render_panel("profiles");
             json!({"ok":true,"profile_id":id})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu profilu: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_profile", error = abi_message(e)))
             });
             render_panel("profiles");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -5580,12 +6004,12 @@ fn handle_profile_edit(params: &JsonValue) -> JsonValue {
             json!({"ok":true})
         }
         Ok(None) => {
-            with_state(|s| s.error_message = Some("Profil nie istnieje.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.the_profile_does_not_exist").into()));
             render_panel("profiles");
             json!({"ok":false,"error":"not found"})
         }
         Err(e) => {
-            with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
+            with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
             render_panel("profiles");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5613,30 +6037,28 @@ fn handle_profile_toggle_enabled(params: &JsonValue) -> JsonValue {
                 Ok(_) => {
                     with_state(|s| {
                         s.success_message = Some(if next {
-                            "Profil włączony.".into()
+                            Tk("tv.profile_enabled").into()
                         } else {
-                            "Profil wyłączony.".into()
+                            Tk("tv.profile_disabled").into()
                         })
                     });
                     render_panel("profiles");
                     json!({"ok":true,"enabled":next})
                 }
                 Err(e) => {
-                    with_state(|s| {
-                        s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e)))
-                    });
+                    with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
                     render_panel("profiles");
                     json!({"ok":false,"error":alloc::format!("{}",e)})
                 }
             }
         }
         Ok(None) => {
-            with_state(|s| s.error_message = Some("Profil nie istnieje.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.the_profile_does_not_exist").into()));
             render_panel("profiles");
             json!({"ok":false,"error":"not found"})
         }
         Err(e) => {
-            with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
+            with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
             render_panel("profiles");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5652,22 +6074,20 @@ fn handle_profile_remove(params: &JsonValue) -> JsonValue {
         .to_string();
     with_state(|s| s.clear_messages());
     if id.is_empty() {
-        with_state(|s| s.error_message = Some("Wybierz profil do usunięcia.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.select_a_profile_to_remove").into()));
         return json!({"ok":false,"error":"empty profile_id"});
     }
     match db::delete_profile(&id) {
         Ok(_) => {
             with_state(|s| {
                 s.profiles.pending_remove = None;
-                s.success_message = Some("Profil usunięty.".into());
+                s.success_message = Some(Tk("tv.profile_removed").into());
             });
             render_panel("profiles");
             json!({"ok":true})
         }
         Err(e) => {
-            with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania: {}", abi_message(e)))
-            });
+            with_state(|s| s.error_message = Some(tx!("tv.removal_error", error = abi_message(e))));
             render_panel("profiles");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5726,16 +6146,16 @@ fn handle_model_add_submit() -> JsonValue {
     with_state(|s| s.clear_messages());
 
     if name.is_empty() || name.chars().count() > 80 {
-        with_state(|s| s.error_message = Some("Nazwa modelu musi mieć 1–80 znaków.".into()));
+        with_state(|s| {
+            s.error_message = Some(Tk("tv.the_model_name_must_be_1_80_characters").into())
+        });
         render_panel("models");
         return json!({"ok":false,"error":"invalid name"});
     }
     let vram_mb = match vram_str.parse::<i64>() {
         Ok(v) if v >= 0 => v,
         _ => {
-            with_state(|s| {
-                s.error_message = Some("VRAM musi być liczbą całkowitą ≥ 0 (MB).".into())
-            });
+            with_state(|s| s.error_message = Some(Tk("tv.vram_must_be_an_integer_0_mb").into()));
             render_panel("models");
             return json!({"ok":false,"error":"invalid vram"});
         }
@@ -5753,7 +6173,7 @@ fn handle_model_add_submit() -> JsonValue {
                 (db::update_model(&row).map(|_| (id, row)), before)
             }
             Ok(None) => {
-                with_state(|s| s.error_message = Some("Model nie istnieje.".into()));
+                with_state(|s| s.error_message = Some(Tk("tv.the_model_does_not_exist").into()));
                 render_panel("models");
                 return json!({"ok":false,"error":"not found"});
             }
@@ -5799,14 +6219,14 @@ fn handle_model_add_submit() -> JsonValue {
             with_state(|s| {
                 s.models.form_visible = false;
                 s.models.editing_id = None;
-                s.success_message = Some(alloc::format!("Model zapisany ({}).", id));
+                s.success_message = Some(tx!("tv.model_saved", id = id));
             });
             render_panel("models");
             json!({"ok":true,"model_id":id})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu modelu: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_model", error = abi_message(e)))
             });
             render_panel("models");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -5833,12 +6253,12 @@ fn handle_model_edit(params: &JsonValue) -> JsonValue {
             json!({"ok":true})
         }
         Ok(None) => {
-            with_state(|s| s.error_message = Some("Model nie istnieje.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.the_model_does_not_exist").into()));
             render_panel("models");
             json!({"ok":false,"error":"not found"})
         }
         Err(e) => {
-            with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
+            with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
             render_panel("models");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5851,7 +6271,7 @@ fn handle_model_remove(params: &JsonValue) -> JsonValue {
     let id = model_id_param(params);
     with_state(|s| s.clear_messages());
     if id.is_empty() {
-        with_state(|s| s.error_message = Some("Wybierz model do usunięcia.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.select_a_model_to_remove").into()));
         return json!({"ok":false,"error":"empty model_id"});
     }
     let before = db::get_model(&id)
@@ -5864,15 +6284,13 @@ fn handle_model_remove(params: &JsonValue) -> JsonValue {
             let _ = db::insert_audit(MODEL_ACTOR, "model_change", &id, &before, "null");
             with_state(|s| {
                 s.models.pending_remove = None;
-                s.success_message = Some("Model usunięty.".into());
+                s.success_message = Some(Tk("tv.model_removed").into());
             });
             render_panel("models");
             json!({"ok":true})
         }
         Err(e) => {
-            with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania: {}", abi_message(e)))
-            });
+            with_state(|s| s.error_message = Some(tx!("tv.removal_error", error = abi_message(e))));
             render_panel("models");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5906,30 +6324,28 @@ fn handle_model_rollback(params: &JsonValue) -> JsonValue {
                         &model_audit_json(&row),
                     );
                     with_state(|s| {
-                        s.success_message = Some(alloc::format!(
-                            "Wersja modelu oznaczona do rollbacku ({}).",
-                            row.version
+                        s.success_message = Some(tx!(
+                            "tv.model_version_marked_for_rollback",
+                            version = row.version
                         ))
                     });
                     render_panel("models");
                     json!({"ok":true})
                 }
                 Err(e) => {
-                    with_state(|s| {
-                        s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e)))
-                    });
+                    with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
                     render_panel("models");
                     json!({"ok":false,"error":alloc::format!("{}",e)})
                 }
             }
         }
         Ok(None) => {
-            with_state(|s| s.error_message = Some("Model nie istnieje.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.the_model_does_not_exist").into()));
             render_panel("models");
             json!({"ok":false,"error":"not found"})
         }
         Err(e) => {
-            with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
+            with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
             render_panel("models");
             json!({"ok":false,"error":alloc::format!("{}",e)})
         }
@@ -5944,7 +6360,7 @@ fn handle_model_budget_save() -> JsonValue {
         Ok(v) if v > 0 => v,
         _ => {
             with_state(|s| {
-                s.error_message = Some("Budżet VRAM musi być liczbą całkowitą > 0 (MB).".into())
+                s.error_message = Some(Tk("tv.the_vram_budget_must_be_an_integer_0_mb").into())
             });
             render_panel("models");
             return json!({"ok":false,"error":"invalid budget"});
@@ -5954,14 +6370,14 @@ fn handle_model_budget_save() -> JsonValue {
         Ok(_) => {
             with_state(|s| {
                 s.models.budget_editing = false;
-                s.success_message = Some(alloc::format!("Budżet VRAM ustawiony na {} MB.", budget));
+                s.success_message = Some(tx!("tv.vram_budget_set_to_mb", budget = budget));
             });
             render_panel("models");
             json!({"ok":true,"budget":budget})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu budżetu: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_budget", error = abi_message(e)))
             });
             render_panel("models");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -5997,9 +6413,9 @@ fn model_audit_json(m: &db::ModelRow) -> String {
 /// addon ABI yet, so decisions are attributed to the first-line operator role.
 const ALARM_OPERATOR: &str = "operator I linii";
 
-/// Records an operator decision on an alarm: persists the new status + operator
-/// + decision time, writes a hash-chained audit-log entry (before/after status),
-/// then re-renders so the feed and detail reflect the decision.
+/// Records an operator decision on an alarm: persists the new status, operator
+/// and decision time, writes a hash-chained audit-log entry (before/after
+/// status), then re-renders so the feed and detail reflect the decision.
 fn handle_alarm_decide(params: &JsonValue) -> JsonValue {
     let id = params
         .get("alarm_id")
@@ -6014,7 +6430,7 @@ fn handle_alarm_decide(params: &JsonValue) -> JsonValue {
         .to_string();
     with_state(|s| s.clear_messages());
     if id.is_empty() || !matches!(decision.as_str(), "confirmed" | "dismissed" | "escalated") {
-        with_state(|s| s.error_message = Some("Nieprawidłowa decyzja alarmu.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.invalid_alarm_decision").into()));
         return json!({"ok":false,"error":"bad decision"});
     }
     // Capture the prior status so the audit trail records the real transition.
@@ -6025,7 +6441,7 @@ fn handle_alarm_decide(params: &JsonValue) -> JsonValue {
         .unwrap_or_default();
     match db::update_alarm_status(&id, &decision, ALARM_OPERATOR) {
         Ok(0) => {
-            with_state(|s| s.error_message = Some("Alarm nie istnieje.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.the_alarm_does_not_exist").into()));
             render_panel("alarms");
             json!({"ok":false,"error":"not found"})
         }
@@ -6043,9 +6459,9 @@ fn handle_alarm_decide(params: &JsonValue) -> JsonValue {
                 &after_json,
             );
             with_state(|s| {
-                s.success_message = Some(alloc::format!(
-                    "Zapisano decyzję: {}.",
-                    alarm_status_long(&decision)
+                s.success_message = Some(tx!(
+                    "tv.decision_saved",
+                    status = alarm_status_long(&decision)
                 ))
             });
             render_panel("alarms");
@@ -6053,7 +6469,7 @@ fn handle_alarm_decide(params: &JsonValue) -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu decyzji: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_decision", error = abi_message(e)))
             });
             render_panel("alarms");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -6071,7 +6487,7 @@ fn handle_settings_save() -> JsonValue {
     with_state(|s| s.clear_messages());
     let edits = with_state(|s| s.settings.edits.clone());
     if edits.is_empty() {
-        with_state(|s| s.success_message = Some("Brak zmian do zapisania.".into()));
+        with_state(|s| s.success_message = Some(Tk("tv.no_changes_to_save").into()));
         render_panel("settings");
         return json!({"ok":true,"changed":0});
     }
@@ -6081,7 +6497,7 @@ fn handle_settings_save() -> JsonValue {
         if let Some(f) = settings_all_fields().find(|f| f.key == key) {
             if f.kind == SettingKind::Number && value.trim().parse::<i64>().is_err() {
                 with_state(|s| {
-                    s.error_message = Some(alloc::format!("Pole '{}' wymaga liczby.", f.label))
+                    s.error_message = Some(tx!("tv.the_field_requires_a_number", label = f.label))
                 });
                 render_panel("settings");
                 return json!({"ok":false,"error":"not a number"});
@@ -6100,7 +6516,7 @@ fn handle_settings_save() -> JsonValue {
             Err(e) => {
                 with_state(|s| {
                     s.error_message =
-                        Some(alloc::format!("Błąd zapisu '{}': {}", key, abi_message(e)))
+                        Some(tx!("tv.error_saving", key = key, error = abi_message(e)))
                 });
                 render_panel("settings");
                 return json!({"ok":false,"error":alloc::format!("{}",e)});
@@ -6111,7 +6527,7 @@ fn handle_settings_save() -> JsonValue {
     if changed.is_empty() {
         with_state(|s| {
             s.settings.clear_edits();
-            s.success_message = Some("Ustawienia bez zmian.".into());
+            s.success_message = Some(Tk("tv.settings_unchanged").into());
         });
         render_panel("settings");
         return json!({"ok":true,"changed":0});
@@ -6153,7 +6569,7 @@ fn handle_settings_save() -> JsonValue {
     let count = changed.len();
     with_state(|s| {
         s.settings.clear_edits();
-        s.success_message = Some(alloc::format!("Zapisano {} ustawień.", count));
+        s.success_message = Some(tx!("tv.saved", count = count));
     });
     render_panel("settings");
     json!({"ok":true,"changed":count})
@@ -6198,14 +6614,13 @@ fn handle_audit_retention_save(params: &JsonValue) -> JsonValue {
         Ok(d) if d >= 183 => d,
         Ok(_) => {
             with_state(|s| {
-                s.error_message =
-                    Some("Retencja nie może być krótsza niż 183 dni (wymóg zgodności).".into())
+                s.error_message = Some(Tk("tv.retention_cannot_be_shorter_than_183").into())
             });
             render_panel("audit");
             return json!({"ok":false,"error":"below floor"});
         }
         Err(_) => {
-            with_state(|s| s.error_message = Some("Podaj liczbę dni.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.enter_the_number_of_days").into()));
             render_panel("audit");
             return json!({"ok":false,"error":"not a number"});
         }
@@ -6224,10 +6639,10 @@ fn handle_audit_retention_save(params: &JsonValue) -> JsonValue {
             );
             with_state(|s| {
                 s.audit.retention_editing = None;
-                s.success_message = Some(alloc::format!(
-                    "Zapisano retencję klasy {}: {} dni.",
-                    class,
-                    days
+                s.success_message = Some(tx!(
+                    "tv.retention_of_class_saved",
+                    class = class,
+                    days = days
                 ));
             });
             render_panel("audit");
@@ -6235,7 +6650,7 @@ fn handle_audit_retention_save(params: &JsonValue) -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu retencji: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_retention", error = abi_message(e)))
             });
             render_panel("audit");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -6249,20 +6664,20 @@ fn handle_alarm_acknowledge_all() -> JsonValue {
     let open = db::list_alarms("", "", true).unwrap_or_default();
     let mut n = 0u64;
     for a in &open {
-        if a.status == "new" {
-            if db::update_alarm_status(&a.id, "acknowledged", ALARM_OPERATOR).unwrap_or(0) > 0 {
-                let _ = db::insert_audit(
-                    ALARM_OPERATOR,
-                    "alarm_decision",
-                    &a.id,
-                    &serde_json::to_string(&json!({"status": "new"})).unwrap_or_default(),
-                    &serde_json::to_string(&json!({"status": "acknowledged"})).unwrap_or_default(),
-                );
-                n += 1;
-            }
+        if a.status == "new"
+            && db::update_alarm_status(&a.id, "acknowledged", ALARM_OPERATOR).unwrap_or(0) > 0
+        {
+            let _ = db::insert_audit(
+                ALARM_OPERATOR,
+                "alarm_decision",
+                &a.id,
+                &serde_json::to_string(&json!({"status": "new"})).unwrap_or_default(),
+                &serde_json::to_string(&json!({"status": "acknowledged"})).unwrap_or_default(),
+            );
+            n += 1;
         }
     }
-    with_state(|s| s.success_message = Some(alloc::format!("Przyjęto {} alarmów.", n)));
+    with_state(|s| s.success_message = Some(tx!("tv.acknowledged", count = n)));
     render_panel("alarms");
     json!({"ok":true,"acknowledged":n})
 }
@@ -6275,7 +6690,7 @@ fn handle_alarm_simulate() -> JsonValue {
     let cameras = db::list_cameras().unwrap_or_default();
     let Some(cam) = cameras.first() else {
         with_state(|s| {
-            s.error_message = Some("Dodaj najpierw kamerę, aby zasymulować alarm.".into())
+            s.error_message = Some(Tk("tv.add_a_camera_first_to_simulate_an_alarm").into())
         });
         render_panel("alarms");
         return json!({"ok":false,"error":"no cameras"});
@@ -6289,20 +6704,27 @@ fn handle_alarm_simulate() -> JsonValue {
     let ts = db::now_secs();
     match db::insert_alarm(&cam.id, severity, kind, message, ts) {
         Ok(id) => {
-            // Index the new alarm into the semantic event store. Best-effort:
-            // if no embedding model is deployed, the alarm is still created and
-            // the warning is logged (the Search tab's Reindex action backfills).
-            index_alarm_by_id(&id);
+            // Index the new alarm into the semantic event store in a job (one
+            // embedding call). Best-effort: if no model is deployed or the job
+            // cannot start, the alarm still exists and the Search tab's Reindex
+            // action backfills it.
+            if let Err(e) = start_job(JOB_INDEX_ALARM, json!({"alarm_id": id}), None) {
+                log::warn(&alloc::format!(
+                    "index job for alarm {} not started: {}",
+                    id,
+                    e
+                ));
+            }
             with_state(|s| {
                 s.alarms.selected_id = Some(id);
-                s.success_message = Some("Zasymulowano alarm testowy.".into());
+                s.success_message = Some(Tk("tv.test_alarm_simulated").into());
             });
             render_panel("alarms");
             json!({"ok":true})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd symulacji: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.simulation_error", error = abi_message(e)))
             });
             render_panel("alarms");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -6310,10 +6732,11 @@ fn handle_alarm_simulate() -> JsonValue {
     }
 }
 
-/// Runs ONVIF discovery. The discovered camera cards are a genuinely dynamic
-/// list (count + per-row click handlers), so this re-sends the `add_camera_body`
-/// fragment - the only wizard action besides modal open that does. The
-/// discovery-section visibility flags are patched to match the new results.
+/// Starts ONVIF discovery (a 3 s WS-Discovery listening window, so a job) and
+/// patches the scan spinner. `discover-scan-done` stores the cameras and
+/// re-sends the `add_camera_body` fragment: the discovered camera cards are a
+/// genuinely dynamic list (count + per-row click handlers), so it is the only
+/// wizard step besides modal open that rebuilds the body.
 fn handle_discover_scan() -> JsonValue {
     with_state(|s| {
         s.discover.scanning = true;
@@ -6322,19 +6745,71 @@ fn handle_discover_scan() -> JsonValue {
         s.discover.selected_index = None;
         s.error_message = None;
     });
-    // Patch the scanning flag BEFORE the blocking discovery call so the scan
-    // spinner becomes visible; the final fragment re-send below carries results.
     send_state_patches(with_state(|s| wizard_onvif_pairs(&s.discover)));
-    let result = camera_discover();
+    match start_job(JOB_DISCOVER, json!({}), Some(DONE_DISCOVER)) {
+        Ok(job) => json!({"ok":true,"job_id":job}),
+        Err(msg) => {
+            apply_discovery(Err(msg));
+            json!({"ok":false})
+        }
+    }
+}
+
+fn job_discover() -> JsonValue {
+    match camera_discover() {
+        Ok(found) => {
+            let cameras: Vec<JsonValue> = found
+                .iter()
+                .map(discovered_to_cam)
+                .map(|c| json!({"url": c.url, "suggested_name": c.suggested_name}))
+                .collect();
+            json!({"ok":true,"cameras":cameras})
+        }
+        Err(e) => {
+            json!({"ok":false,"error":tx!("tv.scan_error", error = abi_message(e)).to_json()})
+        }
+    }
+}
+
+fn done_discover(params: &JsonValue) -> JsonValue {
+    let found = match job_end(params) {
+        JobEnd::Returned(r) if r["ok"] == json!(true) => Ok(discovered_from_json(&r["cameras"])),
+        JobEnd::Returned(r) => {
+            Err(Txt::from_json(&r["error"]).unwrap_or_else(|| Tk("tv.scan_error_2").into()))
+        }
+        JobEnd::Failed(msg) => Err(tx!("tv.scan_error_3", message = msg)),
+    };
+    apply_discovery(found);
+    json!({"ok":true})
+}
+
+/// Cameras of a discovery job's result. Every discovered device is ONVIF.
+fn discovered_from_json(cameras: &JsonValue) -> Vec<DiscoveredCam> {
+    cameras
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    Some(DiscoveredCam {
+                        vendor: "onvif".to_string(),
+                        url: c["url"].as_str()?.to_string(),
+                        suggested_name: c["suggested_name"].as_str().unwrap_or("").to_string(),
+                        profile_token: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Ends a discovery: stores its cameras or error and re-sends the wizard
+/// body when the wizard is still open.
+fn apply_discovery(found: Result<Vec<DiscoveredCam>, Txt>) {
     with_state(|s| {
         s.discover.scanning = false;
-        match result {
-            Ok(found) => {
-                s.discover.cameras = found.iter().map(discovered_to_cam).collect();
-            }
-            Err(e) => {
-                s.error_message = Some(alloc::format!("Błąd skanowania: {}", abi_message(e)));
-            }
+        match found {
+            Ok(cameras) => s.discover.cameras = cameras,
+            Err(msg) => s.error_message = Some(msg),
         }
     });
     if with_state(|s| s.add_form_visible) {
@@ -6343,8 +6818,9 @@ fn handle_discover_scan() -> JsonValue {
             build_add_camera_body(),
             Some(wizard_full_overlay()),
         );
+    } else {
+        send_state_patches(with_state(|s| wizard_onvif_pairs(&s.discover)));
     }
-    json!({"ok":true})
 }
 
 /// Selects a discovered ONVIF camera. Mirrors the picked device URL into the
@@ -6365,7 +6841,7 @@ fn handle_discover_select(params: &JsonValue) -> JsonValue {
             }
             _ => {
                 s.discover.selected_index = None;
-                s.error_message = Some("Wybierz kamerę z listy.".to_string());
+                s.error_message = Some(Tk("tv.select_a_camera_from_the_list").into());
             }
         }
     });
@@ -6391,24 +6867,20 @@ fn handle_discover_select(params: &JsonValue) -> JsonValue {
 /// `missing_credentials` rejection. Returning `Ok(None)` means "no credentials"
 /// (valid only for non-ONVIF vendors). The plaintext lives only for the span of
 /// this call and is never logged.
-fn build_credentials_b64(
-    vendor: &str,
-    user: &str,
-    pass: &str,
-) -> Result<Option<String>, &'static str> {
+fn build_credentials_b64(vendor: &str, user: &str, pass: &str) -> Result<Option<String>, Tk> {
     let user = user.trim();
     let pass = pass.trim();
     if user.is_empty() && pass.is_empty() {
         if vendor == "onvif" {
-            return Err("Kamera ONVIF wymaga użytkownika i hasła.");
+            return Err(Tk("tv.an_onvif_camera_requires_a_user_name_and"));
         }
         return Ok(None);
     }
     if user.is_empty() {
-        return Err("Podaj użytkownika kamery.");
+        return Err(Tk("tv.enter_the_camera_user_name"));
     }
     if pass.is_empty() {
-        return Err("Podaj hasło kamery.");
+        return Err(Tk("tv.enter_the_camera_password"));
     }
     let plain = alloc::format!("{user}:{pass}");
     Ok(Some(base64::engine::Engine::encode(
@@ -6488,19 +6960,19 @@ fn extract_host_port(url: &str) -> Option<(String, Option<u16>)> {
     Some((host_part.to_string(), None))
 }
 
-fn abi_message(e: AbiError) -> &'static str {
+fn abi_message(e: AbiError) -> Tk {
     match e {
-        AbiError::Permission => "brak uprawnień",
-        AbiError::NotFound => "nie znaleziono",
-        AbiError::Conflict => "konflikt (duplikat?)",
-        AbiError::QuotaExceeded => "przekroczono limit",
-        AbiError::CameraUnreachable => "kamera nieosiągalna",
-        AbiError::CameraAuthFailed => "błąd uwierzytelniania kamery",
-        AbiError::CameraVendorUnsupported => "nieobsługiwany typ kamery",
-        AbiError::PayloadTooLarge => "zbyt duży payload",
-        AbiError::Timeout => "przekroczono czas oczekiwania",
-        AbiError::NoAvailableTarget => "brak dostępnego targetu",
-        _ => "błąd operacji",
+        AbiError::Permission => Tk("tv.no_permission"),
+        AbiError::NotFound => Tk("tv.not_found"),
+        AbiError::Conflict => Tk("tv.conflict_duplicate"),
+        AbiError::QuotaExceeded => Tk("tv.limit_exceeded"),
+        AbiError::CameraUnreachable => Tk("tv.camera_unreachable"),
+        AbiError::CameraAuthFailed => Tk("tv.camera_authentication_error"),
+        AbiError::CameraVendorUnsupported => Tk("tv.unsupported_camera_type"),
+        AbiError::PayloadTooLarge => Tk("tv.payload_too_large"),
+        AbiError::Timeout => Tk("tv.timed_out"),
+        AbiError::NoAvailableTarget => Tk("tv.no_available_target"),
+        _ => Tk("tv.operation_error"),
     }
 }
 
@@ -6509,28 +6981,28 @@ fn abi_message(e: AbiError) -> &'static str {
 // =============================================================================
 
 fn build_nav_tab_items(_active: &str) -> Vec<NavTab> {
-    let entries: &[(&str, &str, &str)] = &[
-        ("overview", "Dashboard", "dashboard"),
-        ("live", "Live view", "video"),
-        ("recordings", "Nagrania", "video"),
-        ("cameras", "Kamery", "cameras"),
-        ("profiles", "Profile analityczne", "brain"),
-        ("alarms", "Alarmy", "bell"),
-        ("search", "Wyszukiwarka", "search"),
-        ("reid", "Re-ID", "users"),
-        ("models", "Modele", "cpu"),
-        ("zones", "Strefy i reguły", "zones"),
-        ("bindings", "Powiązania", "link"),
-        ("audit", "Audyt i RODO", "audit"),
-        ("evidence", "Eksport dowodowy", "evidence"),
-        ("settings", "Ustawienia", "settings"),
-        ("onboarding", "Onboarding", "check"),
+    let entries: &[(&str, Tk, &str)] = &[
+        ("overview", Tk("tv.dashboard"), "dashboard"),
+        ("live", Tk("tv.live_view"), "video"),
+        ("recordings", Tk("tv.recordings"), "video"),
+        ("cameras", Tk("tv.cameras"), "cameras"),
+        ("profiles", Tk("tv.analytics_profiles"), "brain"),
+        ("alarms", Tk("tv.alarms"), "bell"),
+        ("search", Tk("tv.search"), "search"),
+        ("reid", Tk("tv.re_id"), "users"),
+        ("models", Tk("tv.models"), "cpu"),
+        ("zones", Tk("tv.zones_and_rules"), "zones"),
+        ("bindings", Tk("tv.bindings"), "link"),
+        ("audit", Tk("tv.audit_and_gdpr"), "audit"),
+        ("evidence", Tk("tv.evidence_export"), "evidence"),
+        ("settings", Tk("tv.settings"), "settings"),
+        ("onboarding", Tk("tv.onboarding"), "check"),
     ];
     entries
         .iter()
         .map(|(id, label, icon)| NavTab {
             id: (*id).into(),
-            label: lit(label),
+            label: lit(*label),
             icon: Some(icon_named(parse_icon_name(icon))),
             badge: None,
             panel_id: Some((*id).into()),
@@ -6556,16 +7028,16 @@ fn build_overview_content() -> Component {
 
     let cam_val = alloc::format!("{} / {}", online_cams, total_cams);
     let cam_note = if total_cams == 0 {
-        "Brak skonfigurowanych kamer".to_string()
+        Tk("tv.no_cameras_configured").into()
     } else if offline_cams > 0 {
-        alloc::format!("{} offline", offline_cams)
+        tx!("tv.offline", count = offline_cams)
     } else {
-        "wszystkie online".to_string()
+        Tk("tv.all_online").into()
     };
     let alarms_note = if critical_24h > 0 {
-        alloc::format!("{} krytycznych", critical_24h)
+        tx!("tv.critical", count = critical_24h)
     } else {
-        "brak krytycznych".to_string()
+        Tk("tv.no_critical").into()
     };
     let alarms_tone = if critical_24h > 0 {
         "danger"
@@ -6578,8 +7050,8 @@ fn build_overview_content() -> Component {
         vec![
             stat_card(
                 &cam_val,
-                "Aktywne kamery",
-                Some(&cam_note),
+                Tk("tv.active_cameras"),
+                Some(cam_note.clone()),
                 Some("cameras"),
                 Some(if offline_cams > 0 {
                     "warning"
@@ -6588,23 +7060,23 @@ fn build_overview_content() -> Component {
                 }),
             ),
             stat_card(
-                &alloc::format!("{}", active_detectors),
-                "Aktywne detektory",
+                alloc::format!("{}", active_detectors),
+                Tk("tv.active_detectors"),
                 None,
                 Some("brain"),
                 Some("accent"),
             ),
             stat_card(
-                &alloc::format!("{}", alarms_24h),
-                "Alarmy 24h",
-                Some(&alarms_note),
+                alloc::format!("{}", alarms_24h),
+                Tk("tv.alarms_24h"),
+                Some(alarms_note.clone()),
                 Some("bell"),
                 Some(alarms_tone),
             ),
             stat_card(
                 "68%",
-                "GPU / latencja p95",
-                Some("1.2 s"),
+                Tk("tv.gpu_p95_latency"),
+                Some("1.2 s".into()),
                 Some("cpu"),
                 Some("success"),
             ),
@@ -6616,23 +7088,27 @@ fn build_overview_content() -> Component {
     let alarms_body = if recent.is_empty() {
         // No outer card: empty_state sits straight inside the section card body.
         empty_state(
-            "Brak alarmów",
-            Some("Gdy analityka wykryje zdarzenie, pojawi się tutaj."),
+            Tk("tv.no_alarms"),
+            Some(Tk("tv.when_analytics_detects_an_event_it_will").into()),
             Some("bell"),
         )
     } else {
         let rows: Vec<Component> = recent.iter().map(build_alarm_card).collect();
         stack_v_gap("sm", rows)
     };
-    let alarms_header_label = alloc::format!("Wszystkie {} >", alarms_24h);
+    let alarms_header_label = tx!("tv.all", count = alarms_24h);
     let recent_alarms = card_with_icon_action(
-        "Ostatnie alarmy",
+        Tk("tv.recent_alarms"),
         "bell",
-        Some(&alarms_header_label),
+        Some(alarms_header_label.clone()),
         vec![alarms_body],
     );
 
-    let runtime = card_with_icon("Stan natywnego runtime", "cpu", vec![build_runtime_table()]);
+    let runtime = card_with_icon(
+        Tk("tv.native_runtime_status"),
+        "cpu",
+        vec![build_runtime_table()],
+    );
 
     let two_col = grid(2, vec![recent_alarms, runtime]);
 
@@ -6651,11 +7127,11 @@ fn alarm_severity_variant(severity: &str) -> &'static str {
     }
 }
 
-fn alarm_severity_label(severity: &str) -> &'static str {
+fn alarm_severity_label(severity: &str) -> Txt {
     match severity {
-        "critical" => "krytyczne",
-        "warning" => "ostrzeżenie",
-        _ => "info",
+        "critical" => Tk("tv.critical_3").into(),
+        "warning" => Tk("tv.warning").into(),
+        _ => "info".into(),
     }
 }
 
@@ -6682,7 +7158,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
     } else if !a.kind.is_empty() {
         a.kind.clone()
     } else {
-        "Zdarzenie".into()
+        Tk("tv.event").text()
     };
     let camera_label = if !a.camera_name.is_empty() {
         a.camera_name.clone()
@@ -6698,7 +7174,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
         "sm",
         vec![
             chip_with_icon(&camera_label, "category", "cameras"),
-            chip_with_icon(&format_alarm_time(a.ts), "category", "clock"),
+            chip_with_icon(format_alarm_time(a.ts), "category", "clock"),
             badge(alarm_severity_label(&a.severity), variant),
         ],
     );
@@ -6707,7 +7183,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
     let action = ButtonComp {
         variant: ButtonVariant::Ghost,
         tone: Tone::Neutral,
-        label: lit("Otwórz"),
+        label: lit(Tk("tv.open")),
         icon_leading: None,
         icon_trailing: None,
         size: ButtonSize::Sm,
@@ -6736,7 +7212,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
     .expect("Flex")
 }
 
-fn build_runtime_kv_row(label: &str, value_children: Vec<Component>) -> Component {
+fn build_runtime_kv_row(label: impl Into<Txt>, value_children: Vec<Component>) -> Component {
     Flex {
         direction: FlexDirection::Row,
         gap: Spacing::Sm,
@@ -6775,25 +7251,34 @@ fn build_runtime_table() -> Component {
     stack_v_gap(
         "sm",
         vec![
-            build_runtime_kv_row("Frame bus throughput", vec![text("312 fps łącznie")]),
-            build_runtime_kv_row("Queue depth (max)", vec![text("12 (kam. C-04, tier 0)")]),
-            build_runtime_kv_row("Drop rate 1h", vec![chip_toned("0.4%", "success")]),
             build_runtime_kv_row(
-                "VRAM użycie",
+                Tk("tv.frame_bus_throughput"),
+                vec![text(Tk("tv.312_fps_total"))],
+            ),
+            build_runtime_kv_row(
+                Tk("tv.queue_depth_max"),
+                vec![text(Tk("tv.12_cam_c_04_tier_0"))],
+            ),
+            build_runtime_kv_row(Tk("tv.drop_rate_1h"), vec![chip_toned("0.4%", "success")]),
+            build_runtime_kv_row(
+                Tk("tv.vram_usage"),
                 vec![text("8.2 / 12 GB"), chip_toned("tight", "warning")],
             ),
             build_runtime_kv_row(
-                "Modele załadowane",
+                Tk("tv.models_loaded"),
                 vec![text("6 (YOLO11m, PP-OCRv5, BoT-SORT…)")],
             ),
-            build_runtime_kv_row("Clock-sync dryf max", vec![text("12 ms (PTP OK)")]),
+            build_runtime_kv_row(Tk("tv.max_clock_sync_drift"), vec![text("12 ms (PTP OK)")]),
             build_runtime_kv_row(
-                "Audit log → WORM",
-                vec![chip_toned("synced (5 min temu)", "success")],
+                Tk("tv.audit_log_worm"),
+                vec![chip_toned(Tk("tv.synced_5_min_ago"), "success")],
             ),
             build_runtime_kv_row(
-                "Eval harness (daily)",
-                vec![text("ostatnio 03:00"), chip_toned("P/R w celu", "success")],
+                Tk("tv.eval_harness_daily"),
+                vec![
+                    text(Tk("tv.last_03_00")),
+                    chip_toned(Tk("tv.p_r_on_target"), "success"),
+                ],
             ),
         ],
     )
@@ -6837,11 +7322,11 @@ fn build_activity_heatmap() -> Component {
         // No cameras → no rows to chart; keep a clean empty state rather than an
         // empty zero-row grid the renderer would draw as a bare header strip.
         return card_with_icon(
-            "Mapa cieplna aktywności · ostatnie 24h × kamera",
+            Tk("tv.activity_heat_map_last_24h_camera"),
             "dashboard",
             vec![empty_state(
-                "Brak danych aktywności",
-                Some("Dodaj kamery, aby zbierać aktywność 24h."),
+                Tk("tv.no_activity_data"),
+                Some(Tk("tv.add_cameras_to_collect_24h_activity").into()),
                 Some("dashboard"),
             )],
         );
@@ -6853,7 +7338,7 @@ fn build_activity_heatmap() -> Component {
     // empty placeholder of the right shape.
     let values: Vec<Vec<f64>> = Vec::new();
     card_with_icon(
-        "Mapa cieplna aktywności · ostatnie 24h × kamera",
+        Tk("tv.activity_heat_map_last_24h_camera"),
         "dashboard",
         vec![heatmap(
             cams.len() as u32,
@@ -6963,7 +7448,7 @@ fn live_grid_selector(current: u32) -> Component {
         .iter()
         .map(|n| SegmentOption {
             value: SelectValue::Text(alloc::format!("{}", n)),
-            label: Some(lit(&alloc::format!("{}", n))),
+            label: Some(lit(alloc::format!("{}", n))),
             icon: None,
             badge: None,
         })
@@ -6984,6 +7469,8 @@ fn live_grid_selector(current: u32) -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -7022,12 +7509,12 @@ fn shared_cameras() -> Vec<SharedCamera> {
     };
     accessible
         .into_iter()
-        .filter(|c| c.access_level.as_deref() == Some("granted"))
+        .filter(|c| c.access_level == Some(CameraAccessLevel::Granted))
         .map(|c| SharedCamera {
             camera_id: c.camera_id,
             display_name: c.display_name,
             owner_addon_id: c.owner_addon_id.unwrap_or_else(|| "shared".into()),
-            status: c.status,
+            status: c.status.as_str().to_string(),
         })
         .collect()
 }
@@ -7056,7 +7543,7 @@ fn shared_camera_tile(c: &SharedCamera) -> Component {
             None,
             vec![empty_state(
                 &c.display_name,
-                Some("Offline - brak podglądu"),
+                Some(Tk("tv.offline_no_preview").into()),
                 Some("alert"),
             )],
         )
@@ -7082,7 +7569,7 @@ fn live_camera_tile(c: &db::CameraRow) -> Component {
             None,
             vec![empty_state(
                 &c.name,
-                Some("Offline - brak podglądu"),
+                Some(Tk("tv.offline_no_preview").into()),
                 Some("alert"),
             )],
         )
@@ -7120,7 +7607,7 @@ fn build_live_content() -> Component {
             return stack_v(vec![
                 messages,
                 alert(
-                    &alloc::format!("Nie udało się pobrać kamer: {}", abi_message(e)),
+                    tx!("tv.could_not_fetch_cameras", error = abi_message(e)),
                     "critical",
                 ),
             ]);
@@ -7134,15 +7621,15 @@ fn build_live_content() -> Component {
     if cameras.is_empty() && shared.is_empty() {
         // Empty state with a CTA that navigates to the Cameras tab so the user
         // can add a camera before any tile can appear.
-        let cta = button_with_params("Dodaj kamerę", "panel-navigate", "primary", {
+        let cta = button_with_params(Tk("tv.add_camera"), "panel-navigate", "primary", {
             let mut p = CborMap::default();
             p.0.push(("panel_id".into(), Value::Text("cameras".into())));
             p
         });
         let empty = EmptyStateComp {
             icon: icon_named(parse_icon_name("video")),
-            heading: lit("Brak kamer"),
-            message: Some(lit("Dodaj kamerę, aby zobaczyć podgląd na żywo.")),
+            heading: lit(Tk("tv.no_cameras")),
+            message: Some(lit(Tk("tv.add_a_camera_to_see_the_live_preview"))),
             primary_action: Some(cta),
             secondary_action: None,
             variant: EmptyStateVariant::Default,
@@ -7155,8 +7642,8 @@ fn build_live_content() -> Component {
     let size = live_grid_size();
     let columns = live_grid_columns(size);
     let toolbar = stack_h(vec![
-        heading(2, "Podgląd na żywo"),
-        button_with_icon("Odśwież", "live-refresh", "secondary", "refresh"),
+        heading(2, Tk("tv.live_preview")),
+        button_with_icon(Tk("tv.refresh"), "live-refresh", "secondary", "refresh"),
         live_grid_selector(size),
     ]);
     // Owned cameras first, then shared cameras; the whole set is capped by the
@@ -7293,7 +7780,13 @@ fn recording_meta_stany(meta: &Option<JsonValue>) -> String {
 /// as line breaks via the `.tf-table td { white-space: pre-line }` rule. Empty
 /// fields collapse to "-" so every event shows all three read lines.
 fn recording_reads_text(plate: &str, adr: &str, stany: &str) -> String {
-    alloc::format!("Rejestracja: {plate}\nADR: {adr}\nNalepki: {stany}")
+    tx!(
+        "tv.plate_adr_stickers",
+        plate = plate,
+        adr = adr,
+        stany = stany
+    )
+    .text()
 }
 
 /// One truck's reads parsed out of an `event_meta.vehicles[]` entry.
@@ -7379,13 +7872,16 @@ fn recording_reads_multi(vehicles: &[VehicleReads], fallback: &str) -> String {
         _ => {
             let mut blocks: Vec<String> = Vec::with_capacity(vehicles.len());
             for (i, v) in vehicles.iter().enumerate() {
-                blocks.push(alloc::format!(
-                    "Pojazd {} - Rejestracja: {}\nADR: {}\nNalepki: {}",
-                    i + 1,
-                    dash(&v.plate),
-                    dash(&v.adr),
-                    dash(&v.stany)
-                ));
+                blocks.push(
+                    tx!(
+                        "tv.vehicle_plate_adr_stickers",
+                        number = i + 1,
+                        plate = dash(&v.plate),
+                        adr = dash(&v.adr),
+                        stickers = dash(&v.stany)
+                    )
+                    .text(),
+                );
             }
             blocks.join("\n\n")
         }
@@ -7485,13 +7981,11 @@ fn recording_thumb_url(thumb_ref: &Option<String>) -> String {
 ///     (the event's best plate/ADR snapshot, carried in `plate_thumb_ref`);
 ///   * `odczyty` - one multi-line cell combining the aggregated Rejestracja,
 ///     ADR and Nalepki reads for the whole vehicle event.
+///
 /// The plate/ADR winners prefer the indexed columns (used by search) and fall
 /// back to the `event_meta` blob for rows recorded before those columns existed.
 fn recording_table_row_value(item: &RecordingListItem, camera_name: &str) -> Value {
-    let meta: Option<JsonValue> = item
-        .event_meta
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok());
+    let meta: Option<JsonValue> = item.event_meta.as_ref().and_then(|v| value_to_json(v).ok());
     let plate = item
         .plate_text
         .clone()
@@ -7564,7 +8058,11 @@ fn recording_camera_name(
     camera_id.to_string()
 }
 
-fn recording_table_column_render(id: &str, header: &str, render: ColumnRender) -> TableColumn {
+fn recording_table_column_render(
+    id: &str,
+    header: impl Into<Txt>,
+    render: ColumnRender,
+) -> TableColumn {
     // Image columns are not sortable (the cell value is a signed URL, not a
     // comparable field) and never hide by default.
     let sortable = !matches!(render, ColumnRender::Image);
@@ -7579,23 +8077,24 @@ fn recording_table_column_render(id: &str, header: &str, render: ColumnRender) -
         sortable,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
-fn recording_table_column(id: &str, header: &str) -> TableColumn {
+fn recording_table_column(id: &str, header: impl Into<Txt>) -> TableColumn {
     recording_table_column_render(id, header, ColumnRender::Text)
 }
 
 fn build_recordings_table() -> Component {
     let columns = vec![
-        recording_table_column("czas", "Czas"),
-        recording_table_column("kamera", "Kamera"),
-        recording_table_column("czas_trwania", "Czas trwania"),
-        recording_table_column_render("zdjecie", "Zdjęcie", ColumnRender::Image),
+        recording_table_column("czas", Tk("tv.time")),
+        recording_table_column("kamera", Tk("tv.camera")),
+        recording_table_column("czas_trwania", Tk("tv.duration")),
+        recording_table_column_render("zdjecie", Tk("tv.photo"), ColumnRender::Image),
         // Multi-line combined reads (Rejestracja / ADR / Nalepki). Not sortable -
         // the cell is a composed multi-field block, not a single comparable key.
-        recording_table_column_render("odczyty", "Odczyty", ColumnRender::Text),
-        recording_table_column("rozmiar", "Rozmiar"),
+        recording_table_column_render("odczyty", Tk("tv.readings"), ColumnRender::Text),
+        recording_table_column("rozmiar", Tk("tv.size")),
     ];
     // Playback opens on DOUBLE-CLICKING a row (no side button/menu). The Table
     // emits `row_double_click` carrying the row key (`recording_ref`) as `row_id`,
@@ -7629,6 +8128,8 @@ fn build_recordings_table() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     table
@@ -7640,7 +8141,7 @@ fn build_recordings_table() -> Component {
 fn build_recording_player_modal() -> Component {
     let mut modal = ModalComp {
         icon: None,
-        title: lit("Odtwarzanie nagrania"),
+        title: lit(Tk("tv.recording_playback")),
         subtitle: None,
         body_slot: "recording_player_body".into(),
         footer_slot: None,
@@ -7658,6 +8159,8 @@ fn build_recording_player_modal() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     modal
@@ -7672,10 +8175,10 @@ fn build_recording_player_body(recording_ref: &str) -> Component {
         Err(e) => {
             return stack_v(vec![
                 alert(
-                    &alloc::format!("Nie udało się przygotować odtwarzania: {}", abi_message(e)),
+                    &tx!("tv.could_not_prepare_playback", error = abi_message(e)),
                     "critical",
                 ),
-                button("Zamknij", "recordings-close", "ghost"),
+                button(Tk("tv.close"), "recordings-close", "ghost"),
             ]);
         }
     };
@@ -7702,20 +8205,20 @@ fn build_recording_player_body(recording_ref: &str) -> Component {
     // the same combined reads as the list - Rejestracja / ADR / Nalepki.
     let (camera_label, when, plate, adr, stany) = recording_playing_meta(recording_ref);
     let metadata = card(
-        Some("Metadane zdarzenia"),
+        Some(Tk("tv.event_metadata").into()),
         vec![key_value(vec![
-            ("Kamera", camera_label.as_str()),
-            ("Czas", when.as_str()),
-            ("Rejestracja", plate.as_str()),
-            ("ADR", adr.as_str()),
-            ("Nalepki", stany.as_str()),
+            (Tk("tv.camera").into(), camera_label.as_str().into()),
+            (Tk("tv.time").into(), when.as_str().into()),
+            (Tk("tv.plate").into(), plate.as_str().into()),
+            ("ADR".into(), adr.as_str().into()),
+            (Tk("tv.stickers").into(), stany.as_str().into()),
         ])],
     );
 
     stack_v(vec![
         player,
         metadata,
-        button("Zamknij", "recordings-close", "ghost"),
+        button(Tk("tv.close"), "recordings-close", "ghost"),
     ])
 }
 
@@ -7736,10 +8239,7 @@ fn recording_playing_meta(recording_ref: &str) -> (String, String, String, Strin
     let shared = shared_cameras();
     let camera_label = recording_camera_name(&item.camera_id, &owned, &shared);
     let when = format_alarm_datetime(item.created_at);
-    let meta: Option<JsonValue> = item
-        .event_meta
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok());
+    let meta: Option<JsonValue> = item.event_meta.as_ref().and_then(|v| value_to_json(v).ok());
     let plate = item
         .plate_text
         .clone()
@@ -7816,7 +8316,11 @@ fn recordings_search_active() -> bool {
 /// A recordings-search text field (plate / ADR) bound to `field` in state,
 /// committing every keystroke to the backend via `recordings-search-change` so a
 /// re-render re-queries with the new filter (server-side).
-fn recordings_search_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn recordings_search_input(
+    label: impl Into<Txt>,
+    placeholder: impl Into<Txt>,
+    field: &str,
+) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let mut comp = Input {
         variant: None,
@@ -7851,6 +8355,8 @@ fn recordings_search_input(label: &str, placeholder: &str, field: &str) -> Compo
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -7860,7 +8366,7 @@ fn recordings_search_input(label: &str, placeholder: &str, field: &str) -> Compo
 /// `Input` bound to `field`, committing on change via `recordings-search-change`.
 /// A native date input yields the canonical `YYYY-MM-DD` the range parser wants,
 /// and stays a single `tf-*` primitive without the DatePicker calendar overlay.
-fn recordings_date_input(label: &str, field: &str) -> Component {
+fn recordings_date_input(label: impl Into<Txt>, field: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let mut comp = Input {
         variant: None,
@@ -7868,7 +8374,7 @@ fn recordings_date_input(label: &str, field: &str) -> Component {
         // while the `YYYY-MM-DD` value is validated by `parse_day_bound_ms`.
         r#type: InputType::Text,
         bind_path: StatePath::new(vec![PathSegment::Key(field.into())]),
-        placeholder: Some(lit("RRRR-MM-DD")),
+        placeholder: Some(lit(Tk("tv.yyyy_mm_dd"))),
         label: Some(lit(label)),
         hint: None,
         leading_icon: Some(icon_named(parse_icon_name("calendar"))),
@@ -7897,6 +8403,8 @@ fn recordings_date_input(label: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -7909,23 +8417,35 @@ fn build_recordings_content() -> Component {
     let filter = with_state(|s| s.recordings_camera_filter.clone());
 
     let toolbar = stack_h(vec![
-        heading(2, "Nagrania"),
-        button_with_icon("Odśwież", "recordings-refresh", "secondary", "refresh"),
+        heading(2, Tk("tv.recordings")),
+        button_with_icon(
+            Tk("tv.refresh"),
+            "recordings-refresh",
+            "secondary",
+            "refresh",
+        ),
     ]);
     children.push(toolbar);
 
     // Server-side search controls: date range + plate + ADR, plus a clear
     // affordance shown only when a filter is active.
     let mut search_fields = vec![
-        recordings_date_input("Od", "recordings_date_from"),
-        recordings_date_input("Do", "recordings_date_to"),
-        recordings_search_input("Tablica", "np. WGM12345", "recordings_plate_query"),
-        recordings_search_input("ADR", "np. 30/1202", "recordings_adr_query"),
+        recordings_date_input(Tk("tv.from"), "recordings_date_from"),
+        recordings_date_input(Tk("tv.to"), "recordings_date_to"),
+        recordings_search_input(
+            Tk("tv.plate_2"),
+            Tk("tv.e_g_wgm12345"),
+            "recordings_plate_query",
+        ),
+        recordings_search_input("ADR", Tk("tv.e_g_30_1202"), "recordings_adr_query"),
     ];
     if recordings_search_active() {
-        search_fields.push(button("Wyczyść", "recordings-search-clear", "ghost"));
+        search_fields.push(button(Tk("tv.clear"), "recordings-search-clear", "ghost"));
     }
-    children.push(card(Some("Szukaj"), vec![stack_h(search_fields)]));
+    children.push(card(
+        Some(Tk("tv.search_2").into()),
+        vec![stack_h(search_fields)],
+    ));
 
     let owned = db::list_cameras().unwrap_or_default();
     let shared = shared_cameras();
@@ -7936,7 +8456,7 @@ fn build_recordings_content() -> Component {
         Ok(v) => v,
         Err(e) => {
             children.push(alert(
-                &alloc::format!("Nie udało się pobrać nagrań: {}", abi_message(e)),
+                &tx!("tv.could_not_fetch_recordings", error = abi_message(e)),
                 "critical",
             ));
             return stack_v(children);
@@ -7953,7 +8473,7 @@ fn build_recordings_content() -> Component {
     if cam_ids.len() > 1 {
         let mut chips = vec![FilterChipDef {
             id: "all".into(),
-            label: lit(&alloc::format!("Wszystkie ({})", items.len())),
+            label: lit(&tx!("tv.all_2", count = items.len())),
             icon: None,
             badge: None,
             count_path: None,
@@ -7961,7 +8481,7 @@ fn build_recordings_content() -> Component {
         for id in &cam_ids {
             chips.push(FilterChipDef {
                 id: id.clone(),
-                label: lit(&recording_camera_name(id, &owned, &shared)),
+                label: lit(recording_camera_name(id, &owned, &shared)),
                 icon: None,
                 badge: None,
                 count_path: None,
@@ -7976,6 +8496,9 @@ fn build_recordings_content() -> Component {
                 params: CborMap::default(),
                 optimistic: None,
                 on_failure: FailurePolicy::Toast,
+                // Navigation/selection: only the newest one is worth painting.
+                lane: ActionLane::Latest,
+                include_state: Vec::new(),
             },
         )]));
         children.push(chip_comp);
@@ -7989,8 +8512,8 @@ fn build_recordings_content() -> Component {
 
     if items.is_empty() {
         children.push(empty_state(
-            "Brak nagrań",
-            Some("Nagrania zdarzeń pojazdowych pojawią się tutaj po ich zarejestrowaniu przez kamery."),
+            Tk("tv.no_recordings"),
+            Some(Tk("tv.vehicle_event_recordings_will_appear").into()),
             Some("video"),
         ));
     } else {
@@ -8024,7 +8547,7 @@ fn build_cameras_content() -> Component {
             Input {
                 r#type: InputType::Search,
                 bind_path: StatePath::new(vec![PathSegment::Key("cameras_search".into())]),
-                placeholder: Some(lit("Szukaj po nazwie, IP, vendorze...")),
+                placeholder: Some(lit(Tk("tv.search_by_name_ip_vendor"))),
                 label: None,
                 hint: None,
                 leading_icon: Some(icon_named(parse_icon_name("search"))),
@@ -8046,13 +8569,18 @@ fn build_cameras_content() -> Component {
             .into_component("cameras_search")
             .expect("Input")
         },
-        "Szukaj kamer",
+        Tk("tv.search_cameras"),
     );
     let toolbar = stack_h(vec![
-        heading(2, "Kamery"),
+        heading(2, Tk("tv.cameras")),
         search_input,
-        button_with_icon("Odśwież status", "cameras-refresh", "secondary", "refresh"),
-        button_with_icon("Dodaj kamerę", "camera-add-show", "primary", "plus"),
+        button_with_icon(
+            Tk("tv.refresh_status"),
+            "cameras-refresh",
+            "secondary",
+            "refresh",
+        ),
+        add_camera_button(),
     ]);
     children.push(toolbar);
 
@@ -8062,7 +8590,7 @@ fn build_cameras_content() -> Component {
         Ok(c) => c,
         Err(e) => {
             children.push(alert(
-                &alloc::format!("Nie udało się pobrać kamer: {}", abi_message(e)),
+                tx!("tv.could_not_fetch_cameras", error = abi_message(e)),
                 "critical",
             ));
             return stack_v(children);
@@ -8080,28 +8608,28 @@ fn build_cameras_content() -> Component {
         vec![
             FilterChipDef {
                 id: "all".into(),
-                label: lit(&alloc::format!("Wszystkie ({})", total)),
+                label: lit(&tx!("tv.all_3", total = total)),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "online".into(),
-                label: lit(&alloc::format!("Online ({})", online)),
+                label: lit(&tx!("tv.online", online = online)),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "offline".into(),
-                label: lit(&alloc::format!("Offline ({})", offline)),
+                label: lit(&tx!("tv.offline_2", offline = offline)),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "warnings".into(),
-                label: lit(&alloc::format!("Ostrzeżenia ({})", warnings)),
+                label: lit(&tx!("tv.warnings", warnings = warnings)),
                 icon: None,
                 badge: None,
                 count_path: None,
@@ -8169,8 +8697,8 @@ fn build_cameras_content() -> Component {
         // into the stack, so wrapping these in card(None, ...) would draw a
         // double container (a stray white frame around the content).
         children.push(empty_state(
-            "Brak kamer",
-            Some("Dodaj kamerę aby rozpocząć monitorowanie."),
+            Tk("tv.no_cameras"),
+            Some(Tk("tv.add_a_camera_to_start_monitoring").into()),
             Some("cameras"),
         ));
     } else {
@@ -8222,7 +8750,7 @@ fn camera_row_fps(c: &db::CameraRow) -> String {
 /// "Bez limitu" (unlimited / native cadence).
 fn camera_row_analysis_fps(c: &db::CameraRow) -> String {
     if c.analysis_fps <= 0 {
-        "Bez limitu".to_string()
+        Tk("tv.no_limit").text()
     } else {
         alloc::format!("{}", c.analysis_fps)
     }
@@ -8234,14 +8762,25 @@ fn camera_row_analysis_fps(c: &db::CameraRow) -> String {
 /// honors `status` for chip columns so status pills / risk badges render their
 /// mockup colors (ok=green, warn=amber, err=red, muted=grey) instead of a flat
 /// neutral tone.
-fn chip_cell(label: &str, status: &str) -> Value {
+fn chip_cell(label: impl Into<Txt>, status: &str) -> Value {
     Value::Map(vec![
-        (Value::Text("label".into()), Value::Text(label.to_string())),
+        (
+            Value::Text("label".into()),
+            Value::Text(label.into().text()),
+        ),
         (
             Value::Text("status".into()),
             Value::Text(status.to_string()),
         ),
     ])
+}
+
+fn yes_no(v: bool) -> Tk {
+    if v {
+        Tk("tv.yes_2")
+    } else {
+        Tk("tv.no_2")
+    }
 }
 
 /// Maps a persisted camera status to a chip label + tone.
@@ -8280,7 +8819,7 @@ fn camera_table_row_value(c: &db::CameraRow) -> Value {
     Value::Map(entries)
 }
 
-fn camera_table_column(id: &str, header: &str, render: ColumnRender) -> TableColumn {
+fn camera_table_column(id: &str, header: impl Into<Txt>, render: ColumnRender) -> TableColumn {
     TableColumn {
         id: id.into(),
         header: lit(header),
@@ -8292,18 +8831,19 @@ fn camera_table_column(id: &str, header: &str, render: ColumnRender) -> TableCol
         sortable: true,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
 fn build_cameras_table() -> Component {
     let columns = vec![
-        camera_table_column("name", "Nazwa", ColumnRender::Text),
-        camera_table_column("location", "Lokalizacja", ColumnRender::Text),
-        camera_table_column("addr", "Adres", ColumnRender::Text),
-        camera_table_column("status", "Status", ColumnRender::Chip),
-        camera_table_column("detectors", "Detektory", ColumnRender::Text),
-        camera_table_column("fps", "FPS", ColumnRender::Text),
-        camera_table_column("analysis_fps", "FPS analizy", ColumnRender::Text),
+        camera_table_column("name", Tk("tv.name"), ColumnRender::Text),
+        camera_table_column("location", Tk("tv.location"), ColumnRender::Text),
+        camera_table_column("addr", Tk("tv.address"), ColumnRender::Text),
+        camera_table_column("status", Tk("tv.status"), ColumnRender::Chip),
+        camera_table_column("detectors", Tk("tv.detectors"), ColumnRender::Text),
+        camera_table_column("fps", Tk("tv.fps"), ColumnRender::Text),
+        camera_table_column("analysis_fps", Tk("tv.analysis_fps"), ColumnRender::Text),
     ];
 
     // The per-row "⋯" menu carries the deletion action. The Table renderer
@@ -8316,9 +8856,9 @@ fn build_cameras_table() -> Component {
     // The per-row "⋯" menu also carries the analysis-flow assignment. The Table
     // injects the clicked camera_id into the action params (as `row_id` /
     // `camera_id`), so this opens the flow selector for that camera.
-    let flow_action = button("Flow analizy", "camera-flow-edit", "ghost");
-    let pipeline_action = button("Pipeline analizy", "camera-pipeline-edit", "ghost");
-    let remove_action = button("Usuń", "camera-row-select", "destructive");
+    let flow_action = button(Tk("tv.analysis_flow"), "camera-flow-edit", "ghost");
+    let pipeline_action = button(Tk("tv.analysis_pipeline"), "camera-pipeline-edit", "ghost");
+    let remove_action = button(Tk("tv.remove"), "camera-row-select", "destructive");
 
     TableComp {
         columns,
@@ -8358,17 +8898,14 @@ fn build_camera_remove_confirm(camera_id: &str, cameras: &[db::CameraRow]) -> Co
         .0
         .push(("camera_id".into(), Value::Text(camera_id.into())));
 
-    let confirm_btn = button_with_params("Usuń", "camera-remove", "destructive", params);
-    let cancel_btn = button("Anuluj", "camera-remove-cancel", "ghost");
+    let confirm_btn = button_with_params(Tk("tv.remove"), "camera-remove", "destructive", params);
+    let cancel_btn = button(Tk("tv.cancel"), "camera-remove-cancel", "ghost");
 
     card(
         None,
         vec![stack_v(vec![
-            text_styled(
-                &alloc::format!("Usunąć kamerę \"{}\"?", name),
-                "body_strong",
-            ),
-            text("Tej operacji nie można cofnąć."),
+            text_styled(&tx!("tv.remove_the_camera", name = name), "body_strong"),
+            text(Tk("tv.this_operation_cannot_be_undone")),
             stack_h(vec![confirm_btn, cancel_btn]),
         ])],
     )
@@ -8389,7 +8926,7 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
 
     let mut options = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("- bez flow (wbudowana analiza) -"),
+        label: lit(Tk("tv.no_flow_built_in_analysis")),
         icon: None,
         disabled: false,
         group_id: None,
@@ -8412,18 +8949,18 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
             return card(
                 None,
                 vec![stack_v(vec![
-                    text_styled(&alloc::format!("Flow analizy - {}", name), "body_strong"),
+                    text_styled(&tx!("tv.analysis_flow_2", name = name), "body_strong"),
                     alert(
-                        &alloc::format!("Nie udało się pobrać listy flow: {}", abi_message(e)),
+                        &tx!("tv.could_not_fetch_the_flow_list", error = abi_message(e)),
                         "critical",
                     ),
-                    button("Zamknij", "camera-flow-cancel", "ghost"),
+                    button(Tk("tv.close"), "camera-flow-cancel", "ghost"),
                 ])],
             );
         }
     }
 
-    let mut selector = select("Flow analizy", options, "camera_flow_select");
+    let mut selector = select(Tk("tv.analysis_flow"), options, "camera_flow_select");
     let mut params = CborMap::default();
     params
         .0
@@ -8435,16 +8972,18 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
 
     card(
         None,
         vec![stack_v(vec![
-            text_styled(&alloc::format!("Flow analizy - {}", name), "body_strong"),
-            text("Wybrany flow uruchamia się na każdej detekcji z tej kamery."),
+            text_styled(&tx!("tv.analysis_flow_2", name = name), "body_strong"),
+            text(Tk("tv.the_selected_flow_runs_on_every")),
             selector,
-            button("Zamknij", "camera-flow-cancel", "ghost"),
+            button(Tk("tv.close"), "camera-flow-cancel", "ghost"),
         ])],
     )
 }
@@ -8454,11 +8993,11 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
 // =============================================================================
 
 /// Picker label for one pipeline (the seed default is marked inline).
-fn pipeline_option_label(p: &CameraCvPipelineSummary) -> String {
+fn pipeline_option_label(p: &CameraCvPipelineSummary) -> Txt {
     if p.is_default {
-        alloc::format!("{} (domyślny)", p.name)
+        tx!("tv.default", name = p.name)
     } else {
-        p.name.clone()
+        p.name.as_str().into()
     }
 }
 
@@ -8476,7 +9015,7 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
 
     let mut options = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("- domyślny -"),
+        label: lit(Tk("tv.default_2")),
         icon: None,
         disabled: false,
         group_id: None,
@@ -8487,7 +9026,7 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
             for p in &pipelines {
                 options.push(SelectOption {
                     value: SelectValue::Text(p.id.clone()),
-                    label: lit(&pipeline_option_label(p)),
+                    label: lit(pipeline_option_label(p)),
                     icon: None,
                     disabled: false,
                     group_id: None,
@@ -8499,24 +9038,25 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
             return card(
                 None,
                 vec![stack_v(vec![
-                    text_styled(
-                        &alloc::format!("Pipeline analizy - {}", name),
-                        "body_strong",
-                    ),
+                    text_styled(&tx!("tv.analysis_pipeline_2", name = name), "body_strong"),
                     alert(
-                        &alloc::format!(
-                            "Nie udało się pobrać listy pipeline'ów: {}",
-                            abi_message(e)
+                        &tx!(
+                            "tv.could_not_fetch_the_pipeline_list",
+                            error = abi_message(e)
                         ),
                         "critical",
                     ),
-                    button("Zamknij", "camera-pipeline-cancel", "ghost"),
+                    button(Tk("tv.close"), "camera-pipeline-cancel", "ghost"),
                 ])],
             );
         }
     }
 
-    let mut selector = select("Pipeline analizy", options, "camera_pipeline_select");
+    let mut selector = select(
+        Tk("tv.analysis_pipeline"),
+        options,
+        "camera_pipeline_select",
+    );
     let mut params = CborMap::default();
     params
         .0
@@ -8528,26 +9068,35 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
 
-    card(None, vec![stack_v(vec![
-        text_styled(&alloc::format!("Pipeline analizy - {}", name), "body_strong"),
-        text("Pipeline określa etapy analizy CV (detekcja, klasyfikacja, OCR) uruchamiane na obrazie z tej kamery."),
-        selector,
-        stack_h(vec![
-            button("Edytuj pipeline'y", "pipeline-manager-show", "secondary"),
-            button("Zamknij", "camera-pipeline-cancel", "ghost"),
-        ]),
-    ])])
+    card(
+        None,
+        vec![stack_v(vec![
+            text_styled(&tx!("tv.analysis_pipeline_2", name = name), "body_strong"),
+            text(Tk("tv.the_pipeline_defines_the_cv_analysis")),
+            selector,
+            stack_h(vec![
+                button(
+                    Tk("tv.edit_pipelines"),
+                    "pipeline-manager-show",
+                    "secondary",
+                ),
+                button(Tk("tv.close"), "camera-pipeline-cancel", "ghost"),
+            ]),
+        ])],
+    )
 }
 
 /// Text input for one stage-editor field: bound to `key` in the store and
 /// mirrored into the backend draft per keystroke via
 /// `pipeline-stage-field-change` (tagged with the stage index + field name).
 fn pipeline_stage_input(
-    label: &str,
-    placeholder: &str,
+    label: impl Into<Txt>,
+    placeholder: impl Into<Txt>,
     key: &str,
     index: usize,
     field: &str,
@@ -8565,6 +9114,8 @@ fn pipeline_stage_input(
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -8573,7 +9124,7 @@ fn pipeline_stage_input(
 /// Select for one stage-editor field; commits the pick to the backend draft
 /// on change (same action + tagging as [`pipeline_stage_input`]).
 fn pipeline_stage_select(
-    label: &str,
+    label: impl Into<Txt>,
     options: Vec<SelectOption>,
     key: &str,
     index: usize,
@@ -8592,12 +9143,14 @@ fn pipeline_stage_select(
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
-fn plain_select_option(value: &str, label: &str) -> SelectOption {
+fn plain_select_option(value: &str, label: impl Into<Txt>) -> SelectOption {
     SelectOption {
         value: SelectValue::Text(value.into()),
         label: lit(label),
@@ -8612,10 +9165,10 @@ fn plain_select_option(value: &str, label: &str) -> SelectOption {
 /// active) alias, plus the stage's current value when it is outside the grant
 /// list so an imported pipeline still shows its real alias instead of a blank.
 fn stage_model_options(current: &str, aliases: &[AvailableAlias]) -> Vec<SelectOption> {
-    let mut options = vec![plain_select_option("", "- wybierz model -")];
+    let mut options = vec![plain_select_option("", Tk("tv.select_a_model"))];
     let mut seen_current = current.trim().is_empty();
     for a in aliases {
-        if !a.is_usable() || !a.active {
+        if !a.grant_status.is_usable() || !a.active {
             continue;
         }
         let label = match a.target_model.as_deref().filter(|t| !t.is_empty()) {
@@ -8646,26 +9199,26 @@ fn build_pipeline_stage_card(
     let mut fields: Vec<Component> = Vec::new();
 
     fields.push(pipeline_stage_input(
-        "ID etapu",
-        "np. detect",
+        Tk("tv.stage_id"),
+        Tk("tv.e_g_detect"),
         &key("id"),
         index,
         "stage_id",
     ));
     fields.push(pipeline_stage_select(
-        "Operacja",
+        Tk("tv.operation"),
         vec![
-            plain_select_option("detect", "Detekcja (detect)"),
-            plain_select_option("classify", "Klasyfikacja (classify)"),
-            plain_select_option("ocr", "OCR (ocr)"),
-            plain_select_option("embed", "Embedding (embed)"),
+            plain_select_option("detect", Tk("tv.detection_detect")),
+            plain_select_option("classify", Tk("tv.classification_classify")),
+            plain_select_option("ocr", Tk("tv.ocr_ocr")),
+            plain_select_option("embed", Tk("tv.embedding_embed")),
         ],
         &key("op"),
         index,
         "op",
     ));
     fields.push(pipeline_stage_select(
-        "Model (alias)",
+        Tk("tv.model_alias"),
         stage_model_options(&st.model, aliases),
         &key("model"),
         index,
@@ -8674,15 +9227,15 @@ fn build_pipeline_stage_card(
 
     if st.op == "detect" {
         fields.push(pipeline_stage_input(
-            "FPS etapu (puste = FPS analizy kamery)",
-            "np. 15",
+            Tk("tv.stage_fps_empty_camera_analysis_fps"),
+            Tk("tv.e_g_15"),
             &key("fps"),
             index,
             "fps",
         ));
         fields.push(pipeline_stage_input(
-            "Próg detekcji 0–1 (puste = domyślny)",
-            "np. 0.5",
+            Tk("tv.detection_threshold_0_1_empty_default"),
+            Tk("tv.e_g_0_5"),
             &key("threshold"),
             index,
             "threshold",
@@ -8695,12 +9248,12 @@ fn build_pipeline_stage_card(
             .collect();
         if parent_options.is_empty() {
             fields.push(alert(
-                "Ten etap wymaga etapu detekcji (op=detect) jako źródła wycinków.",
+                Tk("tv.this_stage_requires_a_detection_stage_op"),
                 "warning",
             ));
         } else {
             fields.push(pipeline_stage_select(
-                "Etap źródłowy (detekcja)",
+                Tk("tv.source_stage_detection"),
                 parent_options,
                 &key("parent"),
                 index,
@@ -8708,8 +9261,8 @@ fn build_pipeline_stage_card(
             ));
         }
         fields.push(pipeline_stage_input(
-            "Klasy (wzorce po przecinku, końcowa * = prefiks)",
-            "np. nalepka*, tablica_rejestracyjna",
+            Tk("tv.classes_comma_separated_patterns"),
+            Tk("tv.e_g_nalepka_tablica_rejestracyjna"),
             &key("classes"),
             index,
             "classes",
@@ -8726,11 +9279,11 @@ fn build_pipeline_stage_card(
         }
         if st.op == "ocr" {
             fields.push(pipeline_stage_select(
-                "Tryb OCR",
+                Tk("tv.ocr_mode"),
                 vec![
-                    plain_select_option("plate", "Tablica rejestracyjna (plate)"),
-                    plain_select_option("adr", "Tablica ADR (adr)"),
-                    plain_select_option("generic", "Ogólny tekst (generic)"),
+                    plain_select_option("plate", Tk("tv.license_plate_plate")),
+                    plain_select_option("adr", Tk("tv.adr_plate_adr")),
+                    plain_select_option("generic", Tk("tv.general_text_generic")),
                 ],
                 &key("ocr_mode"),
                 index,
@@ -8739,7 +9292,7 @@ fn build_pipeline_stage_card(
         }
     }
 
-    let mut enabled_toggle = toggle("Etap włączony", &key("enabled"));
+    let mut enabled_toggle = toggle(Tk("tv.stage_enabled"), &key("enabled"));
     let mut toggle_params = CborMap::default();
     toggle_params
         .0
@@ -8751,6 +9304,8 @@ fn build_pipeline_stage_card(
             params: toggle_params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     let mut remove_params = CborMap::default();
@@ -8760,7 +9315,7 @@ fn build_pipeline_stage_card(
     fields.push(stack_h(vec![
         enabled_toggle,
         button_with_params(
-            "Usuń etap",
+            Tk("tv.remove_stage"),
             "pipeline-stage-remove",
             "destructive",
             remove_params,
@@ -8768,13 +9323,13 @@ fn build_pipeline_stage_card(
     ]));
 
     card(
-        Some(&alloc::format!(
-            "Etap {} - {}",
-            index + 1,
-            if st.stage_id.trim().is_empty() {
-                "(bez ID)"
+        Some(tx!(
+            "tv.stage",
+            index = index + 1,
+            stage = if st.stage_id.trim().is_empty() {
+                Txt::from(Tk("tv.no_id"))
             } else {
-                st.stage_id.trim()
+                Txt::from(st.stage_id.trim())
             }
         )),
         vec![stack_v(fields)],
@@ -8798,7 +9353,11 @@ fn build_pipeline_editor() -> Component {
 
     let mut children: Vec<Component> = Vec::new();
 
-    let mut name_input = input("Nazwa pipeline'u", "np. Analiza rampy nr 2", "cvp_name");
+    let mut name_input = input(
+        Tk("tv.pipeline_name"),
+        Tk("tv.e_g_ramp_analysis_no_2"),
+        "cvp_name",
+    );
     name_input.handlers = Some(HandlerMap(vec![(
         tentaflow_sdk_spec::EventKind::Input,
         Handler::Backend {
@@ -8806,6 +9365,8 @@ fn build_pipeline_editor() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     children.push(name_input);
@@ -8815,22 +9376,22 @@ fn build_pipeline_editor() -> Component {
     }
 
     children.push(stack_h(vec![button(
-        "Dodaj etap",
+        Tk("tv.add_stage"),
         "pipeline-stage-add",
         "secondary",
     )]));
     children.push(divider());
     children.push(stack_h(vec![
-        button("Zapisz", "pipeline-save", "primary"),
-        button("Anuluj", "pipeline-editor-cancel", "ghost"),
+        button(Tk("tv.save"), "pipeline-save", "primary"),
+        button(Tk("tv.cancel"), "pipeline-editor-cancel", "ghost"),
     ]));
 
     let title = if editing_id.is_some() {
-        "Edycja pipeline'u analizy CV"
+        Tk("tv.edit_cv_analysis_pipeline")
     } else {
-        "Nowy pipeline analizy CV"
+        Tk("tv.new_cv_analysis_pipeline")
     };
-    card(Some(title), vec![stack_v(children)])
+    card(Some(title.into()), vec![stack_v(children)])
 }
 
 /// The pipeline manager: list of pipelines (default badge, edit / duplicate /
@@ -8844,13 +9405,13 @@ fn build_pipeline_manager() -> Component {
         Ok(p) => p,
         Err(e) => {
             return card(
-                Some("Pipeline'y analizy CV"),
+                Some(Tk("tv.cv_analysis_pipelines").into()),
                 vec![stack_v(vec![
                     alert(
-                        &alloc::format!("Nie udało się pobrać pipeline'ów: {}", abi_message(e)),
+                        &tx!("tv.could_not_fetch_pipelines", error = abi_message(e)),
                         "critical",
                     ),
-                    button("Zamknij", "pipeline-manager-close", "ghost"),
+                    button(Tk("tv.close"), "pipeline-manager-close", "ghost"),
                 ])],
             );
         }
@@ -8859,7 +9420,7 @@ fn build_pipeline_manager() -> Component {
     let pending_remove = with_state(|s| s.cv_pipelines.pending_remove.clone());
     let mut children: Vec<Component> = Vec::new();
     if pipelines.is_empty() {
-        children.push(text("Brak pipeline'ów - utwórz pierwszy."));
+        children.push(text(Tk("tv.no_pipelines_create_the_first_one")));
     }
     for p in &pipelines {
         let mut params = CborMap::default();
@@ -8868,23 +9429,23 @@ fn build_pipeline_manager() -> Component {
             .push(("pipeline_id".into(), Value::Text(p.id.clone())));
         let mut row: Vec<Component> = vec![text_styled(&p.name, "body_strong")];
         if p.is_default {
-            row.push(badge("domyślny", "info"));
+            row.push(badge(Tk("tv.default_3"), "info"));
         }
         row.push(button_with_params(
-            "Edytuj",
+            Tk("tv.edit"),
             "pipeline-edit",
             "secondary",
             params.clone(),
         ));
         row.push(button_with_params(
-            "Duplikuj",
+            Tk("tv.duplicate"),
             "pipeline-duplicate",
             "ghost",
             params.clone(),
         ));
         if !p.is_default {
             row.push(button_with_params(
-                "Usuń",
+                Tk("tv.remove"),
                 "pipeline-row-remove",
                 "destructive",
                 params.clone(),
@@ -8893,22 +9454,22 @@ fn build_pipeline_manager() -> Component {
         children.push(stack_h(row));
         if pending_remove.as_deref() == Some(p.id.as_str()) {
             children.push(stack_h(vec![
-                text_styled(
-                    &alloc::format!("Usunąć pipeline \"{}\"?", p.name),
-                    "body_strong",
-                ),
-                button_with_params("Usuń", "pipeline-remove", "destructive", params),
-                button("Anuluj", "pipeline-remove-cancel", "ghost"),
+                text_styled(&tx!("tv.remove_the_pipeline", name = p.name), "body_strong"),
+                button_with_params(Tk("tv.remove"), "pipeline-remove", "destructive", params),
+                button(Tk("tv.cancel"), "pipeline-remove-cancel", "ghost"),
             ]));
         }
     }
     children.push(divider());
     children.push(stack_h(vec![
-        button("Nowy pipeline", "pipeline-new", "primary"),
-        button("Zamknij", "pipeline-manager-close", "ghost"),
+        button(Tk("tv.new_pipeline"), "pipeline-new", "primary"),
+        button(Tk("tv.close"), "pipeline-manager-close", "ghost"),
     ]));
 
-    card(Some("Pipeline'y analizy CV"), vec![stack_v(children)])
+    card(
+        Some(Tk("tv.cv_analysis_pipelines").into()),
+        vec![stack_v(children)],
+    )
 }
 
 /// Store-key seed for the pipeline editor's bound inputs / selects / toggles,
@@ -9018,10 +9579,7 @@ fn wizard_onvif_pairs(s: &DiscoverState) -> Vec<(String, Value)> {
         ),
         (
             "wiz_onvif_count".into(),
-            Value::Text(alloc::format!(
-                "Znaleziono {} kamer. Wybierz jedną lub podaj URL ręcznie.",
-                count
-            )),
+            Value::Text(tx!("tv.found_select_one_or_enter_the_url", count = count).text()),
         ),
     ]
 }
@@ -9034,18 +9592,18 @@ fn wizard_test_pairs(s: &DiscoverState) -> Vec<(String, Value)> {
         (true, _) => (false, false, String::new(), false),
         (false, Some(Ok(m))) => {
             let detail = if m.is_empty() {
-                "Połączenie nawiązane.".to_string()
+                Tk("tv.connection_established").into()
             } else {
                 m.clone()
             };
             (
                 true,
                 false,
-                alloc::format!("Połączenie OK. {}", detail),
+                tx!("tv.connection_ok", detail = detail).text(),
                 false,
             )
         }
-        (false, Some(Err(m))) => (false, true, m.clone(), false),
+        (false, Some(Err(m))) => (false, true, m.text(), false),
         (false, None) => (false, false, String::new(), true),
     };
     vec![
@@ -9059,12 +9617,12 @@ fn wizard_test_pairs(s: &DiscoverState) -> Vec<(String, Value)> {
 
 /// Error-alert patch pair. `wiz_has_error` toggles the alert's visibility while
 /// `wiz_error` carries its message.
-fn wizard_error_pairs(message: Option<&str>) -> Vec<(String, Value)> {
+fn wizard_error_pairs(message: Option<Txt>) -> Vec<(String, Value)> {
     vec![
         ("wiz_has_error".into(), Value::Bool(message.is_some())),
         (
             "wiz_error".into(),
-            Value::Text(message.unwrap_or("").into()),
+            Value::Text(message.map(|m| m.text()).unwrap_or_default()),
         ),
     ]
 }
@@ -9087,7 +9645,7 @@ fn wizard_full_overlay() -> Vec<StateEntry> {
     pairs.extend(wizard_source_pairs(src));
     pairs.extend(with_state(|s| wizard_test_pairs(&s.discover)));
     pairs.extend(with_state(|s| wizard_onvif_pairs(&s.discover)));
-    pairs.extend(wizard_error_pairs(err.as_deref()));
+    pairs.extend(wizard_error_pairs(err));
     // Field bind paths reflect the committed backend values so the two-way-bound
     // inputs show the right text without any further round-trip.
     let fields = with_state(|s| {
@@ -9097,8 +9655,6 @@ fn wizard_full_overlay() -> Vec<StateEntry> {
             ("mjpeg_url", s.discover.mjpeg_url.clone()),
             ("usb_device_path", s.discover.usb_device_path.clone()),
             ("file_path", s.discover.file_path.clone()),
-            ("cred_user", s.discover.cred_user.clone()),
-            ("cred_pass", s.discover.cred_pass.clone()),
             ("name", s.discover.name.clone()),
             ("retention", s.discover.retention.clone()),
             ("fps", s.discover.fps.clone()),
@@ -9137,10 +9693,10 @@ fn wizard_full_overlay() -> Vec<StateEntry> {
 /// the dialog any way resets the wizard state.
 fn build_add_camera_modal() -> Component {
     let step = with_state(|s| s.wizard_step);
-    let title = alloc::format!(
-        "Dodaj kamerę - krok {} z {}",
-        step + 1,
-        ADD_CAMERA_WIZARD_STEPS
+    let title = tx!(
+        "tv.add_camera_step_of",
+        step = step + 1,
+        total = ADD_CAMERA_WIZARD_STEPS
     );
 
     let mut modal = ModalComp {
@@ -9163,6 +9719,8 @@ fn build_add_camera_modal() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     modal
@@ -9190,7 +9748,12 @@ fn build_add_camera_body() -> Component {
 /// StepProgress bound to `wiz_step`. Status per step is derived by the renderer
 /// from `current_id_path` position, so advancing a step is a single patch.
 fn build_wizard_step_progress() -> Component {
-    let step_labels = ["Typ źródła", "Konfiguracja", "Test połączenia", "Metadane"];
+    let step_labels = [
+        Tk("tv.source_type"),
+        Tk("tv.configuration"),
+        Tk("tv.connection_test"),
+        Tk("tv.metadata"),
+    ];
     StepProgressComp {
         steps: step_labels
             .iter()
@@ -9218,15 +9781,15 @@ fn build_wizard_step_progress() -> Component {
 /// the StepProgress, not the button text, so it needs no per-step patching.
 fn build_add_camera_footer() -> Component {
     let back = with_visible(
-        button_with_icon("Wstecz", "wizard-prev", "ghost", "info"),
+        button_with_icon(Tk("tv.back"), "wizard-prev", "ghost", "info"),
         "wiz_show_back",
     );
-    let cancel = button("Anuluj", "camera-add-cancel", "ghost");
-    let next = with_visible(button("Dalej", "wizard-next", "primary"), "wiz_show_next");
-    let finish = with_visible(
-        button("Zakończ", "camera-add-submit", "primary"),
-        "wiz_show_finish",
+    let cancel = button(Tk("tv.cancel"), "camera-add-cancel", "ghost");
+    let next = with_visible(
+        button(Tk("tv.next"), "wizard-next", "primary"),
+        "wiz_show_next",
     );
+    let finish = with_visible(camera_add_submit_button(), "wiz_show_finish");
     stack_h(vec![back, cancel, next, finish])
 }
 
@@ -9240,42 +9803,40 @@ fn build_wizard_step_source_type() -> Component {
         RadioCardOption {
             value: SelectValue::Text(SourceType::Onvif.as_str().into()),
             icon: icon_named(parse_icon_name("search")),
-            title: lit("Kamera sieciowa ONVIF"),
-            description: Some(lit("Automatyczne wykrywanie kamer ONVIF w sieci lokalnej.")),
+            title: lit(Tk("tv.onvif_network_camera")),
+            description: Some(lit(Tk("tv.automatic_discovery_of_onvif_cameras_on"))),
             badge: None,
             disabled: false,
         },
         RadioCardOption {
             value: SelectValue::Text(SourceType::Rtsp.as_str().into()),
             icon: icon_named(parse_icon_name("video")),
-            title: lit("Strumień RTSP/RTSPS"),
-            description: Some(lit("Ręczny adres strumienia rtsp:// lub rtsps://.")),
+            title: lit(Tk("tv.rtsp_rtsps_stream")),
+            description: Some(lit(Tk("tv.manual_rtsp_or_rtsps_stream_address"))),
             badge: None,
             disabled: false,
         },
         RadioCardOption {
             value: SelectValue::Text(SourceType::Mjpeg.as_str().into()),
             icon: icon_named(parse_icon_name("video")),
-            title: lit("MJPEG (HTTP)"),
-            description: Some(lit(
-                "Strumień multipart MJPEG po http:// lub https:// (np. Axis video.cgi).",
-            )),
+            title: lit(Tk("tv.mjpeg_http")),
+            description: Some(lit(Tk("tv.multipart_mjpeg_stream_over_http_or"))),
             badge: None,
             disabled: false,
         },
         RadioCardOption {
             value: SelectValue::Text(SourceType::Usb.as_str().into()),
             icon: icon_named(parse_icon_name("cameras")),
-            title: lit("Kamera lokalna / USB"),
-            description: Some(lit("Urządzenie wideo podłączone do tego hosta (v4l2).")),
+            title: lit(Tk("tv.local_usb_camera")),
+            description: Some(lit(Tk("tv.a_video_device_connected_to_this_host"))),
             badge: None,
             disabled: false,
         },
         RadioCardOption {
             value: SelectValue::Text(SourceType::File.as_str().into()),
             icon: icon_named(parse_icon_name("evidence")),
-            title: lit("Plik testowy"),
-            description: Some(lit("Lokalny plik wideo używany jako źródło testowe.")),
+            title: lit(Tk("tv.test_file")),
+            description: Some(lit(Tk("tv.a_local_video_file_used_as_a_test_source"))),
             badge: None,
             disabled: false,
         },
@@ -9289,7 +9850,7 @@ fn build_wizard_step_source_type() -> Component {
     }
     .into_component(next_id())
     .expect("RadioCardGroup");
-    group = with_a11y_label(group, "Typ źródła kamery");
+    group = with_a11y_label(group, Tk("tv.camera_source_type"));
     // The change carries the picked SelectValue as `{value, kind}` detail; the
     // backend reads `value` to branch step 2 and patch the per-type flags.
     group.handlers = Some(HandlerMap(vec![(
@@ -9299,11 +9860,13 @@ fn build_wizard_step_source_type() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
 
     stack_v(vec![
-        text("Wybierz typ źródła kamery. Dalsze kroki dopasują się do wybranego typu."),
+        text(Tk("tv.select_the_camera_source_type_the_next")),
         group,
     ])
 }
@@ -9332,18 +9895,16 @@ fn build_config_onvif() -> Component {
     let scan_spinner = with_visible(
         stack_v(vec![
             spinner("md"),
-            text("Skanowanie sieci (ONVIF WS-Discovery)..."),
+            text(Tk("tv.scanning_the_network_onvif_ws_discovery")),
         ]),
         "wiz_onvif_scanning",
     );
 
     let no_results = with_visible(
         stack_v(vec![
-            text(
-                "Zeskanuj sieć w poszukiwaniu kamer ONVIF lub podaj adres URL urządzenia ręcznie.",
-            ),
+            text(Tk("tv.scan_the_network_for_onvif_cameras_or")),
             stack_h(vec![button_with_icon(
-                "Skanuj sieć",
+                Tk("tv.scan_network"),
                 "discover-scan",
                 "primary",
                 "search",
@@ -9399,6 +9960,8 @@ fn build_config_onvif() -> Component {
                 params,
                 optimistic: None,
                 on_failure: FailurePolicy::Toast,
+                lane: ActionLane::Serial,
+                include_state: Vec::new(),
             },
         )]));
         cam_rows.push(row_card);
@@ -9407,19 +9970,19 @@ fn build_config_onvif() -> Component {
         stack_v(vec![
             text_bound("wiz_onvif_count"),
             stack_v_gap("xs", cam_rows),
-            button_with_icon("Skanuj ponownie", "discover-scan", "ghost", "search"),
+            button_with_icon(Tk("tv.scan_again"), "discover-scan", "ghost", "search"),
         ]),
         "wiz_onvif_has_results",
     );
 
     let url_input = wizard_input(
-        "URL urządzenia ONVIF",
-        "http://10.0.0.5/onvif/device_service",
+        Tk("tv.onvif_device_url"),
+        Some("http://10.0.0.5/onvif/device_service".into()),
         "onvif_url",
         false,
     );
-    let user_input = wizard_input("Użytkownik", "", "cred_user", false);
-    let pass_input = wizard_input("Hasło", "", "cred_pass", true);
+    let user_input = wizard_credential_input(Tk("tv.user_name"), UI_CRED_USER, false);
+    let pass_input = wizard_credential_input(Tk("tv.password"), UI_CRED_PASS, true);
 
     stack_v(vec![
         scan_spinner,
@@ -9427,21 +9990,21 @@ fn build_config_onvif() -> Component {
         has_results,
         url_input,
         grid(2, vec![user_input, pass_input]),
-        text_styled("Kamera ONVIF wymaga użytkownika i hasła.", "caption"),
+        text_styled(Tk("tv.an_onvif_camera_requires_a_user_name_and"), "caption"),
     ])
 }
 
 fn build_config_rtsp() -> Component {
     let url_input = wizard_input(
-        "URL strumienia RTSP",
-        "rtsp://host:554/stream",
+        Tk("tv.rtsp_stream_url"),
+        Some("rtsp://host:554/stream".into()),
         "rtsp_url",
         false,
     );
-    let user_input = wizard_input("Użytkownik (opcjonalnie)", "", "cred_user", false);
-    let pass_input = wizard_input("Hasło (opcjonalnie)", "", "cred_pass", true);
+    let user_input = wizard_credential_input(Tk("tv.user_name_optional"), UI_CRED_USER, false);
+    let pass_input = wizard_credential_input(Tk("tv.password_optional"), UI_CRED_PASS, true);
     stack_v(vec![
-        text("Podaj adres strumienia RTSP/RTSPS. Poświadczenia są opcjonalne."),
+        text(Tk("tv.enter_the_rtsp_rtsps_stream_address")),
         url_input,
         grid(2, vec![user_input, pass_input]),
     ])
@@ -9452,17 +10015,15 @@ fn build_config_rtsp() -> Component {
 /// do souphttpsrc (`user-id`/`user-pw`), nie do URL-a.
 fn build_config_mjpeg() -> Component {
     let url_input = wizard_input(
-        "URL strumienia MJPEG",
-        "http://10.0.0.5/axis-cgi/mjpg/video.cgi",
+        Tk("tv.mjpeg_stream_url"),
+        Some("http://10.0.0.5/axis-cgi/mjpg/video.cgi".into()),
         "mjpeg_url",
         false,
     );
-    let user_input = wizard_input("Użytkownik (opcjonalnie)", "", "cred_user", false);
-    let pass_input = wizard_input("Hasło (opcjonalnie)", "", "cred_pass", true);
+    let user_input = wizard_credential_input(Tk("tv.user_name_optional"), UI_CRED_USER, false);
+    let pass_input = wizard_credential_input(Tk("tv.password_optional"), UI_CRED_PASS, true);
     stack_v(vec![
-        text(
-            "Podaj adres strumienia MJPEG (multipart) po HTTP/HTTPS. Poświadczenia są opcjonalne.",
-        ),
+        text(Tk("tv.enter_the_mjpeg_multipart_stream_address")),
         url_input,
         grid(2, vec![user_input, pass_input]),
     ])
@@ -9484,13 +10045,10 @@ fn build_config_usb() -> Component {
 
     if devices.is_empty() {
         return stack_v(vec![
-            alert(
-                "Nie wykryto lokalnych urządzeń wideo (v4l2). Podaj ścieżkę ręcznie.",
-                "info",
-            ),
+            alert(Tk("tv.no_local_video_devices_detected_v4l2"), "info"),
             wizard_input(
-                "Ścieżka urządzenia",
-                "/dev/video0",
+                Tk("tv.device_path"),
+                Some("/dev/video0".into()),
                 "usb_device_path",
                 false,
             ),
@@ -9501,19 +10059,19 @@ fn build_config_usb() -> Component {
         .iter()
         .map(|(path, label)| SelectOption {
             value: SelectValue::Text(path.clone()),
-            label: lit(&alloc::format!("{} ({})", label, path)),
+            label: lit(alloc::format!("{} ({})", label, path)),
             icon: None,
             disabled: false,
             group_id: None,
             description: None,
         })
         .collect();
-    let device_select = wizard_select("Wykryte urządzenie", options, "usb_device_path");
+    let device_select = wizard_select(Tk("tv.detected_device"), options, "usb_device_path");
 
     stack_v(vec![
-        text(&alloc::format!(
-            "Wykryto {} urządzeń lokalnych. Wybierz źródło wideo.",
-            devices.len()
+        text(&tx!(
+            "tv.detected_local_select_the_video_source",
+            count = devices.len()
         )),
         device_select,
     ])
@@ -9521,10 +10079,10 @@ fn build_config_usb() -> Component {
 
 fn build_config_file() -> Component {
     stack_v(vec![
-        text("Podaj ścieżkę lokalnego pliku wideo używanego jako źródło testowe."),
+        text(Tk("tv.enter_the_path_of_a_local_video_file")),
         wizard_input(
-            "Ścieżka pliku wideo",
-            "/var/lib/tentaflow/sample.mp4",
+            Tk("tv.video_file_path"),
+            Some("/var/lib/tentaflow/sample.mp4".into()),
             "file_path",
             false,
         ),
@@ -9539,7 +10097,7 @@ fn build_wizard_step_test() -> Component {
     let testing_block = with_visible(
         stack_v(vec![
             spinner("md"),
-            text("Testowanie połączenia z kamerą..."),
+            text(Tk("tv.testing_the_connection_to_the_camera")),
         ]),
         "wiz_testing",
     );
@@ -9547,17 +10105,17 @@ fn build_wizard_step_test() -> Component {
     let err_block = with_visible(alert_bound("wiz_test_text", "critical"), "wiz_test_err");
     let idle_block = with_visible(
         empty_state(
-            "Brak testu",
-            Some("Uruchom test, aby sprawdzić połączenie z kamerą."),
+            Tk("tv.no_test"),
+            Some(Tk("tv.run_the_test_to_check_the_connection_to").into()),
             Some("info"),
         ),
         "wiz_test_idle",
     );
 
     stack_v(vec![
-        text("Sprawdź połączenie ze źródłem przed dodaniem kamery."),
+        text(Tk("tv.check_the_connection_to_the_source")),
         stack_h(vec![button_with_icon(
-            "Testuj połączenie",
+            Tk("tv.test_connection"),
             "wizard-test",
             "primary",
             "check",
@@ -9566,10 +10124,7 @@ fn build_wizard_step_test() -> Component {
         ok_block,
         err_block,
         idle_block,
-        text_styled(
-            "Podgląd na żywo będzie dostępny po dodaniu kamery.",
-            "caption",
-        ),
+        text_styled(Tk("tv.the_live_preview_will_be_available_after"), "caption"),
     ])
 }
 
@@ -9577,13 +10132,18 @@ fn build_wizard_step_test() -> Component {
 /// values. The metadata name is pre-filled from a discovered camera on the
 /// step-2→3 transition via a `StatePatch`, not by rebuilding this fragment.
 fn build_wizard_step_metadata() -> Component {
-    let name_input = wizard_input("Nazwa kamery", "np. Brama wjazdowa", "name", false);
+    let name_input = wizard_input(
+        Tk("tv.camera_name"),
+        Some(Tk("tv.e_g_entrance_gate").into()),
+        "name",
+        false,
+    );
     let retention_select = wizard_select(
-        "Klasa retencji",
+        Tk("tv.retention_class"),
         vec![
             SelectOption {
                 value: SelectValue::Text("A".into()),
-                label: lit("A - długa retencja"),
+                label: lit(Tk("tv.a_long_retention")),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9591,7 +10151,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("B".into()),
-                label: lit("B - średnia retencja"),
+                label: lit(Tk("tv.b_medium_retention")),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9599,7 +10159,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("C".into()),
-                label: lit("C - krótka retencja"),
+                label: lit(Tk("tv.c_short_retention")),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9607,7 +10167,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("Unclassified".into()),
-                label: lit("Niesklasyfikowana"),
+                label: lit(Tk("tv.unclassified")),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9616,9 +10176,9 @@ fn build_wizard_step_metadata() -> Component {
         ],
         "retention",
     );
-    let fps_input = wizard_input("Docelowe FPS", "15", "fps", false);
+    let fps_input = wizard_input(Tk("tv.target_fps"), Some("15".into()), "fps", false);
     let analysis_fps_select = wizard_select(
-        "FPS analizy AI",
+        Tk("tv.ai_analysis_fps"),
         vec![
             SelectOption {
                 value: SelectValue::Text("1".into()),
@@ -9654,7 +10214,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("0".into()),
-                label: lit("Bez limitu"),
+                label: lit(Tk("tv.no_limit")),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9664,7 +10224,7 @@ fn build_wizard_step_metadata() -> Component {
         "analysis_fps",
     );
     let profile_select = wizard_select(
-        "Profil analityczny",
+        Tk("tv.analytics_profile"),
         vec![SelectOption {
             value: SelectValue::Text("default".into()),
             label: lit("default"),
@@ -9677,7 +10237,7 @@ fn build_wizard_step_metadata() -> Component {
     );
 
     stack_v(vec![
-        text("Uzupełnij metadane kamery przed jej dodaniem."),
+        text(Tk("tv.fill_in_the_camera_metadata_before")),
         grid(
             2,
             vec![
@@ -9711,17 +10271,21 @@ fn build_alarms_content() -> Component {
         .map(|v| v.len())
         .unwrap_or(0);
     let header = stack_h(vec![
-        heading(2, "Centrum alarmów"),
+        heading(2, Tk("tv.alarm_center")),
         chip_toned(
-            &alloc::format!("{} otwartych", open_count),
+            &tx!("tv.open_2", count = open_count),
             if open_count > 0 { "warning" } else { "muted" },
         ),
         chip_toned(
-            &alloc::format!("{} krytycznych", crit_open),
+            &tx!("tv.critical", count = crit_open),
             if crit_open > 0 { "critical" } else { "muted" },
         ),
-        button_with_icon("Symuluj alarm", "alarm-simulate", "primary", "bell"),
-        button("Potwierdź wszystkie", "alarm-acknowledge-all", "secondary"),
+        button_with_icon(Tk("tv.simulate_alarm"), "alarm-simulate", "primary", "bell"),
+        button(
+            Tk("tv.acknowledge_all"),
+            "alarm-acknowledge-all",
+            "secondary",
+        ),
     ]);
 
     // Feed query per view: open collapses new+acknowledged, closed lists decided
@@ -9744,7 +10308,7 @@ fn build_alarms_content() -> Component {
                 messages,
                 header,
                 alert(
-                    &alloc::format!("Nie udało się pobrać alarmów: {}", abi_message(e)),
+                    &tx!("tv.could_not_fetch_alarms", error = abi_message(e)),
                     "critical",
                 ),
             ]);
@@ -9757,15 +10321,15 @@ fn build_alarms_content() -> Component {
     let status_tabs = stack_h_gap(
         "xs",
         vec![
-            alarm_status_tab("Niepotwierdzone", "open", &status_view, open_count),
-            alarm_status_tab("Wszystkie", "all", &status_view, total_count),
-            alarm_status_tab("Zamknięte", "closed", &status_view, closed_count),
+            alarm_status_tab(Tk("tv.unacknowledged"), "open", &status_view, open_count),
+            alarm_status_tab(Tk("tv.all_4"), "all", &status_view, total_count),
+            alarm_status_tab(Tk("tv.closed"), "closed", &status_view, closed_count),
         ],
     );
     let severity_chips = stack_h_gap(
         "xs",
         vec![
-            alarm_severity_chip("Wszystkie", "all", &severity),
+            alarm_severity_chip(Tk("tv.all_4"), "all", &severity),
             alarm_severity_chip("critical", "critical", &severity),
             alarm_severity_chip("warning", "warning", &severity),
             alarm_severity_chip("info", "info", &severity),
@@ -9773,7 +10337,11 @@ fn build_alarms_content() -> Component {
     );
 
     let feed_body = if alarms.is_empty() {
-        empty_state("Brak alarmów", Some("Gdy analityka wykryje zdarzenie, pojawi się tutaj. Użyj przycisku Symuluj alarm do testu."), Some("bell"))
+        empty_state(
+            Tk("tv.no_alarms"),
+            Some(Tk("tv.when_analytics_detects_an_event_it_will_2").into()),
+            Some("bell"),
+        )
     } else {
         let cards: Vec<Component> = alarms
             .iter()
@@ -9792,8 +10360,8 @@ fn build_alarms_content() -> Component {
         None => card(
             None,
             vec![empty_state(
-                "Wybierz alarm",
-                Some("Kliknij kartę alarmu po lewej, aby zobaczyć klip, klatki i podjąć decyzję."),
+                Tk("tv.select_an_alarm"),
+                Some(Tk("tv.click_an_alarm_card_on_the_left_to_see").into()),
                 Some("info"),
             )],
         ),
@@ -9810,13 +10378,13 @@ fn list_closed_alarms(severity: &str) -> Result<Vec<db::AlarmRow>, AbiError> {
     for st in ["confirmed", "dismissed", "escalated"] {
         out.extend(db::list_alarms(severity, st, false)?);
     }
-    out.sort_by(|a, b| b.ts.cmp(&a.ts));
+    out.sort_by_key(|a| core::cmp::Reverse(a.ts));
     Ok(out)
 }
 
 /// A left-feed status tab rendered as a toned chip button (selected = primary).
-fn alarm_status_tab(label: &str, view: &str, active: &str, count: i64) -> Component {
-    let lbl = alloc::format!("{} ({})", label, count);
+fn alarm_status_tab(label: impl Into<Txt>, view: &str, active: &str, count: i64) -> Component {
+    let lbl = alloc::format!("{} ({})", label.into().text(), count);
     let mut params = CborMap::default();
     params.0.push(("view".into(), Value::Text(view.into())));
     let variant = if active == view { "primary" } else { "ghost" };
@@ -9824,7 +10392,7 @@ fn alarm_status_tab(label: &str, view: &str, active: &str, count: i64) -> Compon
 }
 
 /// A severity filter chip rendered as a toned button (selected = solid tone).
-fn alarm_severity_chip(label: &str, value: &str, active: &str) -> Component {
+fn alarm_severity_chip(label: impl Into<Txt>, value: &str, active: &str) -> Component {
     let mut params = CborMap::default();
     params.0.push(("value".into(), Value::Text(value.into())));
     let variant = if active == value { "primary" } else { "ghost" };
@@ -9834,11 +10402,11 @@ fn alarm_severity_chip(label: &str, value: &str, active: &str) -> Component {
 /// Maps a persisted alarm status to a label + toned chip for the feed/detail.
 fn alarm_status_chip(status: &str) -> Component {
     let (label, tone) = match status {
-        "confirmed" => ("potwierdzony", "critical"),
-        "dismissed" => ("fałszywy", "muted"),
-        "escalated" => ("eskalowany", "warning"),
-        "acknowledged" => ("przyjęty", "info"),
-        _ => ("nowy", "success"),
+        "confirmed" => (Tk("tv.confirmed_2"), "critical"),
+        "dismissed" => (Tk("tv.false"), "muted"),
+        "escalated" => (Tk("tv.escalated_2"), "warning"),
+        "acknowledged" => (Tk("tv.acknowledged_2"), "info"),
+        _ => (Tk("tv.new"), "success"),
     };
     chip_toned(label, tone)
 }
@@ -9853,7 +10421,7 @@ fn build_alarm_feed_card(a: &db::AlarmRow, selected: bool) -> Component {
     } else if !a.kind.is_empty() {
         a.kind.clone()
     } else {
-        "Zdarzenie".into()
+        Tk("tv.event").text()
     };
     let camera_label = if !a.camera_name.is_empty() {
         a.camera_name.clone()
@@ -9867,7 +10435,7 @@ fn build_alarm_feed_card(a: &db::AlarmRow, selected: bool) -> Component {
         "xs",
         vec![
             chip_with_icon(&camera_label, "category", "cameras"),
-            chip_with_icon(&format_alarm_time(a.ts), "category", "clock"),
+            chip_with_icon(format_alarm_time(a.ts), "category", "clock"),
             chip_toned(&a.severity, sev_tone),
             alarm_status_chip(&a.status),
         ],
@@ -9905,6 +10473,9 @@ fn build_alarm_feed_card(a: &db::AlarmRow, selected: bool) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Navigation/selection: only the newest one is worth painting.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
     row_card
@@ -9929,7 +10500,7 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
         a.camera_id.clone()
     };
     let title_kind = if a.kind.is_empty() {
-        "Zdarzenie".to_string()
+        Tk("tv.event").text()
     } else {
         a.kind.clone()
     };
@@ -9937,10 +10508,10 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
     let head = stack_h(vec![
         chip_toned(&title_kind, sev_tone),
         text_styled(
-            &alloc::format!("{} · {}", camera_label, format_alarm_time(a.ts)),
+            alloc::format!("{} · {}", camera_label, format_alarm_time(a.ts)),
             "caption",
         ),
-        chip_toned(&alloc::format!("alarm {}", short_id(&a.id)), "muted"),
+        chip_toned(&tx!("tv.alarm", short_id = short_id(&a.id)), "muted"),
         alarm_status_chip(&a.status),
     ]);
 
@@ -9948,7 +10519,7 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
     let clip = card(
         None,
         vec![stack_h(vec![chip_toned_icon(
-            "Klip 30 s · 0:00 / 0:30",
+            Tk("tv.clip_30_s_0_00_0_30"),
             "info",
             "video",
         )])],
@@ -9958,20 +10529,20 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
     ];
     let frames: Vec<Component> = frame_labels
         .iter()
-        .map(|l| chip_toned(l, if *l == "EVT" { "primary" } else { "muted" }))
+        .map(|l| chip_toned(*l, if *l == "EVT" { "primary" } else { "muted" }))
         .collect();
     let timeline = stack_h_gap("xs", frames);
 
     // Metadata table - straight from the persisted alarm row.
     let metadata = card(
-        Some("Metadane"),
+        Some(Tk("tv.metadata").into()),
         vec![key_value(vec![
-            ("Detektor", &title_kind),
-            ("Kamera", &camera_label),
-            ("Poziom", a.severity.as_str()),
-            ("Status", alarm_status_long(&a.status)),
-            ("Zgłoszono", &format_alarm_datetime(a.ts)),
-            ("Decyzja", &alarm_decision_note(a)),
+            (Tk("tv.detector").into(), title_kind.clone().into()),
+            (Tk("tv.camera").into(), camera_label.clone().into()),
+            (Tk("tv.level").into(), a.severity.as_str().into()),
+            (Tk("tv.status").into(), alarm_status_long(&a.status).into()),
+            (Tk("tv.reported").into(), format_alarm_datetime(a.ts).into()),
+            (Tk("tv.decision").into(), alarm_decision_note(a).into()),
         ])],
     );
 
@@ -10001,16 +10572,16 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
     let decision_buttons = stack_h_gap(
         "sm",
         vec![
-            button_with_params("Potwierdź", "alarm-decide", "primary", confirm_p),
-            button_with_params("Fałszywy", "alarm-decide", "destructive", dismiss_p),
-            button_with_params("Eskaluj", "alarm-decide", "secondary", escalate_p),
+            button_with_params(Tk("tv.confirm"), "alarm-decide", "primary", confirm_p),
+            button_with_params(Tk("tv.false_2"), "alarm-decide", "destructive", dismiss_p),
+            button_with_params(Tk("tv.escalate"), "alarm-decide", "secondary", escalate_p),
         ],
     );
     let note = alarm_note_textarea();
     let workflow = card(
-        Some("Workflow"),
+        Some(Tk("tv.workflow").into()),
         vec![
-            text_styled("Decyzja operatora", "caption"),
+            text_styled(Tk("tv.operator_decision"), "caption"),
             decision_buttons,
             note,
         ],
@@ -10027,10 +10598,8 @@ fn alarm_note_textarea() -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Textarea;
     let mut comp = Textarea {
         bind_path: StatePath::new(vec![PathSegment::Key("alarm_note".into())]),
-        placeholder: Some(lit(
-            "np. dwie osoby, kłótnia w pobliżu wjazdu - wysłano patrol...",
-        )),
-        label: Some(lit("Notatka operatora")),
+        placeholder: Some(lit(Tk("tv.e_g_two_people_a_quarrel_near_the"))),
+        label: Some(lit(Tk("tv.operator_note"))),
         hint: None,
         validators: vec![],
         max_length: Some(2000),
@@ -10056,18 +10625,20 @@ fn alarm_note_textarea() -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
-fn alarm_status_long(status: &str) -> &'static str {
+fn alarm_status_long(status: &str) -> Tk {
     match status {
-        "confirmed" => "Potwierdzony",
-        "dismissed" => "Fałszywy alarm",
-        "escalated" => "Eskalowany",
-        "acknowledged" => "Przyjęty",
-        _ => "Nowy (niepotwierdzony)",
+        "confirmed" => Tk("tv.confirmed"),
+        "dismissed" => Tk("tv.false_alarm"),
+        "escalated" => Tk("tv.escalated"),
+        "acknowledged" => Tk("tv.acknowledged_3"),
+        _ => Tk("tv.new_unacknowledged"),
     }
 }
 
@@ -10130,10 +10701,7 @@ const EVENT_VECTOR_NS: &str = "events";
 /// Embedding model + dimension. Matches the `[[vector_namespace]]` dim and the
 /// jina-embeddings-v5-text-small model used by the embeddings-chunker addon.
 const EMBED_MODEL: &str = "jina-embeddings-v5-text-small";
-const EMBED_DIM: usize = 1024;
-/// Buffer for the llm_generate response - a 1024-dim f32 vector serialized as
-/// JSON floats is well under this.
-const EMBED_RESP_BUF: usize = 262_144;
+const EMBED_DIM: u32 = 1024;
 
 /// Stable u64 ref_id for an alarm string id (FNV-1a). The vector store keys by
 /// u64; the alarm_id ↔ ref_id mapping is persisted in `vector_refs` so a hit
@@ -10169,73 +10737,20 @@ fn alarm_doc(a: &db::AlarmRow) -> String {
     )
 }
 
-/// Generates an embedding for `text` via the host `llm_generate` with the
-/// embedding model. `mode` is "query" or "document" (asymmetric retrieval
-/// prefix). Returns the f32 vector, or an honest error string on failure.
+/// Generates an embedding for `text` with the embedding model. `mode` is
+/// "query" or "document" (asymmetric retrieval prefix). Returns the f32 vector,
+/// or an honest error string on failure.
 fn generate_embedding(text: &str, mode: &str) -> Result<Vec<f32>, String> {
     let prefixed = match mode {
         "query" => alloc::format!("Query: {}", text),
         _ => alloc::format!("Document: {}", text),
     };
-    let options =
-        json!({"task": "embedding", "dimensions": EMBED_DIM, "adapter": "retrieval"}).to_string();
-    let prompt_b = prefixed.as_bytes();
-    let model_b = EMBED_MODEL.as_bytes();
-    let opt_b = options.as_bytes();
-    let mut buf = alloc::vec![0u8; EMBED_RESP_BUF];
-    let mut out_len: i32 = 0;
-    let code = unsafe {
-        llm_generate(
-            prompt_b.as_ptr() as i32,
-            prompt_b.len() as i32,
-            model_b.as_ptr() as i32,
-            model_b.len() as i32,
-            opt_b.as_ptr() as i32,
-            opt_b.len() as i32,
-            buf.as_mut_ptr() as i32,
-            EMBED_RESP_BUF as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if code != 0 {
-        return Err(alloc::format!("llm_generate code {}", code));
-    }
-    if out_len <= 0 {
-        return Err("pusta odpowiedź modelu".into());
-    }
-    let resp = String::from_utf8_lossy(&buf[..out_len as usize]).to_string();
-    parse_embedding_response(&resp)
-}
-
-/// Extracts the f32 vector from an llm_generate embedding response. Accepts a
-/// bare float array, or an object with `embedding` / `vector` / `data[0].embedding`.
-fn parse_embedding_response(resp: &str) -> Result<Vec<f32>, String> {
-    let parsed: JsonValue =
-        serde_json::from_str(resp).map_err(|e| alloc::format!("parse embeddingu: {}", e))?;
-    let arr = parsed
-        .as_array()
-        .or_else(|| parsed.get("embedding").and_then(|v| v.as_array()))
-        .or_else(|| parsed.get("vector").and_then(|v| v.as_array()))
-        .or_else(|| {
-            parsed
-                .get("data")
-                .and_then(|d| d.as_array())
-                .and_then(|a| a.first())
-                .and_then(|f| f.get("embedding"))
-                .and_then(|v| v.as_array())
-        });
-    let arr = arr.ok_or_else(|| "brak wektora w odpowiedzi".to_string())?;
-    let mut out = Vec::with_capacity(arr.len());
-    for v in arr {
-        out.push(
-            v.as_f64()
-                .ok_or_else(|| "element wektora nie jest liczbą".to_string())? as f32,
-        );
-    }
-    if out.is_empty() {
+    let vector = tentaflow_addon_sdk::embed(&prefixed, Some(EMBED_MODEL), Some(EMBED_DIM))
+        .map_err(|e| alloc::format!("embedding: {}", e))?;
+    if vector.is_empty() {
         return Err("pusty wektor".into());
     }
-    Ok(out)
+    Ok(vector)
 }
 
 /// Base64(LE f32 bytes) - the wire encoding the vector host functions expect.
@@ -10318,7 +10833,7 @@ fn embedding_model_available() -> bool {
 /// empty list (both prove the API responds). Only a hard AbiError means the
 /// vector capability is unavailable. Used by the Bindings Vector status cell.
 fn vector_store_available() -> bool {
-    vector_search(&[0.0f32; EMBED_DIM], 1).is_ok()
+    vector_search(&[0.0f32; EMBED_DIM as usize], 1).is_ok()
 }
 
 // =============================================================================
@@ -10342,30 +10857,30 @@ const KEY_SEARCH_ATTR_SEVERITY: &str = "search_attr_severity";
 const SEARCH_RECENTS_MAX: usize = 5;
 
 /// The four search modes from the m06 mockup. Order matches the mode selector.
-const SEARCH_MODES: [(&str, &str, &str, &str); 4] = [
+const SEARCH_MODES: [(&str, Tk, &str, Tk); 4] = [
     (
         "text",
-        "Tekst (semantyczne)",
+        Tk("tv.text_semantic"),
         "text",
-        "Embedding zdarzeń + vector store - opisz zdarzenie słowami",
+        Tk("tv.event_embedding_vector_store_describe"),
     ),
     (
         "attribute",
-        "Atrybut (formularz)",
+        Tk("tv.attribute_form"),
         "tag",
-        "Zapytanie SQL po wadze / typie / kamerze / czasie",
+        Tk("tv.sql_query_by_severity_type_camera_time"),
     ),
     (
         "image",
-        "Podobieństwo (zdjęcie)",
+        Tk("tv.similarity_photo"),
         "image",
-        "Wymaga pipeline'u wizyjnego (embedding klatek)",
+        Tk("tv.requires_the_vision_pipeline_frame"),
     ),
     (
         "plate",
-        "Tablica rejestracyjna",
+        Tk("tv.license_plate"),
         "car",
-        "Wymaga silnika ANPR (LPRNet)",
+        Tk("tv.requires_the_anpr_engine_lprnet"),
     ),
 ];
 
@@ -10472,7 +10987,7 @@ fn search_push_recent(mode: &str, query: &str) {
 fn search_camera_options(cameras: &[db::CameraRow]) -> Vec<SelectOption> {
     let mut opts = vec![SelectOption {
         value: SelectValue::Text("all".into()),
-        label: lit(&alloc::format!("Wszystkie kamery ({})", cameras.len())),
+        label: lit(&tx!("tv.all_cameras", count = cameras.len())),
         icon: None,
         disabled: false,
         group_id: None,
@@ -10501,8 +11016,8 @@ fn build_search_mode_selector() -> Component {
         .map(|(id, title, icon, desc)| RadioCardOption {
             value: SelectValue::Text((*id).into()),
             icon: icon_named(parse_icon_name(icon)),
-            title: lit(title),
-            description: Some(lit(desc)),
+            title: lit(*title),
+            description: Some(lit(*desc)),
             badge: None,
             disabled: false,
         })
@@ -10515,7 +11030,7 @@ fn build_search_mode_selector() -> Component {
     }
     .into_component("search_mode")
     .expect("RadioCardGroup");
-    group = with_a11y_label(group, "Tryb wyszukiwania");
+    group = with_a11y_label(group, Tk("tv.search_mode"));
     group.handlers = Some(HandlerMap(vec![(
         tentaflow_sdk_spec::EventKind::Change,
         Handler::Backend {
@@ -10523,6 +11038,8 @@ fn build_search_mode_selector() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     group
@@ -10531,7 +11048,12 @@ fn build_search_mode_selector() -> Component {
 /// A query control (input or textarea) bound to a per-mode store key that mirrors
 /// each keystroke into the per-mode settings value via `search-field-change`, so
 /// the last query persists across reopen even before submit.
-fn search_query_input(label: &str, placeholder: &str, mode: &str, multiline: bool) -> Component {
+fn search_query_input(
+    label: impl Into<Txt>,
+    placeholder: impl Into<Txt>,
+    mode: &str,
+    multiline: bool,
+) -> Component {
     let store_key = search_query_store_key(mode);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text("query".into())));
@@ -10594,6 +11116,8 @@ fn search_query_input(label: &str, placeholder: &str, mode: &str, multiline: boo
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -10605,7 +11129,7 @@ fn search_attr_severity_select() -> Component {
     let options = vec![
         SelectOption {
             value: SelectValue::Text("all".into()),
-            label: lit("Każda waga"),
+            label: lit(Tk("tv.any_severity")),
             icon: None,
             disabled: false,
             group_id: None,
@@ -10613,7 +11137,7 @@ fn search_attr_severity_select() -> Component {
         },
         SelectOption {
             value: SelectValue::Text("critical".into()),
-            label: lit("Krytyczny"),
+            label: lit(Tk("tv.critical_2")),
             icon: None,
             disabled: false,
             group_id: None,
@@ -10621,7 +11145,7 @@ fn search_attr_severity_select() -> Component {
         },
         SelectOption {
             value: SelectValue::Text("warning".into()),
-            label: lit("Ostrzeżenie"),
+            label: lit(Tk("tv.warning_2")),
             icon: None,
             disabled: false,
             group_id: None,
@@ -10629,14 +11153,14 @@ fn search_attr_severity_select() -> Component {
         },
         SelectOption {
             value: SelectValue::Text("info".into()),
-            label: lit("Informacja"),
+            label: lit(Tk("tv.information")),
             icon: None,
             disabled: false,
             group_id: None,
             description: None,
         },
     ];
-    let mut comp = select("Waga", options, "search_attr_severity");
+    let mut comp = select(Tk("tv.severity"), options, "search_attr_severity");
     let mut params = CborMap::default();
     params
         .0
@@ -10648,6 +11172,8 @@ fn search_attr_severity_select() -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -10655,7 +11181,11 @@ fn search_attr_severity_select() -> Component {
 
 /// Camera-scope select bound to `search_cameras`, committed to settings on change.
 fn search_camera_select(cameras: &[db::CameraRow]) -> Component {
-    let mut comp = select("Kamery", search_camera_options(cameras), "search_cameras");
+    let mut comp = select(
+        Tk("tv.cameras"),
+        search_camera_options(cameras),
+        "search_cameras",
+    );
     let mut params = CborMap::default();
     params
         .0
@@ -10667,6 +11197,8 @@ fn search_camera_select(cameras: &[db::CameraRow]) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -10674,12 +11206,12 @@ fn search_camera_select(cameras: &[db::CameraRow]) -> Component {
 
 /// A datetime-local range field committed to settings on change (from/to bound to
 /// `search_time_from` / `search_time_to`).
-fn search_time_input(label: &str, store_key: &str, field: &str) -> Component {
+fn search_time_input(label: impl Into<Txt>, store_key: &str, field: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let mut comp = Input {
         r#type: InputType::Text,
         bind_path: StatePath::new(vec![PathSegment::Key(store_key.into())]),
-        placeholder: Some(lit("RRRR-MM-DD GG:MM")),
+        placeholder: Some(lit(Tk("tv.yyyy_mm_dd_hh_mm"))),
         label: Some(lit(label)),
         hint: None,
         leading_icon: Some(icon_named(parse_icon_name("calendar"))),
@@ -10709,6 +11241,8 @@ fn search_time_input(label: &str, store_key: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -10717,19 +11251,16 @@ fn search_time_input(label: &str, store_key: &str, field: &str) -> Component {
 /// The shared camera + time-range filter block reused by every mode's query form.
 fn build_search_filters(cameras: &[db::CameraRow]) -> Component {
     card(
-        Some("Filtry"),
+        Some(Tk("tv.filters").into()),
         vec![
             search_camera_select(cameras),
-            heading(4, "Zakres czasu"),
-            text_styled(
-                "Retencja klasy B = 14 dni - starsze klatki nie są indeksowane.",
-                "caption",
-            ),
+            heading(4, Tk("tv.time_range")),
+            text_styled(Tk("tv.class_b_retention_14_days_older_frames"), "caption"),
             grid(
                 2,
                 vec![
-                    search_time_input("Od", "search_time_from", "time_from"),
-                    search_time_input("Do", "search_time_to", "time_to"),
+                    search_time_input(Tk("tv.from"), "search_time_from", "time_from"),
+                    search_time_input(Tk("tv.to"), "search_time_to", "time_to"),
                 ],
             ),
         ],
@@ -10740,41 +11271,89 @@ fn build_search_filters(cameras: &[db::CameraRow]) -> Component {
 /// image and plate modes add their mode-specific affordance.
 fn build_search_query_form(mode: &str) -> Component {
     match mode {
-        "attribute" => card(Some("Atrybuty zdarzenia"), vec![
-            text_styled("Strukturalne wyszukiwanie SQL po wadze, typie, kamerze i zakresie czasu - bez AI, zawsze dostępne.", "caption"),
-            grid(2, vec![
-                search_attr_severity_select(),
-                search_query_input("Typ zdarzenia", "np. agresja, ADR, pojazd", mode, false),
-            ]),
-            stack_h_gap("sm", vec![
-                chip_toned("waga", "info"),
-                chip_toned("typ", "info"),
-                chip_toned("kamera + czas", "info"),
-            ]),
-        ]),
-        "image" => card(Some("Podobieństwo do zdjęcia"), vec![
-            text_styled("Upload obrazu referencyjnego → top-K najbardziej podobnych klatek.", "caption"),
-            empty_state("Przeciągnij zdjęcie lub kliknij, aby wybrać", Some("Wymaga pipeline'u wizyjnego (embedding klatek) - pole referencyjne."), Some("image")),
-            search_query_input("Opcjonalny opis referencji", "np. ta sama osoba co na zdjęciu z 14:32", mode, false),
-        ]),
-        "plate" => card(Some("Tablica rejestracyjna (ANPR)"), vec![
-            text_styled("Dopasowanie po numerze tablicy (LPRNet, format PL/EU).", "caption"),
-            search_query_input("Numer tablicy", "np. WX 12345 lub fragment", mode, false),
-            stack_h_gap("sm", vec![
-                chip_toned("LPRNet", "info"),
-                chip_toned("format PL/EU", "info"),
-                chip_toned("fuzzy match", "info"),
-            ]),
-        ]),
-        _ => card(Some("Zapytanie semantyczne"), vec![
-            text_styled("Embedding zdarzenia (model embeddingów) + vector store - opisz zdarzenie słowami.", "caption"),
-            search_query_input("Zapytanie semantyczne", "np. agresja przy wjeździe, nieczytelna tablica", mode, true),
-            stack_h_gap("sm", vec![
-                chip_toned("embedding zdarzeń", "info"),
-                chip_toned("cosine similarity", "info"),
-                chip_toned("top-K = 30", "info"),
-            ]),
-        ]),
+        "attribute" => card(
+            Some(Tk("tv.event_attributes").into()),
+            vec![
+                text_styled(Tk("tv.structured_sql_search_by_severity_type"), "caption"),
+                grid(
+                    2,
+                    vec![
+                        search_attr_severity_select(),
+                        search_query_input(
+                            Tk("tv.event_type"),
+                            Tk("tv.e_g_aggression_adr_vehicle"),
+                            mode,
+                            false,
+                        ),
+                    ],
+                ),
+                stack_h_gap(
+                    "sm",
+                    vec![
+                        chip_toned(Tk("tv.severity_2"), "info"),
+                        chip_toned(Tk("tv.type_2"), "info"),
+                        chip_toned(Tk("tv.camera_time"), "info"),
+                    ],
+                ),
+            ],
+        ),
+        "image" => card(
+            Some(Tk("tv.similarity_to_a_photo").into()),
+            vec![
+                text_styled(Tk("tv.upload_a_reference_image_top_k_most"), "caption"),
+                empty_state(
+                    Tk("tv.drag_a_photo_or_click_to_select"),
+                    Some(Tk("tv.requires_the_vision_pipeline_frame_2").into()),
+                    Some("image"),
+                ),
+                search_query_input(
+                    Tk("tv.optional_reference_description"),
+                    Tk("tv.e_g_the_same_person_as_in_the_photo_from"),
+                    mode,
+                    false,
+                ),
+            ],
+        ),
+        "plate" => card(
+            Some(Tk("tv.license_plate_anpr").into()),
+            vec![
+                text_styled(Tk("tv.matching_by_plate_number_lprnet_pl_eu"), "caption"),
+                search_query_input(
+                    Tk("tv.plate_number"),
+                    Tk("tv.e_g_wx_12345_or_a_fragment"),
+                    mode,
+                    false,
+                ),
+                stack_h_gap(
+                    "sm",
+                    vec![
+                        chip_toned("LPRNet", "info"),
+                        chip_toned(Tk("tv.pl_eu_format"), "info"),
+                        chip_toned(Tk("tv.fuzzy_match"), "info"),
+                    ],
+                ),
+            ],
+        ),
+        _ => card(
+            Some(Tk("tv.semantic_query").into()),
+            vec![
+                text_styled(Tk("tv.event_embedding_embedding_model_vector"), "caption"),
+                search_query_input(
+                    Tk("tv.semantic_query"),
+                    Tk("tv.e_g_aggression_at_the_entrance"),
+                    mode,
+                    true,
+                ),
+                stack_h_gap(
+                    "sm",
+                    vec![
+                        chip_toned(Tk("tv.event_embedding"), "info"),
+                        chip_toned(Tk("tv.cosine_similarity"), "info"),
+                        chip_toned("top-K = 30", "info"),
+                    ],
+                ),
+            ],
+        ),
     }
 }
 
@@ -10784,57 +11363,74 @@ fn build_search_query_form(mode: &str) -> Component {
 /// an honest message - never fabricated hits.
 fn build_search_results(outcome: &SearchOutcome, mode: &str) -> Component {
     match outcome {
-        SearchOutcome::Empty => card(Some("Wyniki"), vec![empty_state(
-            "Wprowadź zapytanie",
-            Some("Wybierz tryb, wpisz zapytanie i naciśnij Szukaj."),
-            Some("search"),
-        )]),
-        SearchOutcome::ModelUnavailable => card(Some("Wyniki"), vec![
-            alert(
-                "Model embeddingów niedostępny - skonfiguruj go w Ustawieniach / deploy. Zapytanie zapisano w historii.",
-                "warning",
-            ),
-            empty_state(
-                "Brak modelu embeddingów",
-                Some("Wyszukiwanie semantyczne wymaga wdrożonego modelu embeddingów (jina-embeddings-v5-text-small). Indeks wektorowy działa - uruchom model i ponów."),
+        SearchOutcome::Empty => card(
+            Some(Tk("tv.results").into()),
+            vec![empty_state(
+                Tk("tv.enter_a_query"),
+                Some(Tk("tv.choose_a_mode_type_a_query_and_press").into()),
                 Some("search"),
-            ),
-        ]),
+            )],
+        ),
+        SearchOutcome::Pending(_) => card(
+            Some(Tk("tv.results").into()),
+            vec![stack_h(vec![spinner("sm"), text(Tk("tv.searching"))])],
+        ),
+        SearchOutcome::ModelUnavailable => card(
+            Some(Tk("tv.results").into()),
+            vec![
+                alert(Tk("tv.the_embedding_model_is_unavailable"), "warning"),
+                empty_state(
+                    Tk("tv.no_embedding_model"),
+                    Some(Tk("tv.semantic_search_requires_a_deployed").into()),
+                    Some("search"),
+                ),
+            ],
+        ),
         SearchOutcome::Placeholder => {
             let (title, msg, icon) = match search_mode_norm(mode) {
                 "image" => (
-                    "Wymaga pipeline'u wizyjnego",
-                    "Wyszukiwanie po podobieństwie obrazu wymaga embeddingów klatek z pipeline'u wizyjnego (jeszcze niewdrożony). Zapytanie zapisano w historii.",
+                    Tk("tv.requires_the_vision_pipeline"),
+                    Tk("tv.image_similarity_search_requires_frame"),
                     "image",
                 ),
                 _ => (
-                    "Wymaga silnika ANPR",
-                    "Wyszukiwanie po tablicy wymaga embeddingów/odczytu tablic z silnika ANPR (LPRNet, jeszcze niewdrożony). Zapytanie zapisano w historii.",
+                    Tk("tv.requires_the_anpr_engine"),
+                    Tk("tv.plate_search_requires_plate_embeddings"),
                     "car",
                 ),
             };
-            card(Some("Wyniki"), vec![
-                alert(msg, "warning"),
-                empty_state(title, Some("Po wdrożeniu pipeline'u wizyjnego trafienia pojawią się tutaj."), Some(icon)),
-            ])
+            card(
+                Some(Tk("tv.results").into()),
+                vec![
+                    alert(msg, "warning"),
+                    empty_state(
+                        title,
+                        Some(Tk("tv.once_the_vision_pipeline_is_deployed").into()),
+                        Some(icon),
+                    ),
+                ],
+            )
         }
         SearchOutcome::Results(hits) => {
             if hits.is_empty() {
-                return card(Some("Wyniki"), vec![empty_state(
-                    "Brak trafień",
-                    Some("Żadne zdarzenie nie pasuje do zapytania. Zmień kryteria lub zakres czasu."),
-                    Some("search"),
-                )]);
+                return card(
+                    Some(Tk("tv.results").into()),
+                    vec![empty_state(
+                        Tk("tv.no_hits"),
+                        Some(Tk("tv.no_event_matches_the_query_change_the").into()),
+                        Some("search"),
+                    )],
+                );
             }
             let is_semantic = search_mode_norm(mode) == "text";
-            let mut children = vec![text_styled(
-                &alloc::format!("Znaleziono {} zdarzeń.", hits.len()),
-                "caption",
-            )];
+            let mut children = vec![text_styled(&tx!("tv.found", count = hits.len()), "caption")];
             for h in hits {
                 children.push(build_search_result_card(h, is_semantic));
             }
-            card(Some("Wyniki"), vec![stack_v_gap("sm", children)])
+            card(
+                Some(Tk("tv.results").into()),
+                vec![stack_v_gap("sm", children)],
+            )
         }
     }
 }
@@ -10856,14 +11452,17 @@ fn build_search_result_card(h: &SearchHit, show_score: bool) -> Component {
             alarm_severity_label(&a.severity),
             alarm_severity_variant(&a.severity),
         ),
-        chip_with_icon(&format_alarm_time(a.ts), "category", "clock"),
+        chip_with_icon(format_alarm_time(a.ts), "category", "clock"),
     ]);
     let mut rows = vec![header, text_styled(&a.message, "body")];
     if show_score {
         // Cosine distance: lower = closer. Report similarity = 1 - distance.
         let sim = (1.0 - h.score).clamp(0.0, 1.0);
         rows.push(chip_toned(
-            &alloc::format!("podobieństwo {:.0}%", sim * 100.0),
+            &tx!(
+                "tv.similarity",
+                value = alloc::format!("{:.0}", sim * 100.0)
+            ),
             "info",
         ));
     }
@@ -10876,7 +11475,7 @@ fn build_search_recents(mode: &str) -> Component {
     if recents.is_empty() {
         return divider();
     }
-    let mut rows: Vec<Component> = vec![heading(4, "Ostatnie wyszukiwania")];
+    let mut rows: Vec<Component> = vec![heading(4, Tk("tv.recent_searches"))];
     for q in &recents {
         let mut params = CborMap::default();
         params.0.push(("query".into(), Value::Text(q.clone())));
@@ -10888,13 +11487,13 @@ fn build_search_recents(mode: &str) -> Component {
 /// The RODO note from the mockup: attribute searches (D5) are audited; face
 /// search (D4) needs an active LegalGrant (Re-ID tab).
 fn build_search_rodo_note() -> Component {
-    card(None, vec![
-        chip_toned_icon("Uwaga RODO", "warning", "alert"),
-        text_styled(
-            "Każde wyszukanie po atrybutach osób (D5) jest zapisywane w audit log (operator, zapytanie, czas). Wyszukiwanie po twarzy (D4) wymaga aktywnego LegalGrant - zakładka Re-ID.",
-            "caption",
-        ),
-    ])
+    card(
+        None,
+        vec![
+            chip_toned_icon(Tk("tv.gdpr_notice"), "warning", "alert"),
+            text_styled(Tk("tv.every_search_by_personal_attributes_d5"), "caption"),
+        ],
+    )
 }
 
 fn build_search_content() -> Component {
@@ -10911,23 +11510,20 @@ fn build_search_content() -> Component {
     });
 
     let header = stack_h(vec![
-        heading(2, "Wyszukiwarka historyczna"),
+        heading(2, Tk("tv.historical_search")),
         risk_badge("B"),
     ]);
-    let subtitle = text_styled(
-        "Tekst (semantyczne, embedding + vector store) i atrybut (SQL) działają realnie; podobieństwo zdjęcia i tablica wymagają pipeline'u wizyjnego.",
-        "caption",
-    );
+    let subtitle = text_styled(Tk("tv.text_semantic_embedding_vector_store_and"), "caption");
 
     let mode_selector = build_search_mode_selector();
     let query_form = build_search_query_form(&mode);
     let filters = build_search_filters(&cameras);
 
     let submit_row = stack_h(vec![
-        button_with_icon("Szukaj", "search-submit", "primary", "search"),
-        button("Wyczyść", "search-clear-all", "ghost"),
+        button_with_icon(Tk("tv.search_2"), "search-submit", "primary", "search"),
+        button(Tk("tv.clear"), "search-clear-all", "ghost"),
         button_with_icon(
-            "Reindeksuj zdarzenia",
+            Tk("tv.reindex_events"),
             "search-reindex",
             "secondary",
             "refresh",
@@ -11059,16 +11655,36 @@ fn handle_search_field_change(params: &JsonValue) -> JsonValue {
     json!({"ok":true})
 }
 
-/// Runs the actual search for `mode`/`query` and returns the outcome. Text mode
-/// embeds the query and runs a real k-NN over the events vector store, resolving
-/// hits to alarm rows; attribute mode runs a real SQL query; image/plate return
-/// the honest placeholder (vision pipeline not wired). Never fabricates hits.
-fn run_search(mode: &str, query: &str) -> SearchOutcome {
-    match search_mode_norm(mode) {
+/// Runs a search into the panel state, never fabricating hits. Attribute
+/// search is one SQL query and image/plate an honest placeholder (vision
+/// pipeline not wired), both answered at once; text search
+/// embeds the query (a cold embedding model takes far longer than an action
+/// may), so it runs as a job and the outcome is `Pending` until
+/// `semantic-search-done`.
+fn start_search(mode: &str, query: &str) {
+    let outcome = match search_mode_norm(mode) {
         "attribute" => run_attribute_search(query),
-        "text" => run_semantic_search(query),
+        "text" => match start_job(
+            JOB_SEMANTIC_SEARCH,
+            json!({"query": query.trim()}),
+            Some(DONE_SEMANTIC_SEARCH),
+        ) {
+            Ok(job) => SearchOutcome::Pending(job),
+            Err(msg) => {
+                with_state(|s| {
+                    s.clear_messages();
+                    s.error_message = Some(msg);
+                });
+                return;
+            }
+        },
         _ => SearchOutcome::Placeholder,
-    }
+    };
+    with_state(|s| {
+        s.clear_messages();
+        s.search.submitted_mode = mode.to_string();
+        s.search.outcome = outcome;
+    });
 }
 
 /// Real structured SQL search over alarms: severity (settings), free-text type
@@ -11113,35 +11729,79 @@ fn run_attribute_search(query: &str) -> SearchOutcome {
 }
 
 /// Real semantic search: embed the query, k-NN over the events namespace,
-/// resolve each hit's ref_id back to its alarm row. If no embedding model is
-/// deployed, return the honest ModelUnavailable outcome (never fake hits).
-fn run_semantic_search(query: &str) -> SearchOutcome {
-    let qvec = match generate_embedding(query.trim(), "query") {
+/// map each hit's ref_id back to its alarm id. If no embedding model is
+/// deployed, report `model_unavailable` (never fake hits).
+fn job_semantic_search(params: &JsonValue) -> JsonValue {
+    let query = params["query"].as_str().unwrap_or("");
+    let qvec = match generate_embedding(query, "query") {
         Ok(v) => v,
         Err(e) => {
             log::warn(&alloc::format!("semantic search embedding failed: {}", e));
-            return SearchOutcome::ModelUnavailable;
+            return json!({"ok":true,"model_unavailable":true});
         }
     };
     let hits = match vector_search(&qvec, 30) {
         Ok(h) => h,
         Err(e) => {
             log::warn(&alloc::format!("vector_search failed: {}", abi_message(e)));
-            return SearchOutcome::ModelUnavailable;
+            return json!({"ok":true,"model_unavailable":true});
         }
     };
-    let mut out = Vec::new();
-    for h in hits {
-        if let Ok(Some(alarm_id)) = db::alarm_id_for_ref(h.ref_id) {
-            if let Ok(Some(alarm)) = db::get_alarm(&alarm_id) {
-                out.push(SearchHit {
-                    alarm,
-                    score: h.score,
-                });
-            }
-        }
+    let hits: Vec<JsonValue> = hits
+        .into_iter()
+        .filter_map(|h| match db::alarm_id_for_ref(h.ref_id) {
+            Ok(Some(alarm_id)) => Some(json!({"alarm_id": alarm_id, "score": h.score})),
+            _ => None,
+        })
+        .collect();
+    json!({"ok":true,"hits":hits})
+}
+
+fn done_semantic_search(params: &JsonValue) -> JsonValue {
+    let job_id = params["job_id"].as_str().unwrap_or("");
+    // A newer search (or a cleared one) replaced this one: its outcome is moot.
+    let current =
+        with_state(|s| matches!(&s.search.outcome, SearchOutcome::Pending(j) if j == job_id));
+    if !current {
+        return json!({"ok":true,"stale":true});
     }
-    SearchOutcome::Results(out)
+    let outcome = match job_end(params) {
+        JobEnd::Returned(r) if r["model_unavailable"] == json!(true) => {
+            SearchOutcome::ModelUnavailable
+        }
+        JobEnd::Returned(r) => SearchOutcome::Results(
+            semantic_hits_from_json(&r["hits"])
+                .into_iter()
+                .filter_map(|(alarm_id, score)| match db::get_alarm(&alarm_id) {
+                    Ok(Some(alarm)) => Some(SearchHit { alarm, score }),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        JobEnd::Failed(msg) => {
+            with_state(|s| s.error_message = Some(tx!("tv.search_failed", message = msg)));
+            SearchOutcome::Empty
+        }
+    };
+    with_state(|s| s.search.outcome = outcome);
+    render_if_current("search");
+    json!({"ok":true})
+}
+
+/// `(alarm_id, score)` pairs of a semantic-search job's result, closest first.
+fn semantic_hits_from_json(hits: &JsonValue) -> Vec<(String, f32)> {
+    hits.as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|h| {
+                    Some((
+                        h["alarm_id"].as_str()?.to_string(),
+                        h["score"].as_f64()? as f32,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Parses a "YYYY-MM-DD HH:MM" search time field into unix seconds, or 0 (no
@@ -11203,7 +11863,7 @@ fn handle_search_submit(params: &JsonValue) -> JsonValue {
     if query.trim().is_empty() && search_mode_norm(&mode) != "attribute" {
         with_state(|s| {
             s.clear_messages();
-            s.error_message = Some("Wpisz zapytanie przed wyszukaniem.".into());
+            s.error_message = Some(Tk("tv.enter_a_query_before_searching").into());
         });
         render_panel("search");
         return json!({"ok":false});
@@ -11215,12 +11875,7 @@ fn handle_search_submit(params: &JsonValue) -> JsonValue {
     // D5 attribute search is auditable per the RODO note; record every submit.
     let after = json!({"mode": mode, "query": query}).to_string();
     let _ = db::insert_audit(SEARCH_ACTOR, "search_query", &mode, "", &after);
-    let outcome = run_search(&mode, &query);
-    with_state(|s| {
-        s.clear_messages();
-        s.search.submitted_mode = mode.clone();
-        s.search.outcome = outcome;
-    });
+    start_search(&mode, &query);
     render_panel("search");
     json!({"ok":true})
 }
@@ -11240,34 +11895,50 @@ fn handle_search_recent_pick(params: &JsonValue) -> JsonValue {
     search_push_recent(&mode, &query);
     let after = json!({"mode": mode, "query": query}).to_string();
     let _ = db::insert_audit(SEARCH_ACTOR, "search_query", &mode, "", &after);
-    let outcome = run_search(&mode, &query);
-    with_state(|s| {
-        s.clear_messages();
-        s.search.submitted_mode = mode.clone();
-        s.search.outcome = outcome;
-    });
+    start_search(&mode, &query);
     render_panel("search");
     json!({"ok":true})
+}
+
+/// Starts the backfill of embeddings for every existing alarm (one embedding
+/// call per alarm, so a job); `search-reindex-done` reports the counts.
+fn handle_search_reindex() -> JsonValue {
+    with_state(|s| s.clear_messages());
+    let res = match start_job(JOB_SEARCH_REINDEX, json!({}), Some(DONE_SEARCH_REINDEX)) {
+        Ok(job) => {
+            with_state(|s| s.success_message = Some(Tk("tv.indexing_events").into()));
+            json!({"ok":true,"job_id":job})
+        }
+        Err(msg) => {
+            with_state(|s| s.error_message = Some(msg.clone()));
+            json!({"ok":false,"error":msg})
+        }
+    };
+    render_panel("search");
+    res
 }
 
 /// Backfills embeddings for every existing alarm into the events vector store.
 /// If no embedding model is deployed, reports the honest model-unavailable
 /// message instead of pretending success.
-fn handle_search_reindex() -> JsonValue {
-    with_state(|s| s.clear_messages());
+fn job_search_reindex() -> JsonValue {
     if !embedding_model_available() {
-        with_state(|s| {
-            s.error_message = Some(
-            "Model embeddingów niedostępny - skonfiguruj go w Ustawieniach / deploy. Indeksowanie pominięte.".into()
-        )
+        return json!({
+            "ok": false,
+            "error": Txt::from(Tk("tv.embedding_model_unavailable_indexing_skipped")).to_json(),
         });
-        render_panel("search");
-        return json!({"ok":false, "error":"no embedding model"});
     }
     let alarms = db::list_all_alarms().unwrap_or_default();
     let mut ok = 0u64;
     let mut failed = 0u64;
+    let mut interrupted = false;
     for a in &alarms {
+        // Indexing is idempotent per alarm, so a stopped job loses nothing a
+        // later reindex does not redo.
+        if job_interrupted() {
+            interrupted = true;
+            break;
+        }
         match index_alarm(a) {
             Ok(()) => ok += 1,
             Err(_) => failed += 1,
@@ -11280,19 +11951,44 @@ fn handle_search_reindex() -> JsonValue {
         "",
         &json!({"indexed": ok, "failed": failed}).to_string(),
     );
+    json!({"ok":true,"indexed":ok,"failed":failed,"interrupted":interrupted})
+}
+
+fn done_search_reindex(params: &JsonValue) -> JsonValue {
+    let outcome = job_end(params);
     with_state(|s| {
-        s.success_message = Some(alloc::format!(
-            "Zaindeksowano {} zdarzeń{}.",
-            ok,
-            if failed > 0 {
-                alloc::format!(" ({} błędów)", failed)
-            } else {
-                String::new()
+        s.clear_messages();
+        match &outcome {
+            JobEnd::Returned(r) if r["ok"] == json!(true) => {
+                let failed = r["failed"].as_u64().unwrap_or(0);
+                let failed = if failed > 0 {
+                    tx!("tv.indexing_failed_count", count = failed)
+                } else {
+                    Txt::from("")
+                };
+                let count = r["indexed"].as_u64().unwrap_or(0);
+                s.success_message = Some(if r["interrupted"] == json!(true) {
+                    tx!(
+                        "tv.indexing_interrupted_after",
+                        count = count,
+                        failed = failed
+                    )
+                } else {
+                    tx!("tv.indexed", count = count, failed = failed)
+                });
             }
-        ))
+            JobEnd::Returned(r) => {
+                s.error_message = Some(
+                    Txt::from_json(&r["error"]).unwrap_or_else(|| Tk("tv.indexing_error").into()),
+                );
+            }
+            JobEnd::Failed(msg) => {
+                s.error_message = Some(tx!("tv.indexing_failed", message = msg));
+            }
+        }
     });
-    render_panel("search");
-    json!({"ok":true, "indexed": ok, "failed": failed})
+    render_if_current("search");
+    json!({"ok":true})
 }
 
 /// Clears the current mode's query + the just-submitted placeholder. Keeps the
@@ -11312,7 +12008,7 @@ fn handle_search_clear_all() -> JsonValue {
 /// Input bound to a store key that also mirrors its value into backend profile
 /// state on every keystroke (tagged `field`), so submit validation reads the
 /// authoritative value even if the user clicks "Zapisz" before blur.
-fn profile_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn profile_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -11323,6 +12019,8 @@ fn profile_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -11330,7 +12028,7 @@ fn profile_input(label: &str, placeholder: &str, field: &str) -> Component {
 
 /// Select bound to a store key that mirrors its picked value into backend
 /// profile state on change (tagged `field`).
-fn profile_select(label: &str, options: Vec<SelectOption>, field: &str) -> Component {
+fn profile_select(label: impl Into<Txt>, options: Vec<SelectOption>, field: &str) -> Component {
     let mut comp = select(label, options, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -11341,6 +12039,8 @@ fn profile_select(label: &str, options: Vec<SelectOption>, field: &str) -> Compo
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -11348,7 +12048,7 @@ fn profile_select(label: &str, options: Vec<SelectOption>, field: &str) -> Compo
 
 /// Slider bound to a store key that mirrors its value into backend profile state
 /// on change (tagged `field`).
-fn profile_slider(label: &str, field: &str, min: f64, max: f64, step: f64) -> Component {
+fn profile_slider(label: impl Into<Txt>, field: &str, min: f64, max: f64, step: f64) -> Component {
     let mut comp = slider(label, field, min, max, step);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -11359,6 +12059,8 @@ fn profile_slider(label: &str, field: &str, min: f64, max: f64, step: f64) -> Co
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -11412,9 +12114,9 @@ fn profile_flow_options() -> Vec<SelectOption> {
 
 fn profile_risk_options() -> Vec<SelectOption> {
     [
-        ("A", "A - bezosobowe / długa retencja"),
-        ("B", "B - średnie ryzyko"),
-        ("C", "C - wrażliwe / krótka retencja"),
+        ("A", Tk("tv.a_impersonal_long_retention")),
+        ("B", Tk("tv.b_medium_risk")),
+        ("C", Tk("tv.c_sensitive_short_retention")),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -11448,8 +12150,8 @@ fn profile_schedule_options() -> Vec<SelectOption> {
 fn build_profile_camera_assignment(cameras: &[db::CameraRow], assigned: &[String]) -> Component {
     if cameras.is_empty() {
         return empty_state(
-            "Brak kamer",
-            Some("Dodaj kamerę w zakładce Kamery, aby przypisać ją do profilu."),
+            Tk("tv.no_cameras"),
+            Some(Tk("tv.add_a_camera_on_the_cameras_tab_to").into()),
             Some("cameras"),
         );
     }
@@ -11518,16 +12220,16 @@ fn profile_table_row_value(p: &db::ProfileRow, camera_count: usize) -> Value {
         (
             Value::Text("enabled".into()),
             if p.enabled {
-                chip_cell("TAK", "ok")
+                chip_cell(Tk("tv.yes"), "ok")
             } else {
-                chip_cell("NIE", "muted")
+                chip_cell(Tk("tv.no"), "muted")
             },
         ),
     ];
     Value::Map(entries)
 }
 
-fn profile_table_column(id: &str, header: &str, render: ColumnRender) -> TableColumn {
+fn profile_table_column(id: &str, header: impl Into<Txt>, render: ColumnRender) -> TableColumn {
     TableColumn {
         id: id.into(),
         header: lit(header),
@@ -11539,24 +12241,25 @@ fn profile_table_column(id: &str, header: &str, render: ColumnRender) -> TableCo
         sortable: true,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
 fn build_profiles_table() -> Component {
     let columns = vec![
-        profile_table_column("name", "Nazwa", ColumnRender::Text),
-        profile_table_column("flow", "Flow", ColumnRender::Text),
-        profile_table_column("risk", "Klasa", ColumnRender::Chip),
-        profile_table_column("cameras", "Kamery", ColumnRender::Text),
-        profile_table_column("schedule", "Harmonogram", ColumnRender::Text),
-        profile_table_column("enabled", "Aktywny", ColumnRender::Chip),
+        profile_table_column("name", Tk("tv.name"), ColumnRender::Text),
+        profile_table_column("flow", Tk("tv.flow"), ColumnRender::Text),
+        profile_table_column("risk", Tk("tv.class"), ColumnRender::Chip),
+        profile_table_column("cameras", Tk("tv.cameras"), ColumnRender::Text),
+        profile_table_column("schedule", Tk("tv.schedule"), ColumnRender::Text),
+        profile_table_column("enabled", Tk("tv.active"), ColumnRender::Chip),
     ];
 
     // Per-row actions: edit opens the builder pre-filled, toggle flips enabled,
     // and Usuń arms the delete-confirmation bar (the real delete runs from it).
-    let edit_action = button("Edytuj", "profile-edit", "secondary");
-    let toggle_action = button("Włącz/wyłącz", "profile-toggle-enabled", "ghost");
-    let remove_action = button("Usuń", "profile-row-select", "destructive");
+    let edit_action = button(Tk("tv.edit"), "profile-edit", "secondary");
+    let toggle_action = button(Tk("tv.enable_disable"), "profile-toggle-enabled", "ghost");
+    let remove_action = button(Tk("tv.remove"), "profile-row-select", "destructive");
 
     TableComp {
         columns,
@@ -11593,16 +12296,13 @@ fn build_profile_remove_confirm(profile_id: &str, profiles: &[db::ProfileRow]) -
     params
         .0
         .push(("profile_id".into(), Value::Text(profile_id.into())));
-    let confirm_btn = button_with_params("Usuń", "profile-remove", "destructive", params);
-    let cancel_btn = button("Anuluj", "profile-remove-cancel", "ghost");
+    let confirm_btn = button_with_params(Tk("tv.remove"), "profile-remove", "destructive", params);
+    let cancel_btn = button(Tk("tv.cancel"), "profile-remove-cancel", "ghost");
     card(
         None,
         vec![stack_v(vec![
-            text_styled(
-                &alloc::format!("Usunąć profil \"{}\"?", name),
-                "body_strong",
-            ),
-            text("Tej operacji nie można cofnąć."),
+            text_styled(&tx!("tv.remove_the_profile", name = name), "body_strong"),
+            text(Tk("tv.this_operation_cannot_be_undone")),
             stack_h(vec![confirm_btn, cancel_btn]),
         ])],
     )
@@ -11623,28 +12323,41 @@ fn build_profile_builder(cameras: &[db::CameraRow]) -> Component {
     });
 
     // LEFT: Flow assignment + quick params (overrides to Flow inputs).
-    let left = card(Some("Flow przypisany do profilu"), vec![
-        text("Lista Flow filtrowana do tych, które używają capabilities TentaVision (vision.detect, vision.ocr, video.recording)."),
-        profile_select("Flow", profile_flow_options(), "profile_flow_id"),
-        heading(4, "Quick params - overrides do Flow inputs"),
-        profile_slider("FPS sampling kamery", "profile_fps", 1.0, 15.0, 1.0),
-        profile_slider("Min. próg detekcji", "profile_min_conf", 0.0, 1.0, 0.05),
-        text("Quick params zapisują się jako overrides do inputs Flow. Aby zmienić strukturę grafu - otwórz w FlowBuilder."),
-    ]);
+    let left = card(
+        Some(Tk("tv.flow_assigned_to_the_profile").into()),
+        vec![
+            text(Tk("tv.the_flow_list_is_filtered_to_those_using")),
+            profile_select(Tk("tv.flow"), profile_flow_options(), "profile_flow_id"),
+            heading(4, Tk("tv.quick_params_overrides_of_flow_inputs")),
+            profile_slider(Tk("tv.camera_fps_sampling"), "profile_fps", 1.0, 15.0, 1.0),
+            profile_slider(
+                Tk("tv.min_detection_threshold"),
+                "profile_min_conf",
+                0.0,
+                1.0,
+                0.05,
+            ),
+            text(Tk("tv.quick_params_are_saved_as_overrides_of")),
+        ],
+    );
 
     // RIGHT: profile config + camera assignment.
     let right = card(
-        Some("Konfiguracja profilu"),
+        Some(Tk("tv.profile_configuration").into()),
         vec![
-            profile_input("Nazwa", "np. ADR-brama", "profile_name"),
-            profile_select("Klasa ryzyka", profile_risk_options(), "profile_risk_class"),
-            stack_h(vec![text("Aktualna klasa:"), risk_badge(&risk_class)]),
+            profile_input(Tk("tv.name"), Tk("tv.e_g_adr_gate"), "profile_name"),
             profile_select(
-                "Harmonogram",
+                Tk("tv.risk_class"),
+                profile_risk_options(),
+                "profile_risk_class",
+            ),
+            stack_h(vec![text(Tk("tv.current_class")), risk_badge(&risk_class)]),
+            profile_select(
+                Tk("tv.schedule"),
                 profile_schedule_options(),
                 "profile_schedule",
             ),
-            heading(4, "Kamery w profilu"),
+            heading(4, Tk("tv.cameras_in_the_profile")),
             build_profile_camera_assignment(cameras, &assigned),
         ],
     );
@@ -11652,13 +12365,13 @@ fn build_profile_builder(cameras: &[db::CameraRow]) -> Component {
     let _ = (name, flow_id, schedule);
 
     let save_label = if editing {
-        "Zapisz zmiany"
+        Tk("tv.save_changes")
     } else {
-        "Utwórz profil"
+        Tk("tv.create_profile")
     };
     let actions = stack_h(vec![
         button(save_label, "profile-add-submit", "primary"),
-        button("Anuluj", "profile-builder-cancel", "ghost"),
+        button(Tk("tv.cancel"), "profile-builder-cancel", "ghost"),
     ]);
 
     card(None, vec![grid(2, vec![left, right]), actions])
@@ -11680,28 +12393,28 @@ fn build_profiles_content() -> Component {
         vec![
             FilterChipDef {
                 id: "all".into(),
-                label: lit("Wszystkie"),
+                label: lit(Tk("tv.all_4")),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "A".into(),
-                label: lit("Klasa A"),
+                label: lit(Tk("tv.class_a")),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "B".into(),
-                label: lit("Klasa B"),
+                label: lit(Tk("tv.class_b")),
                 icon: None,
                 badge: None,
                 count_path: None,
             },
             FilterChipDef {
                 id: "C".into(),
-                label: lit("Klasa C"),
+                label: lit(Tk("tv.class_c")),
                 icon: None,
                 badge: None,
                 count_path: None,
@@ -11710,9 +12423,9 @@ fn build_profiles_content() -> Component {
         &category,
     );
     let toolbar = stack_h(vec![
-        heading(2, "Profile analityczne"),
+        heading(2, Tk("tv.analytics_profiles")),
         chips,
-        button("Nowy profil", "profile-add-show", "primary"),
+        button(Tk("tv.new_profile"), "profile-add-show", "primary"),
     ]);
     children.push(toolbar);
 
@@ -11721,7 +12434,7 @@ fn build_profiles_content() -> Component {
         Ok(p) => p,
         Err(e) => {
             children.push(alert(
-                &alloc::format!("Nie udało się pobrać profili: {}", abi_message(e)),
+                &tx!("tv.could_not_fetch_profiles", error = abi_message(e)),
                 "critical",
             ));
             return stack_v(children);
@@ -11756,8 +12469,8 @@ fn build_profiles_content() -> Component {
 
     if profiles.is_empty() {
         children.push(empty_state(
-            "Brak profili analitycznych",
-            Some("Utwórz pierwszy profil: wybierz Flow, klasę ryzyka i przypisz kamery."),
+            Tk("tv.no_analytics_profiles"),
+            Some(Tk("tv.create_the_first_profile_choose_a_flow_a").into()),
             Some("brain"),
         ));
     } else {
@@ -11822,11 +12535,11 @@ struct GateCondition {
     /// Whether this condition must be satisfied for the gate to open. (All Re-ID
     /// conditions are required; the field documents the contract explicitly.)
     required: bool,
-    label: &'static str,
-    desc: &'static str,
+    label: Tk,
+    desc: Tk,
     /// Action that advances/toggles this flag from its blocked state.
     advance_action: &'static str,
-    advance_label: &'static str,
+    advance_label: Tk,
     /// When false, an unsatisfied flag renders as "blocked" (red) rather than
     /// "pending" (amber) - used to mirror the mockup's hard-blocked rows.
     soft_pending: bool,
@@ -11834,45 +12547,57 @@ struct GateCondition {
 
 const REID_CONDITIONS: &[GateCondition] = &[
     GateCondition {
-        key: "reid_dpia_done", required: true,
-        label: "DPIA wypełniona i podpisana przez DPO",
-        desc: "DPIA wymagana RODO art. 35 - ocena skutków dla ochrony danych musi być zatwierdzona przez Inspektora Ochrony Danych.",
-        advance_action: "reid-flag-set", advance_label: "Oznacz DPIA jako zatwierdzone",
+        key: "reid_dpia_done",
+        required: true,
+        label: Tk("tv.dpia_completed_and_signed_by_the_dpo"),
+        desc: Tk("tv.dpia_required_by_gdpr_art_35_the_data"),
+        advance_action: "reid-flag-set",
+        advance_label: Tk("tv.mark_dpia_as_approved"),
         soft_pending: true,
     },
     GateCondition {
-        key: "reid_fria_done", required: true,
-        label: "FRIA (Fundamental Rights Impact Assessment) - AI Act art. 27",
-        desc: "Ocena wpływu na prawa podstawowe wymagana dla systemów high-risk w sektorze publicznym.",
-        advance_action: "reid-flag-set", advance_label: "Oznacz FRIA jako ukończoną",
+        key: "reid_fria_done",
+        required: true,
+        label: Tk("tv.fria_fundamental_rights_impact"),
+        desc: Tk("tv.a_fundamental_rights_impact_assessment"),
+        advance_action: "reid-flag-set",
+        advance_label: Tk("tv.mark_fria_as_completed"),
         soft_pending: true,
     },
     GateCondition {
-        key: "reid_legalgrant_granted", required: true,
-        label: "Aktywny LegalGrant z udokumentowanym authority",
-        desc: "Wymóg: organ wnoszący · sygnatura sprawy · expiry · podpis kierownika jednostki.",
-        advance_action: "reid-legalgrant-request", advance_label: "Wnioskuj o LegalGrant",
+        key: "reid_legalgrant_granted",
+        required: true,
+        label: Tk("tv.active_legalgrant_with_a_documented"),
+        desc: Tk("tv.requirement_requesting_authority_case"),
+        advance_action: "reid-legalgrant-request",
+        advance_label: Tk("tv.request_a_legalgrant"),
         soft_pending: false,
     },
     GateCondition {
-        key: "reid_profile_set", required: true,
-        label: "Profil deployment uprawniony do D4 real-time",
-        desc: "Profil \"Komercja prywatna\" nie daje dostępu do D4. Wymagany profil \"Lotnisko (operator)\", \"Transport publiczny\" lub \"Służby uprawnione\".",
-        advance_action: "reid-flag-set", advance_label: "Ustaw uprawniony profil",
+        key: "reid_profile_set",
+        required: true,
+        label: Tk("tv.deployment_profile_authorized_for_real"),
+        desc: Tk("tv.the_private_commercial_profile_gives_no"),
+        advance_action: "reid-flag-set",
+        advance_label: Tk("tv.set_an_authorized_profile"),
         soft_pending: false,
     },
     GateCondition {
-        key: "reid_audit_sync", required: true,
-        label: "Hash-chain audit log uruchomiony i synchronizowany z WORM",
-        desc: "Append-only łańcuch zdarzeń musi być aktywny i replikowany do magazynu niemodyfikowalnego (WORM).",
-        advance_action: "reid-flag-set", advance_label: "Potwierdź synchronizację audytu",
+        key: "reid_audit_sync",
+        required: true,
+        label: Tk("tv.hash_chain_audit_log_running_and"),
+        desc: Tk("tv.the_append_only_event_chain_must_be"),
+        advance_action: "reid-flag-set",
+        advance_label: Tk("tv.confirm_audit_synchronization"),
         soft_pending: true,
     },
     GateCondition {
-        key: "reid_monitoring", required: true,
-        label: "Post-market monitoring (AI Act art. 72)",
-        desc: "Eval harness aktywny · metryki FP/h/kamera oraz fairness w celu.",
-        advance_action: "reid-flag-set", advance_label: "Potwierdź monitoring",
+        key: "reid_monitoring",
+        required: true,
+        label: Tk("tv.post_market_monitoring_ai_act_art_72"),
+        desc: Tk("tv.eval_harness_active_fp_h_camera_and"),
+        advance_action: "reid-flag-set",
+        advance_label: Tk("tv.confirm_monitoring"),
         soft_pending: true,
     },
 ];
@@ -11895,11 +12620,11 @@ fn reid_gate_open() -> bool {
 fn reid_check_row(cond: &GateCondition) -> Component {
     let done = reid_flag(cond.key);
     let (chip_label, chip_tone, chip_icon) = if done {
-        ("OK", "success", "check")
+        (Txt::from("OK"), "success", "check")
     } else if cond.soft_pending {
-        ("OCZEKUJE", "warning", "clock")
+        (Tk("tv.pending").into(), "warning", "clock")
     } else {
-        ("ZABLOKOWANE", "critical", "lock")
+        (Tk("tv.blocked").into(), "critical", "lock")
     };
 
     let mut left = vec![
@@ -11951,9 +12676,9 @@ fn build_reid_content() -> Component {
         chip_toned_icon("runtime: BLOCKED", "critical", "lock")
     };
     let status_chip = if open {
-        chip_toned_icon("odblokowany", "success", "check")
+        chip_toned_icon(Tk("tv.unlocked"), "success", "check")
     } else {
-        chip_toned_icon("zablokowany", "critical", "lock")
+        chip_toned_icon(Tk("tv.blocked_2"), "critical", "lock")
     };
 
     // Query button: enabled only when the gate is open. When enabled it does NOT
@@ -11968,9 +12693,9 @@ fn build_reid_content() -> Component {
             },
             tone: Tone::Neutral,
             label: lit(if open {
-                "Uruchom zapytanie Re-ID"
+                Tk("tv.run_re_id_query")
             } else {
-                "Zapytanie zablokowane"
+                Tk("tv.query_blocked")
             }),
             icon_leading: Some(icon_named(parse_icon_name(if open {
                 "search"
@@ -11993,6 +12718,8 @@ fn build_reid_content() -> Component {
                 params: CborMap::default(),
                 optimistic: None,
                 on_failure: FailurePolicy::Toast,
+                lane: ActionLane::Serial,
+                include_state: Vec::new(),
             },
         )]));
         c
@@ -12009,42 +12736,45 @@ fn build_reid_content() -> Component {
         accent: Some(Tone::Critical),
         children: vec![
             stack_h(vec![
-                heading(2, "Re-ID osób (D4)"),
+                heading(2, Tk("tv.person_re_id_d4")),
                 status_chip,
                 runtime_chip,
             ]),
             text_colored(
-                "EU AI Act Annex III (high-risk) · Art. 5 (real-time w przestrzeni publicznej zakazane bez wyjątku) · wymaga aktywnego LegalGrant + DPIA/FRIA.",
-                "caption", "muted",
+                Tk("tv.eu_ai_act_annex_iii_high_risk_art_5_real"),
+                "caption",
+                "muted",
             ),
             stack_h(vec![
                 query_btn,
-                button_with_icon("Wnioskuj o LegalGrant", "reid-legalgrant-request", "secondary", "shield"),
+                button_with_icon(
+                    Tk("tv.request_a_legalgrant"),
+                    "reid-legalgrant-request",
+                    "secondary",
+                    "shield",
+                ),
             ]),
         ],
         interactive: false,
         clickable: false,
         style: None,
-    }.into_component(next_id()).expect("Card");
+    }
+    .into_component(next_id())
+    .expect("Card");
 
     // Checklist of compliance preconditions, each showing its real persisted state.
     let mut checklist: Vec<Component> = REID_CONDITIONS.iter().map(reid_check_row).collect();
     let gate_summary = if open {
-        alert(
-            "Wszystkie warunki spełnione - runtime Re-ID jest odblokowany.",
-            "success",
-        )
+        alert(Tk("tv.all_conditions_met_the_re_id_runtime_is"), "success")
     } else {
-        alert("Moduł Re-ID jest zablokowany. Bez spełnienia poniższych warunków runtime fizycznie odrzuci każde zapytanie.", "danger")
+        alert(Tk("tv.the_re_id_module_is_blocked_unless_the"), "danger")
     };
     let mut card_body = vec![gate_summary];
     card_body.append(&mut checklist);
 
     let gate_card = SectionCard {
-        title: lit("Warunki uruchomienia (legal gate)"),
-        subtitle: Some(lit(
-            "Re-identyfikacja osób jest high-risk AI wg EU AI Act (Annex III).",
-        )),
+        title: lit(Tk("tv.run_conditions_legal_gate")),
+        subtitle: Some(lit(Tk("tv.person_re_identification_is_high_risk_ai"))),
         header_actions: vec![],
         header_divider: true,
         body: card_body,
@@ -12063,12 +12793,14 @@ fn build_reid_content() -> Component {
     .expect("SectionCard");
 
     // Legal-reference box.
-    let legal = card(Some("Podstawa prawna referencyjna"), vec![
-        text_colored(
-            "EU AI Act 2024/1689 art. 5(1)(h) - zakaz real-time remote biometric ID w przestrzeniach publicznych dla ścigania, poza wyjątkami (poszukiwanie ofiar/zaginionych, zapobieżenie istotnemu zagrożeniu, ściganie sprawców poważnych przestępstw z autoryzacją organu sądowego). RODO art. 9 - przetwarzanie danych biometrycznych. EDPB Guidelines 3/2019 - wideo i biometria.",
-            "caption", "muted",
-        ),
-    ]);
+    let legal = card(
+        Some(Tk("tv.reference_legal_basis").into()),
+        vec![text_colored(
+            Tk("tv.eu_ai_act_2024_1689_art_5_1_h"),
+            "caption",
+            "muted",
+        )],
+    );
 
     stack_v(vec![messages, header, gate_card, legal])
 }
@@ -12093,7 +12825,7 @@ fn handle_reid_flag_set(params: &JsonValue) -> JsonValue {
         None => {
             with_state(|s| {
                 s.clear_messages();
-                s.error_message = Some("Nieznany warunek gate.".into());
+                s.error_message = Some(Tk("tv.unknown_gate_condition").into());
             });
             render_panel("reid");
             return json!({"ok":false});
@@ -12105,9 +12837,9 @@ fn handle_reid_flag_set(params: &JsonValue) -> JsonValue {
     if let Err(e) = db::set_setting(&key, after_val) {
         with_state(|s| {
             s.clear_messages();
-            s.error_message = Some(alloc::format!(
-                "Nie udało się zapisać warunku: {}",
-                abi_message(e)
+            s.error_message = Some(tx!(
+                "tv.could_not_save_the_condition",
+                error = abi_message(e)
             ));
         });
         render_panel("reid");
@@ -12121,9 +12853,9 @@ fn handle_reid_flag_set(params: &JsonValue) -> JsonValue {
         if after { "\"1\"" } else { "\"0\"" },
     );
     let msg = if after {
-        alloc::format!("Warunek spełniony: {}", cond.label)
+        tx!("tv.condition_met", label = cond.label)
     } else {
-        alloc::format!("Warunek cofnięty: {}", cond.label)
+        tx!("tv.condition_withdrawn", label = cond.label)
     };
     with_state(|s| {
         s.clear_messages();
@@ -12141,7 +12873,7 @@ fn handle_reid_legalgrant_request() -> JsonValue {
     if before {
         with_state(|s| {
             s.clear_messages();
-            s.success_message = Some("LegalGrant jest już aktywny.".into());
+            s.success_message = Some(Tk("tv.the_legalgrant_is_already_active").into());
         });
         render_panel("reid");
         return json!({"ok":true});
@@ -12149,9 +12881,9 @@ fn handle_reid_legalgrant_request() -> JsonValue {
     if let Err(e) = db::set_setting(key, "1") {
         with_state(|s| {
             s.clear_messages();
-            s.error_message = Some(alloc::format!(
-                "Nie udało się zapisać LegalGrant: {}",
-                abi_message(e)
+            s.error_message = Some(tx!(
+                "tv.could_not_save_the_legalgrant",
+                error = abi_message(e)
             ));
         });
         render_panel("reid");
@@ -12160,7 +12892,7 @@ fn handle_reid_legalgrant_request() -> JsonValue {
     let _ = db::insert_audit(REID_ACTOR, "reid_gate_change", key, "\"0\"", "\"1\"");
     with_state(|s| {
         s.clear_messages();
-        s.success_message = Some("LegalGrant został przyznany i zapisany.".into());
+        s.success_message = Some(Tk("tv.the_legalgrant_has_been_granted_and").into());
     });
     render_panel("reid");
     json!({"ok":true})
@@ -12172,14 +12904,14 @@ fn handle_reid_query() -> JsonValue {
     if !reid_gate_open() {
         with_state(|s| {
             s.clear_messages();
-            s.error_message = Some("Gate zablokowany - runtime odrzuca zapytanie.".into());
+            s.error_message = Some(Tk("tv.gate_blocked_the_runtime_rejects_the").into());
         });
         render_panel("reid");
         return json!({"ok":false});
     }
     with_state(|s| {
         s.clear_messages();
-        s.success_message = Some("Gate otwarty. Wykonanie zapytania Re-ID wymaga uruchomionego runtime/feature inferencji (brak backendu).".into());
+        s.success_message = Some(Tk("tv.gate_open_running_a_re_id_query_requires").into());
     });
     render_panel("reid");
     json!({"ok":true,"noop":true})
@@ -12194,15 +12926,20 @@ fn build_models_content() -> Component {
     let mut children = vec![messages];
 
     let toolbar = stack_h(vec![
-        heading(2, "Modele i runtime"),
-        button_with_icon("Upload ONNX", "model-upload-onnx", "secondary", "upload"),
+        heading(2, Tk("tv.models_and_runtime")),
         button_with_icon(
-            "Uruchom benchmark",
+            Tk("tv.upload_onnx"),
+            "model-upload-onnx",
+            "secondary",
+            "upload",
+        ),
+        button_with_icon(
+            Tk("tv.run_benchmark"),
             "model-benchmark",
             "secondary",
             "activity",
         ),
-        button_with_icon("Dodaj model", "model-add-show", "primary", "plus"),
+        button_with_icon(Tk("tv.add_model"), "model-add-show", "primary", "plus"),
     ]);
     children.push(toolbar);
 
@@ -12211,7 +12948,7 @@ fn build_models_content() -> Component {
         Ok(m) => m,
         Err(e) => {
             children.push(alert(
-                &alloc::format!("Nie udało się pobrać modeli: {}", abi_message(e)),
+                &tx!("tv.could_not_fetch_models", error = abi_message(e)),
                 "critical",
             ));
             return stack_v(children);
@@ -12237,8 +12974,8 @@ fn build_models_content() -> Component {
 
     if models.is_empty() {
         children.push(empty_state(
-            "Brak modeli",
-            Some("Dodaj model inferencji (nazwa, runtime, VRAM, wersja), aby zarządzać budżetem GPU."),
+            Tk("tv.no_models"),
+            Some(Tk("tv.add_an_inference_model_name_runtime_vram").into()),
             Some("cpu"),
         ));
     } else {
@@ -12274,12 +13011,12 @@ fn build_vram_budget_card(models: &[db::ModelRow], editing: bool) -> Component {
     };
     let header_chip = if over {
         chip_toned(
-            &alloc::format!("{} / {} MB · przekroczono", used, budget),
+            &tx!("tv.mb_exceeded", used = used, budget = budget),
             "critical",
         )
     } else {
         chip_toned(
-            &alloc::format!("{} / {} MB · wolne {} MB", used, budget, free),
+            &tx!("tv.mb_mb_free", used = used, budget = budget, free = free),
             used_tone,
         )
     };
@@ -12290,13 +13027,13 @@ fn build_vram_budget_card(models: &[db::ModelRow], editing: bool) -> Component {
             StackSegment {
                 id: "used".into(),
                 value: BindRef::Literal(Value::F64(used as f64)),
-                label: Some(lit(&alloc::format!("Użyte {} MB", used))),
+                label: Some(lit(&tx!("tv.used_mb", used = used))),
                 tone: parse_tone(used_tone),
             },
             StackSegment {
                 id: "free".into(),
                 value: BindRef::Literal(Value::F64(free as f64)),
-                label: Some(lit(&alloc::format!("Wolne {} MB", free))),
+                label: Some(lit(&tx!("tv.free_mb", free = free))),
                 tone: Tone::Muted,
             },
         ],
@@ -12309,22 +13046,22 @@ fn build_vram_budget_card(models: &[db::ModelRow], editing: bool) -> Component {
     .expect("StackedBar");
 
     let mut card_children = vec![
-        stack_h(vec![heading(4, "Budżet VRAM"), header_chip]),
+        stack_h(vec![heading(4, Tk("tv.vram_budget")), header_chip]),
         bar,
-        text("Sumuje VRAM modeli aktywnych/załadowanych. Modele idle/error nie liczą się do budżetu."),
+        text(Tk("tv.sums_the_vram_of_active_loaded_models")),
     ];
 
     if editing {
         let input = model_budget_input();
         card_children.push(stack_h(vec![
             input,
-            button("Zapisz", "model-budget-save", "primary"),
-            button("Anuluj", "model-budget-cancel", "ghost"),
+            button(Tk("tv.save"), "model-budget-save", "primary"),
+            button(Tk("tv.cancel"), "model-budget-cancel", "ghost"),
         ]));
     } else {
         card_children.push(stack_h(vec![
-            text(&alloc::format!("Budżet: {} MB", budget)),
-            button("Zmień budżet", "model-budget-edit", "secondary"),
+            text(&tx!("tv.budget_mb", budget = budget)),
+            button(Tk("tv.change_budget"), "model-budget-edit", "secondary"),
         ]));
     }
 
@@ -12334,7 +13071,11 @@ fn build_vram_budget_card(models: &[db::ModelRow], editing: bool) -> Component {
 /// Number input for the VRAM budget editor, bound to `model_budget_input` and
 /// mirrored to backend state via `model-budget-change`.
 fn model_budget_input() -> Component {
-    let mut comp = number_input("Budżet VRAM (MB)", "np. 24576", "model_budget_input");
+    let mut comp = number_input(
+        Tk("tv.vram_budget_mb"),
+        Tk("tv.e_g_24576"),
+        "model_budget_input",
+    );
     comp.handlers = Some(HandlerMap(vec![(
         tentaflow_sdk_spec::EventKind::Input,
         Handler::Backend {
@@ -12342,6 +13083,8 @@ fn model_budget_input() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -12352,33 +13095,37 @@ fn model_budget_input() -> Component {
 fn build_model_form() -> Component {
     let editing = with_state(|s| s.models.editing_id.is_some());
     let fields = card(
-        Some("Dane modelu"),
+        Some(Tk("tv.model_data").into()),
         vec![
-            model_input("Nazwa", "np. YOLO11m", "model_name"),
+            model_input(Tk("tv.name"), Tk("tv.e_g_yolo11m"), "model_name"),
             model_select(
-                "Runtime / backend",
+                Tk("tv.runtime_backend"),
                 model_runtime_options(),
                 "model_runtime",
             ),
-            model_select("Status", model_status_options(), "model_status"),
-            model_number("VRAM (MB)", "np. 1700", "model_vram"),
-            model_input("Wersja / hash", "np. yolo11m-2026.04", "model_version"),
+            model_select(Tk("tv.status"), model_status_options(), "model_status"),
+            model_number(Tk("tv.vram_mb"), Tk("tv.e_g_1700"), "model_vram"),
+            model_input(
+                Tk("tv.version_hash"),
+                Tk("tv.e_g_yolo11m_2026_04"),
+                "model_version",
+            ),
         ],
     );
     let save_label = if editing {
-        "Zapisz zmiany"
+        Tk("tv.save_changes")
     } else {
-        "Zapisz model"
+        Tk("tv.save_model")
     };
     let actions = stack_h(vec![
         button(save_label, "model-add-submit", "primary"),
-        button("Anuluj", "model-form-cancel", "ghost"),
+        button(Tk("tv.cancel"), "model-form-cancel", "ghost"),
     ]);
     card(None, vec![fields, actions])
 }
 
 /// Model form text input bound to a store key, mirrored to backend on change.
-fn model_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn model_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -12389,13 +13136,15 @@ fn model_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
 /// Model form number input bound to a store key, mirrored to backend on change.
-fn model_number(label: &str, placeholder: &str, field: &str) -> Component {
+fn model_number(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = number_input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -12406,13 +13155,15 @@ fn model_number(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
 /// Model form select bound to a store key, mirrored to backend on change.
-fn model_select(label: &str, options: Vec<SelectOption>, field: &str) -> Component {
+fn model_select(label: impl Into<Txt>, options: Vec<SelectOption>, field: &str) -> Component {
     let mut comp = select(label, options, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -12423,6 +13174,8 @@ fn model_select(label: &str, options: Vec<SelectOption>, field: &str) -> Compone
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -12449,11 +13202,11 @@ fn model_runtime_options() -> Vec<SelectOption> {
 
 fn model_status_options() -> Vec<SelectOption> {
     [
-        ("active", "active - w użyciu"),
-        ("loaded", "loaded - w VRAM"),
-        ("loading", "loading - ładowanie"),
-        ("idle", "idle - bezczynny"),
-        ("error", "error - błąd"),
+        ("active", Tk("tv.active_in_use")),
+        ("loaded", Tk("tv.loaded_in_vram")),
+        ("loading", Tk("tv.loading_loading")),
+        ("idle", Tk("tv.idle_idle")),
+        ("error", Tk("tv.error_error")),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -12503,7 +13256,7 @@ fn model_table_row_value(m: &db::ModelRow) -> Value {
     Value::Map(entries)
 }
 
-fn model_table_column(id: &str, header: &str, render: ColumnRender) -> TableColumn {
+fn model_table_column(id: &str, header: impl Into<Txt>, render: ColumnRender) -> TableColumn {
     TableColumn {
         id: id.into(),
         header: lit(header),
@@ -12515,23 +13268,24 @@ fn model_table_column(id: &str, header: &str, render: ColumnRender) -> TableColu
         sortable: true,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
 fn build_models_table() -> Component {
     let columns = vec![
-        model_table_column("name", "Model", ColumnRender::Text),
-        model_table_column("runtime", "Runtime", ColumnRender::Text),
-        model_table_column("status", "Status", ColumnRender::Chip),
-        model_table_column("vram", "VRAM", ColumnRender::Text),
-        model_table_column("version", "Wersja / hash", ColumnRender::Text),
+        model_table_column("name", Tk("tv.model"), ColumnRender::Text),
+        model_table_column("runtime", Tk("tv.runtime"), ColumnRender::Text),
+        model_table_column("status", Tk("tv.status"), ColumnRender::Chip),
+        model_table_column("vram", Tk("tv.vram"), ColumnRender::Text),
+        model_table_column("version", Tk("tv.version_hash"), ColumnRender::Text),
     ];
 
     // Per-row actions: edit pre-fills the form, rollback marks the version (the
     // only DB-backed per-model action), Usuń arms the confirm bar.
-    let edit_action = button("Edytuj", "model-edit", "secondary");
-    let rollback_action = button("Rollback", "model-rollback", "ghost");
-    let remove_action = button("Usuń", "model-row-select", "destructive");
+    let edit_action = button(Tk("tv.edit"), "model-edit", "secondary");
+    let rollback_action = button(Tk("tv.rollback"), "model-rollback", "ghost");
+    let remove_action = button(Tk("tv.remove"), "model-row-select", "destructive");
 
     TableComp {
         columns,
@@ -12568,13 +13322,13 @@ fn build_model_remove_confirm(model_id: &str, models: &[db::ModelRow]) -> Compon
     params
         .0
         .push(("model_id".into(), Value::Text(model_id.into())));
-    let confirm_btn = button_with_params("Usuń", "model-remove", "destructive", params);
-    let cancel_btn = button("Anuluj", "model-remove-cancel", "ghost");
+    let confirm_btn = button_with_params(Tk("tv.remove"), "model-remove", "destructive", params);
+    let cancel_btn = button(Tk("tv.cancel"), "model-remove-cancel", "ghost");
     card(
         None,
         vec![stack_v(vec![
-            text_styled(&alloc::format!("Usunąć model \"{}\"?", name), "body_strong"),
-            text("Tej operacji nie można cofnąć."),
+            text_styled(&tx!("tv.remove_the_model", name = name), "body_strong"),
+            text(Tk("tv.this_operation_cannot_be_undone")),
             stack_h(vec![confirm_btn, cancel_btn]),
         ])],
     )
@@ -12633,7 +13387,15 @@ fn zone_kind_cell(kind: &str) -> Value {
 /// Weekday + hour-band labels for the weekly schedule grid (matches the mockup's
 /// 5 bands × 7 days). The grid JSON is row-major: `grid[band][day]` is a profile
 /// code ("" = off, "day", "night").
-const SCHEDULE_DAYS: &[&str] = &["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nd"];
+const SCHEDULE_DAYS: &[Tk] = &[
+    Tk("tv.mon"),
+    Tk("tv.tue"),
+    Tk("tv.wed"),
+    Tk("tv.thu"),
+    Tk("tv.fri"),
+    Tk("tv.sat"),
+    Tk("tv.sun"),
+];
 const SCHEDULE_BANDS: &[&str] = &["04–06", "06–12", "12–18", "18–22", "22–04"];
 
 /// Parses the persisted schedule JSON into a 5×7 grid of profile codes. Falls
@@ -12672,7 +13434,7 @@ fn parse_schedule(json: Option<&str>) -> Vec<Vec<String>> {
 fn zone_camera_selector(cameras: &[db::CameraRow], selected: Option<&str>) -> Component {
     let mut options: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("- wybierz kamerę -"),
+        label: lit(Tk("tv.select_a_camera")),
         icon: None,
         disabled: false,
         group_id: None,
@@ -12689,7 +13451,7 @@ fn zone_camera_selector(cameras: &[db::CameraRow], selected: Option<&str>) -> Co
         });
     }
     let _ = selected;
-    let mut comp = select("Kamera", options, "zone_camera_select");
+    let mut comp = select(Tk("tv.camera"), options, "zone_camera_select");
     comp.handlers = Some(HandlerMap(vec![(
         tentaflow_sdk_spec::EventKind::Change,
         Handler::Backend {
@@ -12697,6 +13459,9 @@ fn zone_camera_selector(cameras: &[db::CameraRow], selected: Option<&str>) -> Co
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            // Navigation/selection: only the newest one is worth painting.
+            lane: ActionLane::Latest,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -12716,7 +13481,7 @@ fn build_zones_content() -> Component {
     let cameras = db::list_cameras().unwrap_or_default();
 
     let toolbar = stack_h(vec![
-        heading(2, "Strefy i reguły"),
+        heading(2, Tk("tv.zones_and_rules")),
         zone_camera_selector(&cameras, selected_camera.as_deref()),
     ]);
 
@@ -12729,8 +13494,8 @@ fn build_zones_content() -> Component {
         Some(c) => c,
         None => {
             children.push(empty_state(
-                "Wybierz kamerę",
-                Some("Wybierz kamerę z listy powyżej, aby zdefiniować strefy detekcji, harmonogram i reguły."),
+                Tk("tv.select_a_camera_2"),
+                Some(Tk("tv.select_a_camera_from_the_list_above_to").into()),
                 Some("zones"),
             ));
             return stack_v(children);
@@ -12743,12 +13508,12 @@ fn build_zones_content() -> Component {
     // A static frame placeholder (no live VideoStream) - the live detection
     // socket belongs to the Live view tab; here we only configure zone geometry.
     let zone_summary = if zones.is_empty() {
-        "Brak zdefiniowanych stref".to_string()
+        Tk("tv.no_zones_defined").into()
     } else {
         let inc = zones.iter().filter(|z| z.kind == "include").count();
         let exc = zones.iter().filter(|z| z.kind == "exclude").count();
         let lin = zones.iter().filter(|z| z.kind == "line").count();
-        alloc::format!("{} include · {} exclude · {} linie", inc, exc, lin)
+        tx!("tv.include_exclude", inc = inc, exc = exc, lin = lin)
     };
     let core_zones = host_camera_zones_get(&camera.id).unwrap_or_else(|_| "[]".into());
     let core_zone_count = serde_json::from_str::<JsonValue>(&core_zones)
@@ -12768,22 +13533,29 @@ fn build_zones_content() -> Component {
             params: CborMap::default(),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     let detection_hint = if core_zone_count == 0 {
-        "Brak stref detekcji - analizowany jest CAŁY kadr. Narysuj wielokąt, aby ograniczyć detekcję.".to_string()
+        Tk("tv.no_detection_zones_the_whole_frame_is").into()
     } else {
-        alloc::format!(
-            "{} stref(y) detekcji - pojazdy poza nimi są pomijane przez silnik analityki.",
-            core_zone_count
+        tx!(
+            "tv.detection_vehicles_outside_them_are",
+            count = core_zone_count
         )
     };
     let camera_card = card(
-        Some(&alloc::format!("{} · widok kamery", camera.name)),
+        Some(tx!("tv.camera_view", name = camera.name)),
         vec![
             stack_h(vec![
                 text_styled(&zone_summary, "caption"),
-                button_with_icon("Odśwież kadr", "zone-frame-refresh", "ghost", "refresh"),
+                button_with_icon(
+                    Tk("tv.refresh_frame"),
+                    "zone-frame-refresh",
+                    "ghost",
+                    "refresh",
+                ),
             ]),
             editor,
             text_styled(&detection_hint, "caption"),
@@ -12791,8 +13563,8 @@ fn build_zones_content() -> Component {
     );
 
     let mut right_children = vec![stack_h(vec![
-        heading(4, "Strefy na tej kamerze"),
-        button_with_icon("Nowa strefa", "zone-add-start", "primary", "plus"),
+        heading(4, Tk("tv.zones_on_this_camera")),
+        button_with_icon(Tk("tv.new_zone"), "zone-add-start", "primary", "plus"),
     ])];
     if zone_form_visible {
         right_children.push(build_zone_form());
@@ -12806,8 +13578,8 @@ fn build_zones_content() -> Component {
     }
     if zones.is_empty() {
         right_children.push(empty_state(
-            "Brak stref",
-            Some("Dodaj strefę include/exclude lub linię przekroczenia."),
+            Tk("tv.no_zones"),
+            Some(Tk("tv.add_an_include_exclude_zone_or_a").into()),
             Some("zones"),
         ));
     } else {
@@ -12840,18 +13612,18 @@ fn zone_table_row_value(z: &db::ZoneRow) -> Value {
         (Value::Text("kind".into()), zone_kind_cell(&z.kind)),
         (
             Value::Text("verts".into()),
-            Value::Text(alloc::format!("{} pkt", verts)),
+            Value::Text(tx!("tv.pts", verts = verts).text()),
         ),
     ])
 }
 
 fn build_zones_table() -> Component {
     let columns = vec![
-        model_table_column("name", "Strefa", ColumnRender::Text),
-        model_table_column("kind", "Typ", ColumnRender::Chip),
-        model_table_column("verts", "Wierzchołki", ColumnRender::Text),
+        model_table_column("name", Tk("tv.zone"), ColumnRender::Text),
+        model_table_column("kind", Tk("tv.type"), ColumnRender::Chip),
+        model_table_column("verts", Tk("tv.vertices"), ColumnRender::Text),
     ];
-    let remove_action = button("Usuń", "zone-row-select", "destructive");
+    let remove_action = button(Tk("tv.remove"), "zone-row-select", "destructive");
     TableComp {
         columns,
         rows_path: StatePath::new(vec![PathSegment::Key("zones_rows".into())]),
@@ -12880,24 +13652,31 @@ fn build_zones_table() -> Component {
 /// as a JSON list of `[x, y]` points in 0–100 frame percentages. No fake drawing
 /// canvas - the coordinates are the real persisted geometry.
 fn build_zone_form() -> Component {
-    let fields = card(Some("Nowa strefa"), vec![
-        zone_input("Nazwa", "np. Peron główny", "zone_name"),
-        zone_select("Typ strefy", zone_kind_options(), "zone_kind"),
-        zone_input("Wielokąt [x,y] (0–100%)", "[[15,40],[60,40],[60,85],[15,85]]", "zone_polygon"),
-        text_styled("Współrzędne w procentach kadru. include = obszar detekcji, exclude = obszar ignorowany, line = linia przekroczenia (2 punkty).", "caption"),
-    ]);
+    let fields = card(
+        Some(Tk("tv.new_zone").into()),
+        vec![
+            zone_input(Tk("tv.name"), Tk("tv.e_g_main_platform"), "zone_name"),
+            zone_select(Tk("tv.zone_type"), zone_kind_options(), "zone_kind"),
+            zone_input(
+                Tk("tv.polygon_x_y_0_100"),
+                "[[15,40],[60,40],[60,85],[15,85]]",
+                "zone_polygon",
+            ),
+            text_styled(Tk("tv.coordinates_in_percent_of_the_frame"), "caption"),
+        ],
+    );
     let actions = stack_h(vec![
-        button("Zapisz strefę", "zone-add-submit", "primary"),
-        button("Anuluj", "zone-form-cancel", "ghost"),
+        button(Tk("tv.save_zone"), "zone-add-submit", "primary"),
+        button(Tk("tv.cancel"), "zone-form-cancel", "ghost"),
     ]);
     card(None, vec![fields, actions])
 }
 
 fn zone_kind_options() -> Vec<SelectOption> {
     [
-        ("include", "include - obszar detekcji"),
-        ("exclude", "exclude - obszar ignorowany"),
-        ("line", "line - linia przekroczenia"),
+        ("include", Tk("tv.include_detection_area")),
+        ("exclude", Tk("tv.exclude_ignored_area")),
+        ("line", Tk("tv.line_crossing_line")),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -12911,7 +13690,7 @@ fn zone_kind_options() -> Vec<SelectOption> {
     .collect()
 }
 
-fn zone_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn zone_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -12922,12 +13701,14 @@ fn zone_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
-fn zone_select(label: &str, options: Vec<SelectOption>, field: &str) -> Component {
+fn zone_select(label: impl Into<Txt>, options: Vec<SelectOption>, field: &str) -> Component {
     let mut comp = select(label, options, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -12938,6 +13719,8 @@ fn zone_select(label: &str, options: Vec<SelectOption>, field: &str) -> Componen
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -12953,15 +13736,12 @@ fn build_zone_remove_confirm(zone_id: &str, zones: &[db::ZoneRow]) -> Component 
     params
         .0
         .push(("zone_id".into(), Value::Text(zone_id.into())));
-    let confirm_btn = button_with_params("Usuń", "zone-remove", "destructive", params);
-    let cancel_btn = button("Anuluj", "zone-remove-cancel", "ghost");
+    let confirm_btn = button_with_params(Tk("tv.remove"), "zone-remove", "destructive", params);
+    let cancel_btn = button(Tk("tv.cancel"), "zone-remove-cancel", "ghost");
     card(
         None,
         vec![stack_v(vec![
-            text_styled(
-                &alloc::format!("Usunąć strefę \"{}\"?", name),
-                "body_strong",
-            ),
+            text_styled(&tx!("tv.remove_the_zone", name = name), "body_strong"),
             stack_h(vec![confirm_btn, cancel_btn]),
         ])],
     )
@@ -12974,9 +13754,9 @@ fn build_schedule_card(camera_id: &str) -> Component {
     let grid_data = parse_schedule(db::get_schedule(camera_id).ok().flatten().as_deref());
 
     let legend = stack_h(vec![
-        chip_toned("Profil dzienny", "info"),
-        chip_toned("Profil nocny", "err"),
-        chip_toned("Wyłączone", "muted"),
+        chip_toned(Tk("tv.day_profile"), "info"),
+        chip_toned(Tk("tv.night_profile"), "err"),
+        chip_toned(Tk("tv.disabled"), "muted"),
     ]);
 
     // Header row: empty corner + weekday labels.
@@ -12988,12 +13768,12 @@ fn build_schedule_card(camera_id: &str) -> Component {
 
     for (b, band) in SCHEDULE_BANDS.iter().enumerate() {
         let mut row_cells = vec![text_styled(band, "caption")];
-        for d in 0..SCHEDULE_DAYS.len() {
-            let code = grid_data[b][d].as_str();
+        for (d, cell) in grid_data[b].iter().enumerate().take(SCHEDULE_DAYS.len()) {
+            let code = cell.as_str();
             let (label, tone) = match code {
-                "day" => ("dzień", "info"),
-                "night" => ("noc", "err"),
-                _ => ("-", "muted"),
+                "day" => (Txt::from(Tk("tv.day")), "info"),
+                "night" => (Tk("tv.night").into(), "err"),
+                _ => ("-".into(), "muted"),
             };
             let mut params = CborMap::default();
             params
@@ -13009,7 +13789,7 @@ fn build_schedule_card(camera_id: &str) -> Component {
     }
 
     card_with_icon_action(
-        &alloc::format!("Harmonogram tygodniowy profili"),
+        &tx!("tv.weekly_profile_schedule"),
         "calendar",
         None,
         vec![legend, stack_v_gap("xs", grid_children)],
@@ -13018,7 +13798,7 @@ fn build_schedule_card(camera_id: &str) -> Component {
 
 /// One schedule cell rendered as a small toned button so a click cycles the
 /// profile and the new grid is persisted.
-fn schedule_cell_button(label: &str, tone: &str, params: CborMap) -> Component {
+fn schedule_cell_button(label: impl Into<Txt>, tone: &str, params: CborMap) -> Component {
     let variant = match tone {
         "info" => "primary",
         "err" => "destructive",
@@ -13031,8 +13811,8 @@ fn schedule_cell_button(label: &str, tone: &str, params: CborMap) -> Component {
 fn build_rules_card(camera_id: &str, form_visible: bool) -> Component {
     let rules = db::list_rules(camera_id).unwrap_or_default();
     let mut children = vec![stack_h(vec![
-        heading(4, "Reguły kompozytowe (AND/OR detektorów)"),
-        button_with_icon("Nowa reguła", "rule-add-start", "primary", "plus"),
+        heading(4, Tk("tv.composite_rules_and_or_of_detectors")),
+        button_with_icon(Tk("tv.new_rule"), "rule-add-start", "primary", "plus"),
     ])];
 
     if form_visible {
@@ -13041,8 +13821,8 @@ fn build_rules_card(camera_id: &str, form_visible: bool) -> Component {
 
     if rules.is_empty() {
         children.push(empty_state(
-            "Brak reguł",
-            Some("Dodaj regułę kompozytową łączącą detektory i strefy wyrażeniem AND/OR."),
+            Tk("tv.no_rules"),
+            Some(Tk("tv.add_a_composite_rule_combining_detectors").into()),
             Some("zones"),
         ));
     } else {
@@ -13074,11 +13854,7 @@ fn rule_table_row_value(r: &db::ZoneRow) -> Value {
         (Value::Text("name".into()), Value::Text(r.name.clone())),
         (
             Value::Text("expr".into()),
-            Value::Text(if expr.is_empty() {
-                "-".into()
-            } else {
-                expr
-            }),
+            Value::Text(if expr.is_empty() { "-".into() } else { expr }),
         ),
         (
             Value::Text("action".into()),
@@ -13091,9 +13867,9 @@ fn rule_table_row_value(r: &db::ZoneRow) -> Value {
         (
             Value::Text("enabled".into()),
             if enabled {
-                chip_cell("aktywna", "ok")
+                chip_cell(Tk("tv.active_4"), "ok")
             } else {
-                chip_cell("wyłączona", "muted")
+                chip_cell(Tk("tv.disabled_2"), "muted")
             },
         ),
     ])
@@ -13101,12 +13877,12 @@ fn rule_table_row_value(r: &db::ZoneRow) -> Value {
 
 fn build_rules_table() -> Component {
     let columns = vec![
-        model_table_column("name", "Nazwa", ColumnRender::Text),
-        model_table_column("expr", "Wyrażenie", ColumnRender::Text),
-        model_table_column("action", "Akcja", ColumnRender::Text),
-        model_table_column("enabled", "Aktywna", ColumnRender::Chip),
+        model_table_column("name", Tk("tv.name"), ColumnRender::Text),
+        model_table_column("expr", Tk("tv.expression"), ColumnRender::Text),
+        model_table_column("action", Tk("tv.action"), ColumnRender::Text),
+        model_table_column("enabled", Tk("tv.active_2"), ColumnRender::Chip),
     ];
-    let remove_action = button("Usuń", "rule-row-select", "destructive");
+    let remove_action = button(Tk("tv.remove"), "rule-row-select", "destructive");
     TableComp {
         columns,
         rows_path: StatePath::new(vec![PathSegment::Key("rules_rows".into())]),
@@ -13133,25 +13909,29 @@ fn build_rules_table() -> Component {
 
 fn build_rule_form() -> Component {
     let fields = card(
-        Some("Nowa reguła"),
+        Some(Tk("tv.new_rule").into()),
         vec![
-            rule_input("Nazwa", "np. Bagaż + pusta strefa", "rule_name"),
+            rule_input(Tk("tv.name"), Tk("tv.e_g_luggage_empty_zone"), "rule_name"),
             rule_input(
-                "Wyrażenie",
+                Tk("tv.expression"),
                 "D3.luggage(unowned>90s) AND zone.peron AND not zone.lawka",
                 "rule_expr",
             ),
-            rule_input("Akcja", "np. Alarm krytyczny + SMS", "rule_action"),
+            rule_input(
+                Tk("tv.action"),
+                Tk("tv.e_g_critical_alarm_sms"),
+                "rule_action",
+            ),
         ],
     );
     let actions = stack_h(vec![
-        button("Zapisz regułę", "rule-add-submit", "primary"),
-        button("Anuluj", "rule-form-cancel", "ghost"),
+        button(Tk("tv.save_rule"), "rule-add-submit", "primary"),
+        button(Tk("tv.cancel"), "rule-form-cancel", "ghost"),
     ]);
     card(None, vec![fields, actions])
 }
 
-fn rule_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn rule_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -13162,6 +13942,8 @@ fn rule_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -13237,7 +14019,7 @@ fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
     let camera_id = match with_state(|s| s.zones.selected_camera_id.clone()) {
         Some(c) => c,
         None => {
-            with_state(|s| s.error_message = Some("Najpierw wybierz kamerę.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.select_a_camera_first").into()));
             render_panel("zones");
             return json!({"ok":false});
         }
@@ -13249,7 +14031,7 @@ fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
         .trim()
         .to_string();
     if zones_json.is_empty() {
-        with_state(|s| s.error_message = Some("Edytor nie przekazał stref.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.the_editor_did_not_pass_any_zones").into()));
         render_panel("zones");
         return json!({"ok":false,"error":"empty payload"});
     }
@@ -13269,9 +14051,9 @@ fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.clear_messages();
                 s.success_message = Some(if count == 0 {
-                    "Strefy wyczyszczone - analizowany jest cały kadr.".into()
+                    Tk("tv.zones_cleared_the_whole_frame_is").into()
                 } else {
-                    alloc::format!("Zapisano {} stref(y) detekcji.", count)
+                    tx!("tv.saved_detection", count = count)
                 });
             });
             render_panel("zones");
@@ -13279,7 +14061,7 @@ fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Nie zapisano stref: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.zones_not_saved", error = abi_message(e)))
             });
             render_panel("zones");
             json!({"ok":false})
@@ -13301,13 +14083,15 @@ fn handle_zone_add_submit() -> JsonValue {
     let camera_id = match camera_id {
         Some(c) => c,
         None => {
-            with_state(|s| s.error_message = Some("Najpierw wybierz kamerę.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.select_a_camera_first").into()));
             render_panel("zones");
             return json!({"ok":false});
         }
     };
     if name.is_empty() || name.chars().count() > 80 {
-        with_state(|s| s.error_message = Some("Nazwa strefy musi mieć 1–80 znaków.".into()));
+        with_state(|s| {
+            s.error_message = Some(Tk("tv.the_zone_name_must_be_1_80_characters").into())
+        });
         render_panel("zones");
         return json!({"ok":false,"error":"invalid name"});
     }
@@ -13323,7 +14107,7 @@ fn handle_zone_add_submit() -> JsonValue {
         Some(a) => a,
         None => {
             with_state(|s| {
-                s.error_message = Some("Wielokąt musi być tablicą JSON par [x,y].".into())
+                s.error_message = Some(Tk("tv.the_polygon_must_be_a_json_array_of_x_y").into())
             });
             render_panel("zones");
             return json!({"ok":false,"error":"invalid polygon"});
@@ -13337,9 +14121,9 @@ fn handle_zone_add_submit() -> JsonValue {
     let min_pts = if kind == "line" { 2 } else { 3 };
     if !valid_pts || pts.len() < min_pts {
         with_state(|s| {
-            s.error_message = Some(alloc::format!(
-                "Wielokąt wymaga co najmniej {} prawidłowych punktów [x,y].",
-                min_pts
+            s.error_message = Some(tx!(
+                "tv.the_polygon_requires_at_least_valid_x_y",
+                min_pts = min_pts
             ))
         });
         render_panel("zones");
@@ -13364,14 +14148,14 @@ fn handle_zone_add_submit() -> JsonValue {
             let _ = db::insert_audit(ZONE_ACTOR, "zone_change", &id, "null", &after);
             with_state(|s| {
                 s.zones.zone_form_visible = false;
-                s.success_message = Some(alloc::format!("Strefa zapisana ({}).", id));
+                s.success_message = Some(tx!("tv.zone_saved", id = id));
             });
             render_panel("zones");
             json!({"ok":true,"zone_id":id})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu strefy: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_zone", error = abi_message(e)))
             });
             render_panel("zones");
             json!({"ok":false})
@@ -13401,15 +14185,13 @@ fn handle_zone_remove(params: &JsonValue) -> JsonValue {
             let _ = db::insert_audit(ZONE_ACTOR, "zone_change", &id, &before, "null");
             with_state(|s| {
                 s.zones.zone_pending_remove = None;
-                s.success_message = Some("Strefa usunięta.".into());
+                s.success_message = Some(Tk("tv.zone_removed").into());
             });
             render_panel("zones");
             json!({"ok":true})
         }
         Err(e) => {
-            with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania: {}", abi_message(e)))
-            });
+            with_state(|s| s.error_message = Some(tx!("tv.removal_error", error = abi_message(e))));
             render_panel("zones");
             json!({"ok":false})
         }
@@ -13496,13 +14278,15 @@ fn handle_rule_add_submit() -> JsonValue {
     let camera_id = match camera_id {
         Some(c) => c,
         None => {
-            with_state(|s| s.error_message = Some("Najpierw wybierz kamerę.".into()));
+            with_state(|s| s.error_message = Some(Tk("tv.select_a_camera_first").into()));
             render_panel("zones");
             return json!({"ok":false});
         }
     };
     if name.is_empty() || expr.is_empty() {
-        with_state(|s| s.error_message = Some("Reguła wymaga nazwy i wyrażenia.".into()));
+        with_state(|s| {
+            s.error_message = Some(Tk("tv.a_rule_requires_a_name_and_an_expression").into())
+        });
         render_panel("zones");
         return json!({"ok":false,"error":"missing fields"});
     }
@@ -13512,14 +14296,14 @@ fn handle_rule_add_submit() -> JsonValue {
             let _ = db::insert_audit(ZONE_ACTOR, "zone_change", &id, "null", &cfg);
             with_state(|s| {
                 s.zones.rule_form_visible = false;
-                s.success_message = Some("Reguła zapisana.".into());
+                s.success_message = Some(Tk("tv.rule_saved").into());
             });
             render_panel("zones");
             json!({"ok":true,"rule_id":id})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu reguły: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_rule", error = abi_message(e)))
             });
             render_panel("zones");
             json!({"ok":false})
@@ -13547,14 +14331,12 @@ fn handle_rule_remove(params: &JsonValue) -> JsonValue {
     match db::delete_zone(&id) {
         Ok(_) => {
             let _ = db::insert_audit(ZONE_ACTOR, "zone_change", &id, &before, "null");
-            with_state(|s| s.success_message = Some("Reguła usunięta.".into()));
+            with_state(|s| s.success_message = Some(Tk("tv.rule_removed").into()));
             render_panel("zones");
             json!({"ok":true})
         }
         Err(e) => {
-            with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania: {}", abi_message(e)))
-            });
+            with_state(|s| s.error_message = Some(tx!("tv.removal_error", error = abi_message(e))));
             render_panel("zones");
             json!({"ok":false})
         }
@@ -13564,10 +14346,10 @@ fn handle_rule_remove(params: &JsonValue) -> JsonValue {
 /// Default retention (in days) per risk class. Compliance floor for the audit
 /// log itself is 183 days; these per-class defaults sit above it for the highest
 /// classes and are user-overridable through the retention cards.
-const RETENTION_DEFAULTS: &[(&str, &str, i64)] = &[
-    ("A", "Niskie ryzyko", 730),
-    ("B", "Średnie ryzyko", 365),
-    ("C", "Wysokie ryzyko", 183),
+const RETENTION_DEFAULTS: &[(&str, Tk, i64)] = &[
+    ("A", Tk("tv.low_risk"), 730),
+    ("B", Tk("tv.medium_risk"), 365),
+    ("C", Tk("tv.high_risk"), 183),
 ];
 
 /// Settings key for a class's retention override (e.g. `retention_class_a_days`).
@@ -13595,21 +14377,21 @@ fn build_audit_content() -> Component {
     let chain = db::verify_audit_chain();
     let total = db::count_audit().unwrap_or(0);
     let chain_chip = match &chain {
-        Ok(c) if c.ok => chip_toned_icon("Łańcuch zweryfikowany", "success", "check"),
+        Ok(c) if c.ok => chip_toned_icon(Tk("tv.chain_verified"), "success", "check"),
         Ok(c) => chip_toned_icon(
-            &alloc::format!(
-                "Łańcuch uszkodzony (#{} )",
-                c.first_broken_index.map(|i| i + 1).unwrap_or(0)
+            &tx!(
+                "tv.chain_broken",
+                value = c.first_broken_index.map(|i| i + 1).unwrap_or(0)
             ),
             "critical",
             "alert",
         ),
-        Err(_) => chip_toned_icon("Weryfikacja niedostępna", "warning", "alert"),
+        Err(_) => chip_toned_icon(Tk("tv.verification_unavailable"), "warning", "alert"),
     };
     let header = stack_h(vec![
-        heading(2, "Audyt i RODO"),
+        heading(2, Tk("tv.audit_and_gdpr")),
         chip_toned(
-            &alloc::format!("{} wpisów", total),
+            &tx!("tv.entries_count", total = total),
             if total > 0 { "info" } else { "muted" },
         ),
         chain_chip,
@@ -13628,10 +14410,10 @@ fn build_audit_content() -> Component {
             )
         })
         .collect();
-    let mut retention_children = vec![heading(3, "Retencja per klasa ryzyka")];
+    let mut retention_children = vec![heading(3, Tk("tv.retention_per_risk_class"))];
     retention_children.push(grid(3, retention_cards));
     retention_children.push(text_styled(
-        "Minimalna retencja logu audytu wymagana przez RODO/AI Act to 183 dni.",
+        Tk("tv.the_minimum_audit_log_retention_required"),
         "caption",
     ));
     let retention_section = card(None, retention_children);
@@ -13640,8 +14422,8 @@ fn build_audit_content() -> Component {
     let entries = db::list_audit(200, &query, "", 0, 0).unwrap_or_default();
     let log_body = if entries.is_empty() {
         empty_state(
-            "Brak wpisów audytu",
-            Some("Każda decyzja operatora (np. w Centrum alarmów) zapisuje tu odporny na manipulację wpis hash-chain."),
+            Tk("tv.no_audit_entries"),
+            Some(Tk("tv.every_operator_decision_e_g_in_the_alarm").into()),
             Some("shield"),
         )
     } else {
@@ -13652,17 +14434,17 @@ fn build_audit_content() -> Component {
         stack_v_gap("xs", rows)
     };
     let mut log_children = vec![stack_h(vec![
-        heading(3, "Hash-chain audit log (WORM)"),
+        heading(3, Tk("tv.hash_chain_audit_log_worm")),
         audit_search_input(),
         if query.is_empty() {
             divider()
         } else {
-            button("Wyczyść filtry", "audit-clear-filters", "ghost")
+            button(Tk("tv.clear_filters"), "audit-clear-filters", "ghost")
         },
     ])];
     log_children.push(log_body);
     log_children.push(text_styled(
-        "Każdy wpis łączy się hashem (FNV-1a) z poprzednim - append-only, edycja wiersza zrywa łańcuch.",
+        Tk("tv.every_entry_is_linked_by_hash_fnv_1a_to"),
         "caption",
     ));
     let log_section = card(None, log_children);
@@ -13671,26 +14453,26 @@ fn build_audit_content() -> Component {
     let doc_section = card(
         None,
         vec![
-            heading(3, "Generator dokumentów"),
+            heading(3, Tk("tv.document_generator")),
             grid(
                 3,
                 vec![
                     build_doc_card(
                         "DPIA",
-                        "Data Protection Impact Assessment",
-                        "Szablon RODO art. 35 - deployment, detektory, retencja.",
+                        Tk("tv.data_protection_impact_assessment"),
+                        Tk("tv.gdpr_art_35_template_deployment"),
                         "dpia",
                     ),
                     build_doc_card(
                         "FRIA",
-                        "Fundamental Rights Impact Assessment",
-                        "Szablon AI Act art. 27 - wymagany dla klasy C (high-risk).",
+                        Tk("tv.fundamental_rights_impact_assessment"),
+                        Tk("tv.ai_act_art_27_template_required_for"),
                         "fria",
                     ),
                     build_doc_card(
-                        "Klauzula informacyjna",
-                        "Tabliczka monitoring + AI",
-                        "PDF zgodny z wytycznymi UODO · PL/EN/UA.",
+                        Tk("tv.information_clause"),
+                        Tk("tv.monitoring_ai_sign"),
+                        Tk("tv.pdf_compliant_with_the_uodo_guidelines"),
                         "signage",
                     ),
                 ],
@@ -13709,7 +14491,7 @@ fn build_audit_content() -> Component {
 
 /// One retention card: class badge, label, day count, and either an "Edytuj"
 /// button or (when in edit mode) a bound number input + Zapisz/Anuluj.
-fn build_retention_card(class: &str, label: &str, days: i64, editing: bool) -> Component {
+fn build_retention_card(class: &str, label: impl Into<Txt>, days: i64, editing: bool) -> Component {
     let tone = match class {
         "A" => "success",
         "B" => "warning",
@@ -13723,12 +14505,17 @@ fn build_retention_card(class: &str, label: &str, days: i64, editing: bool) -> C
     let body: Component = if editing {
         let mut params = CborMap::default();
         params.0.push(("class".into(), Value::Text(class.into())));
-        let save = button_with_params("Zapisz", "audit-retention-save", "primary", params);
+        let save = button_with_params(Tk("tv.save"), "audit-retention-save", "primary", params);
         let mut cancel_params = CborMap::default();
         cancel_params
             .0
             .push(("class".into(), Value::Text(class.into())));
-        let cancel = button_with_params("Anuluj", "audit-retention-cancel", "ghost", cancel_params);
+        let cancel = button_with_params(
+            Tk("tv.cancel"),
+            "audit-retention-cancel",
+            "ghost",
+            cancel_params,
+        );
         stack_v_gap(
             "xs",
             vec![
@@ -13742,8 +14529,8 @@ fn build_retention_card(class: &str, label: &str, days: i64, editing: bool) -> C
         stack_v_gap(
             "xs",
             vec![
-                heading(2, &alloc::format!("{} dni", days)),
-                button_with_params("Edytuj", "audit-retention-edit", "ghost", params),
+                heading(2, &tx!("tv.days_count", days = days)),
+                button_with_params(Tk("tv.edit"), "audit-retention-edit", "ghost", params),
             ],
         )
     };
@@ -13758,8 +14545,8 @@ fn retention_input(class: &str) -> Component {
     let mut comp = Input {
         r#type: InputType::Number,
         bind_path: StatePath::new(vec![PathSegment::Key(key.clone())]),
-        placeholder: Some(lit("dni")),
-        label: Some(lit("Retencja (dni, min. 183)")),
+        placeholder: Some(lit(Tk("tv.days"))),
+        label: Some(lit(Tk("tv.retention_days_min_183"))),
         hint: None,
         leading_icon: None,
         trailing_icon: None,
@@ -13788,6 +14575,8 @@ fn retention_input(class: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -13803,7 +14592,11 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
         .0
         .push(("id".into(), Value::Text(e.id.clone())));
     let toggle = button_with_params(
-        if expanded { "Zwiń" } else { "Szczegóły" },
+        if expanded {
+            Tk("tv.collapse")
+        } else {
+            Tk("tv.details")
+        },
         "audit-row-expand",
         "ghost",
         expand_params,
@@ -13811,7 +14604,7 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
     let head = stack_h_gap(
         "xs",
         vec![
-            text_styled(&format_alarm_datetime(e.ts), "mono"),
+            text_styled(format_alarm_datetime(e.ts), "mono"),
             text_styled(
                 if e.actor.is_empty() {
                     "system"
@@ -13821,8 +14614,8 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
                 "body_strong",
             ),
             action_chip,
-            text_styled(&audit_target_label(e), "caption"),
-            text_styled(&truncate_hash(&e.hash), "mono"),
+            text_styled(audit_target_label(e), "caption"),
+            text_styled(truncate_hash(&e.hash), "mono"),
             toggle,
         ],
     );
@@ -13831,27 +14624,23 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
     if expanded {
         children.push(divider());
         children.push(key_value(vec![
-            ("Cel", e.target.as_str()),
-            ("Hash", e.hash.as_str()),
+            (Tk("tv.target").into(), e.target.as_str().into()),
+            (Tk("tv.hash").into(), e.hash.as_str().into()),
             (
-                "Poprzedni hash",
+                Tk("tv.previous_hash").into(),
                 if e.prev_hash.is_empty() {
-                    "(genesis)"
+                    Tk("tv.genesis").into()
                 } else {
-                    e.prev_hash.as_str()
+                    e.prev_hash.as_str().into()
                 },
             ),
         ]));
-        children.push(text_styled("Przed:", "overline"));
+        children.push(text_styled(Tk("tv.before"), "overline"));
         children.push(text_styled(
-            if e.before.is_empty() {
-                "-"
-            } else {
-                &e.before
-            },
+            if e.before.is_empty() { "-" } else { &e.before },
             "code",
         ));
-        children.push(text_styled("Po:", "overline"));
+        children.push(text_styled(Tk("tv.after"), "overline"));
         children.push(text_styled(
             if e.after.is_empty() { "-" } else { &e.after },
             "code",
@@ -13892,13 +14681,13 @@ fn audit_action_tone(action: &str) -> &'static str {
 
 /// Friendly target label for the collapsed row: short id when the target looks
 /// like a generated id, otherwise the raw target.
-fn audit_target_label(e: &db::AuditRow) -> String {
+fn audit_target_label(e: &db::AuditRow) -> Txt {
     if e.target.is_empty() {
         "-".into()
     } else if e.target.contains('-') {
-        alloc::format!("cel: {}", short_id(&e.target))
+        tx!("tv.target_2", short_id = short_id(&e.target))
     } else {
-        alloc::format!("cel: {}", e.target)
+        tx!("tv.target_3", target = e.target)
     }
 }
 
@@ -13918,7 +14707,7 @@ fn audit_search_input() -> Component {
     let mut comp = Input {
         r#type: InputType::Search,
         bind_path: StatePath::new(vec![PathSegment::Key("audit_search".into())]),
-        placeholder: Some(lit("Filtruj po operatorze lub akcji...")),
+        placeholder: Some(lit(Tk("tv.filter_by_operator_or_action"))),
         label: None,
         hint: None,
         leading_icon: Some(icon_named(parse_icon_name("search"))),
@@ -13948,14 +14737,21 @@ fn audit_search_input() -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
-    with_a11y_label(comp, "Filtruj audyt")
+    with_a11y_label(comp, Tk("tv.filter_audit"))
 }
 
 /// One document-generator card (DPIA/FRIA/signage). The generate button is a
 /// placeholder action surfaced through a toast until a backend generator exists.
-fn build_doc_card(title: &str, subtitle: &str, desc: &str, kind: &str) -> Component {
+fn build_doc_card(
+    title: impl Into<Txt>,
+    subtitle: impl Into<Txt>,
+    desc: impl Into<Txt>,
+    kind: &str,
+) -> Component {
     let mut params = CborMap::default();
     params.0.push(("kind".into(), Value::Text(kind.into())));
     card(
@@ -13969,7 +14765,7 @@ fn build_doc_card(title: &str, subtitle: &str, desc: &str, kind: &str) -> Compon
                 ],
             ),
             text_styled(desc, "caption"),
-            button_with_params("Generuj", "audit-doc-generate", "primary", params),
+            button_with_params(Tk("tv.generate"), "audit-doc-generate", "primary", params),
         ],
     )
 }
@@ -14040,9 +14836,9 @@ fn save_evidence_recipients(recipients: &[EvidenceRecipient]) -> Result<(), AbiE
 /// the package as issued/signed (ok), an empty one is still pending (warn).
 fn evidence_status_cell(signed_by: &str) -> Value {
     if signed_by.trim().is_empty() {
-        chip_cell("oczekuje", "warn")
+        chip_cell(Tk("tv.pending_2"), "warn")
     } else {
-        chip_cell("wydana", "ok")
+        chip_cell(Tk("tv.issued"), "ok")
     }
 }
 
@@ -14088,7 +14884,7 @@ fn evidence_table_row_value(e: &db::EvidenceRow) -> Value {
     Value::Map(entries)
 }
 
-fn evidence_table_column(id: &str, header: &str, render: ColumnRender) -> TableColumn {
+fn evidence_table_column(id: &str, header: impl Into<Txt>, render: ColumnRender) -> TableColumn {
     TableColumn {
         id: id.into(),
         header: lit(header),
@@ -14100,6 +14896,7 @@ fn evidence_table_column(id: &str, header: &str, render: ColumnRender) -> TableC
         sortable: true,
         hidden_by_default: false,
         sticky_left: false,
+        template_id: None,
     }
 }
 
@@ -14107,16 +14904,16 @@ fn evidence_table_column(id: &str, header: &str, render: ColumnRender) -> TableC
 /// per-row Pobierz/Weryfikuj/Usuń actions wired to the dispatch handlers.
 fn build_evidence_table() -> Component {
     let columns = vec![
-        evidence_table_column("package_ref", "Paczka", ColumnRender::Text),
-        evidence_table_column("incident", "Incydent", ColumnRender::Text),
-        evidence_table_column("camera", "Kamera", ColumnRender::Text),
-        evidence_table_column("status", "Status", ColumnRender::Chip),
-        evidence_table_column("recipient", "Odbiorca", ColumnRender::Text),
-        evidence_table_column("created", "Utworzono", ColumnRender::Text),
+        evidence_table_column("package_ref", Tk("tv.package"), ColumnRender::Text),
+        evidence_table_column("incident", Tk("tv.incident"), ColumnRender::Text),
+        evidence_table_column("camera", Tk("tv.camera"), ColumnRender::Text),
+        evidence_table_column("status", Tk("tv.status"), ColumnRender::Chip),
+        evidence_table_column("recipient", Tk("tv.recipient"), ColumnRender::Text),
+        evidence_table_column("created", Tk("tv.created"), ColumnRender::Text),
     ];
-    let download_action = button("Pobierz", "evidence-download", "secondary");
-    let verify_action = button("Weryfikuj", "evidence-verify", "ghost");
-    let remove_action = button("Usuń", "evidence-row-select", "destructive");
+    let download_action = button(Tk("tv.download"), "evidence-download", "secondary");
+    let verify_action = button(Tk("tv.verify"), "evidence-verify", "ghost");
+    let remove_action = button(Tk("tv.remove"), "evidence-row-select", "destructive");
     TableComp {
         columns,
         rows_path: StatePath::new(vec![PathSegment::Key("evidence_rows".into())]),
@@ -14145,11 +14942,11 @@ fn build_evidence_table() -> Component {
 /// with a per-row Usuń action keyed by recipient name.
 fn build_recipients_table() -> Component {
     let columns = vec![
-        evidence_table_column("name", "Organ", ColumnRender::Text),
-        evidence_table_column("key", "Klucz publiczny", ColumnRender::Text),
-        evidence_table_column("active", "Aktywny", ColumnRender::Chip),
+        evidence_table_column("name", Tk("tv.authority"), ColumnRender::Text),
+        evidence_table_column("key", Tk("tv.public_key"), ColumnRender::Text),
+        evidence_table_column("active", Tk("tv.active"), ColumnRender::Chip),
     ];
-    let remove_action = button("Usuń", "evidence-recipient-remove", "destructive");
+    let remove_action = button(Tk("tv.remove"), "evidence-recipient-remove", "destructive");
     TableComp {
         columns,
         rows_path: StatePath::new(vec![PathSegment::Key("recipients_rows".into())]),
@@ -14188,13 +14985,16 @@ fn recipient_table_row_value(r: &EvidenceRecipient) -> Value {
         ),
         (Value::Text("name".into()), Value::Text(r.name.clone())),
         (Value::Text("key".into()), Value::Text(key)),
-        (Value::Text("active".into()), chip_cell("aktywny", "ok")),
+        (
+            Value::Text("active".into()),
+            chip_cell(Tk("tv.active_3"), "ok"),
+        ),
     ];
     Value::Map(entries)
 }
 
 /// Evidence form text input bound to a store key, mirrored to backend on change.
-fn evidence_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn evidence_input(label: impl Into<Txt>, placeholder: impl Into<Txt>, field: &str) -> Component {
     let mut comp = input(label, placeholder, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -14205,13 +15005,15 @@ fn evidence_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
 /// Evidence form select bound to a store key, mirrored to backend on change.
-fn evidence_select(label: &str, options: Vec<SelectOption>, field: &str) -> Component {
+fn evidence_select(label: impl Into<Txt>, options: Vec<SelectOption>, field: &str) -> Component {
     let mut comp = select(label, options, field);
     let mut params = CborMap::default();
     params.0.push(("field".into(), Value::Text(field.into())));
@@ -14222,6 +15024,8 @@ fn evidence_select(label: &str, options: Vec<SelectOption>, field: &str) -> Comp
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -14237,7 +15041,7 @@ fn build_evidence_package_form(
     // operator must consciously pick a source incident.
     let mut alarm_opts: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text("".into()),
-        label: lit("- wybierz alarm źródłowy -"),
+        label: lit(Tk("tv.select_a_source_alarm")),
         icon: None,
         disabled: false,
         group_id: None,
@@ -14266,7 +15070,7 @@ fn build_evidence_package_form(
 
     let mut recipient_opts: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text("".into()),
-        label: lit("- odbiorca (opcjonalnie) -"),
+        label: lit(Tk("tv.recipient_optional")),
         icon: None,
         disabled: false,
         group_id: None,
@@ -14284,19 +15088,23 @@ fn build_evidence_package_form(
     }
 
     let mut fields_children = vec![
-        evidence_select("Alarm źródłowy", alarm_opts, "evidence_alarm"),
-        evidence_select("Uprawniony odbiorca", recipient_opts, "evidence_recipient"),
+        evidence_select(Tk("tv.source_alarm"), alarm_opts, "evidence_alarm"),
+        evidence_select(
+            Tk("tv.authorized_recipient"),
+            recipient_opts,
+            "evidence_recipient",
+        ),
     ];
     if alarms.is_empty() {
         fields_children.push(text_styled(
-            "Brak alarmów źródłowych - wygeneruj alarm w Centrum alarmów, aby utworzyć paczkę.",
+            Tk("tv.no_source_alarms_generate_an_alarm_in"),
             "caption",
         ));
     }
-    let fields = card(Some("Dane paczki dowodowej"), fields_children);
+    let fields = card(Some(Tk("tv.evidence_package_data").into()), fields_children);
     let actions = stack_h(vec![
-        button("Zapisz pakiet", "evidence-create", "primary"),
-        button("Anuluj", "evidence-form-cancel", "ghost"),
+        button(Tk("tv.save_package"), "evidence-create", "primary"),
+        button(Tk("tv.cancel"), "evidence-form-cancel", "ghost"),
     ]);
     card(None, vec![fields, actions])
 }
@@ -14305,23 +15113,23 @@ fn build_evidence_package_form(
 /// persisted into the recipients settings list.
 fn build_recipient_form() -> Component {
     let fields = card(
-        Some("Nowy uprawniony odbiorca"),
+        Some(Tk("tv.new_authorized_recipient").into()),
         vec![
             evidence_input(
-                "Organ",
-                "np. Prokuratura Rejonowa Warszawa-Mokotów",
+                Tk("tv.authority"),
+                Tk("tv.e_g_district_prosecutor_s_office_warsaw"),
                 "evidence_recipient_name",
             ),
             evidence_input(
-                "Klucz publiczny (opcjonalnie)",
-                "np. PGP 4F2A...8E91",
+                Tk("tv.public_key_optional"),
+                Tk("tv.e_g_pgp_4f2a_8e91"),
                 "evidence_recipient_key",
             ),
         ],
     );
     let actions = stack_h(vec![
-        button("Zapisz odbiorcę", "evidence-recipient-add", "primary"),
-        button("Anuluj", "evidence-recipient-cancel", "ghost"),
+        button(Tk("tv.save_recipient"), "evidence-recipient-add", "primary"),
+        button(Tk("tv.cancel"), "evidence-recipient-cancel", "ghost"),
     ]);
     card(None, vec![fields, actions])
 }
@@ -14337,13 +15145,19 @@ fn build_evidence_remove_confirm(evidence_id: &str, packages: &[db::EvidenceRow]
     params
         .0
         .push(("evidence_id".into(), Value::Text(evidence_id.into())));
-    let confirm_btn = button_with_params("Usuń", "evidence-remove", "destructive", params);
-    let cancel_btn = button("Anuluj", "evidence-remove-cancel", "ghost");
-    card(None, vec![stack_v(vec![
-        text_styled(&alloc::format!("Usunąć paczkę dowodową \"{}\"?", label), "body_strong"),
-        text("Usuwa wyłącznie rekord metadanych - nie ma podpisanego artefaktu kryptograficznego do skasowania."),
-        stack_h(vec![confirm_btn, cancel_btn]),
-    ])])
+    let confirm_btn = button_with_params(Tk("tv.remove"), "evidence-remove", "destructive", params);
+    let cancel_btn = button(Tk("tv.cancel"), "evidence-remove-cancel", "ghost");
+    card(
+        None,
+        vec![stack_v(vec![
+            text_styled(
+                &tx!("tv.remove_the_evidence_package", label = label),
+                "body_strong",
+            ),
+            text(Tk("tv.removes_only_the_metadata_record_there")),
+            stack_h(vec![confirm_btn, cancel_btn]),
+        ])],
+    )
 }
 
 fn build_evidence_content() -> Component {
@@ -14358,37 +15172,44 @@ fn build_evidence_content() -> Component {
     let mut children = vec![messages];
 
     let toolbar = stack_h(vec![
-        heading(2, "Eksport dowodowy"),
+        heading(2, Tk("tv.evidence_export")),
         button_with_icon(
-            "Dodaj odbiorcę",
+            Tk("tv.add_recipient"),
             "evidence-recipient-add-show",
             "secondary",
             "plus",
         ),
-        button_with_icon("Utwórz pakiet dowodowy", "evidence-new", "primary", "plus"),
+        button_with_icon(
+            Tk("tv.create_evidence_package"),
+            "evidence-new",
+            "primary",
+            "plus",
+        ),
     ]);
     children.push(toolbar);
 
     // Trust-chain header strip (placeholders per mockup - honest about the
     // absence of a real HSM/TSA backend).
-    children.push(card(None, vec![
-        stack_h(vec![
-            heading(4, "Łańcuch zaufania"),
-            chip_toned_icon("Brak modułu HSM/TSA", "warning", "key"),
-        ]),
-        text_styled(
-            "Rekordy metadanych (kto/co/kiedy/odbiorca) są realne i trwałe. Podpis HSM (ed25519), \
-             znacznik czasu TSA (RFC 3161) i eksport plikowy wymagają skonfigurowanego modułu - brak backendu.",
-            "caption",
-        ),
-    ]));
+    children.push(card(
+        None,
+        vec![
+            stack_h(vec![
+                heading(4, Tk("tv.chain_of_trust")),
+                chip_toned_icon(Tk("tv.no_hsm_tsa_module"), "warning", "key"),
+            ]),
+            text_styled(Tk("tv.metadata_records_who_what_when_recipient"), "caption"),
+        ],
+    ));
 
     // A DB/permission error must never be masked as "no packages".
     let packages = match db::list_evidence() {
         Ok(p) => p,
         Err(e) => {
             children.push(alert(
-                &alloc::format!("Nie udało się pobrać paczek dowodowych: {}", abi_message(e)),
+                &tx!(
+                    "tv.could_not_fetch_evidence_packages",
+                    error = abi_message(e)
+                ),
                 "critical",
             ));
             return stack_v(children);
@@ -14399,9 +15220,9 @@ fn build_evidence_content() -> Component {
 
     // Recipients section (left of the mockup grid).
     let mut recipients_children = vec![stack_h(vec![
-        heading(3, "Uprawnieni odbiorcy"),
+        heading(3, Tk("tv.authorized_recipients")),
         chip_toned(
-            &alloc::format!("{}", recipients.len()),
+            alloc::format!("{}", recipients.len()),
             if recipients.is_empty() {
                 "muted"
             } else {
@@ -14414,8 +15235,8 @@ fn build_evidence_content() -> Component {
     }
     if recipients.is_empty() {
         recipients_children.push(empty_state(
-            "Brak odbiorców",
-            Some("Dodaj uprawniony organ (np. prokuratura, sąd), aby kierować do niego paczki dowodowe."),
+            Tk("tv.no_recipients"),
+            Some(Tk("tv.add_an_authorized_authority_e_g").into()),
             Some("users"),
         ));
     } else {
@@ -14443,16 +15264,16 @@ fn build_evidence_content() -> Component {
 
     // Evidence package list.
     let mut packages_children = vec![stack_h(vec![
-        heading(3, "Paczki dowodowe"),
+        heading(3, Tk("tv.evidence_packages")),
         chip_toned(
-            &alloc::format!("{}", packages.len()),
+            alloc::format!("{}", packages.len()),
             if packages.is_empty() { "muted" } else { "info" },
         ),
     ])];
     if packages.is_empty() {
         packages_children.push(empty_state(
-            "Brak paczek dowodowych",
-            Some("Utwórz pakiet dowodowy z alarmu źródłowego - rekord metadanych zostanie trwale zapisany."),
+            Tk("tv.no_evidence_packages"),
+            Some(Tk("tv.create_an_evidence_package_from_a_source").into()),
             Some("package"),
         ));
     } else {
@@ -14538,7 +15359,7 @@ fn handle_evidence_create() -> JsonValue {
 
     if alarm_id.is_empty() {
         with_state(|s| {
-            s.error_message = Some("Wybierz alarm źródłowy dla paczki dowodowej.".into())
+            s.error_message = Some(Tk("tv.select_a_source_alarm_for_the_evidence").into())
         });
         render_panel("evidence");
         return json!({"ok":false,"error":"no alarm"});
@@ -14547,13 +15368,15 @@ fn handle_evidence_create() -> JsonValue {
     match db::get_alarm(&alarm_id) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            with_state(|s| s.error_message = Some("Wybrany alarm źródłowy nie istnieje.".into()));
+            with_state(|s| {
+                s.error_message = Some(Tk("tv.the_selected_source_alarm_does_not_exist").into())
+            });
             render_panel("evidence");
             return json!({"ok":false,"error":"alarm not found"});
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd odczytu alarmu: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_reading_the_alarm", error = abi_message(e)))
             });
             render_panel("evidence");
             return json!({"ok":false,"error":alloc::format!("{}",e)});
@@ -14586,9 +15409,9 @@ fn handle_evidence_create() -> JsonValue {
             with_state(|s| {
                 s.evidence.package_form_visible = false;
                 s.evidence.reset_package_form();
-                s.success_message = Some(alloc::format!(
-                    "Pakiet dowodowy utworzony ({}).",
-                    package_ref
+                s.success_message = Some(tx!(
+                    "tv.evidence_package_created",
+                    package_ref = package_ref
                 ));
             });
             render_panel("evidence");
@@ -14596,7 +15419,7 @@ fn handle_evidence_create() -> JsonValue {
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu paczki: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_package", error = abi_message(e)))
             });
             render_panel("evidence");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -14640,9 +15463,9 @@ fn handle_evidence_remove(params: &JsonValue) -> JsonValue {
             );
             with_state(|s| {
                 s.evidence.pending_remove = None;
-                s.success_message = Some(alloc::format!(
-                    "Paczka dowodowa usunięta ({}).",
-                    package_ref
+                s.success_message = Some(tx!(
+                    "tv.evidence_package_removed",
+                    package_ref = package_ref
                 ));
             });
             render_panel("evidence");
@@ -14651,14 +15474,14 @@ fn handle_evidence_remove(params: &JsonValue) -> JsonValue {
         Ok(_) => {
             with_state(|s| {
                 s.evidence.pending_remove = None;
-                s.error_message = Some("Paczka nie istnieje.".into());
+                s.error_message = Some(Tk("tv.the_package_does_not_exist").into());
             });
             render_panel("evidence");
             json!({"ok":false,"error":"not found"})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd usuwania paczki: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_removing_the_package", error = abi_message(e)))
             });
             render_panel("evidence");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -14677,7 +15500,7 @@ fn handle_evidence_recipient_add() -> JsonValue {
     });
     with_state(|s| s.clear_messages());
     if name.is_empty() || name.chars().count() > 120 {
-        with_state(|s| s.error_message = Some("Nazwa organu musi mieć 1–120 znaków.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.the_authority_name_must_be_1_120").into()));
         render_panel("evidence");
         return json!({"ok":false,"error":"invalid name"});
     }
@@ -14686,7 +15509,7 @@ fn handle_evidence_recipient_add() -> JsonValue {
         .iter()
         .any(|r| r.name.eq_ignore_ascii_case(&name))
     {
-        with_state(|s| s.error_message = Some("Taki odbiorca już istnieje.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.this_recipient_already_exists").into()));
         render_panel("evidence");
         return json!({"ok":false,"error":"duplicate"});
     }
@@ -14706,14 +15529,14 @@ fn handle_evidence_recipient_add() -> JsonValue {
             with_state(|s| {
                 s.evidence.recipient_form_visible = false;
                 s.evidence.reset_recipient_form();
-                s.success_message = Some(alloc::format!("Dodano odbiorcę: {}.", name));
+                s.success_message = Some(tx!("tv.recipient_added", name = name));
             });
             render_panel("evidence");
             json!({"ok":true})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu odbiorcy: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_the_recipient", error = abi_message(e)))
             });
             render_panel("evidence");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -14740,7 +15563,7 @@ fn handle_evidence_recipient_remove(params: &JsonValue) -> JsonValue {
     let before = recipients.len();
     recipients.retain(|r| !r.name.eq_ignore_ascii_case(&name));
     if recipients.len() == before {
-        with_state(|s| s.error_message = Some("Odbiorca nie istnieje.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.the_recipient_does_not_exist").into()));
         render_panel("evidence");
         return json!({"ok":false,"error":"not found"});
     }
@@ -14753,15 +15576,13 @@ fn handle_evidence_recipient_remove(params: &JsonValue) -> JsonValue {
                 &json!({"recipient": name}).to_string(),
                 "null",
             );
-            with_state(|s| {
-                s.success_message = Some(alloc::format!("Usunięto odbiorcę: {}.", name))
-            });
+            with_state(|s| s.success_message = Some(tx!("tv.recipient_removed", name = name)));
             render_panel("evidence");
             json!({"ok":true})
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu odbiorców: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_recipients", error = abi_message(e)))
             });
             render_panel("evidence");
             json!({"ok":false,"error":alloc::format!("{}",e)})
@@ -14786,15 +15607,15 @@ enum SettingKind {
 /// settings table via db::get_setting / db::set_setting under `key`.
 struct SettingField {
     key: &'static str,
-    label: &'static str,
+    label: Tk,
     kind: SettingKind,
     default: &'static str,
-    options: &'static [(&'static str, &'static str)],
+    options: &'static [(&'static str, Tk)],
 }
 
 const fn sf(
     key: &'static str,
-    label: &'static str,
+    label: Tk,
     kind: SettingKind,
     default: &'static str,
 ) -> SettingField {
@@ -14809,9 +15630,9 @@ const fn sf(
 
 const fn sf_select(
     key: &'static str,
-    label: &'static str,
+    label: Tk,
     default: &'static str,
-    options: &'static [(&'static str, &'static str)],
+    options: &'static [(&'static str, Tk)],
 ) -> SettingField {
     SettingField {
         key,
@@ -14822,32 +15643,35 @@ const fn sf_select(
     }
 }
 
-const INFERENCE_BACKENDS: &[(&str, &str)] = &[
-    ("tensorrt", "TensorRT 9.x (GPU)"),
-    ("openvino", "OpenVINO (CPU/iGPU)"),
-    ("onnx", "ONNX Runtime (CPU fallback)"),
+const INFERENCE_BACKENDS: &[(&str, Tk)] = &[
+    ("tensorrt", Tk("tv.tensorrt_9_x_gpu")),
+    ("openvino", Tk("tv.openvino_cpu_igpu")),
+    ("onnx", Tk("tv.onnx_runtime_cpu_fallback")),
 ];
 
-const BACKPRESSURE_POLICIES: &[(&str, &str)] = &[
-    ("drop_frame", "Drop frame (preferowane dla Tier 2)"),
-    ("queue", "Kolejkuj klatki (Tier 0/1)"),
-    ("block", "Blokuj producenta"),
+const BACKPRESSURE_POLICIES: &[(&str, Tk)] = &[
+    ("drop_frame", Tk("tv.drop_frame_preferred_for_tier_2")),
+    ("queue", Tk("tv.queue_frames_tier_0_1")),
+    ("block", Tk("tv.block_the_producer")),
 ];
 
-const HSM_DEVICES: &[(&str, &str)] = &[("yubihsm2", "Yubikey HSM2"), ("softhsm", "SoftHSM (dev)")];
-
-const ANCHORING_MODES: &[(&str, &str)] = &[
-    ("disabled", "Wyłączone"),
-    ("ots_btc", "BTC mainnet (OpenTimestamps)"),
+const HSM_DEVICES: &[(&str, Tk)] = &[
+    ("yubihsm2", Tk("tv.yubikey_hsm2")),
+    ("softhsm", Tk("tv.softhsm_dev")),
 ];
 
-const LEGAL_PROFILES: &[(&str, &str)] = &[
-    ("commercial_private", "Komercja prywatna (D4 zablokowany)"),
-    ("public_transport", "Transport publiczny - operator"),
-    ("airport_station", "Lotnisko / dworzec - operator"),
+const ANCHORING_MODES: &[(&str, Tk)] = &[
+    ("disabled", Tk("tv.disabled")),
+    ("ots_btc", Tk("tv.btc_mainnet_opentimestamps")),
+];
+
+const LEGAL_PROFILES: &[(&str, Tk)] = &[
+    ("commercial_private", Tk("tv.private_commercial_d4_blocked")),
+    ("public_transport", Tk("tv.public_transport_operator")),
+    ("airport_station", Tk("tv.airport_station_operator")),
     (
         "authorized_services",
-        "Służby uprawnione (wymaga manifestu)",
+        Tk("tv.authorized_services_requires_a_manifest"),
     ),
 ];
 
@@ -14855,43 +15679,43 @@ const LEGAL_PROFILES: &[(&str, &str)] = &[
 const STORAGE_FIELDS: &[SettingField] = &[
     sf(
         "storage_recordings_dir",
-        "Lokalizacja nagrań",
+        Tk("tv.recordings_location"),
         SettingKind::Text,
         "/mnt/tentavision/recordings",
     ),
     sf(
         "storage_disk_limit",
-        "Limit dyskowy",
+        Tk("tv.disk_limit"),
         SettingKind::Text,
         "4 TB",
     ),
     sf(
         "storage_vector_index_dir",
-        "Lokalizacja indeksu wektorów",
+        Tk("tv.vector_index_location"),
         SettingKind::Text,
         "/mnt/tentavision/qdrant",
     ),
     sf(
         "storage_worm_bucket",
-        "WORM bucket (S3-immutable)",
+        Tk("tv.worm_bucket_s3_immutable"),
         SettingKind::Text,
         "s3://tentavision-worm/audit",
     ),
     sf(
         "storage_retention_a_days",
-        "Retencja klasa A (dni)",
+        Tk("tv.retention_class_a_days"),
         SettingKind::Number,
         "30",
     ),
     sf(
         "storage_retention_b_days",
-        "Retencja klasa B (dni)",
+        Tk("tv.retention_class_b_days"),
         SettingKind::Number,
         "14",
     ),
     sf(
         "storage_retention_c_days",
-        "Retencja klasa C (dni)",
+        Tk("tv.retention_class_c_days"),
         SettingKind::Number,
         "7",
     ),
@@ -14899,34 +15723,39 @@ const STORAGE_FIELDS: &[SettingField] = &[
 
 /// Inference runtime section.
 const RUNTIME_FIELDS: &[SettingField] = &[
-    sf_select("runtime_backend", "Backend", "tensorrt", INFERENCE_BACKENDS),
+    sf_select(
+        "runtime_backend",
+        Tk("tv.backend"),
+        "tensorrt",
+        INFERENCE_BACKENDS,
+    ),
     sf(
         "runtime_max_concurrent_models",
-        "Maks. równoczesnych modeli",
+        Tk("tv.max_concurrent_models"),
         SettingKind::Number,
         "6",
     ),
     sf_select(
         "runtime_backpressure",
-        "Backpressure policy",
+        Tk("tv.backpressure_policy"),
         "drop_frame",
         BACKPRESSURE_POLICIES,
     ),
     sf(
         "runtime_batch_size",
-        "Rozmiar batcha",
+        Tk("tv.batch_size"),
         SettingKind::Number,
         "8",
     ),
     sf(
         "runtime_warmup_enabled",
-        "Model warmup (200 inferencji)",
+        Tk("tv.model_warmup_200_inferences"),
         SettingKind::Toggle,
         "1",
     ),
     sf(
         "runtime_hot_reload_enabled",
-        "Hot reload (A/B shadow, rollback < 60s)",
+        Tk("tv.hot_reload_a_b_shadow_rollback_60s"),
         SettingKind::Toggle,
         "1",
     ),
@@ -14936,51 +15765,61 @@ const RUNTIME_FIELDS: &[SettingField] = &[
 const NOTIFY_FIELDS: &[SettingField] = &[
     sf(
         "notify_webhook_enabled",
-        "Webhook → flow-engine",
+        Tk("tv.webhook_flow_engine"),
         SettingKind::Toggle,
         "1",
     ),
     sf(
         "notify_webhook_url",
-        "Webhook URL",
+        Tk("tv.webhook_url"),
         SettingKind::Secret,
         "https://flow.tentaflow.local/hook/tentavision",
     ),
     sf(
         "notify_sms_enabled",
-        "SMS (Twilio)",
+        Tk("tv.sms_twilio"),
         SettingKind::Toggle,
         "0",
     ),
-    sf("notify_sms_target", "SMS numer", SettingKind::Secret, ""),
+    sf(
+        "notify_sms_target",
+        Tk("tv.sms_number"),
+        SettingKind::Secret,
+        "",
+    ),
     sf(
         "notify_email_enabled",
-        "Email (alarmy krytyczne)",
+        Tk("tv.email_critical_alarms"),
         SettingKind::Toggle,
         "1",
     ),
     sf(
         "notify_email_target",
-        "Email odbiorcy",
+        Tk("tv.recipient_email"),
         SettingKind::Text,
         "dyspozytor@depo-warszawa.pl",
     ),
-    sf("notify_slack_enabled", "Slack", SettingKind::Toggle, "0"),
+    sf(
+        "notify_slack_enabled",
+        Tk("tv.slack"),
+        SettingKind::Toggle,
+        "0",
+    ),
     sf(
         "notify_slack_channel",
-        "Slack channel",
+        Tk("tv.slack_channel"),
         SettingKind::Text,
         "#tentavision-alerts",
     ),
     sf(
         "notify_webpush_enabled",
-        "Web push (operator)",
+        Tk("tv.web_push_operator"),
         SettingKind::Toggle,
         "1",
     ),
     sf(
         "notify_quiet_hours_enabled",
-        "Wyciszanie nocne 22:00–06:00",
+        Tk("tv.night_mute_22_00_06_00"),
         SettingKind::Toggle,
         "0",
     ),
@@ -14990,26 +15829,31 @@ const NOTIFY_FIELDS: &[SettingField] = &[
 const LICENSE_FIELDS: &[SettingField] = &[
     sf(
         "license_pro_key",
-        "TentaVision Pro license",
+        Tk("tv.tentavision_pro_license"),
         SettingKind::Secret,
         "",
     ),
-    sf_select("license_hsm_device", "HSM device", "softhsm", HSM_DEVICES),
+    sf_select(
+        "license_hsm_device",
+        Tk("tv.hsm_device"),
+        "softhsm",
+        HSM_DEVICES,
+    ),
     sf(
         "license_tsa_url",
-        "TSA RFC 3161",
+        Tk("tv.tsa_rfc_3161"),
         SettingKind::Text,
         "https://freetsa.org/tsr",
     ),
     sf_select(
         "license_anchoring",
-        "Anchoring blockchain",
+        Tk("tv.blockchain_anchoring"),
         "disabled",
         ANCHORING_MODES,
     ),
     sf(
         "license_vault_rotation_days",
-        "Camera vault rotacja (dni)",
+        Tk("tv.camera_vault_rotation_days"),
         SettingKind::Number,
         "90",
     ),
@@ -15057,7 +15901,12 @@ fn settings_control(f: &SettingField) -> Component {
 /// Text/secret input committing each keystroke to the in-WASM edit buffer via
 /// `settings-field-change` (tagged with the setting key), so values survive tab
 /// switches before the explicit save.
-fn settings_text_input(label: &str, store_key: &str, setting_key: &str, secret: bool) -> Component {
+fn settings_text_input(
+    label: impl Into<Txt>,
+    store_key: &str,
+    setting_key: &str,
+    secret: bool,
+) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let mut comp = Input {
         r#type: if secret {
@@ -15094,13 +15943,15 @@ fn settings_text_input(label: &str, store_key: &str, setting_key: &str, secret: 
             params: settings_key_params(setting_key),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
 /// Number input committing to the edit buffer on each change.
-fn settings_number_input(label: &str, store_key: &str, setting_key: &str) -> Component {
+fn settings_number_input(label: impl Into<Txt>, store_key: &str, setting_key: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let mut comp = Input {
         r#type: InputType::Number,
@@ -15133,6 +15984,8 @@ fn settings_number_input(label: &str, store_key: &str, setting_key: &str) -> Com
             params: settings_key_params(setting_key),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -15140,7 +15993,7 @@ fn settings_number_input(label: &str, store_key: &str, setting_key: &str) -> Com
 
 /// Select committing the picked value to the edit buffer on change.
 fn settings_select(
-    label: &str,
+    label: impl Into<Txt>,
     options: Vec<SelectOption>,
     store_key: &str,
     setting_key: &str,
@@ -15167,13 +16020,15 @@ fn settings_select(
             params: settings_key_params(setting_key),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
 }
 
 /// Toggle committing "1"/"0" to the edit buffer on change.
-fn settings_toggle(label: &str, store_key: &str, setting_key: &str) -> Component {
+fn settings_toggle(label: impl Into<Txt>, store_key: &str, setting_key: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Toggle;
     let mut comp = Toggle {
         bind_path: StatePath::new(vec![PathSegment::Key(store_key.into())]),
@@ -15193,6 +16048,8 @@ fn settings_toggle(label: &str, store_key: &str, setting_key: &str) -> Component
             params: settings_key_params(setting_key),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -15240,13 +16097,13 @@ fn settings_all_fields() -> impl Iterator<Item = &'static SettingField> {
 /// Legal/deployment profile section (single Select, AI-Act gated).
 const LEGAL_FIELDS: &[SettingField] = &[sf_select(
     "legal_profile",
-    "Aktywny profil deployment",
+    Tk("tv.active_deployment_profile"),
     "commercial_private",
     LEGAL_PROFILES,
 )];
 
 /// Builds one section card: a heading plus its fields rendered as controls.
-fn settings_section_card(title: &str, fields: &[SettingField]) -> Component {
+fn settings_section_card(title: impl Into<Txt>, fields: &[SettingField]) -> Component {
     let mut children = vec![heading(3, title)];
     for f in fields {
         children.push(settings_control(f));
@@ -15257,32 +16114,36 @@ fn settings_section_card(title: &str, fields: &[SettingField]) -> Component {
 fn build_settings_content() -> Component {
     let messages = build_messages_section();
     let header = stack_h(vec![
-        heading(2, "Ustawienia TentaVision"),
-        chip_toned("konfiguracja per-deployment", "muted"),
+        heading(2, Tk("tv.tentavision_settings")),
+        chip_toned(Tk("tv.per_deployment_configuration"), "muted"),
     ]);
 
     let grid_cards = grid(
         2,
         vec![
-            settings_section_card("Storage i retencja", STORAGE_FIELDS),
-            settings_section_card("Inference runtime", RUNTIME_FIELDS),
-            settings_section_card("Powiadomienia i integracje", NOTIFY_FIELDS),
-            settings_section_card("Licencje i klucze", LICENSE_FIELDS),
+            settings_section_card(Tk("tv.storage_and_retention"), STORAGE_FIELDS),
+            settings_section_card(Tk("tv.inference_runtime"), RUNTIME_FIELDS),
+            settings_section_card(Tk("tv.notifications_and_integrations"), NOTIFY_FIELDS),
+            settings_section_card(Tk("tv.licenses_and_keys"), LICENSE_FIELDS),
         ],
     );
 
     // Legal/AI-Act profile - distinct card with a guardrail note.
-    let mut legal_children = vec![heading(3, "Profil prawny i AI Act")];
+    let mut legal_children = vec![heading(3, Tk("tv.legal_profile_and_ai_act"))];
     for f in LEGAL_FIELDS {
         legal_children.push(settings_control(f));
     }
     legal_children.push(text_styled(
-        "Zmiana profilu wymaga podpisu DPO + zapisu w hash-chain audit. Profil determinuje dostępność detektorów klasy C (D4).",
+        Tk("tv.changing_the_profile_requires_a_dpo"),
         "caption",
     ));
     let legal_card = card(None, legal_children);
 
-    let save_bar = stack_h(vec![button("Zapisz zmiany", "settings-save", "primary")]);
+    let save_bar = stack_h(vec![button(
+        Tk("tv.save_changes"),
+        "settings-save",
+        "primary",
+    )]);
 
     stack_v(vec![messages, header, grid_cards, legal_card, save_bar])
 }
@@ -15299,77 +16160,74 @@ const KEY_ONBOARDING_COMPLETED_AT: &str = "onboarding_completed_at";
 const ONBOARDING_ACTOR: &str = "administrator";
 
 /// Deployment roles offered in step 1. Each is (key, title, description, icon).
-const ONBOARDING_ROLES: &[(&str, &str, &str, &str)] = &[
+const ONBOARDING_ROLES: &[(&str, Tk, Tk, &str)] = &[
     (
         "depo",
-        "Depo / baza taboru",
-        "Zajezdnie, bazy autobusowe, place manewrowe. Detekcja wjazdu/wyjazdu, ANPR, strefy.",
+        Tk("tv.depot_fleet_base"),
+        Tk("tv.depots_bus_bases_maneuvering_yards_entry"),
         "truck",
     ),
     (
         "office",
-        "Biuro / kampus",
-        "Wejścia, recepcje, korytarze. Kontrola dostępu, liczenie osób (anonimowo).",
+        Tk("tv.office_campus"),
+        Tk("tv.entrances_receptions_corridors_access"),
         "home",
     ),
     (
         "retail",
-        "Retail / handel",
-        "Sklepy, galerie, parkingi. Analiza ruchu, kolejki, strefy ryzyka.",
+        Tk("tv.retail_commerce"),
+        Tk("tv.shops_malls_car_parks_traffic_analysis"),
         "package",
     ),
     (
         "custom",
-        "Custom / inne",
-        "Konfiguracja własna - wszystkie detektory dostępne wg profilu prawnego.",
+        Tk("tv.custom_other"),
+        Tk("tv.own_configuration_all_detectors"),
         "settings",
     ),
 ];
 
 /// Detector presets offered in step 4. Each is (key, title, description).
-const ONBOARDING_PRESETS: &[(&str, &str, &str)] = &[
+const ONBOARDING_PRESETS: &[(&str, Tk, Tk)] = &[
     (
         "safety",
-        "Bezpieczeństwo (D1+D3)",
-        "Detekcja osób i pojazdów, strefy zakazane, alarmy obecności. Bez danych osobowych.",
+        Tk("tv.safety_d1_d3"),
+        Tk("tv.detection_of_people_and_vehicles"),
     ),
     (
         "traffic",
-        "Ruch i ANPR (D1+D3+OCR)",
-        "Detekcja, śledzenie, rozpoznawanie tablic. ANPR przez OCR alias.",
+        Tk("tv.traffic_and_anpr_d1_d3_ocr"),
+        Tk("tv.detection_tracking_plate_recognition"),
     ),
     (
         "full",
-        "Pełny (D1–D6 wg profilu)",
-        "Wszystkie klasy detektorów dozwolone przez wybrany profil prawny.",
+        Tk("tv.full_d1_d6_per_profile"),
+        Tk("tv.all_detector_classes_allowed_by_the"),
     ),
 ];
 
 /// Looks up the display title for a stored role key.
-fn onboarding_role_label(key: &str) -> &str {
+fn onboarding_role_label(key: &str) -> Txt {
     ONBOARDING_ROLES
         .iter()
         .find(|(k, ..)| *k == key)
-        .map(|(_, t, ..)| *t)
-        .unwrap_or("-")
+        .map_or_else(|| "-".into(), |(_, t, ..)| (*t).into())
 }
 
 /// Looks up the display title for a stored legal-profile key (shared catalog).
-fn legal_profile_label(key: &str) -> &str {
+fn legal_profile_label(key: &str) -> Txt {
     LEGAL_PROFILES
         .iter()
         .find(|(k, _)| *k == key)
-        .map(|(_, l)| *l)
-        .unwrap_or("-")
+        .map_or_else(|| "-".into(), |(_, l)| (*l).into())
 }
 
 /// Looks up the display title for a stored preset key.
-fn onboarding_preset_label(key: &str) -> &str {
+fn onboarding_preset_label(key: &str) -> Txt {
     ONBOARDING_PRESETS
         .iter()
         .find(|(k, ..)| *k == key)
-        .map(|(_, t, ..)| *t)
-        .unwrap_or("-")
+        .map_or_else(|| "-".into(), |(_, t, ..)| (*t).into())
 }
 
 /// True once the wizard has been finished (settings key `onboarding_completed`=1).
@@ -15386,17 +16244,17 @@ fn onboarding_completed() -> bool {
 /// select button carries the option key so the handler knows which was picked.
 fn onboarding_option_card(
     key: &str,
-    title: &str,
-    desc: &str,
+    title: impl Into<Txt>,
+    desc: impl Into<Txt>,
     selected: bool,
     action: &str,
 ) -> Component {
     let mut params = CborMap::default();
     params.0.push(("key".into(), Value::Text(key.into())));
     let action_row = if selected {
-        chip_toned("Wybrane", "success")
+        chip_toned(Tk("tv.selected"), "success")
     } else {
-        button_with_params("Wybierz", action, "secondary", params)
+        button_with_params(Tk("tv.select"), action, "secondary", params)
     };
     card(
         None,
@@ -15417,14 +16275,10 @@ fn onboarding_option_card(
 
 /// Reactive text input for a wizard field, committing each keystroke to backend
 /// onboarding state via `onboarding-field-change` (tagged with `field`).
-fn onboarding_input(label: &str, placeholder: &str, field: &str) -> Component {
+fn onboarding_input(label: impl Into<Txt>, placeholder: Option<Txt>, field: &str) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     let store_key = alloc::format!("onb_{}", field);
-    let placeholder_ref = if placeholder.is_empty() {
-        None
-    } else {
-        Some(lit(placeholder))
-    };
+    let placeholder_ref = placeholder.map(lit);
     let mut comp = Input {
         r#type: InputType::Text,
         bind_path: StatePath::new(vec![PathSegment::Key(store_key.clone())]),
@@ -15458,6 +16312,8 @@ fn onboarding_input(label: &str, placeholder: &str, field: &str) -> Component {
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -15501,36 +16357,39 @@ fn build_onboarding_content() -> Component {
         )
     });
 
-    let welcome = card(None, vec![
-        heading(1, "Witaj w TentaVision"),
-        text_styled("Skonfigurujmy addon dla Twojego wdrożenia. 4 kroki: rola → profil prawny (RODO/AI Act) → pierwsza kamera → presety detektorów.", "caption"),
-    ]);
+    let welcome = card(
+        None,
+        vec![
+            heading(1, Tk("tv.welcome_to_tentavision")),
+            text_styled(Tk("tv.let_s_configure_the_addon_for_your"), "caption"),
+        ],
+    );
 
     let steps_data: Vec<StepDef> = vec![
         StepDef {
             id: "step0".into(),
-            label: lit("Rola wdrożenia"),
+            label: lit(Tk("tv.deployment_role")),
             optional: false,
             status: Some(lit(step_status(step, 0))),
             description: None,
         },
         StepDef {
             id: "step1".into(),
-            label: lit("Profil prawny"),
+            label: lit(Tk("tv.legal_profile")),
             optional: false,
             status: Some(lit(step_status(step, 1))),
             description: None,
         },
         StepDef {
             id: "step2".into(),
-            label: lit("Pierwsza kamera"),
+            label: lit(Tk("tv.first_camera")),
             optional: false,
             status: Some(lit(step_status(step, 2))),
             description: None,
         },
         StepDef {
             id: "step3".into(),
-            label: lit("Presety detektorów"),
+            label: lit(Tk("tv.detector_presets")),
             optional: false,
             status: Some(lit(step_status(step, 3))),
             description: None,
@@ -15563,8 +16422,8 @@ fn step_status(step: u8, idx: u8) -> &'static str {
 /// Step 1 - deployment role selection.
 fn build_onboarding_step_role(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 1 - Rola wdrożenia"),
-        text_styled("Rola dobiera domyślne strefy, presety detektorów i sugerowany profil prawny. Możesz zmienić każdy element później.", "caption"),
+        heading(3, Tk("tv.step_1_deployment_role")),
+        text_styled(Tk("tv.the_role_selects_default_zones_detector"), "caption"),
     ];
     let mut options = Vec::new();
     for (key, title, desc, _icon) in ONBOARDING_ROLES {
@@ -15579,7 +16438,7 @@ fn build_onboarding_step_role(selected: Option<&str>) -> Component {
     children.push(grid(2, options));
     children.push(stack_h(vec![
         divider(),
-        button("Dalej: profil prawny", "onboarding-next", "primary"),
+        button(Tk("tv.next_legal_profile"), "onboarding-next", "primary"),
     ]));
     card(None, children)
 }
@@ -15587,8 +16446,8 @@ fn build_onboarding_step_role(selected: Option<&str>) -> Component {
 /// Step 2 - legal/AI-Act profile selection (shared `legal_profile` key).
 fn build_onboarding_step_legal(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 2 - Profil prawny (RODO / AI Act)"),
-        text_styled("Profil determinuje dostępność detektorów klasy C (twarz, re-ID), domyślne retencje i wymagane dokumenty (DPIA, FRIA). Runtime egzekwuje gate na podstawie tego wyboru. Zapisywany pod tym samym kluczem co Ustawienia.", "caption"),
+        heading(3, Tk("tv.step_2_legal_profile_gdpr_ai_act")),
+        text_styled(Tk("tv.the_profile_determines_the_availability"), "caption"),
     ];
     let mut options = Vec::new();
     for (key, label) in LEGAL_PROFILES {
@@ -15602,42 +16461,53 @@ fn build_onboarding_step_legal(selected: Option<&str>) -> Component {
     }
     children.push(grid(2, options));
     children.push(stack_h(vec![
-        button("Wstecz", "onboarding-prev", "ghost"),
-        button("Dalej: pierwsza kamera", "onboarding-next", "primary"),
+        button(Tk("tv.back"), "onboarding-prev", "ghost"),
+        button(Tk("tv.next_first_camera"), "onboarding-next", "primary"),
     ]));
     card(None, children)
 }
 
 /// Short rationale shown under each legal profile option.
-fn legal_profile_desc(key: &str) -> &'static str {
+fn legal_profile_desc(key: &str) -> Txt {
     match key {
-        "commercial_private" => "Logistyka, magazyny, parkingi, biura. Detektory bezosobowe i anonimowe. D4 (face/re-id) zablokowany.",
-        "public_transport" => "Spółka transportowa, terminal. D4 historyczne pod DPIA, real-time blokowany (AI Act Art. 5).",
-        "airport_station" => "Krytyczna infrastruktura. D4 w wąskim zakresie (LegalGrant + DPIA + FRIA). Pełny post-market monitoring.",
-        "authorized_services" => "Policja, prokuratura, SG. D4 real-time tylko pod aktywnym LegalGrant. Wymaga podpisanego manifestu.",
-        _ => "",
+        "commercial_private" => Tk("tv.logistics_warehouses_car_parks_offices").into(),
+        "public_transport" => Tk("tv.transport_company_terminal_historical_d4").into(),
+        "airport_station" => Tk("tv.critical_infrastructure_d4_in_a_narrow").into(),
+        "authorized_services" => Tk("tv.police_prosecution_border_guard_real").into(),
+        _ => "".into(),
     }
 }
 
 /// Step 3 - first camera. Inputs commit to backend state; insert happens on finish.
 fn build_onboarding_step_camera() -> Component {
-    card(None, vec![
-        heading(3, "Krok 3 - Pierwsza kamera"),
-        text_styled("Dodaj pierwsze źródło wideo. Po zakończeniu kreatora utworzymy realny wpis kamery - pojawi się na zakładce Kamery.", "caption"),
-        onboarding_input("Nazwa kamery", "np. Brama główna", "camera_name"),
-        onboarding_input("Adres RTSP", "rtsp://192.168.1.10:554/stream", "camera_url"),
-        stack_h(vec![
-            button("Wstecz", "onboarding-prev", "ghost"),
-            button("Dalej: presety", "onboarding-next", "primary"),
-        ]),
-    ])
+    card(
+        None,
+        vec![
+            heading(3, Tk("tv.step_3_first_camera")),
+            text_styled(Tk("tv.add_the_first_video_source_when_the"), "caption"),
+            onboarding_input(
+                Tk("tv.camera_name"),
+                Some(Tk("tv.e_g_main_gate").into()),
+                "camera_name",
+            ),
+            onboarding_input(
+                Tk("tv.rtsp_address"),
+                Some("rtsp://192.168.1.10:554/stream".into()),
+                "camera_url",
+            ),
+            stack_h(vec![
+                button(Tk("tv.back"), "onboarding-prev", "ghost"),
+                button(Tk("tv.next_presets"), "onboarding-next", "primary"),
+            ]),
+        ],
+    )
 }
 
 /// Step 4 - detector presets + finish.
 fn build_onboarding_step_presets(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 4 - Presety detektorów"),
-        text_styled("Wybierz zestaw startowy detektorów. Dostępność klas zależy od wybranego profilu prawnego.", "caption"),
+        heading(3, Tk("tv.step_4_detector_presets")),
+        text_styled(Tk("tv.choose_a_starter_set_of_detectors_class"), "caption"),
     ];
     let mut options = Vec::new();
     for (key, title, desc) in ONBOARDING_PRESETS {
@@ -15651,8 +16521,12 @@ fn build_onboarding_step_presets(selected: Option<&str>) -> Component {
     }
     children.push(grid(2, options));
     children.push(stack_h(vec![
-        button("Wstecz", "onboarding-prev", "ghost"),
-        button("Zakończ konfigurację", "onboarding-finish", "primary"),
+        button(Tk("tv.back"), "onboarding-prev", "ghost"),
+        button(
+            Tk("tv.finish_configuration"),
+            "onboarding-finish",
+            "primary",
+        ),
     ]));
     card(None, children)
 }
@@ -15683,25 +16557,37 @@ fn build_onboarding_summary(messages: Component) -> Component {
     };
 
     let header = stack_h(vec![
-        heading(2, "Konfiguracja zakończona"),
-        chip_toned_icon("ukończono", "success", "check"),
+        heading(2, Tk("tv.configuration_complete")),
+        chip_toned_icon(Tk("tv.completed"), "success", "check"),
     ]);
 
-    let summary = card(None, vec![
-        heading(3, "Podsumowanie wdrożenia"),
-        key_value(vec![
-            ("Rola wdrożenia", onboarding_role_label(&role)),
-            ("Profil prawny", legal_profile_label(&legal)),
-            ("Preset detektorów", onboarding_preset_label(&presets)),
-            ("Ukończono", &when),
-        ]),
-        text_styled("Wartości odczytane z trwałych ustawień (settings). Profil prawny współdzielony z zakładką Ustawienia i bramką Re-ID.", "caption"),
-    ]);
+    let summary = card(
+        None,
+        vec![
+            heading(3, Tk("tv.deployment_summary")),
+            key_value(vec![
+                (
+                    Tk("tv.deployment_role").into(),
+                    onboarding_role_label(&role),
+                ),
+                (Tk("tv.legal_profile").into(), legal_profile_label(&legal)),
+                (
+                    Tk("tv.detector_preset").into(),
+                    onboarding_preset_label(&presets),
+                ),
+                (Tk("tv.completed_2").into(), when.clone().into()),
+            ]),
+            text_styled(Tk("tv.values_read_from_persistent_settings_the"), "caption"),
+        ],
+    );
 
-    let restart = card(None, vec![
-        text_styled("Możesz uruchomić kreator ponownie. Nie usuwa to istniejących kamer ani ustawień - pozwala przejść konfigurację od nowa.", "caption"),
-        button("Uruchom ponownie", "onboarding-restart", "ghost"),
-    ]);
+    let restart = card(
+        None,
+        vec![
+            text_styled(Tk("tv.you_can_run_the_wizard_again_it_does_not"), "caption"),
+            button(Tk("tv.run_again"), "onboarding-restart", "ghost"),
+        ],
+    );
 
     stack_v(vec![messages, header, summary, restart])
 }
@@ -15749,9 +16635,9 @@ fn handle_onboarding_field_change(params: &JsonValue) -> JsonValue {
 /// Advances one step, validating the current step's required choice first.
 fn handle_onboarding_next() -> JsonValue {
     let step = with_state(|s| s.onboarding.step);
-    let blocked: Option<&str> = with_state(|s| match step {
-        0 if s.onboarding.role.is_none() => Some("Wybierz rolę wdrożenia."),
-        1 if s.onboarding.legal_profile.is_none() => Some("Wybierz profil prawny."),
+    let blocked: Option<Tk> = with_state(|s| match step {
+        0 if s.onboarding.role.is_none() => Some(Tk("tv.select_a_deployment_role")),
+        1 if s.onboarding.legal_profile.is_none() => Some(Tk("tv.select_a_legal_profile")),
         _ => None,
     });
     if let Some(msg) = blocked {
@@ -15787,12 +16673,12 @@ fn handle_onboarding_finish() -> JsonValue {
     with_state(|s| s.clear_messages());
 
     let Some(role) = role else {
-        with_state(|s| s.error_message = Some("Brak roli wdrożenia.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.no_deployment_role").into()));
         render_panel("onboarding");
         return json!({"ok": false});
     };
     let Some(legal) = legal else {
-        with_state(|s| s.error_message = Some("Brak profilu prawnego.".into()));
+        with_state(|s| s.error_message = Some(Tk("tv.no_legal_profile").into()));
         render_panel("onboarding");
         return json!({"ok": false});
     };
@@ -15801,7 +16687,7 @@ fn handle_onboarding_finish() -> JsonValue {
     if cam_name.is_empty() || cam_name.chars().count() > 60 {
         with_state(|s| {
             s.onboarding.step = 2;
-            s.error_message = Some("Nazwa kamery musi mieć 1–60 znaków.".into());
+            s.error_message = Some(Tk("tv.the_camera_name_must_be_1_60_characters").into());
         });
         render_panel("onboarding");
         return json!({"ok": false});
@@ -15817,7 +16703,7 @@ fn handle_onboarding_finish() -> JsonValue {
     for (k, v) in writes {
         if let Err(e) = db::set_setting(k, v) {
             with_state(|s| {
-                s.error_message = Some(alloc::format!("Błąd zapisu ustawień: {}", abi_message(e)))
+                s.error_message = Some(tx!("tv.error_saving_settings", error = abi_message(e)))
             });
             render_panel("onboarding");
             return json!({"ok": false});
@@ -15841,7 +16727,7 @@ fn handle_onboarding_finish() -> JsonValue {
         Err(e) => {
             with_state(|s| {
                 s.onboarding.step = 2;
-                s.error_message = Some(alloc::format!("Błąd dodawania kamery: {}", abi_message(e)));
+                s.error_message = Some(tx!("tv.error_adding_the_camera", error = abi_message(e)));
             });
             render_panel("onboarding");
             return json!({"ok": false});
@@ -15852,7 +16738,7 @@ fn handle_onboarding_finish() -> JsonValue {
     let _ = db::set_setting(KEY_ONBOARDING_COMPLETED_AT, &alloc::format!("{}", ts));
     if let Err(e) = db::set_setting(KEY_ONBOARDING_COMPLETED, "1") {
         with_state(|s| {
-            s.error_message = Some(alloc::format!("Błąd finalizacji: {}", abi_message(e)))
+            s.error_message = Some(tx!("tv.finalization_error", error = abi_message(e)))
         });
         render_panel("onboarding");
         return json!({"ok": false});
@@ -15875,7 +16761,7 @@ fn handle_onboarding_finish() -> JsonValue {
 
     with_state(|s| {
         s.onboarding.reset();
-        s.success_message = Some("Konfiguracja zakończona. Pierwsza kamera dodana.".into());
+        s.success_message = Some(Tk("tv.configuration_complete_the_first_camera").into());
     });
     render_panel("onboarding");
     json!({"ok": true, "camera_id": cam_id})
@@ -15885,7 +16771,7 @@ fn handle_onboarding_finish() -> JsonValue {
 /// cameras and settings intact - only re-opens the configuration flow.
 fn handle_onboarding_restart() -> JsonValue {
     if let Err(e) = db::set_setting(KEY_ONBOARDING_COMPLETED, "0") {
-        with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
+        with_state(|s| s.error_message = Some(tx!("tv.error", error = abi_message(e))));
         render_panel("onboarding");
         return json!({"ok": false});
     }
@@ -15908,7 +16794,7 @@ const BINDING_ACTOR: &str = "administrator";
 /// slot. `gated` marks slots that require a LegalGrant at call time.
 struct SlotDef {
     id: &'static str,
-    label: &'static str,
+    label: Tk,
     method: &'static str,
     canonical_alias: &'static str,
     gated: bool,
@@ -15918,42 +16804,42 @@ struct SlotDef {
 const SLOTS: &[SlotDef] = &[
     SlotDef {
         id: "yolo",
-        label: "Detekcja obiektów",
+        label: Tk("tv.object_detection"),
         method: "detect",
         canonical_alias: "tentavision-yolo",
         gated: false,
     },
     SlotDef {
         id: "ocr",
-        label: "Rozpoznawanie tekstu (OCR)",
+        label: Tk("tv.text_recognition_ocr"),
         method: "recognize",
         canonical_alias: "tentavision-ocr",
         gated: false,
     },
     SlotDef {
         id: "action",
-        label: "Klasyfikacja akcji",
+        label: Tk("tv.action_classification"),
         method: "classify_window",
         canonical_alias: "tentavision-action",
         gated: false,
     },
     SlotDef {
         id: "vlm",
-        label: "Model wizyjno-językowy",
+        label: Tk("tv.vision_language_model"),
         method: "caption",
         canonical_alias: "tentavision-vlm",
         gated: false,
     },
     SlotDef {
         id: "face-embed",
-        label: "Embedding twarzy",
+        label: Tk("tv.face_embedding"),
         method: "embed",
         canonical_alias: "tentavision-face-embed",
         gated: true,
     },
     SlotDef {
         id: "reid",
-        label: "Re-identyfikacja osób",
+        label: Tk("tv.person_re_identification"),
         method: "match",
         canonical_alias: "tentavision-reid",
         gated: true,
@@ -15977,7 +16863,7 @@ fn slot_setting_key(slot_id: &str) -> String {
 fn slot_options<'a>(method: &str, available: &'a [AvailableAlias]) -> Vec<&'a AvailableAlias> {
     available
         .iter()
-        .filter(|a| a.is_usable() && a.methods.iter().any(|m| m == method))
+        .filter(|a| a.grant_status.is_usable() && a.methods.iter().any(|m| m == method))
         .collect()
 }
 
@@ -16003,15 +16889,22 @@ fn build_bindings_content() -> Component {
 
     // REAL discovery: what the grant system says this addon may consume.
     let available = alias_list_available().unwrap_or_default();
-    let usable = available.iter().filter(|a| a.is_usable()).count();
+    let usable = available
+        .iter()
+        .filter(|a| a.grant_status.is_usable())
+        .count();
 
     let header = stack_h(vec![
-        heading(2, "Powiązania i magazyn"),
+        heading(2, Tk("tv.bindings_and_storage")),
         chip_toned(
-            &alloc::format!("{}/{} aliasów przyznanych", usable, available.len()),
+            &tx!(
+                "tv.aliases_granted",
+                usable = usable,
+                count = available.len()
+            ),
             "success",
         ),
-        chip_toned("mapowanie wykonawcze addona", "muted"),
+        chip_toned(Tk("tv.addon_execution_mapping"), "muted"),
     ]);
 
     let mut children = vec![messages, header];
@@ -16038,16 +16931,16 @@ fn build_available_aliases_card(available: &[AvailableAlias]) -> Component {
         return card(
             None,
             vec![
-                heading(3, "Modele przyznane addonowi"),
+                heading(3, Tk("tv.models_granted_to_the_addon")),
                 empty_state(
-                    "Brak przyznanych modeli",
-                    Some("Poproś admina o grant w Services → Aliasy."),
+                    Tk("tv.no_granted_models"),
+                    Some(Tk("tv.ask_an_admin_for_a_grant_in_services").into()),
                     Some("lock"),
                 ),
             ],
         );
     }
-    let mut rows = vec![heading(3, "Modele przyznane addonowi")];
+    let mut rows = vec![heading(3, Tk("tv.models_granted_to_the_addon"))];
     for a in available {
         rows.push(build_available_alias_row(a));
     }
@@ -16064,8 +16957,8 @@ fn build_available_alias_row(a: &AvailableAlias) -> Component {
     let target = a
         .target_model
         .clone()
-        .unwrap_or_else(|| "- nie ustawiony -".to_string());
-    let visibility = a.visibility.clone().unwrap_or_else(|| "-".to_string());
+        .unwrap_or_else(|| Tk("tv.not_set").text());
+    let visibility = a.visibility.map_or("-", |v| v.as_str());
     let name_block = stack_v_gap(
         "xxs",
         vec![
@@ -16074,17 +16967,17 @@ fn build_available_alias_row(a: &AvailableAlias) -> Component {
         ],
     );
     let detail = key_value(vec![
-        ("Rozwiązuje na", target.as_str()),
-        ("Widoczność", visibility.as_str()),
-        ("Aktywny", if a.active { "tak" } else { "nie" }),
-        ("Wymagany", if a.required { "tak" } else { "nie" }),
+        (Tk("tv.resolves_to").into(), target.as_str().into()),
+        (Tk("tv.visibility").into(), visibility.into()),
+        (Tk("tv.active").into(), yes_no(a.active).into()),
+        (Tk("tv.required").into(), yes_no(a.required).into()),
     ]);
     card(
         None,
         vec![
             stack_h(vec![
                 name_block,
-                chip_toned(&a.grant_status, a.status_tone()),
+                chip_toned(a.grant_status.as_str(), grant_tone(a.grant_status)),
             ]),
             detail,
         ],
@@ -16095,12 +16988,12 @@ fn build_available_alias_row(a: &AvailableAlias) -> Component {
 /// aliases whose methods match the slot. Honest empty state per slot when no
 /// granted model fits.
 fn build_slot_assignment_card(available: &[AvailableAlias]) -> Component {
-    let mut rows = vec![heading(3, "Przypisanie modeli do funkcji · 6 slotów")];
-    let any_usable = available.iter().any(AvailableAlias::is_usable);
+    let mut rows = vec![heading(3, Tk("tv.model_assignment_to_functions_6_slots"))];
+    let any_usable = available.iter().any(|a| a.grant_status.is_usable());
     if !any_usable {
         rows.push(empty_state(
-            "Brak przyznanych modeli",
-            Some("Poproś admina o grant w Services → Aliasy."),
+            Tk("tv.no_granted_models"),
+            Some(Tk("tv.ask_an_admin_for_a_grant_in_services").into()),
             Some("lock"),
         ));
         return card(None, rows);
@@ -16119,14 +17012,14 @@ fn build_slot_row(slot: &SlotDef, available: &[AvailableAlias]) -> Component {
         "xxs",
         vec![
             text_styled(slot.label, "body_strong"),
-            text_styled(&alloc::format!("metoda: {}", slot.method), "caption"),
+            text_styled(&tx!("tv.method", method = slot.method), "caption"),
         ],
     );
 
     let mut row_children = vec![name_block];
     if opts.is_empty() {
         row_children.push(text_styled(
-            "Brak przyznanego modelu dla tej funkcji.",
+            Tk("tv.no_granted_model_for_this_function"),
             "caption",
         ));
     } else {
@@ -16138,9 +17031,9 @@ fn build_slot_row(slot: &SlotDef, available: &[AvailableAlias]) -> Component {
             "success"
         };
         let label = if assigned.trim().is_empty() {
-            "nieprzypisany"
+            Tk("tv.unassigned")
         } else {
-            "przypisany"
+            Tk("tv.assigned")
         };
         row_children.push(chip_toned(label, tone));
     }
@@ -16163,7 +17056,7 @@ fn build_slot_select(slot: &SlotDef, opts: &[&AvailableAlias], assigned: &str) -
                 _ => a.alias_id.clone(),
             };
             SelectOption {
-                value: SelectValue::Text(a.alias_id.clone().into()),
+                value: SelectValue::Text(a.alias_id.clone()),
                 label: lit(&label),
                 icon: None,
                 disabled: false,
@@ -16177,7 +17070,7 @@ fn build_slot_select(slot: &SlotDef, opts: &[&AvailableAlias], assigned: &str) -
         bind_path: StatePath::new(vec![PathSegment::Key(store_key.clone())]),
         options,
         placeholder: None,
-        label: Some(lit("Model")),
+        label: Some(lit(Tk("tv.model"))),
         searchable: false,
         clearable: false,
         virtualize: false,
@@ -16198,6 +17091,8 @@ fn build_slot_select(slot: &SlotDef, opts: &[&AvailableAlias], assigned: &str) -
             params,
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
         },
     )]));
     comp
@@ -16215,10 +17110,14 @@ fn build_storage_status_card() -> Component {
                 .map(db::SqlValue::as_i64)
                 == Some(1) =>
         {
-            ("dostępny", "ok", "SQLite · per-addon baza")
+            (Tk("tv.available"), "ok", Tk("tv.sqlite_per_addon_database"))
         }
-        Ok(_) => ("nieoczekiwana odpowiedź", "warn", "SQLite · per-addon baza"),
-        Err(_) => ("błąd", "err", "SQLite · per-addon baza"),
+        Ok(_) => (
+            Tk("tv.unexpected_response"),
+            "warn",
+            Tk("tv.sqlite_per_addon_database"),
+        ),
+        Err(_) => (Tk("tv.error_2"), "err", Tk("tv.sqlite_per_addon_database")),
     };
 
     // KV: write+read a probe key through the settings table (the addon's KV).
@@ -16226,32 +17125,51 @@ fn build_storage_status_card() -> Component {
     let kv_token = alloc::format!("{}", db::now_secs());
     let (kv_label, kv_tone, kv_sub) = match db::set_setting(kv_probe, &kv_token) {
         Ok(_) => match db::get_setting(kv_probe) {
-            Ok(Some(v)) if v == kv_token => ("dostępny", "ok", "round-trip OK · tabela settings"),
-            Ok(_) => ("niespójny odczyt", "warn", "tabela settings"),
-            Err(_) => ("błąd odczytu", "err", "tabela settings"),
+            Ok(Some(v)) if v == kv_token => (
+                Tk("tv.available"),
+                "ok",
+                Tk("tv.round_trip_ok_settings_table"),
+            ),
+            Ok(_) => (Tk("tv.inconsistent_read"), "warn", Tk("tv.settings_table")),
+            Err(_) => (Tk("tv.read_error"), "err", Tk("tv.settings_table")),
         },
-        Err(_) => ("błąd zapisu", "err", "tabela settings"),
+        Err(_) => (Tk("tv.write_error"), "err", Tk("tv.settings_table")),
     };
 
-    // Vector: REAL probe. A zero-vector k=1 search over the declared `events`
-    // namespace proves the vector host function + capability respond (an empty
-    // result set still means the API works). Only a hard AbiError is "unavailable".
-    let (vec_label, vec_tone, vec_sub) = if vector_store_available() {
-        ("dostępny", "ok", "events · cosine 1024d · vector store")
-    } else {
-        ("niedostępny", "err", "vector_search zwrócił błąd")
+    // Vector and embeddings: REAL probes, but an embedding call (a cold model
+    // loads for far longer than a render may take) runs in a job. The card
+    // shows the last probe and starts a new one when it is stale;
+    // `storage-probe-done` repaints the card with the fresh result.
+    let probe = current_capability_probe();
+    let (vec_label, vec_tone, vec_sub) = match probe {
+        Some((true, _)) => (
+            Tk("tv.available"),
+            "ok",
+            Tk("tv.events_cosine_1024d_vector_store"),
+        ),
+        Some((false, _)) => (
+            Tk("tv.unavailable"),
+            "err",
+            Tk("tv.vector_search_returned_an_error"),
+        ),
+        None => (Tk("tv.checking"), "muted", Tk("tv.vector_store")),
     };
-
-    // Embeddings: REAL probe of the embedding model behind llm.generate. The
-    // semantic search + indexing depend on it; report it honestly.
-    let (emb_label, emb_tone, emb_sub) = if embedding_model_available() {
-        ("dostępny", "ok", "llm.generate · model embeddingów")
-    } else {
-        (
-            "niedostępny",
+    let (emb_label, emb_tone, emb_sub) = match probe {
+        Some((_, true)) => (
+            Tk("tv.available"),
+            "ok",
+            Tk("tv.llm_generate_embedding_model"),
+        ),
+        Some((_, false)) => (
+            Tk("tv.unavailable"),
             "warn",
-            "llm.generate · brak modelu embeddingów",
-        )
+            Tk("tv.llm_generate_no_embedding_model"),
+        ),
+        None => (
+            Tk("tv.checking"),
+            "muted",
+            Tk("tv.llm_generate_embedding_model"),
+        ),
     };
 
     // Recording: report configured recordings dir from settings + the granted
@@ -16261,12 +17179,23 @@ fn build_storage_status_card() -> Component {
         .flatten()
         .unwrap_or_default();
     let (rec_label, rec_tone, rec_sub) = if rec_dir.trim().is_empty() {
-        ("nieskonfigurowane", "warn", "ustaw katalog w Ustawienia")
+        (
+            Tk("tv.not_configured"),
+            "warn",
+            Tk("tv.set_the_directory_in_settings").into(),
+        )
     } else {
-        ("skonfigurowane", "ok", "recording.read · katalog ustawiony")
+        (
+            Tk("tv.configured"),
+            "ok",
+            tx!(
+                "tv.recording_read_directory_set_path",
+                path = rec_dir.as_str()
+            ),
+        )
     };
 
-    let cell = |title: &str, label: &str, tone: &str, sub: &str| -> Component {
+    let cell = |title: Tk, label: Tk, tone: &str, sub: Txt| -> Component {
         card(
             None,
             vec![
@@ -16280,32 +17209,89 @@ fn build_storage_status_card() -> Component {
     card(
         None,
         vec![
-            heading(3, "Storage - wbudowane API TentaFlow"),
+            heading(3, Tk("tv.storage_built_in_tentaflow_api")),
             grid(
                 3,
                 vec![
-                    cell("KV store", kv_label, kv_tone, kv_sub),
-                    cell("SQL · SQLite", sql_label, sql_tone, sql_sub),
-                    cell("Vector store", vec_label, vec_tone, vec_sub),
-                    cell("Embeddings", emb_label, emb_tone, emb_sub),
-                    cell(
-                        "Recording",
-                        rec_label,
-                        rec_tone,
-                        &alloc::format!(
-                            "{}{}",
-                            rec_sub,
-                            if rec_dir.trim().is_empty() {
-                                String::new()
-                            } else {
-                                alloc::format!(" · {}", rec_dir)
-                            }
-                        ),
-                    ),
+                    cell(Tk("tv.kv_store"), kv_label, kv_tone, kv_sub.into()),
+                    cell(Tk("tv.sql_sqlite"), sql_label, sql_tone, sql_sub.into()),
+                    cell(Tk("tv.vector_store_2"), vec_label, vec_tone, vec_sub.into()),
+                    cell(Tk("tv.embeddings"), emb_label, emb_tone, emb_sub.into()),
+                    cell(Tk("tv.recording"), rec_label, rec_tone, rec_sub),
                 ],
             ),
         ],
     )
+}
+
+/// Settings key of the last capability probe: `{"at", "vector", "embeddings"}`.
+const KEY_CAPABILITY_PROBE: &str = "capability_probe";
+/// Settings key of the time the last probe job started.
+const KEY_CAPABILITY_PROBE_STARTED: &str = "capability_probe_started_at";
+/// A probe older than this is repeated when the card is shown.
+const CAPABILITY_PROBE_TTL_SECS: i64 = 300;
+/// A probe job started this recently is still running (its 10 min deadline),
+/// so the card does not start another one.
+const CAPABILITY_PROBE_RUNNING_SECS: i64 = 600;
+
+/// The last probe result `(vector, embeddings)` to show; starts a probe job
+/// when that result is missing or stale and no probe is already running.
+fn current_capability_probe() -> Option<(bool, bool)> {
+    let now = db::now_secs();
+    let cached = db::get_setting(KEY_CAPABILITY_PROBE)
+        .ok()
+        .flatten()
+        .and_then(|raw| parse_capability_probe(&raw));
+    let started = db::get_setting(KEY_CAPABILITY_PROBE_STARTED)
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse::<i64>().ok());
+    if capability_probe_due(cached.map(|(at, _, _)| at), started, now) {
+        match start_job(JOB_STORAGE_PROBE, json!({}), Some(DONE_STORAGE_PROBE)) {
+            Ok(_) => {
+                let _ = db::set_setting(KEY_CAPABILITY_PROBE_STARTED, &alloc::format!("{}", now));
+            }
+            Err(e) => log::warn(&alloc::format!("capability probe not started: {}", e)),
+        }
+    }
+    cached.map(|(_, vector, embeddings)| (vector, embeddings))
+}
+
+/// `(at, vector, embeddings)` of a stored probe.
+fn parse_capability_probe(raw: &str) -> Option<(i64, bool, bool)> {
+    let v: JsonValue = serde_json::from_str(raw).ok()?;
+    Some((
+        v["at"].as_i64()?,
+        v["vector"].as_bool()?,
+        v["embeddings"].as_bool()?,
+    ))
+}
+
+/// Whether the card must start a probe: the stored one is missing or stale,
+/// and no probe started after it is still within its job's run time.
+fn capability_probe_due(probed_at: Option<i64>, started_at: Option<i64>, now: i64) -> bool {
+    let fresh = probed_at.is_some_and(|at| now - at < CAPABILITY_PROBE_TTL_SECS);
+    let running = started_at.is_some_and(|started| {
+        probed_at.is_none_or(|at| started > at) && now - started < CAPABILITY_PROBE_RUNNING_SECS
+    });
+    !fresh && !running
+}
+
+/// Probes the vector store and the embedding model and stores the result, so
+/// it is kept even when the tab closed before the probe ended.
+fn job_storage_probe() -> JsonValue {
+    let vector = vector_store_available();
+    let embeddings = embedding_model_available();
+    let probe = json!({"at": db::now_secs(), "vector": vector, "embeddings": embeddings});
+    if let Err(e) = db::set_setting(KEY_CAPABILITY_PROBE, &probe.to_string()) {
+        return json!({"ok":false,"error":alloc::format!("{:?}", e)});
+    }
+    json!({"ok":true})
+}
+
+fn done_storage_probe(_params: &JsonValue) -> JsonValue {
+    render_if_current("bindings");
+    json!({"ok":true})
 }
 
 /// Seeds each slot Select's bound store key from the persisted assignment (or the
@@ -16355,7 +17341,7 @@ fn handle_binding_target_change(params: &JsonValue) -> JsonValue {
     // Reject aliases outside the slot's granted, method-matching options.
     if !opts.iter().any(|a| a.alias_id == value) {
         with_state(|s| {
-            s.error_message = Some("Wybrany model nie jest przyznany dla tej funkcji.".into())
+            s.error_message = Some(Tk("tv.the_selected_model_is_not_granted_for").into())
         });
         render_panel("bindings");
         return json!({"ok": false});
@@ -16368,15 +17354,12 @@ fn handle_binding_target_change(params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.clear_messages();
                 s.success_message =
-                    Some(alloc::format!("Funkcja {} → {} zapisana.", slot_id, value));
+                    Some(tx!("tv.function_saved", slot_id = slot_id, target = value));
             });
         }
         Err(e) => {
             with_state(|s| {
-                s.error_message = Some(alloc::format!(
-                    "Nie udało się zapisać mapowania: {}",
-                    abi_message(e)
-                ))
+                s.error_message = Some(tx!("tv.could_not_save_the_mapping", error = abi_message(e)))
             });
         }
     }
@@ -16388,6 +17371,346 @@ fn redact_url_for_display(url: &str) -> String {
     match extract_host_port(url) {
         Some((host, Some(port))) => alloc::format!("{}:{}", host, port),
         Some((host, None)) => host,
-        None => "(nieznany host)".to_string(),
+        None => Tk("tv.unknown_host").text(),
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+
+    /// A fresh probe is shown as is; a stale or missing one starts a probe
+    /// unless one started after it is still running, so repainting the card
+    /// (which the probe's own completion does) never starts a second job.
+    #[test]
+    fn capability_probe_runs_only_when_stale_and_not_running() {
+        let now = 10_000;
+        assert!(capability_probe_due(None, None, now));
+        assert!(!capability_probe_due(Some(now - 10), None, now));
+        assert!(capability_probe_due(
+            Some(now - CAPABILITY_PROBE_TTL_SECS),
+            None,
+            now
+        ));
+        assert!(!capability_probe_due(None, Some(now - 5), now));
+        assert!(!capability_probe_due(Some(now - 1_000), Some(now - 5), now));
+        // A start older than the stored probe belongs to that probe.
+        assert!(capability_probe_due(
+            Some(now - 1_000),
+            Some(now - 2_000),
+            now
+        ));
+        // A probe job past its deadline no longer blocks a new one.
+        assert!(capability_probe_due(
+            None,
+            Some(now - CAPABILITY_PROBE_RUNNING_SECS),
+            now
+        ));
+    }
+
+    #[test]
+    fn capability_probe_round_trips_and_rejects_partial_rows() {
+        let raw = json!({"at": 7, "vector": true, "embeddings": false}).to_string();
+        assert_eq!(parse_capability_probe(&raw), Some((7, true, false)));
+        assert_eq!(parse_capability_probe(r#"{"at":7,"vector":true}"#), None);
+        assert_eq!(parse_capability_probe("not json"), None);
+    }
+
+    #[test]
+    fn job_results_decode_into_panel_data() {
+        let cams = discovered_from_json(&json!([
+            {"url": "http://10.0.0.5/onvif/device_service", "suggested_name": "Axis P1"},
+            {"suggested_name": "no url"}
+        ]));
+        assert_eq!(cams.len(), 1, "a camera without a URL cannot be added");
+        assert_eq!(cams[0].vendor, "onvif");
+        assert_eq!(cams[0].suggested_name, "Axis P1");
+
+        let hits = semantic_hits_from_json(&json!([
+            {"alarm_id": "a1", "score": 0.5},
+            {"alarm_id": "a2"}
+        ]));
+        assert_eq!(hits, vec![("a1".to_string(), 0.5)]);
+    }
+
+    #[test]
+    fn job_end_reads_status_result_and_error() {
+        assert_eq!(
+            job_end(&json!({"status": "ok", "result": {"ok": true}})),
+            JobEnd::Returned(json!({"ok": true}))
+        );
+        assert_eq!(
+            job_end(&json!({"status": "error", "error": "boom"})),
+            JobEnd::Failed("boom".into())
+        );
+        assert_eq!(
+            job_end(&json!({"status": "timed_out"})),
+            JobEnd::Failed(Tk("tv.the_job_time_limit_was_exceeded_10_min").into())
+        );
+        assert_eq!(
+            job_end(&json!({"status": "error"})),
+            JobEnd::Failed(Tk("tv.job_error").into())
+        );
+    }
+
+    /// A job has no panel locale: the text it reports travels as a key with
+    /// its arguments and is resolved by the completion, in the panel's locale.
+    #[test]
+    fn job_texts_travel_as_keys() {
+        let sent = tx!("tv.test_failed", error = abi_message(AbiError::Timeout)).to_json();
+        let got = Txt::from_json(&sent).unwrap();
+        let _guard = i18n::LOCALE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        i18n::set_call_locale("pl");
+        assert_eq!(got.text(), "Test nieudany: przekroczono czas oczekiwania");
+        i18n::set_call_locale("en");
+        assert_eq!(got.text(), "Test failed: timed out");
+        assert_eq!(
+            Txt::from_json(&json!("raw host text")).unwrap().text(),
+            "raw host text"
+        );
+    }
+
+    fn view_row(conn: &rusqlite::Connection, user: &str, epoch: i64) -> Option<String> {
+        conn.query_row(
+            db::LOAD_PANEL_VIEW_SQL,
+            rusqlite::params![user, epoch],
+            |r| r.get(0),
+        )
+        .ok()
+    }
+
+    fn save_view(conn: &rusqlite::Connection, user: &str, epoch: i64, state: &str, now: i64) {
+        conn.execute(
+            db::SAVE_PANEL_VIEW_SQL,
+            rusqlite::params![user, epoch, state, now],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn panel_views_are_kept_per_user_and_epoch() {
+        let conn = migrated_db();
+        save_view(&conn, "alice", 1, "a1", 100);
+        save_view(&conn, "alice", 2, "a2", 100);
+        save_view(&conn, "bob", 1, "b1", 100);
+        assert_eq!(view_row(&conn, "alice", 1).as_deref(), Some("a1"));
+        assert_eq!(view_row(&conn, "alice", 2).as_deref(), Some("a2"));
+        assert_eq!(view_row(&conn, "bob", 1).as_deref(), Some("b1"));
+        save_view(&conn, "alice", 1, "a1-next", 200);
+        assert_eq!(view_row(&conn, "alice", 1).as_deref(), Some("a1-next"));
+        assert_eq!(view_row(&conn, "bob", 2), None);
+    }
+
+    #[test]
+    fn opening_a_panel_drops_its_old_view_and_stale_views_only() {
+        let conn = migrated_db();
+        save_view(&conn, "alice", 5, "reused", 1_000);
+        save_view(&conn, "bob", 5, "other user", 1_000);
+        save_view(&conn, "carol", 3, "stale", 10);
+        save_view(&conn, "dave", 4, "fresh", 900);
+        conn.execute(
+            db::CLEAR_PANEL_VIEWS_SQL,
+            rusqlite::params!["alice", 5, 500],
+        )
+        .unwrap();
+        assert_eq!(view_row(&conn, "alice", 5), None);
+        assert_eq!(view_row(&conn, "bob", 5).as_deref(), Some("other user"));
+        assert_eq!(view_row(&conn, "carol", 3), None);
+        assert_eq!(view_row(&conn, "dave", 4).as_deref(), Some("fresh"));
+    }
+
+    /// Everything a call keeps for the next one survives the round trip
+    /// through the stored JSON.
+    #[test]
+    fn panel_view_round_trips_through_json() {
+        let mut state = PanelState::new();
+        state.locale = "de-DE".into();
+        state.current_panel = "alarms".into();
+        state.add_form_visible = true;
+        state.wizard_step = 2;
+        state.discover.source_type = Some(SourceType::Rtsp);
+        state.discover.rtsp_url = "rtsp://cam/1".into();
+        state.discover.test_result = Some(Err(tx!("tv.test_failed", error = Tk("tv.timed_out"))));
+        state.error_message = Some(Tk("tv.camera_removed").into());
+        state.alarms.selected_id = Some("a-1".into());
+        state.settings.edits = vec![("k".into(), "v".into())];
+        state.cv_pipelines.stages = vec![StageDraft::new_detect()];
+        let json = serde_json::to_string(&state).unwrap();
+        let back: PanelState = serde_json::from_str(&json).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        assert_eq!(back.locale, "de-DE");
+        assert_eq!(back.current_panel, "alarms");
+        assert_eq!(back.discover.source_type, Some(SourceType::Rtsp));
+        assert_eq!(back.discover.test_result, state.discover.test_result);
+        assert_eq!(back.error_message, state.error_message);
+    }
+
+    fn migrated_db() -> rusqlite::Connection {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+            .collect();
+        files.sort();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for file in files {
+            conn.execute_batch(&std::fs::read_to_string(&file).unwrap())
+                .unwrap();
+        }
+        conn
+    }
+
+    fn claim(conn: &rusqlite::Connection, user: &str, epoch: i64, now: i64) -> bool {
+        conn.execute(
+            db::CLAIM_CAMERA_ADD_SUBMIT_SQL,
+            rusqlite::params![user, epoch, now, now - CAMERA_ADD_SUBMIT_HOLD_SECS],
+        )
+        .unwrap()
+            == 1
+    }
+
+    /// One submit per user and panel, wherever the completion runs: the hold
+    /// is a database row, so a second click is refused until the completion
+    /// (any worker) releases it, and another tab or user is never blocked.
+    #[test]
+    fn a_camera_add_submit_holds_only_its_own_panel() {
+        let conn = migrated_db();
+        assert!(claim(&conn, "alice", 7, 1_000));
+        assert!(
+            !claim(&conn, "alice", 7, 1_001),
+            "a second click on the same panel"
+        );
+        assert!(
+            claim(&conn, "alice", 8, 1_001),
+            "another tab of the same user"
+        );
+        assert!(claim(&conn, "bob", 7, 1_001), "another user");
+
+        conn.execute(
+            db::RELEASE_CAMERA_ADD_SUBMIT_SQL,
+            rusqlite::params!["alice", 7],
+        )
+        .unwrap();
+        assert!(
+            claim(&conn, "alice", 7, 1_002),
+            "released by the completion"
+        );
+    }
+
+    /// A completion that never ran (restart, closed tab) stops blocking after
+    /// the job's deadline, and reopening the panel clears its hold at once.
+    #[test]
+    fn a_lost_camera_add_submit_does_not_block_forever() {
+        let conn = migrated_db();
+        assert!(claim(&conn, "alice", 7, 1_000));
+        assert!(!claim(
+            &conn,
+            "alice",
+            7,
+            1_000 + CAMERA_ADD_SUBMIT_HOLD_SECS
+        ));
+        assert!(claim(
+            &conn,
+            "alice",
+            7,
+            1_001 + CAMERA_ADD_SUBMIT_HOLD_SECS
+        ));
+
+        assert!(claim(&conn, "alice", 9, 5_000));
+        assert!(claim(&conn, "bob", 10, 5_000));
+        conn.execute(
+            db::CLEAR_CAMERA_ADD_SUBMITS_SQL,
+            rusqlite::params![9, 5_000 - CAMERA_ADD_SUBMIT_HOLD_SECS],
+        )
+        .unwrap();
+        assert!(
+            claim(&conn, "alice", 9, 5_001),
+            "the reopened panel is free"
+        );
+        assert!(
+            !claim(&conn, "bob", 10, 5_001),
+            "another panel keeps its hold"
+        );
+    }
+
+    /// The credentials stay in the browser until the finish click: their
+    /// inputs are bound to `__ui` with no change handler, the finish button
+    /// sends both paths, and the open button empties them before the wizard
+    /// opens.
+    #[test]
+    fn wizard_credentials_travel_only_with_the_submit() {
+        let paths = || {
+            vec![
+                ui_v1::state_path(UI_CRED_USER),
+                ui_v1::state_path(UI_CRED_PASS),
+            ]
+        };
+        for (path, password) in [(UI_CRED_USER, false), (UI_CRED_PASS, true)] {
+            let input = wizard_credential_input("x", path, password);
+            assert!(input.handlers.is_none(), "{path} must not be sent on input");
+        }
+
+        let submit = camera_add_submit_button();
+        let HandlerMap(handlers) = submit.handlers.expect("finish handler");
+        assert!(matches!(
+            &handlers[0].1,
+            Handler::Backend { action_id, include_state, .. }
+                if action_id == "camera-add-submit" && *include_state == paths()
+        ));
+
+        let open = add_camera_button();
+        let HandlerMap(handlers) = open.handlers.expect("open handler");
+        let Handler::Local(tentaflow_sdk_spec::LocalAction::Sequence { steps }) = &handlers[0].1
+        else {
+            panic!("the open button clears the credentials first");
+        };
+        let cleared: Vec<StatePath> = steps[..2]
+            .iter()
+            .map(|step| match step {
+                Handler::Local(tentaflow_sdk_spec::LocalAction::SetState { path, value }) => {
+                    assert_eq!(*value, Value::Text(String::new()));
+                    path.clone()
+                }
+                other => panic!("unexpected step {other:?}"),
+            })
+            .collect();
+        assert_eq!(cleared, paths());
+        assert!(
+            matches!(&steps[2], Handler::Backend { action_id, .. } if action_id == "camera-add-show")
+        );
+    }
+
+    #[test]
+    fn submit_reads_the_credentials_by_their_dotted_path() {
+        let params = json!({ UI_CRED_USER: " admin ", UI_CRED_PASS: "s3cret" });
+        assert_eq!(param_text(&params, UI_CRED_USER), "admin");
+        assert_eq!(param_text(&params, UI_CRED_PASS), "s3cret");
+        assert_eq!(param_text(&json!({}), UI_CRED_PASS), "");
+    }
+
+    /// Completion ids are host-only: none may be the action of a component
+    /// the panel declares, or Core refuses the job.
+    #[test]
+    fn completion_ids_are_not_panel_actions() {
+        let source = include_str!("lib.rs");
+        for done in [
+            DONE_CAMERAS_REFRESH,
+            DONE_WIZARD_TEST,
+            DONE_CAMERA_ADD,
+            DONE_DISCOVER,
+            DONE_SEMANTIC_SEARCH,
+            DONE_SEARCH_REINDEX,
+            DONE_STORAGE_PROBE,
+        ] {
+            let quoted = alloc::format!("\"{done}\"");
+            assert_eq!(
+                source.matches(&quoted).count(),
+                1,
+                "{done} must appear only in its constant"
+            );
+        }
     }
 }

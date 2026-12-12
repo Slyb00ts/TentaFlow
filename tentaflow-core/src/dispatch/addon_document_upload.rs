@@ -101,9 +101,12 @@ pub fn addon_document_upload_chunk(
     // (ten sam model własności co ścieżka Action). Bez otwartego panelu upload nie
     // ma kontekstu i jest odrzucany.
     {
-        let session_lock = ctx.state.ui_sessions.get_or_create(ctx.connection_id);
-        let session = session_lock.lock();
-        if !session.has_open_panel_for_addon(&payload.addon_id) {
+        let has_panel = ctx
+            .state
+            .ui_sessions
+            .get(ctx.connection_id)
+            .is_some_and(|c| c.lock().has_open_panel_for_addon(&payload.addon_id));
+        if !has_panel {
             return Err(ProtocolError::bad_request(format!(
                 "no open panel for addon '{}'",
                 payload.addon_id

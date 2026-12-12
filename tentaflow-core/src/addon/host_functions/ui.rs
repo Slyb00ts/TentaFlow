@@ -1,20 +1,49 @@
 // =============================================================================
 // File: addon/host_functions/ui.rs
-// UI host functions - CBOR-based UI channel + notifications.
+// UI host functions - CBOR-based UI channel, Core-driven panel streams and
+// notifications. A UI message from an addon is validated once (component
+// trees through the spec walk, local action capabilities, collection deltas),
+// then adapted per recipient connection (epoch, host-assigned state
+// revisions, collection continuity, the addon's i18n table) and queued on
+// that connection's ordered UI outbox.
 // =============================================================================
 
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use tracing::info;
+use tracing::debug;
 
 use super::abi_helpers::{enforce_payload_size, PayloadKind};
+use super::cbor_io::read_input_cbor;
 use super::{
     audit_log, check_permission, get_memory, read_guest_bytes, read_guest_string, AddonState,
     WasmCaller, ABI_ERR_OPERATION, ABI_ERR_PERMISSION, ABI_OK,
 };
-use tentaflow_sdk_spec::{validate_canonical, UiTag};
+use crate::addon::errors::AbiError;
+use crate::addon::i18n_tables::FALLBACK_LOCALE;
+use crate::addon::permissions::{
+    approved_local_capabilities, approved_local_kinds, LocalActionKind,
+};
+use crate::addon::ui_session::{
+    session_sees_addon, BackgroundBasis, ClosedPanel, CollectionRefusal, CollectionStep,
+    CompletionMark, EnqueueOutcome, OutboxItem, SessionRegistry, SessionState, UiCallKind,
+    UiCallStamp, UiConnection,
+};
+use tentaflow_sdk_spec::protocol::ui::bind::{PathSegment, StatePath};
+use tentaflow_sdk_spec::protocol::ui::collection::{
+    CollectionDeltaError, COLLECTION_CHUNK_TARGET_BYTES,
+};
+use tentaflow_sdk_spec::protocol::ui::command::Command;
+use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, Handler};
+use tentaflow_sdk_spec::protocol::ui::panel::{I18nTable, PanelShell};
+use tentaflow_sdk_spec::protocol::ui::walk::{
+    validate_shell, validate_tree, walk_component, walk_shell, Site, TreeError, TreeReport,
+    TreeScope, TreeVisitor, WalkContext, WalkError,
+};
+use tentaflow_sdk_spec::NotifyLevel;
+use tentaflow_sdk_spec::{
+    validate_canonical, UiPayload, UiStreamBindLlmInput, UiStreamCancelInput,
+};
 
 // Thread-local reusable buffer for guest CBOR bytes. Avoids a fresh heap
 // allocation + deallocation on every ui_render_cbor call.  The buffer grows
@@ -23,16 +52,133 @@ thread_local! {
     static CBOR_BUF: RefCell<Vec<u8>> = RefCell::new(Vec::with_capacity(4096));
 }
 
+/// Credits granted back to a session once half of the window is used.
+const UI_CREDIT_GRANT: u32 = 256;
+
+/// Users one background message may name as its audience.
+pub const UI_AUDIENCE_MAX: usize = 256;
+
+/// Encoded size of an audience list (256 ids of a UUID's length fit easily).
+const UI_AUDIENCE_MAX_BYTES: usize = 64 * 1024;
+
+/// Commands one message may carry (§9 `max_commands_per_message`).
+const MAX_COMMANDS_PER_MESSAGE: usize = 32;
+
+/// Encoded size of one UI message Core queues for a browser. The outbox wraps
+/// it in an `Envelope` and the transport in its own frame, and the whole must
+/// fit one binary WebSocket frame (1 MiB); 16 KiB is left for both wrappers.
+/// A shell is measured after Core put the addon's i18n table into it.
+pub(crate) const UI_MESSAGE_MAX_BYTES: usize = 1024 * 1024 - 16 * 1024;
+
+/// Refusal of a collection delta that does not continue what a connection
+/// holds; that connection's panel is reset so the browser reopens it.
+const COLLECTION_GAP: &str = "collection_gap";
+
+/// Refusal of a shell (or a batch carrying one) that, with the addon's i18n
+/// table Core put into it, no longer fits [`UI_MESSAGE_MAX_BYTES`].
+const SHELL_TOO_LARGE: &str = "panel_shell_too_large";
+
 // =============================================================================
-// ui_render_cbor - CBOR UI payload from addon guest
+// ui_render_cbor / ui_render_cbor_to_v1 - CBOR UI payload from addon guest
 // =============================================================================
 
 /// Host function: receives CBOR-encoded UI payload from addon.
 ///
 /// ABI:
 /// - cbor_ptr/cbor_len: CBOR bytes encoding a UiPayload message
-/// - Returns: ABI_OK or error code
-pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbor_len: i32) -> i32 {
+/// - Returns: ABI_OK or error code. `ABI_ERR_OPERATION` also tells a call that
+///   was superseded (a newer call of the same action replaced it) to stop.
+pub fn ui_render_cbor(caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbor_len: i32) -> i32 {
+    render(caller, cbor_ptr, cbor_len, None)
+}
+
+/// Host function: `ui_render_cbor` for work that answers no browser call (a
+/// tick, an event, a background job), delivered to the named users instead
+/// of the instance's background user. Core intersects the audience with the
+/// connections that have the panel open and whose user may see the addon;
+/// there is never a broadcast.
+///
+/// ABI:
+/// - cbor_ptr/cbor_len: CBOR bytes encoding a UiPayload message
+/// - audience_ptr/audience_len: canonical CBOR array of user ids
+///   (1..=`UI_AUDIENCE_MAX`)
+/// - Returns: ABI_OK or error code; `ABI_ERR_OPERATION` for a malformed
+///   audience or a call made on behalf of a browser request (it answers that
+///   connection only).
+pub fn ui_render_cbor_to_v1(
+    mut caller: WasmCaller<'_, AddonState>,
+    cbor_ptr: i32,
+    cbor_len: i32,
+    audience_ptr: i32,
+    audience_len: i32,
+) -> i32 {
+    // An addon without "ui" learns nothing about its audience bytes: the
+    // permission is checked before they are read or decoded.
+    if !check_permission(caller.data(), "ui", None) {
+        audit_log(
+            caller.data(),
+            "ui.render_cbor",
+            Some("ui"),
+            None,
+            "denied",
+            Some("permission"),
+        );
+        return ABI_ERR_PERMISSION;
+    }
+    let Some(memory) = get_memory(&mut caller) else {
+        return ABI_ERR_OPERATION;
+    };
+    if audience_len < 0 || audience_len as usize > UI_AUDIENCE_MAX_BYTES {
+        audit_log(
+            caller.data(),
+            "ui.render_cbor",
+            Some("ui"),
+            None,
+            "denied",
+            Some("audience_too_large"),
+        );
+        return ABI_ERR_OPERATION;
+    }
+    let Some(bytes) = read_guest_bytes(&memory, &caller, audience_ptr, audience_len) else {
+        return ABI_ERR_OPERATION;
+    };
+    let audience = match decode_audience(bytes) {
+        Ok(audience) => audience,
+        Err(kind) => {
+            audit_log(
+                caller.data(),
+                "ui.render_cbor",
+                Some("ui"),
+                None,
+                "denied",
+                Some(kind),
+            );
+            return ABI_ERR_OPERATION;
+        }
+    };
+    render(caller, cbor_ptr, cbor_len, Some(audience))
+}
+
+/// Audience of `ui_render_cbor_to_v1`: a canonical CBOR array of 1..=256
+/// non-empty user ids.
+fn decode_audience(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
+    validate_canonical(bytes).map_err(|_| "malformed_audience")?;
+    let audience: Vec<String> = minicbor::decode(bytes).map_err(|_| "malformed_audience")?;
+    if audience.is_empty() || audience.len() > UI_AUDIENCE_MAX {
+        return Err("audience_size");
+    }
+    if audience.iter().any(String::is_empty) {
+        return Err("malformed_audience");
+    }
+    Ok(audience)
+}
+
+fn render(
+    mut caller: WasmCaller<'_, AddonState>,
+    cbor_ptr: i32,
+    cbor_len: i32,
+    audience: Option<Vec<String>>,
+) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
         None => return ABI_ERR_OPERATION,
@@ -97,14 +243,14 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
         return ABI_ERR_OPERATION;
     }
 
-    // Extract the tag from the outer CBOR array [tag: u16, body].
-    let tag = match extract_ui_tag(&cbor_bytes) {
-        Some(t) => t,
-        None => {
+    let payload: UiPayload = match minicbor::decode(&cbor_bytes) {
+        Ok(p) => p,
+        Err(e) => {
             tracing::warn!(
                 addon = %caller.data().addon_id,
                 bytes = cbor_bytes.len(),
-                "ui_render_cbor: unknown or malformed UI tag"
+                error = %e,
+                "ui_render_cbor: UI payload does not decode"
             );
             audit_log(
                 caller.data(),
@@ -112,302 +258,1284 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
                 Some("ui"),
                 None,
                 "denied",
-                Some("unknown_ui_tag"),
+                Some("malformed_ui_payload"),
+            );
+            return ABI_ERR_OPERATION;
+        }
+    };
+    let tag = payload.tag();
+
+    let addon_id = caller.data().addon_id.clone();
+    let source_user = caller.data().user_id.clone();
+    let stamp = caller.data().call_provenance.ui.clone();
+    let started_at = caller.data().call_provenance.started_at;
+
+    // Without a registry this process serves no dashboard, so nobody can be
+    // watching the panel.
+    let Some(registry) = crate::addon::ui_session::global_registry() else {
+        return ABI_OK;
+    };
+    let db = caller.data().db.clone();
+    let allowed = || approved_local_capabilities(&addon_id);
+    let i18n = |locale: &str| crate::addon::i18n::addon_i18n_in(&db, &addon_id, locale);
+    let visible_to =
+        |user_id: &str, is_admin: bool| session_sees_addon(&db, &addon_id, user_id, is_admin);
+    let policy = RoutePolicy {
+        allowed_local_actions: &allowed,
+        audience: audience.as_deref(),
+        i18n: &i18n,
+        visible_to: &visible_to,
+    };
+    let delivered = match route_ui_payload(
+        registry,
+        &addon_id,
+        source_user.as_deref(),
+        stamp.as_ref(),
+        started_at,
+        payload,
+        &policy,
+    ) {
+        Ok(n) => n,
+        Err(RouteError::Superseded) => {
+            audit_log(
+                caller.data(),
+                "ui.render_cbor",
+                Some("ui"),
+                None,
+                "denied",
+                Some("superseded"),
+            );
+            return ABI_ERR_OPERATION;
+        }
+        Err(RouteError::Rejected(kind)) => {
+            // Only the kind and the size: the refused message may carry a URL,
+            // a file name or text the user typed.
+            tracing::warn!(
+                addon = %addon_id,
+                tag = tag.as_u16(),
+                bytes = cbor_bytes.len(),
+                reason = kind,
+                "ui_render_cbor: rejected"
+            );
+            audit_log(
+                caller.data(),
+                "ui.render_cbor",
+                Some("ui"),
+                None,
+                "denied",
+                Some(&format!(
+                    "{kind} tag=0x{:04x} bytes={}",
+                    tag.as_u16(),
+                    cbor_bytes.len()
+                )),
             );
             return ABI_ERR_OPERATION;
         }
     };
 
-    // Single clone of addon_id - used by session validation, cache key,
-    // event bus payload, and tracing.  All error paths above borrow from
-    // caller.data() directly to avoid cloning on rejection.
-    let addon_id = caller.data().addon_id.clone();
-
-    // Validate outbound slot/shell messages against session state.
-    if let Some(registry) = crate::addon::ui_session::global_registry() {
-        let user_id = caller.data().user_id.clone().unwrap_or_default();
-        tracing::debug!(addon = %addon_id, user_id, tag = tag.as_u16(), "ui_render_cbor: looking up connection");
-
-        if let Some(conn_id) = registry.find_connection(&addon_id, &user_id) {
-            tracing::debug!(conn_id, "ui_render_cbor: found connection");
-            let session_lock = registry.get_or_create(conn_id);
-            let mut session = session_lock.lock();
-
-            // Credit-based rate limiting - consume 1 credit per outbound message.
-            if session.try_consume_credit().is_err() {
-                tracing::warn!(addon = %addon_id, "ui_render_cbor: UI credits exhausted");
-                audit_log(
-                    caller.data(),
-                    "ui.render_cbor",
-                    Some("ui"),
-                    None,
-                    "denied",
-                    Some("credits_exhausted"),
-                );
-                return ABI_ERR_OPERATION;
-            }
-            if session.should_grant_credits() {
-                session.grant_credits(256);
-            }
-
-            if let Err(e) = validate_tag_session(&cbor_bytes, tag, &addon_id, &mut session) {
-                tracing::warn!(
-                    addon = %addon_id,
-                    tag = tag.as_u16(),
-                    "ui_render_cbor: tag validation rejected: {e}"
-                );
-                audit_log(
-                    caller.data(),
-                    "ui.render_cbor",
-                    Some("ui"),
-                    None,
-                    "denied",
-                    Some(&e),
-                );
-                return ABI_ERR_OPERATION;
-            }
-        }
-    }
-
-    // The addon binary stamps its compile-time package id into every payload,
-    // but multi-instance addons run under a host-assigned instance id. The
-    // host is authoritative about sender identity, so the addon_id field is
-    // rewritten before the bytes reach any sink - this also prevents an addon
-    // from impersonating another addon's panels.
-    let cbor_bytes = rewrite_addon_id(&cbor_bytes, &addon_id).unwrap_or(cbor_bytes);
-
-    tracing::debug!(
-        "ui_render_cbor: addon='{}', tag=0x{:04X}, bytes={}",
-        addon_id,
-        tag.as_u16(),
-        cbor_bytes.len()
+    debug!(
+        addon = %addon_id,
+        tag = tag.as_u16(),
+        bytes = cbor_bytes.len(),
+        delivered,
+        "ui_render_cbor"
     );
 
-    // Store raw validated CBOR bytes in the ui_panels cache.
-    // Key uses "cbor_msg" as the panel slot - the actual panel routing
-    // happens downstream in the CBOR dispatch layer.
-    let cache_user_id = caller.data().user_id.clone();
-    let cbor_arc: Arc<[u8]> = cbor_bytes.into();
-
-    if let Some(cache) = caller.data().ui_panels.clone() {
-        let key_user = cache_user_id.clone().unwrap_or_default();
-        cache.write().insert(
-            (key_user, addon_id.clone(), "cbor_msg".into()),
-            cbor_arc.to_vec(),
-        );
-    }
-
-    // Publish event with tag and raw CBOR bytes on event bus.
+    // The bus event is a header only: the ring buffer keeps the last 4096
+    // events and wildcard subscribers receive every event, so screen bytes
+    // (note text, search results) must never ride on it.
     caller
         .data()
         .event_bus
         .publish(crate::addon::event_bus::Event {
             event_type: "ui.cbor_message".into(),
             source_addon: Some(addon_id),
-            source_user: cache_user_id.clone(),
+            source_user,
             payload: serde_json::json!({
                 "tag": tag.as_u16(),
-                "cbor": &*cbor_arc,
+                "bytes": cbor_bytes.len(),
+                "recipients": delivered,
             }),
             timestamp: chrono::Utc::now(),
         });
 
-    // Publish to tokio broadcast for WS push to the frontend connection.
-    // Arc<[u8]> avoids cloning CBOR payload per broadcast subscriber.
-    crate::dispatch::ui_cbor_broadcast::publish(crate::dispatch::ui_cbor_broadcast::UiCborPush {
-        user_id: cache_user_id.unwrap_or_default(),
-        cbor: cbor_arc,
-    });
-
     ABI_OK
 }
 
-/// Validates tag-specific session constraints.  Consolidates per-tag match
-/// arms to keep the main function lean and avoid duplicated audit_log/warn.
-fn validate_tag_session(
-    cbor_bytes: &[u8],
-    tag: UiTag,
+// =============================================================================
+// ui_stream_bind_llm_v1 / ui_stream_cancel_v1 - Core-driven panel streams
+// =============================================================================
+
+/// Host function: hands the addon's LLM stream to Core, which writes it into
+/// the calling panel's state (`text_path` = text so far, `flag_path` = true
+/// while streaming, false at the end) so the action can return at once.
+///
+/// ABI: `(in_ptr, in_len) -> i32`, input CBOR `UiStreamBindLlmInput`.
+/// Returns `AbiError`: 0 ok; `Permission` without "ui" + "llm" or for a
+/// reserved path; `Operation` outside a browser action (any lane), for a
+/// superseded call, a closed panel, bad input or an `on_complete` id that is
+/// malformed or a declared action; `StreamNotFound` for a
+/// callback id the calling addon does not own; `Conflict` for paths inside
+/// each other or a stream being pulled right now; `QuotaExceeded` when the
+/// addon or the panel already has the most live bindings it may have (the
+/// stream then stays with the addon).
+pub fn ui_stream_bind_llm_v1(
+    mut caller: WasmCaller<'_, AddonState>,
+    in_ptr: i32,
+    in_len: i32,
+) -> i32 {
+    let Some(memory) = get_memory(&mut caller) else {
+        return AbiError::Operation.as_i32();
+    };
+    let input: UiStreamBindLlmInput =
+        match read_input_cbor(&memory, &caller, in_ptr, in_len, PayloadKind::ServiceCall) {
+            Ok(v) => v,
+            Err(e) => return e.as_i32(),
+        };
+    let state = caller.data();
+    if !check_permission(state, "ui", None) || !check_permission(state, "llm", None) {
+        audit_log(
+            state,
+            "ui.stream_bind_llm",
+            Some("ui"),
+            None,
+            "denied",
+            None,
+        );
+        return AbiError::Permission.as_i32();
+    }
+    let Some(registry) = crate::addon::ui_session::global_registry() else {
+        return AbiError::Operation.as_i32();
+    };
+    let callback_id = input.callback_id;
+    match crate::addon::ui_stream::bind_llm_stream(
+        registry,
+        &state.addon_id,
+        state.call_provenance.ui.as_ref(),
+        input,
+        state.rate_limiter.clone(),
+    ) {
+        Ok(()) => {
+            audit_log(
+                state,
+                "ui.stream_bind_llm",
+                Some("ui"),
+                Some(&callback_id.to_string()),
+                "ok",
+                None,
+            );
+            AbiError::Ok.as_i32()
+        }
+        Err(e) => {
+            audit_log(
+                state,
+                "ui.stream_bind_llm",
+                Some("ui"),
+                Some(&callback_id.to_string()),
+                "denied",
+                Some(e.description()),
+            );
+            e.as_i32()
+        }
+    }
+}
+
+/// Host function: ends the binding writing `text_path` on the calling
+/// connection's panel. The stream stops and Core sends nothing more for it;
+/// the call that cancels sets the panel state it wants.
+///
+/// ABI: `(in_ptr, in_len) -> i32`, input CBOR `UiStreamCancelInput`.
+/// Returns `AbiError`: 0 ok; `Permission` without "ui"; `Operation` for a
+/// call that paints no panel; `StreamNotFound` when no binding writes there.
+pub fn ui_stream_cancel_v1(
+    mut caller: WasmCaller<'_, AddonState>,
+    in_ptr: i32,
+    in_len: i32,
+) -> i32 {
+    let Some(memory) = get_memory(&mut caller) else {
+        return AbiError::Operation.as_i32();
+    };
+    let input: UiStreamCancelInput =
+        match read_input_cbor(&memory, &caller, in_ptr, in_len, PayloadKind::ServiceCall) {
+            Ok(v) => v,
+            Err(e) => return e.as_i32(),
+        };
+    let state = caller.data();
+    if !check_permission(state, "ui", None) {
+        audit_log(state, "ui.stream_cancel", Some("ui"), None, "denied", None);
+        return AbiError::Permission.as_i32();
+    }
+    let Some(registry) = crate::addon::ui_session::global_registry() else {
+        return AbiError::StreamNotFound.as_i32();
+    };
+    cancel_stream(
+        registry,
+        &state.addon_id,
+        state.call_provenance.ui.as_ref(),
+        &input,
+    )
+    .as_i32()
+}
+
+/// `ui_stream_cancel_v1` past the ABI: a binding is addressed by the calling
+/// connection, its panel instance and the text path.
+pub(crate) fn cancel_stream(
+    registry: &SessionRegistry,
     addon_id: &str,
-    session: &mut crate::addon::ui_session::SessionState,
-) -> Result<(), String> {
-    match tag {
-        UiTag::PanelShell => handle_panel_shell_registration(cbor_bytes, session, addon_id),
-        UiTag::SlotContent => {
-            if let Some((panel_id, slot_id)) = extract_panel_and_slot_id(cbor_bytes) {
-                session
-                    .validate_slot_ownership(addon_id, &panel_id, &slot_id)
-                    .map_err(|e| format!("slot_ownership_violation: {e}"))?;
-                // Dynamically register action_ids from SlotContent CBOR.
-                let new_actions = extract_action_ids_from_cbor_bytes(cbor_bytes);
-                if !new_actions.is_empty() {
-                    session.extend_declared_actions(addon_id, &panel_id, new_actions);
-                }
-                Ok(())
-            } else {
-                Ok(())
-            }
-        }
-        UiTag::SlotClear | UiTag::SlotShow | UiTag::SlotHide => {
-            if let Some((panel_id, slot_id)) = extract_panel_and_slot_id(cbor_bytes) {
-                session
-                    .validate_slot_ownership(addon_id, &panel_id, &slot_id)
-                    .map_err(|e| format!("slot_ownership_violation: {e}"))
-            } else {
-                Ok(())
-            }
-        }
-        UiTag::StateSnapshot => handle_state_snapshot(cbor_bytes, session, addon_id),
-        UiTag::StatePatch => handle_state_patch(cbor_bytes, session, addon_id),
-        UiTag::StateReset => handle_state_reset(cbor_bytes, session, addon_id),
-        UiTag::Command => validate_command_security(cbor_bytes),
-        UiTag::Event => validate_event_topic(cbor_bytes, addon_id, session),
-        UiTag::Batch => validate_batch(cbor_bytes, addon_id, session),
-        _ => Ok(()),
+    stamp: Option<&UiCallStamp>,
+    input: &UiStreamCancelInput,
+) -> AbiError {
+    let Some(stamp) = stamp else {
+        return AbiError::Operation;
+    };
+    match registry.streams().end_path(
+        stamp.connection_id,
+        addon_id,
+        stamp.panel_epoch,
+        &input.text_path,
+    ) {
+        0 => AbiError::StreamNotFound,
+        _ => AbiError::Ok,
     }
 }
 
-/// Decode the outer CBOR array to extract the UI tag (u16).
-/// Expected wire format: array(2) [ tag: u16, body: ... ].
-fn extract_ui_tag(bytes: &[u8]) -> Option<UiTag> {
-    let mut dec = minicbor::Decoder::new(bytes);
-    // Expect a 2-element array
-    let len = dec.array().ok()??;
-    if len != 2 {
-        return None;
-    }
-    let tag_raw: u16 = dec.u16().ok()?;
-    UiTag::from_u16(tag_raw)
+// =============================================================================
+// Routing - which connections get a UI message, and in what form
+// =============================================================================
+
+/// Why a UI message from an addon reached no browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RouteError {
+    /// The call was superseded by a newer call of the same action.
+    Superseded,
+    /// The message is invalid for its target (closed panel, stale epoch,
+    /// undeclared slot, a tag addons may not send, a full queue, ...). A
+    /// stable kind only: logs and audit rows must not carry what the message
+    /// held.
+    Rejected(&'static str),
 }
 
-/// Splices the host-side addon_id over the body map's key-0 text value of a
-/// `[tag, body]` UI payload. Every addon-originated UI struct carries
-/// `addon_id` (or `source_addon_id`) at map key 0, so the rewrite is uniform
-/// across tags; a `Batch` body holds nested `[tag, body]` members instead, so
-/// each member's body gets the same key-0 splice. Returns `None` when no
-/// rewrite is needed (values already match) or the payload shape carries no
-/// key-0 text value (e.g. Command) - callers must then forward the original
-/// bytes unchanged.
-fn rewrite_addon_id(cbor: &[u8], addon_id: &str) -> Option<Vec<u8>> {
-    let mut dec = minicbor::Decoder::new(cbor);
-    if dec.array().ok()?? != 2 {
-        return None;
-    }
-    let tag = dec.u16().ok()?;
+/// A refusal of one message for one recipient (see `RouteError::Rejected`).
+type Reject = &'static str;
 
-    let mut splices: Vec<(usize, usize)> = Vec::new();
-    if tag == UiTag::Batch.as_u16() {
-        // Batch bodies use TEXT keys; the addon_ids live inside each member's
-        // own [tag, body] pair under "members".
-        let entries = dec.map().ok()??;
-        for _ in 0..entries {
-            if dec.str().ok()? != "members" {
-                dec.skip().ok()?;
+/// What routing needs to know about the sending addon beyond the message.
+#[derive(Clone, Copy)]
+pub(crate) struct RoutePolicy<'a> {
+    /// Local action kinds the addon may use (its manifest declaration
+    /// narrowed by the administrator's approvals). Asked once per message,
+    /// and only when the message uses a local action.
+    pub allowed_local_actions: &'a dyn Fn() -> HashSet<LocalActionKind>,
+    /// Users a background message is meant for, instead of the instance's
+    /// background user. Only for calls that answer no browser request.
+    pub audience: Option<&'a [String]>,
+    /// The addon package's i18n table for a locale, the loader falling back
+    /// to English.
+    pub i18n: &'a dyn Fn(&str) -> Option<I18nTable>,
+    /// Whether a user (with an admin session or not) may see the addon,
+    /// checked for every audience member that has the panel open - the
+    /// predicate `PanelOpen` uses (`ui_session::session_sees_addon`).
+    pub visible_to: &'a dyn Fn(&str, bool) -> bool,
+}
+
+/// What an addon without a `[local_capabilities]` declaration and without
+/// approvals may use.
+fn default_local_actions() -> HashSet<LocalActionKind> {
+    approved_local_kinds(None, |_| false)
+}
+
+fn no_i18n(_locale: &str) -> Option<I18nTable> {
+    None
+}
+
+fn nobody(_user_id: &str, _is_admin: bool) -> bool {
+    false
+}
+
+impl Default for RoutePolicy<'static> {
+    /// Messages Core writes into a panel itself (a bound stream's state):
+    /// no approvals beyond the defaults, no texts, no audience.
+    fn default() -> Self {
+        Self {
+            allowed_local_actions: &default_local_actions,
+            audience: None,
+            i18n: &no_i18n,
+            visible_to: &nobody,
+        }
+    }
+}
+
+/// How the panel epoch of a message is checked for one recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EpochMode {
+    /// The call answers a request of this connection and was given its
+    /// epoch: a different epoch means the panel was reopened meanwhile.
+    Strict,
+    /// Background work cannot know each tab's epoch: it takes the epoch the
+    /// panel has on the recipient.
+    Current,
+}
+
+/// Routes one addon UI message.
+///
+/// The message is validated once (`inspect`): component trees through the
+/// spec walk, local action kinds against the defaults and the addon's
+/// approvals, collection deltas by shape and size. Then:
+/// - A call stamped by an action or panel open goes to the stamp's connection
+///   only, stamped with the request's intent (`correlation_id` and
+///   `basis_seq`). Background work started by such a call (a bound stream)
+///   and the completion action of that stream go there too, with the stamp's
+///   intent as basis and no correlation. Such a call may not name an
+///   audience.
+/// - Any other call goes to the connections that have the panel open of the
+///   audience members who may see the addon, or without an audience of the
+///   call's user, each with the last intent it had completed when the call
+///   started (`started_at`) as basis; a connection whose history no longer
+///   reaches that far is skipped. No user and no audience, or no recipient,
+///   delivers nothing - a UI message is never broadcast.
+///
+/// Per recipient, under its session lock, the message is checked against the
+/// panel, the epoch checked or adopted, state revisions assigned (`base =
+/// current`, `new = current + 1`) whatever revision values the addon sent,
+/// collection deltas held to what the connection already has, and a shell
+/// given the addon's texts in the panel's locale. Returns the number of
+/// connections the message was queued for.
+pub(crate) fn route_ui_payload(
+    registry: &SessionRegistry,
+    addon_id: &str,
+    user_id: Option<&str>,
+    stamp: Option<&UiCallStamp>,
+    started_at: CompletionMark,
+    payload: UiPayload,
+    policy: &RoutePolicy<'_>,
+) -> Result<usize, RouteError> {
+    if stamp.is_some_and(|s| s.ticket.is_superseded()) {
+        return Err(RouteError::Superseded);
+    }
+    if !addon_may_send(&payload) {
+        return Err(RouteError::Rejected("host_only_tag"));
+    }
+    if policy.audience.is_some() && stamp.is_some() {
+        return Err(RouteError::Rejected("audience_on_ui_call"));
+    }
+    let members = inspect(&payload, policy).map_err(RouteError::Rejected)?;
+    let mut released = Vec::new();
+
+    if let Some(stamp) = stamp {
+        let connection = registry
+            .get(stamp.connection_id)
+            .ok_or(RouteError::Rejected("connection_closed"))?;
+        let (correlation, basis) = match stamp.kind {
+            UiCallKind::Action | UiCallKind::PanelOpen => (Some(stamp.intent), Some(stamp.intent)),
+            // Continues the call that started it, or runs on its behalf when
+            // its stream ended: no request to answer, but the same panel
+            // instance and a basis the host chose.
+            UiCallKind::Background | UiCallKind::StreamCompletion => (None, Some(stamp.intent)),
+        };
+        let mut texts = HashMap::new();
+        preload_texts(&connection, addon_id, &payload, policy, &mut texts);
+        let lookup = |locale: &str| cached_text(&texts, policy, locale);
+        let recipient = RoutePolicy {
+            i18n: &lookup,
+            ..*policy
+        };
+        let outcome = {
+            let mut state = connection.lock();
+            deliver(
+                &mut state,
+                addon_id,
+                payload,
+                &members,
+                &recipient,
+                EpochMode::Strict,
+                correlation,
+                basis,
+                &mut released,
+            )
+        };
+        registry.release_closed(released);
+        return match outcome.map_err(RouteError::Rejected)? {
+            None => Ok(0),
+            Some(EnqueueOutcome::Queued) => Ok(1),
+            Some(EnqueueOutcome::Closed) => Err(RouteError::Rejected("connection_closed")),
+            Some(EnqueueOutcome::Overflowed(closed)) => {
+                registry.release_closed(closed);
+                Err(RouteError::Rejected("queue_overflow"))
+            }
+        };
+    }
+
+    let panel_id = payload_panel_id(&payload);
+    let recipients = match (policy.audience, user_id) {
+        (Some(audience), _) => audience_connections(registry, addon_id, panel_id, audience, policy),
+        (None, Some(user_id)) => registry.connections_with_panel(&[user_id], addon_id, panel_id),
+        (None, None) => return Ok(0),
+    };
+    let mut delivered = 0;
+    let mut payload = Some(payload);
+    let last = recipients.len();
+    // Each locale's table is loaded once per message, outside every lock.
+    let mut texts = HashMap::new();
+    for (index, connection) in recipients.into_iter().enumerate() {
+        let message = if index + 1 == last {
+            payload.take()
+        } else {
+            payload.clone()
+        };
+        let Some(message) = message else { break };
+        preload_texts(&connection, addon_id, &message, policy, &mut texts);
+        let lookup = |locale: &str| cached_text(&texts, policy, locale);
+        let recipient = RoutePolicy {
+            i18n: &lookup,
+            ..*policy
+        };
+        let mut state = connection.lock();
+        let basis = match state.basis_at(started_at) {
+            BackgroundBasis::Known(basis) => basis,
+            BackgroundBasis::Expired => {
+                debug!(
+                    addon = %addon_id,
+                    connection = connection.connection_id,
+                    "ui message skipped for one recipient: older than its completion history"
+                );
                 continue;
             }
-            let members = dec.array().ok()??;
-            for _ in 0..members {
-                if dec.array().ok()?? != 2 {
-                    return None;
-                }
-                dec.u16().ok()?;
-                let body_start = dec.position();
-                dec.skip().ok()?;
-                // A member without a rewritable key-0 text value (e.g. a
-                // Command body) contributes no splice and stays as-is.
-                if let Some((start, end)) =
-                    find_key0_splice(cbor.get(body_start..dec.position())?, addon_id)
-                {
-                    splices.push((body_start + start, body_start + end));
-                }
-            }
+        };
+        match deliver(
+            &mut state,
+            addon_id,
+            message,
+            &members,
+            &recipient,
+            EpochMode::Current,
+            None,
+            basis,
+            &mut released,
+        ) {
+            Ok(Some(EnqueueOutcome::Queued)) => delivered += 1,
+            Ok(Some(EnqueueOutcome::Overflowed(closed))) => released.extend(closed),
+            Ok(Some(EnqueueOutcome::Closed) | None) => {}
+            // One tab refusing the message (it reopened the panel, or the
+            // addon has not rendered its shell there yet) must not keep it
+            // from the others.
+            Err(reason) => debug!(
+                addon = %addon_id,
+                connection = connection.connection_id,
+                reason,
+                "ui message skipped for one recipient"
+            ),
         }
-    } else {
-        let body_start = dec.position();
-        if let Some((start, end)) = find_key0_splice(cbor.get(body_start..)?, addon_id) {
-            splices.push((body_start + start, body_start + end));
-        }
     }
-    if splices.is_empty() {
-        return None;
-    }
-
-    // 9 bytes covers the largest possible CBOR text header.
-    let mut out = Vec::with_capacity(cbor.len() + splices.len() * (addon_id.len() + 9));
-    let mut cursor = 0;
-    for (start, end) in splices {
-        out.extend_from_slice(cbor.get(cursor..start)?);
-        minicbor::encode(addon_id, &mut out).ok()?;
-        cursor = end;
-    }
-    out.extend_from_slice(cbor.get(cursor..)?);
-    Some(out)
+    registry.release_closed(released);
+    Ok(delivered)
 }
 
-/// Locates a body map's key-0 text value and returns its byte range
-/// (relative to `body`) when it differs from `addon_id`.
-fn find_key0_splice(body: &[u8], addon_id: &str) -> Option<(usize, usize)> {
-    let mut dec = minicbor::Decoder::new(body);
-    // Derive emits definite-length maps; indefinite (None) is left untouched.
-    let entries = dec.map().ok()??;
-    for _ in 0..entries {
-        let key = dec.u32().ok()?;
-        if key != 0 {
-            dec.skip().ok()?;
-            continue;
-        }
-        let start = dec.position();
-        if dec.str().ok()? == addon_id {
-            return None;
-        }
-        return Some((start, dec.position()));
+/// Panels a message sends a shell for (a batch may carry several).
+fn shell_panel_ids(payload: &UiPayload) -> Vec<&str> {
+    match payload {
+        UiPayload::PanelShell(shell) => vec![shell.panel_id.as_str()],
+        UiPayload::Batch(batch) => batch
+            .members
+            .iter()
+            .filter_map(|m| match &m.body {
+                UiPayload::PanelShell(shell) => Some(shell.panel_id.as_str()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
-    None
+}
+
+/// The locale a shell for `panel_id` gets on this session: the one its
+/// `PanelOpen` recorded, else the fallback.
+fn panel_text_locale(state: &SessionState, addon_id: &str, panel_id: &str) -> String {
+    state
+        .get_panel(addon_id, panel_id)
+        .and_then(|o| o.locale.clone())
+        .unwrap_or_else(|| FALLBACK_LOCALE.to_owned())
+}
+
+/// Loads, outside the session lock, the i18n tables the message's shells
+/// will need on `connection` and that `texts` does not hold yet. Reading a
+/// package file under the lock would stall every other message of the tab.
+fn preload_texts(
+    connection: &UiConnection,
+    addon_id: &str,
+    payload: &UiPayload,
+    policy: &RoutePolicy<'_>,
+    texts: &mut HashMap<String, Option<I18nTable>>,
+) {
+    let panels = shell_panel_ids(payload);
+    if panels.is_empty() {
+        return;
+    }
+    let locales: BTreeSet<String> = {
+        let state = connection.lock();
+        panels
+            .iter()
+            .map(|panel| panel_text_locale(&state, addon_id, panel))
+            .collect()
+    };
+    for locale in locales {
+        if let std::collections::hash_map::Entry::Vacant(slot) = texts.entry(locale) {
+            let table = (policy.i18n)(slot.key());
+            slot.insert(table);
+        }
+    }
+}
+
+/// A preloaded table; a locale set between the preload and the lock (a
+/// racing reopen) is loaded now.
+fn cached_text(
+    texts: &HashMap<String, Option<I18nTable>>,
+    policy: &RoutePolicy<'_>,
+    locale: &str,
+) -> Option<I18nTable> {
+    match texts.get(locale) {
+        Some(table) => table.clone(),
+        None => (policy.i18n)(locale),
+    }
+}
+
+/// Connections of the audience that have the panel open and whose session
+/// may see the addon (checked once per user and role).
+fn audience_connections(
+    registry: &SessionRegistry,
+    addon_id: &str,
+    panel_id: Option<&str>,
+    audience: &[String],
+    policy: &RoutePolicy<'_>,
+) -> Vec<std::sync::Arc<UiConnection>> {
+    let users: Vec<&str> = audience.iter().map(String::as_str).collect();
+    let mut visible: HashMap<(String, bool), bool> = HashMap::new();
+    registry
+        .connections_with_panel(&users, addon_id, panel_id)
+        .into_iter()
+        .filter(|c| {
+            *visible
+                .entry((c.user_id.clone(), c.is_admin))
+                .or_insert_with(|| (policy.visible_to)(&c.user_id, c.is_admin))
+        })
+        .collect()
+}
+
+/// Validates and adapts one message for one session and queues it. `None`
+/// when the connection already holds everything the message carries.
+/// Panels the call had to close (a collection gap, an overflow) are added
+/// to `released`.
+#[allow(clippy::too_many_arguments)]
+fn deliver(
+    state: &mut SessionState,
+    addon_id: &str,
+    mut payload: UiPayload,
+    members: &[MemberDecl],
+    policy: &RoutePolicy<'_>,
+    mode: EpochMode,
+    correlation_id: Option<u64>,
+    basis_seq: Option<u64>,
+    released: &mut Vec<ClosedPanel>,
+) -> Result<Option<EnqueueOutcome>, Reject> {
+    state.try_consume_credit().map_err(|e| e.kind())?;
+    if state.should_grant_credits() {
+        state.grant_credits(UI_CREDIT_GRANT);
+    }
+    let mut gap = None;
+    let prepared = match &mut payload {
+        UiPayload::Batch(batch) => {
+            prepare_batch(batch, state, addon_id, members, policy, mode, &mut gap)
+        }
+        single => {
+            let empty = MemberDecl::default();
+            let decl = members.first().unwrap_or(&empty);
+            prepare(single, state, addon_id, decl, policy, mode, &mut gap)
+        }
+    };
+    match prepared {
+        Ok(Prepared::Send) => {}
+        Ok(Prepared::AlreadyHeld) => return Ok(None),
+        Err(reason) => {
+            // The browser would read the delta as a gap and resync; Core
+            // asks for that resync instead of sending what cannot apply.
+            if let Some(panel_id) = gap {
+                released.extend(state.reset_panel(addon_id, &panel_id, COLLECTION_GAP));
+            }
+            return Err(reason);
+        }
+    }
+    Ok(Some(state.enqueue(OutboxItem {
+        payload,
+        correlation_id,
+        basis_seq,
+    })))
+}
+
+/// Tags an addon may send. Requests come from the browser, acknowledgements,
+/// panel errors and resets are the host's own words - an addon that could
+/// send an `ActionAck` could settle another action's optimistic edits.
+fn addon_may_send(payload: &UiPayload) -> bool {
+    matches!(
+        payload,
+        UiPayload::PanelShell(_)
+            | UiPayload::SlotContent(_)
+            | UiPayload::SlotClear(_)
+            | UiPayload::SlotShow(_)
+            | UiPayload::SlotHide(_)
+            | UiPayload::StateSnapshot(_)
+            | UiPayload::StatePatch(_)
+            | UiPayload::StateReset(_)
+            | UiPayload::CollectionDelta(_)
+            | UiPayload::Command(_)
+            | UiPayload::Event(_)
+            | UiPayload::Batch(_)
+    )
+}
+
+/// The panel a message targets; `None` for messages that name no panel
+/// (Command, Event), which go to any open panel of the addon.
+fn payload_panel_id(payload: &UiPayload) -> Option<&str> {
+    match payload {
+        UiPayload::PanelShell(p) => Some(&p.panel_id),
+        UiPayload::SlotContent(p) => Some(&p.panel_id),
+        UiPayload::SlotClear(p) => Some(&p.panel_id),
+        UiPayload::SlotShow(p) => Some(&p.panel_id),
+        UiPayload::SlotHide(p) => Some(&p.panel_id),
+        UiPayload::StateSnapshot(p) => Some(&p.panel_id),
+        UiPayload::StatePatch(p) => Some(&p.panel_id),
+        UiPayload::StateReset(p) => Some(&p.panel_id),
+        UiPayload::CollectionDelta(p) => Some(&p.panel_id),
+        UiPayload::Batch(b) => b.members.iter().find_map(|m| payload_panel_id(&m.body)),
+        _ => None,
+    }
+}
+
+// =============================================================================
+// Validation of the message itself (once, for every recipient)
+// =============================================================================
+
+/// What a message (or one batch member) declares, found by `inspect`.
+#[derive(Debug, Default)]
+struct MemberDecl {
+    /// Backend actions with their lanes; the declaration read last wins.
+    actions: HashMap<String, ActionLane>,
+    /// Templates and collections a slot fragment names; they must belong to
+    /// the panel's shell.
+    templates: BTreeSet<String>,
+    collections: BTreeSet<String>,
+}
+
+/// Local action kinds a message may use, read once and only when the
+/// message uses one.
+struct Capabilities<'p> {
+    allowed: &'p dyn Fn() -> HashSet<LocalActionKind>,
+    loaded: Option<HashSet<LocalActionKind>>,
+}
+
+impl Capabilities<'_> {
+    fn allow(&mut self, kind: LocalActionKind) -> Result<(), Reject> {
+        let allowed = self.allowed;
+        if self.loaded.get_or_insert_with(allowed).contains(&kind) {
+            Ok(())
+        } else {
+            Err(refusal(kind))
+        }
+    }
+
+    fn allow_report(&mut self, report: &TreeReport) -> Result<(), Reject> {
+        for &discriminant in &report.local_actions {
+            let kind =
+                LocalActionKind::from_discriminant(discriminant).ok_or("local_action_unknown")?;
+            self.allow(kind)?;
+        }
+        Ok(())
+    }
+}
+
+/// Checks what does not depend on the recipient and collects each member's
+/// declarations.
+fn inspect(payload: &UiPayload, policy: &RoutePolicy<'_>) -> Result<Vec<MemberDecl>, Reject> {
+    let mut caps = Capabilities {
+        allowed: policy.allowed_local_actions,
+        loaded: None,
+    };
+    match payload {
+        UiPayload::Batch(batch) => {
+            if batch.members.len() > BATCH_MAX_MEMBERS {
+                return Err("batch_too_large");
+            }
+            batch
+                .members
+                .iter()
+                .map(|m| inspect_member(&m.body, &mut caps))
+                .collect()
+        }
+        single => Ok(vec![inspect_member(single, &mut caps)?]),
+    }
+}
+
+fn inspect_member(payload: &UiPayload, caps: &mut Capabilities<'_>) -> Result<MemberDecl, Reject> {
+    match payload {
+        UiPayload::PanelShell(shell) => {
+            let report = validate_shell(shell).map_err(|e| tree_refusal(&e))?;
+            caps.allow_report(&report)?;
+            if shell.initial_commands.len() > MAX_COMMANDS_PER_MESSAGE {
+                return Err("too_many_commands");
+            }
+            for command in &shell.initial_commands {
+                validate_command(command, caps)?;
+            }
+            Ok(MemberDecl {
+                actions: shell_actions(shell),
+                ..MemberDecl::default()
+            })
+        }
+        UiPayload::SlotContent(content) => {
+            let report =
+                validate_tree(&content.fragment, TreeScope::Panel).map_err(|e| tree_refusal(&e))?;
+            caps.allow_report(&report)?;
+            let mut actions = ActionCollector::default();
+            // Validated just above, so the walk cannot fail.
+            let _ = walk_component(&content.fragment, false, &mut actions);
+            Ok(MemberDecl {
+                actions: actions.0,
+                templates: report.template_refs,
+                collections: report.collection_refs,
+            })
+        }
+        UiPayload::CollectionDelta(delta) => {
+            delta.validate().map_err(delta_refusal)?;
+            if encoded_len(delta) > COLLECTION_CHUNK_TARGET_BYTES {
+                return Err("collection_delta_too_large");
+            }
+            Ok(MemberDecl::default())
+        }
+        UiPayload::Command(command) => {
+            validate_command(command, caps)?;
+            Ok(MemberDecl::default())
+        }
+        UiPayload::Batch(_) => Err("nested_batch"),
+        _ => Ok(MemberDecl::default()),
+    }
+}
+
+/// Backend actions of a shell in the order `walk_shell` reads it: layout,
+/// static slot fragments, templates, shortcuts and the palette (its backend
+/// section runs on the `latest` lane).
+fn shell_actions(shell: &PanelShell) -> HashMap<String, ActionLane> {
+    let mut actions = ActionCollector::default();
+    // `validate_shell` walked the same shell without an error.
+    let _ = walk_shell(shell, &mut actions);
+    actions.0
+}
+
+/// Backend actions of a tree in reading order, so the declaration read last
+/// decides an action's lane - a handler or a component's `*action_id` field
+/// alike. (`TreeReport.backend_actions` lets a handler win over a field.)
+#[derive(Default)]
+struct ActionCollector(HashMap<String, ActionLane>);
+
+impl TreeVisitor for ActionCollector {
+    fn handler(&mut self, handler: &Handler, _: &Site<'_>, _: bool, _: &WalkContext) {
+        if let Handler::Backend {
+            action_id, lane, ..
+        }
+        | Handler::Both {
+            action_id, lane, ..
+        } = handler
+        {
+            self.0.insert(action_id.clone(), *lane);
+        }
+    }
+
+    fn declared_action(
+        &mut self,
+        action_id: &str,
+        lane: ActionLane,
+        _: &Site<'_>,
+        _: &WalkContext,
+    ) {
+        if !action_id.is_empty() {
+            self.0.insert(action_id.to_owned(), lane);
+        }
+    }
+}
+
+/// Stable refusal reason of a local action kind the addon may not use.
+fn refusal(kind: LocalActionKind) -> Reject {
+    match kind {
+        LocalActionKind::ShowModal => "local_action_not_approved:show_modal",
+        LocalActionKind::HideModal => "local_action_not_approved:hide_modal",
+        LocalActionKind::ToggleSlot => "local_action_not_approved:toggle_slot",
+        LocalActionKind::SetState => "local_action_not_approved:set_state",
+        LocalActionKind::DeleteState => "local_action_not_approved:delete_state",
+        LocalActionKind::Toggle => "local_action_not_approved:toggle",
+        LocalActionKind::Increment => "local_action_not_approved:increment",
+        LocalActionKind::Navigate => "local_action_not_approved:navigate",
+        LocalActionKind::Focus => "local_action_not_approved:focus",
+        LocalActionKind::Scroll => "local_action_not_approved:scroll",
+        LocalActionKind::Copy => "local_action_not_approved:copy",
+        LocalActionKind::Confirm => "local_action_not_approved:confirm",
+        LocalActionKind::Validate => "local_action_not_approved:validate",
+        LocalActionKind::Debounce => "local_action_not_approved:debounce",
+        LocalActionKind::Sequence => "local_action_not_approved:sequence",
+        LocalActionKind::Conditional => "local_action_not_approved:conditional",
+        LocalActionKind::Noop => "local_action_not_approved:noop",
+        LocalActionKind::ListAdd => "local_action_not_approved:list_add",
+        LocalActionKind::ListRemove => "local_action_not_approved:list_remove",
+        LocalActionKind::ListMove => "local_action_not_approved:list_move",
+        LocalActionKind::FlushDebounce => "local_action_not_approved:flush_debounce",
+    }
+}
+
+/// Stable refusal kind of a tree. The error's own text names component ids
+/// and chords; only this kind goes to logs and audit rows.
+fn tree_refusal(error: &TreeError) -> Reject {
+    match error {
+        TreeError::Walk(WalkError::DepthExceeded) => "tree_too_deep",
+        TreeError::Walk(WalkError::TooManyComponents) => "tree_too_many_components",
+        TreeError::Walk(WalkError::UnknownTag(_)) => "unknown_component_tag",
+        TreeError::Walk(WalkError::UnknownField { .. }) => "unknown_component_field",
+        TreeError::Walk(WalkError::Shape { .. }) => "component_field_shape",
+        TreeError::Walk(WalkError::DuplicateSiblingId { .. }) => "duplicate_sibling_id",
+        TreeError::Handler { .. } => "handler_limits",
+        TreeError::HandlerPath { .. } => "handler_path",
+        TreeError::ItemPathOutsideTemplate { .. } => "item_path_outside_template",
+        TreeError::ItemPathWritten { .. } => "item_path_written",
+        TreeError::Shell(_) => "shell_declaration",
+        TreeError::Chord { .. } => "shortcut_chord",
+    }
+}
+
+fn delta_refusal(error: CollectionDeltaError) -> Reject {
+    match error {
+        CollectionDeltaError::BadCollectionId => "collection_delta_id",
+        CollectionDeltaError::SeqNotAfterBase => "collection_delta_seq",
+        CollectionDeltaError::TooManyItems => "collection_delta_too_many_items",
+        CollectionDeltaError::ItemNotAMap => "collection_delta_item_shape",
+        CollectionDeltaError::BadItemId => "collection_delta_item_id",
+        CollectionDeltaError::DuplicateItemId => "collection_delta_duplicate_id",
+        CollectionDeltaError::RemoveWithReset => "collection_delta_remove_with_reset",
+    }
+}
+
+/// Encoded size of a value, counted without building the bytes.
+fn encoded_len<T: minicbor::Encode<()>>(value: &T) -> usize {
+    struct Count(usize);
+    impl minicbor::encode::Write for Count {
+        type Error = core::convert::Infallible;
+        fn write_all(&mut self, buf: &[u8]) -> Result<(), Self::Error> {
+            self.0 += buf.len();
+            Ok(())
+        }
+    }
+    let mut encoder = minicbor::Encoder::new(Count(0));
+    match encoder.encode(value) {
+        Ok(_) => encoder.into_writer().0,
+        // Nothing that fails to encode can be sent.
+        Err(_) => usize::MAX,
+    }
+}
+
+// =============================================================================
+// Adapting a message to one recipient
+// =============================================================================
+
+/// Checks the message's epoch against the recipient's panel (Strict) or takes
+/// the recipient's epoch (Current).
+fn adopt_epoch(
+    state: &SessionState,
+    addon_id: &str,
+    panel_id: &str,
+    epoch: &mut u64,
+    mode: EpochMode,
+) -> Result<(), Reject> {
+    let current = state
+        .get_panel(addon_id, panel_id)
+        .ok_or("panel_not_open")?
+        .panel_epoch;
+    match mode {
+        EpochMode::Strict if *epoch != current => Err("epoch_mismatch"),
+        _ => {
+            *epoch = current;
+            Ok(())
+        }
+    }
+}
+
+/// State messages wait for the panel's shell: the browser drops them until
+/// the shell arrives, so a revision taken before it would be a gap the next
+/// patch turns into a resync.
+fn require_shell(state: &SessionState, addon_id: &str, panel_id: &str) -> Result<(), Reject> {
+    if state.is_shell_registered(addon_id, panel_id) {
+        Ok(())
+    } else {
+        Err("shell_not_registered")
+    }
+}
+
+/// §8.3: addon-initiated state writes cannot touch reserved namespaces.
+fn check_writable(path: &StatePath) -> Result<(), Reject> {
+    if let Some(PathSegment::Key(root)) = path.segments.first() {
+        SessionState::validate_state_path_writable(root).map_err(|e| e.kind())?;
+    }
+    Ok(())
+}
+
+/// Outcome of adapting a message to one recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prepared {
+    Send,
+    /// A collection delta the connection already holds.
+    AlreadyHeld,
+}
+
+/// Validates one (non-batch) message against a session and rewrites what the
+/// host owns: the sender's addon id, the panel epoch, state revisions and the
+/// shell's i18n table. A collection delta that would leave a gap names its
+/// panel in `gap`.
+fn prepare(
+    payload: &mut UiPayload,
+    state: &mut SessionState,
+    addon_id: &str,
+    decl: &MemberDecl,
+    policy: &RoutePolicy<'_>,
+    mode: EpochMode,
+    gap: &mut Option<String>,
+) -> Result<Prepared, Reject> {
+    // The addon binary stamps its compile-time package id into every payload,
+    // but multi-instance addons run under a host-assigned instance id. The
+    // host is authoritative about sender identity - this also prevents an
+    // addon from impersonating another addon's panels.
+    match payload {
+        UiPayload::PanelShell(shell) => {
+            shell.addon_id = addon_id.to_owned();
+            adopt_epoch(
+                state,
+                addon_id,
+                &shell.panel_id,
+                &mut shell.panel_epoch,
+                mode,
+            )?;
+            // `__ui` gets its starting values only from `shell.ui`.
+            for entry in &shell.initial_state {
+                check_writable(&entry.path)?;
+            }
+            // Whatever the addon sent is replaced: the texts are the package's.
+            // The shell is measured with them, before the panel records it.
+            let locale = panel_text_locale(state, addon_id, &shell.panel_id);
+            shell.i18n = (policy.i18n)(&locale);
+            if encoded_len(&*shell) > UI_MESSAGE_MAX_BYTES {
+                return Err(SHELL_TOO_LARGE);
+            }
+            let slots: HashSet<String> = shell.slots.iter().map(|s| s.id.clone()).collect();
+            state
+                .register_shell(
+                    addon_id,
+                    &shell.panel_id,
+                    shell.panel_epoch,
+                    slots,
+                    decl.actions.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .map_err(|e| e.kind())?;
+            let templates = shell.templates.iter().map(|t| t.id.clone()).collect();
+            state
+                .register_shell_catalog(addon_id, &shell.panel_id, templates, &shell.collections)
+                .map_err(|e| e.kind())?;
+            Ok(Prepared::Send)
+        }
+        UiPayload::SlotContent(content) => {
+            content.addon_id = addon_id.to_owned();
+            adopt_epoch(
+                state,
+                addon_id,
+                &content.panel_id,
+                &mut content.panel_epoch,
+                mode,
+            )?;
+            state
+                .validate_slot_ownership(addon_id, &content.panel_id, &content.slot_id)
+                .map_err(|e| e.kind())?;
+            for entry in content.state_overlay.iter().flatten() {
+                check_writable(&entry.path)?;
+            }
+            let ownership = state
+                .get_panel(addon_id, &content.panel_id)
+                .ok_or("panel_not_open")?;
+            if !decl
+                .templates
+                .iter()
+                .all(|t| ownership.declared_templates.contains(t))
+            {
+                return Err("template_not_declared");
+            }
+            if !decl
+                .collections
+                .iter()
+                .all(|c| ownership.declares_collection(c))
+            {
+                return Err("collection_not_declared");
+            }
+            if !decl.actions.is_empty() {
+                state.extend_declared_actions(addon_id, &content.panel_id, decl.actions.clone());
+            }
+            Ok(Prepared::Send)
+        }
+        UiPayload::SlotClear(msg) => {
+            msg.addon_id = addon_id.to_owned();
+            adopt_epoch(state, addon_id, &msg.panel_id, &mut msg.panel_epoch, mode)?;
+            state
+                .validate_slot_ownership(addon_id, &msg.panel_id, &msg.slot_id)
+                .map_err(|e| e.kind())?;
+            Ok(Prepared::Send)
+        }
+        UiPayload::SlotShow(msg) => {
+            msg.addon_id = addon_id.to_owned();
+            adopt_epoch(state, addon_id, &msg.panel_id, &mut msg.panel_epoch, mode)?;
+            state
+                .validate_slot_ownership(addon_id, &msg.panel_id, &msg.slot_id)
+                .map_err(|e| e.kind())?;
+            Ok(Prepared::Send)
+        }
+        UiPayload::SlotHide(msg) => {
+            msg.addon_id = addon_id.to_owned();
+            adopt_epoch(state, addon_id, &msg.panel_id, &mut msg.panel_epoch, mode)?;
+            state
+                .validate_slot_ownership(addon_id, &msg.panel_id, &msg.slot_id)
+                .map_err(|e| e.kind())?;
+            Ok(Prepared::Send)
+        }
+        UiPayload::StateSnapshot(snap) => {
+            snap.addon_id = addon_id.to_owned();
+            adopt_epoch(state, addon_id, &snap.panel_id, &mut snap.panel_epoch, mode)?;
+            require_shell(state, addon_id, &snap.panel_id)?;
+            // Every chunk of a split snapshot must carry the revision its last
+            // chunk commits (state-store.js `applySnapshot`), and the host
+            // assigns revisions per message, so a chunk could never commit.
+            if snap.truncated {
+                return Err("snapshot_truncated");
+            }
+            for entry in &snap.entries {
+                check_writable(&entry.path)?;
+            }
+            let (_, new) = state
+                .next_state_revision(addon_id, &snap.panel_id)
+                .map_err(|e| e.kind())?;
+            snap.state_revision = new;
+            Ok(Prepared::Send)
+        }
+        UiPayload::StatePatch(patch) => {
+            patch.addon_id = addon_id.to_owned();
+            adopt_epoch(
+                state,
+                addon_id,
+                &patch.panel_id,
+                &mut patch.panel_epoch,
+                mode,
+            )?;
+            require_shell(state, addon_id, &patch.panel_id)?;
+            for op in &patch.ops {
+                check_writable(&op.path)?;
+            }
+            let (base, new) = state
+                .next_state_revision(addon_id, &patch.panel_id)
+                .map_err(|e| e.kind())?;
+            patch.base_revision = base;
+            patch.new_revision = new;
+            Ok(Prepared::Send)
+        }
+        UiPayload::StateReset(reset) => {
+            reset.addon_id = addon_id.to_owned();
+            adopt_epoch(
+                state,
+                addon_id,
+                &reset.panel_id,
+                &mut reset.panel_epoch,
+                mode,
+            )?;
+            require_shell(state, addon_id, &reset.panel_id)?;
+            let (_, new) = state
+                .next_state_revision(addon_id, &reset.panel_id)
+                .map_err(|e| e.kind())?;
+            reset.new_revision = new;
+            Ok(Prepared::Send)
+        }
+        // Outside the state revision chain; continuity is per connection.
+        UiPayload::CollectionDelta(delta) => {
+            delta.addon_id = addon_id.to_owned();
+            adopt_epoch(
+                state,
+                addon_id,
+                &delta.panel_id,
+                &mut delta.panel_epoch,
+                mode,
+            )?;
+            require_shell(state, addon_id, &delta.panel_id)?;
+            match state.apply_collection_delta(addon_id, &delta.panel_id, delta) {
+                Ok(CollectionStep::Deliver) => Ok(Prepared::Send),
+                Ok(CollectionStep::AlreadyHeld) => Ok(Prepared::AlreadyHeld),
+                Err(CollectionRefusal::NotDeclared) => Err("collection_not_declared"),
+                Err(CollectionRefusal::Derived) => Err("collection_derived"),
+                Err(CollectionRefusal::Gap) => {
+                    *gap = Some(delta.panel_id.clone());
+                    Err(COLLECTION_GAP)
+                }
+                Err(CollectionRefusal::TooManyItems) => Err("collection_max_items"),
+                Err(CollectionRefusal::Poisoned) => Err("collection_refused_earlier"),
+            }
+        }
+        UiPayload::Command(_) => Ok(Prepared::Send),
+        UiPayload::Event(event) => {
+            event.source_addon_id = addon_id.to_owned();
+            let segments = event_topic_segments(event);
+            state
+                .validate_event_publish(addon_id, &segments)
+                .map_err(|e| e.kind())?;
+            Ok(Prepared::Send)
+        }
+        UiPayload::Batch(_) => Err("nested_batch"),
+        _ => Err("host_only_tag"),
+    }
+}
+
+/// Maximum batch members enforced at the host level.
+const BATCH_MAX_MEMBERS: usize = tentaflow_sdk_spec::BATCH_MAX_MEMBERS;
+
+/// Prepares every member with the same rules as a standalone message. A batch
+/// is applied whole or not at all: a refused member undoes the declarations,
+/// revisions and collection progress the members before it took. A delta the
+/// connection already holds leaves the batch; a batch left empty is not sent.
+fn prepare_batch(
+    batch: &mut tentaflow_sdk_spec::Batch,
+    state: &mut SessionState,
+    addon_id: &str,
+    members: &[MemberDecl],
+    policy: &RoutePolicy<'_>,
+    mode: EpochMode,
+    gap: &mut Option<String>,
+) -> Result<Prepared, Reject> {
+    let checkpoint = state.checkpoint();
+    let empty = MemberDecl::default();
+    let mut held = Vec::new();
+    for (i, member) in batch.members.iter_mut().enumerate() {
+        let decl = members.get(i).unwrap_or(&empty);
+        match prepare(&mut member.body, state, addon_id, decl, policy, mode, gap) {
+            Ok(Prepared::Send) => {}
+            Ok(Prepared::AlreadyHeld) => held.push(i),
+            Err(e) => {
+                state.restore(checkpoint);
+                return Err(e);
+            }
+        }
+    }
+    // Core grew the batch by the shells' texts: it must still be one frame.
+    let carries_shell = batch
+        .members
+        .iter()
+        .any(|m| matches!(m.body, UiPayload::PanelShell(_)));
+    if carries_shell && encoded_len(&*batch) > UI_MESSAGE_MAX_BYTES {
+        state.restore(checkpoint);
+        return Err(SHELL_TOO_LARGE);
+    }
+    if held.is_empty() {
+        return Ok(Prepared::Send);
+    }
+    let mut index = 0;
+    batch.members.retain(|_| {
+        let keep = !held.contains(&index);
+        index += 1;
+        keep
+    });
+    Ok(if batch.members.is_empty() {
+        Prepared::AlreadyHeld
+    } else {
+        Prepared::Send
+    })
+}
+
+fn event_topic_segments(
+    event: &tentaflow_sdk_spec::protocol::ui::event::Event,
+) -> Vec<(String, String)> {
+    use tentaflow_sdk_spec::protocol::ui::event::TopicSegment;
+    event
+        .topic
+        .segments
+        .iter()
+        .map(|seg| match seg {
+            TopicSegment::Literal { value } => ("literal".to_owned(), value.clone()),
+            TopicSegment::Id { value } => ("id".to_owned(), value.clone()),
+        })
+        .collect()
+}
+
+/// Defense-in-depth: validates security-sensitive Command fields even though
+/// the SDK spec decoder already rejects invalid values. Catches a decoder that
+/// grows laxer without this check following it. The refusal names the rule,
+/// never the URL or file name, which may come from user input. A command the
+/// browser runs like a local action needs that action's capability.
+fn validate_command(cmd: &Command, caps: &mut Capabilities<'_>) -> Result<(), Reject> {
+    match cmd {
+        Command::NavigateExternal { url, .. } => {
+            if !url.starts_with("https://") {
+                return Err("navigate_external_not_https");
+            }
+        }
+        Command::Download { filename, .. } => {
+            if filename.is_empty() || filename.len() > 128 {
+                return Err("download_filename_length");
+            }
+            if !filename
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+            {
+                return Err("download_filename_characters");
+            }
+        }
+        Command::Copy { .. } => caps.allow(LocalActionKind::Copy)?,
+        Command::Confirm { .. } => caps.allow(LocalActionKind::Confirm)?,
+        _ => {}
+    }
+    Ok(())
 }
 
 // =============================================================================
 // ui_notify - user notification
 // =============================================================================
 
-/// Host function: wyswietla notyfikacje uzytkownikowi.
+/// Host function: shows the user a notification.
 ///
 /// ABI:
-/// - title_ptr/title_len: tytul notyfikacji
-/// - body_ptr/body_len: tresc notyfikacji
-/// - level_ptr/level_len: poziom ("info", "warning", "error", "success")
-/// - Zwraca: ABI_OK lub kod bledu
+/// - title_ptr/title_len: notification title (UTF-8)
+/// - body_ptr/body_len: notification body (UTF-8)
+/// - level: `NotifyLevel` number; an unknown number is refused
+/// - Returns: 0 or an `AbiError` code
 pub fn ui_notify(
     mut caller: WasmCaller<'_, AddonState>,
     title_ptr: i32,
     title_len: i32,
     body_ptr: i32,
     body_len: i32,
-    level_ptr: i32,
-    level_len: i32,
+    level: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let title = match read_guest_string(&memory, &caller, title_ptr, title_len) {
         Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let body = match read_guest_string(&memory, &caller, body_ptr, body_len) {
         Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
-    let level = if level_ptr != 0 && level_len > 0 {
-        read_guest_string(&memory, &caller, level_ptr, level_len)
-            .unwrap_or("info")
-            .to_string()
-    } else {
-        "info".to_string()
+    let Some(level) = u16::try_from(level).ok().and_then(NotifyLevel::from_number) else {
+        return AbiError::Operation.as_i32();
     };
 
-    // Sprawdz uprawnienie notifications
+    // Notifications need their own permission, separate from "ui".
     if !check_permission(caller.data(), "notifications", None) {
         audit_log(
             caller.data(),
@@ -417,27 +1545,32 @@ pub fn ui_notify(
             "denied",
             None,
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
     let addon_id = caller.data().addon_id.clone();
-    info!(
-        "ui_notify: addon='{}', level='{}', title='{}'",
-        addon_id, level, title
+    // Title and body are addon text (a note title, a contact name), so they go
+    // neither to the log nor to the bus: the ring buffer keeps the last 4096
+    // events and wildcard subscribers receive every event. Level and sizes are
+    // enough to see that a notification happened.
+    debug!(
+        addon = %addon_id,
+        level = level.as_str(),
+        title_bytes = title.len(),
+        body_bytes = body.len(),
+        "ui_notify"
     );
-
-    // Wyslij event z notyfikacja
     caller
         .data()
         .event_bus
         .publish(crate::addon::event_bus::Event {
             event_type: "ui.notification".to_string(),
-            source_addon: Some(addon_id.clone()),
+            source_addon: Some(addon_id),
             source_user: caller.data().user_id.clone(),
             payload: serde_json::json!({
-                "title": &title,
-                "body": &body,
-                "level": &level,
+                "level": level.as_str(),
+                "title_bytes": title.len(),
+                "body_bytes": body.len(),
             }),
             timestamp: chrono::Utc::now(),
         });
@@ -451,445 +1584,7 @@ pub fn ui_notify(
         None,
     );
 
-    ABI_OK
-}
-
-// =============================================================================
-// CBOR extraction helpers for slot dispatch validation
-// =============================================================================
-
-/// Extracts `panel_id` (key 1) and `slot_id` (key 3) from the body map of a
-/// slot message (SlotContent/SlotClear/SlotShow/SlotHide).
-/// Wire: array(2) [ tag: u16, body: map { 0: addon_id, 1: panel_id, 2: epoch, 3: slot_id, ... } ]
-fn extract_panel_and_slot_id(bytes: &[u8]) -> Option<(String, String)> {
-    let mut dec = minicbor::Decoder::new(bytes);
-    // Skip outer array header + tag
-    let _arr_len = dec.array().ok()??;
-    let _tag = dec.u16().ok()?;
-
-    // Body is a map - scan for keys 1 and 3.
-    let map_len = dec.map().ok()??;
-    let mut panel_id: Option<String> = None;
-    let mut slot_id: Option<String> = None;
-
-    for _ in 0..map_len {
-        let key = dec.u32().ok()?;
-        match key {
-            1 => panel_id = Some(dec.str().ok()?.to_owned()),
-            3 => slot_id = Some(dec.str().ok()?.to_owned()),
-            _ => {
-                dec.skip().ok()?;
-            }
-        }
-        if panel_id.is_some() && slot_id.is_some() {
-            break;
-        }
-    }
-
-    Some((panel_id?, slot_id?))
-}
-
-/// Processes a PanelShell message: extracts slot declarations and registers the
-/// shell in the session state.
-/// Wire: array(2) [ 0x0102, body: map { 0: addon_id, 1: panel_id, 2: epoch, 4: slots, ... } ]
-fn handle_panel_shell_registration(
-    bytes: &[u8],
-    session: &mut crate::addon::ui_session::SessionState,
-    addon_id: &str,
-) -> Result<(), String> {
-    let mut dec = minicbor::Decoder::new(bytes);
-    // Skip outer array header + tag
-    dec.array()
-        .map_err(|e| format!("array: {e}"))?
-        .ok_or("indefinite array")?;
-    dec.u16().map_err(|e| format!("tag: {e}"))?;
-
-    // Decode PanelShell body using minicbor derive (map-keyed struct).
-    tracing::debug!("PanelShell: decoding body...");
-    let shell: tentaflow_sdk_spec::protocol::ui::panel::PanelShell =
-        match minicbor::Decode::decode(&mut dec, &mut ()) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!(error = %e, "PanelShell decode FAILED");
-                return Err(format!("PanelShell decode: {e}"));
-            }
-        };
-
-    let slots: HashSet<String> = shell.slots.iter().map(|s| s.id.clone()).collect();
-
-    // Decode the full CBOR payload as generic Value so nested handlers inside
-    // FieldMap children are visible without depending on concrete layout types.
-    let actions = extract_action_ids_from_cbor_bytes(bytes);
-    tracing::debug!(
-        actions = ?actions,
-        layout_tag = shell.layout.tag,
-        layout_has_handlers = shell.layout.handlers.is_some(),
-        layout_fields_count = shell.layout.fields.0.len(),
-        "PanelShell action extraction"
-    );
-
-    session
-        .register_shell(
-            addon_id,
-            &shell.panel_id,
-            shell.panel_epoch,
-            slots,
-            actions,
-            Vec::new(),
-            Vec::new(),
-            HashSet::new(),
-        )
-        .map_err(|e| e.to_string())
-}
-
-fn extract_action_ids_from_cbor_bytes(bytes: &[u8]) -> HashSet<String> {
-    let Ok(value) = minicbor::decode::<tentaflow_sdk_spec::protocol::value::Value>(bytes) else {
-        return HashSet::new();
-    };
-    let mut actions = HashSet::new();
-    extract_action_ids_from_value(&value, &mut actions);
-    actions
-}
-
-fn extract_action_ids_from_value(
-    value: &tentaflow_sdk_spec::protocol::value::Value,
-    actions: &mut HashSet<String>,
-) {
-    use tentaflow_sdk_spec::protocol::value::Value;
-
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                extract_action_ids_from_value(item, actions);
-            }
-        }
-        Value::Map(entries) => {
-            let mut handler_kind = false;
-            let mut handler_action_id = None;
-
-            for (k, v) in entries {
-                if matches!(
-                    (k, v),
-                    (Value::Text(key), Value::Text(kind))
-                        if key == "kind" && (kind == "backend" || kind == "both")
-                ) {
-                    handler_kind = true;
-                }
-                if let (Value::Text(key), Value::Text(action_id)) = (k, v) {
-                    if key == "action_id" {
-                        handler_action_id = Some(action_id.clone());
-                    }
-                }
-                extract_action_ids_from_value(k, actions);
-                extract_action_ids_from_value(v, actions);
-            }
-
-            if handler_kind {
-                if let Some(action_id) = handler_action_id {
-                    actions.insert(action_id);
-                }
-            }
-
-            extract_component_declared_actions(entries, actions);
-        }
-        _ => {}
-    }
-}
-
-/// Registers action_ids carried as DECLARATIVE component fields instead of a
-/// HandlerMap (`AudioCapture.action_id`, `SearchBox.on_search_action_id`,
-/// `FileInput.upload_action_id`, …). The renderer emits these actions itself,
-/// so they must count as declared or the dispatcher rejects the round-trip.
-/// The catalog schema is the single source of which fields carry actions.
-fn extract_component_declared_actions(
-    entries: &[(
-        tentaflow_sdk_spec::protocol::value::Value,
-        tentaflow_sdk_spec::protocol::value::Value,
-    )],
-    actions: &mut HashSet<String>,
-) {
-    use tentaflow_sdk_spec::protocol::value::Value;
-
-    // Component envelope shape: {0: tag(u16), 1: id, 2: fields(map<u8,Value>)}.
-    let mut tag: Option<u16> = None;
-    let mut fields: Option<&Vec<(Value, Value)>> = None;
-    for (k, v) in entries {
-        match (k, v) {
-            (Value::U64(0), Value::U64(t)) => tag = u16::try_from(*t).ok(),
-            (Value::U64(2), Value::Map(m)) => fields = Some(m),
-            _ => {}
-        }
-    }
-    let (Some(tag), Some(fields)) = (tag, fields) else {
-        return;
-    };
-    let Some(meta) = tentaflow_sdk_spec::protocol::ui::schema::ALL_COMPONENTS
-        .iter()
-        .find(|c| c.tag == tag)
-    else {
-        return;
-    };
-    for field_meta in meta.fields {
-        if !field_meta.name.ends_with("action_id") {
-            continue;
-        }
-        let declared = fields.iter().find_map(|(k, v)| match (k, v) {
-            (Value::U64(key), Value::Text(action_id)) if *key == u64::from(field_meta.key) => {
-                Some(action_id.clone())
-            }
-            _ => None,
-        });
-        if let Some(action_id) = declared {
-            actions.insert(action_id);
-        }
-    }
-}
-
-// =============================================================================
-// State dispatch helpers - StateSnapshot / StatePatch / StateReset
-// =============================================================================
-
-/// Decode the body struct after skipping the outer array + tag u16.
-fn decode_state_body<'b, T>(bytes: &'b [u8]) -> Result<T, String>
-where
-    T: minicbor::Decode<'b, ()>,
-{
-    let mut dec = minicbor::Decoder::new(bytes);
-    dec.array()
-        .map_err(|e| format!("array: {e}"))?
-        .ok_or("indefinite array")?;
-    dec.u16().map_err(|e| format!("tag: {e}"))?;
-    minicbor::Decode::decode(&mut dec, &mut ()).map_err(|e| format!("body decode: {e}"))
-}
-
-/// Validates panel open + epoch match.
-fn validate_panel_epoch(
-    session: &crate::addon::ui_session::SessionState,
-    addon_id: &str,
-    panel_id: &str,
-    panel_epoch: u64,
-) -> Result<(), String> {
-    match session.get_panel(addon_id, panel_id) {
-        Some(ownership) => {
-            if ownership.panel_epoch != panel_epoch {
-                Err(format!(
-                    "epoch_mismatch: expected={}, got={}",
-                    ownership.panel_epoch, panel_epoch
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        None => Err(format!("panel_not_open: addon={addon_id} panel={panel_id}")),
-    }
-}
-
-fn handle_state_snapshot(
-    bytes: &[u8],
-    session: &mut crate::addon::ui_session::SessionState,
-    addon_id: &str,
-) -> Result<(), String> {
-    let snap: tentaflow_sdk_spec::protocol::ui::state::StateSnapshot = decode_state_body(bytes)?;
-
-    validate_panel_epoch(session, addon_id, &snap.panel_id, snap.panel_epoch)?;
-
-    session
-        .advance_state_revision(addon_id, &snap.panel_id, snap.state_revision)
-        .map_err(|e| e.to_string())
-}
-
-fn handle_state_patch(
-    bytes: &[u8],
-    session: &mut crate::addon::ui_session::SessionState,
-    addon_id: &str,
-) -> Result<(), String> {
-    let patch: tentaflow_sdk_spec::protocol::ui::state::StatePatch = decode_state_body(bytes)?;
-
-    validate_panel_epoch(session, addon_id, &patch.panel_id, patch.panel_epoch)?;
-
-    session
-        .validate_state_revision(addon_id, &patch.panel_id, patch.base_revision)
-        .map_err(|e| e.to_string())?;
-
-    // §8.3: addon-initiated patches cannot write to reserved namespaces.
-    for op in &patch.ops {
-        if let Some(tentaflow_sdk_spec::protocol::ui::bind::PathSegment::Key(root)) =
-            op.path.segments.first()
-        {
-            crate::addon::ui_session::SessionState::validate_state_path_writable(root, false)
-                .map_err(|e| e.to_string())?;
-        }
-    }
-
-    session
-        .advance_state_revision(addon_id, &patch.panel_id, patch.new_revision)
-        .map_err(|e| e.to_string())
-}
-
-fn handle_state_reset(
-    bytes: &[u8],
-    session: &mut crate::addon::ui_session::SessionState,
-    addon_id: &str,
-) -> Result<(), String> {
-    let reset: tentaflow_sdk_spec::protocol::ui::state::StateReset = decode_state_body(bytes)?;
-
-    validate_panel_epoch(session, addon_id, &reset.panel_id, reset.panel_epoch)?;
-
-    session
-        .advance_state_revision(addon_id, &reset.panel_id, reset.new_revision)
-        .map_err(|e| e.to_string())
-}
-
-// =============================================================================
-// Event topic validation
-// =============================================================================
-
-/// Extracts topic segments from an Event message and validates against session
-/// declared_event_publish patterns.
-fn validate_event_topic(
-    bytes: &[u8],
-    addon_id: &str,
-    session: &crate::addon::ui_session::SessionState,
-) -> Result<(), String> {
-    let segments = extract_event_topic_segments(bytes)?;
-    session
-        .validate_event_publish(addon_id, &segments)
-        .map_err(|e| e.to_string())
-}
-
-/// Decodes the Event body and extracts topic as `(kind, value)` segment pairs.
-fn extract_event_topic_segments(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
-    let event: tentaflow_sdk_spec::protocol::ui::event::Event = decode_state_body(bytes)?;
-    let segments: Vec<(String, String)> = event
-        .topic
-        .segments
-        .iter()
-        .map(|seg| match seg {
-            tentaflow_sdk_spec::protocol::ui::event::TopicSegment::Literal { value } => {
-                ("literal".to_owned(), value.clone())
-            }
-            tentaflow_sdk_spec::protocol::ui::event::TopicSegment::Id { value } => {
-                ("id".to_owned(), value.clone())
-            }
-        })
-        .collect();
-    Ok(segments)
-}
-
-// =============================================================================
-// Batch validation
-// =============================================================================
-
-/// Maximum batch members enforced at the host level.
-const BATCH_MAX_MEMBERS: usize = tentaflow_sdk_spec::BATCH_MAX_MEMBERS;
-
-/// Validates a Batch message: member count, no nested batch, per-member
-/// validation with the same rules as standalone messages.
-fn validate_batch(
-    bytes: &[u8],
-    addon_id: &str,
-    session: &mut crate::addon::ui_session::SessionState,
-) -> Result<(), String> {
-    let batch: tentaflow_sdk_spec::Batch = decode_state_body(bytes)?;
-
-    if batch.members.len() > BATCH_MAX_MEMBERS {
-        return Err(format!(
-            "batch member count {} exceeds maximum {}",
-            batch.members.len(),
-            BATCH_MAX_MEMBERS
-        ));
-    }
-
-    for (i, member) in batch.members.iter().enumerate() {
-        if member.tag == tentaflow_sdk_spec::UiTag::Batch {
-            return Err(format!("nested batch not allowed (member index {i})"));
-        }
-
-        // Re-encode the member as [tag, body] for per-tag validation.
-        let member_bytes = encode_member_as_payload(member)?;
-        validate_outbound_member(member.tag, &member_bytes, addon_id, session)
-            .map_err(|e| format!("batch member {i}: {e}"))?;
-    }
-
-    Ok(())
-}
-
-/// Re-encodes a BatchMember into a standalone `[tag, body]` CBOR payload so
-/// existing per-tag validators can consume it.
-fn encode_member_as_payload(member: &tentaflow_sdk_spec::BatchMember) -> Result<Vec<u8>, String> {
-    let mut buf = Vec::new();
-    minicbor::encode(&member.body, &mut buf).map_err(|e| format!("re-encode member: {e}"))?;
-    Ok(buf)
-}
-
-/// Per-tag validation for a single batch member (same rules as standalone).
-fn validate_outbound_member(
-    tag: tentaflow_sdk_spec::UiTag,
-    member_bytes: &[u8],
-    addon_id: &str,
-    session: &mut crate::addon::ui_session::SessionState,
-) -> Result<(), String> {
-    use tentaflow_sdk_spec::UiTag;
-
-    match tag {
-        UiTag::PanelShell => handle_panel_shell_registration(member_bytes, session, addon_id),
-        UiTag::SlotContent | UiTag::SlotClear | UiTag::SlotShow | UiTag::SlotHide => {
-            if let Some((panel_id, slot_id)) = extract_panel_and_slot_id(member_bytes) {
-                session
-                    .validate_slot_ownership(addon_id, &panel_id, &slot_id)
-                    .map_err(|e| e.to_string())
-            } else {
-                Ok(())
-            }
-        }
-        UiTag::StateSnapshot => handle_state_snapshot(member_bytes, session, addon_id),
-        UiTag::StatePatch => handle_state_patch(member_bytes, session, addon_id),
-        UiTag::StateReset => handle_state_reset(member_bytes, session, addon_id),
-        UiTag::Command => validate_command_security(member_bytes),
-        UiTag::Event => validate_event_topic(member_bytes, addon_id, session),
-        UiTag::Batch => Err("nested batch not allowed".to_string()),
-        _ => Ok(()),
-    }
-}
-
-// =============================================================================
-// Command security validation (defense-in-depth)
-// =============================================================================
-
-/// Defense-in-depth: validates security-sensitive Command fields even though
-/// the SDK spec encoder already rejects invalid values. Catches a malicious
-/// addon that crafts raw CBOR bypassing the encoder.
-fn validate_command_security(bytes: &[u8]) -> Result<(), String> {
-    let cmd: tentaflow_sdk_spec::protocol::ui::command::Command = decode_state_body(bytes)?;
-
-    match &cmd {
-        tentaflow_sdk_spec::protocol::ui::command::Command::NavigateExternal { url, .. } => {
-            if !url.starts_with("https://") {
-                return Err(format!(
-                    "NavigateExternal URL must use https:// scheme: {url}"
-                ));
-            }
-        }
-        tentaflow_sdk_spec::protocol::ui::command::Command::Download { filename, .. } => {
-            if filename.is_empty() || filename.len() > 128 {
-                return Err(format!(
-                    "Download filename length out of range: {}",
-                    filename.len()
-                ));
-            }
-            if !filename
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-            {
-                return Err(format!(
-                    "Download filename contains invalid characters: {filename}"
-                ));
-            }
-        }
-        _ => {}
-    }
-
-    Ok(())
+    AbiError::Ok.as_i32()
 }
 
 // =============================================================================
@@ -899,187 +1594,1081 @@ fn validate_command_security(bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use minicbor::Encode;
+    use crate::addon::ui_session::{LaneTicket, UiOutbox};
+    use std::sync::Arc;
     use tentaflow_sdk_spec::protocol::control::CborMap;
     use tentaflow_sdk_spec::protocol::ui::a11y::EventKind;
-    use tentaflow_sdk_spec::protocol::ui::component::HandlerMap;
-    use tentaflow_sdk_spec::protocol::ui::component::{Component, FieldMap};
-    use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
-    use tentaflow_sdk_spec::protocol::ui::panel::PanelShell;
-    use tentaflow_sdk_spec::protocol::ui::slot::{
-        CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility,
+    use tentaflow_sdk_spec::protocol::ui::bind::BindRef;
+    use tentaflow_sdk_spec::protocol::ui::collection::{
+        CollectionDecl, CollectionDelta, CollectionDerive,
     };
-    use tentaflow_sdk_spec::protocol::ui::slot_msg::{SlotClear, SlotContent, SlotHide, SlotShow};
-    use tentaflow_sdk_spec::protocol::ui::typed_field::encode_to_value;
-    use tentaflow_sdk_spec::UiPayload;
+    use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap};
+    use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, LocalAction};
+    use tentaflow_sdk_spec::protocol::ui::palette::{
+        PaletteBackend, PaletteCommand, PaletteDecl, PaletteSource,
+    };
+    use tentaflow_sdk_spec::protocol::ui::panel::{TemplateDecl, TextTable, UiDecl};
+    use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
+    use tentaflow_sdk_spec::protocol::ui::slot::{
+        CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
+    };
+    use tentaflow_sdk_spec::protocol::ui::slot_msg::{SlotClear, SlotContent};
+    use tentaflow_sdk_spec::protocol::ui::state::{StatePatch, StateReset, StateSnapshot};
+    use tentaflow_sdk_spec::protocol::ui::tokens::{
+        Density, FlexAlign, NavigateTarget, Spacing, TextStyle,
+    };
+    use tentaflow_sdk_spec::protocol::value::Value;
+    use tentaflow_sdk_spec::{Batch, BatchMember, Envelope};
 
-    fn encode_payload(p: &UiPayload) -> Vec<u8> {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        p.encode(&mut enc, &mut ()).unwrap();
-        buf
+    const ADDON: &str = "notes";
+
+    fn path(keys: &[&str]) -> StatePath {
+        StatePath::new(keys.iter().map(|k| PathSegment::Key((*k).into())).collect())
     }
 
-    fn empty_comp() -> Component {
-        Component {
-            tag: 0x0001,
-            id: "x".into(),
-            fields: FieldMap::default(),
-            handlers: None,
-            bind: None,
-            a11y: None,
-            visibility: None,
-            test_id: None,
+    fn text(id: &str) -> Component {
+        text_with(id, BindRef::Literal(Value::Text("x".into())))
+    }
+
+    fn text_with(id: &str, content: BindRef) -> Component {
+        tentaflow_sdk_spec::Text {
+            content,
+            style: TextStyle::Body,
+            tone: None,
+            align: None,
+            wrap: None,
+            max_lines: None,
+            format: None,
+            streaming: None,
+        }
+        .into_component(id)
+        .unwrap()
+    }
+
+    fn stack(id: &str, children: Vec<Component>) -> Component {
+        tentaflow_sdk_spec::Stack {
+            gap: Spacing::Zero,
+            align: FlexAlign::Start,
+            children,
+            padding: None,
+            justify: None,
+            style: None,
+            responsive: None,
+        }
+        .into_component(id)
+        .unwrap()
+    }
+
+    fn with_handler(id: &str, handler: Handler) -> Component {
+        let mut c = text(id);
+        c.handlers = Some(HandlerMap(vec![(EventKind::Click, handler)]));
+        c
+    }
+
+    fn backend(action_id: &str, lane: ActionLane) -> Handler {
+        Handler::Backend {
+            action_id: action_id.into(),
+            params: CborMap::default(),
+            optimistic: None,
+            on_failure: FailurePolicy::Toast,
+            lane,
+            include_state: Vec::new(),
         }
     }
 
-    #[test]
-    fn extract_panel_and_slot_from_slot_content() {
-        let payload = UiPayload::SlotContent(SlotContent {
-            addon_id: "contacts".into(),
+    fn backend_handler(id: &str, action_id: &str, lane: ActionLane) -> Component {
+        with_handler(id, backend(action_id, lane))
+    }
+
+    fn list(template: &str, collection: &str) -> Component {
+        tentaflow_sdk_spec::List {
+            items_path: StatePath::default(),
+            item_template_id: template.into(),
+            divider: false,
+            density: Density::Default,
+            virtualize: true,
+            empty_state: None,
+            max_visible: None,
+            collection_id: Some(collection.into()),
+            query: None,
+            row_height_px: Some(48),
+            selected_path: None,
+            orientation: None,
+        }
+        .into_component("rows")
+        .unwrap()
+    }
+
+    fn panel_shell(panel_epoch: u64, layout: Component) -> PanelShell {
+        PanelShell {
+            addon_id: "compiled-package-id".into(),
             panel_id: "main".into(),
-            panel_epoch: 1,
-            slot_id: "content".into(),
-            fragment: empty_comp(),
-            state_overlay: None,
-        });
-        let bytes = encode_payload(&payload);
-        let (panel, slot) = extract_panel_and_slot_id(&bytes).unwrap();
-        assert_eq!(panel, "main");
-        assert_eq!(slot, "content");
-    }
-
-    #[test]
-    fn extract_panel_and_slot_from_slot_clear() {
-        let payload = UiPayload::SlotClear(SlotClear {
-            addon_id: "a".into(),
-            panel_id: "settings".into(),
-            panel_epoch: 2,
-            slot_id: "sidebar".into(),
-        });
-        let bytes = encode_payload(&payload);
-        let (panel, slot) = extract_panel_and_slot_id(&bytes).unwrap();
-        assert_eq!(panel, "settings");
-        assert_eq!(slot, "sidebar");
-    }
-
-    #[test]
-    fn extract_panel_and_slot_from_slot_show_hide() {
-        for payload in [
-            UiPayload::SlotShow(SlotShow {
-                addon_id: "a".into(),
-                panel_id: "p".into(),
-                panel_epoch: 1,
-                slot_id: "modal".into(),
-            }),
-            UiPayload::SlotHide(SlotHide {
-                addon_id: "a".into(),
-                panel_id: "p".into(),
-                panel_epoch: 1,
-                slot_id: "modal".into(),
-            }),
-        ] {
-            let bytes = encode_payload(&payload);
-            let (panel, slot) = extract_panel_and_slot_id(&bytes).unwrap();
-            assert_eq!(panel, "p");
-            assert_eq!(slot, "modal");
+            panel_epoch,
+            layout,
+            slots: vec![SlotDecl {
+                id: "content".into(),
+                semantics: SlotSemantics::MainContent,
+                default_state: SlotDefault::Empty,
+                cache_policy: CachePolicy::None,
+                visibility: SlotVisibility::Always,
+                max_payload_bytes: None,
+            }],
+            initial_state: vec![],
+            initial_commands: vec![],
+            ui: None,
+            templates: Vec::new(),
+            collections: Vec::new(),
+            i18n: None,
+            shortcuts: Vec::new(),
+            palette: None,
         }
     }
 
-    #[test]
-    fn panel_shell_registration_creates_slots() {
-        let shell = UiPayload::PanelShell(PanelShell {
-            addon_id: "contacts".into(),
+    fn shell(panel_epoch: u64, layout: Component) -> UiPayload {
+        UiPayload::PanelShell(panel_shell(panel_epoch, layout))
+    }
+
+    /// A shell with the `row` template and the `rows` collection.
+    fn catalog_shell(panel_epoch: u64) -> UiPayload {
+        let mut s = panel_shell(panel_epoch, text("root"));
+        s.templates = vec![TemplateDecl {
+            id: "row".into(),
+            root: text_with("title", BindRef::Bound(path(&["__item", "title"]))),
+        }];
+        s.collections = vec![CollectionDecl {
+            id: "rows".into(),
+            max_items: 3,
+            derive: None,
+        }];
+        UiPayload::PanelShell(s)
+    }
+
+    fn patch_at(panel_epoch: u64, target: StatePath) -> UiPayload {
+        UiPayload::StatePatch(StatePatch {
+            addon_id: ADDON.into(),
             panel_id: "main".into(),
-            panel_epoch: 1,
-            layout: empty_comp(),
-            slots: vec![
-                SlotDecl {
-                    id: "content".into(),
-                    semantics: SlotSemantics::MainContent,
-                    default_state: SlotDefault::Empty,
-                    cache_policy: CachePolicy::None,
-                    visibility: SlotVisibility::Always,
-                    max_payload_bytes: None,
+            panel_epoch,
+            base_revision: 0,
+            new_revision: 0,
+            ops: vec![PatchOp {
+                path: target,
+                op: PatchOpKind::Set {
+                    value: Value::U64(1),
                 },
-                SlotDecl {
-                    id: "drawer".into(),
-                    semantics: SlotSemantics::Drawer,
-                    default_state: SlotDefault::Empty,
-                    cache_policy: CachePolicy::None,
-                    visibility: SlotVisibility::Hidden,
-                    max_payload_bytes: None,
+            }],
+        })
+    }
+
+    fn patch(panel_epoch: u64, base: u64, new: u64) -> UiPayload {
+        let mut p = patch_at(panel_epoch, path(&["items"]));
+        if let UiPayload::StatePatch(sp) = &mut p {
+            sp.base_revision = base;
+            sp.new_revision = new;
+        }
+        p
+    }
+
+    fn slot_with(panel_epoch: u64, slot: &str, fragment: Component) -> UiPayload {
+        UiPayload::SlotContent(SlotContent {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch,
+            slot_id: slot.into(),
+            fragment,
+            state_overlay: None,
+        })
+    }
+
+    fn slot_content(panel_epoch: u64, slot: &str) -> UiPayload {
+        slot_with(panel_epoch, slot, text("x"))
+    }
+
+    fn snapshot(panel_epoch: u64, entries: Vec<StateEntry>) -> UiPayload {
+        UiPayload::StateSnapshot(StateSnapshot {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch,
+            state_revision: 0,
+            entries,
+            truncated: false,
+        })
+    }
+
+    fn item(id: &str) -> Value {
+        Value::Map(vec![(Value::Text("id".into()), Value::Text(id.into()))])
+    }
+
+    fn delta(base: u64, seq: u64, reset: bool, ids: &[&str]) -> UiPayload {
+        UiPayload::CollectionDelta(CollectionDelta {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch: 0,
+            collection_id: "rows".into(),
+            base_seq: base,
+            seq,
+            upserts: ids.iter().map(|id| item(id)).collect(),
+            removes: Vec::new(),
+            reset,
+            final_chunk: true,
+        })
+    }
+
+    /// Routes a payload the way `ui_render_cbor` does after decoding it.
+    fn route(
+        reg: &SessionRegistry,
+        user: Option<&str>,
+        stamp: Option<&UiCallStamp>,
+        payload: UiPayload,
+    ) -> Result<usize, RouteError> {
+        route_with(reg, user, stamp, payload, &RoutePolicy::default())
+    }
+
+    fn route_with(
+        reg: &SessionRegistry,
+        user: Option<&str>,
+        stamp: Option<&UiCallStamp>,
+        payload: UiPayload,
+        policy: &RoutePolicy<'_>,
+    ) -> Result<usize, RouteError> {
+        route_ui_payload(
+            reg,
+            ADDON,
+            user,
+            stamp,
+            CompletionMark::now(),
+            payload,
+            policy,
+        )
+    }
+
+    /// `route` for a call that started at `started_at`.
+    fn route_started(
+        reg: &SessionRegistry,
+        user: Option<&str>,
+        stamp: Option<&UiCallStamp>,
+        started_at: CompletionMark,
+        payload: UiPayload,
+    ) -> Result<usize, RouteError> {
+        route_ui_payload(
+            reg,
+            ADDON,
+            user,
+            stamp,
+            started_at,
+            payload,
+            &RoutePolicy::default(),
+        )
+    }
+
+    /// One connection of `user` with the notes main panel open and `shell`
+    /// registered; returns (outbox, epoch).
+    fn open_with(
+        reg: &SessionRegistry,
+        conn: u64,
+        user: &str,
+        shell: impl Fn(u64) -> UiPayload,
+    ) -> (Arc<UiOutbox>, u64) {
+        let outbox = reg.register(conn, user, false);
+        let epoch = reg.open_panel(conn, ADDON, "main").unwrap();
+        let stamp = stamp(conn, epoch, 1, UiCallKind::PanelOpen);
+        route(reg, Some(user), Some(&stamp), shell(epoch)).unwrap();
+        // The shell itself is not what these tests look at.
+        outbox.pop_encoded().unwrap();
+        (outbox, epoch)
+    }
+
+    fn open_with_shell(reg: &SessionRegistry, conn: u64, user: &str) -> (Arc<UiOutbox>, u64) {
+        open_with(reg, conn, user, |epoch| shell(epoch, text("root")))
+    }
+
+    fn stamp(conn: u64, epoch: u64, intent: u64, kind: UiCallKind) -> UiCallStamp {
+        UiCallStamp {
+            connection_id: conn,
+            panel_id: "main".into(),
+            panel_epoch: epoch,
+            intent,
+            kind,
+            lane: ActionLane::Serial,
+            action_id: None,
+            ticket: LaneTicket::new(),
+        }
+    }
+
+    fn drain(outbox: &UiOutbox) -> Vec<Envelope<UiPayload>> {
+        std::iter::from_fn(|| outbox.pop_encoded())
+            .map(|b| minicbor::decode(&b).unwrap())
+            .collect()
+    }
+
+    fn revision(reg: &SessionRegistry, conn: u64) -> u64 {
+        reg.get(conn)
+            .unwrap()
+            .lock()
+            .get_panel(ADDON, "main")
+            .unwrap()
+            .state_revision
+    }
+
+    // =========================================================================
+    // Routing
+    // =========================================================================
+
+    #[test]
+    fn stream_completion_messages_carry_its_basis_and_no_correlation() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with_shell(&reg, 1, "u");
+        let (b, _) = open_with_shell(&reg, 2, "u");
+
+        let s = stamp(1, epoch_a, 44, UiCallKind::StreamCompletion);
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), slot_content(epoch_a, "content")),
+            Ok(1)
+        );
+        let got = drain(&a);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].correlation_id, got[0].basis_seq), (None, Some(44)));
+        assert!(drain(&b).is_empty());
+
+        // Strict epoch: a reopened panel refuses it.
+        let stale = stamp(1, epoch_a + 1_000, 45, UiCallKind::StreamCompletion);
+        assert!(route(
+            &reg,
+            Some("u"),
+            Some(&stale),
+            slot_content(epoch_a + 1_000, "content")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn action_messages_go_to_the_stamped_connection_with_its_intent() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with_shell(&reg, 1, "u");
+        let (b, _) = open_with_shell(&reg, 2, "u");
+
+        let s = stamp(1, epoch_a, 41, UiCallKind::Action);
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), slot_content(epoch_a, "content")),
+            Ok(1)
+        );
+
+        let got = drain(&a);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].correlation_id, Some(41));
+        assert_eq!(got[0].basis_seq, Some(41));
+        match &got[0].payload {
+            UiPayload::SlotContent(c) => assert_eq!(c.addon_id, ADDON),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(
+            drain(&b).is_empty(),
+            "the other tab gets nothing of this action"
+        );
+    }
+
+    #[test]
+    fn no_recipient_sends_nothing() {
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false);
+        // No panel open: a background call has nobody to paint.
+        assert_eq!(route(&reg, Some("u"), None, patch(1, 0, 0)), Ok(0));
+        // No user at all: never broadcast.
+        assert_eq!(route(&reg, None, None, patch(1, 0, 0)), Ok(0));
+        assert!(drain(&outbox).is_empty());
+    }
+
+    #[test]
+    fn stamped_call_to_a_closed_panel_is_an_error() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with_shell(&reg, 1, "u");
+        assert!(reg.close_panel(1, ADDON, "main", epoch));
+        let s = stamp(1, epoch, 5, UiCallKind::Action);
+        assert!(matches!(
+            route(&reg, Some("u"), Some(&s), patch(epoch, 0, 0)),
+            Err(RouteError::Rejected("panel_not_open"))
+        ));
+    }
+
+    #[test]
+    fn superseded_call_is_refused() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 5, UiCallKind::Action);
+        s.ticket.supersede();
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), patch(epoch, 0, 0)),
+            Err(RouteError::Superseded)
+        );
+        assert!(drain(&outbox).is_empty());
+    }
+
+    #[test]
+    fn host_assigns_revisions_whatever_the_addon_sent() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 7, UiCallKind::Action);
+        for _ in 0..2 {
+            route(&reg, Some("u"), Some(&s), patch(epoch, 0, 0)).unwrap();
+        }
+        // An addon still sending its own (wrong) counters is overruled too.
+        route(&reg, Some("u"), Some(&s), patch(epoch, 900, 901)).unwrap();
+        let revs: Vec<(u64, u64)> = drain(&outbox)
+            .into_iter()
+            .map(|e| match e.payload {
+                UiPayload::StatePatch(p) => (p.base_revision, p.new_revision),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(revs, vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    #[test]
+    fn snapshot_and_reset_take_the_next_revision() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 7, UiCallKind::Action);
+        route(
+            &reg,
+            Some("u"),
+            Some(&s),
+            snapshot(
+                epoch,
+                vec![StateEntry {
+                    path: path(&["count"]),
+                    value: Value::U64(1),
+                }],
+            ),
+        )
+        .unwrap();
+        route(
+            &reg,
+            Some("u"),
+            Some(&s),
+            UiPayload::StateReset(StateReset {
+                addon_id: ADDON.into(),
+                panel_id: "main".into(),
+                panel_epoch: epoch,
+                new_revision: 0,
+            }),
+        )
+        .unwrap();
+        let got = drain(&outbox);
+        assert!(matches!(&got[0].payload, UiPayload::StateSnapshot(s) if s.state_revision == 1));
+        assert!(matches!(&got[1].payload, UiPayload::StateReset(r) if r.new_revision == 2));
+    }
+
+    #[test]
+    fn two_connections_keep_independent_revisions() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with_shell(&reg, 1, "u");
+        let (b, epoch_b) = open_with_shell(&reg, 2, "u");
+        let sa = stamp(1, epoch_a, 3, UiCallKind::Action);
+        let sb = stamp(2, epoch_b, 4, UiCallKind::Action);
+        route(&reg, Some("u"), Some(&sa), patch(epoch_a, 0, 0)).unwrap();
+        route(&reg, Some("u"), Some(&sa), patch(epoch_a, 0, 0)).unwrap();
+        route(&reg, Some("u"), Some(&sb), patch(epoch_b, 0, 0)).unwrap();
+
+        let last_rev = |outbox: &UiOutbox| match drain(outbox).pop().unwrap().payload {
+            UiPayload::StatePatch(p) => (p.base_revision, p.new_revision),
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(last_rev(&a), (1, 2));
+        assert_eq!(last_rev(&b), (0, 1));
+    }
+
+    #[test]
+    fn background_message_reaches_every_tab_with_its_own_basis_and_epoch() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with_shell(&reg, 1, "u");
+        let (b, epoch_b) = open_with_shell(&reg, 2, "u");
+        let (other_user, _) = open_with_shell(&reg, 3, "someone-else");
+        reg.get(1).unwrap().lock().complete_intent(17);
+        reg.get(2).unwrap().lock().complete_intent(23);
+
+        // The addon cannot know either tab's epoch; whatever it sent is replaced.
+        assert_eq!(route(&reg, Some("u"), None, patch(0, 0, 0)), Ok(2));
+
+        let ea = drain(&a).pop().unwrap();
+        let eb = drain(&b).pop().unwrap();
+        assert_eq!((ea.correlation_id, ea.basis_seq), (None, Some(17)));
+        assert_eq!((eb.correlation_id, eb.basis_seq), (None, Some(23)));
+        assert!(matches!(ea.payload, UiPayload::StatePatch(ref p) if p.panel_epoch == epoch_a));
+        assert!(matches!(eb.payload, UiPayload::StatePatch(ref p) if p.panel_epoch == epoch_b));
+        assert!(drain(&other_user).is_empty());
+    }
+
+    #[test]
+    fn background_basis_is_taken_when_the_call_starts() {
+        let reg = SessionRegistry::new();
+        let (outbox, _) = open_with_shell(&reg, 1, "u");
+        reg.get(1).unwrap().lock().complete_intent(10);
+        // A tick starts and reads its data ...
+        let started = CompletionMark::now();
+        // ... while an action of the tab completes and writes its result ...
+        reg.get(1).unwrap().lock().complete_intent(11);
+        // ... and the tick's patch, delivered after that, keeps the older basis
+        // so the browser does not let it overwrite the action's result.
+        assert_eq!(
+            route_started(&reg, Some("u"), None, started, patch(0, 0, 0)),
+            Ok(1)
+        );
+        let env = drain(&outbox).pop().unwrap();
+        assert_eq!((env.correlation_id, env.basis_seq), (None, Some(10)));
+
+        // A tab opened after the call started had completed nothing by then.
+        let (late, _) = open_with_shell(&reg, 2, "u");
+        reg.get(2).unwrap().lock().complete_intent(3);
+        assert_eq!(
+            route_started(&reg, Some("u"), None, started, patch(0, 0, 0)),
+            Ok(2)
+        );
+        assert_eq!(drain(&late).pop().unwrap().basis_seq, None);
+    }
+
+    #[test]
+    fn state_messages_wait_for_the_shell() {
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let reset = UiPayload::StateReset(StateReset {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch: epoch,
+            new_revision: 0,
+        });
+        let mut early_delta = delta(0, 1, true, &["a"]);
+        if let UiPayload::CollectionDelta(d) = &mut early_delta {
+            d.panel_epoch = epoch;
+        }
+        for early in [
+            patch(epoch, 0, 0),
+            snapshot(epoch, vec![]),
+            reset,
+            early_delta,
+        ] {
+            assert_eq!(
+                route(&reg, Some("u"), Some(&s), early),
+                Err(RouteError::Rejected("shell_not_registered"))
+            );
+        }
+        // Background work skips the tab too.
+        assert_eq!(route(&reg, Some("u"), None, patch(0, 0, 0)), Ok(0));
+        assert!(drain(&outbox).is_empty());
+        assert_eq!(
+            revision(&reg, 1),
+            0,
+            "a refused state message takes no revision"
+        );
+
+        // A shell and its first state in one batch is in order.
+        let batch = UiPayload::Batch(Batch {
+            atomic: true,
+            members: vec![
+                BatchMember {
+                    tag: tentaflow_sdk_spec::UiTag::PanelShell,
+                    body: shell(epoch, text("root")),
+                },
+                BatchMember {
+                    tag: tentaflow_sdk_spec::UiTag::StateSnapshot,
+                    body: snapshot(epoch, vec![]),
                 },
             ],
-            initial_state: vec![],
-            initial_commands: vec![],
         });
-
-        let bytes = encode_payload(&shell);
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("contacts", "main").unwrap();
-
-        handle_panel_shell_registration(&bytes, &mut session, "contacts").unwrap();
-
-        // Declared slots pass validation.
-        assert!(session
-            .validate_slot_ownership("contacts", "main", "content")
-            .is_ok());
-        assert!(session
-            .validate_slot_ownership("contacts", "main", "drawer")
-            .is_ok());
-
-        // Undeclared slot fails.
-        assert!(session
-            .validate_slot_ownership("contacts", "main", "other")
-            .is_err());
-    }
-
-    #[test]
-    fn panel_shell_registration_declares_nested_actions() {
-        let child = Component {
-            tag: 0x0002,
-            id: "nav".into(),
-            fields: FieldMap::default(),
-            handlers: Some(HandlerMap(vec![(
-                EventKind::Click,
-                Handler::Backend {
-                    action_id: "panel-navigate".into(),
-                    params: CborMap::default(),
-                    optimistic: None,
-                    on_failure: FailurePolicy::Toast,
+        assert_eq!(route(&reg, Some("u"), Some(&s), batch), Ok(1));
+        assert_eq!(route(&reg, Some("u"), Some(&s), patch(epoch, 0, 0)), Ok(1));
+        let revs: Vec<u64> = drain(&outbox)
+            .into_iter()
+            .map(|e| match e.payload {
+                UiPayload::Batch(b) => match &b.members[1].body {
+                    UiPayload::StateSnapshot(snap) => snap.state_revision,
+                    other => panic!("unexpected {other:?}"),
                 },
-            )])),
-            bind: None,
-            a11y: None,
-            visibility: None,
-            test_id: None,
-        };
-        let mut layout = empty_comp();
-        layout.fields = FieldMap(vec![(2, encode_to_value(&vec![child]).unwrap())]);
-        let shell = UiPayload::PanelShell(PanelShell {
-            addon_id: "tentavision".into(),
-            panel_id: "overview".into(),
-            panel_epoch: 1,
-            layout,
-            slots: vec![],
-            initial_state: vec![],
-            initial_commands: vec![],
-        });
-
-        let bytes = encode_payload(&shell);
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("tentavision", "overview").unwrap();
-
-        handle_panel_shell_registration(&bytes, &mut session, "tentavision").unwrap();
-
-        assert!(session
-            .validate_action("tentavision", "overview", "panel-navigate")
-            .is_ok());
+                UiPayload::StatePatch(p) => p.new_revision,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(revs, vec![1, 2]);
     }
 
     #[test]
-    fn panel_shell_registration_declares_component_action_fields() {
+    fn a_split_snapshot_from_an_addon_is_refused() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 7, UiCallKind::Action);
+        let mut chunk = snapshot(epoch, vec![]);
+        if let UiPayload::StateSnapshot(snap) = &mut chunk {
+            snap.truncated = true;
+        }
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), chunk),
+            Err(RouteError::Rejected("snapshot_truncated"))
+        );
+        assert!(drain(&outbox).is_empty());
+        assert_eq!(revision(&reg, 1), 0);
+    }
+
+    #[test]
+    fn slot_content_with_a_stale_epoch_is_rejected() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let err = route(
+            &reg,
+            Some("u"),
+            Some(&s),
+            slot_content(epoch + 1_000, "content"),
+        );
+        assert_eq!(err, Err(RouteError::Rejected("epoch_mismatch")));
+
+        let err = route(&reg, Some("u"), Some(&s), slot_content(epoch, "undeclared"));
+        assert_eq!(err, Err(RouteError::Rejected("slot_ownership_violation")));
+        assert!(drain(&outbox).is_empty());
+    }
+
+    #[test]
+    fn slot_clear_checks_the_epoch_too() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let stale = UiPayload::SlotClear(SlotClear {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch: epoch + 1,
+            slot_id: "content".into(),
+        });
+        assert!(route(&reg, Some("u"), Some(&s), stale).is_err());
+    }
+
+    #[test]
+    fn reserved_namespace_writes_are_rejected() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        for root in crate::addon::ui_session::RESERVED_STATE_ROOTS {
+            let payload = UiPayload::StatePatch(StatePatch {
+                addon_id: ADDON.into(),
+                panel_id: "main".into(),
+                panel_epoch: epoch,
+                base_revision: 0,
+                new_revision: 0,
+                ops: vec![PatchOp {
+                    path: path(&[root]),
+                    op: PatchOpKind::Delete,
+                }],
+            });
+            let err = route(&reg, Some("u"), Some(&s), payload);
+            assert_eq!(
+                err,
+                Err(RouteError::Rejected("reserved_namespace")),
+                "expected rejection for root={root}"
+            );
+        }
+        // A refused patch takes no revision.
+        assert_eq!(revision(&reg, 1), 0);
+    }
+
+    #[test]
+    fn an_addon_write_to_ui_is_refused_on_all_four_routes() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let tab = || path(&["__ui", "tab"]);
+        let entry = || StateEntry {
+            path: tab(),
+            value: Value::Text("notes".into()),
+        };
+        let refused = Err(RouteError::Rejected("reserved_namespace"));
+
+        // 1. StatePatch.
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), patch_at(epoch, tab())),
+            refused
+        );
+        // 2. Slot overlay.
+        let mut overlay = slot_content(epoch, "content");
+        if let UiPayload::SlotContent(c) = &mut overlay {
+            c.state_overlay = Some(vec![entry()]);
+        }
+        assert_eq!(route(&reg, Some("u"), Some(&s), overlay), refused);
+        // 4. StateSnapshot.
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), snapshot(epoch, vec![entry()])),
+            refused
+        );
+        assert!(drain(&outbox).is_empty());
+        assert_eq!(revision(&reg, 1), 0);
+
+        // 3. PanelShell.initial_state; the same value as a `ui` default is
+        // the one way an addon sets it.
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let mut bad = panel_shell(epoch, text("root"));
+        bad.initial_state = vec![entry()];
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(bad)),
+            refused
+        );
+        assert!(!reg
+            .get(1)
+            .unwrap()
+            .lock()
+            .is_shell_registered(ADDON, "main"));
+        let mut good = panel_shell(epoch, text("root"));
+        good.ui = Some(UiDecl {
+            defaults: vec![entry()],
+            persist: vec![tab()],
+        });
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(good)),
+            Ok(1)
+        );
+        assert_eq!(drain(&outbox).len(), 1);
+    }
+
+    #[test]
+    fn initial_state_writing_committed_is_refused() {
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let mut bad = panel_shell(epoch, text("root"));
+        bad.initial_state = vec![StateEntry {
+            path: path(&["__committed", "notes"]),
+            value: Value::Array(vec![]),
+        }];
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(bad)),
+            Err(RouteError::Rejected("reserved_namespace"))
+        );
+        assert!(drain(&outbox).is_empty());
+        // Domain keys of the addon stay writable.
+        let mut ok = panel_shell(epoch, text("root"));
+        ok.initial_state = vec![StateEntry {
+            path: path(&["notes"]),
+            value: Value::Array(vec![]),
+        }];
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(ok)),
+            Ok(1)
+        );
+    }
+
+    #[test]
+    fn copy_needs_an_approval_and_confirm_is_a_default() {
+        let reg = SessionRegistry::new();
+        reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let copy = Handler::Local(LocalAction::Copy {
+            value: "private user text".into(),
+        });
+        let copying = || {
+            shell(
+                epoch,
+                stack("root", vec![with_handler("copy", copy.clone())]),
+            )
+        };
+
+        let refusal = route(&reg, Some("u"), Some(&s), copying());
+        assert_eq!(
+            refusal,
+            Err(RouteError::Rejected("local_action_not_approved:copy"))
+        );
+        // The audit row gets this kind only: nothing the action carried.
+        let RouteError::Rejected(kind) = refusal.unwrap_err() else {
+            unreachable!()
+        };
+        assert!(!kind.contains("private"));
+        assert!(!reg
+            .get(1)
+            .unwrap()
+            .lock()
+            .is_shell_registered(ADDON, "main"));
+
+        // A Copy nested in a Confirm is found as well.
+        let nested = Handler::Local(LocalAction::Confirm {
+            title: "t".into(),
+            message: "m".into(),
+            destructive: false,
+            then: Box::new(copy.clone()),
+        });
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                shell(epoch, with_handler("c", nested))
+            ),
+            Err(RouteError::Rejected("local_action_not_approved:copy"))
+        );
+        // So is a Copy command.
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                UiPayload::Command(Command::Copy { value: "x".into() })
+            ),
+            Err(RouteError::Rejected("local_action_not_approved:copy"))
+        );
+
+        // Confirm alone needs no approval.
+        let confirm = Handler::Local(LocalAction::Confirm {
+            title: "Delete?".into(),
+            message: "m".into(),
+            destructive: true,
+            then: Box::new(backend("delete", ActionLane::Serial)),
+        });
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                shell(epoch, with_handler("del", confirm))
+            ),
+            Ok(1)
+        );
+
+        // An approval for the addon lets Copy through.
+        let reg = SessionRegistry::new();
+        reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let asked = std::cell::Cell::new(0);
+        let approved = || {
+            asked.set(asked.get() + 1);
+            approved_local_kinds(Some(&LocalActionKind::ALL), |kind| {
+                kind == LocalActionKind::Copy
+            })
+        };
+        let policy = RoutePolicy {
+            allowed_local_actions: &approved,
+            ..RoutePolicy::default()
+        };
+        let layout = stack("root", vec![with_handler("copy", copy)]);
+        assert_eq!(
+            route_with(&reg, Some("u"), Some(&s), shell(epoch, layout), &policy),
+            Ok(1)
+        );
+        assert_eq!(asked.get(), 1);
+        // A message without a local action never reads the allowed set.
+        route_with(
+            &reg,
+            Some("u"),
+            Some(&s),
+            slot_content(epoch, "content"),
+            &policy,
+        )
+        .unwrap();
+        assert_eq!(asked.get(), 1);
+    }
+
+    #[test]
+    fn duplicate_sibling_ids_are_refused() {
+        let reg = SessionRegistry::new();
+        reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let twins = || stack("root", vec![text("a"), text("b"), text("a")]);
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), shell(epoch, twins())),
+            Err(RouteError::Rejected("duplicate_sibling_id"))
+        );
+        route(&reg, Some("u"), Some(&s), shell(epoch, text("root"))).unwrap();
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", twins())
+            ),
+            Err(RouteError::Rejected("duplicate_sibling_id"))
+        );
+        // The same id under different parents is fine.
+        let cousins = stack(
+            "root",
+            vec![stack("l", vec![text("a")]), stack("r", vec![text("a")])],
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", cousins)
+            ),
+            Ok(1)
+        );
+    }
+
+    #[test]
+    fn item_paths_outside_a_template_are_refused() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let item_text = text_with("t", BindRef::Bound(path(&["__item", "title"])));
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", item_text)
+            ),
+            Err(RouteError::Rejected("item_path_outside_template"))
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                patch_at(epoch, path(&["__item", "x"]))
+            ),
+            Err(RouteError::Rejected("reserved_namespace"))
+        );
+    }
+
+    #[test]
+    fn templates_of_the_shell_resolve_from_a_fragment() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with(&reg, 1, "u", catalog_shell);
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", list("row", "rows"))
+            ),
+            Ok(1)
+        );
+        assert_eq!(drain(&outbox).len(), 1);
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", list("missing", "rows"))
+            ),
+            Err(RouteError::Rejected("template_not_declared"))
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", list("row", "other"))
+            ),
+            Err(RouteError::Rejected("collection_not_declared"))
+        );
+        // A panel whose shell declares no template accepts no reference.
+        let (_, plain) = open_with_shell(&reg, 2, "u");
+        let s2 = stamp(2, plain, 3, UiCallKind::Action);
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s2),
+                slot_with(plain, "content", list("row", "rows"))
+            ),
+            Err(RouteError::Rejected("template_not_declared"))
+        );
+    }
+
+    #[test]
+    fn host_only_tags_from_an_addon_are_rejected() {
+        use tentaflow_sdk_spec::protocol::ids::ClientActionId;
+        use tentaflow_sdk_spec::protocol::ui::action::{ActionAck, ActionStatus};
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let forged = UiPayload::ActionAck(ActionAck {
+            addon_id: ADDON.into(),
+            panel_id: "main".into(),
+            panel_epoch: epoch,
+            action_id: "save".into(),
+            client_action_id: ClientActionId::from_bytes([1; 16]),
+            status: ActionStatus::Ok,
+        });
+        assert!(matches!(
+            route(&reg, Some("u"), Some(&s), forged),
+            Err(RouteError::Rejected(_))
+        ));
+        assert!(drain(&outbox).is_empty());
+    }
+
+    #[test]
+    fn batch_is_applied_whole_or_not_at_all() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let batch = |second_slot: &str| {
+            UiPayload::Batch(Batch {
+                atomic: true,
+                members: vec![
+                    BatchMember {
+                        tag: tentaflow_sdk_spec::UiTag::StatePatch,
+                        body: patch(epoch, 0, 0),
+                    },
+                    BatchMember {
+                        tag: tentaflow_sdk_spec::UiTag::SlotContent,
+                        body: slot_content(epoch, second_slot),
+                    },
+                ],
+            })
+        };
+        assert!(route(&reg, Some("u"), Some(&s), batch("missing")).is_err());
+        // The patch of the refused batch took no revision.
+        assert_eq!(revision(&reg, 1), 0);
+        assert!(drain(&outbox).is_empty());
+
+        route(&reg, Some("u"), Some(&s), batch("content")).unwrap();
+        let got = drain(&outbox);
+        match &got[0].payload {
+            UiPayload::Batch(b) => {
+                assert!(
+                    matches!(&b.members[0].body, UiPayload::StatePatch(p) if p.new_revision == 1)
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    // =========================================================================
+    // Declared actions
+    // =========================================================================
+
+    #[test]
+    fn shell_registers_actions_with_their_lanes() {
+        let reg = SessionRegistry::new();
+        reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let layout = stack(
+            "root",
+            vec![
+                backend_handler("a", "open_note", ActionLane::Latest),
+                backend_handler("b", "save", ActionLane::Serial),
+            ],
+        );
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        route(&reg, Some("u"), Some(&s), shell(epoch, layout)).unwrap();
+
+        let conn = reg.get(1).unwrap();
+        let state = conn.lock();
+        assert_eq!(
+            state.validate_action(ADDON, "main", "open_note"),
+            Ok(ActionLane::Latest)
+        );
+        assert_eq!(
+            state.validate_action(ADDON, "main", "save"),
+            Ok(ActionLane::Serial)
+        );
+        assert!(state.is_shell_registered(ADDON, "main"));
+    }
+
+    #[test]
+    fn shell_declares_component_action_fields() {
         // AudioCapture carries its action as a declarative field (no
         // HandlerMap) - the renderer emits it itself, so registration must
         // pick it up from the catalog schema or the dispatch rejects it.
@@ -1093,714 +2682,1525 @@ mod tests {
             disabled: None,
             active_path: None,
             variant: None,
+            lane: None,
         }
         .into_component("mic")
         .unwrap();
-        let mut layout = empty_comp();
-        layout.fields = FieldMap(vec![(2, encode_to_value(&vec![capture]).unwrap())]);
-        let shell = UiPayload::PanelShell(PanelShell {
-            addon_id: "notes".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            layout,
-            slots: vec![],
-            initial_state: vec![],
-            initial_commands: vec![],
-        });
-
-        let bytes = encode_payload(&shell);
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("notes", "main").unwrap();
-
-        handle_panel_shell_registration(&bytes, &mut session, "notes").unwrap();
-
-        assert!(session
-            .validate_action("notes", "main", "dictation_utterance")
-            .is_ok());
-    }
-
-    #[test]
-    fn panel_shell_registration_rejects_double_register() {
-        let shell = UiPayload::PanelShell(PanelShell {
-            addon_id: "a".into(),
-            panel_id: "p".into(),
-            panel_epoch: 1,
-            layout: empty_comp(),
-            slots: vec![],
-            initial_state: vec![],
-            initial_commands: vec![],
-        });
-
-        let bytes = encode_payload(&shell);
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "p").unwrap();
-
-        handle_panel_shell_registration(&bytes, &mut session, "a").unwrap();
-        let err = handle_panel_shell_registration(&bytes, &mut session, "a");
-        assert!(err.is_err());
-    }
-
-    // =========================================================================
-    // State dispatch tests
-    // =========================================================================
-
-    use tentaflow_sdk_spec::protocol::ui::bind::{PathSegment, StatePath};
-    use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
-    use tentaflow_sdk_spec::protocol::ui::slot::StateEntry;
-    use tentaflow_sdk_spec::protocol::ui::state::{StatePatch, StateReset, StateSnapshot};
-    use tentaflow_sdk_spec::protocol::value::Value;
-
-    #[test]
-    fn state_snapshot_advances_revision() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        let payload = UiPayload::StateSnapshot(StateSnapshot {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            state_revision: 5,
-            entries: vec![StateEntry {
-                path: StatePath::new(vec![PathSegment::Key("count".into())]),
-                value: Value::U64(42),
-            }],
-            truncated: false,
-        });
-        let bytes = encode_payload(&payload);
-
-        handle_state_snapshot(&bytes, &mut session, "a").unwrap();
-
-        assert_eq!(session.get_panel("a", "main").unwrap().state_revision, 5);
-    }
-
-    #[test]
-    fn state_snapshot_rejects_epoch_mismatch() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        let payload = UiPayload::StateSnapshot(StateSnapshot {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 999,
-            state_revision: 1,
-            entries: vec![],
-            truncated: false,
-        });
-        let bytes = encode_payload(&payload);
-
-        let err = handle_state_snapshot(&bytes, &mut session, "a");
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("epoch_mismatch"));
-    }
-
-    #[test]
-    fn state_patch_revision_mismatch_rejected() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        // Current revision is 0, send base_revision = 5.
-        let payload = UiPayload::StatePatch(StatePatch {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            base_revision: 5,
-            new_revision: 6,
-            ops: vec![PatchOp {
-                path: StatePath::new(vec![PathSegment::Key("items".into())]),
-                op: PatchOpKind::Set { value: Value::Null },
-            }],
-        });
-        let bytes = encode_payload(&payload);
-
-        let err = handle_state_patch(&bytes, &mut session, "a");
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("revision mismatch"));
-    }
-
-    #[test]
-    fn state_patch_reserved_namespace_rejected() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        let payload = UiPayload::StatePatch(StatePatch {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            base_revision: 0,
-            new_revision: 1,
-            ops: vec![PatchOp {
-                path: StatePath::new(vec![
-                    PathSegment::Key("__system".into()),
-                    PathSegment::Key("theme".into()),
-                ]),
-                op: PatchOpKind::Set {
-                    value: Value::Text("dark".into()),
-                },
-            }],
-        });
-        let bytes = encode_payload(&payload);
-
-        let err = handle_state_patch(&bytes, &mut session, "a");
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("reserved namespace"));
-    }
-
-    #[test]
-    fn state_patch_non_reserved_namespace_accepted() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        let payload = UiPayload::StatePatch(StatePatch {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            base_revision: 0,
-            new_revision: 1,
-            ops: vec![PatchOp {
-                path: StatePath::new(vec![PathSegment::Key("items".into())]),
-                op: PatchOpKind::Set {
-                    value: Value::U64(10),
-                },
-            }],
-        });
-        let bytes = encode_payload(&payload);
-
-        handle_state_patch(&bytes, &mut session, "a").unwrap();
-
-        assert_eq!(session.get_panel("a", "main").unwrap().state_revision, 1);
-    }
-
-    #[test]
-    fn state_patch_all_reserved_roots_rejected() {
-        for root in crate::addon::ui_session::RESERVED_STATE_ROOTS {
-            let mut session = crate::addon::ui_session::SessionState::new();
-            session.open_panel("a", "main").unwrap();
-
-            let payload = UiPayload::StatePatch(StatePatch {
-                addon_id: "a".into(),
-                panel_id: "main".into(),
-                panel_epoch: 1,
-                base_revision: 0,
-                new_revision: 1,
-                ops: vec![PatchOp {
-                    path: StatePath::new(vec![PathSegment::Key(root.to_string())]),
-                    op: PatchOpKind::Delete,
-                }],
-            });
-            let bytes = encode_payload(&payload);
-
-            let err = handle_state_patch(&bytes, &mut session, "a");
-            assert!(err.is_err(), "expected rejection for root={root}");
-        }
-    }
-
-    #[test]
-    fn state_reset_advances_revision() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        session.open_panel("a", "main").unwrap();
-
-        let payload = UiPayload::StateReset(StateReset {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            new_revision: 10,
-        });
-        let bytes = encode_payload(&payload);
-
-        handle_state_reset(&bytes, &mut session, "a").unwrap();
-
-        assert_eq!(session.get_panel("a", "main").unwrap().state_revision, 10);
-    }
-
-    #[test]
-    fn state_reset_rejects_panel_not_open() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-
-        let payload = UiPayload::StateReset(StateReset {
-            addon_id: "a".into(),
-            panel_id: "main".into(),
-            panel_epoch: 1,
-            new_revision: 1,
-        });
-        let bytes = encode_payload(&payload);
-
-        let err = handle_state_reset(&bytes, &mut session, "a");
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("panel_not_open"));
-    }
-
-    // =========================================================================
-    // Command security validation tests
-    // =========================================================================
-
-    use tentaflow_sdk_spec::protocol::ui::command::Command;
-    use tentaflow_sdk_spec::protocol::ui::tokens::NavigateTarget;
-
-    fn encode_command(cmd: &Command) -> Vec<u8> {
-        let payload = UiPayload::Command(cmd.clone());
-        encode_payload(&payload)
-    }
-
-    #[test]
-    fn command_navigate_external_https_accepted() {
-        let cmd = Command::NavigateExternal {
-            url: "https://example.com".into(),
-            target: NavigateTarget::NewTab,
-        };
-        let bytes = encode_command(&cmd);
-        assert!(validate_command_security(&bytes).is_ok());
-    }
-
-    #[test]
-    fn command_navigate_external_http_rejected() {
-        // Manually craft CBOR bypassing the encoder's check.
-        // The SDK decoder itself also rejects non-https URLs, so the
-        // rejection comes from the decode layer (defense-in-depth stack).
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0140).unwrap();
-            enc.map(3).unwrap();
-            enc.str("kind").unwrap().str("navigate_external").unwrap();
-            enc.str("url").unwrap().str("http://evil.com").unwrap();
-            enc.str("target").unwrap().str("new_tab").unwrap();
-        }
-        let err = validate_command_security(&buf);
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("https"));
-    }
-
-    #[test]
-    fn command_download_filename_valid() {
-        let cmd = Command::Download {
-            signed_url_ref: "ref-123".into(),
-            filename: "report_2026.pdf".into(),
-        };
-        let bytes = encode_command(&cmd);
-        assert!(validate_command_security(&bytes).is_ok());
-    }
-
-    #[test]
-    fn command_download_filename_invalid_rejected() {
-        // Craft CBOR with path traversal filename. The SDK decoder itself
-        // rejects filenames that don't match [a-zA-Z0-9._-]+, so the error
-        // surfaces from the decode layer (defense-in-depth stack).
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0140).unwrap();
-            enc.map(3).unwrap();
-            enc.str("kind").unwrap().str("download").unwrap();
-            enc.str("signed_url_ref").unwrap().str("ref-1").unwrap();
-            enc.str("filename")
-                .unwrap()
-                .str("../../etc/passwd")
-                .unwrap();
-        }
-        let err = validate_command_security(&buf);
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("filename"));
-    }
-
-    #[test]
-    fn command_download_filename_too_long_rejected() {
-        let long_name = "a".repeat(129);
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0140).unwrap();
-            enc.map(3).unwrap();
-            enc.str("kind").unwrap().str("download").unwrap();
-            enc.str("signed_url_ref").unwrap().str("ref-1").unwrap();
-            enc.str("filename").unwrap().str(&long_name).unwrap();
-        }
-        let err = validate_command_security(&buf);
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("filename"));
-    }
-
-    #[test]
-    fn command_download_filename_empty_rejected() {
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0140).unwrap();
-            enc.map(3).unwrap();
-            enc.str("kind").unwrap().str("download").unwrap();
-            enc.str("signed_url_ref").unwrap().str("ref-1").unwrap();
-            enc.str("filename").unwrap().str("").unwrap();
-        }
-        let err = validate_command_security(&buf);
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("filename"));
-    }
-
-    #[test]
-    fn command_focus_passes_without_validation() {
-        let cmd = Command::Focus {
-            component_id: "btn-1".into(),
-        };
-        let bytes = encode_command(&cmd);
-        assert!(validate_command_security(&bytes).is_ok());
-    }
-
-    // =========================================================================
-    // Event topic validation tests
-    // =========================================================================
-
-    use crate::addon::ui_session::TopicPattern;
-    use tentaflow_sdk_spec::protocol::ui::event::{
-        Event as UiEvent, Topic, TopicSegment as EvTopicSegment,
-    };
-
-    #[test]
-    fn event_topic_permitted_passes() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        let epoch = session.open_panel("addon-a", "main").unwrap();
-        session
-            .register_shell(
-                "addon-a",
-                "main",
-                epoch,
-                HashSet::new(),
-                HashSet::new(),
-                vec![TopicPattern::parse("addon-a.*.updated")],
-                Vec::new(),
-                HashSet::new(),
-            )
-            .unwrap();
-
-        let payload = UiPayload::Event(UiEvent {
-            source_addon_id: "addon-a".into(),
-            topic: Topic::new(vec![
-                EvTopicSegment::Literal {
-                    value: "addon-a".into(),
-                },
-                EvTopicSegment::Id {
-                    value: "entity-5".into(),
-                },
-                EvTopicSegment::Literal {
-                    value: "updated".into(),
-                },
-            ]),
-            payload: tentaflow_sdk_spec::protocol::value::Value::Null,
-            ts_ms: 1_700_000_000_000,
-        });
-        let bytes = encode_payload(&payload);
-
-        assert!(validate_event_topic(&bytes, "addon-a", &session).is_ok());
-    }
-
-    #[test]
-    fn event_topic_not_permitted_rejected() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        let epoch = session.open_panel("addon-a", "main").unwrap();
-        session
-            .register_shell(
-                "addon-a",
-                "main",
-                epoch,
-                HashSet::new(),
-                HashSet::new(),
-                vec![TopicPattern::parse("addon-a.contacts.updated")],
-                Vec::new(),
-                HashSet::new(),
-            )
-            .unwrap();
-
-        let payload = UiPayload::Event(UiEvent {
-            source_addon_id: "addon-a".into(),
-            topic: Topic::new(vec![
-                EvTopicSegment::Literal {
-                    value: "addon-a".into(),
-                },
-                EvTopicSegment::Literal {
-                    value: "contacts".into(),
-                },
-                EvTopicSegment::Literal {
-                    value: "deleted".into(),
-                },
-            ]),
-            payload: tentaflow_sdk_spec::protocol::value::Value::Null,
-            ts_ms: 1_700_000_000_000,
-        });
-        let bytes = encode_payload(&payload);
-
-        let err = validate_event_topic(&bytes, "addon-a", &session);
-        assert!(err.is_err());
-        assert!(err.unwrap_err().contains("not declared"));
-    }
-
-    // =========================================================================
-    // Batch validation tests
-    // =========================================================================
-
-    use tentaflow_sdk_spec::{Batch, BatchMember};
-
-    #[test]
-    fn batch_validates_all_members() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-        let epoch = session.open_panel("contacts", "main").unwrap();
-
-        let mut slots = HashSet::new();
-        slots.insert("content".to_owned());
-        session
-            .register_shell(
-                "contacts",
-                "main",
-                epoch,
-                slots,
-                HashSet::new(),
-                Vec::new(),
-                Vec::new(),
-                HashSet::new(),
-            )
-            .unwrap();
-
-        let batch = UiPayload::Batch(Batch {
-            atomic: true,
-            members: vec![BatchMember {
-                tag: tentaflow_sdk_spec::UiTag::SlotContent,
-                body: UiPayload::SlotContent(SlotContent {
-                    addon_id: "contacts".into(),
-                    panel_id: "main".into(),
-                    panel_epoch: 1,
-                    slot_id: "content".into(),
-                    fragment: empty_comp(),
-                    state_overlay: None,
-                }),
-            }],
-        });
-        let bytes = encode_payload(&batch);
-
-        assert!(validate_batch(&bytes, "contacts", &mut session).is_ok());
-    }
-
-    #[test]
-    fn batch_rejects_nested_batch() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-
-        // Hand-craft CBOR for a batch that contains a nested batch tag.
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0160).unwrap();
-            enc.map(2).unwrap();
-            enc.str("atomic").unwrap().bool(false).unwrap();
-            enc.str("members").unwrap();
-            enc.array(1).unwrap();
-            // Member [0x0160, {atomic:false, members:[]}]
-            enc.array(2).unwrap();
-            enc.u16(0x0160).unwrap();
-            enc.map(2).unwrap();
-            enc.str("atomic").unwrap().bool(false).unwrap();
-            enc.str("members").unwrap().array(0).unwrap();
-        }
-
-        // The sdk-spec decoder itself rejects nested batch, so validate_batch
-        // will get a decode error.
-        let err = validate_batch(&buf, "a", &mut session);
-        assert!(err.is_err());
-    }
-
-    #[test]
-    fn batch_rejects_oversized() {
-        let mut session = crate::addon::ui_session::SessionState::new();
-
-        // Build a batch with 65 members (exceeds BATCH_MAX_MEMBERS=64).
-        // The sdk-spec decoder rejects >64 members during decode.
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0160).unwrap();
-            enc.map(2).unwrap();
-            enc.str("atomic").unwrap().bool(false).unwrap();
-            enc.str("members").unwrap();
-            enc.array(65).unwrap();
-            for _ in 0..65 {
-                // Each member: PanelReady
-                enc.array(2).unwrap();
-                enc.u16(0x0103).unwrap();
-                enc.map(4).unwrap();
-                enc.u32(0).unwrap().str("a").unwrap();
-                enc.u32(1).unwrap().str("p").unwrap();
-                enc.u32(2).unwrap().u64(1).unwrap();
-                enc.u32(3).unwrap().u64(5).unwrap();
-            }
-        }
-
-        let err = validate_batch(&buf, "a", &mut session);
-        assert!(err.is_err());
-    }
-
-    // =========================================================================
-    // addon_id rewrite tests
-    // =========================================================================
-
-    fn sample_panel_shell(addon_id: &str) -> PanelShell {
-        PanelShell {
-            addon_id: addon_id.into(),
-            panel_id: "main".into(),
-            panel_epoch: 7,
-            layout: empty_comp(),
-            slots: vec![SlotDecl {
-                id: "content".into(),
-                semantics: SlotSemantics::MainContent,
-                default_state: SlotDefault::Empty,
-                cache_policy: CachePolicy::None,
-                visibility: SlotVisibility::Always,
-                max_payload_bytes: None,
-            }],
-            initial_state: vec![],
-            initial_commands: vec![],
-        }
-    }
-
-    #[test]
-    fn rewrite_addon_id_panel_shell_to_longer_id() {
-        let bytes = encode_payload(&UiPayload::PanelShell(sample_panel_shell("tentavision")));
-
-        let rewritten = rewrite_addon_id(&bytes, "tentavision-47128c6a").unwrap();
-
-        let decoded: UiPayload = minicbor::decode(&rewritten).unwrap();
+        let actions = shell_actions(&panel_shell(1, stack("root", vec![capture])));
         assert_eq!(
-            decoded,
-            UiPayload::PanelShell(sample_panel_shell("tentavision-47128c6a"))
+            actions.get("dictation_utterance"),
+            Some(&ActionLane::Serial)
         );
     }
 
     #[test]
-    fn rewrite_addon_id_panel_shell_to_shorter_id() {
-        let bytes = encode_payload(&UiPayload::PanelShell(sample_panel_shell(
-            "tentavision-47128c6a",
-        )));
-
-        let rewritten = rewrite_addon_id(&bytes, "tv").unwrap();
-
-        let decoded: UiPayload = minicbor::decode(&rewritten).unwrap();
-        assert_eq!(decoded, UiPayload::PanelShell(sample_panel_shell("tv")));
+    fn actions_of_templates_shortcuts_and_static_slots_are_declared() {
+        let mut s = panel_shell(1, text("root"));
+        s.templates = vec![TemplateDecl {
+            id: "row".into(),
+            root: backend_handler("r", "open_row", ActionLane::Latest),
+        }];
+        s.slots[0].default_state = SlotDefault::Static {
+            fragment: backend_handler("f", "refresh", ActionLane::Serial),
+        };
+        s.shortcuts = vec![tentaflow_sdk_spec::protocol::ui::shortcut::ShortcutDecl {
+            chord: "Mod+Shift+F".into(),
+            handler: backend("find", ActionLane::Stream),
+            in_editable: false,
+        }];
+        let actions = shell_actions(&s);
+        assert_eq!(actions.get("open_row"), Some(&ActionLane::Latest));
+        assert_eq!(actions.get("refresh"), Some(&ActionLane::Serial));
+        assert_eq!(actions.get("find"), Some(&ActionLane::Stream));
     }
 
-    #[test]
-    fn rewrite_addon_id_noop_when_already_matching() {
-        let bytes = encode_payload(&UiPayload::PanelShell(sample_panel_shell("tentavision")));
-        assert!(rewrite_addon_id(&bytes, "tentavision").is_none());
-    }
-
-    #[test]
-    fn rewrite_addon_id_garbage_bytes_returns_none() {
-        assert!(rewrite_addon_id(&[], "a").is_none());
-        assert!(rewrite_addon_id(&[0xff, 0x00, 0x12, 0x34], "a").is_none());
-        // Valid outer array but non-map body.
-        let mut buf = Vec::new();
-        {
-            let mut enc = minicbor::Encoder::new(&mut buf);
-            enc.array(2).unwrap();
-            enc.u16(0x0102).unwrap();
-            enc.str("not-a-map").unwrap();
+    fn search_box(action_id: &str, lane: Option<ActionLane>) -> Component {
+        tentaflow_sdk_spec::SearchBox {
+            bind_path: path(&["q"]),
+            placeholder: BindRef::Literal(Value::Text("".into())),
+            debounce_ms: 300,
+            variant: tentaflow_sdk_spec::SearchVariant::Default,
+            shortcut_hint: None,
+            on_search_action_id: Some(action_id.into()),
+            lane,
         }
-        assert!(rewrite_addon_id(&buf, "a").is_none());
+        .into_component(action_id)
+        .unwrap()
     }
 
     #[test]
-    fn rewrite_addon_id_slot_content_roundtrip() {
-        let make = |addon_id: &str| {
-            UiPayload::SlotContent(SlotContent {
-                addon_id: addon_id.into(),
-                panel_id: "main".into(),
-                panel_epoch: 3,
-                slot_id: "content".into(),
-                fragment: empty_comp(),
-                state_overlay: None,
+    fn the_component_declaration_read_last_decides_the_lane() {
+        // A handler and then a component declaring the same action: the
+        // component comes later in the layout, so its lane wins - and the
+        // other way round for a handler that comes after the component.
+        let layout = stack(
+            "root",
+            vec![
+                backend_handler("h1", "search", ActionLane::Stream),
+                search_box("search", Some(ActionLane::Latest)),
+                search_box("ask", None),
+                backend_handler("h2", "ask", ActionLane::Stream),
+            ],
+        );
+        let actions = shell_actions(&panel_shell(1, layout));
+        assert_eq!(actions.get("search"), Some(&ActionLane::Latest));
+        assert_eq!(actions.get("ask"), Some(&ActionLane::Stream));
+    }
+
+    #[test]
+    fn slot_fragment_extends_the_declared_actions() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with_shell(&reg, 1, "u");
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let fragment = backend_handler("del", "delete_note", ActionLane::Serial);
+        route(
+            &reg,
+            Some("u"),
+            Some(&s),
+            slot_with(epoch, "content", fragment),
+        )
+        .unwrap();
+        assert_eq!(
+            reg.get(1)
+                .unwrap()
+                .lock()
+                .validate_action(ADDON, "main", "delete_note"),
+            Ok(ActionLane::Serial)
+        );
+    }
+
+    #[test]
+    fn event_topic_must_be_declared() {
+        use tentaflow_sdk_spec::protocol::ui::event::{Event as UiEvent, Topic, TopicSegment};
+        let mut state = SessionState::new();
+        state.open_panel(ADDON, "main", 1);
+        state
+            .register_shell(
+                ADDON,
+                "main",
+                1,
+                HashSet::new(),
+                HashMap::new(),
+                vec![crate::addon::ui_session::TopicPattern::parse(
+                    "notes.*.updated",
+                )],
+                Vec::new(),
+            )
+            .unwrap();
+        let event = |last: &str| {
+            UiPayload::Event(UiEvent {
+                source_addon_id: "someone-else".into(),
+                topic: Topic::new(vec![
+                    TopicSegment::Literal {
+                        value: "notes".into(),
+                    },
+                    TopicSegment::Id {
+                        value: "n-5".into(),
+                    },
+                    TopicSegment::Literal { value: last.into() },
+                ]),
+                payload: Value::Null,
+                ts_ms: 1_700_000_000_000,
             })
         };
-        let bytes = encode_payload(&make("contacts"));
-
-        let rewritten = rewrite_addon_id(&bytes, "contacts-deadbeef").unwrap();
-
-        let decoded: UiPayload = minicbor::decode(&rewritten).unwrap();
-        assert_eq!(decoded, make("contacts-deadbeef"));
+        let policy = RoutePolicy::default();
+        let decl = MemberDecl::default();
+        let mut ok = event("updated");
+        prepare(
+            &mut ok,
+            &mut state,
+            ADDON,
+            &decl,
+            &policy,
+            EpochMode::Strict,
+            &mut None,
+        )
+        .unwrap();
+        assert!(matches!(ok, UiPayload::Event(ref e) if e.source_addon_id == ADDON));
+        let err = prepare(
+            &mut event("deleted"),
+            &mut state,
+            ADDON,
+            &decl,
+            &policy,
+            EpochMode::Strict,
+            &mut None,
+        );
+        assert_eq!(err, Err("event_topic_not_declared"));
     }
 
-    #[test]
-    fn rewrite_addon_id_batch_rewrites_all_members() {
-        use tentaflow_sdk_spec::protocol::ui::state::StateSnapshot;
+    // =========================================================================
+    // Audience fan-out
+    // =========================================================================
 
-        let make = |addon_id: &str| {
-            UiPayload::Batch(Batch {
-                atomic: true,
-                members: vec![
-                    BatchMember {
-                        tag: tentaflow_sdk_spec::UiTag::SlotContent,
-                        body: UiPayload::SlotContent(SlotContent {
-                            addon_id: addon_id.into(),
-                            panel_id: "main".into(),
-                            panel_epoch: 3,
-                            slot_id: "content".into(),
-                            fragment: empty_comp(),
-                            state_overlay: None,
-                        }),
-                    },
-                    BatchMember {
-                        tag: tentaflow_sdk_spec::UiTag::StateSnapshot,
-                        body: UiPayload::StateSnapshot(StateSnapshot {
-                            addon_id: addon_id.into(),
-                            panel_id: "main".into(),
-                            panel_epoch: 3,
-                            state_revision: 1,
-                            entries: vec![],
-                            truncated: false,
-                        }),
-                    },
-                ],
-            })
+    #[test]
+    fn an_audience_reaches_only_its_visible_members_with_the_panel_open() {
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with_shell(&reg, 1, "alice");
+        let (b, _) = open_with_shell(&reg, 2, "bob");
+        let (c, _) = open_with_shell(&reg, 3, "carol");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let visible_to = |user: &str, _is_admin: bool| {
+            asked.borrow_mut().push(user.to_owned());
+            user != "carol"
         };
-        let bytes = encode_payload(&make("tentavision"));
-
-        let rewritten = rewrite_addon_id(&bytes, "tentavision-47128c6a").unwrap();
-
-        let decoded: UiPayload = minicbor::decode(&rewritten).unwrap();
-        assert_eq!(decoded, make("tentavision-47128c6a"));
+        let audience = ["alice".to_owned(), "carol".to_owned(), "dave".to_owned()];
+        let policy = RoutePolicy {
+            audience: Some(&audience),
+            visible_to: &visible_to,
+            ..RoutePolicy::default()
+        };
+        // The instance's background user is bob: an audience replaces it.
+        assert_eq!(
+            route_with(&reg, Some("bob"), None, patch(0, 0, 0), &policy),
+            Ok(1)
+        );
+        assert_eq!(drain(&a).len(), 1);
+        assert!(drain(&b).is_empty(), "not in the audience");
+        assert!(drain(&c).is_empty(), "may not see the addon");
+        // Only users with the panel open are looked up.
+        let mut looked_up = asked.borrow().clone();
+        looked_up.sort();
+        assert_eq!(looked_up, vec!["alice", "carol"]);
     }
 
     #[test]
-    fn rewrite_addon_id_batch_noop_when_members_already_match() {
-        let batch = UiPayload::Batch(Batch {
-            atomic: false,
-            members: vec![BatchMember {
-                tag: tentaflow_sdk_spec::UiTag::SlotContent,
-                body: UiPayload::SlotContent(SlotContent {
-                    addon_id: "tentavision-47128c6a".into(),
-                    panel_id: "main".into(),
-                    panel_epoch: 3,
-                    slot_id: "content".into(),
-                    fragment: empty_comp(),
-                    state_overlay: None,
+    fn an_audience_reaches_every_tab_of_a_member() {
+        let reg = SessionRegistry::new();
+        let (a1, epoch1) = open_with_shell(&reg, 1, "alice");
+        let (a2, epoch2) = open_with_shell(&reg, 2, "alice");
+        let audience = ["alice".to_owned()];
+        let policy = RoutePolicy {
+            audience: Some(&audience),
+            visible_to: &|_: &str, _: bool| true,
+            ..RoutePolicy::default()
+        };
+        assert_eq!(route_with(&reg, None, None, patch(0, 0, 0), &policy), Ok(2));
+        assert!(
+            matches!(drain(&a1)[0].payload, UiPayload::StatePatch(ref p) if p.panel_epoch == epoch1)
+        );
+        assert!(
+            matches!(drain(&a2)[0].payload, UiPayload::StatePatch(ref p) if p.panel_epoch == epoch2)
+        );
+    }
+
+    #[test]
+    fn a_call_answering_a_browser_request_names_no_audience() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with_shell(&reg, 1, "alice");
+        let audience = ["alice".to_owned()];
+        let policy = RoutePolicy {
+            audience: Some(&audience),
+            visible_to: &|_: &str, _: bool| true,
+            ..RoutePolicy::default()
+        };
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        assert_eq!(
+            route_with(&reg, Some("alice"), Some(&s), patch(epoch, 0, 0), &policy),
+            Err(RouteError::Rejected("audience_on_ui_call"))
+        );
+        assert!(drain(&outbox).is_empty());
+    }
+
+    #[test]
+    fn audience_bytes_are_a_canonical_list_of_user_ids() {
+        let ok = minicbor::to_vec(vec!["alice".to_owned(), "bob".to_owned()]).unwrap();
+        assert_eq!(decode_audience(&ok).unwrap(), vec!["alice", "bob"]);
+        let empty = minicbor::to_vec(Vec::<String>::new()).unwrap();
+        assert_eq!(decode_audience(&empty), Err("audience_size"));
+        let too_many = minicbor::to_vec(
+            (0..=UI_AUDIENCE_MAX)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert_eq!(decode_audience(&too_many), Err("audience_size"));
+        let blank = minicbor::to_vec(vec![String::new()]).unwrap();
+        assert_eq!(decode_audience(&blank), Err("malformed_audience"));
+        assert_eq!(decode_audience(&[0xff]), Err("malformed_audience"));
+    }
+
+    // =========================================================================
+    // Collections
+    // =========================================================================
+
+    fn seqs(outbox: &UiOutbox) -> Vec<(u64, u64, bool)> {
+        drain(outbox)
+            .into_iter()
+            .map(|e| match e.payload {
+                UiPayload::CollectionDelta(d) => (d.base_seq, d.seq, d.reset),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_tab_sees_its_collection_without_gaps() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with(&reg, 1, "u", catalog_shell);
+        let (b, epoch_b) = open_with(&reg, 2, "u", catalog_shell);
+
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(0, 1, true, &["x"])),
+            Ok(2)
+        );
+        // An action in tab A changes the collection; only A hears of it ...
+        let s = stamp(1, epoch_a, 9, UiCallKind::Action);
+        let mut answered = delta(1, 2, false, &["y"]);
+        if let UiPayload::CollectionDelta(d) = &mut answered {
+            d.panel_epoch = epoch_a;
+        }
+        assert_eq!(route(&reg, Some("u"), Some(&s), answered), Ok(1));
+        // ... and the addon repeats it for everyone: A already holds it.
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(1, 2, false, &["y"])),
+            Ok(1)
+        );
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(2, 3, false, &["z"])),
+            Ok(2)
+        );
+
+        let chain = vec![(0, 1, true), (1, 2, false), (2, 3, false)];
+        assert_eq!(seqs(&a), chain);
+        assert_eq!(seqs(&b), chain);
+        // Outside the revision chain, with each tab's own epoch.
+        assert_eq!(revision(&reg, 1), 0);
+        assert_eq!(revision(&reg, 2), 0);
+        let _ = epoch_b;
+    }
+
+    #[test]
+    fn a_delta_that_would_leave_a_gap_resets_that_tab_only() {
+        let reg = SessionRegistry::new();
+        let (a, _) = open_with(&reg, 1, "u", catalog_shell);
+        let (b, epoch_b) = open_with(&reg, 2, "u", catalog_shell);
+        route(&reg, Some("u"), None, delta(0, 1, true, &["x"])).unwrap();
+        drain(&a);
+        drain(&b);
+        // Tab B gets a change tab A never saw.
+        let s = stamp(2, epoch_b, 9, UiCallKind::Action);
+        let mut answered = delta(1, 2, false, &["y"]);
+        if let UiPayload::CollectionDelta(d) = &mut answered {
+            d.panel_epoch = epoch_b;
+        }
+        route(&reg, Some("u"), Some(&s), answered).unwrap();
+        drain(&b);
+
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(2, 3, false, &["z"])),
+            Ok(1)
+        );
+        assert_eq!(seqs(&b), vec![(2, 3, false)]);
+        let got = drain(&a);
+        assert_eq!(got.len(), 1);
+        assert!(matches!(&got[0].payload, UiPayload::PanelReset(r) if r.reason == COLLECTION_GAP));
+        assert!(reg
+            .get(1)
+            .unwrap()
+            .lock()
+            .get_panel(ADDON, "main")
+            .is_none());
+    }
+
+    #[test]
+    fn collection_deltas_are_checked_before_routing() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with(&reg, 1, "u", catalog_shell);
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let mut undeclared = delta(0, 1, true, &["x"]);
+        let mut bad_seq = delta(3, 3, false, &["x"]);
+        let mut over = delta(0, 1, true, &["a", "b", "c", "d"]);
+        for d in [&mut undeclared, &mut bad_seq, &mut over] {
+            if let UiPayload::CollectionDelta(d) = d {
+                d.panel_epoch = epoch;
+            }
+        }
+        if let UiPayload::CollectionDelta(d) = &mut undeclared {
+            d.collection_id = "other".into();
+        }
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), undeclared),
+            Err(RouteError::Rejected("collection_not_declared"))
+        );
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), bad_seq),
+            Err(RouteError::Rejected("collection_delta_seq"))
+        );
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), over),
+            Err(RouteError::Rejected("collection_max_items"))
+        );
+        let mut huge = delta(0, 1, true, &[]);
+        if let UiPayload::CollectionDelta(d) = &mut huge {
+            d.upserts = vec![Value::Map(vec![
+                (Value::Text("id".into()), Value::Text("big".into())),
+                (
+                    Value::Text("body".into()),
+                    Value::Bytes(vec![0; COLLECTION_CHUNK_TARGET_BYTES]),
+                ),
+            ])];
+        }
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), huge),
+            Err(RouteError::Rejected("collection_delta_too_large"))
+        );
+        assert!(drain(&outbox).is_empty());
+    }
+
+    /// An action reply and a background tick send overlapping windows of
+    /// one feed clock: neither resets a tab, a late older delta is skipped,
+    /// and no tab is reset.
+    #[test]
+    fn an_action_reply_and_a_tick_with_overlapping_windows_reset_no_tab() {
+        let reg = SessionRegistry::new();
+        let (a, epoch_a) = open_with(&reg, 1, "u", catalog_shell);
+        let (b, _) = open_with(&reg, 2, "u", catalog_shell);
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(0, 5, true, &["x"])),
+            Ok(2)
+        );
+        // The action in tab A saved seq 6..=7 and answers with everything
+        // after its own read mark 4.
+        let s = stamp(1, epoch_a, 9, UiCallKind::Action);
+        let mut answered = delta(4, 7, false, &["y"]);
+        if let UiPayload::CollectionDelta(d) = &mut answered {
+            d.panel_epoch = epoch_a;
+        }
+        assert_eq!(route(&reg, Some("u"), Some(&s), answered), Ok(1));
+        // The tick fans out from its mark 5 up to 8: A overlaps, B continues.
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(5, 8, false, &["y", "z"])),
+            Ok(2)
+        );
+        // A tick delta built before the action arrives last: nobody needs it.
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(5, 6, false, &["y"])),
+            Ok(0)
+        );
+        assert_eq!(seqs(&a), vec![(0, 5, true), (4, 7, false), (5, 8, false)]);
+        assert_eq!(seqs(&b), vec![(0, 5, true), (5, 8, false)]);
+        for conn in [1, 2] {
+            assert!(reg
+                .get(conn)
+                .unwrap()
+                .lock()
+                .get_panel(ADDON, "main")
+                .is_some());
+        }
+    }
+
+    /// A shell with the `notes` collection and the `tags` collection derived
+    /// from it.
+    fn derived_shell(panel_epoch: u64) -> UiPayload {
+        let mut s = panel_shell(panel_epoch, text("root"));
+        s.collections = vec![
+            CollectionDecl {
+                id: "notes".into(),
+                max_items: 10,
+                derive: None,
+            },
+            CollectionDecl {
+                id: "rows".into(),
+                max_items: 10,
+                derive: Some(CollectionDerive {
+                    source: "notes".into(),
+                    field: "tags".into(),
+                    conditions: Vec::new(),
                 }),
-            }],
-        });
-        let bytes = encode_payload(&batch);
-
-        assert!(rewrite_addon_id(&bytes, "tentavision-47128c6a").is_none());
+            },
+        ];
+        UiPayload::PanelShell(s)
     }
 
     #[test]
-    fn rewrite_addon_id_non_string_key0_returns_none() {
-        // Hand-encoded body map {0: 5} - key 0 holds an int, not text.
+    fn a_delta_for_a_derived_collection_is_refused() {
+        let reg = SessionRegistry::new();
+        let (outbox, epoch) = open_with(&reg, 1, "u", derived_shell);
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let mut derived = delta(0, 1, true, &["work"]);
+        if let UiPayload::CollectionDelta(d) = &mut derived {
+            d.panel_epoch = epoch;
+        }
+        assert_eq!(
+            route(&reg, Some("u"), Some(&s), derived),
+            Err(RouteError::Rejected("collection_derived"))
+        );
+        // Background work skips the tab instead of resetting it.
+        assert_eq!(
+            route(&reg, Some("u"), None, delta(0, 1, true, &["work"])),
+            Ok(0)
+        );
+        assert!(drain(&outbox).is_empty());
+        assert!(reg
+            .get(1)
+            .unwrap()
+            .lock()
+            .get_panel(ADDON, "main")
+            .is_some());
+    }
+
+    fn palette_shell(panel_epoch: u64) -> PanelShell {
+        let mut s = panel_shell(panel_epoch, text("root"));
+        s.collections = vec![CollectionDecl {
+            id: "notes".into(),
+            max_items: 10,
+            derive: None,
+        }];
+        s.palette = Some(PaletteDecl {
+            sources: vec![PaletteSource {
+                id: "titles".into(),
+                label: BindRef::Literal(Value::Text("Notes".into())),
+                collection_id: "notes".into(),
+                title_field: "title".into(),
+                subtitle_field: None,
+                conditions: Vec::new(),
+                handler: backend("open_note", ActionLane::Serial),
+            }],
+            commands: vec![PaletteCommand {
+                id: "new".into(),
+                label: BindRef::Literal(Value::Text("New".into())),
+                handler: backend("new_note", ActionLane::Serial),
+            }],
+            backend: Some(PaletteBackend {
+                label: BindRef::Literal(Value::Text("Full text".into())),
+                action_id: "palette_fts".into(),
+                results_path: path(&["palette", "fts"]),
+                min_query_chars: 2,
+                handler: backend("open_hit", ActionLane::Serial),
+            }),
+        });
+        s
+    }
+
+    fn list_op(action: LocalAction) -> Component {
+        with_handler("op", Handler::Local(action))
+    }
+
+    /// N3 shell features are refused with a stable kind, never with the
+    /// addon's own ids or texts.
+    #[test]
+    fn n3_shell_features_are_refused_with_stable_kinds() {
+        let reg = SessionRegistry::new();
+        reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let s = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        let refused =
+            |shell: PanelShell| route(&reg, Some("u"), Some(&s), UiPayload::PanelShell(shell));
+
+        let mut undeclared_source = palette_shell(epoch);
+        undeclared_source.collections.clear();
+        assert_eq!(
+            refused(undeclared_source),
+            Err(RouteError::Rejected("shell_declaration"))
+        );
+
+        let mut results_in_ui = palette_shell(epoch);
+        if let Some(b) = results_in_ui
+            .palette
+            .as_mut()
+            .and_then(|p| p.backend.as_mut())
+        {
+            b.results_path = path(&["__ui", "fts"]);
+        }
+        assert_eq!(
+            refused(results_in_ui),
+            Err(RouteError::Rejected("shell_declaration"))
+        );
+
+        let mut count_of_unknown = panel_shell(
+            epoch,
+            text_with(
+                "trash",
+                BindRef::CollectionCount {
+                    collection_id: "notes".into(),
+                    conditions: Vec::new(),
+                },
+            ),
+        );
+        assert_eq!(
+            refused(count_of_unknown.clone()),
+            Err(RouteError::Rejected("shell_declaration"))
+        );
+        count_of_unknown.collections = vec![CollectionDecl {
+            id: "notes".into(),
+            max_items: 10,
+            derive: None,
+        }];
+        {
+            // Accepted once declared (on another tab: a shell registers once).
+            reg.register(2, "u", false);
+            let epoch2 = reg.open_panel(2, ADDON, "main").unwrap();
+            let s2 = stamp(2, epoch2, 1, UiCallKind::PanelOpen);
+            count_of_unknown.panel_epoch = epoch2;
+            assert_eq!(
+                route(
+                    &reg,
+                    Some("u"),
+                    Some(&s2),
+                    UiPayload::PanelShell(count_of_unknown)
+                ),
+                Ok(1)
+            );
+        }
+
+        let tabs = path(&["__ui", "tabs"]);
+        let too_long = list_op(LocalAction::ListAdd {
+            path: tabs.clone(),
+            value: BindRef::Bound(path(&["__ui", "active_tab"])),
+            max_len: 0,
+            select_path: None,
+        });
+        assert_eq!(
+            refused(panel_shell(epoch, too_long)),
+            Err(RouteError::Rejected("handler_limits"))
+        );
+        let outside_ui = list_op(LocalAction::ListMove {
+            path: path(&["tabs"]),
+            value: BindRef::Bound(path(&["__ui", "active_tab"])),
+            delta: 1,
+        });
+        assert_eq!(
+            refused(panel_shell(epoch, outside_ui)),
+            Err(RouteError::Rejected("handler_path"))
+        );
+
+        let mut selected_outside_ui = list("row", "notes");
+        selected_outside_ui.fields.0.push((
+            10,
+            tentaflow_sdk_spec::protocol::ui::typed_field::encode_to_value(&path(&["sel"]))
+                .unwrap(),
+        ));
+        let mut listing = panel_shell(epoch, selected_outside_ui);
+        listing.templates = vec![TemplateDecl {
+            id: "row".into(),
+            root: text_with("title", BindRef::Bound(path(&["__item", "title"]))),
+        }];
+        listing.collections = vec![CollectionDecl {
+            id: "notes".into(),
+            max_items: 10,
+            derive: None,
+        }];
+        assert_eq!(
+            refused(listing),
+            Err(RouteError::Rejected("component_field_shape"))
+        );
+    }
+
+    #[test]
+    fn a_slot_fragment_may_count_only_declared_collections() {
+        let reg = SessionRegistry::new();
+        let (_, epoch) = open_with(&reg, 1, "u", catalog_shell);
+        let s = stamp(1, epoch, 2, UiCallKind::Action);
+        let count = |collection: &str| {
+            text_with(
+                "count",
+                BindRef::CollectionCount {
+                    collection_id: collection.into(),
+                    conditions: Vec::new(),
+                },
+            )
+        };
+        let field = text_with(
+            "tab_title",
+            BindRef::CollectionField {
+                collection_id: "other".into(),
+                id_path: path(&["__ui", "active_tab"]),
+                field: "title".into(),
+            },
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", count("other"))
+            ),
+            Err(RouteError::Rejected("collection_not_declared"))
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", field)
+            ),
+            Err(RouteError::Rejected("collection_not_declared"))
+        );
+        assert_eq!(
+            route(
+                &reg,
+                Some("u"),
+                Some(&s),
+                slot_with(epoch, "content", count("rows"))
+            ),
+            Ok(1)
+        );
+    }
+
+    // =========================================================================
+    // i18n
+    // =========================================================================
+
+    fn table(locale: &str, text: &str) -> I18nTable {
+        I18nTable {
+            locale: locale.into(),
+            texts: TextTable(vec![("title".into(), text.into())]),
+        }
+    }
+
+    fn shipped_i18n(
+        reg: &SessionRegistry,
+        conn: u64,
+        locale: Option<&str>,
+        policy: &RoutePolicy<'_>,
+    ) -> Option<I18nTable> {
+        let outbox = reg.register(conn, "u", false);
+        let epoch = reg.open_panel(conn, ADDON, "main").unwrap();
+        if let Some(locale) = locale {
+            reg.set_panel_locale(conn, ADDON, "main", epoch, locale);
+        }
+        let mut s = panel_shell(epoch, text("root"));
+        s.i18n = Some(table("pl", "sent by the addon"));
+        let st = stamp(conn, epoch, 1, UiCallKind::PanelOpen);
+        route_with(reg, Some("u"), Some(&st), UiPayload::PanelShell(s), policy).unwrap();
+        match drain(&outbox).pop().unwrap().payload {
+            UiPayload::PanelShell(s) => s.i18n,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn core_overwrites_the_shell_i18n_with_the_package_table() {
+        let reg = SessionRegistry::new();
+        // The loader falls back to English itself (`addon::i18n`).
+        let lookup = |locale: &str| match locale {
+            "pl" => Some(table("pl", "Notatki")),
+            _ => Some(table("en", "Notes")),
+        };
+        let policy = RoutePolicy {
+            i18n: &lookup,
+            ..RoutePolicy::default()
+        };
+        assert_eq!(
+            shipped_i18n(&reg, 1, Some("pl"), &policy),
+            Some(table("pl", "Notatki"))
+        );
+        assert_eq!(
+            shipped_i18n(&reg, 2, Some("de"), &policy),
+            Some(table("en", "Notes"))
+        );
+        // A panel opened without a known locale asks for English.
+        assert_eq!(
+            shipped_i18n(&reg, 3, None, &policy),
+            Some(table("en", "Notes"))
+        );
+        // A package without texts leaves nothing of what the addon sent.
+        assert_eq!(
+            shipped_i18n(&reg, 4, Some("pl"), &RoutePolicy::default()),
+            None
+        );
+    }
+
+    /// The package table is read with no session lock held, once per
+    /// locale per message, whether the shell goes to every tab of a user or
+    /// answers one call.
+    #[test]
+    fn shell_texts_are_loaded_outside_the_session_lock() {
+        let reg = SessionRegistry::new();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let lookup = |locale: &str| {
+            let unlocked = (1..=3)
+                .filter_map(|c| reg.get(c))
+                .all(|c| c.try_lock().is_some());
+            calls.borrow_mut().push((locale.to_owned(), unlocked));
+            Some(table(locale, "Notatki"))
+        };
+        let policy = RoutePolicy {
+            i18n: &lookup,
+            ..RoutePolicy::default()
+        };
+        let tabs: Vec<Arc<UiOutbox>> = (1..=2)
+            .map(|conn| {
+                let outbox = reg.register(conn, "u", false);
+                let epoch = reg.open_panel(conn, ADDON, "main").unwrap();
+                reg.set_panel_locale(conn, ADDON, "main", epoch, "pl");
+                outbox
+            })
+            .collect();
+        assert_eq!(
+            route_with(&reg, Some("u"), None, shell(0, text("root")), &policy),
+            Ok(2)
+        );
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[("pl".to_owned(), true)],
+            "one load for both tabs, no lock held"
+        );
+        for outbox in &tabs {
+            match &drain(outbox).pop().unwrap().payload {
+                UiPayload::PanelShell(s) => assert_eq!(s.i18n, Some(table("pl", "Notatki"))),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+
+        calls.borrow_mut().clear();
+        assert_eq!(
+            shipped_i18n(&reg, 3, Some("de"), &policy),
+            Some(table("de", "Notatki"))
+        );
+        assert_eq!(calls.borrow().as_slice(), &[("de".to_owned(), true)]);
+    }
+
+    /// A table that pushes the shell past one frame is refused with a stable
+    /// reason before the panel records the shell; the same in a batch.
+    #[test]
+    fn a_shell_over_the_frame_with_its_texts_is_refused() {
+        let huge = I18nTable {
+            locale: "pl".into(),
+            texts: TextTable(
+                (0..70)
+                    .map(|i| (format!("k{i}"), "x".repeat(16_000)))
+                    .collect(),
+            ),
+        };
+        let lookup = |_: &str| Some(huge.clone());
+        let policy = RoutePolicy {
+            i18n: &lookup,
+            ..RoutePolicy::default()
+        };
+        let reg = SessionRegistry::new();
+        let outbox = reg.register(1, "u", false);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let st = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        assert_eq!(
+            route_with(
+                &reg,
+                Some("u"),
+                Some(&st),
+                shell(epoch, text("root")),
+                &policy
+            ),
+            Err(RouteError::Rejected(SHELL_TOO_LARGE))
+        );
+        let batch = UiPayload::Batch(Batch {
+            atomic: true,
+            members: vec![
+                BatchMember {
+                    tag: tentaflow_sdk_spec::UiTag::PanelShell,
+                    body: shell(epoch, text("root")),
+                },
+                BatchMember {
+                    tag: tentaflow_sdk_spec::UiTag::StateSnapshot,
+                    body: snapshot(epoch, vec![]),
+                },
+            ],
+        });
+        assert_eq!(
+            route_with(&reg, Some("u"), Some(&st), batch, &policy),
+            Err(RouteError::Rejected(SHELL_TOO_LARGE))
+        );
+        assert!(drain(&outbox).is_empty());
+        assert!(!reg
+            .get(1)
+            .unwrap()
+            .lock()
+            .is_shell_registered(ADDON, "main"));
+
+        // The same shell with a table that fits goes out.
+        let fits = |_: &str| Some(table("pl", "Notatki"));
+        let small = RoutePolicy {
+            i18n: &fits,
+            ..RoutePolicy::default()
+        };
+        assert_eq!(
+            route_with(
+                &reg,
+                Some("u"),
+                Some(&st),
+                shell(epoch, text("root")),
+                &small
+            ),
+            Ok(1)
+        );
+    }
+
+    /// An admin session sees every addon when it opens a panel, so a message
+    /// for an audience reaches its open panel too; the predicate gets the
+    /// session's role.
+    #[test]
+    fn an_audience_uses_the_session_role_like_panel_open() {
+        let reg = SessionRegistry::new();
+        let admin = reg.register(1, "root", true);
+        let epoch = reg.open_panel(1, ADDON, "main").unwrap();
+        let st = stamp(1, epoch, 1, UiCallKind::PanelOpen);
+        route(&reg, Some("root"), Some(&st), shell(epoch, text("root"))).unwrap();
+        admin.pop_encoded().unwrap();
+        let (user, _) = open_with_shell(&reg, 2, "plain");
+        // Neither user's groups see the addon.
+        let visible_to = |_: &str, is_admin: bool| is_admin;
+        let audience = ["root".to_owned(), "plain".to_owned()];
+        let policy = RoutePolicy {
+            audience: Some(&audience),
+            visible_to: &visible_to,
+            ..RoutePolicy::default()
+        };
+        assert_eq!(route_with(&reg, None, None, patch(0, 0, 0), &policy), Ok(1));
+        assert_eq!(drain(&admin).len(), 1);
+        assert!(drain(&user).is_empty());
+    }
+
+    // =========================================================================
+    // Command security validation
+    // =========================================================================
+
+    fn check_command(cmd: &Command) -> Result<(), Reject> {
+        let mut caps = Capabilities {
+            allowed: &default_local_actions,
+            loaded: None,
+        };
+        validate_command(cmd, &mut caps)
+    }
+
+    #[test]
+    fn command_navigate_external_requires_https() {
+        assert!(check_command(&Command::NavigateExternal {
+            url: "https://example.com".into(),
+            target: NavigateTarget::NewTab,
+        })
+        .is_ok());
+        assert_eq!(
+            check_command(&Command::NavigateExternal {
+                url: "http://evil.com".into(),
+                target: NavigateTarget::NewTab,
+            }),
+            Err("navigate_external_not_https")
+        );
+    }
+
+    #[test]
+    fn command_download_filename_rules() {
+        let download = |name: &str| Command::Download {
+            signed_url_ref: "ref-1".into(),
+            filename: name.into(),
+        };
+        assert!(check_command(&download("report_2026.pdf")).is_ok());
+        for bad in ["", "../../etc/passwd", &"a".repeat(129)] {
+            let reason = check_command(&download(bad)).unwrap_err();
+            assert!(reason.starts_with("download_filename"));
+            assert!(
+                !reason.contains("passwd"),
+                "the refusal never names the file"
+            );
+        }
+        assert!(check_command(&Command::Focus {
+            component_id: "btn-1".into()
+        })
+        .is_ok());
+    }
+
+    #[test]
+    fn decoder_rejects_an_http_navigate_before_routing() {
+        // Raw CBOR bypassing the encoder's check: `ui_render_cbor` refuses it
+        // already at the typed decode.
+        let variant = Command::META
+            .variants
+            .iter()
+            .find(|v| v.rust_name == "NavigateExternal")
+            .unwrap();
+        let key = |name: &str| variant.fields.iter().find(|f| f.name == name).unwrap().key;
         let mut buf = Vec::new();
         {
             let mut enc = minicbor::Encoder::new(&mut buf);
             enc.array(2).unwrap();
-            enc.u16(0x0102).unwrap();
-            enc.map(1).unwrap();
-            enc.u32(0).unwrap().u32(5).unwrap();
+            enc.u16(0x0140).unwrap();
+            enc.map(3).unwrap();
+            enc.u8(0).unwrap().u16(variant.discriminant).unwrap();
+            enc.u8(key("url")).unwrap().str("http://evil.com").unwrap();
+            enc.u8(key("target"))
+                .unwrap()
+                .u16(NavigateTarget::NewTab.number())
+                .unwrap();
         }
-        assert!(rewrite_addon_id(&buf, "a").is_none());
+        assert!(minicbor::decode::<UiPayload>(&buf).is_err());
+    }
+}
+
+/// Runs the bundled addons' real panels through the routing checks: every
+/// shell and fragment they send while their panels open and their tabs
+/// switch is routed as a browser connection would receive it, and every
+/// refusal is printed. Needs the addons built to wasm (the core build does
+/// it), hence `#[ignore]`:
+/// `cargo test -p tentaflow-core --lib bundled_panel_sweep -- --ignored --nocapture`.
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod bundled_panel_sweep {
+    use super::*;
+    use crate::addon::event_bus::EventBus;
+    use crate::addon::host_functions::network::NetworkConnectionManager;
+    use crate::addon::oauth_refresh_guard::OAuthRefreshGuard;
+    use crate::addon::permissions::PermissionChecker;
+    use crate::addon::runtime::{compile_module, create_engine, create_linker, instantiate};
+    use crate::addon::ui_session::LaneTicket;
+    use crate::addon::{AddonCallProvenance, AddonState};
+    use std::sync::Arc;
+
+    const WASM_DIR: &str = "../target-addon-wasm/wasm32-wasip1/release-wasm";
+    const USER: &str = "sweep-user";
+    const CONNECTION: u64 = 1;
+
+    /// Stands for the id [`Step::TakeIssued`] took, in action params and
+    /// reopened tabs.
+    const ISSUED: &str = "$issued";
+
+    /// One thing the browser does to a panel.
+    enum Step {
+        Open(&'static str),
+        /// A reload: the panel opened again with the page's kept `__ui`
+        /// values, here the active tab, rendered in the open reply.
+        Reopen(&'static str, &'static str),
+        Action(&'static str, &'static str, serde_json::Value),
+        /// What a browser handler bound to a state path does: takes the
+        /// text the addon last wrote there (a server-issued id) for the
+        /// following steps' [`ISSUED`].
+        TakeIssued(&'static str),
+        /// The previous step wrote this text to this state path.
+        Expect(&'static str, &'static str),
+    }
+
+    /// `value` with [`ISSUED`] replaced by `issued` in every string.
+    fn with_issued(value: &serde_json::Value, issued: &str) -> serde_json::Value {
+        match value {
+            serde_json::Value::String(s) => serde_json::json!(s.replace(ISSUED, issued)),
+            serde_json::Value::Object(m) => serde_json::Value::Object(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), with_issued(v, issued)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// Text values a payload writes, by dotted state path.
+    fn written_texts(payload: &UiPayload) -> Vec<(String, String)> {
+        use tentaflow_sdk_spec::protocol::ui::bind::{PathSegment, StatePath};
+        use tentaflow_sdk_spec::protocol::value::Value;
+        let dotted = |p: &StatePath| {
+            p.segments
+                .iter()
+                .map(|s| match s {
+                    PathSegment::Key(k) => k.clone(),
+                    PathSegment::Index(i) => i.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(".")
+        };
+        let mut out = Vec::new();
+        match payload {
+            UiPayload::PanelShell(shell) => {
+                for e in &shell.initial_state {
+                    if let Value::Text(t) = &e.value {
+                        out.push((dotted(&e.path), t.clone()));
+                    }
+                }
+            }
+            UiPayload::StatePatch(patch) => {
+                for op in &patch.ops {
+                    if let tentaflow_sdk_spec::protocol::ui::patch::PatchOpKind::Set {
+                        value: Value::Text(t),
+                    } = &op.op
+                    {
+                        out.push((dotted(&op.path), t.clone()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    struct Addon {
+        dir: &'static str,
+        wasm: &'static str,
+        steps: Vec<Step>,
+    }
+
+    fn addons() -> Vec<Addon> {
+        use serde_json::json;
+        let nav = |panel: &'static str, key: &str, tab: &str| {
+            Step::Action(panel, "panel-navigate", json!({ key: tab }))
+        };
+        vec![
+            Addon {
+                dir: "contacts",
+                wasm: "tentaflow_addon_contacts.wasm",
+                steps: std::iter::once(Step::Open("main"))
+                    .chain(
+                        [
+                            "all",
+                            "companies",
+                            "persons",
+                            "relationship-map",
+                            "smart-lists",
+                        ]
+                        .into_iter()
+                        .map(|t| nav("main", "panel_id", t)),
+                    )
+                    .collect(),
+            },
+            Addon {
+                dir: "rag",
+                wasm: "tentaflow_addon_rag.wasm",
+                steps: std::iter::once(Step::Open("main"))
+                    .chain(
+                        ["documents", "chat", "graph", "conflicts"]
+                            .into_iter()
+                            .map(|t| nav("main", "item_id", t)),
+                    )
+                    .collect(),
+            },
+            Addon {
+                dir: "sdk-showcase",
+                wasm: "tentaflow_addon_sdk_showcase.wasm",
+                // Its tabs are shell templates switched in the browser, so
+                // there is no navigation call: the shell carries all of them.
+                steps: [
+                    Step::Open("main"),
+                    Step::Action("main", "increment", json!({})),
+                    Step::Action("main", "refresh", json!({ "__ui.tab": "data" })),
+                    Step::Action("main", "run-kv-demo", json!({})),
+                ]
+                .into_iter()
+                // The N2 demo. `n2-slow` is left out: this sweep runs
+                // without the lane deadline, so it would only wait 3 s.
+                .chain([
+                    Step::Open("n2"),
+                    Step::Action(
+                        "n2",
+                        "n2-row-touch",
+                        json!({ "id": "row-00042", "index": 42 }),
+                    ),
+                    Step::Action("n2", "n2-row-touch", json!({ "id": "row-05000" })),
+                    Step::Action("n2", "n2-rows-remove", json!({})),
+                    Step::Action("n2", "n2-rows-restore", json!({})),
+                    Step::Action("n2", "n2-rows-reload", json!({})),
+                    Step::Action("n2", "n2-fast", json!({ "__ui.tree_selected": "panels" })),
+                ])
+                .collect(),
+            },
+            Addon {
+                dir: "tentavision",
+                wasm: "tentaflow_addon_tentavision.wasm",
+                steps: std::iter::once(Step::Open("overview"))
+                    .chain(
+                        [
+                            "live",
+                            "recordings",
+                            "cameras",
+                            "alarms",
+                            "search",
+                            "profiles",
+                            "reid",
+                            "models",
+                            "zones",
+                            "audit",
+                            "evidence",
+                            "settings",
+                            "onboarding",
+                            "bindings",
+                        ]
+                        .into_iter()
+                        .map(|t| nav("overview", "panel_id", t)),
+                    )
+                    .collect(),
+            },
+            Addon {
+                dir: "notes",
+                wasm: "tentaflow_addon_notes.wasm",
+                // The workspace: a draft tab under the id the panel issued,
+                // saved into a note, its context panel, the words search, the
+                // graph tab, the trash and a reload restoring the saved note
+                // in its tab and the graph tab.
+                steps: vec![
+                    Step::Open("main"),
+                    Step::TakeIssued("ws.new_id"),
+                    Step::Action("main", "new_note", json!({ "__ui.active_tab": ISSUED })),
+                    Step::Action(
+                        "main",
+                        "save_note",
+                        json!({ "note_id": ISSUED, "field": "title", "value": "Plan", "draft": true }),
+                    ),
+                    Step::Action(
+                        "main",
+                        "save_note",
+                        json!({ "note_id": ISSUED, "field": "content", "value": "# Plan\n[[Other]]" }),
+                    ),
+                    Step::Action("main", "open_note", json!({ "__ui.active_tab": ISSUED })),
+                    Step::Expect("ed.title", "Plan"),
+                    Step::Action("main", "links_refresh", json!({ "note_id": ISSUED })),
+                    Step::Action("main", "fts_search", json!({ "value": "plan" })),
+                    Step::Action("main", "graph_refresh", json!({ "__ui.g_org": true })),
+                    Step::Action("main", "graph_select", json!({ "node_id": "n:$issued" })),
+                    Step::Action("main", "trash_note", json!({ "note_id": ISSUED })),
+                    Step::Action("main", "restore_note", json!({ "note_id": ISSUED })),
+                    Step::Reopen("main", ISSUED),
+                    Step::Expect("ed.title", "Plan"),
+                    Step::Expect("ed.content", "# Plan\n[[Other]]"),
+                    Step::Reopen("main", "graph"),
+                ],
+            },
+        ]
+    }
+
+    fn database() -> crate::db::DbPool {
+        let conn = rusqlite::Connection::open_in_memory().expect("open in-memory DB");
+        conn.execute_batch("PRAGMA foreign_keys=ON;")
+            .expect("pragmas");
+        crate::db::migrations::run(&conn).expect("migrations");
+        Arc::new(crate::db::Db::from_connection(conn))
+    }
+
+    struct Guest {
+        store: wasmtime::Store<AddonState>,
+        instance: wasmtime::Instance,
+        sent: Arc<parking_lot::Mutex<Vec<Vec<u8>>>>,
+    }
+
+    fn boot(addon_id: &str, wasm: &[u8], manifest: crate::addon::AddonManifest) -> Guest {
+        let db = database();
+        let mut permissions: Vec<String> = manifest
+            .declared_permissions
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        permissions.push("ui".into());
+        let state = AddonState {
+            addon_id: addon_id.to_owned(),
+            instance_id: format!("{addon_id}-sweep"),
+            user_id: None,
+            org_id: None,
+            db: db.clone(),
+            permissions,
+            event_bus: Arc::new(EventBus::new()),
+            permission_checker: Arc::new(PermissionChecker::new(db)),
+            fuel_consumed: 0,
+            is_system_call: true,
+            call_provenance: AddonCallProvenance::addon(),
+            rate_limiter: None,
+            net_manager: Arc::new(parking_lot::Mutex::new(NetworkConnectionManager::new())),
+            settings_cipher: Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32])),
+            manifest: Arc::new(manifest),
+            memory_limit: 256 * 1024 * 1024,
+            router: None,
+            oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
+            wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
+        };
+        let engine = create_engine().expect("engine");
+        let module = compile_module(&engine, wasm).expect("compile");
+        let mut store = wasmtime::Store::new(&engine, state);
+        store.set_fuel(u64::MAX / 4).expect("fuel");
+        store.epoch_deadline_trap();
+        store.set_epoch_deadline(u64::MAX / 4);
+        let mut linker = create_linker(&engine);
+        crate::addon::host_functions::register_host_functions(&mut linker).expect("host fns");
+
+        // The real host function would route straight away; the sweep keeps
+        // the bytes and routes them itself, against its own registry.
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = sent.clone();
+        linker.allow_shadowing(true);
+        linker
+            .func_wrap(
+                "tentaflow",
+                "ui_render_cbor",
+                move |mut caller: wasmtime::Caller<'_, AddonState>, ptr: i32, len: i32| -> i32 {
+                    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory())
+                    else {
+                        return ABI_ERR_OPERATION;
+                    };
+                    let data = memory.data(&caller);
+                    let (start, end) = (ptr as usize, ptr as usize + len as usize);
+                    match data.get(start..end) {
+                        Some(bytes) => {
+                            sink.lock().push(bytes.to_vec());
+                            ABI_OK
+                        }
+                        None => ABI_ERR_OPERATION,
+                    }
+                },
+            )
+            .expect("shadow ui_render_cbor");
+        let instance = instantiate(&linker, &mut store, &module).expect("instantiate");
+        let mut guest = Guest {
+            store,
+            instance,
+            sent,
+        };
+        for export in ["_initialize", "on_start"] {
+            if let Some(f) = guest.instance.get_func(&mut guest.store, export) {
+                let mut results = vec![wasmtime::Val::I32(0); f.ty(&guest.store).results().len()];
+                if let Err(e) = f.call(&mut guest.store, &[], &mut results) {
+                    println!("  {addon_id}: {export} failed: {e}");
+                }
+            }
+        }
+        guest
+    }
+
+    fn put(guest: &mut Guest, bytes: &[u8]) -> i32 {
+        let alloc = guest
+            .instance
+            .get_typed_func::<i32, i32>(&mut guest.store, "alloc")
+            .expect("alloc export");
+        let ptr = alloc
+            .call(&mut guest.store, bytes.len().max(1) as i32)
+            .expect("alloc");
+        let memory = guest
+            .instance
+            .get_memory(&mut guest.store, "memory")
+            .expect("memory");
+        memory.data_mut(&mut guest.store)[ptr as usize..ptr as usize + bytes.len()]
+            .copy_from_slice(bytes);
+        ptr
+    }
+
+    /// Opens a panel the way `AddonManager::call_panel_open` does: the one
+    /// export shape, `(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len)`, with
+    /// the browser's context (here a fresh tab holding no collection; with
+    /// `active_tab`, a page that kept that tab active).
+    fn open(
+        guest: &mut Guest,
+        panel: &str,
+        epoch: u64,
+        active_tab: Option<&str>,
+    ) -> Result<(), String> {
+        let ptr = put(guest, panel.as_bytes());
+        let len = panel.len() as i32;
+        let on_panel_open = guest
+            .instance
+            .get_typed_func::<(i32, i32, i64, i32, i32), i32>(&mut guest.store, "on_panel_open")
+            .map_err(|e| format!("panel_open_signature_unsupported: {e}"))?;
+        let ctx = tentaflow_sdk_spec::protocol::ui::panel::PanelOpenContext {
+            user_id: USER.to_owned(),
+            locale: "pl".into(),
+            theme: "light".into(),
+            viewport: tentaflow_sdk_spec::protocol::ui::panel::Viewport {
+                width_px: 1280,
+                height_px: 800,
+                density: 1.0,
+            },
+            deep_link: None,
+            prefers_reduced_motion: false,
+            prefers_high_contrast: false,
+            assigned_epoch: epoch,
+            collection_cursors: Vec::new(),
+            ui_state: active_tab
+                .map(|id| {
+                    vec![tentaflow_sdk_spec::protocol::ui::slot::StateEntry {
+                        path: StatePath::new(vec![
+                            PathSegment::Key("__ui".into()),
+                            PathSegment::Key("active_tab".into()),
+                        ]),
+                        value: tentaflow_sdk_spec::protocol::value::Value::Text(id.to_owned()),
+                    }]
+                })
+                .unwrap_or_default(),
+        };
+        let bytes = minicbor::to_vec(&ctx).map_err(|e| e.to_string())?;
+        let ctx_ptr = put(guest, &bytes);
+        on_panel_open
+            .call(
+                &mut guest.store,
+                (ptr, len, epoch as i64, ctx_ptr, bytes.len() as i32),
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn action(
+        guest: &mut Guest,
+        panel: &str,
+        action: &str,
+        mut params: serde_json::Value,
+        epoch: u64,
+    ) -> Result<(), String> {
+        params["__panel_epoch"] = serde_json::json!(epoch);
+        let request = crate::addon::tool_request_bytes(
+            &format!("ui.{panel}.{action}"),
+            crate::addon::tool_params_from_json(&params).expect("object params"),
+            USER,
+            None,
+        )
+        .expect("request cbor");
+        let input = put(guest, &request);
+        let cap = 1 << 20;
+        let out = put(guest, &vec![0u8; cap]);
+        let out_len = put(guest, &[0u8; 4]);
+        let f = guest
+            .instance
+            .get_typed_func::<(i32, i32, i32, i32, i32), i32>(&mut guest.store, "on_request")
+            .map_err(|e| e.to_string())?;
+        f.call(
+            &mut guest.store,
+            (input, request.len() as i32, out, cap as i32, out_len),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    fn stamp(
+        panel: &str,
+        epoch: u64,
+        intent: u64,
+        kind: UiCallKind,
+        action: Option<&str>,
+    ) -> UiCallStamp {
+        UiCallStamp {
+            connection_id: CONNECTION,
+            panel_id: panel.to_owned(),
+            panel_epoch: epoch,
+            intent,
+            kind,
+            lane: ActionLane::Serial,
+            action_id: action.map(str::to_owned),
+            ticket: LaneTicket::new(),
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the bundled addons built to wasm"]
+    fn bundled_panels_pass_the_routing_checks() {
+        // Host functions of some addons (TentaVision's camera calls) run on
+        // the Tokio runtime the addon manager lives in.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let _runtime = runtime.enter();
+        let addons_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addons");
+        let wasm_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(WASM_DIR);
+        let mut refusals: Vec<String> = Vec::new();
+        for addon in addons() {
+            let manifest_text =
+                std::fs::read_to_string(addons_dir.join(addon.dir).join("manifest.toml"))
+                    .expect("manifest");
+            let manifest = crate::addon::lifecycle::parse_manifest_toml(&manifest_text)
+                .expect("manifest parses");
+            let allowed_kinds =
+                approved_local_kinds(manifest.local_capabilities.as_deref(), |_| false);
+            let wasm = std::fs::read(wasm_dir.join(addon.wasm)).expect("addon wasm built");
+            let addon_id = format!("{}-sweep", addon.dir);
+            let mut guest = boot(&addon_id, &wasm, manifest);
+
+            let registry = SessionRegistry::new();
+            let _outbox = registry.register(CONNECTION, USER, false);
+            let allowed = || allowed_kinds.clone();
+            let policy = RoutePolicy {
+                allowed_local_actions: &allowed,
+                ..RoutePolicy::default()
+            };
+
+            let mut epochs: HashMap<&str, u64> = HashMap::new();
+            let (mut messages, mut delivered) = (0usize, 0usize);
+            // Text writes of the latest step, and the issued id in use.
+            let mut written: Vec<(String, String)> = Vec::new();
+            let mut issued = String::new();
+            for (intent, step) in addon.steps.iter().enumerate() {
+                let intent = intent as u64 + 1;
+                let (label, call_stamp, outcome) = match step {
+                    Step::TakeIssued(path) => {
+                        issued = written
+                            .iter()
+                            .rev()
+                            .find(|(p, _)| p == path)
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or_else(|| panic!("{}: nothing written to {path}", addon.dir));
+                        continue;
+                    }
+                    Step::Expect(path, value) => {
+                        assert!(
+                            written.iter().any(|(p, v)| p == path && v == value),
+                            "{}: {path} = {value:?} not written by the previous step",
+                            addon.dir
+                        );
+                        continue;
+                    }
+                    Step::Open(panel) => {
+                        let epoch = registry
+                            .open_panel(CONNECTION, &addon_id, panel)
+                            .expect("open panel");
+                        epochs.insert(panel, epoch);
+                        let s = stamp(panel, epoch, intent, UiCallKind::PanelOpen, None);
+                        (format!("open {panel}"), s, open(&mut guest, panel, epoch, None))
+                    }
+                    Step::Reopen(panel, active_tab) => {
+                        let epoch = registry
+                            .open_panel(CONNECTION, &addon_id, panel)
+                            .expect("open panel");
+                        epochs.insert(panel, epoch);
+                        let s = stamp(panel, epoch, intent, UiCallKind::PanelOpen, None);
+                        let tab = active_tab.replace(ISSUED, &issued);
+                        let outcome = open(&mut guest, panel, epoch, Some(&tab));
+                        (format!("reopen {panel} on {tab}"), s, outcome)
+                    }
+                    Step::Action(panel, id, params) => {
+                        let epoch = epochs[panel];
+                        let s = stamp(panel, epoch, intent, UiCallKind::Action, Some(*id));
+                        let params = with_issued(params, &issued);
+                        let label = format!("{panel}.{id} {params}");
+                        let outcome = action(&mut guest, panel, id, params, epoch);
+                        (label, s, outcome)
+                    }
+                };
+                if let Err(e) = outcome {
+                    println!("  {}: {label}: guest call failed: {e}", addon.dir);
+                }
+                let sent: Vec<Vec<u8>> = std::mem::take(&mut *guest.sent.lock());
+                written.clear();
+                for bytes in sent {
+                    messages += 1;
+                    let payload: UiPayload = match minicbor::decode(&bytes) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            refusals.push(format!("{} | {label} | undecodable: {e}", addon.dir));
+                            continue;
+                        }
+                    };
+                    let tag = payload.tag().as_u16();
+                    written.extend(written_texts(&payload));
+                    // The walker's own error names the component; routing
+                    // reports only the stable kind.
+                    let detail = match &payload {
+                        UiPayload::PanelShell(shell) => validate_shell(shell).err(),
+                        UiPayload::SlotContent(slot) => {
+                            validate_tree(&slot.fragment, TreeScope::Panel).err()
+                        }
+                        _ => None,
+                    }
+                    .map(|e| format!(" ({e})"))
+                    .unwrap_or_default();
+                    match route_ui_payload(
+                        &registry,
+                        &addon_id,
+                        Some(USER),
+                        Some(&call_stamp),
+                        CompletionMark::now(),
+                        payload,
+                        &policy,
+                    ) {
+                        Ok(_) => delivered += 1,
+                        Err(e) => refusals.push(format!(
+                            "{} | {label} | tag=0x{tag:04x} bytes={} | {e:?}{detail}",
+                            addon.dir,
+                            bytes.len()
+                        )),
+                    }
+                }
+            }
+            println!("{}: {messages} messages, {delivered} accepted", addon.dir);
+            for refusal in refusals.drain(..) {
+                println!("  refused: {refusal}");
+            }
+            assert!(messages > 0, "{} sent nothing", addon.dir);
+        }
     }
 }

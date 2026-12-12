@@ -5,7 +5,10 @@
 //   - Grid    (tag 0x0102) - CSS Grid z GridTrack + GridChild
 //   - Stack   (tag 0x0103) - Flex column z domyślnymi gap="md", align="stretch"
 //   - Cluster (tag 0x0104) - horizontal auto-wrap flow
-//   - Split   (tag 0x0105) - 2-pane split with optional resizable divider
+//   - Split   (tag 0x0105) - 2-pane split with optional resizable divider;
+//               a dragged size is kept client-side under Split.size_path
+// Flex, Stack, Cluster, Box and Split update in place on a re-pushed fragment
+// (containers keep their element and reconcile their children by id).
 // ScrollContainer (0x0112) lives in form-search-scroll-renderer.js.
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/containers.rs`.
 // =============================================================================
@@ -13,7 +16,12 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
   injectResponsiveCss,
+  localSetState,
+  createCleanupScope,
+  jsonKey,
 } from './component-renderer.js';
 import { parseDimensionToken } from './data-specialised-renderer.js';
 
@@ -538,7 +546,7 @@ function renderFlex(component, ctx) {
     'Flex.radius'
   );
 
-  const el = document.createElement('div');
+  const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-flex');
   el.classList.add(`tf-flex--direction-${direction}`);
   el.classList.add(`tf-flex--gap-${gap}`);
@@ -770,7 +778,7 @@ function renderStack(component, ctx) {
     'Stack.justify'
   );
 
-  const el = document.createElement('div');
+  const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-stack');
   el.classList.add(`tf-stack--gap-${gap}`);
   el.classList.add(`tf-stack--align-${align}`);
@@ -823,7 +831,7 @@ function renderCluster(component, ctx) {
     wrap = wrapRaw;
   }
 
-  const el = document.createElement('div');
+  const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-cluster');
   el.classList.add(`tf-cluster--gap-${gap}`);
   el.classList.add(`tf-cluster--align-${align}`);
@@ -842,7 +850,7 @@ function renderCluster(component, ctx) {
 
 export const SPLIT_TAG = 0x0105;
 
-const SPLIT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const SPLIT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 const SPLIT_ORIENTATIONS = new Set(['horizontal', 'vertical']);
 const SPLIT_DIVIDERS = new Set(['handle', 'line', 'none']);
 const BREAKPOINTS = new Set(Object.keys(BREAKPOINT_PX));
@@ -891,7 +899,8 @@ function splitSizeToBasis(size, ctx) {
   }
 }
 
-export function renderSplit(component, ctx) {
+/// Reads and validates a Split component. Throws on a malformed field.
+function parseSplit(component, ctx) {
   assertOnlyKnownFields(component.fields, SPLIT_FIELD_KEYS, 'Split');
   const orientation = requireEnum(
     ctx.readField(component.fields, 0),
@@ -926,8 +935,6 @@ export function renderSplit(component, ctx) {
   const dividerMode = dividerModeRaw === undefined || dividerModeRaw === null
     ? 'handle'
     : requireEnum(dividerModeRaw, SPLIT_DIVIDERS, 'Split.divider');
-  // A hidden divider has no drag hit-area, so `none` also disables resize.
-  const canResize = resizable && dividerMode !== 'none';
   const growRaw = ctx.readField(component.fields, 9);
   let grow = false;
   if (growRaw !== undefined && growRaw !== null) {
@@ -936,33 +943,63 @@ export function renderSplit(component, ctx) {
     }
     grow = growRaw;
   }
+  const sizePathRaw = ctx.readField(component.fields, 10);
+  let sizePath = null;
+  if (sizePathRaw !== undefined && sizePathRaw !== null) {
+    if (!Array.isArray(sizePathRaw)) {
+      throw new TypeError('Split.size_path: expected StatePath');
+    }
+    // Only `__ui`: a dragged size is view state, and `__draft` is form data
+    // the server may also write.
+    const root = sizePathRaw[0];
+    if (sizePathRaw.length < 2 || !root || root.kind !== 'key' || root.value !== '__ui') {
+      throw new TypeError('Split.size_path must be a client-owned path (__ui)');
+    }
+    sizePath = sizePathRaw;
+  }
+  return {
+    orientation,
+    primaryBasis,
+    minPrimary,
+    maxPrimary,
+    // A hidden divider has no drag hit-area, so `none` also disables resize.
+    canResize: resizable && dividerMode !== 'none',
+    primarySlot,
+    secondarySlot,
+    collapseBelow,
+    dividerMode,
+    grow,
+    sizePath,
+  };
+}
 
-  const horizontal = orientation === 'horizontal';
+/// A stored size that is not a valid SplitSize is ignored (the declared
+/// `primary_size` applies) rather than breaking the panel: `__ui` comes from
+/// the client and from persisted storage, not from a validated wire message.
+function storedSplitBasis(value) {
+  if (value == null) return null;
+  try {
+    return splitSizeToBasis(value, 'Split.size_path value');
+  } catch {
+    return null;
+  }
+}
+
+// Split element -> controller ({ update(component) -> bool }).
+const SPLIT_CONTROLLERS = new WeakMap();
+
+export function renderSplit(component, ctx) {
+  let cfg = parseSplit(component, ctx);
+
+  const horizontal = cfg.orientation === 'horizontal';
   const el = document.createElement('div');
   el.classList.add('tf-split');
-  el.classList.add(`tf-split--${orientation}`);
-  el.classList.add(`tf-split--divider-${dividerMode}`);
-  if (canResize) el.classList.add('tf-split--resizable');
-  // Self-as-flex-child (Split.grow): take the leftover space of the flex
-  // parent so the panes get a real height/width to fill. Basis stays `auto`
-  // (unlike Box.grow): a stacked/collapsed split must keep its content
-  // height when the parent shrinks to fit-content.
-  if (grow) el.style.flexGrow = '1';
+  el.classList.add(`tf-split--${cfg.orientation}`);
+  el.classList.add(`tf-split--divider-${cfg.dividerMode}`);
 
   const primary = document.createElement('div');
   primary.classList.add('tf-split__pane', 'tf-split__pane--primary');
-  primary.setAttribute('data-slot-id', primarySlot);
-  // Data-driven sizing only goes inline: flex-basis from SplitSize and the
-  // px clamp from min/max_primary. Structural flex layout comes from the
-  // .tf-split* classes.
-  primary.style.flexBasis = primaryBasis;
-  if (horizontal) {
-    primary.style.minWidth = `${minPrimary}px`;
-    primary.style.maxWidth = `${maxPrimary}px`;
-  } else {
-    primary.style.minHeight = `${minPrimary}px`;
-    primary.style.maxHeight = `${maxPrimary}px`;
-  }
+  primary.setAttribute('data-slot-id', cfg.primarySlot);
 
   const divider = document.createElement('div');
   divider.classList.add('tf-split__divider');
@@ -973,16 +1010,16 @@ export function renderSplit(component, ctx) {
 
   const secondary = document.createElement('div');
   secondary.classList.add('tf-split__pane', 'tf-split__pane--secondary');
-  secondary.setAttribute('data-slot-id', secondarySlot);
+  secondary.setAttribute('data-slot-id', cfg.secondarySlot);
 
-  if (collapseBelow !== null) {
+  if (cfg.collapseBelow !== null) {
     // Container-query collapse: below the breakpoint the split stacks as a
     // column (primary above secondary) and the divider disappears (no drag
     // resize in stacked mode). The inline flex-basis/min/max sizing set above
     // needs `!important` to lose to the stacked layout, mirroring
     // applyResponsive's inline-vs-@container contract. A vertical split is
     // already a column, so only the divider rule applies there.
-    const px = BREAKPOINT_PX[collapseBelow];
+    const px = BREAKPOINT_PX[cfg.collapseBelow];
     const decls = [];
     if (horizontal) {
       decls.push(`{flex-direction:column !important}`);
@@ -995,7 +1032,7 @@ export function renderSplit(component, ctx) {
       decls.push(` > .tf-split__pane--primary{max-height:45vh !important}`);
     }
     decls.push(` > .tf-split__divider{display:none !important}`);
-    const canonical = `split-collapse:${orientation}:${px}`;
+    const canonical = `split-collapse:${cfg.orientation}:${px}`;
     const hash = fnv1aHex(canonical);
     el.setAttribute('data-split-collapse', hash);
     const sel = `[data-split-collapse="${hash}"]`;
@@ -1005,48 +1042,154 @@ export function renderSplit(component, ctx) {
     injectResponsiveCss(hash, cssText);
   }
 
-  if (canResize) {
-    // Pointer-drag resize: move/up listeners live on document so the drag
-    // survives the pointer leaving the divider; both are released via
-    // ctx.registerCleanup when the element is destroyed.
-    let drag = null;
-    const onPointerDown = (e) => {
-      const rect = primary.getBoundingClientRect();
-      drag = {
-        startCoord: horizontal ? e.clientX : e.clientY,
-        startSize: horizontal ? rect.width : rect.height,
-      };
-      if (typeof divider.setPointerCapture === 'function' && e.pointerId != null) {
-        try { divider.setPointerCapture(e.pointerId); } catch {}
-      }
-      if (typeof e.preventDefault === 'function') e.preventDefault();
+  // Data-driven sizing goes inline: flex-basis from the stored size or
+  // SplitSize, and the px clamp from min/max_primary. Structural flex layout
+  // comes from the .tf-split* classes.
+  const applySize = () => {
+    const stored = cfg.sizePath ? storedSplitBasis(ctx.store.read(cfg.sizePath)) : null;
+    primary.style.flexBasis = stored ?? cfg.primaryBasis;
+  };
+  const applyConfig = () => {
+    el.classList.toggle('tf-split--resizable', cfg.canResize);
+    // Self-as-flex-child (Split.grow): take the leftover space of the flex
+    // parent so the panes get a real height/width to fill. Basis stays `auto`
+    // (unlike Box.grow): a stacked/collapsed split must keep its content
+    // height when the parent shrinks to fit-content.
+    el.style.flexGrow = cfg.grow ? '1' : '';
+    if (horizontal) {
+      primary.style.minWidth = `${cfg.minPrimary}px`;
+      primary.style.maxWidth = `${cfg.maxPrimary}px`;
+    } else {
+      primary.style.minHeight = `${cfg.minPrimary}px`;
+      primary.style.maxHeight = `${cfg.maxPrimary}px`;
+    }
+    divider.setAttribute('aria-valuemin', String(cfg.minPrimary));
+    divider.setAttribute('aria-valuemax', String(cfg.maxPrimary));
+    if (cfg.canResize) divider.setAttribute('tabindex', '0');
+    else divider.removeAttribute('tabindex');
+    applySize();
+  };
+
+  // The size subscription follows `size_path`, which an update may change.
+  const sizeScope = createCleanupScope();
+  const bindSize = () => {
+    sizeScope.dispose();
+    if (cfg.sizePath) sizeScope.add(ctx.store.subscribe(cfg.sizePath, applySize));
+  };
+  applyConfig();
+  bindSize();
+  ctx.registerCleanup(() => sizeScope.dispose());
+
+  // The dragged size is view state: it is written to `size_path` once, when
+  // the drag ends, as a local SetState - no round trip to the addon.
+  const commitSize = (px) => {
+    if (!cfg.sizePath) return;
+    ctx.runLocal(localSetState(cfg.sizePath, { kind: 'px', value: Math.round(px) }), null);
+  };
+  const clamp = (v) => Math.min(cfg.maxPrimary, Math.max(cfg.minPrimary, v));
+
+  // Pointer-drag resize: move/up listeners live on document so the drag
+  // survives the pointer leaving the divider. A move only writes a style
+  // (the one layout read happens on pointerdown), so dragging never forces
+  // a synchronous layout.
+  let drag = null;
+  const onPointerDown = (e) => {
+    if (!cfg.canResize) return;
+    const rect = primary.getBoundingClientRect();
+    drag = {
+      startCoord: horizontal ? e.clientX : e.clientY,
+      startSize: horizontal ? rect.width : rect.height,
+      size: null,
     };
-    const onPointerMove = (e) => {
-      if (!drag) return;
-      const coord = horizontal ? e.clientX : e.clientY;
-      const next = drag.startSize + (coord - drag.startCoord);
-      const clamped = Math.min(maxPrimary, Math.max(minPrimary, next));
-      primary.style.flexBasis = `${Math.round(clamped)}px`;
-    };
-    const onPointerUp = () => {
-      drag = null;
-    };
-    divider.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('pointermove', onPointerMove);
-    document.addEventListener('pointerup', onPointerUp);
-    document.addEventListener('pointercancel', onPointerUp);
-    ctx.registerCleanup(() => {
-      divider.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('pointermove', onPointerMove);
-      document.removeEventListener('pointerup', onPointerUp);
-      document.removeEventListener('pointercancel', onPointerUp);
-    });
-  }
+    if (typeof divider.setPointerCapture === 'function' && e.pointerId != null) {
+      try { divider.setPointerCapture(e.pointerId); } catch {}
+    }
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+  };
+  const onPointerMove = (e) => {
+    if (!drag) return;
+    const coord = horizontal ? e.clientX : e.clientY;
+    drag.size = Math.round(clamp(drag.startSize + (coord - drag.startCoord)));
+    primary.style.flexBasis = `${drag.size}px`;
+    divider.setAttribute('aria-valuenow', String(drag.size));
+  };
+  const onPointerUp = () => {
+    const done = drag;
+    drag = null;
+    if (done && done.size != null) commitSize(done.size);
+  };
+  // Keyboard resize for the focusable separator: arrows move by 16 px.
+  const onKeyDown = (e) => {
+    if (!cfg.canResize) return;
+    const back = horizontal ? 'ArrowLeft' : 'ArrowUp';
+    const fwd = horizontal ? 'ArrowRight' : 'ArrowDown';
+    if (e.key !== back && e.key !== fwd) return;
+    e.preventDefault();
+    const rect = primary.getBoundingClientRect();
+    const current = horizontal ? rect.width : rect.height;
+    const next = Math.round(clamp(current + (e.key === fwd ? 16 : -16)));
+    primary.style.flexBasis = `${next}px`;
+    divider.setAttribute('aria-valuenow', String(next));
+    commitSize(next);
+  };
+  divider.addEventListener('pointerdown', onPointerDown);
+  divider.addEventListener('keydown', onKeyDown);
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerUp);
+  ctx.registerCleanup(() => {
+    divider.removeEventListener('pointerdown', onPointerDown);
+    divider.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('pointermove', onPointerMove);
+    document.removeEventListener('pointerup', onPointerUp);
+    document.removeEventListener('pointercancel', onPointerUp);
+  });
 
   el.appendChild(primary);
   el.appendChild(divider);
   el.appendChild(secondary);
+
+  SPLIT_CONTROLLERS.set(el, {
+    // Orientation, slots, divider mode and collapse rule shape the DOM and
+    // the injected CSS, so changing them needs a new element. Sizes, limits,
+    // resizability, grow and the size path are patched in place - the panes
+    // (and the slot content in them) stay.
+    update(next) {
+      const nextCfg = parseSplit(next, ctx);
+      if (nextCfg.orientation !== cfg.orientation
+        || nextCfg.primarySlot !== cfg.primarySlot
+        || nextCfg.secondarySlot !== cfg.secondarySlot
+        || nextCfg.dividerMode !== cfg.dividerMode
+        || nextCfg.collapseBelow !== cfg.collapseBelow) {
+        return false;
+      }
+      const pathChanged = jsonKey(nextCfg.sizePath) !== jsonKey(cfg.sizePath);
+      cfg = nextCfg;
+      applyConfig();
+      if (pathChanged) bindSize();
+      return true;
+    },
+  });
   return el;
+}
+
+function updateSplit(_prev, next, el) {
+  const controller = SPLIT_CONTROLLERS.get(el);
+  return controller ? controller.update(next) : false;
+}
+
+/// Updater for a container whose children live under `childKey`: the shell
+/// is rendered again on the same element without its children, then the
+/// children are reconciled by id, so focused descendants keep their nodes.
+function containerUpdater(childKey) {
+  return (prev, next, el, ctx) => {
+    if (typeof ctx.reconcileChildren !== 'function') return false;
+    const prevChildren = ctx.readField(prev.fields, childKey) ?? [];
+    const nextChildren = ctx.readField(next.fields, childKey) ?? [];
+    if (!Array.isArray(prevChildren) || !Array.isArray(nextChildren)) return false;
+    ctx.rehost({ ...next, fields: next.fields.filter(([k]) => k !== childKey) });
+    return ctx.reconcileChildren(el, prevChildren, nextChildren);
+  };
 }
 
 // =============================================================================
@@ -1121,7 +1264,7 @@ function renderBox(component, ctx) {
     'Box.justify'
   );
 
-  const el = document.createElement('div');
+  const el = ctx.host ?? document.createElement('div');
   el.classList.add('tf-box');
   if (widthCss != null) el.style.width = widthCss;
   // grow=true → `flex: 1 1 0` (grow + basis 0), not just flex-grow. With the
@@ -1152,6 +1295,12 @@ function renderBox(component, ctx) {
 // Rejestracja
 // =============================================================================
 
+export const updateFlex = containerUpdater(5);
+export const updateStack = containerUpdater(2);
+export const updateCluster = containerUpdater(3);
+export const updateBox = containerUpdater(5);
+export { updateSplit };
+
 export function registerLayoutContainersRenderers() {
   if (!lookupComponentRenderer(FLEX_TAG)) registerComponentRenderer(FLEX_TAG, renderFlex);
   if (!lookupComponentRenderer(GRID_TAG)) registerComponentRenderer(GRID_TAG, renderGrid);
@@ -1159,4 +1308,9 @@ export function registerLayoutContainersRenderers() {
   if (!lookupComponentRenderer(CLUSTER_TAG)) registerComponentRenderer(CLUSTER_TAG, renderCluster);
   if (!lookupComponentRenderer(SPLIT_TAG)) registerComponentRenderer(SPLIT_TAG, renderSplit);
   if (!lookupComponentRenderer(BOX_TAG)) registerComponentRenderer(BOX_TAG, renderBox);
+  if (!lookupComponentUpdater(FLEX_TAG)) registerComponentUpdater(FLEX_TAG, updateFlex);
+  if (!lookupComponentUpdater(STACK_TAG)) registerComponentUpdater(STACK_TAG, updateStack);
+  if (!lookupComponentUpdater(CLUSTER_TAG)) registerComponentUpdater(CLUSTER_TAG, updateCluster);
+  if (!lookupComponentUpdater(SPLIT_TAG)) registerComponentUpdater(SPLIT_TAG, updateSplit);
+  if (!lookupComponentUpdater(BOX_TAG)) registerComponentUpdater(BOX_TAG, updateBox);
 }

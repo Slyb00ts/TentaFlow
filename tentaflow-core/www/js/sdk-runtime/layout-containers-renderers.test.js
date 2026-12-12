@@ -578,7 +578,7 @@ test('Split validation rejects malformed fields', () => {
     splitFields({ 7: 'x' }),                                 // unknown Breakpoint
     splitFields({ 8: 'x' }),                                 // unknown SplitDivider
     splitFields().concat([[9, 'x']]),                        // grow must be bool
-    splitFields().concat([[10, 'x']]),                       // unknown field key
+    splitFields().concat([[11, 'x']]),                       // unknown field key (10 = size_path)
   ];
   for (const fields of cases) {
     assertThrows(() => engine.render(comp(SPLIT_TAG, fields)));
@@ -641,6 +641,28 @@ test('Split destroy removes document drag listeners', () => {
   document.dispatchEvent(new MouseEvent('pointermove', { clientX: 550 }));
   // Listeners are unhooked on destroy - basis stays frozen.
   assertEq(primary.style.flexBasis, '300px');
+});
+
+test('Split size_path accepts only __ui: a __draft path is refused', () => {
+  setup();
+  const engine = makeEngine();
+  const ui = [{ kind: 'key', value: '__ui' }, { kind: 'key', value: 'split' }];
+  const draft = [{ kind: 'key', value: '__draft' }, { kind: 'key', value: 'split' }];
+  const el = engine.render(comp(SPLIT_TAG, splitFields({ 10: ui })));
+  assert(el.classList.contains('tf-split'));
+  assertThrows(() => engine.render(comp(SPLIT_TAG, splitFields({ 10: draft }))), '__draft is form data, not view state');
+  assertThrows(() => engine.render(comp(SPLIT_TAG, splitFields({ 10: [{ kind: 'key', value: '__ui' }] }))), 'the whole __ui is no size');
+});
+
+test('Split update compares a size_path holding a BigInt index without throwing', () => {
+  setup();
+  const engine = makeEngine();
+  const path = (i) => [{ kind: 'key', value: '__ui' }, { kind: 'key', value: 'sizes' }, { kind: 'index', value: i }];
+  const prev = comp(SPLIT_TAG, splitFields({ 10: path(0n) }));
+  const el = engine.render(prev);
+  const next = comp(SPLIT_TAG, splitFields({ 2: 120, 10: path(1n) }));
+  assertEq(engine.update(prev, next, el), true);
+  assertEq(el.children[0].style.minWidth, '120px');
 });
 
 test('Split without collapse_below injects no collapse rule', () => {

@@ -161,6 +161,16 @@ pub struct ExportedMetrics {
     pub sla_timeouts_total: u64,
     /// Calls in flight on governed flows right now.
     pub sla_inflight: u64,
+    // ---- Addon host-call audit (`events::addon_audit_outbox`).
+    /// Audit rows recorded but not yet in `audit_log`. A value that keeps
+    /// growing means delivery is failing.
+    pub addon_audit_outbox_backlog: u64,
+    /// Audit rows the process could not record since it started - every one
+    /// is a gap in the audit trail.
+    pub addon_audit_lost_total: u64,
+    /// Addon UI handler runs (actions, panel opens) that took longer than the
+    /// 2 s budget. The addon and action of each run are in the warn log.
+    pub addon_ui_action_over_budget_total: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
     // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
@@ -228,6 +238,11 @@ pub fn collect(
 
     let bus_instances = collect_bus_metrics(db);
     let sla = collect_sla_metrics(db);
+    // Best-effort like every source here: an event log that is not open yet
+    // reports an empty backlog rather than failing the scrape.
+    let addon_audit_outbox_backlog = crate::events::db::pool()
+        .and_then(|pool| crate::events::addon_audit_outbox::backlog(&pool))
+        .map_or(0, |n| n.max(0) as u64);
 
     ExportedMetrics {
         cpu_usage_percent: fast.cpu_usage_percent,
@@ -265,6 +280,9 @@ pub fn collect(
         sla_rejected_total: sla.rejected_total,
         sla_timeouts_total: sla.timeouts_total,
         sla_inflight: sla.inflight,
+        addon_audit_outbox_backlog,
+        addon_audit_lost_total: crate::events::addon_audit_outbox::lost_total(),
+        addon_ui_action_over_budget_total: crate::dispatch::ui_lanes::over_budget_total(),
         bus_instances,
     }
 }
@@ -903,6 +921,21 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         m.sla_timeouts_total,
     );
     push_int(&mut lines, "tentaflow_sla_inflight", m.sla_inflight);
+    push_int(
+        &mut lines,
+        "tentaflow_addon_audit_outbox_backlog",
+        m.addon_audit_outbox_backlog,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_audit_lost_total",
+        m.addon_audit_lost_total,
+    );
+    push_int(
+        &mut lines,
+        "tentaflow_addon_ui_action_over_budget_total",
+        m.addon_ui_action_over_budget_total,
+    );
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
@@ -1286,6 +1319,9 @@ mod tests {
             sla_rejected_total: 0,
             sla_timeouts_total: 0,
             sla_inflight: 0,
+            addon_audit_outbox_backlog: 0,
+            addon_audit_lost_total: 0,
+            addon_ui_action_over_budget_total: 0,
             // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so

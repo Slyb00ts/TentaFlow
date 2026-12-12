@@ -21,15 +21,16 @@ use base64::Engine;
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_hardware::unitree::go2::protocol;
+use tentaflow_sdk_spec::protocol::value_json::value_to_json;
 use tentaflow_sdk_spec::{
-    LidarFrameHeader, LIDAR_FRAME_VERSION, LIDAR_HEADER_LEN, LIDAR_LAYOUT_XYZ_I16_PLANAR,
-};
-use tentaflow_sdk_spec::{
-    CameraGrantInput, CameraGrantOut,
-    RobotActionWire, RobotControlResponseWire, RobotDispatchInput,
-    WebRtcCloseInput, WebRtcConnectInput, WebRtcConnectOutput, WebRtcDrainInput, WebRtcDrainOutput,
+    CameraGrantInput, CameraGrantOut, HttpRawInput, HttpResponseOutput, RobotActionKind,
+    RobotActionWire, RobotControlResponseWire, RobotDispatchInput, WebRtcCloseInput,
+    WebRtcConnectInput, WebRtcConnectOutput, WebRtcDrainInput, WebRtcDrainOutput, WebRtcPeerState,
     WebRtcRegisterCameraInput, WebRtcRegisterCameraOutput, WebRtcSendInput, WebRtcSetAnswerInput,
     WebRtcStateInput, WebRtcStateOutput, WebRtcStatusOutput,
+};
+use tentaflow_sdk_spec::{
+    LidarFrameHeader, LIDAR_FRAME_VERSION, LIDAR_HEADER_LEN, LIDAR_LAYOUT_XYZ_I16_PLANAR,
 };
 
 // The vision addon that consumes the robot camera. go2 grants it read access on
@@ -37,7 +38,8 @@ use tentaflow_sdk_spec::{
 // isolation for any other addon (least-privilege: one specific grantee, 'read').
 const VISION_ADDON_ID: &str = "tentavision";
 
-const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+const B64: base64::engine::general_purpose::GeneralPurpose =
+    base64::engine::general_purpose::STANDARD;
 const ADDON_ID: &str = "go2";
 // The robot IP is provided per-install via the `ip` connection_param and read
 // from addon_config at runtime - there is intentionally NO hardcoded default.
@@ -120,23 +122,83 @@ const FOOT_RAISE_MAX: f64 = 0.10;
 
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
-    fn event_publish(et_ptr: i32, et_len: i32, p_ptr: i32, p_len: i32) -> i32;
+    fn event_publish(in_ptr: i32, in_len: i32) -> i32;
     fn log_info(msg_ptr: i32, msg_len: i32) -> i32;
     fn log_warn(msg_ptr: i32, msg_len: i32) -> i32;
     fn http_raw_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_connect_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_set_answer_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_state_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_send_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_drain_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_close_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn webrtc_register_camera_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn camera_grant_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn robot_dispatch_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-    fn config_get_v1(key_ptr: i32, key_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
+    fn webrtc_connect_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_set_answer_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_state_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_send_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_drain_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_close_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn webrtc_register_camera_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn camera_grant_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn robot_dispatch_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn config_get_v1(
+        key_ptr: i32,
+        key_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
     fn lidar_publish_v1(in_ptr: i32, in_len: i32) -> i32;
     fn robot_pose_publish_v1(in_ptr: i32, in_len: i32) -> i32;
-    fn tool_run_in_background_v1(tool_ptr: i32, tool_len: i32, params_ptr: i32, params_len: i32) -> i32;
+    fn tool_run_in_background_v1(in_ptr: i32, in_len: i32) -> i32;
 }
 
 /// Hand the robot's latest odometry pose to the host scene, where it places the
@@ -240,10 +302,14 @@ impl core::fmt::Display for AbiError {
 mod log {
     use super::*;
     pub fn info(m: &str) {
-        unsafe { log_info(m.as_ptr() as i32, m.len() as i32); }
+        unsafe {
+            log_info(m.as_ptr() as i32, m.len() as i32);
+        }
     }
     pub fn warn(m: &str) {
-        unsafe { log_warn(m.as_ptr() as i32, m.len() as i32); }
+        unsafe {
+            log_warn(m.as_ptr() as i32, m.len() as i32);
+        }
     }
     /// Error-level host log. The host exposes only info/warn import symbols, so
     /// error routes through `log_warn` with an explicit `ERROR` prefix - there is
@@ -251,7 +317,9 @@ mod log {
     /// trap loud and unmistakable.
     pub fn error(m: &str) {
         let line = alloc::format!("ERROR {m}");
-        unsafe { log_warn(line.as_ptr() as i32, line.len() as i32); }
+        unsafe {
+            log_warn(line.as_ptr() as i32, line.len() as i32);
+        }
     }
 }
 
@@ -286,21 +354,40 @@ mod clock {
     }
 }
 
-fn read_string(ptr: i32, len: i32) -> String {
-    if ptr <= 0 || len <= 0 {
-        return String::new();
-    }
-    let slice = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
-    String::from_utf8_lossy(slice).into_owned()
+/// The `ToolRequest` Core passed to `on_request`, params as JSON.
+fn read_tool_request(ptr: i32, len: i32) -> Result<(String, JsonValue), String> {
+    let bytes: &[u8] = if ptr <= 0 || len <= 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) }
+    };
+    let request: tentaflow_sdk_spec::ToolRequest =
+        minicbor::decode(bytes).map_err(|e| format!("request: {e}"))?;
+    let params = tentaflow_sdk_spec::protocol::value_json::entries_to_json(
+        request.params.0.iter().map(|(k, v)| (k.as_str(), v)),
+    )
+    .map_err(|e| format!("tool params: {e}"))?;
+    Ok((request.tool, JsonValue::Object(params)))
 }
 
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, body: &str) -> i32 {
-    let bytes = body.as_bytes();
+/// `on_request` result code when the reply does not fit: the required length
+/// is at `out_len_ptr` and Core retries with a buffer that size.
+const ABI_OUTPUT_BUFFER_TOO_SMALL: i32 = 3;
+
+/// Writes the reply as CBOR. A reply without a CBOR form (none in practice:
+/// `serde_json` holds no non-finite number) fails the call with code 2.
+fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, reply: &JsonValue) -> i32 {
+    let Some(bytes) = tentaflow_sdk_spec::protocol::value_json::json_to_value(reply)
+        .ok()
+        .and_then(|value| minicbor::to_vec(value).ok())
+    else {
+        return 2;
+    };
     unsafe {
         *(out_len_ptr as *mut i32) = bytes.len() as i32;
     }
     if bytes.len() > out_cap as usize {
-        return 6; // OutputBufferTooSmall - host retries with a larger buffer.
+        return ABI_OUTPUT_BUFFER_TOO_SMALL;
     }
     unsafe {
         core::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr as *mut u8, bytes.len());
@@ -308,13 +395,20 @@ fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, body: &str) -> i
     0
 }
 
+/// Fire-and-forget: an event nobody can receive must not stop robot control.
 fn publish_event(event_type: &str, payload: JsonValue) {
-    let p = payload.to_string();
+    let Ok(payload) = tentaflow_sdk_spec::protocol::value_json::json_to_value(&payload) else {
+        return;
+    };
+    let input = tentaflow_sdk_spec::EventPublishInput {
+        event_type: event_type.into(),
+        payload,
+    };
+    let Ok(bytes) = minicbor::to_vec(&input) else {
+        return;
+    };
     unsafe {
-        event_publish(
-            event_type.as_ptr() as i32, event_type.len() as i32,
-            p.as_ptr() as i32, p.len() as i32,
-        );
+        event_publish(bytes.as_ptr() as i32, bytes.len() as i32);
     }
 }
 
@@ -351,12 +445,16 @@ where
                 out.clear();
                 out.reserve(cap);
                 // SAFETY: capacity >= cap; host fills [..out_len], only that prefix is decoded.
-                unsafe { out.set_len(cap); }
+                unsafe {
+                    out.set_len(cap);
+                }
                 let mut out_len: i32 = 0;
                 let ret = unsafe {
                     host_fn(
-                        input_bytes.as_ptr() as i32, input_bytes.len() as i32,
-                        out.as_mut_ptr() as i32, cap as i32,
+                        input_bytes.as_ptr() as i32,
+                        input_bytes.len() as i32,
+                        out.as_mut_ptr() as i32,
+                        cap as i32,
                         &mut out_len as *mut i32 as i32,
                     )
                 };
@@ -380,35 +478,18 @@ where
 
 /// Raw HTTP/1.0 POST via the host (reqwest fails on the robot's embedded server).
 fn http_raw(url: &str, content_type: &str, body: &str) -> Result<(u16, String), String> {
-    let req = json!({ "url": url, "content_type": content_type, "body": body }).to_string();
-    let mut cap = 65536usize;
-    loop {
-        let mut out = vec![0u8; cap];
-        let mut out_len: i32 = 0;
-        let ret = unsafe {
-            http_raw_v1(
-                req.as_ptr() as i32, req.len() as i32,
-                out.as_mut_ptr() as i32, out.len() as i32,
-                &mut out_len as *mut i32 as i32,
-            )
-        };
-        if ret == 6 {
-            let want = if out_len > 0 { out_len as usize } else { 0 };
-            cap = want.max(cap.saturating_mul(2));
-            continue;
-        }
-        if ret != 0 {
-            return Err(alloc::format!("http_raw abi error {ret}"));
-        }
-        if out_len < 0 || out_len as usize > cap {
-            return Err("http_raw bad out_len".to_string());
-        }
-        out.truncate(out_len as usize);
-        let v: JsonValue = serde_json::from_slice(&out).map_err(|_| "bad http_raw json".to_string())?;
-        let status = v.get("status").and_then(JsonValue::as_u64).unwrap_or(0) as u16;
-        let body = v.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string();
-        return Ok((status, body));
+    let input = HttpRawInput {
+        url: url.to_string(),
+        content_type: Some(content_type.to_string()).filter(|c| !c.is_empty()),
+        body: body.as_bytes().to_vec(),
+    };
+    let out: HttpResponseOutput = call_cbor_in_out(&input, http_raw_v1)
+        .map_err(|e| alloc::format!("http_raw abi error {e:?}"))?;
+    if let Some(error) = out.error {
+        return Err(alloc::format!("http_raw: {error}"));
     }
+    let text = String::from_utf8_lossy(&out.body).trim().to_string();
+    Ok((out.status, text))
 }
 
 // =============================================================================
@@ -426,19 +507,31 @@ fn wc_send_text(channel_id: &str, text: &str) -> Result<(), AbiError> {
 }
 
 fn wc_state(channel_id: &str) -> Result<WebRtcStateOutput, AbiError> {
-    call_cbor_in_out(&WebRtcStateInput { channel_id: channel_id.into() }, webrtc_state_v1)
+    call_cbor_in_out(
+        &WebRtcStateInput {
+            channel_id: channel_id.into(),
+        },
+        webrtc_state_v1,
+    )
 }
 
 fn wc_drain(channel_id: &str, max: u32) -> Result<WebRtcDrainOutput, AbiError> {
     call_cbor_in_out(
-        &WebRtcDrainInput { channel_id: channel_id.into(), max_messages: max },
+        &WebRtcDrainInput {
+            channel_id: channel_id.into(),
+            max_messages: max,
+        },
         webrtc_drain_v1,
     )
 }
 
 fn wc_close(channel_id: &str) {
-    let _: Result<WebRtcStatusOutput, _> =
-        call_cbor_in_out(&WebRtcCloseInput { channel_id: channel_id.into() }, webrtc_close_v1);
+    let _: Result<WebRtcStatusOutput, _> = call_cbor_in_out(
+        &WebRtcCloseInput {
+            channel_id: channel_id.into(),
+        },
+        webrtc_close_v1,
+    );
 }
 
 /// Grant the vision addon read access to the robot camera so it shows up in
@@ -451,7 +544,7 @@ fn grant_vision_camera(camera_id: &str) {
     let input = CameraGrantInput {
         camera_id: camera_id.into(),
         grantee_addon_id: VISION_ADDON_ID.into(),
-        level: "read".into(),
+        level: tentaflow_sdk_spec::CameraGrantLevel::Read,
     };
     match call_cbor_in_out::<_, CameraGrantOut>(&input, camera_grant_v1) {
         Ok(o) if o.ok => log::info("go2: camera shared with tentavision"),
@@ -529,30 +622,36 @@ fn sport_to_action(api_id: u32, parameter: &str) -> Option<RobotActionWire> {
     let num = |k: &str| p.get(k).and_then(JsonValue::as_f64).unwrap_or(0.0);
     Some(match api_id {
         SPORT_MOVE => RobotActionWire::move_to(num("x"), num("y"), num("z")),
-        SPORT_STOP_MOVE | SPORT_DAMP => RobotActionWire::simple("stop"),
-        SPORT_STAND_UP => RobotActionWire::simple("stand_up"),
-        SPORT_STAND_DOWN => RobotActionWire::simple("stand_down"),
-        SPORT_RECOVERY_STAND => RobotActionWire::simple("recovery_stand"),
-        SPORT_BALANCE_STAND => RobotActionWire::simple("balance_stand"),
-        SPORT_SIT => RobotActionWire::simple("sit"),
-        SPORT_HELLO => RobotActionWire::simple("hello"),
-        SPORT_STRETCH => RobotActionWire::simple("stretch"),
-        SPORT_WIGGLE_HIPS => RobotActionWire::simple("wiggle_hips"),
-        SPORT_FINGER_HEART => RobotActionWire::simple("heart"),
-        SPORT_DANCE1 => RobotActionWire::simple("dance1"),
-        SPORT_DANCE2 => RobotActionWire::simple("dance2"),
-        SPORT_SCRAPE => RobotActionWire::simple("scrape"),
-        SPORT_FRONT_FLIP => RobotActionWire::simple("front_flip"),
-        SPORT_FRONT_JUMP => RobotActionWire::simple("front_jump"),
-        SPORT_FRONT_POUNCE => RobotActionWire::simple("front_pounce"),
+        SPORT_STOP_MOVE | SPORT_DAMP => RobotActionWire::simple(RobotActionKind::Stop),
+        SPORT_STAND_UP => RobotActionWire::simple(RobotActionKind::StandUp),
+        SPORT_STAND_DOWN => RobotActionWire::simple(RobotActionKind::StandDown),
+        SPORT_RECOVERY_STAND => RobotActionWire::simple(RobotActionKind::RecoveryStand),
+        SPORT_BALANCE_STAND => RobotActionWire::simple(RobotActionKind::BalanceStand),
+        SPORT_SIT => RobotActionWire::simple(RobotActionKind::Sit),
+        SPORT_HELLO => RobotActionWire::simple(RobotActionKind::Hello),
+        SPORT_STRETCH => RobotActionWire::simple(RobotActionKind::Stretch),
+        SPORT_WIGGLE_HIPS => RobotActionWire::simple(RobotActionKind::WiggleHips),
+        SPORT_FINGER_HEART => RobotActionWire::simple(RobotActionKind::Heart),
+        SPORT_DANCE1 => RobotActionWire::simple(RobotActionKind::Dance1),
+        SPORT_DANCE2 => RobotActionWire::simple(RobotActionKind::Dance2),
+        SPORT_SCRAPE => RobotActionWire::simple(RobotActionKind::Scrape),
+        SPORT_FRONT_FLIP => RobotActionWire::simple(RobotActionKind::FrontFlip),
+        SPORT_FRONT_JUMP => RobotActionWire::simple(RobotActionKind::FrontJump),
+        SPORT_FRONT_POUNCE => RobotActionWire::simple(RobotActionKind::FrontPounce),
         // The Go2 sport `parameter` for Euler is a JSON object with x/y/z (the
         // roll/pitch/yaw radians); map it back onto the generic params shape.
-        SPORT_EULER => RobotActionWire::params("euler", num("x"), num("y"), num("z"), 0.0),
-        SPORT_BODY_HEIGHT => RobotActionWire::params("body_height", num("data"), 0.0, 0.0, 0.0),
-        SPORT_FOOT_RAISE_HEIGHT => {
-            RobotActionWire::params("foot_raise_height", num("data"), 0.0, 0.0, 0.0)
+        SPORT_EULER => {
+            RobotActionWire::params(RobotActionKind::Euler, num("x"), num("y"), num("z"), 0.0)
         }
-        SPORT_SPEED_LEVEL => RobotActionWire::params("speed_level", num("data"), 0.0, 0.0, 0.0),
+        SPORT_BODY_HEIGHT => {
+            RobotActionWire::params(RobotActionKind::BodyHeight, num("data"), 0.0, 0.0, 0.0)
+        }
+        SPORT_FOOT_RAISE_HEIGHT => {
+            RobotActionWire::params(RobotActionKind::FootRaiseHeight, num("data"), 0.0, 0.0, 0.0)
+        }
+        SPORT_SPEED_LEVEL => {
+            RobotActionWire::params(RobotActionKind::SpeedLevel, num("data"), 0.0, 0.0, 0.0)
+        }
         _ => return None,
     })
 }
@@ -572,12 +671,12 @@ fn robot_dispatch(action: RobotActionWire) -> Result<RobotControlResponseWire, A
 /// Render a host `RobotControlResponseWire` as the addon's JSON result shape.
 fn dispatch_result_json(resp: RobotControlResponseWire) -> JsonValue {
     if resp.ok {
-        match resp.result_json {
-            Some(s) => serde_json::from_str(&s).unwrap_or(json!({ "status": "sent" })),
-            None => json!({ "status": "sent" }),
+        match resp.result.as_ref().map(value_to_json) {
+            Some(Ok(result)) => result,
+            Some(Err(_)) | None => json!({ "status": "sent" }),
         }
     } else if let Some(reason) = resp.rejected {
-        json!({ "error": alloc::format!("robot dispatch rejected: {reason}") })
+        json!({ "error": alloc::format!("robot dispatch rejected: {}", reason.as_str()) })
     } else {
         json!({ "error": resp.error.unwrap_or_else(|| "robot dispatch failed".into()) })
     }
@@ -959,11 +1058,17 @@ struct DiagState {
 /// robot actually publishes over WebRTC.
 fn diag_note_topic(raw: &[u8]) {
     let needle = b"\"topic\":\"";
-    let Some(pos) = find_sub(raw, needle, 0) else { return };
+    let Some(pos) = find_sub(raw, needle, 0) else {
+        return;
+    };
     let start = pos + needle.len();
     let rest = &raw[start..];
-    let Some(end) = rest.iter().position(|&b| b == b'"') else { return };
-    let Ok(topic) = core::str::from_utf8(&rest[..end]) else { return };
+    let Some(end) = rest.iter().position(|&b| b == b'"') else {
+        return;
+    };
+    let Ok(topic) = core::str::from_utf8(&rest[..end]) else {
+        return;
+    };
     DIAG.with(|c| {
         let mut d = c.borrow_mut();
         if d.topics.iter().any(|t| t == topic) || d.topics.len() >= 64 {
@@ -1007,9 +1112,18 @@ fn diag_lowstate_dump(data: &JsonValue) {
         }
         None => log::info("go2 DIAG joints: NO motor_state in lowstate"),
     }
-    for k in ["position", "pose", "p", "xyz", "foot_position", "trunk_pose"] {
+    for k in [
+        "position",
+        "pose",
+        "p",
+        "xyz",
+        "foot_position",
+        "trunk_pose",
+    ] {
         if data.get(k).is_some() {
-            log::info(&alloc::format!("go2 DIAG lowstate HAS position-like field '{k}'"));
+            log::info(&alloc::format!(
+                "go2 DIAG lowstate HAS position-like field '{k}'"
+            ));
         }
     }
 }
@@ -1086,7 +1200,10 @@ fn lidar_status_json() -> JsonValue {
         let l = cell.borrow();
         let mut obj = serde_json::Map::new();
         obj.insert("enabled".into(), json!(l.enabled));
-        obj.insert("available".into(), json!(l.frame_seq > 0 && l.point_count > 0));
+        obj.insert(
+            "available".into(),
+            json!(l.frame_seq > 0 && l.point_count > 0),
+        );
         obj.insert("point_count".into(), json!(l.point_count));
         if let Some(r) = l.resolution {
             obj.insert("resolution".into(), json!(r));
@@ -1516,9 +1633,16 @@ fn set_lidar(enabled: bool) -> JsonValue {
     // owned robot was briefly down, so reconnect came back with the wrong LiDAR
     // state. The intent must persist for the local owner regardless of online
     // status; on_tick applies the actual switch when the link is back.
-    if config_get(IP_CONFIG_KEY).filter(|ip| !ip.is_empty()).is_none() {
+    if config_get(IP_CONFIG_KEY)
+        .filter(|ip| !ip.is_empty())
+        .is_none()
+    {
         // Robot owned by another node - route the toggle over the mesh.
-        let kind = if enabled { "lidar_on" } else { "lidar_off" };
+        let kind = if enabled {
+            RobotActionKind::LidarOn
+        } else {
+            RobotActionKind::LidarOff
+        };
         return match robot_dispatch(RobotActionWire::simple(kind)) {
             Ok(resp) => dispatch_result_json(resp),
             Err(e) => json!({ "error": alloc::format!("dispatch: {e}") }),
@@ -1562,14 +1686,22 @@ fn echo_lidar_enabled(enabled: bool) {
 /// still apply). Like the LiDAR toggle, a robot owned by another node gets the
 /// toggle over the mesh.
 fn set_gestures(enabled: bool) -> JsonValue {
-    if config_get(IP_CONFIG_KEY).filter(|ip| !ip.is_empty()).is_none() {
-        let kind = if enabled { "gestures_on" } else { "gestures_off" };
+    if config_get(IP_CONFIG_KEY)
+        .filter(|ip| !ip.is_empty())
+        .is_none()
+    {
+        let kind = if enabled {
+            RobotActionKind::GesturesOn
+        } else {
+            RobotActionKind::GesturesOff
+        };
         return match robot_dispatch(RobotActionWire::simple(kind)) {
             Ok(resp) => dispatch_result_json(resp),
             Err(e) => json!({ "error": alloc::format!("dispatch: {e}") }),
         };
     }
-    if let Err(e) = state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![u8::from(enabled)]) {
+    if let Err(e) = state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![u8::from(enabled)])
+    {
         return json!({ "error": alloc::format!("state: {e}") });
     }
     json!({ "status": "sent", "gestures_enabled": enabled })
@@ -1657,16 +1789,20 @@ fn ingest_robot_pose(raw: &[u8], received_unix_ms: u64) {
     };
     let data = v.get("data").unwrap_or(&v);
     let pose = data.get("pose").unwrap_or(data);
-    let getf = |o: Option<&JsonValue>, k: &str| {
-        o.and_then(|m| m.get(k)).and_then(JsonValue::as_f64)
-    };
+    let getf =
+        |o: Option<&JsonValue>, k: &str| o.and_then(|m| m.get(k)).and_then(JsonValue::as_f64);
     let pos = pose.get("position");
     let ori = pose.get("orientation");
     let (px, py, pz) = (getf(pos, "x"), getf(pos, "y"), getf(pos, "z"));
     if px.is_none() && py.is_none() && pz.is_none() {
         return;
     }
-    let (ox, oy, oz, ow) = (getf(ori, "x"), getf(ori, "y"), getf(ori, "z"), getf(ori, "w"));
+    let (ox, oy, oz, ow) = (
+        getf(ori, "x"),
+        getf(ori, "y"),
+        getf(ori, "z"),
+        getf(ori, "w"),
+    );
     if let (Some(x), Some(y), Some(z)) = (px, py, pz) {
         TELEMETRY.with(|cell| {
             let mut t = cell.borrow_mut();
@@ -1760,7 +1896,9 @@ fn ingest_sportmodestate(raw: &[u8]) {
 /// when a lowstate frame is the throttled snapshot carrier. Tolerant of the two
 /// documented shapes: a top-level `bms_state` object or a flat layout.
 fn ingest_lowstate_battery(raw: &[u8]) {
-    let Ok(v) = serde_json::from_slice::<JsonValue>(raw) else { return; };
+    let Ok(v) = serde_json::from_slice::<JsonValue>(raw) else {
+        return;
+    };
     let data = v.get("data").unwrap_or(&v);
     diag_lowstate_dump(data);
     let bms = data.get("bms_state").or_else(|| data.get("bms"));
@@ -1791,7 +1929,11 @@ fn ingest_lowstate_battery(raw: &[u8]) {
             // -1588 = -1.588 A), while `power_a` (when present) is already amps. A
             // robot's real draw is well under ~50 A, so normalize an implausibly
             // large magnitude from mA to A.
-            t.bat_current = Some(if curr.abs() > 100.0 { curr / 1000.0 } else { curr });
+            t.bat_current = Some(if curr.abs() > 100.0 {
+                curr / 1000.0
+            } else {
+                curr
+            });
         }
         if let Some(temp) = bms
             .and_then(|b| b.get("temperature"))
@@ -1986,7 +2128,11 @@ fn do_connect() -> JsonValue {
         }
     };
     let aes_key = config_get(AES_KEY_CONFIG_KEY).filter(|k| !k.is_empty());
-    log::info(&alloc::format!("go2: do_connect ip={ip} status={} has_aes_key={}", robot.status, aes_key.is_some()));
+    log::info(&alloc::format!(
+        "go2: do_connect ip={ip} status={} has_aes_key={}",
+        robot.status,
+        aes_key.is_some()
+    ));
     if db::ensure_robot(&ip).is_err() {
         log::warn("go2: ensure_robot failed");
         return json!({ "error": "db init failed" });
@@ -2027,27 +2173,37 @@ fn do_connect() -> JsonValue {
         }
     };
     let channel_id = out.channel_id;
-    log::info(&alloc::format!("go2: webrtc channel created id={channel_id}, offer {} bytes", out.offer_sdp.len()));
+    log::info(&alloc::format!(
+        "go2: webrtc channel created id={channel_id}, offer {} bytes",
+        out.offer_sdp.len()
+    ));
 
     // Signaling: con_notify → con_ing (raw HTTP/1.0; reqwest fails on the robot).
     let result = (|| -> Result<String, String> {
         log::info("go2: con_notify POST...");
         let (st, body) = http_raw(&alloc::format!("http://{ip}:9991/con_notify"), "", "")?;
-        log::info(&alloc::format!("go2: con_notify http {st}, {} bytes", body.len()));
+        log::info(&alloc::format!(
+            "go2: con_notify http {st}, {} bytes",
+            body.len()
+        ));
         if st != 200 {
             return Err(alloc::format!("con_notify http {st}"));
         }
-        let identity = protocol::parse_con_notify(&body, aes_key.as_deref()).map_err(|e| alloc::format!("con_notify: {e}"))?;
+        let identity = protocol::parse_con_notify(&body, aes_key.as_deref())
+            .map_err(|e| alloc::format!("con_notify: {e}"))?;
         let key = protocol::gen_session_key();
-        let (path, ci_body) =
-            protocol::build_con_ing(&identity, &key, &out.offer_sdp).map_err(|e| alloc::format!("build con_ing: {e}"))?;
+        let (path, ci_body) = protocol::build_con_ing(&identity, &key, &out.offer_sdp)
+            .map_err(|e| alloc::format!("build con_ing: {e}"))?;
         log::info(&alloc::format!("go2: con_ing POST path={path}..."));
         let (st2, ans) = http_raw(
             &alloc::format!("http://{ip}:9991/{path}"),
             "application/x-www-form-urlencoded",
             &ci_body,
         )?;
-        log::info(&alloc::format!("go2: con_ing http {st2}, {} bytes", ans.len()));
+        log::info(&alloc::format!(
+            "go2: con_ing http {st2}, {} bytes",
+            ans.len()
+        ));
         if st2 != 200 {
             return Err(alloc::format!("con_ing http {st2}"));
         }
@@ -2063,8 +2219,14 @@ fn do_connect() -> JsonValue {
             return json!({ "error": e });
         }
     };
-    log::info(&alloc::format!("go2: answer received {} bytes, set_answer...", answer_sdp.len()));
-    let set_ans = WebRtcSetAnswerInput { channel_id: channel_id.clone(), answer_sdp };
+    log::info(&alloc::format!(
+        "go2: answer received {} bytes, set_answer...",
+        answer_sdp.len()
+    ));
+    let set_ans = WebRtcSetAnswerInput {
+        channel_id: channel_id.clone(),
+        answer_sdp,
+    };
     if let Err(e) = call_cbor_in_out::<_, WebRtcStatusOutput>(&set_ans, webrtc_set_answer_v1) {
         wc_close(&channel_id);
         let _ = set_offline_mirrored("error", &alloc::format!("set_answer: {e}"));
@@ -2120,11 +2282,15 @@ fn do_estop() -> JsonValue {
             // stop (e-stop class: bypasses the addon robot.control gate, never
             // blocked by latch/dedup) to the owner. Surface any failure so the UI
             // never claims the robot stopped when the command did not get through.
-            match robot_dispatch(RobotActionWire::simple("stop")) {
+            match robot_dispatch(RobotActionWire::simple(RobotActionKind::Stop)) {
                 Ok(resp) if resp.ok => {}
                 Ok(resp) => {
-                    remote_warning =
-                        Some(resp.rejected.or(resp.error).unwrap_or_else(|| "rejected".into()));
+                    remote_warning = Some(
+                        resp.rejected
+                            .map(|r| r.as_str().to_string())
+                            .or(resp.error)
+                            .unwrap_or_else(|| "rejected".into()),
+                    );
                 }
                 Err(e) => remote_warning = Some(alloc::format!("{e}")),
             }
@@ -2256,18 +2422,19 @@ fn finish_tick_timing(took: std::time::Duration) {
 /// connect is still running - the backoff above spaces the attempts anyway.
 fn start_background_connect() {
     const TOOL: &str = "go2.connect";
-    let params = b"{}";
-    let code = unsafe {
-        tool_run_in_background_v1(
-            TOOL.as_ptr() as i32,
-            TOOL.len() as i32,
-            params.as_ptr() as i32,
-            params.len() as i32,
-        )
+    let input = tentaflow_sdk_spec::ToolRunInBackgroundInput {
+        tool: TOOL.into(),
+        params: tentaflow_sdk_spec::Value::Map(Vec::new()),
     };
+    let Ok(bytes) = minicbor::to_vec(&input) else {
+        return;
+    };
+    let code = unsafe { tool_run_in_background_v1(bytes.as_ptr() as i32, bytes.len() as i32) };
     // -4: a connect from an earlier attempt is still in flight.
     if code != 0 && code != -4 {
-        log::warn(&alloc::format!("go2: background connect not started: abi error {code}"));
+        log::warn(&alloc::format!(
+            "go2: background connect not started: abi error {code}"
+        ));
     }
 }
 
@@ -2350,7 +2517,10 @@ fn tick() {
                                 // from the body centre and lands 0.33 m behind the lidar.
                                 camera_mount_offset_m: Some([0.33, 0.0, 0.04]),
                             };
-                            let cam_id = match call_cbor_in_out::<_, WebRtcRegisterCameraOutput>(&reg, webrtc_register_camera_v1) {
+                            let cam_id = match call_cbor_in_out::<_, WebRtcRegisterCameraOutput>(
+                                &reg,
+                                webrtc_register_camera_v1,
+                            ) {
                                 Ok(o) => o.camera_id,
                                 Err(e) => {
                                     log::warn(&alloc::format!("go2: register_camera failed: {e}"));
@@ -2362,9 +2532,16 @@ fn tick() {
                             // channel + its camera registration.
                             match db::set_online(&robot.channel_id, &cam_id) {
                                 Ok(true) => {
-                                    let _ = wc_send_text(&robot.channel_id, &subscribe_msg("rt/lf/lowstate"));
-                                    let _ = wc_send_text(&robot.channel_id, &subscribe_msg("rt/sportmodestate"));
-                                    let _ = wc_send_text(&robot.channel_id, &subscribe_msg(POSE_TOPIC));
+                                    let _ = wc_send_text(
+                                        &robot.channel_id,
+                                        &subscribe_msg("rt/lf/lowstate"),
+                                    );
+                                    let _ = wc_send_text(
+                                        &robot.channel_id,
+                                        &subscribe_msg("rt/sportmodestate"),
+                                    );
+                                    let _ =
+                                        wc_send_text(&robot.channel_id, &subscribe_msg(POSE_TOPIC));
                                     // The LiDAR sensor stays powered for the whole session:
                                     // robot_pose is its odometry and the camera-depth cloud
                                     // is placed with it. The operator's LiDAR toggle only
@@ -2377,13 +2554,17 @@ fn tick() {
                                     // operator can drive/turn manually by default (active avoidance
                                     // can block manual turns). Matches go2_ros2_sdk's manual-driving
                                     // default; the UI toggle re-enables it on demand.
-                                    let _ = wc_send_text(&robot.channel_id, &build_obstacle_avoid(false));
+                                    let _ = wc_send_text(
+                                        &robot.channel_id,
+                                        &build_obstacle_avoid(false),
+                                    );
                                     // Go2 only starts publishing the camera RTP after this
                                     // app-level command; the recvonly transceiver alone is silent.
                                     if !cam_id.is_empty() {
                                         let _ = wc_send_text(
                                             &robot.channel_id,
-                                            &json!({ "type": "vid", "topic": "", "data": "on" }).to_string(),
+                                            &json!({ "type": "vid", "topic": "", "data": "on" })
+                                                .to_string(),
                                         );
                                     }
                                     grant_vision_camera(&cam_id);
@@ -2398,14 +2579,17 @@ fn tick() {
                                 }
                                 _ => {
                                     wc_close(&robot.channel_id);
-                                    log::warn("go2: validation won a race it lost - channel closed");
+                                    log::warn(
+                                        "go2: validation won a race it lost - channel closed",
+                                    );
                                 }
                             }
                         } else {
                             let resp = protocol::validation_response(data);
                             let _ = wc_send_text(
                                 &robot.channel_id,
-                                &json!({ "type": "validation", "topic": "", "data": resp }).to_string(),
+                                &json!({ "type": "validation", "topic": "", "data": resp })
+                                    .to_string(),
                             );
                         }
                     }
@@ -2449,7 +2633,9 @@ fn tick() {
                     // Enable transition (or fresh session not yet subscribed): send
                     // switch "on" + subscribe the voxel topic. A re-enable clears any
                     // stale pending-disable from a prior failed off-send.
-                    let switch = json!({ "type": "msg", "topic": LIDAR_SWITCH_TOPIC, "data": "on" }).to_string();
+                    let switch =
+                        json!({ "type": "msg", "topic": LIDAR_SWITCH_TOPIC, "data": "on" })
+                            .to_string();
                     if wc_send_text(&robot.channel_id, &switch).is_ok()
                         && wc_send_text(&robot.channel_id, &subscribe_msg(LIDAR_TOPIC)).is_ok()
                     {
@@ -2493,7 +2679,11 @@ fn tick() {
                 publish_event("go2.offline", json!({ "reason": "channel closed" }));
                 return;
             }
-            let mut battery = if seen_secs > 0 { seen_battery } else { robot.battery_pct };
+            let mut battery = if seen_secs > 0 {
+                seen_battery
+            } else {
+                robot.battery_pct
+            };
             let mut got_telemetry = false;
             let telemetry_started = std::time::Instant::now();
             // The single latest binary (voxel) frame is copied OUT of the scratch
@@ -2512,10 +2702,7 @@ fn tick() {
                 // a stream where each frame supersedes the prior one, so we decode at
                 // most ONE per tick (the latest) - this bounds per-tick lidar work
                 // regardless of stream rate so it can never blow the fuel budget.
-                let last_binary = drained
-                    .messages
-                    .iter()
-                    .rposition(|m| !m.is_text);
+                let last_binary = drained.messages.iter().rposition(|m| !m.is_text);
                 for msg in drained.messages.iter() {
                     let src = msg.data_b64.as_bytes();
                     // base64 decodes to at most 3/4 of the input length; size the
@@ -2620,9 +2807,13 @@ fn tick() {
                 }
                 let mut rtt = robot.rtt_ms;
                 if let Ok(st) = wc_state(&robot.channel_id) {
-                    if st.peer_state == "failed" || st.peer_state == "closed" {
-                        let _ = set_offline_mirrored("error", &st.peer_state);
-                        publish_event("go2.offline", json!({ "reason": st.peer_state }));
+                    if matches!(
+                        st.peer_state,
+                        WebRtcPeerState::Failed | WebRtcPeerState::Closed
+                    ) {
+                        let reason = st.peer_state.as_str();
+                        let _ = set_offline_mirrored("error", reason);
+                        publish_event("go2.offline", json!({ "reason": reason }));
                         return;
                     }
                     if let Some(r) = st.rtt_ms {
@@ -2644,7 +2835,10 @@ fn tick() {
                         mirror_status(&fresh);
                     }
                 }
-                publish_event("go2.telemetry", json!({ "battery_pct": battery, "rtt_ms": rtt }));
+                publish_event(
+                    "go2.telemetry",
+                    json!({ "battery_pct": battery, "rtt_ms": rtt }),
+                );
                 if battery >= 0 && battery < BATTERY_ALERT_PCT {
                     publish_event("go2.battery_low", json!({ "battery_pct": battery }));
                 }
@@ -2769,7 +2963,9 @@ fn handle(tool: &str, params: &JsonValue) -> JsonValue {
                             o.insert("lidar".into(), lidar);
                         }
                     }
-                    Err(e) => log::warn(&alloc::format!("go2.status: lidar read failed, omitting: {e}")),
+                    Err(e) => log::warn(&alloc::format!(
+                        "go2.status: lidar read failed, omitting: {e}"
+                    )),
                 }
                 // A read error omits the field: core then keeps reactions off rather
                 // than act on a guess.
@@ -2779,7 +2975,9 @@ fn handle(tool: &str, params: &JsonValue) -> JsonValue {
                             o.insert("gestures_enabled".into(), json!(on));
                         }
                     }
-                    Err(e) => log::warn(&alloc::format!("go2.status: gestures read failed, omitting: {e}")),
+                    Err(e) => log::warn(&alloc::format!(
+                        "go2.status: gestures read failed, omitting: {e}"
+                    )),
                 }
                 out
             }
@@ -2793,12 +2991,39 @@ fn handle(tool: &str, params: &JsonValue) -> JsonValue {
 /// `RobotAction` allowlist kinds + the non-motion `camera`/`status` tags).
 fn capability_kinds() -> Vec<&'static str> {
     vec![
-        "move", "stop", "estop", "reset_estop", "recovery_stand", "stand_up",
-        "stand_down", "balance_stand", "sit", "hello", "stretch", "euler",
-        "body_height", "foot_raise_height", "speed_level", "pose", "wiggle_hips",
-        "heart", "dance1", "dance2", "scrape", "front_flip", "front_jump",
-        "front_pounce", "status", "camera", "lidar_on", "lidar_off", "lidar_frame",
-        "obstacle_avoid_on", "obstacle_avoid_off", "gestures_on", "gestures_off",
+        "move",
+        "stop",
+        "estop",
+        "reset_estop",
+        "recovery_stand",
+        "stand_up",
+        "stand_down",
+        "balance_stand",
+        "sit",
+        "hello",
+        "stretch",
+        "euler",
+        "body_height",
+        "foot_raise_height",
+        "speed_level",
+        "pose",
+        "wiggle_hips",
+        "heart",
+        "dance1",
+        "dance2",
+        "scrape",
+        "front_flip",
+        "front_jump",
+        "front_pounce",
+        "status",
+        "camera",
+        "lidar_on",
+        "lidar_off",
+        "lidar_frame",
+        "obstacle_avoid_on",
+        "obstacle_avoid_off",
+        "gestures_on",
+        "gestures_off",
     ]
 }
 
@@ -2943,6 +3168,12 @@ fn handle_block(block_type: &str, params: &JsonValue) -> JsonValue {
 // Entry points
 // =============================================================================
 
+/// Wire revision this addon was built against; Core refuses any other.
+#[no_mangle]
+pub extern "C" fn tentaflow_wire_rev() -> i32 {
+    tentaflow_sdk_spec::ADDON_WIRE_REV
+}
+
 #[no_mangle]
 pub extern "C" fn alloc(size: i32) -> i32 {
     let mut buf: Vec<u8> = Vec::with_capacity(size.max(0) as usize);
@@ -3019,18 +3250,25 @@ fn apply_session_defaults() {
         Ok(None) => {}
         Ok(Some(_)) => return,
         Err(e) => {
-            log::warn(&alloc::format!("go2: session defaults marker read failed: {e}"));
+            log::warn(&alloc::format!(
+                "go2: session defaults marker read failed: {e}"
+            ));
             return;
         }
     }
-    for (key, value) in [(state::KEY_LIDAR_ENABLED, 1u8), (state::KEY_GESTURES_ENABLED, 0u8)] {
+    for (key, value) in [
+        (state::KEY_LIDAR_ENABLED, 1u8),
+        (state::KEY_GESTURES_ENABLED, 0u8),
+    ] {
         if let Err(e) = state::set_durable(key, alloc::vec![value]) {
             log::warn(&alloc::format!("go2: session default {key} failed: {e}"));
             return;
         }
     }
     if let Err(e) = state::set_ephemeral(state::KEY_SESSION_DEFAULTS_APPLIED, alloc::vec![1u8]) {
-        log::warn(&alloc::format!("go2: session defaults marker write failed: {e}"));
+        log::warn(&alloc::format!(
+            "go2: session defaults marker write failed: {e}"
+        ));
     }
 }
 
@@ -3052,7 +3290,13 @@ pub extern "C" fn on_event(_ptr: i32, _len: i32) -> i32 {
 }
 
 #[no_mangle]
-pub extern "C" fn on_panel_open(_id_ptr: i32, _id_len: i32, _epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    _id_ptr: i32,
+    _id_len: i32,
+    _epoch: i64,
+    _ctx_ptr: i32,
+    _ctx_len: i32,
+) -> i32 {
     0
 }
 
@@ -3087,47 +3331,101 @@ pub extern "C" fn on_tick(ts_ms: i64) -> i32 {
 #[cfg(test)]
 mod host_stubs {
     #[no_mangle]
-    extern "C" fn log_info(_p: i32, _l: i32) -> i32 { 0 }
+    extern "C" fn log_info(_p: i32, _l: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn log_warn(_p: i32, _l: i32) -> i32 { 0 }
+    extern "C" fn log_warn(_p: i32, _l: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn event_publish(_a: i32, _b: i32, _c: i32, _d: i32) -> i32 { 0 }
+    extern "C" fn event_publish(_a: i32, _b: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn config_get_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 2 }
+    extern "C" fn config_get_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        2
+    }
     #[no_mangle]
-    extern "C" fn http_raw_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn http_raw_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_connect_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_connect_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_set_answer_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_set_answer_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_state_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_state_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_send_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_send_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_drain_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_drain_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_close_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_close_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn webrtc_register_camera_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn webrtc_register_camera_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn camera_grant_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn camera_grant_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn robot_dispatch_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { 5 }
+    extern "C" fn robot_dispatch_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn lidar_publish_v1(_a: i32, _b: i32) -> i32 { 0 }
+    extern "C" fn lidar_publish_v1(_a: i32, _b: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn robot_pose_publish_v1(_a: i32, _b: i32) -> i32 { 0 }
+    extern "C" fn robot_pose_publish_v1(_a: i32, _b: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn tool_run_in_background_v1(_a: i32, _b: i32, _c: i32, _d: i32) -> i32 { 0 }
+    extern "C" fn tool_run_in_background_v1(_a: i32, _b: i32) -> i32 {
+        0
+    }
     // Native tests can't round-trip the host SQL ABI: it passes pointers as i32,
     // which truncates 64-bit stack addresses → SIGSEGV. Under `#[cfg(test)]` the
     // `db` module routes SQL to an inert in-process test backend instead, so
     // these stubs stay inert (the SQL path is never reached natively).
     #[no_mangle]
-    extern "C" fn sql_exec_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32) -> i32 { 5 }
+    extern "C" fn sql_exec_v1(
+        _a: i32,
+        _b: i32,
+        _c: i32,
+        _d: i32,
+        _e: i32,
+        _f: i32,
+        _g: i32,
+    ) -> i32 {
+        5
+    }
     #[no_mangle]
-    extern "C" fn sql_query_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32) -> i32 { 5 }
+    extern "C" fn sql_query_v1(
+        _a: i32,
+        _b: i32,
+        _c: i32,
+        _d: i32,
+        _e: i32,
+        _f: i32,
+        _g: i32,
+    ) -> i32 {
+        5
+    }
 }
 
 #[cfg(test)]
@@ -3285,7 +3583,10 @@ mod tests {
         // and stays there for arbitrarily large failure counts (no overflow).
         assert_eq!(reconnect_backoff_secs(6), RECONNECT_BACKOFF_MAX_SECS);
         assert_eq!(reconnect_backoff_secs(7), RECONNECT_BACKOFF_MAX_SECS);
-        assert_eq!(reconnect_backoff_secs(1_000_000), RECONNECT_BACKOFF_MAX_SECS);
+        assert_eq!(
+            reconnect_backoff_secs(1_000_000),
+            RECONNECT_BACKOFF_MAX_SECS
+        );
     }
 
     #[test]
@@ -3369,7 +3670,7 @@ mod tests {
         assert!(parse_voxel_frame(&[2, 0, 0]).is_none());
         assert!(parse_voxel_frame(&[2, 0, 0, 0]).is_none()); // (2,0) header, no u32 len
         assert!(parse_voxel_frame(&[2, 0, 0, 0, 0xFF]).is_none()); // partial u32 len
-        // LiDAR framing whose declared json_len overruns the buffer.
+                                                                   // LiDAR framing whose declared json_len overruns the buffer.
         let mut overrun = Vec::new();
         overrun.extend_from_slice(&2u16.to_le_bytes());
         overrun.extend_from_slice(&0u16.to_le_bytes());
@@ -3422,7 +3723,11 @@ mod tests {
         frame.extend_from_slice(&compressed);
         let (data, tail) = parse_voxel_frame(&frame).expect("auto-detects padded framing");
         assert_eq!(data.get("src_size").and_then(JsonValue::as_u64), Some(2));
-        assert_eq!(tail, compressed.as_slice(), "compressed tail recovered intact");
+        assert_eq!(
+            tail,
+            compressed.as_slice(),
+            "compressed tail recovered intact"
+        );
     }
 
     #[test]
@@ -3568,13 +3873,7 @@ mod tests {
         // The block decompresses to 1 byte but src_size declares a larger grid:
         // a valid-but-short block with a larger declared size is malformed.
         let grid = vec![0x80u8];
-        let frame = build_frame_with(
-            LIDAR_TOPIC,
-            &grid,
-            grid.len() + 16,
-            0.05,
-            [0.0, 0.0, 0.0],
-        );
+        let frame = build_frame_with(LIDAR_TOPIC, &grid, grid.len() + 16, 0.05, [0.0, 0.0, 0.0]);
         ingest_voxel_map(&frame);
         LIDAR.with(|cell| {
             let l = cell.borrow();
@@ -3614,7 +3913,10 @@ mod tests {
         }
         LIDAR.with(|cell| {
             let l = cell.borrow();
-            assert_eq!(l.frame_seq, 0, "non-positive/non-finite resolution must be rejected");
+            assert_eq!(
+                l.frame_seq, 0,
+                "non-positive/non-finite resolution must be rejected"
+            );
             assert_eq!(l.point_count, 0);
         });
     }
@@ -3623,12 +3925,14 @@ mod tests {
     fn non_finite_origin_is_rejected() {
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
         let grid = vec![0x80u8];
-        let frame =
-            build_frame_with(LIDAR_TOPIC, &grid, grid.len(), 0.05, [0.0, f64::NAN, 0.0]);
+        let frame = build_frame_with(LIDAR_TOPIC, &grid, grid.len(), 0.05, [0.0, f64::NAN, 0.0]);
         ingest_voxel_map(&frame);
         LIDAR.with(|cell| {
             let l = cell.borrow();
-            assert_eq!(l.frame_seq, 0, "non-finite origin component must be rejected");
+            assert_eq!(
+                l.frame_seq, 0,
+                "non-finite origin component must be rejected"
+            );
             assert_eq!(l.point_count, 0);
         });
     }
@@ -3674,18 +3978,30 @@ mod tests {
 
         // A different worker (empty thread_local) reads it back from the store.
         TELEMETRY.with(|cell| *cell.borrow_mut() = Telemetry::default());
-        assert!(telemetry_json().is_null(), "thread_local is empty on the reader worker");
+        assert!(
+            telemetry_json().is_null(),
+            "thread_local is empty on the reader worker"
+        );
         let read_back = telemetry_from_store();
-        assert_eq!(read_back, built, "store round-trip must preserve the exact telemetry shape");
+        assert_eq!(
+            read_back, built,
+            "store round-trip must preserve the exact telemetry shape"
+        );
 
         // Spot-check the shape parse_status_telemetry consumes.
         assert_eq!(read_back.get("mode").and_then(JsonValue::as_i64), Some(1));
         assert_eq!(
-            read_back.get("battery").and_then(|b| b.get("soc")).and_then(JsonValue::as_f64),
+            read_back
+                .get("battery")
+                .and_then(|b| b.get("soc"))
+                .and_then(JsonValue::as_f64),
             Some(88.0)
         );
         assert_eq!(
-            read_back.get("velocity").and_then(|v| v.get("vx")).and_then(JsonValue::as_f64),
+            read_back
+                .get("velocity")
+                .and_then(|v| v.get("vx"))
+                .and_then(JsonValue::as_f64),
             Some(0.1)
         );
         state::test_reset();
@@ -3694,7 +4010,10 @@ mod tests {
     #[test]
     fn telemetry_store_empty_is_null() {
         state::test_reset();
-        assert!(telemetry_from_store().is_null(), "no persisted telemetry → Null");
+        assert!(
+            telemetry_from_store().is_null(),
+            "no persisted telemetry → Null"
+        );
     }
 
     #[test]
@@ -3702,11 +4021,20 @@ mod tests {
         let _clock_guard = CLOCK_LOCK.lock().unwrap();
         db::set_now_secs(1_700_000_000);
         state::test_reset();
-        assert!(lidar_enabled_intent().expect("read"), "default desire is enabled");
+        assert!(
+            lidar_enabled_intent().expect("read"),
+            "default desire is enabled"
+        );
         set_lidar_intent(true);
-        assert!(lidar_enabled_intent().expect("read"), "enable desire persists");
+        assert!(
+            lidar_enabled_intent().expect("read"),
+            "enable desire persists"
+        );
         set_lidar_intent(false);
-        assert!(!lidar_enabled_intent().expect("read"), "disable desire persists");
+        assert!(
+            !lidar_enabled_intent().expect("read"),
+            "disable desire persists"
+        );
         state::test_reset();
     }
 
@@ -3721,7 +4049,10 @@ mod tests {
         state::test_fail_next_get();
         assert!(lidar_enabled_intent().is_err(), "read error propagates");
         // The next read recovers and still reports the persisted ON intent.
-        assert!(lidar_enabled_intent().expect("read"), "intent intact after error");
+        assert!(
+            lidar_enabled_intent().expect("read"),
+            "intent intact after error"
+        );
         state::test_reset();
     }
 
@@ -3739,7 +4070,10 @@ mod tests {
         });
         // Mirror the tick disable branch with a failing send.
         let unsub_ok = wc_send_text("chan", &unsubscribe_msg(LIDAR_TOPIC)).is_ok();
-        assert!(!unsub_ok, "native stub send fails - exercises the failure path");
+        assert!(
+            !unsub_ok,
+            "native stub send fails - exercises the failure path"
+        );
         if unsub_ok {
             LIDAR.with(|cell| {
                 let mut l = cell.borrow_mut();
@@ -3752,7 +4086,10 @@ mod tests {
         }
         LIDAR.with(|cell| {
             let l = cell.borrow();
-            assert!(l.enabled, "still enabled - unsubscribe failed, no leak as disabled");
+            assert!(
+                l.enabled,
+                "still enabled - unsubscribe failed, no leak as disabled"
+            );
             assert!(l.pending_disable, "pending-disable armed for retry");
         });
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
@@ -3761,7 +4098,10 @@ mod tests {
     #[test]
     fn gestures_default_off_and_intent_persists() {
         state::test_reset();
-        assert!(!gestures_enabled().expect("read"), "never switched on means off");
+        assert!(
+            !gestures_enabled().expect("read"),
+            "never switched on means off"
+        );
         state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![1u8]).expect("write");
         assert!(gestures_enabled().expect("read"), "on persists");
         state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![0u8]).expect("write");
@@ -3789,7 +4129,10 @@ mod tests {
         // Gestures left on by a previous run must not stay armed after a restart.
         state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![1u8]).expect("write");
         apply_session_defaults();
-        assert!(lidar_enabled_intent().expect("read"), "first start seeds LiDAR ON");
+        assert!(
+            lidar_enabled_intent().expect("read"),
+            "first start seeds LiDAR ON"
+        );
         assert_eq!(
             state::get(state::KEY_GESTURES_ENABLED).expect("read"),
             Some(alloc::vec![0u8]),
@@ -3799,7 +4142,10 @@ mod tests {
         set_lidar_intent(false);
         state::set_durable(state::KEY_GESTURES_ENABLED, alloc::vec![1u8]).expect("write");
         apply_session_defaults();
-        assert!(!lidar_enabled_intent().expect("read"), "a new worker keeps the operator's LiDAR OFF");
+        assert!(
+            !lidar_enabled_intent().expect("read"),
+            "a new worker keeps the operator's LiDAR OFF"
+        );
         assert_eq!(
             state::get(state::KEY_GESTURES_ENABLED).expect("read"),
             Some(alloc::vec![1u8]),
@@ -3818,21 +4164,39 @@ mod tests {
         let grid = vec![0xFFu8];
         ingest_voxel_map(&build_normal_frame(&grid, 0.05, [0.0, 0.0, 0.0]));
         let seq_at_t0 = LIDAR.with(|c| c.borrow().frame_seq);
-        let persisted_t0 = lidar_status_from_store().expect("read")
-            .get("frame_seq").and_then(JsonValue::as_u64).unwrap_or(0);
-        assert_eq!(persisted_t0, seq_at_t0, "transition frame persisted immediately");
+        let persisted_t0 = lidar_status_from_store()
+            .expect("read")
+            .get("frame_seq")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0);
+        assert_eq!(
+            persisted_t0, seq_at_t0,
+            "transition frame persisted immediately"
+        );
         // A second frame in the same second (no transition): NOT re-persisted.
         ingest_voxel_map(&build_normal_frame(&grid, 0.05, [0.0, 0.0, 0.0]));
-        let persisted_same_sec = lidar_status_from_store().expect("read")
-            .get("frame_seq").and_then(JsonValue::as_u64).unwrap_or(0);
-        assert_eq!(persisted_same_sec, persisted_t0, "steady-state frame within 1s not re-persisted");
+        let persisted_same_sec = lidar_status_from_store()
+            .expect("read")
+            .get("frame_seq")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0);
+        assert_eq!(
+            persisted_same_sec, persisted_t0,
+            "steady-state frame within 1s not re-persisted"
+        );
         // Advance the clock >= refresh cadence: the periodic refresh writes again.
         db::set_now_secs(1_700_000_000 + LIDAR_STATUS_REFRESH_SECS);
         ingest_voxel_map(&build_normal_frame(&grid, 0.05, [0.0, 0.0, 0.0]));
         let live_seq = LIDAR.with(|c| c.borrow().frame_seq);
-        let persisted_after_refresh = lidar_status_from_store().expect("read")
-            .get("frame_seq").and_then(JsonValue::as_u64).unwrap_or(0);
-        assert_eq!(persisted_after_refresh, live_seq, "periodic refresh persists fresh frame_seq");
+        let persisted_after_refresh = lidar_status_from_store()
+            .expect("read")
+            .get("frame_seq")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0);
+        assert_eq!(
+            persisted_after_refresh, live_seq,
+            "periodic refresh persists fresh frame_seq"
+        );
         state::test_reset();
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
     }
@@ -3853,7 +4217,10 @@ mod tests {
         // The owning-node behavior set_lidar performs is the durable intent write
         // while offline; verify that persists the intent the tick loop consumes.
         set_lidar_intent(true);
-        assert!(lidar_enabled_intent().expect("read"), "intent persists while robot offline");
+        assert!(
+            lidar_enabled_intent().expect("read"),
+            "intent persists while robot offline"
+        );
         state::test_reset();
     }
 
@@ -3876,9 +4243,18 @@ mod tests {
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
         let read_back = lidar_status_from_store().expect("read");
         assert_eq!(read_back, built, "lidar status round-trip preserves shape");
-        assert_eq!(read_back.get("available").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(read_back.get("point_count").and_then(JsonValue::as_u64), Some(1));
-        assert_eq!(read_back.get("frame_seq").and_then(JsonValue::as_u64), Some(1));
+        assert_eq!(
+            read_back.get("available").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            read_back.get("point_count").and_then(JsonValue::as_u64),
+            Some(1)
+        );
+        assert_eq!(
+            read_back.get("frame_seq").and_then(JsonValue::as_u64),
+            Some(1)
+        );
 
         state::test_reset();
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
@@ -3893,9 +4269,18 @@ mod tests {
         // only the small availability snapshot - never points, never a fabricated
         // pending flag.
         let frame = lidar_frame();
-        assert!(frame.get("points").is_none(), "cloud is never returned by this tool");
-        assert!(frame.get("frame_pending_renderer").is_none(), "no pending flag - points moved off this path");
-        assert_eq!(frame.get("enabled").and_then(JsonValue::as_bool), Some(true));
+        assert!(
+            frame.get("points").is_none(),
+            "cloud is never returned by this tool"
+        );
+        assert!(
+            frame.get("frame_pending_renderer").is_none(),
+            "no pending flag - points moved off this path"
+        );
+        assert_eq!(
+            frame.get("enabled").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         state::test_reset();
     }
 
@@ -3908,15 +4293,27 @@ mod tests {
         // surface the error, NOT fabricate a `{enabled:false, available:false}`.
         set_lidar_intent(true);
         state::test_fail_next_get();
-        assert!(lidar_status_from_store().is_err(), "real read error propagates, not fabricated");
+        assert!(
+            lidar_status_from_store().is_err(),
+            "real read error propagates, not fabricated"
+        );
         // lidar_frame must turn that into an explicit error, not an empty frame.
         state::test_fail_next_get();
         let frame = lidar_frame();
-        assert!(frame.get("error").is_some(), "lidar_frame surfaces the read error");
+        assert!(
+            frame.get("error").is_some(),
+            "lidar_frame surfaces the read error"
+        );
         // Recovery: the next read returns the intent-default object (enabled).
         let recovered = lidar_status_from_store().expect("read recovers");
-        assert_eq!(recovered.get("enabled").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(recovered.get("available").and_then(JsonValue::as_bool), Some(false));
+        assert_eq!(
+            recovered.get("enabled").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            recovered.get("available").and_then(JsonValue::as_bool),
+            Some(false)
+        );
         state::test_reset();
     }
 
@@ -3948,10 +4345,17 @@ mod tests {
         // Same Err → None mapping on_tick uses to gate the actuator: a read error
         // skips the decision, never collapses to Some(false) (disable command).
         let desired = lidar_enabled_intent().ok();
-        assert_eq!(desired, None, "read error skips the actuator (no disable command)");
+        assert_eq!(
+            desired, None,
+            "read error skips the actuator (no disable command)"
+        );
         // Next tick recovers the persisted ON intent.
         let recovered = lidar_enabled_intent().ok();
-        assert_eq!(recovered, Some(true), "intent ON intact after the transient error");
+        assert_eq!(
+            recovered,
+            Some(true),
+            "intent ON intact after the transient error"
+        );
         state::test_reset();
     }
 
@@ -3974,20 +4378,35 @@ mod tests {
         if online.status == "online" && !online.channel_id.is_empty() {
             mirror_status(&online);
         }
-        let mirrored = state::get_string(state::KEY_STATUS).expect("read").expect("mirror present");
+        let mirrored = state::get_string(state::KEY_STATUS)
+            .expect("read")
+            .expect("mirror present");
         let v: JsonValue = serde_json::from_str(&mirrored).expect("json");
         assert_eq!(v.get("status").and_then(|s| s.as_str()), Some("online"));
         assert_eq!(v.get("battery_pct").and_then(JsonValue::as_i64), Some(77));
 
         // A raced offline row (status offline OR empty channel) must NOT overwrite
         // the mirror back to online via the guarded online-tick path.
-        let raced_offline = db::Robot { status: "offline".into(), channel_id: String::new(), ..Default::default() };
-        let would_mirror_online = raced_offline.status == "online" && !raced_offline.channel_id.is_empty();
-        assert!(!would_mirror_online, "offline/channel-less fresh row never mirrors online");
+        let raced_offline = db::Robot {
+            status: "offline".into(),
+            channel_id: String::new(),
+            ..Default::default()
+        };
+        let would_mirror_online =
+            raced_offline.status == "online" && !raced_offline.channel_id.is_empty();
+        assert!(
+            !would_mirror_online,
+            "offline/channel-less fresh row never mirrors online"
+        );
 
         // An online status with an EMPTY channel (mid-teardown) also must not mirror online.
-        let online_no_channel = db::Robot { status: "online".into(), channel_id: String::new(), ..Default::default() };
-        let would_mirror = online_no_channel.status == "online" && !online_no_channel.channel_id.is_empty();
+        let online_no_channel = db::Robot {
+            status: "online".into(),
+            channel_id: String::new(),
+            ..Default::default()
+        };
+        let would_mirror =
+            online_no_channel.status == "online" && !online_no_channel.channel_id.is_empty();
         assert!(!would_mirror, "online-but-channel-less is not truly online");
         state::test_reset();
     }
@@ -4004,18 +4423,18 @@ pub extern "C" fn on_request(
     // Requests run on workers that never tick, so the cached clock there is
     // whatever an earlier request left - read the real time first.
     db::resync_now_secs();
-    let input = read_string(input_ptr, input_len);
-    let req: JsonValue = serde_json::from_str(&input).unwrap_or(JsonValue::Null);
-    let raw_tool = req.get("tool").and_then(|t| t.as_str()).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(JsonValue::Null);
+    let (raw_tool, params) = match read_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
+        Err(e) => return write_response(out_ptr, out_cap, out_len_ptr, &json!({ "error": e })),
+    };
     // Control actions arrive as raw declared action_ids (go2.connect, go2.estop, …)
     // from the core Roboty module via robot dispatch. Flow blocks come via
     // invoke_block as `block.go2.*`.
-    let tool = raw_tool;
+    let tool = raw_tool.as_str();
     let response = if let Some(block_type) = tool.strip_prefix("block.") {
         handle_block(block_type, &params)
     } else {
         handle(tool, &params)
     };
-    write_response(out_ptr, out_cap, out_len_ptr, &response.to_string())
+    write_response(out_ptr, out_cap, out_len_ptr, &response)
 }

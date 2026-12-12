@@ -19,6 +19,8 @@ import {
 } from './component-renderer.js';
 import { bootstrapSdkRuntime } from './bootstrap.js';
 import { INPUT_TAG, TEXTAREA_TAG } from './form-text-renderer.js';
+import { BOX_TAG } from './layout-containers-renderers.js';
+import { SlotManager } from './slot-manager.js';
 
 const results = [];
 function test(name, fn) {
@@ -911,6 +913,88 @@ test('Textarea unknown field key throws', () => {
     [2, { kind: 'literal', value: 'L' }],
     [88, 'x'],
   ])));
+});
+
+// ============================================================================
+// Note switch: the editor keeps its textareas (in-place update)
+// ============================================================================
+
+// Regression (Notes 2.0, N3a). A note switch re-pushes the editor Box with the
+// new note's text in the state overlay and per-note save params. The textareas
+// must be updated in place - a rebuild cost ~6 ms per click - and still show
+// the new note: the unfocused one once lost its `value` attribute on the
+// update and went blank, the focused one must not keep the old note's text.
+test('note switch updates editor textareas in place: new text, focus kept', () => {
+  setup();
+  const store = makeStore();
+  const emitted = [];
+  const engine = new ComponentRenderer({
+    store, eventDispatcher: { emit: (e) => emitted.push(e) }, locale: 'en-US',
+  });
+  const sm = new SlotManager({ store, componentRenderer: engine });
+  const slot = mount(document.createElement('div'));
+  sm.registerSlot('editor', slot);
+  const label = (text) => ({ label: { kind: 'literal', value: text } });
+  const editor = (noteId) => comp(BOX_TAG, [[5, [
+    comp(TEXTAREA_TAG, textareaFields({ path: PATH('ed', 'title'), autoresize: true }), {
+      id: 'note-title', a11y: label('Title'),
+      handlers: [['input', { kind: 'backend', action_id: 'save_note', params: { note_id: noteId } }]],
+    }),
+    comp(TEXTAREA_TAG, textareaFields({ path: PATH('ed', 'content'), autoresize: true }), {
+      id: 'note-content', a11y: label('Content'),
+      handlers: [['input', { kind: 'backend', action_id: 'save_note', params: { note_id: noteId } }]],
+    }),
+  ]], [7, 'column']], { id: 'ws-ed' });
+  const open = (noteId, title, content) => sm.handleSlotContent({
+    slot_id: 'editor', fragment: editor(noteId),
+    state_overlay: [{ path: PATH('ed', 'title'), value: title }, { path: PATH('ed', 'content'), value: content }],
+  });
+
+  open('a', 'Title A', 'Text of A');
+  const [title, content] = slot.querySelectorAll('tf-textarea');
+  content.querySelector('textarea').focus();
+  open('b', 'Title B', 'Text of B');
+
+  const [title2, content2] = slot.querySelectorAll('tf-textarea');
+  assert(title2 === title && content2 === content, 'textareas kept, not rebuilt');
+  assertEq(title.querySelector('textarea').value, 'Title B', 'unfocused field shows the new note');
+  assertEq(content.querySelector('textarea').value, 'Text of B', 'focused field shows the new note');
+  assert(document.activeElement === content.querySelector('textarea'), 'focus kept');
+  content.dispatchEvent(new window.CustomEvent('input', { detail: { value: 'Text of B!' } }));
+  assertEq(emitted.at(-1).handler.params, { note_id: 'b' }, 'an edit saves to the new note');
+  sm.destroy();
+  store.destroy();
+});
+
+// The context panel's "links changed" notice is shown by a flag per note and
+// version; on a switch it is rebound in place, and the old note's flag must
+// no longer show it.
+test('note switch rebinds a per-note visibility in place', () => {
+  setup();
+  const store = makeStore();
+  const engine = makeEngine(store);
+  const sm = new SlotManager({ store, componentRenderer: engine });
+  const slot = mount(document.createElement('div'));
+  sm.registerSlot('ctx', slot);
+  const flag = (note) => PATH('links', 'stale', note, 'v1');
+  const panel = (note) => comp(BOX_TAG, [[5, [comp(BOX_TAG, [], {
+    id: 'ws-ctx-stale', visibility: { visible: { kind: 'bound', path: flag(note) }, hidden_for_assistive: false },
+  })]]], { id: 'ws-ctx' });
+  const open = (note) => sm.handleSlotContent({
+    slot_id: 'ctx', fragment: panel(note), state_overlay: [{ path: flag(note), value: false }],
+  });
+
+  open('a');
+  const notice = slot.querySelector('[data-component-id="ws-ctx-stale"]');
+  open('b');
+  assert(slot.querySelector('[data-component-id="ws-ctx-stale"]') === notice, 'notice kept, not rebuilt');
+  assert(notice.hidden, 'hidden for the new note');
+  store.applyPatch({ base_revision: 0, new_revision: 1, ops: [{ path: flag('a'), op: { kind: 'set', value: true } }] });
+  assert(notice.hidden, 'the old note going stale does not show it');
+  store.applyPatch({ base_revision: 1, new_revision: 2, ops: [{ path: flag('b'), op: { kind: 'set', value: true } }] });
+  assert(!notice.hidden, 'the new note going stale shows it');
+  sm.destroy();
+  store.destroy();
 });
 
 // ---- report ----

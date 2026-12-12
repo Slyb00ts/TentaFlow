@@ -63,6 +63,9 @@ Wszystkie wiadomości MUSZĄ być encoded zgodnie z **RFC 8949 §4.2.1 (Core Det
 - **Integer encoding (§4.2.1):** najmniejsza możliwa reprezentacja (preferred serialization). Wartości `0..=23` → embed w initial byte (1 bajt), `24..=255` → 1+1 bajt, `256..=65535` → 1+2 bajty, itd.
 - **Float encoding (§4.2.2 - shortest-form preferred):** float MUSI być encoded w najmniejszej szerokości która zachowuje wartość bez utraty precyzji. Wartość reprezentowalna bez utraty jako half-precision (16-bit) → `0xf9 XXXX`. W przeciwnym razie próbujemy single (32-bit) → `0xfa XXXXXXXX`. W ostateczności double (64-bit) → `0xfb XXXXXXXXXXXXXXXX`. **`+inf`, `-inf` i `NaN` MUSZĄ być encoded jako half-precision** (`0xf9 7c00`, `0xf9 fc00`, `0xf9 7e00` - canonical NaN bit pattern z RFC 8949 §4.2.2).
 - **Map key ordering (§4.2.1 bytewise lexicographic):** klucze map sortowane rosnąco po bajtach **ich własnego CBOR encoding** (nie po raw bytes klucza). Tj. integer klucz `5` encodowany jako `0x05` posortuje się przed text string `"a"` encodowanym jako `0x61 0x61`, bo `0x05 < 0x61`.
+  - Mapa ma albo wyłącznie klucze uint (struktury, unie, `HandlerMap`), albo wyłącznie klucze tstr (mapy wolne z §4). **Map mieszanych nie ma.**
+  - Dla kluczy uint w preferred serialization porządek bajtowy równa się liczbowemu (`0x00-0x17 < 0x18 xx < 0x19 xxxx`), więc encoder sortuje po numerze. Dyskryminator unii (klucz 0) zawsze stoi pierwszy.
+  - Klucze tstr sortowane bajtowo jak wyżej.
 - **No indefinite-length items:** wyłącznie definite-length arrays, maps, byte strings, text strings. Encoder NIE może użyć `0x9f`, `0xbf`, `0x5f`, `0x7f`.
 - **No duplicate map keys.**
 - **Semantic tags:** dozwolone tylko wymienione explicit w §2.3. Wszystkie inne tagi → reject.
@@ -133,6 +136,50 @@ Każda wiadomość ma envelope. Reprezentacja CBOR: **map z integer keys** (zwar
 
 **Konwencja opcjonalnych pól:** napis "or null" / "or absent" w schematach pól (`foo: Tstr or null`, `bar: BindRef or null` itd.) oznacza **opcjonalne pole encodowane jako klucz nieobecny w CBOR mapie gdy wartość = None**. **CBOR `null` (major type 7, simple value 22, `0xf6`) NIE jest emitowany** dla optional-absent. Decoder odrzuca explicit `null` w polach mapy. Powód: canonical encoding minimal-size (§2.1 - preferred serialization) + brak dwóch reprezentacji "brak wartości". Wybór binarny: jest klucz / nie ma klucza. Ta sama reguła obowiązuje katalog komponentów (`ADDON_UI_COMPONENT_CATALOG_v1.md`).
 
+**Konwencja enumów:** enum jednostkowy (np. `ActionLane`, `Tone`, `IconName`, `EventKind`) jest na drucie **uint** o stałym numerze, nie tekstem. Definicja: makro `wire_enum!` (`tentaflow-sdk-spec/src/protocol/macros.rs`), np. `Serial = 0 => "serial"`. Nazwa służy logom, rzutowaniu w przeglądarce i generowanym SDK; na drucie jest tylko numer. Dekoder odrzuca nieznany numer i postać tekstową.
+
+**Konwencja unii (discriminated union):** każda unia jest mapą z kluczami uint:
+
+```
+{ 0: dyskryminator (uint), 1: pole 1 wariantu, 2: pole 2, ... }
+```
+
+- Klucz 0 to dyskryminator wariantu. Klucze pól liczone osobno dla każdego wariantu, od 1.
+- Wariant krotkowy trzyma ładunek pod kluczem 1 (np. `BindRef::Literal(Value)` = `{0: 0, 1: value}`).
+- Wariant jednostkowy to `{0: d}`, czyli `a1 00 d`.
+- Pole opcjonalne nieobecne = brak klucza. Jawny `null` jest odrzucany. Wyjątek: pole typu `Value` (wartość stanu), gdzie `null` jest wartością, nie brakiem pola.
+- Dekoder wymaga klucza 0 jako pierwszego i ściśle rosnących kluczy (wyklucza duplikaty i zły porządek), odrzuca nieznany klucz i nieznany dyskryminator.
+- Implementacja: `tentaflow-sdk-spec/src/protocol/wire_union.rs` (`UnionWriter`, `UnionReader`) oraz makro `wire_union_meta!`, które obok typu deklaruje dyskryminatory i klucze pól oraz emituje `META`.
+
+Zapis `{ kind: "x", pole: ... }` w schematach tego dokumentu i katalogu jest **logiczny**: `kind` to nazwa wariantu (dyskryminator pod kluczem 0), a nazwy pól to klucze 1..n. Przykład `Handler::Local(LocalAction::Toggle { path })`: `a2 00 00 01 a2 00 05 01 <path>`.
+
+Typy o szczególnym kształcie:
+- `PathSegment` jest goły: klucz mapy stanu to `tstr`, indeks tablicy to `uint`. `StatePath` to tablica takich segmentów.
+- `HandlerMap` (`map<EventKind, Handler>`) ma klucze uint z numerów `EventKind`.
+
+**Wyjątki tekstowe** (tylko tu klucze lub wartości pozostają tekstem):
+- mapy wolne `map<tstr, Value>`: `CborMap` (np. `Action.params`, `Capability.params`), tablice i18n (`TextTable`), mapy identyfikatorów pól formularza (`FormFieldMap`);
+- wartości stanu (`Value`) oraz literały `BindRef::Literal`;
+- pola o otwartej dziedzinie (identyfikatory, `action_id`, komunikaty, `reason` dla człowieka).
+
+**Plik numerów:** `tentaflow-sdk-spec/wire-numbers.lock` przypina każdy numer: `Typ.Wariant = n` (warianty `wire_enum!` i dyskryminatory unii) oraz `Typ.Wariant.pole = klucz` (pola unii). Plik jest **append-only**: nowy wariant lub pole dostaje następny wolny numer i nową linię, usunięty zostaje z dopiskiem ` reserved`, numerów nigdy nie zmieniamy ani nie używamy ponownie. Pilnuje tego test `wire_numbers_are_append_only`; linie do dopisania drukuje `TENTAFLOW_PRINT_WIRE_NUMBERS=1`.
+
+**Wektory golden:** `tentaflow-sdk-dotnet/TentaFlow.Sdk.Tests/golden/vectors.txt` sprawdzają Rust (`tentaflow-sdk-spec/tests/dotnet_golden.rs`), C# i przeglądarka (`www/js/protocol/ui-golden-vectors.test.js`). Plik regeneruje się wyłącznie przez `TENTAFLOW_PRINT_DOTNET_GOLDEN=1`, nigdy ręcznie.
+
+**Rzutowanie w przeglądarce:** codec wasm (`tentaflow-protocol-wasm/src/ui_plan.rs`) zamienia numery z powrotem na nazwy (`kind` unii, nazwy enumów jako stringi), więc runtime JS widzi te same obiekty co przy zapisie tekstowym. Numer obowiązuje tylko na drucie.
+
+**Bramka ABI:** każdy moduł addonu eksportuje `tentaflow_wire_rev() -> i32` (`ADDON_WIRE_REV_EXPORT`), zwracając `ADDON_WIRE_REV` (obecnie 2) z `tentaflow-sdk-spec/src/lib.rs`, gdzie stoi też reguła podbicia. Rewizja rośnie o 1 przy zmianie kodowania istniejącego elementu w dowolnym kierunku oraz przy dopisaniu klucza, wariantu lub dyskryminatora do czegokolwiek, co Core wysyła, a addon dekoduje (`ActionStatus`, `ResumeStatus`, odpowiedzi funkcji hosta): stary addon odrzuciłby nieznaną wartość. Bez podbicia zostaje tylko dopisanie w kierunku addon → Core, którego stary addon nigdy nie wyśle, oraz nowa funkcja hosta.
+- Core sprawdza eksport przy włączaniu (przed zapisem flagi), przy każdym starcie instancji (restart serwera, start usługi, otwarcie panelu włączonej instancji) oraz przed rejestracją narzędzi i bloków przy starcie węzła i przy synchronizacji instancji.
+- Brak eksportu, inna wartość, pułapka w getterze albo importy, które się nie linkują, dają `AddonWireRevRefused`: rewizję czyta się wtedy z instancji, w której nieznane importy funkcji są pułapkami, więc stary addon z usuniętą funkcją hosta też dostaje tę odmowę. Instancja nie startuje, dashboard pokazuje tekst `addon_wire_rev.missing` / `addon_wire_rev.mismatch`. To odmowa, nie tryb zgodności. Włączenie odmawia też przy każdym innym błędzie rozruchu.
+- Węzeł, który przy rejestracji odmówił instancji, zapisuje status `wire_rev_refused` w rejestrze `__node_status/<węzeł>` tej instancji; karta addonu pokazuje go jako plakietkę węzłów. Udana rejestracja usuwa ten wpis.
+- `tentaflow-core/build.rs` przerywa build, gdy addonowi wbudowanemu brakuje eksportu.
+- SDK Rust eksportuje funkcję jako `#[no_mangle]`, SDK C# z `AddonRuntime.cs` (wartość `AddonWire.Rev` generowana ze stałej specyfikacji).
+
+**Funkcje hosta i eksporty addonu** mają ten sam profil co kanał UI: wejścia i wyjścia to CBOR z kluczami liczbowymi i enumami `wire_enum!` (typy w `tentaflow-sdk-spec/src/protocol/`), bez trybu JSON ani TOML. Treść dowolna (parametry narzędzi i akcji, ładunki zdarzeń, schematy, wejście i wynik flow) to `Value` / `CborMap`. Core zamienia ją na JSON tylko na własnej granicy (kolumny JSON, bus zdarzeń, LLM) przez `protocol/value_json.rs`, a na TOML runtime'u flow w `host_functions/flow.rs`; wartość, której cel nie zmieści, jest odrzucana, nie zmieniana.
+- `on_request(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dostaje `ToolRequest {0: tool, 1: params (CborMap), 2: user_id, 3?: idempotency_key}` i odpowiada jedną wartością CBOR; kod 3 z wymaganą długością w `out_len_ptr` = za mały bufor, Core ponawia. Akcja panelu (`tool = ui.<panel>.<akcja>`) dostaje `Action.params` bez kluczy `__` (poza `__ui`) i z `__panel_epoch` dopisanym przez Core; blok flow (`block.<typ>`) dostaje pola `FlowEnvelope`.
+- `on_event(in_ptr, in_len) -> i32` dostaje `EventDelivery {0: event_type, 1: payload, 2?: source_addon, 3?: source_user, 4: timestamp_ms}`.
+- Szczegóły poszczególnych funkcji: `tentaflow-core/docs/ADDON_HOST_FUNCTIONS.md`.
+
 ```
 Envelope (CBOR map):
   0: protocol_version (u16, MUST = 1)
@@ -146,9 +193,10 @@ Envelope (CBOR map):
   8: priority         (u8: 0=bulk, 1=normal, 2=interactive, 3=control. Default 1.)
   9: flags            (u32 bitset, see §4.1)
   10: payload         (array [tag: u16, body: any])
+  11: basis_seq       (u64 or null, stempel świeżości: numer intencji klienta, na której opiera się komunikat; §4.3)
 ```
 
-Wszystkie pola wymagane chyba że "or null".
+Wszystkie pola wymagane chyba że "or null". Klucz 11 doszedł później: koperta bez `basis_seq` koduje się bajt w bajt jak przed jego wprowadzeniem.
 
 ### 4.1 Flags bitset
 
@@ -168,6 +216,27 @@ Batch nie używa flag - `Batch` payload (tag 0x0160) ma jeden envelope dla wszys
 - `session_id`: stabilny przez resume. Pierwsza wiadomość po reconnect ma ten sam `session_id`.
 - `correlation_id`: zawsze referuje `msg_id` z **przeciwnego** kierunku.
 - Klient nie generuje msg_id przypisywanych do core'a (i odwrotnie).
+
+### 4.3 Kanał UI w dashboardzie: kolejka, intencja i `basis_seq`
+
+Stan implementacji (Notatki N1). Dashboard przenosi kanał UI w ramkach binarnego WebSocketu (`MessageBody`), bez handshake z §5.1:
+
+- **Przeglądarka → Core**: `MessageBody::UiChannelCbor` niesie sam `UiPayload` (`PanelOpen`, `PanelClose`, `PanelReady`, `Action`) bez koperty. **Intencją** żądania jest `correlation_id` ramki transportu. To jeden licznik strony, monotoniczny przez całe jej życie, także po ponownym połączeniu. Inny tag od przeglądarki jest błędem protokołu.
+- **Core → przeglądarka**: każdy komunikat UI to `MessageBody::UiChannelEnvelope` z pełną kopertą `Envelope<UiPayload>` (wariant przesyłany jako bajty, bez podbicia `SCHEMA_VERSION`). Wszystkie komunikaty jednego połączenia idą jedną uporządkowaną kolejką (`UiOutbox`). `msg_id` jest nadawany przy wyjściu z kolejki, więc numeracja jest ciągła od 1 na każde połączenie. Komunikat odrzucony przy przepełnieniu nie zostawia luki.
+- **`correlation_id`** = intencja żądania, na które komunikat odpowiada (akcja, `PanelOpen`). Komunikaty pracy w tle go nie mają.
+- **`basis_seq`** nadaje wyłącznie host, nigdy addon:
+
+| Źródło wywołania addonu | `correlation_id` | `basis_seq` | Adresaci |
+|---|---|---|---|
+| `Action`, `PanelOpen` (także `ActionAck` / `PanelError` hosta) | intencja żądania | ta sama intencja | tylko połączenie ze stempla wywołania |
+| Strumień związany przez akcję (`ui_stream_bind_llm_v1`) | brak | intencja akcji wiążącej | połączenie wiązania |
+| Akcja `on_complete` strumienia | brak | max(intencja wiązania, ostatnia intencja zakończona przez połączenie w chwili startu akcji) | połączenie wiązania |
+| Tick usługi, zdarzenie, inna praca w tle | brak | per połączenie: ostatnia intencja zakończona **przed startem** wywołania (`None`, gdy żadna) | połączenia użytkownika tożsamości instancji, które mają panel otwarty |
+| `PanelReset` po przepełnieniu kolejki | brak | brak | połączenie, którego kolejka się przepełniła |
+
+Intencja jest „zakończona”, gdy host wstawił do kolejki jej `ActionAck` albo `PanelError`, albo gdy panel z `PanelOpen` dostał powłokę. Intencja, która zakończyła się w trakcie pracy w tle, nie jest jej podstawą, bo wywołanie mogło przeczytać dane przed zapisem tej akcji. Core pamięta 64 ostatnie zakończenia na połączenie. Komunikat pracy w tle starszy niż ta historia nie trafia do danego połączenia.
+
+Komunikat UI nigdy nie jest rozgłaszany. Wywołanie bez użytkownika albo bez adresata nie dostarcza nic. Tożsamość pracy w tle jest stała dla instancji: to użytkownik, dla którego addon uruchomiono, albo system przy starcie z bootu. Nie jest to ostatni wołający, którego obsłużył współdzielony worker.
 
 ## 5. Control channel (handshake, lifecycle)
 
@@ -377,7 +446,7 @@ Tag space: `0x0100–0x01FF`.
 | 0x0102 | `PanelShell` | Addon→Core→Frontend | Addon zwraca shell panelu (initial layout + sloty + initial state) |
 | 0x0103 | `PanelReady` | Frontend→Core | Frontend zbudował DOM, gotowy na patche |
 | 0x0104 | `PanelError` | Core→Frontend | Core nie mógł otworzyć panelu (addon error, timeout, permission deny, addon crashed) |
-| 0x0105 | `PanelClose` | Frontend→Core→Addon | User opuszcza panel |
+| 0x0105 | `PanelClose` | Frontend→Core | User opuszcza panel (Core zamyka panel sesji, addon nie jest wołany; §6.2) |
 | 0x0106 | `PanelReset` | Core→Frontend | Pełen refresh panelu - nowy epoch (przydzielony przez core), frontend re-builds shell |
 | 0x0110 | `SlotContent` | Addon→Frontend | Wypełnij/zamień slot fragmentem |
 | 0x0111 | `SlotClear` | Addon→Frontend | Zresetuj slot do default |
@@ -386,9 +455,10 @@ Tag space: `0x0100–0x01FF`.
 | 0x0120 | `StateSnapshot` | Addon→Frontend | Pełen snapshot state namespace (po resume / reset) |
 | 0x0121 | `StatePatch` | Addon→Frontend | Granular state mutation (lista ops) |
 | 0x0122 | `StateReset` | Addon→Frontend | Wyczyść namespace, future patches zaczynają od pustego |
-| 0x0123 | `PatchRejected` | Frontend→Core | Frontend nie mógł zaaplikować patcha (z reason) |
+| 0x0123 | `PatchRejected` | Frontend→Core | Frontend nie mógł zaaplikować patcha (z reason). W dashboardzie (N1) nie jest wysyłany: przeglądarka robi resynchronizację (§6.5.2) |
+| 0x0124 | `CollectionDelta` | Addon→Core→Frontend | Porcja zmian kolekcji panelu (§6.9), poza łańcuchem rewizji stanu |
 | 0x0130 | `Action` | Frontend→Core→Addon | User wykonał akcję |
-| 0x0131 | `ActionAck` | Addon→Frontend | Confirmation/rejection akcji |
+| 0x0131 | `ActionAck` | Core→Frontend | Confirmation/rejection akcji (wyłącznie host, po komunikatach akcji; §6.5) |
 | 0x0140 | `Command` | Addon→Frontend | Side-effect (modal, toast, navigate, focus, ...) |
 | 0x0150 | `Event` | bidirectional | Pub/sub event (live updates, system signals) |
 | 0x0160 | `Batch` | bidirectional | Atomic/non-atomic batch wielu wiadomości |
@@ -415,11 +485,21 @@ PanelOpenContext (core→addon enriches with assigned_epoch):
   prefers_reduced_motion: bool
   prefers_high_contrast: bool
   assigned_epoch: u64            (set by core, NOT by frontend; addon MUST echo in PanelShell)
+  collection_cursors: array<CollectionCursor>   (klucz 8; pomijany gdy pusty, §6.9)
+  ui_state: array<StateEntry>    (klucz 9; pomijany gdy pusty; zachowane wartości `__ui` strony)
+
+CollectionCursor:
+  collection_id: tstr
+  seq: u64                       (ostatni seq kolekcji, który klient ma u siebie)
 ```
 
 **Panel epoch ownership:** epoch jest przydzielany **wyłącznie przez core**. Frontend NIE wysyła epoch w `PanelOpen` (envelope nie ma tego pola dla tego message type). Addon NIE generuje epoch sam - używa `assigned_epoch` z dispatchowanego `PanelOpenContext`. `PanelReset` jest **wyłącznie inicjowany przez core** (np. po addon crash, po fatal protocol error, po explicit admin trigger). Addon który chce zresetować panel używa innych mechanizmów (StateReset + SlotClear sequences).
 
-Frontend wysyła gdy user nawiguje do panelu addona. Core przydziela epoch, dispatch'uje do addona. Addon ma `default_panel_open_timeout_ms` = 2000 ms na odpowiedź `PanelShell` zanim core wysyła `PanelError{code: AddonTimeout}` do frontendu i unloadduje session state dla tego panelu.
+Klucze 7-12 `PanelShell` oraz klucze 8 i 9 `PanelOpenContext` są kodowane tylko wtedy, gdy niosą treść, więc powłoka bez nich ma te same bajty co przed N2 (§12).
+
+Frontend wysyła gdy user nawiguje do panelu addona. Core przydziela epoch i wywołuje eksport addonu `on_panel_open`. Jedyna sygnatura eksportu to `on_panel_open(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len) -> i32`: dostaje kanoniczne CBOR `PanelOpenContext` z przeglądarki, w którym Core nadpisuje `user_id` (uwierzytelniony użytkownik) i `assigned_epoch`; `ctx_len = 0` oznacza brak kontekstu. Eksport o innej sygnaturze (np. trzyargumentowy bez kontekstu) nie jest wywoływany: strona dostaje `PanelError` z powodem `panel_open_signature_unsupported`, a addon nie jest restartowany. Addon bez eksportu renderuje panel z `on_start`. Addon pomija nieznane klucze kontekstu. Dzięki kluczowi 8 addon po resynchronizacji może odpowiedzieć `CollectionDelta` od kursora strony zamiast resetu. Rust SDK: `ui_v1::panel_open_context(ctx_ptr, ctx_len)`, C# SDK: `PanelOpenContext.Decode(byte[])`.
+
+**`ui_state` (klucz 9).** Przeglądarka wysyła tu wartości `__ui`, które panel oznaczył w `UiDecl.persist` i które ta strona zachowała (po przeładowaniu z magazynu przeglądarki, po resynchronizacji z pamięci), żeby addon mógł w tej samej odpowiedzi na otwarcie wyrenderować widok, który one opisują (np. aktywną kartę), zamiast pustego stanu i drugiego kroku użytkownika. To wejście przeglądarki, nie stan zaufany: Core przed wywołaniem eksportu zostawia tylko wpisy ze ścieżką `__ui` o co najmniej dwóch segmentach, pierwsze wystąpienie każdej ścieżki, najwyżej 64 wpisy (`UI_STATE_MAX_ENTRIES`) i 16 384 B zakodowanych wartości (`UI_STATE_MAX_BYTES`), w kolejności przysłanej; resztę odrzuca bez błędu (`panel::retain_client_ui_state`). Addon traktuje każdą wartość jak parametr akcji: sprawdza typ i format, a uprawnienia do wskazanego zasobu ocenia sam. Rust SDK: `ui_v1::panel_ui_value(ctx, "__ui.active_tab")`, C# SDK: `PanelOpenContext.UiValue("__ui.active_tab")`. Czas `on_panel_open` jest mierzony względem budżetu 2 s, ale nie jest przerywany (§6.5.1).
 
 **`PanelShell`** (0x0102):
 
@@ -432,6 +512,16 @@ PanelShell:
   slots: array<SlotDecl>
   initial_state: array<StateEntry>    (lista tuples zamiast map<StatePath,V> bo StatePath jest złożony)
   initial_commands: array<Command>
+  ui: UiDecl or absent                       (klucz 7; korzeń `__ui`, §8.3)
+  templates: array<TemplateDecl>             (klucz 8; pomijany gdy pusty, §10.5)
+  collections: array<CollectionDecl>         (klucz 9; pomijany gdy pusty, §6.9)
+  i18n: I18nTable or absent                  (klucz 10; wypełnia Core, §10.6)
+  shortcuts: array<ShortcutDecl>             (klucz 11; pomijany gdy pusty, §10.8)
+  palette: PaletteDecl or absent             (klucz 12; wkład panelu do palety poleceń, §10.10)
+
+UiDecl:
+  defaults: array<StateEntry>    (wartości startowe; każda ścieżka zaczyna się od `__ui`)
+  persist: array<StatePath>      (ścieżki `__ui`, które klient zachowuje między przeładowaniami)
 
 StateEntry:
   path: StatePath
@@ -466,7 +556,7 @@ PanelReady:
   first_paint_ms: u32            (telemetry: czas od PanelOpen do first paint)
 ```
 
-Frontend sygnalizuje że DOM zbudowany, subscribers podpięci, gotowy na patche. Patche przed `PanelReady` są **buforowane** po stronie core'a (do limit 1000 ops) i flush'owane po `PanelReady`.
+Frontend sygnalizuje że DOM zbudowany, subscribers podpięci, gotowy na patche. Patche przed `PanelReady` są **buforowane** po stronie core'a (do limit 1000 ops) i flush'owane po `PanelReady`. *Stan implementacji (N1)*: nie ma takiego bufora. `PanelReady` służy tylko telemetrii, a granicą jest zarejestrowana powłoka (§6.4).
 
 **`PanelReset`** (0x0106):
 
@@ -480,6 +570,8 @@ PanelReset:
 
 Pełen refresh - frontend tear-down obecny shell i czeka na nowy `PanelShell`. Używane gdy addon zmienia layout fundamentalnie (rzadkie).
 
+*Stan implementacji (N1)*: Core wysyła `PanelReset` tylko po przepełnieniu kolejki UI połączenia (§6.5.2). Panel jest już wtedy zamknięty, a `new_panel_epoch` nie należy do żadnego otwartego panelu. Przeglądarka odpowiada resynchronizacją (`PanelClose` + `PanelOpen`) i dostaje nową epokę z `PanelOpen`.
+
 **`PanelClose`** (0x0105):
 
 ```
@@ -489,6 +581,8 @@ PanelClose:
   panel_epoch: u64
   reason: CloseReason            (enum: UserNavigated | ConnectionDropped | AddonUnloaded | ServerInitiated)
 ```
+
+*Stan implementacji (N1)*: `PanelClose` nie trafia do addonu. Core zamyka panel w sesji połączenia, jeśli jest otwarty w podanej epoce. Kończy przy tym związane z nim strumienie i zwalnia klucze stanu ulotnego, które zapisały jego wywołania (chyba że ten sam klucz zapisał inny otwarty panel addonu). Nieznany panel albo stara epoka to strona doganiająca reset lub ponowne połączenie i są pomijane bez odpowiedzi.
 
 ### 6.3 Slot messages
 
@@ -519,12 +613,11 @@ Host walidacja przed forward do frontend:
 **`StatePath`** - jeden format wszędzie (strukturalny, typed segments). Brak alternatywnego "string form" - eliminuje ambiguity escape character.
 
 ```
-StatePath:
-  segments: array<PathSegment>            (max 32 segments - see §9)
+StatePath = array<PathSegment>          (max 32 segmenty - patrz §9)
 
-PathSegment (enum):
-  - { kind: "key", value: tstr }          (map key; może zawierać dowolne znaki - protokół nie escape'uje)
-  - { kind: "index", value: u32 }         (array index)
+PathSegment (goły, bez mapy i dyskryminatora):
+  - tstr                                (klucz mapy; dowolne znaki - protokół nie escape'uje)
+  - uint                                (indeks tablicy, u32)
 ```
 
 W miejscach gdzie potrzebny path-keyed lookup w CBOR (np. `StateSnapshot`), używamy **array of `StateEntry { path, value }`**, nigdy `map<StatePath, V>`. CBOR map keys jako złożone struktury są legalne ale problematyczne dla canonical sortowania - eliminujemy.
@@ -546,6 +639,8 @@ Używane po resume jeśli core nie mógł odtworzyć patch history. Frontend nad
 #### 6.4.1 Snapshot chunking
 
 Jeśli pełen snapshot przekracza `max_message_bytes`, core wysyła sekwencję `StateSnapshot` messages z `truncated: true` w każdym poza ostatnim. Frontend buforuje, aplikuje atomicznie po otrzymaniu ostatniego (`truncated: false`). Wszystkie chunki mają ten sam `state_revision`. Frontend rzuca chunky jeśli przyjdzie wiadomość z innego revision - czeka na fresh snapshot.
+
+*Stan implementacji (N1)*: host odrzuca `StateSnapshot` z `truncated: true` (`snapshot_truncated`). Rewizję nadaje każdej wiadomości osobno, więc chunki nie mogłyby mieć wspólnej rewizji i żaden nie zostałby zatwierdzony. Snapshot musi się zmieścić w jednej wiadomości.
 
 **`StatePatch`** (0x0121):
 
@@ -578,6 +673,12 @@ PatchOpKind (enum):
 - Patch z `base_revision != current_revision` → **reject** with `PatchRejected{ reason: "revision_mismatch", current_revision }`.
 - Core po `PatchRejected` może: re-send `StateSnapshot` (full sync), albo retry patch (jeśli intermediate revisions były tylko local optimistic - rare).
 - Patch ops aplikują się **atomically** w obrębie jednej wiadomości (all-or-nothing).
+
+**Rewizje nadaje Core (stan implementacji N1).** Addon wysyła `base_revision` / `new_revision` / `state_revision` = 0. Wartości od addonu są ignorowane. Host nadaje je pod blokadą sesji, osobno dla każdego połączenia-adresata: `StatePatch` dostaje `base = bieżąca`, `new = bieżąca + 1`, a `StateSnapshot` i `StateReset` biorą następną rewizję. Dzięki temu łańcuch każdego połączenia jest bez luk, także gdy jeden komunikat pracy w tle trafia do kilku kart. Addon nie trzyma własnego licznika rewizji ani generacji. Licznik w zmiennej statycznej i tak byłby błędny przy puli instancji i wielu kartach.
+
+**Stan czeka na powłokę.** `StatePatch`, `StateSnapshot` i `StateReset` są odrzucane (`shell_not_registered`), dopóki panel na danym połączeniu nie ma zarejestrowanego `PanelShell`. Przeglądarka i tak by je pominęła, a rewizja zużyta przed powłoką byłaby luką. Odrzucona wiadomość nie zużywa rewizji. Nie ma buforowania przed `PanelReady`.
+
+**`PatchRejected` nie jest wysyłany do Core (stan implementacji N1).** Przeglądarka, która nie może zastosować patcha (np. niezgodna rewizja), sama robi resynchronizację panelu (§6.5.2). Core przyjmuje od przeglądarki tylko `PanelOpen`, `PanelClose`, `PanelReady` i `Action`.
 
 **`StateReset`** (0x0122):
 
@@ -667,6 +768,47 @@ ParamEntry:
 **Correlation strategy:**
 - Envelope `correlation_id: u64` = `Action.msg_id`. Wszystkie wiadomości generowane w odpowiedzi na konkretną Action (StatePatch, SlotContent, Command, ActionAck) MUSZĄ ustawić `correlation_id` w envelope na `Action.msg_id`. Frontend grupuje efekty per correlation_id.
 - `client_action_id` (bstr 16) jest **idempotency key** - używany do dedup retry. Pojawia się **tylko** w Action (request) i ActionAck (response). Inne messages w response chain (StatePatch/SlotContent/Command) **nie** zawierają client_action_id - ich powiązanie z Action idzie wyłącznie przez envelope.correlation_id.
+
+*Stan implementacji (N1, dashboard)*: `correlation_id` i `basis_seq` komunikatów akcji to intencja akcji, czyli `correlation_id` ramki transportu, którą przeglądarka wysłała `Action` (§4.3). Nie jest to `msg_id` koperty. `ActionAck` wysyła wyłącznie host. Addon nie może wysłać `ActionAck`, `PanelError` ani `PanelReset` (`host_only_tag`). `ActionAck` idzie tą samą kolejką połączenia co komunikaty akcji i zawsze **po nich**: host wstawia go dopiero po powrocie handlera. Core tylko odsyła `client_action_id` w ack i nie deduplikuje po nim. Akcje nie są ponawiane.
+
+#### 6.5.1 Tory wykonania i wypieranie
+
+Każde wywołanie addonu z przeglądarki (`Action`, `PanelOpen`) trafia do **toru** o kluczu (addon, użytkownik, panel). Wszystkie karty użytkownika dzielą tor tego panelu. Tor jest kolejką FIFO, obsługiwaną przez jednego wykonawcę naraz, więc handlery panelu wykonują się w kolejności wysłania. Panele innych addonów i użytkowników nie czekają na siebie. Tor akcji pochodzi z jej deklaracji (`Handler.lane` albo pole `lane` komponentu, §10.3; brak = `serial`). Deklaracja odczytana jako ostatnia decyduje. `PanelOpen` zawsze jedzie torem `serial`.
+
+- **`serial`**: kolejno, bez wypierania.
+- **`latest`** / **`stream`**: przyjęte wywołanie wypiera wywołania **tej samej akcji z tego samego połączenia**, zarówno czekające w torze, jak i trwające. Inne akcje i inne połączenia nie są dotykane. Czekające wywołanie wyparte nigdy się nie uruchomi. Trwające dostaje od tej chwili `ABI_ERR_OPERATION` z `ui_render_cbor` (sygnał do przerwania pracy), a jego zapisy stanu ulotnego są odrzucane. W obu przypadkach przeglądarka dostaje `ActionAck { rejected, error_code: ActionSuperseded (0x1207) }`. Przyjęte wywołanie `latest` / `stream` kończy też strumienie związane przez wcześniejsze wywołania tej akcji na tym połączeniu. Wywołanie `serial` ich nie kończy.
+- Wywołanie, które nie zostało przyjęte (pełny tor), niczego nie wypiera.
+
+Limity (przekroczenie odrzuca od razu, bez blokowania gniazda):
+
+| Limit | Wartość | Odpowiedź |
+|---|---|---|
+| Zadania czekające w jednym torze (oprócz trwającego) | 16 | `ActionAck { rate_limited, retry_after_ms: 250 }`; dla `PanelOpen` `PanelError { RateLimited }` |
+| Tory z pracą jednego połączenia | 32 | jak wyżej |
+| Otwarte panele jednego połączenia | 16 | `PanelError { RateLimited }` |
+
+Czas każdego handlera UI (akcja na dowolnym torze, `PanelOpen`) jest mierzony względem budżetu 2 s; przekroczenie jest liczone i logowane.
+
+**Twardy limit akcji.** Akcja ma limit czasu swojego toru: `serial` i `latest` 2 s, `stream` 120 s. Na desktopie (wasmtime, przerwanie epoki z tickiem 10 ms) akcja, której kod gościa nadal działa po limicie, jest przerywana pułapką:
+
+- przeglądarka dostaje `ActionAck { status: error, error_code: AddonTimeout (0x1F03) }`;
+- instancja WASM jest usuwana i nigdy nie wraca do puli (jej pamięć może być w połowie zapisu); gdy była ostatnią, Core buduje nową z tą samą organizacją;
+- tor przechodzi do następnego zadania dopiero po powrocie wywołania.
+
+Przerwanie epoki nie przerywa blokującej funkcji hosta (HTTP, LLM, SQL, sen WASI). Epoka jest sprawdzana tylko przy wejściu do funkcji i na końcu iteracji pętli kodu gościa. Akcja blokująca 3 s w funkcji hosta zajmuje więc tor przez pełne 3 s, a jeśli po powrocie nie wykona już pętli ani wywołania, kończy się normalnie, bez `AddonTimeout` (zmierzone testem `a_blocking_host_call_is_not_interrupted_by_the_deadline`). Na mobile (wasmi) nie ma przerwania epoki: limit jest tylko mierzony, akcja nie jest przerywana. `PanelOpen` nie ma twardego limitu.
+
+**Rezerwa dla zakończeń strumieni.** Zakończenie strumienia (zadanie Core, nie przeglądarki) ma w torze własną pulę 16 miejsc poza limitem 16 zadań z przeglądarki i nie podlega limitowi torów połączenia. Tor pełny wywołań z przeglądarki nie gubi więc zakończenia.
+
+**Dostęp do panelu.** `PanelOpen` addonu, który nie istnieje, jest wyłączony albo jest ukryty przed użytkownikiem, dostaje tę samą odpowiedź `PanelError { UnknownPanel, "panel not available" }`. Strona nie dowiaduje się więc, czy addon istnieje. Administrator omija tylko widoczność, nie wyłączenie. Akcja wymaga panelu otwartego w bieżącej epoce, więc ta sama bramka obejmuje akcje. Akcja do nieotwartego panelu, w starej epoce albo niezadeklarowana dostaje od razu `ActionAck { rejected }` z `UnknownPanel` / `StalePanelEpoch` / `UnknownAction`. Panel ponownie otwarty w czasie, gdy akcja czekała w torze, daje ten sam wynik.
+
+**Epoki** są unikalne w procesie, więc nie powtarzają się między połączeniami ani kartami. Komunikat akcji albo `PanelOpen` z inną epoką niż bieżąca epoka panelu na połączeniu ze stempla jest odrzucany. Praca w tle przyjmuje epokę, którą panel ma u danego adresata.
+
+#### 6.5.2 Kolejka połączenia, przepełnienie i resynchronizacja
+
+- Kolejka UI połączenia (`UiOutbox`) mieści 1024 komunikaty. Przy przepełnieniu Core zamyka wszystkie panele połączenia, odrzuca zaległość i wstawia dokładnie jeden `PanelReset` (`reason: "ui_queue_overflow"`, bez `correlation_id` i `basis_seq`) na każdy otwarty panel. `ActionAck` i `PanelError`, które już czekały (i oferowany komunikat, jeśli sam jest jednym z nich), zostają w kolejności, bo strona czeka na każdy z nich. Strumienie związane z zamkniętymi panelami kończą się.
+- Core nie trzyma treści slotów ani stanu panelu, więc resynchronizacja to zawsze nowe wywołanie addonu. Przeglądarka wysyła `PanelClose` (gdy ma epokę) i `PanelOpen`, a do nadejścia nowej powłoki zostawia bieżący DOM. Wyzwalacze: luka w `msg_id`, patch, którego magazyn stanu nie mógł zastosować (lokalny `PatchRejected`), `PanelReset` dla tego panelu (obsługiwany także w trakcie oczekiwania na powłokę) oraz ponowne połączenie.
+- Przy resynchronizacji akcje czekające na ack są porzucane, a nie odtwarzane, bo ich epoki już nie ma. Akcja wywołana bez połączenia albo w trakcie oczekiwania na powłokę nie jest wysyłana ani kolejkowana. Strona pokazuje wtedy toast `addon.action_not_sent`.
+- **Bramka świeżości** (`www/js/sdk-runtime/ui-freshness.js`) pamięta dla każdego slotu i każdej ścieżki stanu ostatnie dotknięcie (`lastTouch`). Wysłana akcja dotyka slotu kontrolki, która ją wywołała, i ścieżek zapisanych optymistycznie. Każdy przyjęty komunikat podnosi dotknięcie tego, co zapisał, do swojej bazy. Komunikat z `basis_seq` niższym niż dotknięcie slotu albo nakładającej się ścieżki (ta sama, przodek, potomek) jest pomijany. `StatePatch` jest filtrowany operacja po operacji, a łańcuch rewizji nadal się przesuwa. `StateSnapshot` jest scalany: wpisy pod świeższym dotknięciem zastępuje bieżąca wartość serwerowa. Nowa powłoka zeruje dotknięcia. Komunikat bez `basis_seq` przechodzi bez zmian. `Command` celowo nie przechodzi przez bramkę: przychodzi w kolejności toru, przed komunikatami późniejszych wywołań, a komunikaty wywołania wypartego Core odrzuca.
 
 ### 6.6 Commands
 
@@ -761,6 +903,51 @@ Wszystkie members dziedziczą metadata z outer envelope: `channel`, `msg_id`, `c
 - batch nie może zawierać `Batch` jako member (no nesting)
 - batch nie może zawierać control channel messages (Heartbeat, etc.)
 
+### 6.9 Collections
+
+Kolekcja to zbiór elementów (map CBOR z tekstowym `id`) trzymany przez klienta osobno od stanu panelu. Lista renderuje ją przez `List.collection_id` i szablon elementu. Kolekcja nie wchodzi do łańcucha rewizji stanu: `StateSnapshot`, `StateReset`, ponowne `PanelShell` i resynchronizacja jej nie czyszczą, tak jak korzenia `__ui`.
+
+```
+CollectionDecl (PanelShell.collections):
+  0: id: tstr                    ([a-z0-9_-]{1,64}, unikalny w panelu)
+  1: max_items: u32              (1..=10000)
+  2: derive: CollectionDerive or absent   (kolekcja pochodna; brak = zwykła)
+
+CollectionDerive:
+  0: source: tstr                (zwykła, niepochodna kolekcja tego samego panelu)
+  1: field: tstr                 (pole elementu źródła, 1..64 B)
+  2: conditions: array<QueryCondition>    (pomijane gdy puste; wartości tylko literal/bound)
+
+CollectionDelta (0x0124, Addon→Core→Frontend):
+  0: addon_id: tstr
+  1: panel_id: tstr
+  2: panel_epoch: u64            (stemplowany przez Core per odbiorca, §8.2)
+  3: collection_id: tstr
+  4: base_seq: u64
+  5: seq: u64                    (> base_seq)
+  6: upserts: array<Value>       (całe elementy; mapa z tekstowym "id" 1..128 B)
+  7: removes: array<tstr>        (id elementów do usunięcia; nieznane id nie jest błędem)
+  8: reset: bool                 (klient najpierw usuwa wszystkie elementy; removes musi być puste)
+  9: final_chunk: bool           (ostatnia porcja aktualizacji)
+```
+
+Reguły:
+- `seq` to wersja danych kolekcji po stronie addonu (monotoniczna i trwała, np. licznik zmian w jego bazie), dlatego kursor klienta zachowuje sens po ponownym połączeniu.
+- Delta obejmuje okno zmian `(base_seq, seq]`: niesie stan z chwili `seq` każdego elementu zmienionego w tym oknie (całe elementy, `removes` dla elementów, których w `seq` już nie ma).
+- **Reguła ciągłości (N3, decyzja D1)** dla odbiorcy ze stanem `DeltaCursor { seq: c, resetting, reported }`: poza resetem `seq <= c` - odbiorca już ją ma, pomija ją i nie zmienia kursora; `base_seq <= c < seq` - stosuje ją i przesuwa kursor na `seq`; `base_seq > c` - luka. Nakładające się okna są bezpieczne, bo element niesie pełny stan, a `remove` jest idempotentne: dwaj nadawcy jednej kolekcji (akcja i praca w tle) nie gubią zmiany, a spóźniona delta o niższym `seq` niczego nie nadpisuje. Jedna funkcja dla wszystkich: `CollectionDelta::continuity(DeltaCursor) -> DeltaContinuity { Apply, AlreadyHeld, Gap }`, stan po zastosowaniu daje `CollectionDelta::cursor_after`. Przy luce przeglądarka odpowiada resynchronizacją panelu (`PanelClose` + `PanelOpen` z kursorami).
+- **Reset w porcjach jest transakcją.** Okno innego nadawcy niesie tylko elementy zmienione w tym oknie, a pozostałe porcje resetu niosą też niezmienione; gdyby okno przesunęło kursor, reszta porcji byłaby „już posiadana” i ich elementy zginęłyby na stałe. Dlatego po porcji z `reset` bez `final_chunk` odbiorca jest w stanie `resetting` aż do porcji z `final_chunk`. W tym stanie: `seq <= c` - `AlreadyHeld`; delta bez `reset` stosuje się tylko przy `base_seq == c` (następna porcja), każda inna jest luką. Reset z `seq <= c` (spóźniony, starszy, także kopia tego samego resetu od drugiego nadawcy) jest `AlreadyHeld` - poza pierwszą deltą po `PanelOpen` (`reported`: kursor zgłoszony przez przeglądarkę), gdzie addon może zacząć od niższego `seq`. Reset z `seq > c` zawsze się stosuje i zaczyna transakcję od nowa. Wieloporcjowa aktualizacja bez `reset` transakcji nie otwiera: okno sięgające kursora niesie wszystko, co niosą jej kolejne porcje.
+- Duża aktualizacja idzie w kolejnych deltach, każda kontynuuje poprzednią. Porcja ma celować poniżej 960 KiB po zakodowaniu (`COLLECTION_CHUNK_TARGET_BYTES`) i mieć najwyżej 4096 elementów `upserts` + `removes`. Do `final_chunk` klient traktuje kolekcję jako ładowaną.
+- Jedno id nie może wystąpić w jednej delcie dwa razy (ani jako upsert i remove).
+- `PanelOpenContext.collection_cursors` mówi addonowi, od którego `seq` zacząć. Brak kursora albo kursor, którego addon nie umie kontynuować, kończy się deltą z `reset`.
+- Kształt sprawdza `CollectionDelta::validate`, ciągłość `CollectionDelta::continuity(cursor)`.
+- Każda delta (także każda porcja dużej aktualizacji) zaczyna się tam, gdzie skończyła poprzednia: `base_seq` = `seq` poprzedniej delty tej kolekcji. Porcje SDK (Rust i C#) przesuwają `seq` o 1 na porcję; `reset` niesie tylko pierwsza, `final_chunk` tylko ostatnia.
+- Core nie przenumerowuje `seq`/`base_seq` (to wersje danych addonu, na których opiera się kursor z `PanelOpen`). Core pilnuje ciągłości per połączenie: pamięta `DeltaCursor` po ostatniej delcie dostarczonej temu połączeniu od otwarcia panelu (`seq` i trwający reset) i stosuje do niego regułę ciągłości. Pierwsza delta po otwarciu przechodzi (kontynuuje kursor przeglądarki, który sprawdza przeglądarka); `AlreadyHeld` jest pomijana dla tego połączenia (z partii jest usuwana); `Gap` - Core jej nie wysyła, zamyka panel na tym połączeniu i wysyła `PanelReset` (`reason: "collection_gap"`), więc przeglądarka nigdy nie dostaje delty z luką. Delta przekraczająca `max_items` (liczone z tego, co połączenie trzyma od ostatniego `reset`) jest odrzucana i zatrzymuje kolekcję na tym połączeniu do ponownego otwarcia panelu. Zakodowana delta nie może przekroczyć `COLLECTION_CHUNK_TARGET_BYTES`.
+- Delta wywołania akcji idzie tylko do połączenia ze stempla (jak każdy komunikat akcji). Żeby inne karty dostały tę samą zmianę, addon powtarza ją pracą w tle (z listą odbiorców albo dla swojego użytkownika); karta, która ją już ma, pominie ją.
+
+- **Kolekcja pochodna** (`derive`): klient liczy ją sam z elementów `source` - jeden element na każdą odrębną wartość tekstową pola `field` (każdy element tablicy, np. tagi; albo sam tekst), w kształcie `{"id": <wartość>, "count": <liczba elementów źródła z tą wartością>}` (`DERIVED_COUNT_FIELD`). Liczą się tylko elementy spełniające wszystkie `conditions` (reguły jak w `CollectionQuery`). Wartości nietekstowe, puste i dłuższe niż 128 B są pomijane. Ponad `max_items` klient zostawia wartości o największym `count` (remis po `id`). Kolekcja pochodna nadąża za źródłem przy każdej zmianie i jest „ładowana”, dopóki ładowane jest źródło. Addon nie wysyła do niej delt: Core odrzuca `CollectionDelta` dla kolekcji z `CollectionDecl::is_derived()` z powodem `collection_derived` (wywołanie akcji dostaje `ABI_ERR_OPERATION`, praca w tle pomija takie połączenie; panel nie jest resetowany). `validate_shell` wymaga zadeklarowanego, niepochodnego źródła (bez łańcuchów).
+
+*Stan implementacji*: specyfikacja i wire (N2 P0, N3 P1); routing w Core (N2 P1a, `host_functions/ui.rs`); reguła ciągłości N3 i odmowa delt kolekcji pochodnych w Core (N3 P2, `CollectionTrack::apply` przez `CollectionDelta::continuity`); przeglądarka i liczenie kolekcji pochodnych - N3 P3a.
+
 ## 7. Stream channel
 
 Tag space: `0x0300–0x03FF`.
@@ -853,7 +1040,6 @@ PanelOwnership:
   declared_actions: set<tstr>                       (z addon manifest declared_actions[panel_id])
   declared_event_publish: set<TopicPattern>
   declared_event_subscribe: set<TopicPattern>
-  declared_local_capabilities: set<LocalCapability> (z manifest - które LocalAction variants może deklarować)
 ```
 
 **State namespace addressing:** state path NIE jest prefixowane addon/panel - wszystkie state paths są **relative do panel scope**. Core zapamiętuje że `(addon_id, panel_id)` ↔ logiczny namespace. Pełen kwalifikowany path (jeśli kiedyś potrzebny do logów/storage) jest `<addon_id>::<panel_id>::<path_segments>`, ale **w wire nigdy się nie pojawia**. Addon nie może wpłynąć na inny namespace bo wszystkie wiadomości od niego są tagged jego `addon_id`+`panel_id` w payload, validator weryfikuje że match z open_panels.
@@ -866,13 +1052,13 @@ Przy odbiorze każdej wiadomości z UI channel od addona przez core:
 2. **Channel match:** payload tag jest w deklarowanym channel space (envelope.channel = 0x01 → tag 0x01XX).
 3. **Payload schema match:** body pasuje do schema z catalog dla danego tagu.
 4. **Panel exists:** dla messages z `(addon_id, panel_id)` w payload - para musi być w `open_panels`.
-5. **Panel epoch match:** `panel_epoch` w payload = `PanelOwnership.panel_epoch`. Stale → drop with `Error{StalePanelEpoch}` + audit.
+5. **Panel epoch match:** komunikat wywołania z akcji, `PanelOpen`, strumienia związanego przez akcję albo jego `on_complete` musi mieć `panel_epoch` = `PanelOwnership.panel_epoch` na połączeniu ze stempla. Inna epoka → komunikat odrzucony (`epoch_mismatch`, `ABI_ERR_OPERATION`, audit). Praca w tle (tick, zdarzenie) nie zna epok poszczególnych kart: host wpisuje epokę, którą panel ma u danego adresata.
 6. **Slot ownership:** dla SlotContent/SlotClear/SlotShow/SlotHide: `slot_id` ∈ `declared_slots`.
-7. **Action declared:** dla ActionAck: `action_id` ∈ `declared_actions`.
+7. **Action declared:** dla ActionAck: `action_id` ∈ `declared_actions` (Handler oraz pola `*action_id` komponentów z ich `lane`, §10.3).
 8. **State path validity:** dla StatePatch/StateReset/initial_state w PanelShell: każdy StatePath ma ≥ 1 segment, ≤ 32 segments, pierwszy segment ≠ reserved root keys (`__system`, `__user`).
-9. **State revision continuity:** dla StatePatch: `base_revision` = `PanelOwnership.state_revision`. Mismatch → `Error{RevisionMismatch}`.
+9. **State revision continuity:** rewizje nadaje host, nie addon (§6.4). Pod blokadą sesji adresata `StatePatch` dostaje `base_revision` = `PanelOwnership.state_revision` i `new_revision` = `base + 1`, a `StateSnapshot` i `StateReset` biorą następną rewizję. Wartości od addonu (wysyła 0) są nadpisywane, więc addon nie może spowodować niezgodności. Wiadomość stanu przed zarejestrowaną powłoką albo snapshot z `truncated: true` jest odrzucany bez zużycia rewizji.
 10. **Event topic permission:** dla Event publish: `topic` matches one of `declared_event_publish` patterns (compiled).
-11. **Local capabilities:** komponenty z handlerami sprawdzane - każdy `LocalAction` variant w handler tree musi być w `declared_local_capabilities` (patrz §10.3).
+11. **Local capabilities:** każdy `LocalAction` w drzewie handlerów (komponenty, szablony, statyczne fragmenty slotów, skróty) musi należeć do zbioru dozwolonego dla addonu (patrz §10.3). Zbiór nie jest stanem panelu ani sesji: Core liczy go per addon z manifestu i zgód administratora (`addon::permissions::approved_local_capabilities`). Manifest bez tabeli `[local_capabilities]` dostaje wszystkie akcje niewymagające zgody; tabela `[local_capabilities] declarations = ["confirm", "copy", ...]` (nazwy wire `LocalAction`) zawęża zbiór do wymienionych. Akcja wymagająca zgody - dziś tylko `copy` (zapis do schowka) - jest dozwolona dopiero, gdy administrator zatwierdzi uprawnienie addonu `ui.local.copy` (wiersz domyślny addonu w macierzy uprawnień); `confirm` i pozostałe akcje są włączone domyślnie. Komunikat z akcją spoza zbioru jest odrzucany w całości (`local_action_not_approved:<kind>`, `ABI_ERR_OPERATION`, audit).
 12. **Structural limits:** patrz §9.
 13. **Rate limit:** odpowiedni bucket dla kategorii operation.
 14. **Audit:** każda violation kategorii A/B → `audit_log` z full context.
@@ -890,12 +1076,16 @@ State path jest **strukturalny** (typed segments). Validator porównuje **segmen
 | `{ kind: "key", value: "__draft" }` | Writable z LocalAction + StatePatch | UI scratch (form drafts, modal open flags) |
 | `{ kind: "key", value: "__optimistic" }` | Writable z LocalAction + StatePatch | optimistic mutations czekające na backend confirm |
 | `{ kind: "key", value: "__committed" }` | Writable **wyłącznie** z StatePatch (backend) | server-side truth |
+| `{ kind: "key", value: "__ui" }` | Writable **wyłącznie** przez klienta (LocalAction, `BindSpec::TwoWay`, Split) | stan widoku: zakładka, filtr, rozmiar panelu; addon ustawia wartości startowe w `PanelShell.ui` i odczytuje je tylko przez `Handler.include_state` |
+| `{ kind: "key", value: "__item" }` | Tylko do odczytu, tylko w szablonie (§10.5) | element renderowany przez szablon; poza szablonem odrzucany |
 | `{ kind: "key", value: "<any other>" }` | Writable z StatePatch | addon custom domain state |
 | `{ kind: "index", value: N }` | Forbidden as root segment | state root jest map, nie array |
 
 **Klucz literal "__system" w kontekście nie-root** (np. segments[1].value="__system") jest **dozwolony** - tylko root segment ma znaczenie reserved. Klucz literal `"__system.foo"` jako single segment (segments[0] = `{ kind: "key", value: "__system.foo" }`) NIE jest reserved (różny string), ale jest legalny addon namespace key. Validator porównuje byte-exact string equality `value == "__system"`, NIE prefix matching.
 
 Próba write/delete na zarezerwowanej top-level key z disallowed source → `Error{ReservedNamespace}` + audit (B class).
+
+Nazwy korzeni są w `tentaflow_sdk_spec::protocol::ui::bind::roots`, a korzenie zapisywalne lokalnie w `LOCAL_WRITABLE_ROOTS` (`__draft`, `__optimistic`, `__ui`). `__ui` nie jest czyszczony przez `StateSnapshot`/`StateReset` ani przez ponowne `PanelShell`; ścieżki z `UiDecl.persist` klient zapisuje w `localStorage` (klucz: serwer, użytkownik, addon, panel).
 
 ### 8.4 Reserved slot ids
 
@@ -1002,14 +1192,55 @@ Handler (discriminated union):
       action_id: tstr,
       params: map<tstr, Value>,
       optimistic: array<PatchOp> or absent,                      (subset of §6.4 StatePatch.ops; addon_id/panel_id/panel_epoch are implicit from the panel hosting the Component, not re-embedded)
-      on_failure: FailurePolicy
+      on_failure: FailurePolicy,
+      lane: ActionLane or absent,                                (absent = "serial")
+      include_state: array<StatePath> or absent                  (absent = []; only `__ui` paths, max 16)
     }
   - Both {
       action_id: tstr,
       params: map<tstr, Value>,
       optimistic: array<PatchOp>,                                (required; same shape as Backend.optimistic)
-      on_failure: FailurePolicy                                  (default RevertOptimistic)
+      on_failure: FailurePolicy,                                 (default RevertOptimistic)
+      lane: ActionLane or absent,                                (absent = "serial")
+      include_state: array<StatePath> or absent                  (absent = []; only `__ui` paths, max 16)
     }
+
+include_state: klient dodaje do `params` akcji bieżące wartości tych ścieżek `__ui`
+  (klucz = ścieżka), gdy ją wysyła - jedyna droga stanu widoku do addonu. Klucz
+  "include_state" jest najdłuższy, więc w kanonicznej mapie stoi ostatni; encoder
+  pomija go dla pustej listy (bajty handlera bez niego są identyczne jak przed N2),
+  decoder przyjmuje jawną pustą tablicę i odrzuca klucz na handlerze "local".
+
+optimistic (Backend i Both): wyłącznie `set`, `delete` i `merge_map`. Klient cofa
+  przewidywanie, przywracając migawkę dotkniętej ścieżki, co jest dokładne tylko dla
+  operacji, które podmieniają albo usuwają wartość pod ścieżką. Ścieżka nie może być
+  pusta ani zaczynać się od `__system`, `__user`, `__ui`, `__item`.
+
+ActionLane (tstr): "serial" | "latest" | "stream"
+  Tor wykonania akcji jednego użytkownika na jednym panelu: "serial" kolejno,
+  "latest" zostawia najnowsze wywołanie tej samej akcji z tego samego połączenia i wypiera
+  starsze (ActionAck z ErrorCode ActionSuperseded), "stream" wypiera tak samo i jest torem
+  długiej pracy prowadzonej przez Core. Szczegóły i limity: §6.5.1.
+  Encoder pomija klucz dla "serial"; decoder przyjmuje jawne "serial", odrzuca nieznaną wartość.
+
+Akcje w polach deklaratywnych komponentów. Osiem komponentów emituje akcję
+backendową bez Handler, z pola `*action_id` (renderer wysyła ją sam). Każdy z nich
+ma opcjonalne pole `lane: ActionLane` pod następnym wolnym kluczem; brak pola =
+"serial" i klucz nie trafia na wire, jak przy Handler:
+
+  Komponent            pole akcji             klucz lane
+  FileInput    0x0318  upload_action_id (7)   10
+  SearchBox    0x0307  on_search_action_id (5) 6
+  MentionInput 0x0309  mention_action_id (3)  5
+  Combobox     0x0305  remote_action_id (13)  14
+  Autocomplete 0x0306  remote_action_id (1)   7
+  Toast        0x0504  action_id (5)          6
+  CodeEditor   0x0607  linting_action_id (12) 13
+  AudioCapture 0x0612  action_id (0)          9
+
+Core rejestruje taką akcję w `declared_actions` panelu z torem z pola `lane`. Ta sama
+akcja zadeklarowana kilka razy (Handler, pole komponentu, kolejny SlotContent) ma tor
+z deklaracji odczytanej jako ostatnia.
 
 FailurePolicy (discriminated union):
   - { kind: "toast" }                                            (renderer shows Critical toast, addon-supplied default copy)
@@ -1053,7 +1284,25 @@ LocalAction (discriminated union, capability-gated):
       else: Handler or null
     }
   - Noop
+  - ListAdd {                                                    (kind "list_add")
+      path: StatePath,                                           (tablica; ścieżka jak SetState)
+      value: BindRef,                                            (literal albo bound, także `__item` w szablonie)
+      max_len: u32,                                              (1..=256, LIST_MAX_LEN)
+      select_path: StatePath or absent                           (po dodaniu zapisuje tam id wyboru `value`)
+    }
+  - ListRemove { path: StatePath, value: BindRef, select_path: StatePath or absent }   (kind "list_remove")
+  - ListMove { path: StatePath, value: BindRef, delta: i64 }     (kind "list_move")
+  - FlushDebounce                                                (kind "flush_debounce", bez pól)
 ```
+
+**`flush_debounce`** uruchamia od razu każdy `Debounce` panelu, który czeka na swój czas, zamiast po opóźnieniu; `Debounce`, który nie czeka, pozostaje bez zmian. Służy skrótowi zapisu (`Mod+S`): oczekująca zmiana pola idzie do backendu natychmiast, jednym wywołaniem, bez drugiego zapisu po upływie opóźnienia.
+
+**Operacje na liście** (N3, karty notatek i podobne listy w `__ui`). Wartość to `BindRef` `literal`, `bound` albo `record` (§10.6.1); wartość null nic nie robi, tak samo rekord, którego pole `id` rozwiązuje się do null. Dwie mapy, z których każda ma tekstowe pole `id`, są tym samym elementem, gdy ich `id` są równe; wszystkie inne pary porównuje się głęboką równością CBOR. **Id wyboru** elementu to jego `id` (mapa z tekstowym `id`) albo sam element; tę wartość zapisuje `select_path` i tę porównuje `List.selected_path`. Ścieżka bez tablicy liczy się jako pusta tablica.
+- `list_add`: dodaje na koniec, jeśli tego samego elementu jeszcze nie ma; gdy długość przekroczyłaby `max_len`, usuwa najstarsze elementy z początku. Z `select_path` zapisuje tam id wyboru także wtedy, gdy element już był (otwórz i aktywuj kartę).
+- `list_remove`: usuwa każdy ten sam element. Z `select_path`: jeśli wskazywała id wyboru usuwanego elementu, przechodzi na element, który zajął jego miejsce, w przeciwnym razie na poprzedni, a przy pustej tablicy jest usuwana (zamknięcie aktywnej karty).
+- `list_move`: przesuwa pierwszy równy element o `delta` pozycji, z obcięciem do końców tablicy; brak elementu nic nie robi.
+- Kanoniczna kolejność kluczy: `kind, path, value, max_len, select_path` (`list_add`), `kind, path, value, select_path` (`list_remove`), `kind, path, delta, value` (`list_move`); `select_path` pomijane, gdy brak.
+- `path` i `select_path` podlegają regułom zapisu lokalnego (§10.3.1). `Handler::validate` odrzuca `max_len` spoza 1..=256 (`ListMaxLen`) i wartość innego rodzaju niż literal/bound/record (`ListValue`).
 
 **Local handler limits (enforced w validator):**
 - Total recursion depth ≤ 8 (Sequence/Confirm/Conditional/Debounce nesting)
@@ -1062,28 +1311,38 @@ LocalAction (discriminated union, capability-gated):
 - `Sequence` max 8 items; recursive Sequence prohibited (linear chains only - sticky check: a Sequence anywhere in the subtree of an outer Sequence is rejected, including across Confirm/Debounce/Conditional then/else)
 - Cycles are structurally impossible (Handler is an owned tree of `Box` nodes, no shared references), so no runtime cycle detection is needed
 
+**Reguły ścieżek** sprawdza `Handler::validate_paths()` (oraz `LocalAction::validate_paths()` dla pól `local_action`), rekurencyjnie przez Confirm, Debounce, Sequence, Conditional, `Validate.on_invalid` i `FailurePolicy::Custom`. Błędy: `HandlerPathError::{LocalWriteOutsideLocalRoots, IncludeStateOutsideUi, IncludeStateTooMany, OptimisticOpNotAllowed, OptimisticPathReserved}`. Limity rozmiaru zostają w `Handler::validate()`; Core wywołuje obie.
+
 #### 10.3.1 Local handler capability matrix
 
-Addon manifest deklaruje które `LocalAction` variants może deklarować w handlerach (admin approve'uje):
+Manifest addonu deklaruje na poziomie addonu, których wariantów `LocalAction` używa w handlerach. Nazwy to nazwy wire (snake_case):
 
 ```toml
-[panel."cameras".local_capabilities]
+[local_capabilities]
 declarations = [
-  "ShowModal", "HideModal", "ToggleSlot",
-  "SetState", "DeleteState", "Toggle", "Increment",
-  "Navigate", "Focus", "Scroll",
-  "Validate", "Debounce", "Sequence", "Conditional", "Noop",
-  # NOT declared by default; require explicit approval:
-  # "Copy", "Confirm"
+  "show_modal", "hide_modal", "toggle_slot",
+  "set_state", "delete_state", "toggle", "increment",
+  "navigate", "focus", "scroll",
+  "validate", "debounce", "sequence", "conditional", "noop",
+  "list_add", "list_remove", "list_move", "flush_debounce",
+  "confirm",
+  "copy",            # wymaga zgody administratora
 ]
 ```
 
-Variants nie wymienione w manifeście są **forbidden** dla tego panelu. Validator odrzuca PanelShell/SlotContent zawierający fragment z disallowed local action.
+- Nieznana nazwa, duplikat albo inny klucz w tabeli odrzuca manifest.
+- Bez sekcji addon ma wszystkie warianty niewymagające zgody. Z sekcją: tylko wymienione.
+- `confirm` jest dostępny bez zgody (decyzja właściciela N2).
+- `copy` (zapis do schowka) wymaga zgody: deklaracja tworzy wpis `ui.local.copy` w katalogu uprawnień addonu, a zgodą jest wiersz domyślny addonu w macierzy uprawnień (`allow`). Bez zgody wariant jest niedozwolony.
+- Core udostępnia wynik jako `approved_local_capabilities(addon_id) -> HashSet<LocalActionKind>` (brak danych = warianty niewymagające zgody, `copy` zamknięte).
 
-**SetState/DeleteState/Toggle/Increment path restrictions (strict segment[0] check, byte-exact):**
+Warianty spoza zbioru są **forbidden** dla paneli addonu. Validator odrzuca PanelShell/SlotContent zawierający fragment z niedozwoloną akcją lokalną.
+
+**SetState/DeleteState/Toggle/Increment/ListAdd/ListRemove/ListMove path restrictions (strict segment[0] check, byte-exact; także `select_path`):**
 - Allowed: `segments[0] == { kind: "key", value: "__draft" }` - UI scratch (form drafts, modal open flags, expand state)
 - Allowed: `segments[0] == { kind: "key", value: "__optimistic" }` - optimistic state przed backend confirm
-- Forbidden: any other `segments[0]` value (włącznie z addon-domain keys i `__committed`)
+- Allowed: `segments[0] == { kind: "key", value: "__ui" }` - stan widoku należący do klienta (§8.3)
+- Forbidden: any other `segments[0]` value (włącznie z addon-domain keys, `__committed` i `__item`)
 
 Path do `__committed` jest writable **wyłącznie** przez StatePatch od backend (addon). LocalAction modyfikacja → `Error{PathOwnershipViolation}` w validatorze.
 
@@ -1091,6 +1350,7 @@ State convention per panel (recommended; validator enforce'uje tylko reserved ke
 - root key `__draft` - local UI scratch (cleared on PanelClose)
 - root key `__optimistic` - optimistic state (cleared after matching ActionAck arrives)
 - root key `__committed` - authoritative state (mutated by StatePatch from addon backend)
+- root key `__ui` - stan widoku klienta (nie czyszczony przez snapshot/reset; opcjonalnie trwały)
 - root keys `__system`, `__user` - reserved (§8.3)
 - inne root keys - addon custom domain (writable przez StatePatch only)
 
@@ -1126,6 +1386,146 @@ ValueFormat (discriminated union; authoritative schema in catalog §1.3):
   - { kind: "relative" }                                                         ("2 minutes ago")
   - { kind: "plain" }                                                            (no format)
 ```
+
+### 10.5 Templates
+
+`PanelShell.templates` (klucz 8) to rejestr drzew komponentów tworzonych per element:
+
+```
+TemplateDecl:
+  id: tstr                       (unikalny w panelu)
+  root: Component
+```
+
+Odwołują się do niego `List.item_template_id`, `TabItem.content_template_id`, `Table.expanded_row_template_id`, `TableColumn.template_id` (dla `render: "custom_template"`) i `BindSpec::List.item_template_id`. Każde odwołanie musi wskazywać zadeklarowany szablon (`validate_shell`). Wewnątrz szablonu ścieżki zaczynające się od `__item` są względne wobec renderowanego elementu i służą wyłącznie do odczytu; poza szablonem są odrzucane. Limit: 64 szablony na panel.
+
+### 10.6 i18n
+
+```
+BindRef::I18n { kind: "i18n", key: tstr, args: array<I18nArg> or absent }
+I18nArg: { 0: name: tstr, 1: value: BindRef }
+
+I18nTable (PanelShell.i18n, klucz 10):
+  locale: tstr                   (BCP 47; żądany albo wybrany przez Core fallback)
+  texts: map<tstr, tstr>         (kanoniczny porządek kluczy, unikalne klucze, ≤ 4096 wpisów)
+```
+
+- Klucz: `[A-Za-z0-9_.-]{1,128}`; nazwa argumentu: `[a-z0-9_]{1,32}`, unikalna; najwyżej 8 argumentów. Argument jest literałem, ścieżką albo odwołaniem do kolekcji (§10.7, np. licznik w „Kosz {count}”), nigdy kolejną referencją i18n, więc rozwiązanie ma jeden poziom.
+- Tekst używa `{name}` oraz form mnogich `{name|jeden|kilka|wiele}` (liczba form wg reguł języka).
+- Tabelę wypełnia Core z pakietu addonu dla `PanelOpenContext.locale` i nadpisuje to, co przysłał addon. Encoder `BindRef` emituje `args` tylko dla niepustej listy.
+
+#### 10.6.1 `match` i `record`
+
+```
+BindRef::Match  { on: BindRef, kind: "match", cases: array<MatchCase>, otherwise: BindRef }
+MatchCase:      { 0: when: Value, 1: then: BindRef }
+BindRef::Record { kind: "record", fields: array<RecordField> }
+RecordField:    { 0: name: tstr, 1: value: BindRef }
+```
+
+- `match`: wynikiem jest `then` pierwszego przypadku, którego `when` równa się wartości `on`, a gdy żaden nie pasuje - `otherwise`. `when` to null, bool, liczba całkowita albo tekst (1..=16 przypadków, `MATCH_MAX_CASES`, bez powtórzeń); null pasuje także do wartości nieobecnej (ładująca się kolekcja, brak ścieżki), liczby całkowite porównuje się po wartości. `on` nie jest i18n ani kolejnym `match`; `then` i `otherwise` mogą być dowolnym `BindRef`, w tym `match` do głębokości 3 (`MATCH_MAX_DEPTH`). Przykład: etykieta karty według rodzaju - tekst i18n dla „Szukaj” i „Graf”, tytuł notatki z `collection_field`, a dla szkicu (tytuł null) osobny klucz. Także widoczność panelu według aktywnej karty.
+- `record`: mapa `{name: wartość}` złożona przy rozwiązaniu, np. element karty `{id, kind}` dla `list_add`. 1..=16 pól (`RECORD_MAX_FIELDS`), nazwy jak nazwy argumentów i18n, unikalne i nie zaczynające się od `__` (np. `__proto__`; przeglądarka i tak buduje mapę bez prototypu), wartości tylko literal albo bound.
+- Kanoniczna kolejność kluczy: `on, kind, cases, otherwise` oraz `kind, fields`. Argumenty i18n nie przyjmują `match` ani `record`. Walidacja: `BindRef::validate_collection_ref()`; odwołania do kolekcji wewnątrz `match` są zbierane jak każde inne.
+
+**Tabele w pakiecie.** Pakiet niesie `i18n/<locale>.json`: płaski obiekt `{ "klucz": "tekst" }`, najwyżej 4096 wpisów, tekst ≤ 16 384 B, plik ≤ 256 KiB, bez duplikatów kluczy i wartości innych niż tekst; tag locale z małych liter i cyfr (subtagi 1-8 znaków łączone `-`, ≤ 35 B). Core wybiera kolejno dokładny tag, sam język (`pt-br` → `pt`) i `en`, a brakujące klucze uzupełnia z `en.json`. Addon wbudowany z katalogiem `i18n/` musi mieć wszystkie pięć języków dashboardu (`de`, `en`, `es`, `fr`, `pl`) z identycznym zbiorem kluczy, inaczej build się nie powiedzie. Addon zewnętrzny może mieć dowolny podzbiór. Tabele wchodzą do `bundle_hash`, więc zmiana tekstu w addonie wbudowanym wymaga ponownego zatwierdzenia addonu.
+
+### 10.7 List query
+
+`List` (0x0212) ma klucze 7-11: `collection_id`, `query`, `row_height_px`, `selected_path`, `orientation`. Elementy pochodzą dokładnie z jednego źródła: tablicy pod `items_path` albo kolekcji (wtedy `items_path` jest pustą ścieżką).
+
+```
+CollectionQuery:
+  0: conditions: array<QueryCondition>      (≤ 16, łączone AND)
+  1: sort: array<QuerySortKey>              (≤ 4; "id" zawsze dochodzi jako ostatni klucz rozstrzygający)
+  2: text_fields: array<tstr>               (≤ 8; razem z `text`)
+  3: text: BindRef or absent
+  4: sort_presets: array<QuerySortPreset>   (N3; ≤ 8; pomijane gdy puste)
+  5: sort_preset_path: StatePath or absent  (N3; ścieżka `__ui`; razem z `sort_presets`)
+QueryCondition:  { 0: field: tstr, 1: op: QueryOp, 2: value: BindRef }
+QuerySortKey:    { 0: field: tstr, 1: direction: SortDirection }
+QuerySortPreset: { 0: id: tstr ([a-z0-9_-]{1,64}, unikalny), 1: sort: array<QuerySortKey> (1..=4) }
+QueryOp: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "in" | "contains" | "prefix"
+```
+
+**Presety sortowania**: klient stosuje preset, którego `id` jest wartością pod `sort_preset_path` (pisze ją np. menu listy przez `SetState`); gdy wartości brak, jest null albo nie wskazuje presetu, obowiązuje `sort`. Klucz `id` zawsze rozstrzyga remisy. Bez presetów zapytanie ma bajty sprzed N3.
+
+**`List.selected_path`** (klucz 10, ścieżka `__ui`): id zaznaczonego elementu (`id` elementu-mapy albo sam element tekstowy). Klient podświetla ten wiersz; gdy lista ma fokus, ArrowUp / ArrowDown przesuwają zaznaczenie po kolejności wyświetlania (po `query`), a Enter wywołuje `item_click` (`{id, index}`) dla zaznaczonego elementu. Kliknięcie zapisuje ścieżkę przed `item_click`, więc handler może odczytać klikniętą wartość z `selected_path`. Wszystko dzieje się w przeglądarce, bez ramki do addonu.
+
+**`List.orientation`** (klucz 11, `"vertical"` | `"horizontal"`, pomijany gdy brak = pionowa): lista pozioma układa wiersze w rząd, a z `selected_path` jest paskiem kart - kontener ma rolę `tablist` z `aria-orientation="horizontal"`, wiersze rolę `tab`, ArrowLeft / ArrowRight (odwrócone w RTL), Home i End przesuwają zaznaczenie. Karty aktywują się przy zaznaczeniu (automatyczna aktywacja WAI-ARIA): każde przesunięcie zapisuje `selected_path` i od razu wywołuje `item_click`, tak jak kliknięcie, więc otwarty widok zawsze należy do podświetlonej karty; Enter niczego nie dodaje. Lista pionowa bez zmian: strzałki tylko zaznaczają, Enter wywołuje `item_click`. Karta nie zawiera kontrolki osiągalnej Tabem: kontrolki w niej (przycisk zamknięcia) dostają `tabindex=-1` i `aria-hidden`, mysz nadal je klika, a Delete na zaznaczonej karcie klika jej jedyną kontrolkę (karta ma wtedy `aria-keyshortcuts="Delete"`). Lista pozioma nie jest wirtualizowana (`List::validate` odrzuca ją razem z `virtualize`).
+
+**Kontrolka w wierszu.** Kliknięcie przycisku albo innej interaktywnej kontrolki wewnątrz wiersza (np. zamknięcie karty) wywołuje wyłącznie jej własny handler: nie zmienia `selected_path` i nie wywołuje `item_click` listy, w obu orientacjach.
+
+**Odwołania do kolekcji w `BindRef`** (N3):
+
+```
+BindRef::CollectionCount { kind: "collection_count", conditions: array<QueryCondition> or absent, collection_id: tstr }
+BindRef::CollectionField { kind: "collection_field", field: tstr, id_path: StatePath, collection_id: tstr }
+```
+
+- `collection_count`: liczba elementów kolekcji spełniających wszystkie warunki (reguły jak w `CollectionQuery.conditions`, warunek z wartością null wyłączony). Null, dopóki kolekcja się ładuje, więc licznik nie pokazuje częściowej liczby. `conditions` pomijane, gdy puste (liczba wszystkich).
+- `collection_field`: pole najwyższego poziomu `field` elementu kolekcji o `id` równym wartości pod `id_path` (ścieżka `__ui`, w szablonie także `__item`). Null, gdy id nie ma albo element nie jest trzymany. Przykład: tytuł karty z `__ui.tabs` przed odpowiedzią backendu.
+- Kanoniczna kolejność kluczy: `kind, conditions, collection_id` oraz `kind, field, id_path, collection_id`. Walidacja: `BindRef::validate_collection_ref()` (id kolekcji `[a-z0-9_-]{1,64}`, pole 1..64 B, niepusta `id_path`, warunki ≤ 16 z wartościami literal/bound - odwołanie nie zagnieżdża innego odwołania ani i18n). Kolekcja musi być zadeklarowana (`validate_shell`, `RefKind::Collection`).
+
+Wartość warunku zapytania i `text` to literal albo bound (nie i18n ani odwołanie do kolekcji). Warunek, którego wartość rozwiązuje się do null, jest wyłączony. Porównania tekstu, `contains` i `prefix` działają na tekście złożonym tabelą `tentaflow_sdk_spec::fold::FOLD_TABLE` (w przeglądarce `foldTable()` z protocol-wasm): "Żółw" i "zolw" są równe.
+
+### 10.8 Shortcuts
+
+```
+ShortcutDecl (PanelShell.shortcuts, klucz 11):
+  0: chord: tstr                 ("[Mod+][Alt+][Shift+]<klawisz>")
+  1: handler: Handler
+  2: in_editable: bool           (N3; pomijane gdy false)
+```
+
+Skrót domyślnie nie działa, gdy fokus jest w polu edycyjnym (chyba że akord ma `Mod`). `in_editable = true` (N3) sprawia, że akord działa także w polu edycyjnym, np. `Escape` wychodzi z trybu skupienia z `Textarea`. Dozwolone tylko dla akordu, który nie pisze ani nie edytuje tekstu: z `Mod` (bez zmiany zachowania) albo z klawiszem `Escape` lub `F1`-`F12`; inne (`Shift+A`, `Alt+ArrowUp`) `ShortcutDecl::validate` odrzuca (`ChordError::TypesInEditable`, w Core `shortcut_chord`). Klient wywołuje `preventDefault` tylko wtedy, gdy handler coś zrobił (np. przełączenie zmieniło stan); inaczej klawisz zachowuje domyślne działanie pola.
+
+`Mod` to Ctrl na Windows/Linux i Cmd na macOS. Klawisz: `A`-`Z`, `0`-`9` albo nazwa (`Enter`, `Escape`, `Space`, `Tab`, `Backspace`, `Delete`, strzałki, `Home`, `End`, `PageUp`, `PageDown`, `Slash`, `Comma`, `Period`, `BracketLeft`, `BracketRight`, `Backslash` (N3), `F1`-`F12`). Bez modyfikatora wolno użyć tylko `Escape` i `F1`-`F12`. Akordy dashboardu i przeglądarki (`RESERVED_CHORDS`, np. `Mod+K`) są odrzucane. Limit: 32 skróty na panel, bez powtórzeń. Handler podlega tym samym regułom co handler komponentu.
+
+### 10.9 Walidacja drzewa
+
+`tentaflow_sdk_spec::protocol::ui::walk` przechodzi drzewo według rejestru schematu (`ALL_COMPONENTS`, `ALL_INLINE_STRUCTS`, `ALL_TAGGED_UNIONS`) i odwiedza każdy handler zdarzenia, pola `Inline<Handler>` i `Inline<LocalAction>` (np. `SidebarItem.local_action`, `BreadcrumbItem.local_action`), ścieżki stanu z ich użyciem (`PathUse`), `BindRef`, odwołania do szablonów i kolekcji oraz akcje z pól `*action_id`.
+
+- `walk_component(root, in_template, &mut visitor)` / `walk_handler` - trait `TreeVisitor` z pustymi domyślnymi metodami.
+- `walk_shell(&PanelShell, &mut visitor)` (N3) - cała powłoka w jednym przejściu i w kolejności czytania przez Core: layout, statyczne fragmenty slotów, szablony (`__item` dozwolone), handlery skrótów, źródła kolekcji pochodnych, paleta (handlery źródeł i sekcji backendu jak treść szablonu, akcja sekcji backendu przez `declared_action` na torze `latest`). Odwołania `collection_count`/`collection_field` zgłasza jako `RefKind::Collection`, a ich ścieżki jako `PathUse::Read`; operacje na liście zgłaszają `path`/`select_path` jako `PathUse::LocalWrite`.
+- `validate_tree(root, TreeScope)` - limity §9 (głębokość 64, 1000 komponentów), znane tagi i pola, unikalne id rodzeństwa w jednej liście dzieci, `Handler::validate` i `validate_paths`, `__item` tylko do odczytu i tylko w szablonie, reguły `List` między polami (dekodowanie typowane z `List::validate`: jedno źródło elementów, limity `CollectionQuery` i presety sortowania, `selected_path` i `sort_preset_path` pod `__ui`) - także dla drzewa złożonego wprost z pól wire. Zwraca `TreeReport` (akcje backendowe z torem, użyte warianty LocalAction, klucze i18n, odwołania).
+- `validate_shell(&PanelShell)` - dodatkowo `UiDecl`, deklaracje kolekcji (źródło kolekcji pochodnej) i szablonów, skróty, `PaletteDecl::validate` oraz rozwiązywanie odwołań; drzewa i handlery przez `walk_shell`.
+
+*Stan implementacji (P0)*: funkcje są w spec crate; Core zaczyna ich używać w P1a.
+
+### 10.10 Palette
+
+Wkład otwartego panelu do palety poleceń dashboardu (`Mod+K`, paleta należy do dashboardu, nie do panelu):
+
+```
+PaletteDecl (PanelShell.palette, klucz 12):
+  0: sources: array<PaletteSource>          (≤ 8)
+  1: commands: array<PaletteCommand>        (≤ 64)
+  2: backend: PaletteBackend or absent
+
+PaletteSource:
+  0: id: tstr                    ([a-z0-9_-]{1,64}, unikalny wśród źródeł i komend)
+  1: label: BindRef              (nagłówek sekcji, typowo i18n)
+  2: collection_id: tstr         (zadeklarowana kolekcja)
+  3: title_field: tstr
+  4: subtitle_field: tstr or absent
+  5: conditions: array<QueryCondition>      (literal/bound; np. trashed eq false)
+  6: handler: Handler            (uruchamiany z `__item` = wybrany element)
+
+PaletteCommand: { 0: id: tstr, 1: label: BindRef, 2: handler: Handler }   (bez `__item`)
+
+PaletteBackend:
+  0: label: BindRef
+  1: action_id: tstr             (wysyłana na torze "latest" z params {"query": tekst})
+  2: results_path: StatePath     (ścieżka pisana przez addon; nie `__ui`, `__item`, `__system`, `__user`)
+  3: min_query_chars: u32        (0..=32; krótszy tekst nie wysyła akcji)
+  4: handler: Handler            (uruchamiany z `__item` = wybrany wynik)
+```
+
+- Źródła: klient dopasowuje wpisany tekst (złożony jak `CollectionQuery.text`) do `title_field` i `subtitle_field` elementów spełniających `conditions`; wybór uruchamia `handler`, w którym ścieżki `__item` wskazują wybrany element (handler jest walidowany jak treść szablonu). Elementy idą od najnowszego po polu `updated_at` (malejąco, element bez pola na końcu): w tej kolejności pusty tekst pokazuje pierwsze elementy i w niej rozstrzygane są remisy dopasowania.
+- Sekcja backendu: odpowiedź addonu to `StatePatch` pod `results_path` z wartością `{"query": tstr, "items": [{"id", "title", "subtitle"?}, ...]}` (≤ 50, `PALETTE_MAX_RESULTS`). Klient wysyła i porównuje tekst przycięty (trim) i obcięty do 256 znaków (punktów kodowych); addon odpowiada `query` w tej samej postaci. Klient pokazuje wyniki tylko, gdy `query` równa się bieżącemu tekstowi, więc spóźniona odpowiedź na starszy tekst się nie pojawi. Addon odpowiada na każde zapytanie, także przy błędzie (`{"query", "items": []}`). Ponieważ `ActionAck` przychodzi po komunikatach wywołania (§6.5), ack bez odpowiedzi dla bieżącego tekstu klient traktuje jako pustą listę, a nieudana akcja kończy sekcję błędem od razu, bez czekania na limit 10 s. Akcja jest zgłaszana przez `walk_shell` jako akcja zadeklarowana na torze `latest`.
+- Walidacja: `PaletteDecl::validate` (limity, id, pola, warunki, `results_path`, `action_id`), a etykiety, handlery i odwołania do kolekcji przez `validate_shell`.
+
+*Stan implementacji*: spec, wire i walidacja (N3 P1); Core dopuszcza akcje powłoki, w tym sekcji backendu palety, z jednego `walk_shell` (N3 P2); paleta dashboardu i dostawca panelu - P3c.
 
 ## 11. Action flow - pełny round-trip przykład
 
@@ -1194,6 +1594,11 @@ User klika "Zapisz" w formularzu dodawania kamery:
 - Hard requirement: klient i serwer muszą się zgadzać dokładnie. v2 nie rozmawia z v1. Connection rejected z `ProtocolReject{ supported:[1] }`.
 - **Brak forward compatibility w fields:** SDK starszej wersji widzący nieznane pole → reject całej wiadomości (strict). Ewolucja przez bump `protocol_version`.
 - Component catalog ma osobny `catalog_version: u32` - bumped niezależnie od protocol_version (ale rzadko). Negocjowane w `ProtocolHello.capabilities_requested`.
+
+**Zgodność rozszerzeń N2** (bez zmiany `protocol_version`):
+- Nowe pola są pomijane na wire, gdy są puste (`Handler.include_state`, `BindRef.args`, klucze 7-11 `PanelShell`, `PanelOpenContext.collection_cursors` i `ui_state`, `List` 7-11, `Split.size_path`, `TableColumn.template_id`), więc wiadomość, która ich nie używa, ma bajty identyczne jak wcześniej.
+- Handler z `include_state` jest odrzucany przez starszy Core (ścisły decoder handlera nie zna klucza). Tak samo `BindRef::I18n`, nowe klucze `List`/`Split` i `CollectionDelta` (nieznany tag 0x0124). Addon używający tych pól wymaga Core z N2.
+- `PanelShell` i `PanelOpenContext` mają pochodne dekodery map, które pomijają nieznane klucze: starszy dekoder przyjmie powłokę z kluczami 7-11 i je zgubi (bez szablonów, kolekcji, i18n i skrótów), a starszy addon zignoruje `collection_cursors` i `ui_state`. `BindRef` `match`/`record` i `List.orientation` są odrzucane przez starszy ścisły dekoder; addon, który ich używa, wymaga Core z N3.
 
 ## 13. Bezpieczeństwo
 
@@ -1272,7 +1677,7 @@ Auditable:
 
 ### 13.7 Resource limits
 
-- WASM addon: fuel limit (200M default) + epoch interrupt (1s preemption) + memory cap (256 MB).
+- WASM addon: fuel limit (1G default per call) + epoch interrupt (1s preemption) + memory cap (256 MB).
 - Per-addon max concurrent panels open: 8.
 - Per-session max addons concurrently running: 32.
 - Per-connection global limits w `ServerLimits` (advertised w `ProtocolWelcome`).
@@ -1280,6 +1685,8 @@ Auditable:
 ## 14. Reconnect, resume i recovery - unified model
 
 Jeden spójny model recovery z 3 trybami w zależności od dostępnego state w core.
+
+**Stan implementacji (N1, kanał UI dashboardu)**: z trzech trybów działa wyłącznie Tier C. Core nie ma bufora powtórek ani TTL sesji UI. Po rozłączeniu sesja połączenia jest usuwana od razu: kolejka zamknięta, panele zamknięte, stan ulotny zwolniony, czekające zadania torów porzucone bez odpowiedzi, trwające oznaczone jako wyparte, a związane strumienie zakończone. Nowe połączenie zaczyna `msg_id` od 1, a przeglądarka robi resynchronizację każdego otwartego panelu (`PanelOpen`, nowa epoka; §6.5.2). Akcje w locie nie są odtwarzane. Przeglądarka nie wysyła akcji bez połączenia, tylko pokazuje toast `addon.action_not_sent`. Opis Tierów A/B poniżej to projekt, nie zachowanie kodu.
 
 ### 14.1 Session state retention
 
@@ -1391,6 +1798,7 @@ ErrorCode (u16):
 0x1204 PanelNotReady
 0x1205 RevisionMismatch
 0x1206 SnapshotRequired
+0x1207 ActionSuperseded                (ActionAck rejected: nowsze wywołanie tej samej akcji z tego połączenia na torze latest/stream; §6.5.1)
 
 # Sandbox (0x1300–0x13FF)
 0x1301 SlotOwnershipViolation
@@ -1438,6 +1846,8 @@ ErrorCode (u16):
 ```
 
 Klient renderuje user-friendly message z lokalizacji (i18n key per error code). `message` w wire jest dla developer/log.
+
+Kody używane przez kanał UI dashboardu (N1): `UnknownPanel` (PanelOpen do niedostępnego addonu, akcja do nieotwartego panelu), `StalePanelEpoch`, `UnknownAction`, `ActionSuperseded` (w `ActionAck { rejected }`), `RateLimited` (`PanelError` przy pełnym torze, 32 torach albo 16 panelach połączenia; akcja dostaje wtedy status `rate_limited` z `retry_after_ms`), `InternalError` (błąd handlera albo otwarcia panelu), `AddonTimeout` (N2: akcja przerwana po limicie toru, `ActionAck { error }`, §6.5.1; tylko desktop).
 
 ## 17. Multi-language SDK obligations
 

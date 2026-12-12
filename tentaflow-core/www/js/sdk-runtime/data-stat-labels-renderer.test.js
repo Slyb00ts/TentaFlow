@@ -513,6 +513,39 @@ test('Chip selectable + selected BindRef → atrybut active reaktywny', () => {
   assertEq(el.querySelector('.tf-chip').classList.contains('active'), false);
 });
 
+test('Chip with a selected state sends the target state on click, and a quick second click the opposite', () => {
+  setup();
+  const store = makeStore();
+  store.applySnapshot({ entries: [{ path: PATH('recent'), value: false }], state_revision: 0, truncated: false });
+  const emitted = [];
+  let intent = 0;
+  // Mirrors addon-app: params = {...handler.params, ...detail}; edits are
+  // written into the store before the action goes out.
+  const dispatcher = {
+    emit({ handler, dom_event }) {
+      emitted.push({ action_id: handler.action_id, params: { ...(handler.params || {}), ...dom_event.detail } });
+      intent += 1;
+      for (const { path, value } of dom_event.__tfBoundEdits || []) store.setLocalEdit(path, value, BigInt(intent));
+    },
+  };
+  const engine = new ComponentRenderer({ store, eventDispatcher: dispatcher, locale: 'en-US' });
+  const el = engine.render(comp(CHIP_TAG, [
+    [0, 'soft'], [1, 'neutral'],
+    [2, { kind: 'literal', value: 'Recent' }],
+    [5, { kind: 'bound', path: PATH('recent') }],
+    [6, false],
+  ], { handlers: [['click', { kind: 'backend', action_id: 'search_recent_toggle', params: { scope: 'all' } }]] }));
+  mount(el);
+  el.click();
+  el.click();
+  assertEq(emitted, [
+    { action_id: 'search_recent_toggle', params: { scope: 'all', selected: true } },
+    { action_id: 'search_recent_toggle', params: { scope: 'all', selected: false } },
+  ], 'one action per click, each carrying the state it asks for');
+  assertEq(store.read(PATH('recent')), false);
+  assertEq(el.hasAttribute('active'), false);
+});
+
 test('Chip icon + avatar mutually exclusive throws', () => {
   setup();
   const engine = makeEngine();

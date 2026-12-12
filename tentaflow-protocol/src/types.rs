@@ -446,6 +446,7 @@ pub enum MeetingEventPayload {
         /// Unix epoch ms momentu capture po stronie strony.
         ts_ms: u64,
         /// JPEG bytes (q≈0.6, max ~320px szerokości).
+        #[serde(with = "serde_bytes")]
         jpeg: Vec<u8>,
     },
     /// Atrybuty rozpoznane z klatki wideo uczestnika (emocje + wiek + płeć).
@@ -809,6 +810,7 @@ pub struct CompletionPayload {
     /// Jeśli podane, Router najpierw przetworzy przez STT (transkrypcja)
     /// i speaker identification, a następnie wyśle do LLM.
     /// Audio powinno być w formacie WAV.
+    #[serde(default, with = "serde_bytes")]
     pub audio_input: Option<Vec<u8>>,
 
     /// Prefix Cache ID dla KV cache reuse.
@@ -970,9 +972,11 @@ pub enum ImageOperation {
         model: String,
 
         /// Oryginalny obraz (PNG, base64 lub raw bytes)
+        #[serde(with = "serde_bytes")]
         image: Vec<u8>,
 
         /// Maska (opcjonalna, PNG, przezroczystość = obszar do edycji)
+        #[serde(default, with = "serde_bytes")]
         mask: Option<Vec<u8>>,
 
         /// Prompt opisujący zmiany
@@ -991,6 +995,7 @@ pub enum ImageOperation {
         model: String,
 
         /// Oryginalny obraz
+        #[serde(with = "serde_bytes")]
         image: Vec<u8>,
 
         /// Liczba wariantów
@@ -1057,6 +1062,7 @@ pub enum AudioOperation {
         model: String,
 
         /// Audio data (raw bytes - MP3, WAV, M4A, etc.)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Język (ISO-639-1, np. "en", "pl", "de")
@@ -1132,7 +1138,7 @@ pub enum AudioOperation {
 
         /// Próbki audio do rejestracji (raw bytes - WAV, MP3, etc.)
         /// Zalecane: 3-5 próbek po min. 3 sekundy każda
-        audio_samples: Vec<Vec<u8>>,
+        audio_samples: Vec<serde_bytes::ByteBuf>,
 
         /// Metadata mówcy (key-value pairs: department, role, etc.)
         metadata: Vec<(String, String)>,
@@ -1146,7 +1152,7 @@ pub enum AudioOperation {
         speaker_id: String,
 
         /// Nowe próbki audio do dodania
-        audio_samples: Vec<Vec<u8>>,
+        audio_samples: Vec<serde_bytes::ByteBuf>,
     },
 
     /// Usuwa mówcę z bazy głosów.
@@ -1177,6 +1183,7 @@ pub enum AudioOperation {
     /// Zwraca najbliższego mówcę jeśli similarity >= threshold.
     SpeakerIdentify {
         /// Audio do identyfikacji (raw bytes)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Próg similarity (0.0-1.0, domyślnie 0.75)
@@ -1193,6 +1200,7 @@ pub enum AudioOperation {
         speaker_id: String,
 
         /// Audio do weryfikacji (raw bytes)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Próg similarity (0.0-1.0, domyślnie 0.75)
@@ -1215,6 +1223,7 @@ pub enum AudioOperation {
     /// - similarity < 0.60: LOW confidence, treat as unknown
     SpeakerIdentifyWithConfidence {
         /// Audio do identyfikacji (raw bytes)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Próg dla HIGH confidence (domyślnie 0.85)
@@ -1237,6 +1246,7 @@ pub enum AudioOperation {
         speaker_id: String,
 
         /// Audio z oryginalnej identyfikacji (do dodania jako próbka)
+        #[serde(default, with = "serde_bytes")]
         audio_data: Option<Vec<u8>>,
 
         /// Czy dodać próbkę do bazy mówcy (continuous learning)
@@ -1283,6 +1293,7 @@ pub enum AudioOperation {
     /// ```
     WakeWordDetect {
         /// Audio do analizy (raw bytes - WAV, PCM)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Lista wake words do wykrywania (domyślnie ["Jarvis"])
@@ -1342,6 +1353,7 @@ pub enum AudioOperation {
     /// Chunk audio dla streaming wake word detection.
     WakeWordStreamChunk {
         /// Audio chunk (raw PCM bytes)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Timestamp chunka (ms od początku streamu)
@@ -1387,6 +1399,7 @@ pub enum AudioOperation {
         session_id: String,
 
         /// Audio chunk (raw PCM 16kHz mono)
+        #[serde(with = "serde_bytes")]
         audio_data: Vec<u8>,
 
         /// Timestamp chunka (ms od początku streamu)
@@ -1777,7 +1790,10 @@ pub enum CameraCvResult {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum BrowserResult {
     /// Surowy PNG (bajty). Rozmiar ograniczony framingiem CBOR (16 MiB).
-    Screenshot { png: Vec<u8> },
+    Screenshot {
+        #[serde(with = "serde_bytes")]
+        png: Vec<u8>,
+    },
     /// `outerHTML` dokumentu.
     Dom { html: String },
     /// Błąd po stronie bota - np. brak aktywnej strony albo timeout CDP.
@@ -2013,7 +2029,7 @@ pub struct DetectedToolExecutionResult {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ImageResult {
     /// Wygenerowane obrazy (PNG/JPEG bytes)
-    pub images: Vec<Vec<u8>>,
+    pub images: Vec<serde_bytes::ByteBuf>,
 
     /// Nazwa użytego modelu
     pub model: String,
@@ -2032,7 +2048,7 @@ pub struct AudioResult {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub enum AudioResultData {
     /// Audio bytes (MP3, WAV, etc.) - dla TTS
-    Audio(Vec<u8>),
+    Audio(#[serde(with = "serde_bytes")] Vec<u8>),
 
     /// Transcribed text - dla STT
     Text(String),
@@ -2215,6 +2231,7 @@ pub enum AudioResultData {
 
         /// Audio po wake word (jeśli return_audio_after=true)
         /// Może być użyte bezpośrednio do STT
+        #[serde(default, with = "serde_bytes")]
         audio_after: Option<Vec<u8>>,
 
         /// Długość audio po wake word (ms)
@@ -2266,6 +2283,7 @@ pub enum AudioResultData {
         timestamp_ms: u64,
 
         /// Audio po wake word (do dalszego przetwarzania)
+        #[serde(default, with = "serde_bytes")]
         audio_after: Option<Vec<u8>>,
     },
 
@@ -3046,11 +3064,11 @@ pub enum StreamChunkType {
 
     /// Audio chunk (dla TTS w streaming mode)
     /// Kolejne fragmenty audio
-    AudioChunk(Vec<u8>),
+    AudioChunk(#[serde(with = "serde_bytes")] Vec<u8>),
 
     /// Image chunk (dla image generation w streaming mode)
     /// Progresywne JPEG lub fragmenty obrazu
-    ImageChunk(Vec<u8>),
+    ImageChunk(#[serde(with = "serde_bytes")] Vec<u8>),
 
     /// Intent Analyzer info (wysyłane przed tekstem, opcjonalne)
     /// Zawiera wyniki analizy intencji i wykryte narzędzia

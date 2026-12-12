@@ -4,8 +4,6 @@
 //       Narzedzia LLM i flow blocki zwracaja znormalizowany JSON bez cache.
 // =============================================================================
 
-use std::collections::HashMap;
-
 use tentaflow_addon_sdk::prelude::*;
 
 const BASE_API: &str = "https://wl-api.mf.gov.pl/api/search";
@@ -42,21 +40,20 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
-            return write_response(
+            return write_json_response(
                 out_ptr,
                 out_cap,
                 out_len_ptr,
-                &json!({"ok": false, "error": format!("Niepoprawny request JSON: {}", e)}),
+                &json!({"ok": false, "error": format!("Niepoprawny request: {}", e)}),
             );
         }
     };
 
-    let tool_name = request.get("tool").and_then(Value::as_str).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
     let result = if let Some(block_type) = tool_name.strip_prefix("block.") {
         handle_flow_block(block_type, &params)
     } else {
@@ -69,7 +66,7 @@ pub extern "C" fn on_request(
         }
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 fn handle_lookup_by_nip(params: &Value) -> Value {
@@ -217,22 +214,28 @@ fn lookup_single(kind: &str, identifier: &str, date: &str) -> Value {
 }
 
 fn request_json(url: &str) -> Result<Value, String> {
-    let mut headers = HashMap::new();
-    headers.insert("Accept".to_string(), "application/json".to_string());
-    headers.insert(
-        "User-Agent".to_string(),
-        "TentaFlow-Company-Lookup-Addon/1.0".to_string(),
-    );
-    let response = http_send(&HttpRequest {
-        method: "GET".to_string(),
+    let header = |name: &str, value: &str| HttpHeader {
+        name: name.to_string(),
+        value: value.to_string(),
+    };
+    let response = http_send(&HttpRequestInput {
+        method: HttpMethod::Get,
         url: url.to_string(),
-        headers,
+        headers: vec![
+            header("Accept", "application/json"),
+            header("User-Agent", "TentaFlow-Company-Lookup-Addon/1.0"),
+        ],
         body: None,
-    })?;
+        timeout_ms: None,
+    })
+    .map_err(|e| e.to_string())?;
+    if let Some(error) = response.error {
+        return Err(error);
+    }
     if response.status < 200 || response.status >= 300 {
         return Err(format!("API MF zwróciło HTTP {}", response.status));
     }
-    serde_json::from_str(&response.body)
+    serde_json::from_slice(&response.body)
         .map_err(|e| format!("API MF zwróciło niepoprawny JSON: {}", e))
 }
 
@@ -432,21 +435,6 @@ fn error(message: impl Into<String>) -> Value {
     json!({"ok": false, "error": message.into(), "cached": false})
 }
 
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz company-lookup");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
-}
 
 #[cfg(test)]
 mod tests {

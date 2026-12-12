@@ -38,7 +38,7 @@ pub fn validate_local_source(vendor: &str, url: &str) -> Result<()> {
 pub struct LocalCameraDevice {
     pub device_path: String,
     pub label: String,
-    pub vendor: String,
+    pub vendor: tentaflow_sdk_spec::CameraVendor,
 }
 
 /// Enumerate locally attached camera devices.
@@ -96,7 +96,7 @@ fn list_v4l2_devices() -> Vec<LocalCameraDevice> {
             LocalCameraDevice {
                 device_path: format!("/dev/video{index}"),
                 label,
-                vendor: "v4l2".to_string(),
+                vendor: tentaflow_sdk_spec::CameraVendor::V4l2,
             },
         ));
     }

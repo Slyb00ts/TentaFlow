@@ -216,7 +216,14 @@ impl RobotAction {
     /// allowlist via the shared `from_kind_params`.
     pub fn from_wire(wire: &tentaflow_sdk_spec::RobotActionWire) -> Option<RobotAction> {
         Self::from_kind_params(
-            &wire.kind, wire.vx, wire.vy, wire.vyaw, wire.p1, wire.p2, wire.p3, wire.p4,
+            wire.kind.as_str(),
+            wire.vx,
+            wire.vy,
+            wire.vyaw,
+            wire.p1,
+            wire.p2,
+            wire.p3,
+            wire.p4,
         )
     }
 
@@ -463,7 +470,7 @@ pub enum Go2Call {
         tool: String,
         params: serde_json::Value,
     },
-    /// Flow block invocation: `addon_manager.invoke_block(addon_id, block_type, params_bytes, ...)`.
+    /// Flow block invocation: `addon_manager.invoke_block(addon_id, block_type, &params, ...)`.
     Block {
         block_type: String,
         params: serde_json::Value,
@@ -793,12 +800,10 @@ fn run_go2_call(
             None => addon_manager.call_tool_system(addon_id, tool, params.clone()),
         },
         Go2Call::Block { block_type, params } => {
-            let bytes = serde_json::to_vec(params)
-                .map_err(|e| anyhow::anyhow!("encode block params: {e}"))?;
-            let raw = addon_manager.invoke_block(
+            addon_manager.invoke_block(
                 addon_id,
                 block_type,
-                &bytes,
+                params,
                 actor.map(str::to_string),
                 None,
                 ROBOT_BLOCK_FUEL,
@@ -808,9 +813,7 @@ fn run_go2_call(
                 Some(crate::flow_engine::dispatchers::ParentRun::unrecorded(
                     crate::flow_engine::dispatcher::FlowOrigin::Mesh,
                 )),
-            )?;
-            serde_json::from_slice::<serde_json::Value>(&raw)
-                .map_err(|e| anyhow::anyhow!("decode block result: {e}"))
+            )
         }
     }
 }
@@ -860,6 +863,17 @@ fn robot_call_inband_error(json: &serde_json::Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ABI enum and the allowlist are separate lists of names; a kind the
+    /// allowlist does not know would be refused at the owner as malformed.
+    #[test]
+    fn every_abi_action_kind_is_on_the_allowlist() {
+        for variant in tentaflow_sdk_spec::RobotActionKind::META.variants {
+            let kind = tentaflow_sdk_spec::RobotActionKind::from_number(variant.number).unwrap();
+            let wire = tentaflow_sdk_spec::RobotActionWire::simple(kind);
+            assert!(RobotAction::from_wire(&wire).is_some(), "{}", variant.name);
+        }
+    }
 
     fn move_req(id: &str, vx: f64, issued: u64, expires: u64) -> RobotControlRequest {
         RobotControlRequest {
@@ -913,8 +927,14 @@ mod tests {
         );
         assert!(!RobotAction::ObstacleAvoidOn.is_read_only());
         // Gesture reactions move the robot on their own once enabled → robot.command.
-        assert_eq!(RobotAction::GesturesOn.required_permission(), "robot.command");
-        assert_eq!(RobotAction::GesturesOff.required_permission(), "robot.command");
+        assert_eq!(
+            RobotAction::GesturesOn.required_permission(),
+            "robot.command"
+        );
+        assert_eq!(
+            RobotAction::GesturesOff.required_permission(),
+            "robot.command"
+        );
         assert!(!RobotAction::GesturesOn.is_read_only());
     }
 

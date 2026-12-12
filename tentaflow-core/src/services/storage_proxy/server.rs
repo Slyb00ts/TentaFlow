@@ -7,16 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
-use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 use tentaflow_protocol::mesh::{
     StorageProxyRequestKind, StorageProxyRequestPayload, StorageProxyResponseKind,
-    StorageProxyResponsePayload, StorageValueWire,
+    StorageProxyResponsePayload,
 };
 
 use crate::addon::storage_sql_exec::{exec_for_addon, query_for_addon, query_one_for_addon};
 use crate::db::{repository, DbPool};
 use crate::mesh::iroh_manager::IrohMeshManager;
+use crate::services::storage_proxy::{sql_to_wire, wire_to_json};
 
 const MAX_BLOB_PROXY_CHUNK_BYTES: u32 = 1024 * 1024;
 
@@ -79,14 +79,19 @@ fn execute_request_with_blob_root(
             }
             match payload.kind {
                 StorageProxyRequestKind::SqlExec { query, params } => {
-                    let params = params.into_iter().map(wire_to_json).collect::<Vec<_>>();
-                    match exec_for_addon(
-                        &payload.org_id,
-                        &payload.addon_id,
-                        &query,
-                        &params,
-                        payload.actor_user_id,
-                    ) {
+                    match params
+                        .into_iter()
+                        .map(wire_to_json)
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|params| {
+                            exec_for_addon(
+                                &payload.org_id,
+                                &payload.addon_id,
+                                &query,
+                                &params,
+                                payload.actor_user_id,
+                            )
+                        }) {
                         Ok((rows_affected, last_insert_id)) => StorageProxyResponseKind::SqlExec {
                             rows_affected,
                             last_insert_id,
@@ -103,20 +108,43 @@ fn execute_request_with_blob_root(
                     one,
                     limit,
                 } => {
-                    let params = params.into_iter().map(wire_to_json).collect::<Vec<_>>();
-                    let result = if one {
-                        query_one_for_addon(&payload.org_id, &payload.addon_id, &query, &params)
-                    } else {
-                        query_for_addon(
-                            &payload.org_id,
-                            &payload.addon_id,
-                            &query,
-                            &params,
-                            limit.map(|v| v as usize),
-                        )
-                    };
+                    let result = params
+                        .into_iter()
+                        .map(wire_to_json)
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|params| {
+                            if one {
+                                query_one_for_addon(
+                                    &payload.org_id,
+                                    &payload.addon_id,
+                                    &query,
+                                    &params,
+                                )
+                                .map(|out| StorageProxyResponseKind::SqlOne {
+                                    row: out
+                                        .row
+                                        .map(|row| row.into_iter().map(sql_to_wire).collect()),
+                                })
+                            } else {
+                                query_for_addon(
+                                    &payload.org_id,
+                                    &payload.addon_id,
+                                    &query,
+                                    &params,
+                                    limit.map(|v| v as usize),
+                                )
+                                .map(|out| StorageProxyResponseKind::SqlRows {
+                                    columns: out.columns,
+                                    rows: out
+                                        .rows
+                                        .into_iter()
+                                        .map(|row| row.into_iter().map(sql_to_wire).collect())
+                                        .collect(),
+                                })
+                            }
+                        });
                     match result {
-                        Ok(value) => sql_json_to_response(value, one),
+                        Ok(reply) => reply,
                         Err(e) => StorageProxyResponseKind::Error {
                             code: e.kind().to_string(),
                             message: e.to_string(),
@@ -312,45 +340,6 @@ fn validate_proxy_access(
         "node {from_node_id} cannot use {node_action}: {}",
         node_decision.reason
     ))
-}
-
-fn sql_json_to_response(value: JsonValue, one: bool) -> StorageProxyResponseKind {
-    if one {
-        let row = value
-            .get("row")
-            .and_then(|row| row.as_array())
-            .map(|row| row.iter().map(json_to_wire).collect::<Vec<_>>());
-        return StorageProxyResponseKind::SqlOne { row };
-    }
-    let columns = value
-        .get("columns")
-        .and_then(|v| v.as_array())
-        .map(|columns| {
-            columns
-                .iter()
-                .filter_map(|column| column.as_str().map(str::to_string))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let rows = value
-        .get("rows")
-        .and_then(|v| v.as_array())
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row.as_array())
-                .map(|row| row.iter().map(json_to_wire).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    StorageProxyResponseKind::SqlRows { columns, rows }
-}
-
-fn json_to_wire(value: &JsonValue) -> StorageValueWire {
-    crate::services::storage_proxy::json_to_wire(value)
-}
-
-fn wire_to_json(value: StorageValueWire) -> JsonValue {
-    crate::services::storage_proxy::wire_to_json(value)
 }
 
 fn kv_get(

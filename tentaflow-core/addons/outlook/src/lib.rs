@@ -239,44 +239,11 @@ pub extern "C" fn on_start() -> i32 {
         ]
     });
 
-    if let Err(e) = publish_event("addon.subscribe", subscriptions) {
+    if let Err(e) = json_to_value(&subscriptions)
+        .map_err(|e| e.to_string())
+        .and_then(|payload| publish_event("addon.subscribe", payload))
+    {
         log::warn(&format!("Nie udalo sie zasubskrybowac eventow: {}", e));
-    }
-
-    // -------------------------------------------------------------------------
-    // Panel UI - status addonu
-    // -------------------------------------------------------------------------
-
-    let panel = json!({
-        "type": "column",
-        "children": [
-            {
-                "type": "text",
-                "props": {
-                    "content": "Microsoft Outlook",
-                    "variant": "heading",
-                    "size": "lg"
-                }
-            },
-            {
-                "type": "text",
-                "props": {
-                    "content": "Status: aktywny",
-                    "color": "green"
-                }
-            },
-            {
-                "type": "button",
-                "props": {
-                    "label": "Zaloguj do Microsoft",
-                    "action_id": "outlook_oauth_login"
-                }
-            }
-        ]
-    });
-
-    if let Err(e) = render_panel("outlook_main", panel) {
-        log::warn(&format!("Blad renderowania panelu UI: {}", e));
     }
 
     log::info("Outlook addon: uruchomiony pomyslnie");
@@ -295,7 +262,10 @@ pub extern "C" fn on_stop() -> i32 {
         "events": []
     });
 
-    if let Err(e) = publish_event("addon.unsubscribe", unsubscribe) {
+    if let Err(e) = json_to_value(&unsubscribe)
+        .map_err(|e| e.to_string())
+        .and_then(|payload| publish_event("addon.unsubscribe", payload))
+    {
         log::warn(&format!("Blad anulowania subskrypcji eventow: {}", e));
     }
 
@@ -311,22 +281,21 @@ pub extern "C" fn on_stop() -> i32 {
 /// Obsluguje eventy: mail_received (powiadomienia o nowych mailach).
 #[no_mangle]
 pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
-    let event_json = tentaflow_addon_sdk::read_string(event_ptr, event_len);
-
-    let event: Value = match serde_json::from_str(&event_json) {
-        Ok(v) => v,
+    let event = match read_event_delivery(event_ptr, event_len) {
+        Ok(event) => event,
         Err(e) => {
-            log::error(&format!("Blad parsowania eventu: {}", e));
+            log::error(&format!("Blad dekodowania eventu: {}", e));
             return 1;
         }
     };
-
-    let event_type = event
-        .get("event_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-
-    let payload = event.get("payload").cloned().unwrap_or(json!({}));
+    let event_type = event.event_type.as_str();
+    let payload = match value_to_json(&event.payload) {
+        Ok(payload) => payload,
+        Err(e) => {
+            log::error(&format!("Event '{}' bez postaci JSON: {}", event_type, e));
+            return 1;
+        }
+    };
 
     match event_type {
         "mail_received" => handle_mail_received(&payload),
@@ -350,21 +319,16 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = tentaflow_addon_sdk::read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("Błąd parsowania requestu: {}", e)});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request
-        .get("tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
 
     // Dispatchuj po nazwie narzedzia
     let result = match tool_name {
@@ -378,7 +342,7 @@ pub extern "C" fn on_request(
         _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -460,21 +424,15 @@ fn refresh_oauth_token() -> Result<String, Value> {
         client_id, client_secret, refresh_token
     );
 
-    let request = HttpRequest {
-        method: "POST".to_string(),
+    let request = HttpRequestInput {
+        method: HttpMethod::Post,
         url: token_url,
-        headers: {
-            let mut h = std::collections::HashMap::new();
-            h.insert(
-                "Content-Type".to_string(),
-                "application/x-www-form-urlencoded".to_string(),
-            );
-            h
-        },
-        body: Some(body),
+        headers: vec![header("Content-Type", "application/x-www-form-urlencoded")],
+        body: Some(body.into_bytes()),
+        timeout_ms: None,
     };
 
-    let response = match http_send(&request) {
+    let response = match send_text(&request) {
         Ok(r) => r,
         Err(e) => {
             return Err(json!({
@@ -538,9 +496,33 @@ fn refresh_oauth_token() -> Result<String, Value> {
     Ok(new_access_token)
 }
 
+/// A reply whose body is read as text (token and Graph replies are JSON).
+struct TextReply {
+    status: u16,
+    body: String,
+}
+
+fn send_text(request: &HttpRequestInput) -> Result<TextReply, String> {
+    let response = http_send(request).map_err(|e| e.to_string())?;
+    if let Some(error) = response.error {
+        return Err(error);
+    }
+    Ok(TextReply {
+        status: response.status,
+        body: String::from_utf8_lossy(&response.body).into_owned(),
+    })
+}
+
+fn header(name: &str, value: impl Into<String>) -> HttpHeader {
+    HttpHeader {
+        name: name.to_string(),
+        value: value.into(),
+    }
+}
+
 /// Wykonuje request do Microsoft Graph API z autoryzacja Bearer token.
 /// Automatycznie probuje odswiezyc token jesli dostanie 401.
-fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Value, Value> {
+fn graph_request(method: HttpMethod, endpoint: &str, body: Option<&str>) -> Result<Value, Value> {
     let token = get_oauth_token()?;
     let result = graph_request_with_token(method, endpoint, body, &token);
 
@@ -560,28 +542,25 @@ fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Val
 
 /// Wykonuje request do Graph API z podanym tokenem.
 fn graph_request_with_token(
-    method: &str,
+    method: HttpMethod,
     endpoint: &str,
     body: Option<&str>,
     token: &str,
 ) -> Result<Value, Value> {
     let url = format!("{}{}", GRAPH_BASE, endpoint);
 
-    let mut headers = std::collections::HashMap::new();
-    headers.insert(
-        "Authorization".to_string(),
-        format!("Bearer {}", token),
-    );
-    headers.insert("Content-Type".to_string(), "application/json".to_string());
-
-    let request = HttpRequest {
-        method: method.to_string(),
+    let request = HttpRequestInput {
+        method,
         url,
-        headers,
-        body: body.map(|b| b.to_string()),
+        headers: vec![
+            header("Authorization", format!("Bearer {}", token)),
+            header("Content-Type", "application/json"),
+        ],
+        body: body.map(|b| b.as_bytes().to_vec()),
+        timeout_ms: None,
     };
 
-    let response = match http_send(&request) {
+    let response = match send_text(&request) {
         Ok(r) => r,
         Err(e) => {
             return Err(json!({
@@ -744,7 +723,7 @@ fn handle_list_emails(params: &Value) -> Value {
         endpoint.push_str(&format!("&$filter={}", filter));
     }
 
-    match graph_request("GET", &endpoint, None) {
+    match graph_request(HttpMethod::Get, &endpoint, None) {
         Ok(response) => {
             let messages = response
                 .get("value")
@@ -818,7 +797,7 @@ fn handle_read_email(params: &Value) -> Value {
         message_id
     );
 
-    match graph_request("GET", &endpoint, None) {
+    match graph_request(HttpMethod::Get, &endpoint, None) {
         Ok(msg) => {
             // Nadawca
             let from = json!({
@@ -1011,7 +990,7 @@ fn handle_search_emails(params: &Value) -> Value {
         )
     };
 
-    match graph_request("GET", &endpoint, None) {
+    match graph_request(HttpMethod::Get, &endpoint, None) {
         Ok(response) => {
             let messages = response
                 .get("value")
@@ -1140,7 +1119,7 @@ fn handle_send_email(params: &Value) -> Value {
 
     let body_str = serde_json::to_string(&send_body).unwrap_or_default();
 
-    match graph_request("POST", "/me/sendMail", Some(&body_str)) {
+    match graph_request(HttpMethod::Post, "/me/sendMail", Some(&body_str)) {
         Ok(_) => {
             log::info(&format!(
                 "Mail wyslany do: {}, temat: '{}'",
@@ -1188,7 +1167,7 @@ fn handle_reply_email(params: &Value) -> Value {
 
     let body_str = serde_json::to_string(&reply_body).unwrap_or_default();
 
-    match graph_request("POST", &endpoint, Some(&body_str)) {
+    match graph_request(HttpMethod::Post, &endpoint, Some(&body_str)) {
         Ok(_) => {
             log::info(&format!(
                 "Odpowiedz wyslana na wiadomosc: {}",
@@ -1216,7 +1195,7 @@ fn handle_reply_email(params: &Value) -> Value {
 fn handle_list_folders(_params: &Value) -> Value {
     let endpoint = "/me/mailFolders?$top=100&$select=id,displayName,totalItemCount,unreadItemCount,childFolderCount";
 
-    match graph_request("GET", endpoint, None) {
+    match graph_request(HttpMethod::Get, endpoint, None) {
         Ok(response) => {
             let folders = response
                 .get("value")
@@ -1282,7 +1261,7 @@ fn handle_get_attachment(params: &Value) -> Value {
         message_id, attachment_id
     );
 
-    match graph_request("GET", &endpoint, None) {
+    match graph_request(HttpMethod::Get, &endpoint, None) {
         Ok(att) => {
             log::info(&format!(
                 "Pobrano zalacznik '{}' z wiadomosci {}",
@@ -1346,35 +1325,13 @@ fn handle_mail_received(payload: &Value) -> i32 {
             "data": payload
         });
 
-        if let Err(e) = publish_event("notification.show", notification) {
+        if let Err(e) = json_to_value(&notification)
+            .map_err(|e| e.to_string())
+            .and_then(|payload| publish_event("notification.show", payload))
+        {
             log::warn(&format!("Blad wysylania powiadomienia: {}", e));
         }
     }
-
-    0
-}
-
-// =============================================================================
-// Helpery - zapis odpowiedzi
-// =============================================================================
-
-/// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-
-    let written = tentaflow_addon_sdk::write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz");
-        return tentaflow_addon_sdk::ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-
-    // Zapisz dlugosc odpowiedzi (4 bajty little-endian)
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
 
     0
 }

@@ -2,6 +2,9 @@
 // File: protocol/ui/form/wrappers.rs - FormField/FormGroup/FormSection/Form + FormValidator (catalog §5)
 // =============================================================================
 
+use crate::protocol::wire_union::{count, UnionReader, UnionWriter};
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use super::super::super::control::CborMap;
@@ -32,6 +35,9 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 // FormValidator - discriminated union (catalog §5 0x031D)
 // -----------------------------------------------------------------------------
 
+/// Most field ids one cross-field validator names.
+pub const FORM_VALIDATOR_MAX_FIELDS: usize = 64;
+
 /// Form-level cross-field validator (catalog §5 `FormValidator`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormValidator {
@@ -52,238 +58,88 @@ pub enum FormValidator {
     },
 }
 
+wire_union_meta! {
+    FormValidator => form_validator {
+        AllRequired = 0 => "all_required" {
+            field_ids = 1: "Array<tstr>",
+        },
+        AnyRequired = 1 => "any_required" {
+            field_ids = 1: "Array<tstr>",
+            error_message = 2: "BindRef",
+        },
+        Match = 2 => "match" {
+            field_a = 1: "tstr",
+            field_b = 2: "tstr",
+        },
+        Custom = 3 => "custom" {
+            id = 1: "tstr",
+            params = 2: "Option<CborMap>",
+        },
+    }
+}
+
 impl<C> Encode<C> for FormValidator {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical tstr key order is bytewise on the full encoded form (length
-        // prefix included). For tstr major type 3 the length byte = 0x60 + len.
-        // Used keys, with their length-byte prefix:
-        //   "id"             (0x62 …)
-        //   "kind"           (0x64 …)
-        //   "params"         (0x66 …)
-        //   "field_a"        (0x67 …)
-        //   "field_b"        (0x67 …)        ('a' < 'b')
-        //   "field_ids"      (0x69 …)
-        //   "error_message"  (0x6d …)
-        // Per variant we only emit a subset, in this exact global order.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use form_validator as k;
         match self {
-            FormValidator::AllRequired { field_ids } => {
-                e.map(2)?;
-                e.str("kind")?.str("all_required")?;
-                e.str("field_ids")?;
-                e.array(field_ids.len() as u64)?;
-                for s in field_ids {
-                    e.str(s)?;
-                }
+            Self::AllRequired { field_ids } => {
+                let mut w = UnionWriter::new(e, k::AllRequired, 1)?;
+                w.field(k::AllRequired::field_ids, field_ids, ctx)?;
+                w.end()
             }
-            FormValidator::AnyRequired {
+            Self::AnyRequired {
                 field_ids,
                 error_message,
             } => {
-                e.map(3)?;
-                // "kind"(0x64) < "field_ids"(0x69) < "error_message"(0x6d).
-                e.str("kind")?.str("any_required")?;
-                e.str("field_ids")?;
-                e.array(field_ids.len() as u64)?;
-                for s in field_ids {
-                    e.str(s)?;
-                }
-                e.str("error_message")?;
-                error_message.encode(e, ctx)?;
+                let mut w = UnionWriter::new(e, k::AnyRequired, 2)?;
+                w.field(k::AnyRequired::field_ids, field_ids, ctx)?;
+                w.field(k::AnyRequired::error_message, error_message, ctx)?;
+                w.end()
             }
-            FormValidator::Match { field_a, field_b } => {
-                e.map(3)?;
-                // "kind"(0x64) < "field_a"(0x67) < "field_b"(0x67).
-                e.str("kind")?.str("match")?;
-                e.str("field_a")?.str(field_a)?;
-                e.str("field_b")?.str(field_b)?;
+            Self::Match { field_a, field_b } => {
+                let mut w = UnionWriter::new(e, k::Match, 2)?;
+                w.field(k::Match::field_a, field_a, ctx)?;
+                w.field(k::Match::field_b, field_b, ctx)?;
+                w.end()
             }
-            FormValidator::Custom { id, params } => {
-                let n = if params.is_some() { 3 } else { 2 };
-                e.map(n)?;
-                // "id"(0x62) < "kind"(0x64) < "params"(0x66 70).
-                e.str("id")?.str(id)?;
-                e.str("kind")?.str("custom")?;
-                if let Some(p) = params {
-                    e.str("params")?;
-                    p.encode(e, ctx)?;
-                }
+            Self::Custom { id, params } => {
+                let mut w = UnionWriter::new(e, k::Custom, count(1, &[params.is_some()]))?;
+                w.field(k::Custom::id, id, ctx)?;
+                w.opt(k::Custom::params, params, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for FormValidator {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut field_ids: Option<Vec<String>> = None;
-        let mut error_message: Option<BindRef> = None;
-        let mut field_a: Option<String> = None;
-        let mut field_b: Option<String> = None;
-        let mut id: Option<String> = None;
-        let mut params: Option<CborMap> = None;
-        let mut seen_kind = false;
-        let mut seen_field_ids = false;
-        let mut seen_error_message = false;
-        let mut seen_field_a = false;
-        let mut seen_field_b = false;
-        let mut seen_id = false;
-        let mut seen_params = false;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    if seen_kind {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'kind'",
-                        ));
-                    }
-                    seen_kind = true;
-                    kind = Some(d.str()?.to_string());
-                }
-                "field_ids" => {
-                    if seen_field_ids {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'field_ids'",
-                        ));
-                    }
-                    seen_field_ids = true;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut out = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        out.push(d.str()?.to_string());
-                    }
-                    field_ids = Some(out);
-                }
-                "error_message" => {
-                    if seen_error_message {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'error_message'",
-                        ));
-                    }
-                    seen_error_message = true;
-                    error_message = Some(BindRef::decode(d, ctx)?);
-                }
-                "field_a" => {
-                    if seen_field_a {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'field_a'",
-                        ));
-                    }
-                    seen_field_a = true;
-                    field_a = Some(d.str()?.to_string());
-                }
-                "field_b" => {
-                    if seen_field_b {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'field_b'",
-                        ));
-                    }
-                    seen_field_b = true;
-                    field_b = Some(d.str()?.to_string());
-                }
-                "id" => {
-                    if seen_id {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'id'",
-                        ));
-                    }
-                    seen_id = true;
-                    id = Some(d.str()?.to_string());
-                }
-                "params" => {
-                    if seen_params {
-                        return Err(minicbor::decode::Error::message(
-                            "FormValidator: duplicate key 'params'",
-                        ));
-                    }
-                    seen_params = true;
-                    params = Some(CborMap::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown FormValidator key: {other}"
-                    )));
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("FormValidator: missing 'kind'"))?;
-        match kind.as_str() {
-            "all_required" => {
-                if seen_error_message || seen_field_a || seen_field_b || seen_id || seen_params {
-                    return Err(minicbor::decode::Error::message(
-                        "FormValidator::all_required: unexpected key",
-                    ));
-                }
-                Ok(FormValidator::AllRequired {
-                    field_ids: field_ids.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "FormValidator::all_required: missing 'field_ids'",
-                        )
-                    })?,
-                })
-            }
-            "any_required" => {
-                if seen_field_a || seen_field_b || seen_id || seen_params {
-                    return Err(minicbor::decode::Error::message(
-                        "FormValidator::any_required: unexpected key",
-                    ));
-                }
-                Ok(FormValidator::AnyRequired {
-                    field_ids: field_ids.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "FormValidator::any_required: missing 'field_ids'",
-                        )
-                    })?,
-                    error_message: error_message.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "FormValidator::any_required: missing 'error_message'",
-                        )
-                    })?,
-                })
-            }
-            "match" => {
-                if seen_field_ids || seen_error_message || seen_id || seen_params {
-                    return Err(minicbor::decode::Error::message(
-                        "FormValidator::match: unexpected key",
-                    ));
-                }
-                Ok(FormValidator::Match {
-                    field_a: field_a.ok_or_else(|| {
-                        minicbor::decode::Error::message("FormValidator::match: missing 'field_a'")
-                    })?,
-                    field_b: field_b.ok_or_else(|| {
-                        minicbor::decode::Error::message("FormValidator::match: missing 'field_b'")
-                    })?,
-                })
-            }
-            "custom" => {
-                if seen_field_ids || seen_error_message || seen_field_a || seen_field_b {
-                    return Err(minicbor::decode::Error::message(
-                        "FormValidator::custom: unexpected key",
-                    ));
-                }
-                Ok(FormValidator::Custom {
-                    id: id.ok_or_else(|| {
-                        minicbor::decode::Error::message("FormValidator::custom: missing 'id'")
-                    })?,
-                    params,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "FormValidator: unknown kind '{other}'"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use form_validator as k;
+        let (mut r, disc) = UnionReader::begin(d, "FormValidator")?;
+        let v = match disc {
+            k::AllRequired => Self::AllRequired {
+                field_ids: r.req_list(k::AllRequired::field_ids, FORM_VALIDATOR_MAX_FIELDS, "field_ids", ctx)?,
+            },
+            k::AnyRequired => Self::AnyRequired {
+                field_ids: r.req_list(k::AnyRequired::field_ids, FORM_VALIDATOR_MAX_FIELDS, "field_ids", ctx)?,
+                error_message: r.req(k::AnyRequired::error_message, "error_message", ctx)?,
+            },
+            k::Match => Self::Match {
+                field_a: r.req(k::Match::field_a, "field_a", ctx)?,
+                field_b: r.req(k::Match::field_b, "field_b", ctx)?,
+            },
+            k::Custom => Self::Custom {
+                id: r.req(k::Custom::id, "id", ctx)?,
+                params: r.opt(k::Custom::params, ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 

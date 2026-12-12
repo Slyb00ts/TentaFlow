@@ -136,7 +136,7 @@ function fileMatchesAnyAccept(file, patterns) {
 // =============================================================================
 
 export const FILE_INPUT_TAG = 0x0318;
-const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
 function renderFileInput(component, ctx) {
   assertOnlyKnownFields(component.fields, FILE_INPUT_FIELD_KEYS, 'FileInput');

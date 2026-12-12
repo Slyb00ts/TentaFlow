@@ -57,20 +57,11 @@ pub fn on_request_raw(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-    let response = match serde_json::from_str::<Value>(&input_json) {
-        Ok(request) => {
-            let tool_name = request
-                .get("tool")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            handle_request(brand, &tool_name, &params)
-        }
-        Err(e) => error(format!("Niepoprawny request JSON: {}", e)),
+    let response = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => handle_request(brand, &request.tool, &request.params),
+        Err(e) => error(format!("Niepoprawny request: {}", e)),
     };
-    write_response(out_ptr, out_cap, out_len_ptr, &response)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &response)
 }
 
 pub fn handle_request(brand: &Brand, tool_name: &str, params: &Value) -> Value {
@@ -393,33 +384,52 @@ fn call_tool_remote(
     unwrap_rpc_result(&message, "tools/call")
 }
 
+/// An MCP reply: Streamable HTTP bodies are JSON or SSE text.
+struct RpcReply {
+    status: u16,
+    headers: Vec<HttpHeader>,
+    body: String,
+}
+
 fn rpc_post(
     config: &ServerConfig,
     token: Option<&str>,
     session: Option<&str>,
     payload: &Value,
-) -> Result<HttpResponse, String> {
-    let mut headers = HashMap::new();
-    headers.insert("Content-Type".to_string(), "application/json".to_string());
-    headers.insert(
-        "Accept".to_string(),
-        "application/json, text/event-stream".to_string(),
-    );
-    headers.insert(
-        "MCP-Protocol-Version".to_string(),
-        PROTOCOL_VERSION.to_string(),
-    );
+) -> Result<RpcReply, String> {
+    let header = |name: &str, value: String| HttpHeader {
+        name: name.to_string(),
+        value,
+    };
+    let mut headers = vec![
+        header("Content-Type", "application/json".to_string()),
+        header("Accept", "application/json, text/event-stream".to_string()),
+        header("MCP-Protocol-Version", PROTOCOL_VERSION.to_string()),
+    ];
     if let Some(token) = token {
-        headers.insert(config.auth_header.clone(), auth_value(&config.auth_header, token));
+        headers.push(header(
+            &config.auth_header,
+            auth_value(&config.auth_header, token),
+        ));
     }
     if let Some(session) = session {
-        headers.insert("Mcp-Session-Id".to_string(), session.to_string());
+        headers.push(header("Mcp-Session-Id", session.to_string()));
     }
-    http_send(&HttpRequest {
-        method: "POST".to_string(),
+    let response = http_send(&HttpRequestInput {
+        method: HttpMethod::Post,
         url: config.url.clone(),
         headers,
-        body: Some(payload.to_string()),
+        body: Some(payload.to_string().into_bytes()),
+        timeout_ms: None,
+    })
+    .map_err(|e| format!("MCP: {e}"))?;
+    if let Some(error) = response.error {
+        return Err(format!("MCP: {error}"));
+    }
+    Ok(RpcReply {
+        status: response.status,
+        headers: response.headers,
+        body: String::from_utf8_lossy(&response.body).into_owned(),
     })
 }
 
@@ -478,11 +488,11 @@ fn unwrap_rpc_result(message: &Value, method: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("MCP {}: odpowiedź bez pola result", method))
 }
 
-fn header_value(headers: &HashMap<String, String>, name: &str) -> Option<String> {
+fn header_value(headers: &[HttpHeader], name: &str) -> Option<String> {
     headers
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.clone())
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| h.value.clone())
         .filter(|v| !v.is_empty())
 }
 
@@ -674,22 +684,6 @@ fn truncate(value: &str, max: usize) -> String {
 
 fn error(message: impl Into<String>) -> Value {
     json!({"ok": false, "error": message.into()})
-}
-
-pub fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz MCP");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
 }
 
 #[cfg(test)]

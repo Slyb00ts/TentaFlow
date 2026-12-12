@@ -1623,8 +1623,7 @@ async function onOpenDiag() {
         return;
       }
       if (kind === 'screenshot') {
-        const png = resp.png instanceof Uint8Array ? resp.png : new Uint8Array(resp.png || []);
-        renderScreenshot(png);
+        renderScreenshot(resp.png);
       } else {
         renderDom(String(resp.html ?? ''));
       }

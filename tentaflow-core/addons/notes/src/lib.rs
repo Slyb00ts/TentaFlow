@@ -4,50 +4,50 @@
 //          with ACL shares lives in db.rs; the three-column panel
 //          (list | editor | links) is rendered in ui.rs via the ui_v1 catalog;
 //          the auto-graph pipeline (chunk + embed, entity extraction, note
-//          links, entity merge, graph outbox) lives in analysis.rs.
+//          links, entity merge, vector outbox) lives in analysis.rs and is
+//          driven by the service tick (on_tick), which also tells open panels
+//          their links panel changed (links.rs).
 // =============================================================================
 
 mod analysis;
 mod blocks;
-mod db;
+pub mod db;
+pub mod drafts;
+pub mod errors;
+pub mod feed;
+pub mod folders;
+pub mod fts;
+mod index;
+pub mod jobs;
+mod links;
+pub mod node;
+pub mod markup;
+#[cfg(test)]
+mod migration_tests;
 mod search;
+pub mod tags;
+#[cfg(test)]
+mod testdb;
+pub mod trash;
 mod ui;
 mod ui_dictate;
 mod ui_graph;
+mod ui_links;
 mod ui_search;
 mod ui_share;
+mod ui_workspace;
+pub mod wikilinks;
 
-use serde_json::{json, Value};
-use tentaflow_addon_sdk::{log, read_string, write_string, ABI_OUTPUT_BUFFER_TOO_SMALL};
-
-// Raw binding: the SDK's typed get_current_user expects a numeric user_id,
-// but the host returns {"id": <string>, ...} - parse the JSON directly.
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn user_get_current(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
-}
+use serde_json::json;
+use tentaflow_addon_sdk::{log, read_json_tool_request, read_string, write_json_response};
 
 /// Id of the user this pooled instance currently acts for (the host binds the
 /// instance to the opening/acting user before each lifecycle call).
 fn current_user_id() -> Option<String> {
-    let mut buffer = vec![0u8; 16 * 1024];
-    let mut out_len: i32 = 0;
-    let rc = unsafe {
-        user_get_current(
-            buffer.as_mut_ptr() as i32,
-            buffer.len() as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if rc != 0 || out_len <= 0 {
-        return None;
-    }
-    let parsed: Value = serde_json::from_slice(&buffer[..out_len as usize]).ok()?;
-    match &parsed["id"] {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
+    tentaflow_addon_sdk::get_current_user()
+        .ok()
+        .and_then(|user| user.id)
+        .filter(|id| !id.is_empty())
 }
 
 // =============================================================================
@@ -56,12 +56,14 @@ fn current_user_id() -> Option<String> {
 
 #[no_mangle]
 pub extern "C" fn on_install() -> i32 {
+    ui::begin_call();
     log::info("notes: installed");
     0
 }
 
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
+    ui::begin_call();
     // The shell is NOT rendered here: on_start never receives the
     // host-assigned panel epoch. on_panel_open (called on every open,
     // including cold starts) is the single canonical render entry.
@@ -71,30 +73,67 @@ pub extern "C" fn on_start() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn on_stop() -> i32 {
+    ui::begin_call();
     log::info("notes: stopped");
     0
 }
 
 #[no_mangle]
 pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
+    ui::begin_call();
     0
 }
 
-/// Panel (re)open: adopt the authoritative epoch, resolve the opening user and
-/// render the shell plus all three column slots.
+/// Panel (re)open: render the shell plus all three column slots under the
+/// epoch of the opening tab.
 #[no_mangle]
-pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    panel_id_ptr: i32,
+    panel_id_len: i32,
+    epoch: i64,
+    ctx_ptr: i32,
+    ctx_len: i32,
+) -> i32 {
+    ui::begin_call();
     let panel_id = read_string(panel_id_ptr, panel_id_len);
     if panel_id != ui::PANEL_ID {
         log::warn(&format!("notes: on_panel_open unknown panel '{panel_id}'"));
         return 0;
     }
-    // Identity FIRST: reset_for_open zeroes the per-(user, epoch) revision in
-    // the host KV, and the key needs the acting user.
     let user_id = current_user_id().unwrap_or_default();
     ui::set_session_user(Some(&user_id));
-    ui::reset_for_open(epoch as u64);
-    ui::render_full(&user_id);
+    ui::set_call_epoch(epoch as u64);
+    let open_ctx = tentaflow_addon_sdk::ui_v1::panel_open_context(ctx_ptr, ctx_len);
+    ui::open_panel(epoch as u64, open_ctx.as_ref());
+    0
+}
+
+/// Notes analysed per service tick. One embed + extract pass keeps a tick
+/// short, so stopping the addon never waits behind a long batch.
+const ANALYSIS_PER_TICK: usize = 1;
+
+/// Service tick: the only place the analysis queue is drained. A click never
+/// runs analysis, since one embed + extract pass takes longer than a UI
+/// handler may. The tick acts for no tab, so it renders no panel content: it
+/// flags the links panels whose data changed (by this analysis or by any
+/// action) in the open panels of the notes' readers, and each tab repaints
+/// its own panel from its own session.
+///
+/// Order: the derived index first (a fan-out never passes it, so every item
+/// carries its tags), then the fan-out of changes to the readers' tabs,
+/// which must not wait behind a slow analysis pass, and the membership
+/// check, then analysis, the links-panel notices, the trash retention and
+/// the expiry of abandoned draft ids.
+#[no_mangle]
+pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
+    ui::begin_call();
+    index::run_batch();
+    feed::fan_out();
+    feed::watch_members();
+    analysis::process_queue(ANALYSIS_PER_TICK);
+    links::announce_pending();
+    trash::retention_batch();
+    drafts::expire();
     0
 }
 
@@ -110,71 +149,91 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    ui::begin_call();
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("request parse error: {e}")});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
 
     // UI actions arrive as tool "ui.<panel>.<action>". The per-call user id and
     // the host-validated panel epoch must be adopted BEFORE the action runs -
     // pooled instances may carry another session's statics.
     if let Some(action_id) = tool_name.strip_prefix("ui.main.") {
-        ui::set_session_user(request.get("user_id").and_then(|v| v.as_str()));
-        if let Some(epoch) = params.get("__panel_epoch").and_then(|v| v.as_u64()) {
-            ui::adopt_action_epoch(epoch);
-        }
+        ui::set_session_user(Some(&request.user_id));
+        // Without its tab's epoch an action could only address the epoch the
+        // previous call left behind, i.e. another tab.
+        let Some(epoch) = params.get("__panel_epoch").and_then(|v| v.as_u64()) else {
+            let error = json!({"ok": false, "error": "UI action without __panel_epoch"});
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
+        };
+        ui::set_call_epoch(epoch);
         let result = ui::handle_ui_action(action_id, &params);
-        return write_response(out_ptr, out_cap, out_len_ptr, &result);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
     }
 
-    // Flow Builder blocks: tool "block.notes.*", params = FlowEnvelope JSON,
+    // Background jobs started by a panel action (`job.<name>`). Core runs them
+    // as the user whose action started them; the epoch in the params
+    // addresses the job's progress to the tab that started it.
+    if let Some(job) = tool_name.strip_prefix("job.") {
+        let user_id = request.user_id.as_str();
+        ui::set_session_user(Some(user_id));
+        let Some(epoch) = params.get(jobs::JOB_EPOCH_PARAM).and_then(|v| v.as_u64()) else {
+            let error = json!({"ok": false, "error": "job without panel epoch"});
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
+        };
+        ui::set_call_epoch(epoch);
+        let result = jobs::handle(job, &params, user_id);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
+    }
+
+    // Flow Builder blocks: tool "block.notes.*", params = the FlowEnvelope,
     // the acting user is the flow execution's user (never system).
-    let request_user = request
-        .get("user_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let request_user = request.user_id.as_str();
     if let Some(block_type) = tool_name.strip_prefix("block.") {
         let result = blocks::handle_flow_block(block_type, &params, request_user);
-        return write_response(out_ptr, out_cap, out_len_ptr, &result);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
     }
 
     // LLM tools sharing the block handlers (search/create/append/related).
     if let Some(result) = blocks::handle_tool(tool_name, &params, request_user) {
-        return write_response(out_ptr, out_cap, out_len_ptr, &result);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
     }
 
-    let result = match tool_name {
-        // Queue worker: callable by the Admin Scheduler (interval job) and
-        // manually. Batch of 5 per invocation; the 3 s debounce applies.
-        "analyze_pending" => {
-            let processed = analysis::process_queue(5);
-            json!({"ok": true, "processed": processed})
-        }
-        other => json!({"ok": false, "error": format!("unknown tool: {other}")}),
-    };
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    let result = json!({"ok": false, "error": format!("unknown tool: {tool_name}")});
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
-/// Writes the JSON response into the caller-provided output buffer.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response);
-    if written < 0 {
-        log::error("notes: output buffer too small for response");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
+
+#[cfg(test)]
+mod tests {
+    /// A click must never run analysis: the UI modules hold no call of the
+    /// queue drain, and the crate root calls it once, from `on_tick`. The
+    /// needle is assembled so this test does not count itself.
+    #[test]
+    fn analysis_runs_from_the_tick_only() {
+        let needle = concat!("process_", "queue(");
+        for (name, source) in [
+            ("ui.rs", include_str!("ui.rs")),
+            ("ui_search.rs", include_str!("ui_search.rs")),
+            ("ui_graph.rs", include_str!("ui_graph.rs")),
+            ("ui_share.rs", include_str!("ui_share.rs")),
+            ("ui_dictate.rs", include_str!("ui_dictate.rs")),
+            ("ui_workspace.rs", include_str!("ui_workspace.rs")),
+            ("ui_links.rs", include_str!("ui_links.rs")),
+            ("blocks.rs", include_str!("blocks.rs")),
+        ] {
+            assert!(!source.contains(needle), "{name} drains the analysis queue");
+        }
+        let root = include_str!("lib.rs");
+        assert_eq!(root.matches(needle).count(), 1);
+        let tick = root.find("fn on_tick").expect("on_tick export");
+        let call = root.find(needle).expect("queue drain");
+        assert!(call > tick, "the queue drain is not inside on_tick");
     }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
 }

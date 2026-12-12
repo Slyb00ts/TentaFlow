@@ -15,7 +15,7 @@ import {
   registerComponentRenderer,
   lookupComponentRenderer,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, tagBoundEdits } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
 
 // =============================================================================
@@ -618,6 +618,27 @@ function renderChip(component, ctx) {
     };
     apply();
     ctx.registerCleanup(subscribeBindRef(selectedBind, ctx.store, apply));
+
+    // A chip with a selected state is a toggle: its click carries the state
+    // the user asked for (`selected`), so the addon sets it instead of
+    // flipping a flag. Core may drop a queued earlier call of the same action,
+    // and two flips collapsed into one would land on the wrong state. A bound
+    // state is also written optimistically, so a second quick click reads the
+    // first one's result and asks for the opposite. This listener is added
+    // before the SDK handlers, so it swaps the native click for the re-emit.
+    const onToggleClick = (e) => {
+      if (e.__tfReemit) return;
+      const target = e.target;
+      if (target && target.closest && target.closest('.tf-chip__remove')) return;
+      e.stopImmediatePropagation();
+      const next = resolveBindRef(selectedBind, ctx.store) !== true;
+      const ce = new CustomEvent('click', { bubbles: false, detail: { selected: next } });
+      ce.__tfReemit = true;
+      if (selectedBind.kind === 'bound') tagBoundEdits(ce, [[selectedBind.path, next]]);
+      wrapper.dispatchEvent(ce);
+    };
+    wrapper.addEventListener('click', onToggleClick);
+    ctx.registerCleanup(() => wrapper.removeEventListener('click', onToggleClick));
   }
 
   return wrapper;

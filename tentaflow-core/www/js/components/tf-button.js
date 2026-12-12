@@ -100,7 +100,11 @@ class TfButton extends HTMLElement {
     }
   }
 
-  attributeChangedCallback(name, _before, value) {
+  attributeChangedCallback(name, before, value) {
+    // An attribute set again to its value changes nothing. A renderer pass on a
+    // kept button sets every attribute anew, and a full _update (the label is
+    // rebuilt as markup) per attribute was most of a note switch's apply.
+    if (before === value) return;
     const mirror = CONSUMED_ARIA[name];
     if (mirror) {
       if (value === null) return;

@@ -11,6 +11,7 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { BUTTON_TAG } from './action-button-renderer.js';
@@ -287,17 +288,19 @@ function renderSegmentedControl(component, ctx) {
     optionMeta.push({ parsedValue });
   }
 
-  // Set initial value from store
+  const toSegValue = (current) => {
+    for (const { parsedValue } of optionMeta) {
+      if (selectValueEquals(parsedValue, current)) return String(parsedValue.value);
+    }
+    return '';
+  };
+  // A two_way bind must write the same value as the sync below, so a store
+  // value no option carries never becomes the control's value.
+  registerTwoWayValueAdapter(seg, toSegValue);
   const applySelection = () => {
     let current;
     try { current = ctx.store.read(bindPath); } catch { current = undefined; }
-    for (const { parsedValue } of optionMeta) {
-      if (selectValueEquals(parsedValue, current)) {
-        seg.setAttribute('value', String(parsedValue.value));
-        return;
-      }
-    }
-    seg.setAttribute('value', '');
+    seg.setAttribute('value', toSegValue(current));
   };
   applySelection();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, applySelection));

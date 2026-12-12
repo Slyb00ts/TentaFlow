@@ -7,33 +7,34 @@
 //          with sample props, grouped per catalog section.
 // =============================================================================
 
+use tentaflow_sdk_spec::protocol::control::CborMap;
+use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind};
 use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
+use tentaflow_sdk_spec::protocol::ui::component::HandlerMap;
 use tentaflow_sdk_spec::protocol::ui::component::{Component, FieldMap};
 use tentaflow_sdk_spec::protocol::ui::data::{
     AreaChart, BarChart, Gauge, Heatmap, LineChart, PieChart, ProgressBar, RatingDisplay,
     Sparkline, StackedBar, Text,
 };
+use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
 use tentaflow_sdk_spec::protocol::ui::inline::{
     ChartAxis, ChartLegend, ChartSeries, ChartTooltip, GaugeThreshold, HeatmapColumn, HeatmapRow,
     HeatmapScale, StackSegment,
 };
 use tentaflow_sdk_spec::protocol::ui::layout::Stack;
+use tentaflow_sdk_spec::protocol::ui::panel::TemplateDecl;
+use tentaflow_sdk_spec::protocol::ui::schema::{
+    section, ComponentMeta, ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS, ALL_TAGGED_UNIONS,
+};
 use tentaflow_sdk_spec::protocol::ui::slot::StateEntry;
 use tentaflow_sdk_spec::protocol::ui::tokens::{
     AreaStacking, BarStacking, ChartAxisScale, ChartLegendAlign, ChartLegendPosition,
     ChartOrientation, ChartSeriesStyle, ChartZoomMode, GaugeVariant, HeatmapLegendPosition,
     PieVariant, ProgressSize, ProgressVariant, RatingPrecision, RatingVariant, SparklineVariant,
 };
-use tentaflow_sdk_spec::protocol::ui::schema::{
-    section, ComponentMeta, ALL_COMPONENTS, ALL_ENUMS, ALL_INLINE_STRUCTS, ALL_TAGGED_UNIONS,
-};
 use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, Spacing, TextStyle, Tone};
 use tentaflow_sdk_spec::protocol::ui::typed_field::encode_to_value;
 use tentaflow_sdk_spec::protocol::value::Value;
-use tentaflow_sdk_spec::protocol::control::CborMap;
-use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind};
-use tentaflow_sdk_spec::protocol::ui::component::HandlerMap;
-use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
 
 /// Nested component sampling depth cap - below this the generator emits a
 /// plain Text leaf instead of recursing further.
@@ -72,6 +73,19 @@ const OVERLAY_NOT_SAMPLED: &[u16] = &[
     0x050E, // ConfirmationDialog (renders through tf-modal)
 ];
 
+/// Template every generated `*template_id` field points at; the shell
+/// declares it through [`sample_templates`].
+pub const SAMPLE_TEMPLATE_ID: &str = "demo-item";
+
+/// Templates the generated samples reference (List rows and the like).
+pub fn sample_templates() -> Vec<TemplateDecl> {
+    let mut ctr = 0;
+    vec![TemplateDecl {
+        id: SAMPLE_TEMPLATE_ID.into(),
+        root: text_leaf("Sample item", &mut ctr),
+    }]
+}
+
 /// Tab id → catalog section header. Returns None for non-catalog tabs.
 pub fn section_for_tab(tab: &str) -> Option<&'static str> {
     match tab {
@@ -94,18 +108,17 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
     let mut children: Vec<Component> = Vec::new();
     let mut hidden: u64 = 0;
 
-    for meta in ALL_COMPONENTS.iter().filter(|m| m.section == section_header) {
-        if RENDERER_NOT_IMPLEMENTED.contains(&meta.tag) || OVERLAY_NOT_SAMPLED.contains(&meta.tag)
-        {
+    for meta in ALL_COMPONENTS
+        .iter()
+        .filter(|m| m.section == section_header)
+    {
+        if RENDERER_NOT_IMPLEMENTED.contains(&meta.tag) || OVERLAY_NOT_SAMPLED.contains(&meta.tag) {
             hidden += 1;
             continue;
         }
         ctr += 1;
         let caption = Text {
-            content: BindRef::Literal(Value::Text(format!(
-                "{} (0x{:04X})",
-                meta.name, meta.tag
-            ))),
+            content: BindRef::Literal(Value::Text(format!("{} (0x{:04X})", meta.name, meta.tag))),
             style: TextStyle::BodyStrong,
             tone: Some(Tone::Muted),
             align: None,
@@ -224,8 +237,8 @@ fn text_leaf(content: &str, ctr: &mut u64) -> Component {
 // Chart / data-viz samples - multi-point so the catalog actually plots
 // =============================================================================
 
-/// Root key for every seeded chart data path. The `data` tab SlotContent
-/// state_overlay (see `chart_state_entries`) writes the points/slices/cells
+/// Root key for every seeded chart data path. The panel shell's initial
+/// state (see `chart_state_entries`) writes the points/slices/cells
 /// arrays under `["charts", <key>]`, and the chart samples reference the same
 /// paths so the renderers read real data instead of an empty array.
 const CHART_ROOT: &str = "charts";
@@ -504,22 +517,40 @@ fn heatmap_columns() -> Vec<HeatmapColumn> {
 }
 
 /// State entries seeding every chart data path referenced by the chart samples.
-/// Returned to the `data` tab SlotContent so the renderers read real numbers and
+/// Seeded by the panel shell so the renderers read real numbers and
 /// the catalog plots meaningful curves/slices/cells instead of blank frames.
 pub fn chart_state_entries() -> Vec<StateEntry> {
     let mut entries = Vec::new();
 
     // Line: two diverging category series (x = weekday label, y varies).
-    entries.push(point_series(PATH_LINE_A, &[12.0, 19.0, 14.0, 23.0, 28.0, 21.0, 31.0]));
-    entries.push(point_series(PATH_LINE_B, &[3.0, 5.0, 2.0, 7.0, 4.0, 6.0, 3.0]));
+    entries.push(point_series(
+        PATH_LINE_A,
+        &[12.0, 19.0, 14.0, 23.0, 28.0, 21.0, 31.0],
+    ));
+    entries.push(point_series(
+        PATH_LINE_B,
+        &[3.0, 5.0, 2.0, 7.0, 4.0, 6.0, 3.0],
+    ));
 
     // Bar: two week-over-week category series.
-    entries.push(point_series(PATH_BAR_A, &[40.0, 55.0, 48.0, 62.0, 51.0, 70.0]));
-    entries.push(point_series(PATH_BAR_B, &[33.0, 47.0, 41.0, 50.0, 44.0, 58.0]));
+    entries.push(point_series(
+        PATH_BAR_A,
+        &[40.0, 55.0, 48.0, 62.0, 51.0, 70.0],
+    ));
+    entries.push(point_series(
+        PATH_BAR_B,
+        &[33.0, 47.0, 41.0, 50.0, 44.0, 58.0],
+    ));
 
     // Area: two stacked utilisation series.
-    entries.push(point_series(PATH_AREA_A, &[22.0, 28.0, 35.0, 30.0, 42.0, 38.0]));
-    entries.push(point_series(PATH_AREA_B, &[15.0, 18.0, 20.0, 26.0, 24.0, 30.0]));
+    entries.push(point_series(
+        PATH_AREA_A,
+        &[22.0, 28.0, 35.0, 30.0, 42.0, 38.0],
+    ));
+    entries.push(point_series(
+        PATH_AREA_B,
+        &[15.0, 18.0, 20.0, 26.0, 24.0, 30.0],
+    ));
 
     // Sparkline: bare numeric array (no x/y objects).
     entries.push(StateEntry {
@@ -590,10 +621,8 @@ fn heatmap_cells() -> Value {
     for (r, (row_id, _)) in HEATMAP_ROW_IDS.iter().enumerate() {
         for (c, (col_id, _)) in HEATMAP_COL_IDS.iter().enumerate() {
             // Deterministic, varied surface peaking around mid-day mid-week.
-            let value = 10.0
-                + ((r as f64) * 7.0)
-                + ((c as f64) * 11.0)
-                + (((r + c) % 3) as f64) * 9.0;
+            let value =
+                10.0 + ((r as f64) * 7.0) + ((c as f64) * 11.0) + (((r + c) % 3) as f64) * 9.0;
             cells.push(Value::Map(vec![
                 (Value::Text("row_id".into()), Value::Text((*row_id).into())),
                 (Value::Text("col_id".into()), Value::Text((*col_id).into())),
@@ -639,6 +668,8 @@ fn sample_value(wire: &str, field: &str, depth: u32, ctr: &mut u64) -> Value {
                     params: CborMap(vec![]),
                     optimistic: None,
                     on_failure: FailurePolicy::Toast,
+                    lane: ActionLane::Serial,
+                    include_state: Vec::new(),
                 },
             )]));
         }
@@ -656,6 +687,7 @@ fn sample_value(wire: &str, field: &str, depth: u32, ctr: &mut u64) -> Value {
             ]);
             encode_to_value(&path).unwrap_or(Value::Null)
         }
+        "PathSegment" => Value::Text(field.into()),
         // PdfViewer.src_ref is framed: a relative sample would load the dashboard
         // itself, which its own frame-ancestors CSP refuses (a console error).
         "tstr" if field == "src_ref" => Value::Text("about:blank".into()),
@@ -695,7 +727,12 @@ fn bind_literal(field: &str) -> Value {
 }
 
 fn text_sample(field: &str) -> String {
-    // `*_id` fields (template ids, action ids...) are grammar-validated to
+    // A template reference must name a template the shell declares, or Core
+    // refuses the whole fragment.
+    if field.ends_with("template_id") {
+        return SAMPLE_TEMPLATE_ID.into();
+    }
+    // Other `*_id` fields (action ids, ...) are grammar-validated to
     // [a-z0-9_-]; everything else gets a human-readable sample.
     if field == "id" || field.ends_with("_id") || field.ends_with("_ids") {
         return "demo-id".into();
@@ -754,44 +791,42 @@ fn uint_sample(field: &str) -> u64 {
 fn enum_sample(name: &str, field: &str) -> Value {
     // LiveRegion's first variant is "off", but the LiveRegion component
     // renderer only accepts polite/assertive for politeness.
-    if name == "LiveRegion" {
-        return Value::Text("polite".into());
-    }
     // FabPosition's first variant is "bottom_right", which pins the FAB to a
     // fixed screen corner - in the inline catalog that escapes the sample slot
     // and floats over the page. Render it in-flow instead.
-    if name == "FabPosition" && field == "position" {
-        return Value::Text("inline".into());
-    }
+    let wanted = match (name, field) {
+        ("LiveRegion", _) => Some("polite"),
+        ("FabPosition", "position") => Some("inline"),
+        _ => None,
+    };
     ALL_ENUMS
         .iter()
         .find(|e| e.name == name)
-        .and_then(|e| e.variants.first())
-        .map(|(_, wire)| Value::Text((*wire).into()))
+        .and_then(|e| match wanted {
+            Some(w) => e.variants.iter().find(|v| v.name == w),
+            None => e.variants.first(),
+        })
+        .map(|v| Value::U64(v.number.into()))
         .unwrap_or(Value::Null)
 }
 
-/// `Inline<X>` wires cover both derive-encoded inline structs (integer-keyed
-/// CBOR maps) and manually encoded tagged unions (tstr-keyed maps with a
-/// discriminator). Look up unions first, then inline structs.
+/// `Inline<X>` wires cover derive-encoded inline structs and hand-encoded
+/// tagged unions (`{0: discriminant, 1..n: fields}`), both integer-keyed.
+/// Look up unions first, then inline structs.
 fn inline_sample(name: &str, depth: u32, ctr: &mut u64) -> Value {
     if let Some(u) = ALL_TAGGED_UNIONS.iter().find(|u| u.name == name) {
         let variant = match u.variants.first() {
             Some(v) => v,
             None => return Value::Map(Vec::new()),
         };
-        let mut entries: Vec<(Value, Value)> = vec![(
-            Value::Text(u.discriminator_key.into()),
-            Value::Text(variant.wire_kind.into()),
-        )];
+        let mut entries: Vec<(Value, Value)> =
+            vec![(Value::U64(0), Value::U64(variant.discriminant.into()))];
         for f in variant.fields {
             if f.wire.starts_with("Option<") {
                 continue;
             }
-            // Schema field names keep the Rust keyword-escape underscore
-            // (e.g. `ref_`), but manual encoders emit the bare name (`ref`).
             entries.push((
-                Value::Text(f.name.trim_end_matches('_').into()),
+                Value::U64(f.key.into()),
                 sample_value(f.wire, f.name, depth, ctr),
             ));
         }

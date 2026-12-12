@@ -78,7 +78,7 @@ Aktywuje dedykowany tokio task, ktory wola `on_tick(timestamp_ms)` co
 [service]
 enabled = true                  # default true gdy sekcja istnieje
 tick_interval_ms = 250          # None/0 = brak tickow, tylko on_event
-tick_fuel_budget = 5000000      # paliwo na pojedynczy tick (default 5M)
+tick_fuel_budget = 5000000      # paliwo na pojedynczy tick (default 50M)
 tick_timeout_ms = 1000          # hard deadline w ms; watchdog → trap
 ```
 
@@ -185,7 +185,7 @@ default_groups = []
 ```toml
 [resources]
 memory_mb = 256                 # limit pamieci WASM
-fuel_limit = 10000000           # paliwo per wywolanie
+fuel_limit = 10000000           # deklaracja, nie jest egzekwowana; limit per wywolanie to 1G
 storage_total_mb = 64           # MUSI byc > 0 dla store_set (no unlimited)
 storage_value_mb = 1
 http_requests_per_minute = 60

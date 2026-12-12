@@ -16,6 +16,42 @@ Dokumentacja zasad ACL i synchronizacji czesciowej dla autorow addonow jest w
 - Zwracana wartosc `i32`: kod statusu (0 = sukces, !=0 = blad)
 - Zwracana wartosc `i64` (packed): `(status << 32) | data_length` - status w gornych 32 bitach, dlugosc danych w dolnych
 
+### Format danych
+
+- Wejscia i wyjscia strukturalne to kanoniczne CBOR wedlug typow z
+  `tentaflow-sdk-spec/src/protocol/*.rs`: struktura = mapa z kluczami
+  liczbowymi (`#[n(i)]`), zamkniety slownik = liczba (`wire_enum!`, numery
+  przypiete w `wire-numbers.lock`), unia = `{0: dyskryminator, 1..n: pola}`.
+  Nie ma trybu JSON ani TOML. Pojedynczy tekst (klucz storage, nazwa
+  uprawnienia, wiadomosc logu, nazwa serwisu, dostawca OAuth) idzie obok jako
+  surowy UTF-8.
+- Tresc dowolna (parametry narzedzi i akcji, ladunki i filtry zdarzen,
+  schematy narzedzi, wejscie i wynik flow, zapytanie `service_request`) to
+  `Value` albo `CborMap` (mapa o kluczach tekstowych).
+- Core zamienia tresc dowolna na JSON tylko na wlasnej granicy (kolumna JSON
+  w bazie, bus zdarzen, LLM, scheduler) przez
+  `tentaflow-sdk-spec/src/protocol/value_json.rs`. Ciag bajtow, klucz
+  nietekstowy, NaN/nieskonczonosc albo powtorzony klucz konczy wywolanie
+  bledem (zwykle `Operation`); nic nie jest po cichu zmieniane. Liczby
+  calkowite zachowuja dokladna wartosc w calym zakresie i64/u64.
+- Przyklady w sekcjach 12-17 maja postac `{klucz: wartosc}` z kluczem
+  liczbowym i nazwa pola w komentarzu; to ta sama mapa CBOR, ktora idzie na
+  drut. Pelny uklad kluczy i numery enumow podaje struktura w odpowiednim
+  pliku `protocol/` (np. `camera.rs`, `recording.rs`, `vector.rs`, `gate.rs`).
+- Wejscia opisane pochodna `#[cbor(map)]` (wiekszosc struktur) przy
+  dekodowaniu pomijaja nieznane klucze i przyjmuja jawny `null` dla pola
+  `Option` jako brak wartosci. To zachowanie `minicbor`, nie gwarancja
+  formatu: addon nie wysyla kluczy spoza struktury ani `null` zamiast
+  pominiecia pola. Unie (`{0: d, 1..n}`) sa scisle: nieznany klucz i jawny
+  `null` sa odrzucane.
+- Zagniezdzenie danych wejsciowych (tablice, mapy, tagi) jest ograniczone do
+  64 poziomow (`MAX_NESTING_DEPTH`); glebsze wejscie, takze odpowiedz
+  eksportu `on_request` lub bloku, jest odrzucane jako `Operation` przed
+  dekodowaniem.
+- Rewizja formatu: `ADDON_WIRE_REV` = 2 (`tentaflow-sdk-spec/src/lib.rs`).
+  Addon eksportuje `tentaflow_wire_rev() -> i32`; Core nie uruchamia addonu
+  z inna wartoscia ani bez eksportu (`docs/ADDON_BINARY_PROTOCOL_v1.md` §4).
+
 ### Limity payloadu (`PayloadKind`)
 
 Kazda host function ktora przyjmuje payload od addona MUSI sprawdzic rozmiar przez `enforce_payload_size`. Przekroczenie → `ABI_ERR_PAYLOAD_TOO_LARGE` (21).
@@ -23,7 +59,7 @@ Kazda host function ktora przyjmuje payload od addona MUSI sprawdzic rozmiar prz
 | Kategoria | Max | Uzycie |
 |-----------|-----|--------|
 | `ServiceCall` | 8 MB | `service_call(alias, method, payload)` |
-| `SqlCombined` | 4 MB | `sql_exec/query` - query + params zlozone |
+| `SqlCombined` | 4 MB | `sql_exec/query` - query + params (CBOR) zlozone |
 | `VectorItem` | 1 MB | `vector_upsert` per item |
 | `UiRender` | 2 MB | `ui_render` - drzewo komponentow |
 | `Secret` | 64 KB | `secret_set/get` - wartosc |
@@ -77,7 +113,7 @@ Przekroczenie → `ABI_ERR_TIMEOUT` (4).
 
 ## Globalne kody bledow ABI
 
-Wartosci dodatnie (1..24) wprowadzone w F1a (M0.W2) sa kanoniczne dla nowych host functions (SQL, Alias, Camera, Streaming, Recording). Pre-F1a host functions (`storage_*`, `http_*`, `llm_*`, `ui_*`, `events_*`, `secret_*`) uzywaja starych stalych ujemnych (`ABI_ERR_PERMISSION = -1`, ...) - zachowanych dla wstecznej kompatybilnosci. Mapowanie jest jednoznaczne po znaku wartosci.
+Wartosci dodatnie (1..24) sa kanoniczne. Zwracaja je wszystkie host functions z wejsciem lub wyjsciem CBOR (HTTP, LLM, web research, zdarzenia, `storage_list`, narzedzia, zadania, uzytkownik, OAuth, `service_request`, kamery, nagrania, robot, flow, SQL, aliasy, strumienie) oraz `ui_notify`. Funkcja, ktora przy sukcesie zwraca identyfikator (`event_subscribe`, `llm_generate_stream_start`), zwraca kod bledu zanegowany (np. `-1` = `Permission`). Starsze host functions na surowym tekscie (`storage_get/set/delete`, `secret_*`, `config_get_v1`, `log_*`, `net_*`, `ui_render_cbor`) zwracaja stale ujemne z tabeli nizej. SDK Rust (`AbiError::from_i32`) i C# (`HostCallException.Error`) mapuja obie rodziny na ten sam `AbiError`.
 
 | Kod | Stala (F1a) | Opis |
 |-----|-------------|------|
@@ -107,7 +143,7 @@ Wartosci dodatnie (1..24) wprowadzone w F1a (M0.W2) sa kanoniczne dla nowych hos
 | 23 | `ABI_ERR_FRAME_TOKEN_INVALID` | PickupToken/FrameToken nieprawidlowy lub wygasly |
 | 24 | `ABI_ERR_FRAME_PURGED` | Frame zostal wyczyszczony |
 
-Stare kody pre-F1a (zachowane dla `storage_*`, `http_*`, `llm_*`, `ui_*`, `events_*`, `secret_*`):
+Stare kody (`storage_get/set/delete`, `secret_*`, `config_get_v1`, `log_*`, `net_*`, `ui_render_cbor`):
 
 | Kod | Stala | Opis |
 |-----|-------|------|
@@ -167,6 +203,55 @@ Preferowane API host-side: `audit_log_with_risk(state, action, resource_type, re
 
 ---
 
+## Eksporty addonu
+
+Core wola eksporty addonu, piszac wejscie do pamieci goscia przez `alloc`.
+Typy wejsc: `tentaflow-sdk-spec/src/protocol/export.rs`.
+
+| Eksport | Sygnatura |
+|---------|-----------|
+| `alloc` / `dealloc` | `alloc(size) -> ptr`, `dealloc(ptr, size)` |
+| `tentaflow_wire_rev` | `() -> i32`, zwraca `ADDON_WIRE_REV` |
+| `on_request` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` |
+| `on_event` | `(in_ptr, in_len) -> i32` |
+| `on_panel_open` | `(panel_ptr, panel_len, epoch: i64, ctx_ptr, ctx_len) -> i32` (sekcja 6) |
+
+### `on_request`
+
+Wejscie: CBOR `ToolRequest {0: tool, 1: params (CborMap), 2: user_id,
+3?: idempotency_key}`.
+
+- `tool` to nazwa narzedzia, `ui.<panel>.<akcja>` (akcja panelu),
+  `block.<typ>` (blok flow) albo `job.<nazwa>` (zadanie, sekcja 6a).
+- `user_id` to uzytkownik, w imieniu ktorego idzie wywolanie; `system` dla
+  wywolania bez uzytkownika.
+- `idempotency_key` niesie tylko wywolanie z procesu BPMN.
+- Akcja panelu dostaje parametry przegladarki bez kluczy `__` (poza `__ui` i
+  `__ui.<...>`) i z dopisanym przez Core `__panel_epoch` (sekcja "Akcje
+  wylacznie hosta").
+- Blok flow dostaje jako `params` pola `FlowEnvelope`, a odpowiedz jest
+  koperta po wykonaniu bloku.
+
+Odpowiedz: dokladnie jedna wartosc CBOR (`Value`) w `out_ptr`, dlugosc
+(u32 LE) w `out_len_ptr`, kod `0`. Gdy bufor jest za maly, addon zwraca `3`
+i wpisuje wymagana dlugosc do `out_len_ptr`; Core alokuje wiekszy bufor i
+ponawia (do 3 prob, do 8 MB). Inny kod albo bajty po wartosci = blad
+wywolania. Odpowiedz idaca do konsumenta JSON (LLM, flow, scheduler,
+wynik zadania) nie moze zawierac ciagu bajtow ani liczby nieskonczonej.
+
+SDK Rust: `read_tool_request` / `read_json_tool_request` (params jako
+`serde_json`) i `write_response` / `write_json_response`. SDK C#: nadpisanie
+`AddonRuntime.OnRequest(ToolRequest) -> Value`.
+
+### `on_event`
+
+Wejscie: CBOR `EventDelivery {0: event_type, 1: payload (Value),
+2?: source_addon, 3?: source_user, 4: timestamp_ms}`. `source_addon` nie ma
+przy zdarzeniu systemowym, `source_user` przy zdarzeniu bez uzytkownika.
+SDK Rust: `read_event_delivery`; SDK C#: `AddonRuntime.OnEvent(EventDelivery)`.
+
+---
+
 ## 1. Storage API
 
 Trwale przechowywanie danych key-value per addon. Dane izolowane miedzy addonami.
@@ -206,11 +291,11 @@ Usuwa klucz ze storage.
 
 **Zwraca:** `ABI_OK` (0) przy sukcesie, `ABI_ERR_NOT_FOUND` (-3) jesli klucz nie istnieje.
 
-### `storage_list(prefix_ptr, prefix_len, out_ptr, out_capacity) -> i64`
+### `storage_list(prefix_ptr, prefix_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Listuje klucze z podanym prefixem. Wynik jako JSON array stringow.
-
-**Zwraca:** packed `i64` = `(status << 32) | json_length`
+Listuje klucze z podanym prefixem (UTF-8). Wyjscie CBOR `StorageListOutput
+{0: [klucz...]}` (`protocol/storage.rs`), klucze posortowane. Bufor
+wyjsciowy z retry pattern.
 
 ---
 
@@ -220,28 +305,24 @@ Wykonywanie requestow HTTP/HTTPS z sandboxa. Wbudowana ochrona SSRF.
 
 **Wymagane uprawnienie:** `http`
 
-### `http_request(method_ptr, method_len, url_ptr, url_len, headers_ptr, headers_len, body_ptr, body_len, out_ptr, out_capacity) -> i64`
+### `http_request(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Wykonuje request HTTP.
+Wykonuje request HTTP. Wejscie CBOR `HttpRequestInput` (`tentaflow-sdk-spec/src/protocol/http.rs`):
+`{0: method (HttpMethod: GET=0, POST=1, PUT=2, DELETE=3, PATCH=4), 1: url,
+2: [[nazwa, wartosc]...], 3: body (bajty)?, 4: timeout_ms?}`; brak `timeout_ms`
+to 30 s, wartosc powyzej 120 s jest przycinana do 120 s
+(`HTTP_DEFAULT_TIMEOUT_MS`, `HTTP_MAX_TIMEOUT_MS`). Wyjscie CBOR
+`HttpResponseOutput`: `{0: status, 1: [[nazwa, wartosc]...], 2: body (bajty), 3: error?}`.
+Blad transportu to odpowiedz ze `status = 0` i `error`; odmowa uprawnienia lub
+celu to kod bledu ABI. Przekierowania nie sa wykonywane (addon dostaje surowy 3xx).
 
-| Parametr | Typ | Opis |
-|----------|-----|------|
-| `method_ptr/len` | `i32` | Metoda HTTP (GET, POST, PUT, DELETE) |
-| `url_ptr/len` | `i32` | URL docelowy |
-| `headers_ptr/len` | `i32` | Naglowki jako JSON object `{"key": "value"}` |
-| `body_ptr/len` | `i32` | Body requestu (bajty, moze byc puste - len=0) |
-| `out_ptr/capacity` | `i32` | Bufor na odpowiedz JSON |
+### `http_raw_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-**Zwraca:** packed `i64` = `(status << 32) | response_length`
-
-**Odpowiedz JSON:**
-```json
-{
-  "status": 200,
-  "headers": {"content-type": "application/json"},
-  "body": "..."
-}
-```
+Surowy POST HTTP/1.0 dla wbudowanych serwerow, ktorych nie obsluguje reqwest.
+Wejscie CBOR `HttpRawInput {0: url, 1: content_type?, 2: body (bajty)}`, wyjscie
+`HttpResponseOutput` bez naglowkow. Te same bramki uprawnien i regul sieciowych.
+URL albo `content_type` ze znakiem sterujacym (CR, LF) jest odrzucany jako
+`Operation`: oba trafiaja do naglowka zadania bez zmian.
 
 **Ochrona SSRF:**
 - Blokowanie adresow prywatnych (RFC 1918): `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
@@ -258,11 +339,9 @@ Bezpieczne przechowywanie sekretow (tokeny API, hasla). Szyfrowanie AES-256-GCM 
 
 **Wymagane uprawnienie:** `secrets`
 
-### `secret_get(key_ptr, key_len, out_ptr, out_capacity) -> i64`
+### `secret_get(key_ptr, key_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Pobiera odszyfrowany sekret.
-
-**Zwraca:** packed `i64` = `(status << 32) | secret_length`
+Pobiera odszyfrowany sekret (surowe bajty). Bufor wyjsciowy z retry pattern.
 
 ### `secret_set(key_ptr, key_len, val_ptr, val_len) -> i32`
 
@@ -308,26 +387,25 @@ Komunikacja miedzy addonami i z systemem przez event bus (pub/sub).
 
 **Wymagane uprawnienie:** `events`
 
-### `event_subscribe(topic_ptr, topic_len) -> i32`
+Uprawnienie `events` jest sprawdzane z zasobem = typ eventu.
 
-Subskrybuje topic - eventy beda dostarczane do `on_event()`.
+### `event_subscribe(in_ptr, in_len) -> i32`
 
-| Parametr | Typ | Opis |
-|----------|-----|------|
-| `topic_ptr/len` | `i32` | Nazwa topicu (UTF-8, np. "chat.message", "addon.my_addon.custom") |
+Wejscie CBOR `EventSubscribeInput {0: event_type, 1?: filter (Value)}`
+(`protocol/events.rs`). `event_type` moze konczyc sie `*` (prefiks) albo byc
+samym `*`. Eventy trafiaja do eksportu `on_event` jako `EventDelivery`.
+Filtr bez postaci JSON jest odrzucany.
 
-**Zwraca:** `ABI_OK` (0) przy sukcesie.
+**Zwraca:** id subskrypcji (> 0) albo zanegowany kod `AbiError`.
 
-### `event_publish(topic_ptr, topic_len, data_ptr, data_len) -> i32`
+### `event_publish(in_ptr, in_len) -> i32`
 
-Publikuje event na topic.
+Wejscie CBOR `EventPublishInput {0: event_type, 1: payload (Value)}`; event
+bez danych niesie `null`. Ladunek bez postaci JSON (bajty, klucze
+nietekstowe, NaN) jest odrzucany, bo subskrybenci i historia zdarzen czytaja
+JSON.
 
-| Parametr | Typ | Opis |
-|----------|-----|------|
-| `topic_ptr/len` | `i32` | Nazwa topicu |
-| `data_ptr/len` | `i32` | Dane eventu (JSON) |
-
-**Zwraca:** `ABI_OK` (0) przy sukcesie.
+**Zwraca:** 0 albo kod `AbiError`.
 
 **Topiki systemowe (tylko subskrypcja):**
 - `chat.message` - nowa wiadomosc w czacie
@@ -339,62 +417,412 @@ Publikuje event na topic.
 
 ## 6. UI API
 
-Renderowanie paneli UI w dashboardzie. Addon deklaruje komponenty jako JSON (deklaratywny UI).
+Renderowanie paneli UI w dashboardzie. Addon wysyla komunikaty kanalu UI
+(`UiPayload`) w kanonicznym CBOR (katalog komponentow:
+`docs/ADDON_UI_COMPONENT_CATALOG_v1.md`).
 
 **Wymagane uprawnienie:** `ui`
 
-### `ui_register_panel(name_ptr, name_len, html_ptr, html_len) -> i32`
+### `ui_notify(title_ptr, title_len, body_ptr, body_len, level) -> i32`
 
-Rejestruje panel UI addonu.
+Powiadomienie dla uzytkownika. Tytul i tresc to teksty UTF-8; `level` to
+numer `NotifyLevel` (`protocol/events.rs`): `Info` = 0, `Success` = 1,
+`Warning` = 2, `Error` = 3. Nieznany numer jest odrzucany (`Operation`).
+Wymaga uprawnienia `notifications`. **Zwraca:** 0 albo kod `AbiError`.
+
+### `ui_render_cbor(cbor_ptr, cbor_len) -> i32`
+
+Wysyla jeden komunikat kanalu UI (`UiPayload` w kanonicznym CBOR, spec
+`tentaflow-sdk-spec`). Wymaga uprawnienia `ui`. Core waliduje kanonicznosc,
+dekoduje komunikat, sprawdza drzewo komponentow i akcje lokalne, po czym
+kieruje go do odbiorcow:
+
+- wywolanie akcji lub otwarcia panelu (i praca w tle, ktora ono uruchomilo)
+  trafia WYLACZNIE do polaczenia, z ktorego przyszlo;
+- kazde inne wywolanie (tick, event, zadanie systemowe) trafia do polaczen
+  uzytkownika wywolania z otwartym panelem. Brak uzytkownika = nic nie jest
+  dostarczane; nigdy nie ma broadcastu.
+
+Powloka (`PanelShell`) jest sprawdzana przez `validate_shell` i przechodzona
+raz przez `walk_shell`: akcje backendu deklaruja uklad, statyczne sloty,
+szablony, skroty i paleta (akcja sekcji backendu palety zawsze na torze
+`latest`). Akcja, ktorej powloka ani fragment slotu nie zadeklarowaly, jest
+odrzucana przy wywolaniu z przegladarki.
+
+Delty kolekcji (`CollectionDelta`, [B] §6.9) Core sprawdza per polaczenie
+regula ciaglosci `CollectionDelta::continuity(kursor)`: nakladajace sie okna
+dwoch nadawcow (odpowiedz akcji i tick) przechodza, delta, ktora polaczenie juz
+ma, jest pomijana, luka resetuje panel TYLKO na tym polaczeniu (`PanelReset`,
+`collection_gap`). Delta dla kolekcji pochodnej (`CollectionDecl.derive`) jest
+odrzucana (`collection_derived`).
+
+Odmowy trafiaja do audytu i logu wylacznie jako stabilny rodzaj, tag i rozmiar
+(`<rodzaj> tag=0x.... bytes=N`), nigdy z identyfikatorami ani tekstami addonu.
+Rodzaje m.in.: `shell_declaration` (deklaracje powloki, w tym paleta i
+odwolania do kolekcji), `component_field_shape` (ksztalt pola, w tym `List`:
+`selected_path` i `sort_preset_path` poza `__ui`, presety sortowania),
+`handler_limits` (np. `list_add.max_len` poza 1..=256), `handler_path`
+(operacje listy poza korzeniami lokalnymi), `collection_not_declared`,
+`collection_derived`, `collection_max_items`, `local_action_not_approved:<rodzaj>`.
+
+**Zwraca:** `ABI_OK` (0), `ABI_ERR_PERMISSION` bez `ui`, `ABI_ERR_OPERATION`
+dla odrzuconego komunikatu albo wywolania wypartego przez nowsze wywolanie tej
+samej akcji (sygnal "przerwij prace").
+
+**SDK (Rust):** `ui_v1::render(&payload)`.
+
+### `ui_render_cbor_to_v1(cbor_ptr, cbor_len, audience_ptr, audience_len) -> i32`
+
+Jak `ui_render_cbor`, ale dla pracy, ktora nie odpowiada na zadne wywolanie
+przegladarki (tick, event, zadanie w tle bez polaczenia): addon wskazuje
+odbiorcow zamiast uzytkownika tla instancji.
 
 | Parametr | Typ | Opis |
 |----------|-----|------|
-| `name_ptr/len` | `i32` | Nazwa panelu (unikalna per addon, np. "main", "settings") |
-| `html_ptr/len` | `i32` | Definicja UI jako JSON (deklaratywny format komponentow) |
+| `cbor_ptr/len` | `i32` | `UiPayload` w kanonicznym CBOR |
+| `audience_ptr/len` | `i32` | Kanoniczna tablica CBOR identyfikatorow uzytkownikow, 1-256 niepustych tekstow, max 64 KiB |
 
-**Zwraca:** `ABI_OK` (0) przy sukcesie.
+- Wymaga uprawnienia `ui`; bez niego -> `ABI_ERR_PERMISSION` zanim Core
+  odczyta lub zdekoduje liste odbiorcow.
+- Core przecina liste z polaczeniami, ktore maja otwarty panel, i z sesjami,
+  ktore widza addon - ta sama regula co przy `PanelOpen`
+  (`ui_session::session_sees_addon`: sesja administratora widzi kazdy addon,
+  inna - addony widoczne dla jej grup; sprawdzane raz na uzytkownika i role).
+  Kazda karta takiego uzytkownika dostaje komunikat; uzytkownik spoza listy -
+  nic.
+- Wywolanie w imieniu akcji lub otwarcia panelu nie moze wskazac odbiorcow
+  (`audience_on_ui_call`): odpowiada tylko swojemu polaczeniu.
+- Pusta, za dluga, niekanoniczna lub zawierajaca pusty identyfikator lista ->
+  `ABI_ERR_OPERATION` (audyt: `audience_too_large`, `audience_size`,
+  `malformed_audience`).
+- Zwraca te same kody co `ui_render_cbor`. Brak odbiorcow nie jest bledem.
 
-**Format JSON UI:**
-```json
-{
-  "type": "column",
-  "children": [
-    {"type": "text", "props": {"content": "Tytul", "variant": "heading"}},
-    {"type": "button", "props": {"label": "Kliknij", "action_id": "my_action"}}
-  ]
-}
+**SDK (Rust):** `ui_v1::render_to(&payload, &["user-a", "user-b"])`.
+
+### Wywolania kanalu UI - limit czasu
+
+Akcja panelu (`ui.<panel>.<akcja>`) dziala z limitem czasu swojego toru:
+
+| Tor (`ActionLane`) | Limit |
+|--------------------|-------|
+| `serial`, `latest` | 2 s (`ui_lanes::UI_HANDLER_BUDGET`) |
+| `stream` | 120 s (`ui_lanes::STREAM_ACTION_DEADLINE`) |
+
+Na desktopie (wasmtime) limit egzekwuje przerwanie epoki (tick co 10 ms
+wedlug zegara sciennego, wiec akcja jest przerywana ok. 2,0-2,1 s po starcie):
+po jego przekroczeniu wywolanie konczy sie pulapka, przegladarka dostaje
+`ActionAck` ze statusem `Error` i kodem `AddonTimeout` (`0x1F03`), a instancja
+WASM jest usuwana - nigdy nie wraca do puli (jej pamiec moze byc w polowie
+zapisu). Gdy byla ostatnia, Core buduje nowa z ta sama organizacja. Tor rusza
+dalej dopiero po powrocie wywolania.
+
+Ograniczenia:
+
+- Przerwanie epoki nie przerywa blokujacej funkcji hosta (np. `http_request`,
+  `llm_generate`, `sql_*`, sen WASI). Epoka jest sprawdzana tylko przy wejsciu
+  do funkcji i na koncu iteracji petli kodu goscia. Akcja czekajaca 3 s w
+  funkcji hosta zajmuje worker przez pelne 3 s; jesli po powrocie nie wykona
+  juz petli ani wywolania, konczy sie normalnie, bez `AddonTimeout`
+  (zmierzone w `addon::tests::a_blocking_host_call_is_not_interrupted_by_the_deadline`).
+  Dluga prace trzeba przeniesc na tor `stream` lub do zadania w tle.
+- Mobile (wasmi) nie ma przerwania epoki: czas jest tylko mierzony
+  (licznik przekroczen budzetu, log), akcja nie jest przerywana.
+- `on_panel_open` nie ma limitu, jest tylko mierzone.
+
+Zadania zakonczenia strumienia (Core -> addon) maja w kazdym torze osobna
+rezerwe (`HOST_JOB_CAPACITY` = 16) poza limitem 16 zadan z przegladarki, wiec
+pelny tor nie gubi zakonczenia.
+
+### `on_panel_open` - eksport addonu
+
+Host wywoluje eksport przy kazdym otwarciu panelu. Jedyna sygnatura:
+
 ```
+on_panel_open(panel_ptr: i32, panel_len: i32, epoch: i64, ctx_ptr: i32, ctx_len: i32) -> i32
+```
+
+Addon bez eksportu `on_panel_open` renderuje panel z `on_start` (Core
+uruchamia nowa instancje). Eksport o innej sygnaturze (np. dawny
+trzyargumentowy `(panel_ptr, panel_len, epoch)`) nie jest wywolywany: strona
+dostaje `PanelError` z powodem `panel_open_signature_unsupported`, a addon NIE
+jest restartowany. Blad samego wywolania (trap, brak `alloc`/`memory`) tez
+konczy sie `PanelError` dla tego polaczenia, bez restartu addonu.
+
+`ctx` to kanoniczne CBOR `PanelOpenContext` (mapa z kluczami liczbowymi 0-8,
+spec `protocol::ui::panel`) z przegladarki, w ktorym Core nadpisuje
+`user_id` (uwierzytelniony uzytkownik) i `assigned_epoch` (= `epoch`).
+`ctx_len == 0` oznacza brak kontekstu (otwarcie nie z przegladarki). Nieznane
+klucze nalezy pomijac - kontekst rosnie tylko przez dopisywanie. Klucz 8,
+`collection_cursors`, podaje ostatni `seq` strony per kolekcja: addon moze
+odpowiedziec `CollectionDelta` zamiast pelnego resetu. Rust SDK:
+`ui_v1::panel_open_context(ctx_ptr, ctx_len)`; C# SDK:
+`PanelOpenContext.Decode(byte[])`.
+
+---
+
+## 6a. Zadania w tle w imieniu uzytkownika (`job_*_v1`)
+
+Akcja panelu ma 2 s (tor `stream` 120 s). Dluzsza praca - wsad z wywolaniem
+modelu na element, usuwanie duzej kolekcji, sondy kamer - idzie do ZADANIA:
+akcja wywoluje `job_start_v1` i od razu wraca, a Core uruchamia handler
+addonu `job.<name>`:
+
+- **jako uzytkownik, ktorego wywolanie uruchomilo zadanie**, z jego
+  uprawnieniami - tak samo jak jego akcja (ta sama kontrola uprawnien `llm`
+  narzedzia, `check_permission` w funkcjach hosta widzi tego uzytkownika).
+  Uzytkownik pochodzi z pochodzenia wywolania (`AddonState::user_id`
+  wywolania przegladarki), nigdy z wejscia addonu;
+- na wypozyczonym workerze tej samej instancji addonu (ta sama organizacja),
+  **poza torem panelu** - panel odpowiada dalej, gdy zadanie trwa;
+- z wlasnym limitem czasu **10 min** (`JOB_DEADLINE`; na desktopie pulapka
+  epoki jak w akcjach - handler jest przerywany, a jego worker wyrzucany; na
+  mobile tylko oznaczenie `timed_out`). Prace dluzsza addon dzieli na zadania
+  wznawiane od kursora.
+
+Kod: `src/addon/background/jobs.rs` (kolejka, limity, raportowanie),
+`src/addon/host_functions/jobs.rs` (ABI), typy CBOR
+`tentaflow-sdk-spec/src/protocol/job.rs`.
+
+### `job_start_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+Wejscie CBOR `JobStartInput {0: name: tstr, 1: params: Value,
+2: on_complete?: tstr}`, wyjscie CBOR `JobStartOutput {0: job_id: tstr}`.
+
+- Wymaga uprawnienia `ui`. Dozwolone w akcji przegladarki, otwarciu panelu i
+  akcji zakonczenia (`StreamCompletion`) wywolania uzytkownika. Wywolanie
+  systemowe, tick, event, samo zadanie (zadanie nie uruchamia zadania),
+  wywolanie wyparte, zamkniety panel albo inna epoka -> `Operation`.
+- `name`: 1-128 znakow ASCII (litery, cyfry, `_`, `-`, `.`), bez prefiksu `__`;
+  Core wola narzedzie `job.<name>`. Przegladarka siega tylko narzedzi
+  `ui.<panel>.<akcja>`, wiec nie wywola handlera zadania sama.
+- `params`: mapa o kluczach tekstowych z postacia JSON (bez ciagow bajtow,
+  liczby skonczone), bez kluczy `__` (do 1 MiB, wiecej -> `PayloadTooLarge`).
+  Handler dostaje ja jako `params` swojego `ToolRequest` z dodanym `__job_id`.
+- `on_complete`: akcja panelu, ktorej panel NIE deklaruje (jak `on_complete`
+  strumienia; zadeklarowana albo zle uformowana -> `Operation`).
+- Limity: 1 dzialajace zadanie na uzytkownika i 2 na addon (wszyscy
+  uzytkownicy), w kolejce 8 na uzytkownika i 32 na addon. Zadanie ponad limit
+  dzialajacych czeka w kolejce FIFO; ponad limit kolejki -> `QuotaExceeded`.
+- Zwraca `job_id` od razu (`job-<uuid>`).
+
+### `job_cancel_v1(in_ptr, in_len) -> i32`
+
+Wejscie CBOR `JobCancelInput {0: job_id: tstr}`. Wymaga `ui` i wywolania z
+uzytkownikiem. Anuluje zadanie TEGO SAMEGO uzytkownika TEGO SAMEGO addonu;
+cudze, nieznane, zakonczone albo juz anulowane -> `NotFound` (bez wycieku
+istnienia).
+
+- **Zadanie w kolejce** nie rusza i nie uruchamia akcji zakonczenia.
+- **Zadanie dzialajace** dostaje znacznik (jego komunikaty UI sa odrzucane,
+  `job_state_v1` zwraca `NotFound`) i jest przerywane:
+  - **desktop (wasmtime):** tym samym mechanizmem co twardy limit akcji UI -
+    przerwanie epoki trafia w kod WASM handlera przy jego najblizszym
+    sprawdzeniu epoki, czyli w ciagu ok. jednego tiku (10 ms) wykonywania kodu
+    goscia. Worker, na ktorym dzialal handler, nigdy nie wraca do puli (jego
+    pamiec moze byc w polowie zapisu); gdy byl ostatnim workerem addonu, Core
+    buduje zastepczy pod `addon_op_lock` i generacja puli (zatrzymany,
+    zaktualizowany albo wylaczony addon nie dostaje zastepcy).
+    **Blokujace wywolanie funkcji hosta nie jest przerywane** (np. dlugie
+    `llm_generate`, zapytanie HTTP, uspienie WASI): przerwanie trafia dopiero,
+    gdy funkcja hosta wroci do kodu goscia, a do tego czasu zadanie zajmuje
+    swoje miejsce w limicie;
+  - **mobile (wasmi):** wasmi nie ma przerwania epoki, wiec anulowanie jest
+    tylko kooperacyjne - handler konczy sie przy nastepnym sprawdzeniu
+    `job_state_v1` albo sam z siebie (limit 10 min tez tylko oznacza
+    `timed_out`).
+
+  Gdy handler juz wrocil (przerwany albo sam), akcja zakonczenia rusza
+  **dokladnie raz** ze `status = "cancelled"` i `result = null` - takze gdy
+  handler zdazyl zwrocic wynik. Handler przerwany w polowie kroku nie robi
+  porzadkow: addon, ktorego krok nie moze zostac przerwany w polowie, zapisuje
+  postep trwale (kursor, znacznik) i odtwarza spojny stan w akcji zakonczenia
+  albo przy nastepnym zadaniu.
+
+### `job_state_v1() -> i32`
+
+Stan zadania, ktore wykonuje wolajacy handler: `0` - dzialaj dalej,
+`NotFound` - anulowane, `Timeout` - po limicie czasu, `Operation` - to
+wywolanie nie jest handlerem zadania. Dlugi handler sprawdza go miedzy
+krokami.
+
+### Raportowanie do panelu
+
+- Komunikaty UI zadania (`ui_render_cbor`) trafiaja WYLACZNIE do instancji
+  panelu, ktora je uruchomila (to samo polaczenie, panel i epoka), jak praca
+  w tle tego polaczenia: bez `correlation_id`, `basis_seq` = pozniejsza z
+  intencji startowej i ostatniej intencji ukonczonej przez polaczenie w chwili
+  startu zadania. Inne karty tego samego uzytkownika i innych uzytkownikow nic
+  nie dostaja.
+- Akcja zakonczenia rusza raz, gdy handler zadania wrocil: szeregowo na torze
+  panelu (z limitem 2 s), bez potwierdzenia, z parametrami `job_id`, `status`
+  (`ok` | `error` | `timed_out` | `cancelled`), `result` (odpowiedz handlera
+  przy `ok`, inaczej `null`), `error` (tekst bledu handlera przy `error`),
+  `__panel_epoch` i `__host_completion = true` (patrz "Akcje wylacznie hosta"
+  nizej). Zadanie anulowane w kolejce nie uruchamia niczego.
+
+### Zamkniecie panelu, restart
+
+- **Zamkniecie panelu, przeladowanie i rozlaczenie NIE anuluja zadania** -
+  usuwanie musi sie dokonczyc. Od tej chwili jego komunikaty UI sa odrzucane
+  (`ui_render_cbor` zwraca blad, ktory handler zadania ma traktowac jako
+  niegrozny), a akcja zakonczenia nie rusza. Ponownie otwarty panel ma nowa
+  epoke i odczytuje stan z danych addonu.
+- **Zadania sa tylko w pamieci - restart je gubi.** Po restarcie wezla (takze
+  awarii procesu) zadania z kolejki i dzialajace po prostu znikaja: nie sa
+  uruchamiane ponownie, akcja zakonczenia nie rusza, a `job_id` przestaje
+  istniec (`job_cancel_v1` zwraca `NotFound`). Core celowo nie wznawia zadan
+  sam: zadanie nie jest idempotentne, a powtorzenie kroku, ktory juz sie
+  wykonal czesciowo, mogloby go zdublowac. Trwaly rejestr zadan w Core nie
+  istnieje.
+- **Addon odtwarza stan z wlasnych trwalych danych.** Operacja, ktorej nie
+  wolno zgubic, zapisuje najpierw swoj zamiar w bazie addonu i zdejmuje go po
+  skonczeniu; `on_start` (albo nastepne otwarcie panelu) wznawia albo konczy
+  takie operacje, uruchamiajac zadanie od nowa od zapisanego kursora. Przyklad:
+  addon `rag` stawia `deleting_at` na kolekcji albo dokumencie, zanim uruchomi
+  zadanie usuwania, a rekord znika dopiero po usunieciu wektorow. Rekord ze
+  znacznikiem jest ukryty w listach, a po restarcie usuwanie dokancza kolejne
+  zadanie, ktore przejmuje przeterminowany znacznik.
+  Panel nie moze zakladac, ze zobaczy akcje zakonczenia zadania, ktore
+  uruchomil - stan pokazuje z danych addonu.
+
+### Audyt i logi
+
+Wiersze audytu `job.start` / `job.cancel` niosa tylko rodzaj, id zadania i
+rodzaj odmowy (`permission`, `not_a_panel_call`, `operation`,
+`quota_exceeded`, `payload_too_large`, `not_found`). Logi niosa id addonu i
+zadania, status, czas i rozmiar bledu - nigdy parametrow, wyniku ani tekstu
+bledu.
+
+**SDK (Rust):** `job_start(name, &params, on_complete) -> Result<JobId>`,
+`job_cancel(&JobId)`, `job_state() -> Result<JobState>`,
+`JobId::from_params(&params)` w handlerze.
+**SDK (C#):** `Jobs.Start(name, Value? parameters, onComplete)`,
+`Jobs.Cancel(jobId)`, `Jobs.State()`, `Jobs.JobIdParam`.
+
+### Akcje wylacznie hosta i zastrzezone parametry
+
+Akcje zakonczenia (`on_complete` zadania i wiazania strumienia) wywoluje tylko
+Core. Sprawdzenie "panel nie deklaruje tej akcji" przy starcie zadania i przy
+wiazaniu nie wystarcza, bo addon moze pozniej zadeklarowac ten sam id w
+`SlotContent`. Dlatego:
+
+- **Parametry z przegladarki.** Core usuwa z parametrow kazdej akcji
+  przegladarki wszystkie klucze z prefiksem `__`, zanim doda wlasne
+  (`__panel_epoch`). Wyjatek: korzen stanu `__ui` i jego sciezki (`__ui`,
+  `__ui.<...>`), ktore `include_state` kopiuje z widoku przegladarki.
+  `__panel_epoch`, `__job_id` i `__host_completion` ustawia wiec tylko Core.
+- **Znacznik.** Kazda akcja zakonczenia dostaje `__host_completion = true`.
+  Handler, ktory ufa `text` / `citations` / `status` / `result`, sprawdza go:
+  Rust `tentaflow_addon_sdk::is_host_completion(&params)` (stala
+  `HOST_COMPLETION_PARAM`), C# `Ui.IsHostCompletion(Value)` (stala
+  `Ui.HostCompletionParam`).
+- **Odmowa.** Od startu zadania / wiazania do chwili, gdy akcja zakonczenia
+  sie wykonala albo wiadomo, ze sie nie wykona (anulowanie zadania w kolejce,
+  ciche zakonczenie, zamkniety panel), jej id jest zarejestrowany dla (addon,
+  uzytkownik, panel) w `ui_session::HostCompletions`. Akcja przegladarki o tym
+  id jest odrzucana `UnknownAction` ("action is a host-only completion") przy
+  przyjeciu i ponownie tuz przed uruchomieniem w torze.
+
+---
+
+## 6b. Narzedzia (`tool_*`)
+
+Typy: `tentaflow-sdk-spec/src/protocol/{tool,job}.rs`.
+
+### `tool_register(in_ptr, in_len) -> i32`
+
+Publikuje narzedzie addonu dla tool callingu LLM. Wejscie CBOR
+`ToolRegisterInput {0: name, 1: description, 2: parameters (Value),
+3?: return_schema (Value), 4: keywords: [tstr]}`; schematy to JSON Schema
+jako `Value`. Core zapisuje je w kolumnach JSON `addon_tools`. Pusta nazwa,
+schemat bez postaci JSON albo nieudany zapis -> `Operation` (5), za duze
+wejscie -> `PayloadTooLarge` (21).
+
+**SDK (Rust):** `register_tool(name, description, params_schema)`.
+
+### `tool_run_in_background_v1(in_ptr, in_len) -> i32`
+
+Uruchamia jedno z WLASNYCH narzedzi addonu jako wywolanie systemowe na
+workerze hosta (poza tickiem uslugi). Wejscie CBOR
+`ToolRunInBackgroundInput {0: tool, 1: params (Value)}`; `params` musi miec
+postac JSON. Bez uprawnien - addon i tak moze wykonac ten kod sam.
+
+**Zwraca:** 0 (start), `Conflict` (7: to narzedzie jeszcze dziala z
+wczesniejszego wywolania), `Operation` (5: zle wejscie, parametry bez
+postaci JSON, proces bez obslugi pracy w tle).
 
 ---
 
 ## 7. User API
 
-Informacje o aktualnie zalogowanym uzytkowniku.
+Informacje o uzytkowniku, w imieniu ktorego idzie wywolanie.
+Typy: `tentaflow-sdk-spec/src/protocol/identity.rs`.
+
+### `user_get_current(out_ptr, out_cap, out_len_ptr) -> i32`
 
 **Wymagane uprawnienie:** `user_info`
 
-### `user_get_current(out_ptr, out_capacity) -> i64`
+Wyjscie CBOR `UserInfoOutput {0?: id, 1: username, 2?: display_name,
+3?: email, 4: groups: [nazwa grupy]}`. Wywolanie systemowe: brak `id`,
+`username = "system"`, `groups = ["system"]`. Uzytkownik bez konta ->
+`NotFound` (2).
 
-Pobiera dane aktualnego uzytkownika jako JSON.
+**SDK (Rust):** `get_current_user() -> Result<UserInfoOutput, AbiError>`.
 
-**Zwraca:** packed `i64` = `(status << 32) | json_length`
+### `user_check_permission(perm_ptr, perm_len, resource_ptr, resource_len) -> i32`
 
-**Odpowiedz JSON:**
-```json
-{
-  "user_id": 1,
-  "username": "jan",
-  "display_name": "Jan Kowalski",
-  "is_admin": false,
-  "groups": ["developers", "testers"]
-}
-```
+Czy uzytkownik wywolania ma uprawnienie (typ i opcjonalny zasob jako UTF-8;
+`resource_len = 0` = bez zasobu). Bez osobnego uprawnienia.
 
-### `user_check_permission(perm_ptr, perm_len) -> i32`
+**Zwraca:** 0 gdy przyznane (zawsze dla wywolania systemowego),
+`Permission` (1) gdy nie.
 
-Sprawdza czy uzytkownik ma dane uprawnienie.
+---
 
-**Zwraca:** `1` jesli ma uprawnienie, `0` jesli nie, `<0` przy bledzie.
+## 7b. Serwisy i OAuth
+
+### `service_request(name_ptr, name_len, req_ptr, req_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+Jedno zapytanie do zarejestrowanego serwisu albo aliasu (uprawnienia, rate
+limit, bramka aliasu, pickup token i QUIC robi `services::service_call`).
+Nazwa to UTF-8, zapytanie to unia CBOR `ServiceRequestInput`
+(`protocol/services.rs`): `{0: 0, 1: text}` (`Prompt`, tekst trafia do
+backendu jako wiadomosc uzytkownika bez zmian) albo `{0: 1, 1: body (Value)}`
+(`Body`, zapytanie strukturalne, do serwisu idzie jego postac JSON; odmowa,
+gdy jej nie ma). Odpowiedz to CBOR `Value`, mapa wyniku (`status`, `text`
+albo `embeddings`, `model`, ...). Wywolanie jest jednorazowe: SDK podaje od
+razu bufor 4 MiB, bo ponowienie wyslaloby zapytanie drugi raz.
+
+**SDK (Rust):** `service_request_call(name, &ServiceRequestInput) -> Result<Value, AbiError>`.
+**SDK (C#):** `Services.CallPrompt(name, prompt)`, `Services.Call(name, body)`.
+
+### `oauth_get_token(provider_ptr, provider_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+**Wymagane uprawnienie:** `oauth` (zasob = dostawca).
+
+Biezacy token dostepu addonu dla dostawcy (UTF-8), odswiezany, gdy wygasa.
+Wyjscie CBOR `OAuthTokenOutput {0: access_token, 1: token_type,
+2?: expires_at (s Unix), 3: scopes}`.
+
+### `flow_invoke_v1` / `flow_status_v1` / `flow_cancel_v1`
+
+**Wymagane uprawnienie:** `flow.invoke`. Sygnatura:
+`(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`, typy w
+`protocol/flow.rs`.
+
+- `flow_invoke_v1`: `FlowInvokeInput {0: flow_id, 1?: input (Value),
+  2: wait_ms}`; `input` musi byc mapa o kluczach tekstowych (tabela TOML),
+  brak `input` = pusta tabela, `wait_ms = 0` wraca od razu.
+- `flow_status_v1` / `flow_cancel_v1`: `FlowInvocationIdInput {0: invocation_id}`.
+- Wyjscie `FlowInvocationOutput {0: invocation_id, 1: status (running=0,
+  completed=1, failed=2, cancelled=3), 2: started_at, 3?: finished_at,
+  4: operators_completed, 5: operators_total, 6?: error, 7?: result (Value)}`;
+  `result` to mapa z tablica `records` wszystkich rekordow ujsc.
+  `flow_cancel_v1` zwraca `FlowCancelOutput {0: cancelled}`.
+
+Runtime flow pracuje na TOML: Core zamienia `input` i `result` na granicy.
+Wartosc, ktorej TOML nie zmiesci (`null`, ciag bajtow, klucz nietekstowy,
+liczba powyzej `i64::MAX`), jest odrzucana, nie zmieniana.
 
 ---
 
@@ -402,9 +830,9 @@ Sprawdza czy uzytkownik ma dane uprawnienie.
 
 Read-only katalog organizacji wolajacej instancji: uzytkownicy, grupy, role
 RBAC i sama organizacja. Przeznaczony pod UI udostepniania (wybor osoby /
-grupy / organizacji). Wszystkie cztery funkcje sa output-only (bez payloadu
-wejsciowego) - zakres wyznacza host z `AddonState` instancji (`org_id`,
-domyslnie `org-default` dla instancji systemowych). Struktury CBOR pochodza
+grupy / organizacji). Zakres wyznacza host z `AddonState` instancji
+(`org_id`, domyslnie `org-default` dla instancji systemowych), nigdy gosc;
+jedyne wejscie to identyfikator uzytkownika w `directory_user_v1`. Struktury CBOR pochodza
 z `tentaflow-sdk-spec::directory`. Audit log per outcome, risk class B.
 
 **Wymagane uprawnienie:** `directory.read` (deklaracja `[[permission]]` w
@@ -418,6 +846,20 @@ Pola credentiali (`password_hash`, `sso_*`) nigdy nie przekraczaja ABI.
 **Wyjscie** (CBOR `DirectoryUsersOutput`):
 `{users: [{id, username, display_name, email?, groups: [group_id], is_active}]}`
 - `groups` niesie ID grup (`user_groups.id`), nie nazwy.
+
+### `directory_user_v1(user_id_ptr, user_id_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+Jeden aktywny czlonek organizacji wolajacego wg `user_id` (UTF-8, max 256 B).
+Te same kolumny i ta sama regula aktywnosci co `directory_users_v1`, ale
+dwa zapytania po kluczu zamiast calego katalogu - do rozwiazywania
+uzytkownika wykonujacego akcje (nazwa + grupy do ACL) i nazw autorow.
+Bez keszu po stronie hosta: czlonkostwo w grupach jest wejsciem ACL, a zmiana
+katalogu nie jest ogloszona zadnym zdarzeniem.
+
+**Wyjscie** (CBOR `DirectoryUserOut`):
+`{id, username, display_name, email?, groups: [group_id], is_active, role}`
+- `NotFound` gdy uzytkownik nie istnieje, jest nieaktywny albo nalezy do innej
+  organizacji (jedna odpowiedz dla wszystkich trzech przypadkow).
 
 ### `directory_groups_v1(out_ptr, out_cap, out_len_ptr) -> i32`
 
@@ -441,13 +883,14 @@ Organizacja wolajacej instancji.
 
 **Wyjscie** (CBOR `DirectoryOrgOutput`): `{org_id, name, slug}`
 
-**Zwraca (wszystkie cztery):** `AbiError` (0 = OK). `Permission` bez
-uprawnienia `directory.read`. `NotFound` (tylko `directory_org_v1`) gdy
-wiersz organizacji nie istnieje. Limit odpowiedzi:
+**Zwraca (wszystkie piec):** `AbiError` (0 = OK). `Permission` bez
+uprawnienia `directory.read`. `NotFound` gdy wiersz organizacji nie istnieje
+(`directory_org_v1`) albo uzytkownik nie jest aktywnym czlonkiem organizacji
+(`directory_user_v1`). Limit odpowiedzi:
 `PayloadKind::ServiceCall` (8 MiB) + retry pattern `OutputBufferTooSmall`.
 
-**SDK (Rust):** `directory_users()`, `directory_groups()`,
-`directory_roles()`, `directory_org()`.
+**SDK (Rust):** `directory_users()`, `directory_user(id)` (`NotFound` →
+`Ok(None)`), `directory_groups()`, `directory_roles()`, `directory_org()`.
 **SDK (C#):** `Directory.Users()`, `Directory.Groups()`,
 `Directory.Roles()`, `Directory.Org()`.
 
@@ -459,17 +902,14 @@ Generowanie tekstu przez modele LLM dostepne w systemie.
 
 **Wymagane uprawnienie:** `llm`
 
-### `llm_generate(prompt_ptr, prompt_len, model_ptr, model_len, out_ptr, out_capacity) -> i64`
+### `llm_generate(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Generuje tekst za pomoca modelu LLM.
-
-| Parametr | Typ | Opis |
-|----------|-----|------|
-| `prompt_ptr/len` | `i32` | Prompt (UTF-8) |
-| `model_ptr/len` | `i32` | Nazwa modelu (np. "default", "gpt-4", pusty = domyslny) |
-| `out_ptr/capacity` | `i32` | Bufor na wygenerowany tekst |
-
-**Zwraca:** packed `i64` = `(status << 32) | text_length`
+Generuje tekst albo embedding. Wejscie CBOR `LlmGenerateInput`
+(`tentaflow-sdk-spec/src/protocol/inference.rs`): `{0: prompt, 1: model?, 2: LlmOptions}`,
+gdzie `LlmOptions = {0: task? (LlmTask: chat=0, embedding=1), 1: system?, 2: temperature?,
+3: max_tokens?, 4: top_p?, 5: reasoning?, 6: dimensions?, 7: collection_id?, 8: top_k?}`.
+Wyjscie CBOR `LlmGenerateOutput {0: text?, 1: embedding? (tablica f32)}` - `text` dla
+czatu, `embedding` dla `task = embedding`. Zwraca 0 albo kod `AbiError`.
 
 **Limity:**
 - Tokeny per minuta ograniczone przez `addon_resource_limits.llm_tokens_per_min`
@@ -486,14 +926,23 @@ Strumieniowe generowanie tekstu. `start` uruchamia pump-task konsumujacy router
 streaming (ta sama sciezka co `route_chat_completion_stream`, przez compliance
 `AiGatewayContext`) do kolejki per-strumien; addon odbiera PARTIE fragmentow.
 
-- `llm_generate_stream_start(prompt_ptr, prompt_len, model_ptr, model_len, options_ptr, options_len) -> i32`
-  - zwraca `callback_id > 0` albo ujemny kod bledu (`-1` brak `llm`, `-4`
-  rate-limit, `-11` przekroczona kwota rownoleglych strumieni). `options` to JSON
-  `{temperature, max_tokens, top_p, system}` (`system` - patrz wyzej).
+- `llm_generate_stream_start(in_ptr, in_len) -> i32`
+  - wejscie CBOR `LlmGenerateInput` jak w `llm_generate` (`task = embedding` jest
+  odrzucany); zwraca `callback_id > 0` albo zanegowany kod `AbiError` (`-1` brak
+  `llm`, `-11` rate-limit albo przekroczona kwota rownoleglych strumieni).
+  - `collection_id` (niepusty string) i `top_k` (dodatnia liczba calkowita) to
+    jedyne opcje, ktore trafiaja do `envelope.meta` flow (tak samo w
+    `llm_generate`); kazdy inny klucz jest pomijany. Gdy model jest flow (np.
+    `core:rag-agentic`), sciezka strumieniowa i blokujaca przenosza do
+    przebiegu to samo: `addon_id` i `org_id` z tozsamosci addonu zweryfikowanej
+    przez hosta oraz te dwie opcje (`routing::apply_caller_scope`). Addon nie
+    moze wskazac innego addonu, organizacji ani zakresu wiedzy; klucz juz
+    ustawiony przez Core w przebiegu wygrywa z opcja.
 - `llm_generate_stream_next(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
   - wejscie CBOR `LlmStreamNextInput {callback_id, timeout_ms}` (timeout clampowany
   do 30 s, dotyczy PIERWSZEGO fragmentu partii), wyjscie CBOR `LlmStreamNextOutput
-  {chunks: [tekst...], finished: bool, finish_reason?, error?}`. Batch: jeden call
+  {chunks: [tekst...], finished: bool, finish_reason? (LlmFinishReason: stop=0,
+  length=1, content_filter=2, tool_calls=3, error=4), error?}`. Batch: jeden call
   zwraca WSZYSTKO co czeka w kolejce (nie 1 token). Pusta partia + `finished=false`
   = timeout, polluj dalej. Po `finished=true` `callback_id` jest niewazny.
   Uprawnienie `llm` jest rewalidowane przy KAZDYM `next` (cofniecie w trakcie
@@ -504,6 +953,134 @@ streaming (ta sama sciezka co `route_chat_completion_stream`, przez compliance
 **Limity / zywotnosc:** max 4 rownolegle strumienie per addon; strumien bez `next`
 przez 60 s jest anulowany (background-sweeper hosta + best-effort `Drop` w SDK);
 strumienie addonu sa sprzatane przy unload instancji.
+
+### Strumien w stanie panelu - `ui_stream_bind_llm_v1` / `ui_stream_cancel_v1`
+
+Akcja panelu nie musi trzymac instancji WASM przez cala generacje:
+przekazuje strumien z `llm_generate_stream_start` do Core i od razu wraca. Core
+sklada fragmenty i co ok. 50 ms wysyla do panelu jeden `StatePatch` (`Set
+text_path` = caly dotychczasowy tekst, `Set flag_path` = `true`), a na koncu
+patch z `flag_path = false`. Patche ida uporzadkowana kolejka UI polaczenia,
+ktore wywolalo akcje, z rewizjami nadanymi przez hosta, epoka panelu z
+wywolania i `basis_seq` = intencja akcji wiazacej (bez `correlation_id`).
+
+- `ui_stream_bind_llm_v1(in_ptr, in_len) -> i32` - wejscie CBOR
+  `UiStreamBindLlmInput {0: callback_id: i32, 1: text_path: StatePath,
+  2: flag_path: StatePath, 3: citation_sources?: u32, 4: on_complete?: tstr}`.
+  - Wymaga uprawnien `ui` i `llm`; dozwolone w akcji przegladarki na dowolnym
+    torze (`serial`, `latest`, `stream`). Otwarcie panelu, praca w tle, akcja
+    zakonczenia i wywolanie wyparte -> `Operation`. Tor nie jest ograniczony,
+    bo wiazanie i tak konczy sie przy nowym wiazaniu, anulowaniu, zamknieciu
+    panelu i rozlaczeniu, a akcja `serial` (np. napisy na zywo) musi zachowac
+    kazde wywolanie zamiast wypierac poprzednie.
+  - `callback_id` musi nalezec do wolajacego addonu (cudzy albo nieznany ->
+    `StreamNotFound`); strumien wlasnie pobierany przez `next` -> `Conflict`.
+  - Sciezki: niepuste, poza zarezerwowanymi korzeniami (`__system`, ... ->
+    `Permission`), rozne i zadna nie zawiera drugiej (`Conflict`).
+  - Po sukcesie strumien opuszcza rejestr addonu (zwalnia miejsce w kwocie 4) i
+    panel od razu dostaje `text_path = ""`, `flag_path = true`. Zamkniety panel
+    albo nieaktualna epoka -> `Operation`, a strumien jest porzucany.
+  - Limit zywych wiazan: 4 na addon (lacznie dla wszystkich uzytkownikow i
+    paneli) i 2 na panel (polaczenie + epoka). Wiazanie, ktore zastapi
+    istniejace wiazanie tych samych sciezek panelu, nie liczy sie podwojnie.
+    Przekroczenie -> `QuotaExceeded` (11); limit jest sprawdzany przed
+    przejeciem strumienia, wiec strumien zostaje w rejestrze addonu i dalej
+    generuje (addon moze go czytac sam albo porzucic).
+  - `citation_sources = n` usuwa znaczniki `[k]` z `k` spoza `1..=n` (takze
+    rozciete miedzy fragmentami); niedokonczony znacznik na koncu jest proza i
+    zostaje. Numer znacznika ma najwyzej 20 cyfr - dluzszy ciag cyfr w
+    nawiasie jest proza. Brak pola = tekst bez zmian.
+  - Tekst ma limit 64 KiB (kazdy patch niesie calosc); po jego osiagnieciu
+    strumien konczy sie jak po `Done`. Strumien bez fragmentu przez 60 s albo
+    trwajacy dluzej niz 180 s tez jest konczony. Do pierwszego fragmentu
+    kazdy zakonczony krok (blok) flow, ktory odpowiada, liczy sie jak fragment
+    i zeruje licznik 60 s; po pierwszym fragmencie licza sie tylko fragmenty.
+    Krok niczego nie zapisuje w stanie panelu, a limit 180 s sie nie zmienia.
+  - `on_complete` = id akcji wylacznie hosta: panel NIE moze jej deklarowac
+    (handler ani pole `*action_id` komponentu), wiec przegladarka nie moze jej
+    wywolac (`UnknownAction`). Id: 1-128 znakow ASCII (litery, cyfry, `_`, `-`,
+    `.`), bez prefiksu `__`. Pusty, zly ksztalt, prefiks `__` albo akcja
+    zadeklarowana -> `Operation` przed przejeciem strumienia (strumien zostaje
+    w rejestrze addonu).
+- `ui_stream_cancel_v1(in_ptr, in_len) -> i32` - wejscie CBOR
+  `UiStreamCancelInput {0: text_path: StatePath}`. Konczy wiazanie piszace do
+  `text_path` panelu biezacego wywolania (dowolna akcja tego samego panelu i
+  polaczenia). Wymaga `ui`; wywolanie bez panelu -> `Operation`, brak wiazania
+  -> `StreamNotFound`.
+
+**Odpowiedz flow wyszukiwania.** Strumien niesie tylko tekst, a cytaty
+istnieja dopiero po zakonczeniu przebiegu, wiec Core przekazuje je osobnym
+kanalem: router strumieniowy zostawia `rag_citations` koncowej koperty w
+`AiGatewayContext.flow_citations` przed koncem strumienia, a `Done` strumienia
+addonu niesie je do wiazania. Przy naturalnym koncu Core rozlicza tekst tak
+samo jak czat projektu i `flow.knowledge_ask`
+(`project_studio::citations::settle`): etykiety `[F2]` staja sie `[2]`,
+odwolanie do fragmentu, ktorego model nie dostal, znika. Koncowy patch
+`text_path` i parametr `text` akcji zakonczenia niosa ten rozliczony tekst, a
+`citations` - dokladnie cytowane fragmenty. Podczas strumienia panel pokazuje
+surowe etykiety. Addon nie moze tego kanalu ani wypelnic, ani odczytac poza
+akcja zakonczenia; `llm_generate_stream_next` cytatow nie zwraca. Wezly flow
+przed odpowiedzia (retrieval, rerank, agent badacz) dzialaja, zanim powstanie
+pierwszy fragment; kazdy z nich po zakonczeniu zeruje licznik 60 s wiazania
+(Core obserwuje zdarzenia `NodeFinished` przebiegu, bez nowego ABI). Przebieg,
+ktory przez 60 s nie zakonczy kroku ani nie wyda fragmentu, konczy sie jako
+`stall`.
+
+**Koniec wiazania.** Naturalny koniec strumienia, blad backendu, limit tekstu,
+zastoj i limit czasu wysylaja koncowy patch (`flag_path = false`, tekst
+zachowany). Jesli wiazanie ma `on_complete` i koncowy patch trafil do panelu,
+Core uruchamia te akcje (patrz nizej). Bez koncowego patcha konczy je: zatrzymanie, wylaczenie albo
+odinstalowanie addonu, nowsze wywolanie tej samej akcji na
+torze `latest` albo `stream` z tego samego polaczenia (przyjete do toru; nowsze
+wywolanie akcji `serial` wiazania nie konczy), nowe wiazanie
+piszace do ktorejs z tych samych sciezek panelu, `ui_stream_cancel_v1`,
+zamkniecie / ponowne otwarcie / reset panelu (takze po przepelnieniu kolejki UI)
+i rozlaczenie. Kazde zakonczenie porzuca strumien, co zatrzymuje generacje w
+backendzie. Wywolanie, ktore anuluje albo wypiera strumien, samo ustawia
+docelowy stan panelu. Logi niosa tylko identyfikatory i dlugosci, nigdy tekst.
+
+**Akcja zakonczenia (`on_complete`).** Po zakonczeniu "samym z siebie" albo po
+zastapieniu przez nowe wiazanie tej samej sciezki Core wstawia akcje do toru
+panelu (addon, uzytkownik, panel) jako `serial`, za tym, co strona wyslala
+wczesniej, bez `ActionAck` (zadne zadanie przegladarki na nia nie czeka) i bez
+wypierania czegokolwiek. Parametry:
+- `text` - tekst po filtrze przypisow i limicie (to, co pokazuje panel; przy
+  `replaced` - czesciowy tekst do chwili zastapienia);
+- `citations` - tylko gdy odpowiedzial flow wyszukiwania (konczy przebieg z
+  `rag_citations`, np. `core:rag-agentic`) i strumien doszedl do konca (`stop`,
+  `length`): lista cytowanych fragmentow, kazdy z numerem `n`, pod ktorym tekst
+  go przywoluje (pusta lista, gdy tekst nie cytuje niczego). Brak klucza = flow
+  nie byl wyszukiwaniem albo strumien sie nie skonczyl (`error`, `cap`,
+  `stall`, `deadline`, `replaced`);
+- `finish_reason` - `stop` (koniec od backendu), `length` (backend zglosil limit
+  tokenow), `error` (blad backendu albo zerwany strumien), `cap` (limit 64 KiB),
+  `stall` (60 s bez fragmentu; przed pierwszym fragmentem takze bez
+  zakonczonego kroku flow), `deadline` (180 s), `replaced` (nowe wiazanie
+  przejelo sciezke; starsze wiazanie nie wysyla juz zadnego patcha);
+- `__panel_epoch` - epoka panelu zweryfikowana przez hosta;
+- `__host_completion` - zawsze `true` (patrz "Akcje wylacznie hosta i
+  zastrzezone parametry").
+
+Stempel ma rodzaj `StreamCompletion`: komunikaty akcji ida tylko do polaczenia
+wiazania, z epoka panelu, bez `correlation_id`, z `basis_seq` = wieksza z
+liczb: intencja akcji wiazacej i ostatnia zakonczona intencja polaczenia w
+chwili startu akcji. Dzieki temu bramka swiezosci przegladarki przyjmuje jej
+zapisy na sciezkach, ktore strumien pisal z baza intencji wiazacej, oraz na
+sciezkach akcji juz wykonanych w torze (handler czyta ich wynik); akcja wyslana
+po starcie zakonczenia pozostaje nowsza i jej zapisy wygrywaja.
+
+Zakonczenie nie jest uruchamiane, gdy wiazanie skonczylo sie przez anulowanie,
+wyparcie, zamkniecie / ponowne otwarcie / reset panelu, rozlaczenie albo
+zatrzymanie addonu, gdy koncowy patch nie zostal przyjety (poza `replaced`), ani
+gdy przed startem akcji panel zniknal albo zmienil epoke - wtedy wiazanie konczy
+sie po cichu. Akcja zakonczenia nie moze sama wiazac strumienia (wiaze tylko
+akcja przegladarki). Logi niosa dlugosc tekstu, nie tekst.
+
+SDK: Rust `LlmStream::bind_to_panel(text_path, flag_path, citation_sources,
+on_complete: Option<&str>)` i `ui_stream_cancel(text_path)`; .NET
+`LlmStream.BindToPanel(textPath, flagPath, citationSources = null,
+onComplete = null)` i `Ui.CancelStream(textPath)` (zwraca `false` przy
+`StreamNotFound`).
 
 ## 8a. STT API
 
@@ -756,6 +1333,80 @@ has_settings_panel = true       # Addon ma panel ustawien
 has_dashboard_widget = false    # Addon ma widget na dashboardzie
 ```
 
+### `[application]` - uklad aplikacji
+
+```toml
+[application]
+layout = "workspace"   # "default" (domyslnie) albo "workspace"
+```
+
+`workspace` oddaje addonowi caly obszar glowny dashboardu. Inna wartosc
+odrzuca manifest przy instalacji. Uklad trafia do listy aplikacji jako
+`AppEntryWire.layout` (`"default"` / `"workspace"`; starszy wezel go nie wysyla,
+co przegladarka czyta jako `"default"`).
+
+### `[local_capabilities]` - akcje lokalne przegladarki
+
+```toml
+[local_capabilities]
+declarations = ["confirm", "copy"]   # nazwy wire LocalAction (snake_case)
+```
+
+Lista akcji `LocalAction`, ktorych addon uzywa w handlerach (`local(...)`).
+Nieznana nazwa lub duplikat odrzuca manifest; inne klucze w tabeli tez.
+Bez sekcji addon dostaje wszystkie akcje niewymagajace zgody (m.in. `confirm`);
+z sekcja - tylko wymienione.
+
+Akcja wymagajaca zgody administratora (dzis tylko `copy` - zapis do schowka)
+dostaje wpis w katalogu uprawnien addonu `ui.local.copy`. Zgoda to wiersz
+domyslny addonu w macierzy uprawnien (`addon_permission_defaults`, zakladka
+"Domyslne" w module Uprawnienia addonu): `allow` = akcja dostepna dla
+wszystkich uzytkownikow addonu. Bez zgody komunikat UI z ta akcja jest
+odrzucany w calosci (`local_action_not_approved:copy`).
+Core wystawia wynik jako
+`addon::permissions::approved_local_capabilities(addon_id) -> HashSet<LocalActionKind>`
+(brak checkera albo addon jeszcze nie wczytany = akcje niewymagajace zgody;
+`copy` pozostaje zamkniete).
+
+### `i18n/<locale>.json` - tabele tlumaczen paneli
+
+Pakiet moze zawierac katalog `i18n/` z plikami `<locale>.json` (np. `pl.json`,
+`pt-br.json`): plaski obiekt `{ "klucz": "tekst" }`. Zasady (te same w
+build.rs i w runtime, `addon/i18n_tables.rs`):
+
+- klucz jak w `bind::is_valid_i18n_key`, max 128 B; tekst max 16 384 B;
+- max 4096 wpisow i 256 KiB na plik; duplikat klucza lub wartosc nie-tekstowa
+  odrzuca plik;
+- tag locale: male litery/cyfry, subtagi 1-8 znakow laczone `-`, max 35 B.
+
+Addon wbudowany (`tentaflow-core/addons/`) z katalogiem `i18n/` musi miec
+wszystkie piec jezykow dashboardu (`de`, `en`, `es`, `fr`, `pl`) z identycznym
+zbiorem kluczy - inaczej build sie nie powiedzie. Addon zewnetrzny moze miec
+dowolny podzbior; brakujace klucze i jezyki biora tekst z `en.json`.
+
+Instalacja kazdego pakietu (takze zewnetrznego) sprawdza katalog `i18n/` ta
+sama funkcja co build (`i18n_tables::read_tables`): plik o zlej nazwie,
+ksztalcie lub rozmiarze przerywa instalacje.
+
+Core laduje tabele przez `addon::i18n::addon_i18n(addon_id, locale) -> Option<I18nTable>`:
+kolejno dokladny tag, sam jezyk (`pt-br` -> `pt`), `en`; tabela wynikowa jest
+uzupelniana kluczami z `en`, ale tylko dopoki laczna tabela ma najwyzej 4096
+wpisow i 256 KiB kluczy z tekstami (dekoder `TextTable` odrzuca wiecej
+wpisow; teksty wybranego jezyka maja pierwszenstwo). Nieprawidlowy plik jest
+pomijany z ostrzezeniem. Zaladowane tabele sa trzymane w pamieci per
+(instancja, zatwierdzony `bundle_hash`, locale) i ladowane poza blokada sesji.
+Locale panelu pochodzi z `PanelOpen`: tag w ksztalcie BCP 47 do 16 B, inaczej
+brak (tabela `en`).
+
+`PanelShell` (albo `Batch` z shellem) jest mierzony po wstawieniu tabeli:
+powyzej 1 MiB minus 16 KiB na koperty (`UI_MESSAGE_MAX_BYTES`) Core odrzuca go
+z powodem `panel_shell_too_large` (`ABI_ERR_OPERATION`, audyt), zanim panel go
+zarejestruje.
+
+Tabele wchodza do `bundle_hash` addonu wbudowanego. Zmiana dowolnego tekstu
+zmienia hash, wiec po aktualizacji binarki addon czeka na ponowne
+zatwierdzenie jak przy zmianie WASM lub migracji.
+
 ---
 
 ## Przyklad - kompletny manifest
@@ -956,6 +1607,29 @@ NIE wymusza szyfrowania (SQLCipher integration planowane w F8). Runtime
 loguje warning przy install. Addon dziala normalnie - plik `data.db` jest
 plain SQLite.
 
+### Format danych (CBOR)
+
+Parametry i odpowiedzi wszystkich czterech funkcji to CBOR wedlug
+`tentaflow-sdk-spec/src/protocol/sql.rs` (`SqlValue`, `SqlExecOutput`,
+`SqlQueryOutput`, `SqlQueryOneOutput`, `SqlTransactionInput`,
+`SqlTransactionOutput`); mapy maja klucze calkowite, jak pozostale typy spec.
+Tekst zapytania idzie obok jako surowy UTF-8. Nie ma trybu JSON. Ten sam
+format koduja SDK Rust (`tentaflow_addon_sdk::sql_*`) i C# (`TentaFlow.Sdk.Sql`);
+wektory golden: `sql_*` w `tentaflow-sdk-dotnet/TentaFlow.Sdk.Tests/golden/vectors.txt`.
+
+| CBOR | SQLite |
+|------|--------|
+| `null` | `NULL` |
+| `true`/`false` | `INTEGER 1/0` (tylko parametr; host nigdy nie zwraca bool) |
+| liczba calkowita (zakres i64) | `INTEGER` |
+| float (f16/f32/f64) | `REAL` |
+| tekst | `TEXT` |
+| ciag bajtow | `BLOB` |
+
+Liczba calkowita spoza i64 jest odrzucana (`5` Operation), nie zaokraglana do
+float. REAL nieskonczony lub NaN jako parametr zapisu jest odrzucany, bo
+przechwycony zapis replikowany niesie parametry w JSON.
+
 ### sql_exec_v1
 
 DML (`INSERT`, `UPDATE`, `DELETE`). Uprawnienie: `sql.write`.
@@ -965,26 +1639,17 @@ ABI:
 ```
 sql_exec_v1(
     query_ptr: i32, query_len: i32,
-    params_json_ptr: i32, params_json_len: i32,
+    params_ptr: i32, params_len: i32,
     out_ptr: i32, out_cap: i32, out_len_ptr: i32,
 ) -> i32
 ```
 
-Input `params_json` - JSON array (pusty `[]` = brak parametrow). Wartosci:
+Input `params` - tablica CBOR wartosci (`params_len = 0` = brak parametrow).
 
-| JSON | SQLite |
-|------|--------|
-| `null` | `NULL` |
-| `true`/`false` | `INTEGER 1/0` |
-| Integer | `INTEGER` |
-| Real (float) | `REAL` |
-| String | `TEXT` |
-| `{"$bytes": "<base64>"}` | `BLOB` |
-
-Output JSON: `{"rows_affected": <u64>, "last_insert_id": <i64>}`.
+Output: `{0: rows_affected (u64), 1: last_insert_id (i64)}`.
 
 Kody bledow: `0` OK, `1` Permission (brak `sql.write` / brak `[storage] sql=true` / DDL),
-`4` Timeout (>30s), `5` Operation (params parse fail), `8` SqlSyntax,
+`4` Timeout (>30s), `5` Operation (niepoprawny CBOR parametrow), `8` SqlSyntax,
 `9` SqlConstraint (UNIQUE/FK/CHECK/NOT NULL), `21` PayloadTooLarge.
 
 ### sql_query_v1
@@ -992,25 +1657,21 @@ Kody bledow: `0` OK, `1` Permission (brak `sql.write` / brak `[storage] sql=true
 `SELECT`, `WITH`, `EXPLAIN`. Uprawnienie: `sql.read`. Pisaca komenda
 zwraca `AbiError::Permission` z komunikatem audit "use sql_exec for writes".
 
-ABI identyczne jak `sql_exec_v1`. Output JSON:
+ABI identyczne jak `sql_exec_v1`. Output:
 
-```json
-{
-  "columns": ["id", "ts", "severity"],
-  "rows": [
-    [1, 1715515200, "warning"],
-    [2, 1715515210, "info"]
-  ]
-}
+```
+{0: ["id", "ts", "severity"],
+ 1: [[1, 1715515200, "warning"],
+     [2, 1715515210, "info"]]}
 ```
 
-Wartosci BLOB w wierszach zwracane jako `{"$bytes": "<base64>"}`.
+Klucz `0` to nazwy kolumn, `1` to wiersze (komorki w kolejnosci kolumn).
+BLOB jest ciagiem bajtow CBOR, bez base64.
 
 ### sql_query_one_v1
 
-Jak `sql_query_v1`, ale zwraca pierwszy wiersz lub `null`. Output:
-`{"row": [<v1>, <v2>, ...]}` lub `{"row": null}`. Gdy wynik > 1 wiersz =
-audit warning, zwraca pierwszy.
+Jak `sql_query_v1`, ale zwraca pierwszy wiersz: `{0: [<v1>, <v2>, ...]}`, a gdy
+zapytanie nie zwrocilo wiersza - pusta mapa `{}` (dekoder przyjmuje tez `{0: null}`).
 
 ### sql_transaction_v1
 
@@ -1020,29 +1681,73 @@ ABI:
 
 ```
 sql_transaction_v1(
-    statements_json_ptr: i32, statements_json_len: i32,
+    input_ptr: i32, input_len: i32,
     out_ptr: i32, out_cap: i32, out_len_ptr: i32,
 ) -> i32
 ```
 
-Input:
+Input `{0: [statement, ...]}`, statement = `{0: query (tekst), 1: [params]}`:
 
-```json
-{
-  "statements": [
-    {"query": "INSERT INTO alarms (camera_id, ts, severity) VALUES (?, ?, ?)",
-     "params": ["cam-1", 1715515200, "warning"]},
-    {"query": "INSERT INTO alarms (camera_id, ts, severity) VALUES (?, ?, ?)",
-     "params": ["cam-1", 1715515210, "info"]},
-    {"query": "UPDATE cameras SET last_alarm_ts = ? WHERE id = ?",
-     "params": [1715515210, "cam-1"]}
-  ]
-}
+```
+{0: [{0: "INSERT INTO alarms (camera_id, ts, severity) VALUES (?, ?, ?)",
+      1: ["cam-1", 1715515200, "warning"]},
+     {0: "UPDATE cameras SET last_alarm_ts = ? WHERE id = ?",
+      1: [1715515210, "cam-1"]}]}
 ```
 
 Wszystkie statementy w jednej transakcji. Fail dowolnego = rollback wszystkich.
-Output: `{"rows_affected_total": <i64>}`. DDL w ktoremkolwiek statemencie
+Output: `{0: rows_affected_total (u64)}`. DDL w ktoremkolwiek statemencie
 przed startem transakcji = `AbiError::Permission`.
+
+### Replikacja zapisow i tabele lokalne wezla (`[[local_table]]`)
+
+Kazdy udany statement `sql_exec_v1` / `sql_transaction_v1` jest przechwytywany
+i replikowany przez Sync Ledger do wezlow z dostepem do addonu; replika wykonuje
+ten sam tekst SQL z tymi samymi parametrami. Wyjatkiem sa tabele lokalne wezla -
+dane pochodne (indeksy, FTS, zegary rozsylki, znaczniki indeksowania), ktore
+kazdy wezel buduje sam:
+
+```toml
+[[local_table]]
+name = "note_fts"
+
+[[local_table]]
+name = "note_feed_clock"
+```
+
+- Jedyny klucz wpisu to `name`: zwykly identyfikator SQL (`[A-Za-z_][A-Za-z0-9_]*`,
+  do 64 znakow), bez prefiksow `sqlite_` i `__tentaflow_`, bez powtorzen
+  (porownanie bez wielkosci liter). Inny klucz lub brak `[storage] sql = true`
+  odrzuca manifest.
+- Deklaracja jest zapisywana w bazie addonu przed migracjami (instalacja i
+  aktualizacja), wiec obowiazuje od chwili utworzenia tabeli, takze dla zapisow
+  replikowanych, ktore dotra przed startem addonu.
+- Klasyfikacja nie parsuje tekstu: statement jest kompilowany z autoryzatorem
+  SQLite, ktory zglasza kazda czytana i pisana tabele (podzapytania, CTE,
+  widoki, `INSERT ... SELECT`, kod wyzwalanych triggerow). Tabele cienie FTS5
+  sa pomijane. Zapis do tabel wewnetrznych `__tentaflow_*` (takze z triggera)
+  i wlasny zapis do `sqlite_*` jest odrzucany z `AbiError::Permission`
+  niezaleznie od zapisu nazwy (`UPDATE OR IGNORE`, `main.`, cudzyslow).
+- Statement dotykajacy wylacznie tabel lokalnych jest wykonywany i nigdy nie
+  przechwytywany (takze w `sql_transaction_v1`, gdzie kazdy statement jest
+  klasyfikowany osobno; przechwytywane sa tylko replikowane).
+- Statement laczacy tabele lokalne i replikowane (np. `UPDATE notes SET x =
+  (SELECT ... FROM note_feed_clock)`, `INSERT INTO note_fts SELECT ... FROM
+  notes`) jest odrzucany przed wykonaniem z `AbiError::Permission` (1), rodzaj
+  `mixed_local_replicated`: na innym wezle czytalby lub pisal jego wlasne dane
+  lokalne. Trzeba go rozbic na osobne statementy. Tak samo odrzucany jest zapis
+  do tabeli lokalnej, ktorego trigger pisze tabele replikowana.
+- Triggery replikowanego statementu moga pisac tabele lokalne - kod triggera
+  wykonuje sie na kazdym wezle, wiec utrzymuje dane pochodne wszedzie.
+- Zapis replikowany, ktory na tym wezle trafia w tabele lokalna, jest odrzucany
+  (`local_table_refused`), logowany i nie jest ponawiany; nie trafia do tabeli
+  konfliktow, bo nie ma czego akceptowac.
+
+Zapis replikowany odwolujacy sie do tabeli lub kolumny, ktorej schemat repliki
+jeszcze nie ma (starsza migracja, addon niezainstalowany), czeka w skrzynce
+(`schema_pending`) zamiast stac sie konfliktem; jest ponawiany po kazdej zmianie
+migracji tego addonu i po restarcie wezla. Kolejka jest ograniczona do 10 000
+zapisow na addon - nadmiarowe staja sie zwyklym konfliktem.
 
 ### Przyklad uzycia (Rust SDK)
 
@@ -1094,11 +1799,12 @@ fn batch_update(rows: &[(String, i64)]) -> Result<u64, i32> {
 
 ### Audit
 
-Kazde wywolanie SQL host function pisze do `audit_log` przez `audit_log_with_risk`:
+Kazde wywolanie SQL host function pisze do `audit_log` przez trwala skrzynke `audit_via_outbox`:
 
 - `action` = `sql.exec` / `sql.query` / `sql.query_one` / `sql.transaction`
 - `resource_type` = `sql`
-- `resource_id` = pierwsze 16 znakow hex SHA256(query) (dla compliance bez ujawniania pelnej tresci)
+- `resource_id` = pierwsze 16 znakow hex SHA256(query) (dla compliance bez ujawniania pelnej tresci);
+  dla `sql_transaction_v1` - z tekstow zapytan polaczonych `\n`, nigdy z parametrow
 - `risk_class` = `A` (operacyjne)
 - `result` = `ok` / `denied` / `error`
 
@@ -1125,32 +1831,23 @@ Permission wymagana przez ponizsze host functions: `alias.read`
 
 ### `alias_get_v1(alias_id_ptr, alias_id_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Zwraca metadane aliasu jako TOML. **Pola statystyczne**
+Zwraca metadane aliasu (`protocol/alias.rs`). **Pola statystyczne**
 (`last_used_target`, `last_used_at`, `calls_24h`, `fallback_calls_24h`) sa
-stripowane gdy caller nie jest ownerem aliasu - chroni przed wyciekiem
-wzorcow uzycia miedzy addonami.
+zerowe lub nieobecne, gdy caller nie jest ownerem aliasu (alias reczny
+pokazuje je kazdemu) - chroni przed wyciekiem wzorcow uzycia miedzy addonami.
 
 | Parametr | Typ | Opis |
 |----------|-----|------|
 | `alias_id_ptr/len` | `i32` | Identyfikator aliasu (UTF-8) |
 | `out_ptr/out_cap/out_len_ptr` | `i32` | Bufor wyjsciowy z retry semantyka (sekcja "out_cap retry pattern") |
 
-**Output (TOML, AliasInfo):**
+**Wyjscie CBOR `AliasInfo`:**
 
-```toml
-id = "teams-stt"
-display_name = "Teams meeting STT"
-owner = "addon:teams-bot"
-visibility = "restricted"
-current_target = "whisper-large-v3"
-fallback_targets = ["whisper-medium", "vosk-pl"]
-strategy = "first_available"
-is_active = true
-# nizsze pola tylko gdy caller == owner
-last_used_target = "whisper-large-v3"
-last_used_at = 1715515200
-calls_24h = 412
-fallback_calls_24h = 3
+```
+{0: id, 1?: owner_kind (addon=0, manual=1), 2?: owner_addon_id,
+ 3: current_target, 4: fallback_targets, 5: strategy (first_available=0,
+ round_robin=1), 6: is_active, 7?: last_used_target, 8?: last_used_at,
+ 9: calls_24h, 10: fallback_calls_24h}
 ```
 
 **Errors:**
@@ -1161,13 +1858,22 @@ fallback_calls_24h = 3
 
 ### `alias_list_owned_v1(out_ptr, out_cap, out_len_ptr) -> i32`
 
-Listuje wszystkie aliasy, ktorych ownerem jest wywolujacy addon. Wynik to
-TOML array `AliasInfo` (z pelnymi statystykami, bo zawsze owner).
+Listuje wszystkie aliasy, ktorych ownerem jest wywolujacy addon. Wyjscie CBOR
+`AliasListOutput {0: [AliasInfo]}` (z pelnymi statystykami, bo zawsze owner).
 
 **Errors:**
 - `ABI_OK` (0)
 - `ABI_ERR_PERMISSION` (1) - brak `alias.read`
 - `ABI_ERR_OUTPUT_BUFFER_TOO_SMALL` (6)
+
+### `alias_list_available_v1(out_ptr, out_cap, out_len_ptr) -> i32`
+
+Deklaracje `[[uses_alias]]` wywolujacego addonu z rozwiazanym aliasem.
+Wyjscie CBOR `AvailableAliasListOutput {0: [AvailableAlias]}`, gdzie
+`AvailableAlias = {0: alias_id, 1?: target_model, 2: methods, 3?: strategy,
+4: grant_status (pending=0, granted=1, auto_granted=2, denied=3),
+5?: visibility (private=0, restricted=1, public=2), 6: active, 7: required}`.
+Pola opcjonalne sa nieobecne, dopoki alias nie istnieje.
 
 ### SDK API (Rust)
 
@@ -1207,7 +1913,12 @@ fn on_tick(_ts: i64) -> i32 {
 
 Camera ingest layer dla addonow video (TentaVision). Wszystkie host functions
 sa gated za cargo feature `camera`, ktore wciaga zalezosci GStreamer. Payload
-input/output to TOML (nie JSON).
+input/output to CBOR z `protocol/camera.rs`; ponizsze schematy podaja klucz
+liczbowy, a nazwe pola w komentarzu. Slowniki sa liczbami: `CameraVendor` (fake_file=0, rtsp=1,
+onvif=2, local_camera=3, v4l2=4, webrtc=5, mjpeg=6), `RetentionClass` (A=0,
+B=1, C=2, Unclassified=3), `CameraRunStatus` (offline=0, starting=1,
+online=2, error=3, stopping=4), `PixelFormat` (rgb24=0, nv12=1). Strefy i
+pipeline CV to `Value`.
 
 **Scope F1a:** wylacznie vendor `fake_file` (mp4 loop via GStreamer
 `filesrc`). RTSP, ONVIF discovery i rotacja credentialow przyjda w F1b/F1c -
@@ -1242,162 +1953,148 @@ camera_test_connection_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -
 camera_credentials_rotate_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 ```
 
-### Schematy TOML - `camera_add`
+### Schematy CBOR - `camera_add`
 
-Input:
-```toml
-display_name = "Front gate"
-vendor = "fake_file"            # F1a: tylko 'fake_file'
-url = "file:///abs/path/sample.mp4"
-target_fps = 30                 # 1..=60, default 30
-resolution_width = 1280         # opcjonalne
-resolution_height = 720         # opcjonalne
-retention_class = "C"           # A/B/C/Unclassified, default C
-profile = "default"             # default 'default'
+Input `CameraAddInput`:
+```text
+{
+  0: "Front gate",                  # display_name
+  1: 0,                             # vendor (CameraVendor: fake_file=0, rtsp=1, onvif=2, ...)
+  2: "file:///abs/path/sample.mp4", # url
+  3: 30,                            # target_fps? 1..=60, brak = 30
+  4: 1280,                          # resolution_width?
+  5: 720,                           # resolution_height?
+  6: 2,                             # retention_class? (A=0, B=1, C=2, Unclassified=3), brak = C
+  7: "default",                     # profile?, brak = "default"
+  8: "...",                         # credentials_b64?
+  9: "profile_1",                   # onvif_profile_token?
+  10: 10                            # analysis_fps?, brak = 10
+}
 ```
 
-Output:
-```toml
-camera_id = "cam_<uuid>"
-status = "starting"
+Output `CameraAddOutput`:
+```text
+{0: "cam_<uuid>", 1: 1}             # camera_id, status (CameraRunStatus: offline=0, starting=1, online=2, error=3, stopping=4)
 ```
 
 Bledy: `CameraVendorUnsupported` (vendor poza whitelist), `Operation`
-(target_fps poza zakresem, pusty display_name, niewlasciwy retention_class,
-zly TOML), `Permission`, `Conflict` (kolizja na partial unique index -
-zazwyczaj wewnetrzny rollback rozwiazuje), `CameraUnreachable`
-(file_not_found / symlink na ścieżce).
+(target_fps poza zakresem, pusty display_name, zle CBOR), `Permission`,
+`Conflict` (kolizja na partial unique index - zazwyczaj wewnetrzny rollback
+rozwiazuje), `CameraUnreachable` (file_not_found / symlink na sciezce).
 
-### Schematy TOML - `camera_list` / `camera_get`
+### Schematy CBOR - `camera_list` / `camera_get`
 
-`camera_list` (bez wejscia) zwraca:
-```toml
-[[camera]]
-camera_id = "cam_xyz"
-display_name = "Front gate"
-vendor = "fake_file"
-url = "file:///abs/path"
-target_fps = 30
-resolution_width = 1280
-resolution_height = 720
-status = "online"
-status_message = ""
-fps_actual = 29.8
-last_frame_at = 1715789000
-retention_class = "C"
-profile = "default"
+`camera_list` (bez wejscia) zwraca `CameraListOut {0: [CameraInfoOut...]}`,
+gdzie `CameraInfoOut`:
+```text
+{
+  0: "cam_xyz",          # camera_id
+  1: "Front gate",       # display_name
+  2: 0,                  # vendor
+  3: "file:///abs/path", # url
+  4: 30,                 # target_fps
+  5: 1280,               # resolution_width?
+  6: 720,                # resolution_height?
+  7: 2,                  # status (CameraRunStatus)
+  8: "",                 # status_message?
+  9: 29.8,               # fps_actual?
+  10: 1715789000,        # last_frame_at?
+  11: 2,                 # retention_class
+  12: "default",         # profile
+  13: "...",             # analysis_flow_id?
+  14: "...",             # owner_addon_id?
+  15: 0,                 # access_level? (owner=0, granted=1)
+  16: "..."              # cv_pipeline_id?
+}
 ```
 
-`camera_get { camera_id = "cam_xyz" }` zwraca pojedynczy `[camera]` ze
-struktury powyzej (bez wrappera tablicy).
+`camera_get` przyjmuje `CameraIdInput {0: "cam_xyz"}` i zwraca pojedynczy
+`CameraInfoOut`.
 
 Runtime metryki (`status`, `fps_actual`, `last_frame_at`, `status_message`)
 pochodza z supervisora; gdy session nie zyje (np. po restarcie hosta),
 fallback na wartosci z DB.
 
-### Schematy TOML - `camera_update`
+### Schematy CBOR - `camera_update`
 
-```toml
-camera_id = "cam_xyz"
-# Wszystkie ponizsze pola opcjonalne - pomin pole zeby zostawic bez zmian.
-display_name = "Front gate v2"
-target_fps = 25
-resolution_width = 1920
-resolution_height = 1080
-retention_class = "B"
-profile = "high_quality"
+Input `CameraUpdateInput`; wszystkie pola poza `camera_id` opcjonalne -
+pominiete pole zostaje bez zmian:
+```text
+{
+  0: "cam_xyz",          # camera_id
+  1: "Front gate v2",    # display_name?
+  2: 25,                 # target_fps?
+  3: 1920,               # resolution_width?
+  4: 1080,               # resolution_height?
+  5: 1,                  # retention_class?
+  6: "high_quality",     # profile?
+  7: 5,                  # analysis_fps?
+  8: "...",              # analysis_flow_id?
+  9: "..."               # cv_pipeline_id?
+}
 ```
 
-`vendor` i `url` NIE mogą byc updateowane - zmiana wymaga `camera_remove` +
-`camera_add`. F1a: runtime config supervisora nie jest rebuiltowany -
-nowy target_fps wchodzi po remove+add. Bledy jak w `camera_add`.
+`vendor` i `url` NIE moga byc zmieniane - zmiana wymaga `camera_remove` +
+`camera_add`. Bledy jak w `camera_add`.
 
-### Schematy TOML - `camera_remove`
+### Schematy CBOR - `camera_remove`
 
-Input:
-```toml
-camera_id = "cam_xyz"
-```
-Output:
-```toml
-removed = true
-```
-Soft-delete (stamps `removed_at`). Re-add tego samego `camera_id` jest
-dozwolony (partial unique index na `camera_id WHERE removed_at IS NULL`).
+Input `CameraIdInput {0: "cam_xyz"}`, output `CameraRemoveOut {0: true}`
+(removed). Soft-delete (stamps `removed_at`). Re-add tego samego
+`camera_id` jest dozwolony (partial unique index na
+`camera_id WHERE removed_at IS NULL`).
 
-### Schematy TOML - `camera_snapshot`
+### Schematy CBOR - `camera_snapshot`
 
-Input:
-```toml
-camera_id = "cam_xyz"
-```
-Output:
-```toml
-camera_id = "cam_xyz"
-width = 1280
-height = 720
-pixel_format = "rgb24"
-timestamp_unix_ms = 1715789000123
-data_b64 = "<base64 RGB24 bytes>"
+Input `CameraIdInput {0: "cam_xyz"}`. Output `CameraSnapshotOut`:
+```text
+{
+  0: "cam_xyz",          # camera_id
+  1: 1280,               # width
+  2: 720,                # height
+  3: 0,                  # pixel_format (PixelFormat: rgb24=0, nv12=1)
+  4: 1715789000123,      # timestamp_unix_ms
+  5: "<base64>"          # data_b64
+}
 ```
 
-F1a: inline base64. Limit `PayloadKind::ServiceCall` = 8 MB. 1280x720 RGB24
-(2.76 MB raw, ~3.7 MB base64) miesci sie; 1920x1080 (~8.3 MB base64)
-przekroczy limit → `PayloadTooLarge`. F1c wprowadzi `SnapshotRef` z M1.W7
-LRU frame storage.
+Limit `PayloadKind::ServiceCall` = 8 MB. 1280x720 RGB24 (2.76 MB raw,
+~3.7 MB base64) miesci sie; 1920x1080 (~8.3 MB base64) przekroczy limit →
+`PayloadTooLarge`.
 
-### Schematy TOML - `camera_health`
+### Schematy CBOR - `camera_health`
 
-Input:
-```toml
-camera_id = "cam_xyz"
-```
-Output:
-```toml
-camera_id = "cam_xyz"
-status = "online"        # offline/starting/online/error/stopping
-status_message = ""
-fps_actual = 29.8
-last_frame_at = 1715789000
-frames_total = 12345
-frames_dropped = 0
+Input `CameraIdInput {0: "cam_xyz"}`. Output `CameraHealthOut`:
+```text
+{
+  0: "cam_xyz",          # camera_id
+  1: 2,                  # status (CameraRunStatus)
+  2: "",                 # status_message
+  3: 29.8,               # fps_actual
+  4: 1715789000,         # last_frame_at
+  5: 12345,              # frames_total
+  6: 0                   # frames_dropped
+}
 ```
 
-### Schematy TOML - `camera_discover`
+### Schematy CBOR - `camera_discover`
 
-Brak inputu. F1a output:
-```toml
-discovered = []
-```
-F1b doda RTSP + ONVIF probe.
+Brak inputu. Output `CameraDiscoverOut {0: [DiscoveredCameraOut...]}`,
+`DiscoveredCameraOut {0: address, 1: [xaddr...], 2: [type...],
+3: manufacturer, 4: model}`.
 
-### Schematy TOML - `camera_test_connection`
+### Schematy CBOR - `camera_test_connection`
 
-Input:
-```toml
-vendor = "fake_file"
-url = "file:///path/file.mp4"
-```
-Output:
-```toml
-ok = true
-message = "fake_file path readable"
-```
-Albo `ok = false` z `message` opisujacym przyczyne (symlink, brak pliku,
-nieprawidlowy URL).
+Input `CameraTestConnectionInput {0: 0, 1: "file:///path/file.mp4"}`
+(vendor, url). Output `CameraTestConnectionOut {0: true, 1: "fake_file path
+readable"}` (ok, message); przy `ok = false` `message` opisuje przyczyne
+(symlink, brak pliku, nieprawidlowy URL).
 
-### Schematy TOML - `camera_credentials_rotate`
+### Schematy CBOR - `camera_credentials_rotate`
 
-Input:
-```toml
-camera_id = "cam_xyz"
-new_credentials_b64 = "..."      # opcjonalne
-```
-F1a output (noop dla `fake_file`):
-```toml
-rotated = false
-reason = "f1a_noop_fake_file_has_no_credentials"
-```
+Input `CameraCredentialsRotateInput {0: "cam_xyz", 1: "..."}` (camera_id,
+new_credentials_b64?). Output `CameraCredentialsRotateOut {0: false,
+1: "f1a_noop_fake_file_has_no_credentials"}` (rotated, reason).
 
 ### Przyklad - addon dodaje kamere i co tick odswieża metryki
 
@@ -1407,10 +2104,10 @@ use tentaflow_addon_sdk::prelude::*;
 fn on_start() -> Result<(), AbiError> {
     let spec = CameraAddSpec {
         display_name: "Front gate".into(),
-        vendor: "fake_file".into(),
+        vendor: CameraVendor::FakeFile,
         url: "file:///opt/tentaflow/samples/gate.mp4".into(),
         target_fps: 25,
-        retention_class: "C".into(),
+        retention_class: RetentionClass::C,
         ..Default::default()
     };
     let added = camera_add(&spec)?;
@@ -1436,7 +2133,8 @@ fn on_tick(_ts: i64) -> i32 {
 ## 14. Streaming + Service-to-Core API (F1a M1.W7 - TentaVision)
 
 Wymaga `--features camera` w kompilacji core. Trzy host functions dla addona
-plus jeden Service-to-Core HTTP endpoint dla mikroserwisow AI.
+plus jeden Service-to-Core HTTP endpoint dla mikroserwisow AI. Wejscia i
+wyjscia to CBOR z `protocol/streaming.rs`.
 
 ### Flow
 
@@ -1463,8 +2161,8 @@ camera_supervisor  →  FrameStorage LRU (frame_<uuid>)
 |------|---------|
 | Permission | `streams.subscribe` |
 | Risk | B (read-only access do live frames) |
-| Input TOML | `target = "camera:<camera_id>"` + opcjonalnie `[filter] max_fps skip_frames` |
-| Output TOML | `stream_id = "stream_<uuid>"` |
+| Input | `StreamSubscribeInput {0: "camera:<camera_id>", 1?: {0?: max_fps, 1?: skip_frames}}` |
+| Output | `StreamSubscribeOutput {0: "stream_<uuid>"}` |
 
 Ownership enforced - addon moze subscribe TYLKO do wlasnych kamer. Cross-addon
 subscribe zwraca `NotFound` (zapobiega enumeracji cudzych camera_id).
@@ -1475,35 +2173,31 @@ subscribe zwraca `NotFound` (zapobiega enumeracji cudzych camera_id).
 |------|---------|
 | Permission | `streams.subscribe` |
 | Risk | B |
-| Input TOML | `stream_id = "stream_<uuid>"` + `timeout_ms = <0..5000>` |
-| Output TOML | `type = "frame" \| "drop" \| "camera_offline" \| "timeout"` + pola zalezne |
+| Input | `StreamNextInput {0: "stream_<uuid>", 1: timeout_ms (0..5000)}` |
+| Output | `StreamNextOutput {0: kind, 1..8: pola zalezne}`, `kind` = `StreamNextKind` (frame=0, drop=1, camera_offline=2, timeout=3, stream_closed=4) |
 
 Frame bytes NIE sa inline w odpowiedzi - addon dostaje `frame_ref` + metadata.
 Zeby przekazac ramke do service uzyj `service_call_v1` z `frame_ref` w
 payloadzie (core wystawi `PickupToken` automatycznie).
 
-Warianty:
+Warianty (pole `kind`, klucz 0):
 
-```toml
+```text
 # Frame
-type = "frame"
-frame_ref = "frame_<uuid>"
-camera_id = "cam_<uuid>"
-width = 1280
-height = 720
-pixel_format = "rgb24"
-timestamp_unix_ms = 1715789000000
+{0: 0, 1: "frame_<uuid>", 2: "cam_<uuid>", 3: 1280, 4: 720, 5: 0, 6: 1715789000000}
+#    kind  frame_ref       camera_id     width height pixel_format timestamp_unix_ms
 
 # Drop (backpressure)
-type = "drop"
-count = 12
+{0: 1, 7: 12}                     # kind, count
 
 # Kamera offline
-type = "camera_offline"
-reason = "removed"
+{0: 2, 8: "removed"}              # kind, reason
 
 # Timeout - brak ramki w timeout_ms
-type = "timeout"
+{0: 3}
+
+# Strumien zamkniety
+{0: 4}
 ```
 
 ### `stream_close_v1`
@@ -1512,8 +2206,8 @@ type = "timeout"
 |------|---------|
 | Permission | `streams.subscribe` |
 | Risk | B |
-| Input TOML | `stream_id = "stream_<uuid>"` |
-| Output TOML | `closed = true` |
+| Input | `StreamCloseInput {0: "stream_<uuid>"}` |
+| Output | `StreamCloseOutput {0: true}` (closed) |
 
 Drop slot → channel closes → kolejny `stream_next` z tym `stream_id` zwraca
 `StreamNotFound`.
@@ -1570,21 +2264,27 @@ Response headers przy 200:
 ### SDK example (Rust addon)
 
 ```rust
-use tentaflow_addon_sdk::{stream_subscribe, stream_next, stream_close, StreamNextMessage, service_request_call};
+use tentaflow_addon_sdk::{
+    service_request_call, stream_close, stream_next, stream_subscribe, ServiceRequestInput,
+    StreamNextMessage,
+};
+use tentaflow_sdk_spec::Value;
 
 fn process_camera(camera_id: &str) -> Result<(), Box<dyn std::error::Error>> {
     let stream_id = stream_subscribe(&format!("camera:{}", camera_id), Some(30))?;
     loop {
         match stream_next(&stream_id, 1000)? {
             StreamNextMessage::Frame(meta) => {
-                let req = serde_json::json!({
-                    "frame_ref": meta.frame_ref,
-                    "task": "detect_persons",
-                });
-                let resp = service_request_call("yolo11m", &req.to_string())?;
+                let req = ServiceRequestInput::Body {
+                    body: Value::Map(vec![
+                        (Value::Text("frame_ref".into()), Value::Text(meta.frame_ref)),
+                        (Value::Text("task".into()), Value::Text("detect_persons".into())),
+                    ]),
+                };
+                let resp = service_request_call("yolo11m", &req)?;
                 // Core wstrzyknal pickup_token w payload; service uzyl go
                 // do POST /core/frame/pickup i dostal bajty z LRU.
-                log_info(&format!("yolo response: {}", resp));
+                log_info(&format!("yolo response: {:?}", resp));
             }
             StreamNextMessage::Drop { count } => log_warn(&format!("dropped {} frames", count)),
             StreamNextMessage::CameraOffline { reason } => break,
@@ -1628,7 +2328,7 @@ kamera zostanie pozniej zmodyfikowana.
   `file://` source (np. fakefile loop). RTSP live tap dochodzi w F1b.
 - Brak automatycznej retencji - wszystkie nagrania trzeba czyscic recznie przez
   `recording_purge_v1`.
-- `recording_get_stream_v1` zwraca bajty inline (base64 w TOML) z hard-cap 8 MiB.
+- `recording_get_stream_v1` zwraca bajty inline (base64 w polu `data_b64`) z hard-cap 8 MiB.
   Dla wiekszych artefaktow trzeba uzyc `recording_get_url_v1` + HTTP handler
   (Chunk D).
 
@@ -1651,22 +2351,26 @@ HTTP GET → (Chunk D handler) verify HMAC + expiry, stream bytes from disk
 
 ### 15.1 `recording_save_snapshot_v1` (write, risk A)
 
-**Input (TOML):**
-```toml
-camera_id = "cam_<uuid>"
-frame_ref = "frame_<uuid>"      # musi byc w LRU + nalezec do camera_id
-retention_class = "C"           # opcjonalne; default = cameras.retention_class
+**Input `RecordingSaveSnapshotInput`:**
+```text
+{
+  0: "cam_<uuid>",       # camera_id
+  1: "frame_<uuid>",     # frame_ref, musi byc w LRU + nalezec do camera_id
+  2: 2                   # retention_class? (RetentionClass), brak = cameras.retention_class
+}
 ```
 
-**Output (TOML):**
-```toml
-recording_ref = "snap_<uuid>"
-file_path = "/home/.../.tentaflow/recordings/<camera>/snapshots/snap_<uuid>.png"
-file_size_bytes = 12345
-hash_sha256 = "..."
-width = 1280
-height = 720
-created_at = 1715789000
+**Output `SaveRecordingOut`:**
+```text
+{
+  0: "snap_<uuid>",      # recording_ref
+  1: "/home/.../.tentaflow/recordings/<camera>/snapshots/snap_<uuid>.png",  # file_path
+  2: 12345,              # file_size_bytes
+  4: 1280,               # width?
+  5: 720,                # height?
+  6: "...",              # hash_sha256
+  7: 1715789000          # created_at
+}
 ```
 
 **Logika:**
@@ -1679,11 +2383,9 @@ created_at = 1715789000
 
 ### 15.2 `recording_save_segment_v1` (write, risk A)
 
-**Input (TOML):**
-```toml
-camera_id = "cam_<uuid>"
-duration_secs = 5                             # 1..=60
-retention_class = "C"                         # opcjonalne
+**Input `RecordingSaveSegmentInput`:**
+```text
+{0: "cam_<uuid>", 1: 5, 2: 2}   # camera_id, duration_secs (1..=60), retention_class?
 ```
 
 `source_url` jest **wyprowadzane host-side** z wiersza `cameras.url` dla
@@ -1694,29 +2396,29 @@ najpierw zapisywany do `<final>.mp4.tmp` i atomowo (`rename`) promowany do
 `<final>.mp4` dopiero po pomyslnej finalizacji `mp4mux` - niepelnych mp4
 nie ma na dysku.
 
-**Output:** identyczny `SavedRecordingOut` jak snapshot, z `duration_ms`
-zamiast `width/height`. Brak `pixel_format` (mp4 nie probujemy probowac w F1a).
+**Output:** identyczny `SaveRecordingOut` jak snapshot, z `duration_ms`
+(klucz 3) zamiast `width/height`. Brak `pixel_format` (mp4 nie probujemy probowac w F1a).
 
 ### 15.3 `recording_get_url_v1` (read, risk B)
 
-**Input:**
-```toml
-recording_ref = "snap_..."     # lub "clip_..."
-ttl_secs = 300                  # 60..=3600
+**Input `RecordingGetUrlInput`:**
+```text
+{0: "snap_...", 1: 300}         # recording_ref ("snap_..." lub "clip_..."), ttl_secs (60..=3600)
 ```
 
-**Output:**
-```toml
-url = "/recordings/snap_xxx?token=<b64>&exp=<ms>&ref=snap_xxx"
-expires_unix_ms = ...
+**Output `UrlOut`:**
+```text
+{0: "/recordings/snap_xxx?token=<b64>&exp=<ms>&ref=snap_xxx", 1: 1715789300000}  # url, expires_unix_ms
 ```
 
 ### 15.4 `recording_get_stream_v1` (read, risk B)
 
-Zwraca bajty inline w polu `data_b64`. Calosc odpowiedzi TOML jest hard-capped
+Input `RecordingRefInput {0: recording_ref}`. Output `GetStreamOut
+{0: data_b64, 1: file_size_bytes, 2: hash_sha256}`: bajty inline w polu
+`data_b64`. Calosc odpowiedzi CBOR jest hard-capped
 8 MiB (`PayloadKind::ServiceCall`). Po uwzglednieniu rozszerzenia base64
-(`ceil(N/3)*4`) + ~256 B na nazwy pol i hash, praktyczny limit to ~6 MiB
-surowego pliku → ~8 MiB TOML odpowiedzi. Host odrzuca request **przed** odczytem
+(`ceil(N/3)*4`) + ~256 B na pozostale pola i hash, praktyczny limit to ~6 MiB
+surowego pliku → ~8 MiB odpowiedzi. Host odrzuca request **przed** odczytem
 pliku z dysku jesli oszacowany rozmiar odpowiedzi przekracza limit
 (`AbiError::PayloadTooLarge`, audit `error / payload_too_large`). Wieksze
 artefakty trzeba pobierac przez `recording_get_url_v1` + HTTP handler.
@@ -1725,43 +2427,36 @@ integralnosc po dekodzie.
 
 ### 15.5 `recording_purge_v1` (write, risk A)
 
+Input `RecordingRefInput {0: recording_ref}`, output `PurgeOut {0: purged}`.
 Idempotent: usuwa plik na dysku (NotFound z systemu plikow nie jest bledem) +
 `UPDATE recordings SET purged_at = ?`. Powtorne wywolanie na tym samym ref
 zwraca `AbiError::NotFound` (wiersz juz nie jest aktywny).
 
 ### 15.6 `recording_stats_v1` (read, risk B)
 
-**Input (opcjonalny):**
-```toml
-camera_id = "cam_<uuid>"        # opcjonalny filtr
+**Input `RecordingStatsInput`:**
+```text
+{0: "cam_<uuid>"}               # camera_id? (opcjonalny filtr); bez filtra {}
 ```
 
-**Output:**
-```toml
-[stats]
-total_snapshots = 12
-total_segments = 3
-total_size_bytes = 5123456
-
-[[per_camera]]
-camera_id = "cam_xxx"
-snapshots = 10
-segments = 2
-size_bytes = 4096000
+**Output `StatsOut`:**
+```text
+{
+  0: {0: 12, 1: 3, 2: 5123456},              # stats: total_snapshots, total_segments, total_size_bytes
+  1: [{0: "cam_xxx", 1: 10, 2: 2, 3: 4096000}]  # per_camera: camera_id, snapshots, segments, size_bytes
+}
 ```
 
 ### 15.7 `frame_url_v1` (read, risk B)
 
-**Input:**
-```toml
-frame_ref = "frame_<uuid>"
-ttl_secs = 120                  # 60..=600
+**Input `FrameUrlInput`:**
+```text
+{0: "frame_<uuid>", 1: 120}     # frame_ref, ttl_secs (60..=600)
 ```
 
-**Output:**
-```toml
-url = "/frames/<frame_ref>?token=<b64>&exp=<ms>&ref=<frame_ref>"
-expires_unix_ms = ...
+**Output `UrlOut`:**
+```text
+{0: "/frames/<frame_ref>?token=<b64>&exp=<ms>&ref=<frame_ref>", 1: 1715789120000}  # url, expires_unix_ms
 ```
 
 **Logika:** weryfikacja ze frame istnieje (peek przez `frame_storage.get`,
@@ -1835,25 +2530,28 @@ gate = "d4-historical"   # optional - when present, vector_search MUST
 
 ### Wire format
 
-All three calls use TOML for input and output. Vector payloads
+All calls use CBOR maps with integer keys (`protocol/vector.rs`) for input
+and output; the field name follows each key as a comment. Vector payloads
 (`vector_b64`, `query_b64`) are base64-encoded little-endian f32 bytes
 - a 512-dim vector encodes to ~2.7 KB, well within the `VectorItem`
 1 MiB payload limit.
 
 ### `vector_upsert_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Input TOML:
-```toml
-namespace = "faces"
-ref_id = 17
-vector_b64 = "AAAAQAAAAAA..."
+Input `VectorUpsertInput`:
+```text
+{
+  0: "faces",            # namespace
+  1: 17,                 # ref_id
+  2: "AAAAQAAAAAA...",   # vector_b64
+  3: [...],              # fields? (filterable scalar fields)
+  4: {...}               # sparse? (SparseVector)
+}
 ```
 
-Output TOML:
-```toml
-namespace = "faces"
-ref_id = 17
-count = 12453            # total vectors in the namespace after upsert
+Output `VectorUpsertOutput`:
+```text
+{0: "faces", 1: 17, 2: 12453}   # namespace, ref_id, count (vectors in the namespace after upsert)
 ```
 
 Replaces the vector under `ref_id` if it already existed (usearch
@@ -1863,25 +2561,24 @@ class B; audited as `vector.upsert`.
 
 ### `vector_search_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Input TOML:
-```toml
-namespace = "faces"
-query_b64 = "AAAAQAAAAAA..."
-k = 10
-gate_claim_id = "claim_abc123"   # required only if the namespace declares a gate
+Input `VectorSearchInput`:
+```text
+{
+  0: "faces",            # namespace
+  1: "AAAAQAAAAAA...",   # query_b64
+  2: 10,                 # k
+  3: "claim_abc123",     # gate_claim_id? (required only if the namespace declares a gate)
+  4: {...},              # filter?
+  5: ["camera_id"]       # output_fields?
+}
 ```
 
-Output TOML:
-```toml
-namespace = "faces"
-
-[[hits]]
-ref_id = 17
-score = 0.0234
-
-[[hits]]
-ref_id = 42
-score = 0.0731
+Output `VectorSearchOutput`:
+```text
+{
+  0: "faces",                                  # namespace
+  1: [{0: 17, 1: 0.0234}, {0: 42, 1: 0.0731}]  # hits: ref_id, score, 2: fields?
+}
 ```
 
 `k` is capped at 1000. `score` is the raw metric distance - lower means
@@ -1893,18 +2590,14 @@ against `policy_claims`).
 
 ### `vector_delete_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32`
 
-Input TOML:
-```toml
-namespace = "faces"
-ref_id = 17
+Input `VectorDeleteInput`:
+```text
+{0: "faces", 1: 17}             # namespace, ref_id
 ```
 
-Output TOML:
-```toml
-namespace = "faces"
-ref_id = 17
-removed = true           # false when the key did not exist
-count = 12452
+Output `VectorDeleteOutput`:
+```text
+{0: "faces", 1: 17, 2: true, 3: 12452}  # namespace, ref_id, removed (false when the key did not exist), count
 ```
 
 Risk class B; audited as `vector.delete`.
@@ -1958,40 +2651,35 @@ Permission: policy.read
 Risk class: B (read-only inspection of regulated policy artifact)
 ```
 
-Input TOML:
-```toml
-gate_id = "d4-historical"            # id of [[gate]] declared in manifest
-claim_id = "claim-dpia-faces-2026"   # the claim issued via `tentaflow-cli policy issue`
-resource_scope = "faces"             # optional - vector namespace / alias id
+Input `GateCheckInput`:
+```text
+{
+  0: "d4-historical",          # gate_id: id of [[gate]] declared in manifest
+  1: "claim-dpia-faces-2026",  # claim_id: issued via `tentaflow-cli policy issue`
+  2: "faces"                   # resource_scope? (vector namespace / alias id)
+}
 ```
 
-Output TOML:
-```toml
-valid = true
-claim_id = "claim-dpia-faces-2026"
-claim_type = "dpia"
-valid_until = "2030-01-01T00:00:00Z"
-[[signers]]
-role = "dpo"
-user = "alice"
-[[signers]]
-role = "supervisor"
-user = "bob"
+Output `GateCheckOutput`:
+```text
+{
+  0: true,                                     # valid
+  1: "claim-dpia-faces-2026",                  # claim_id
+  2: "dpia",                                   # claim_type
+  3: "2030-01-01T00:00:00Z",                   # valid_until
+  4: [{0: "dpo", 1: "alice"}, {0: "supervisor", 1: "bob"}]  # signers: role, user
+}
 ```
 
 When the claim fails validation:
-```toml
-valid = false
-claim_id = "claim-x"
-claim_type = ""
-valid_until = ""
-reason = "claim revoked: claim-x (reason: audit fail)"
+```text
+{0: false, 1: "claim-x", 2: "", 3: "", 4: [], 5: "claim revoked: claim-x (reason: audit fail)"}
 ```
 
 Errors:
 - `AbiError::Permission` (1) - addon lacks `policy.read`.
 - `AbiError::NotFound` (2) - `gate_id` not declared in manifest.
-- `AbiError::Operation` (5) - malformed TOML input.
+- `AbiError::Operation` (5) - malformed CBOR input (`protocol/gate.rs`).
 
 ### 17.2 Implicit enforcement in vector_search_v1
 
@@ -2038,7 +2726,7 @@ Every call emits one audit row:
   rejection. `details` carries the reason code listed in 17.2.
 - Pre-engine errors (missing permission, unknown gate id, payload
   invalid) use `result='denied'` with reasons `missing_permission`,
-  `gate_not_declared_in_manifest`, `payload_invalid`, `toml_parse_error`.
+  `gate_not_declared_in_manifest`, `invalid_payload`, `payload_too_large`.
 
 ### 17.5 Issuance (admin only)
 

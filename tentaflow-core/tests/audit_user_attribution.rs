@@ -28,6 +28,7 @@ use tentaflow_core::addon::{AddonCallProvenance, AddonManifest, AddonState};
 use tentaflow_core::audit::RiskClass;
 use tentaflow_core::db::{init as db_init, DbPool};
 use tentaflow_core::flow_runtime::scheduler::FlowScheduler;
+use tentaflow_sdk_spec::Value;
 
 // -----------------------------------------------------------------------------
 // Fixture helpers
@@ -70,7 +71,6 @@ fn make_state(
             tentaflow_core::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
         ),
         router: None,
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }
@@ -153,7 +153,10 @@ async fn flow_invoke_records_actor_user_id() {
     state.permission_checker.refresh_all();
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
-        input_toml: Some("value = 1\n".to_string()),
+        input: Some(Value::Map(vec![(
+            Value::Text("value".into()),
+            Value::U64(1),
+        )])),
         wait_ms: 5000,
     };
 
@@ -200,7 +203,10 @@ async fn flow_invoke_system_call_records_null_user_id() {
     let state = make_state(db.clone(), addon_id, None, true);
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
-        input_toml: Some("value = 1\n".to_string()),
+        input: Some(Value::Map(vec![(
+            Value::Text("value".into()),
+            Value::U64(1),
+        )])),
         wait_ms: 5000,
     };
 

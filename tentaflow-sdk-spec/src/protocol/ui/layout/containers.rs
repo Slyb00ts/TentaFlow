@@ -3,6 +3,7 @@
 // =============================================================================
 
 use super::super::super::value::Value;
+use super::super::bind::StatePath;
 use super::super::component::{Component, FieldMap};
 use super::super::inline::{BoxStyle, GridChild, GridTrack, ResponsiveRule, SplitSize};
 use super::super::tokens::{
@@ -363,6 +364,10 @@ pub struct Split {
     /// its flex parent (`flex-grow: 1`, basis stays content-driven), so its
     /// panes get a real height/width to fill. Absent/`false` = content size.
     pub grow: Option<bool>,
+    /// `__ui` path where the client keeps the dragged primary size (a
+    /// `SplitSize` value), so a resize needs no round-trip and survives a
+    /// re-render; with `PanelShell.ui.persist` it survives a reload too.
+    pub size_path: Option<StatePath>,
 }
 
 impl Split {
@@ -386,6 +391,9 @@ impl Split {
         if let Some(g) = &self.grow {
             entries.push((9, encode_to_value(g)?));
         }
+        if let Some(p) = &self.size_path {
+            entries.push((10, encode_to_value(p)?));
+        }
         Ok(component(Self::TAG, id, entries))
     }
 
@@ -402,6 +410,7 @@ impl Split {
         let mut collapse_below = None;
         let mut divider = None;
         let mut grow = None;
+        let mut size_path = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => orientation = Some(decode_from_value(v)?),
@@ -414,6 +423,7 @@ impl Split {
                 7 => collapse_below = Some(decode_from_value(v)?),
                 8 => divider = Some(decode_from_value(v)?),
                 9 => grow = Some(decode_from_value(v)?),
+                10 => size_path = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Split", *other)),
             }
         }
@@ -429,6 +439,7 @@ impl Split {
             collapse_below,
             divider,
             grow,
+            size_path,
         })
     }
 }

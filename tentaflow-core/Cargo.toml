@@ -103,7 +103,7 @@ num-complex = { workspace = true }
 # wire formats with the unified CBOR envelope). Currently consumed by the
 # mesh::ufp2 submodule for heartbeat (4c2.1); further migrations land in
 # subsequent chunks.
-tentaflow-sdk-spec = { workspace = true }
+tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 
 # Unified SLAM core: server-side shared scene map + GlobalPose from robot poses.
 tentaflow-slam = { workspace = true }
@@ -168,7 +168,7 @@ toml = { workspace = true }
 ciborium = { workspace = true }
 
 # Database
-rusqlite = { workspace = true, features = ["bundled", "blob", "backup"] }
+rusqlite = { workspace = true, features = ["bundled", "blob", "backup", "hooks"] }
 fjall = { workspace = true }
 
 # TentaBus (M0 log engine, standalone crate - no workspace, path dep per

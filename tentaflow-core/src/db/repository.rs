@@ -21426,7 +21426,8 @@ pub struct CameraRow {
     pub camera_id: String,
     pub owner_addon_id: String,
     pub display_name: String,
-    pub vendor: String,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub vendor: tentaflow_sdk_spec::CameraVendor,
     pub url: String,
     pub profile: String,
     pub target_fps: i64,
@@ -21435,8 +21436,10 @@ pub struct CameraRow {
     pub analysis_fps: i64,
     pub resolution_width: Option<i64>,
     pub resolution_height: Option<i64>,
-    pub retention_class: String,
-    pub status: String,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub retention_class: tentaflow_sdk_spec::RetentionClass,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub status: tentaflow_sdk_spec::CameraRunStatus,
     pub status_message: Option<String>,
     pub fps_actual: Option<f64>,
     pub last_frame_at: Option<i64>,
@@ -21473,7 +21476,7 @@ pub struct CameraPatch {
     pub analysis_fps: Option<i64>,
     pub resolution_width: Option<Option<i64>>,
     pub resolution_height: Option<Option<i64>>,
-    pub retention_class: Option<String>,
+    pub retention_class: Option<tentaflow_sdk_spec::RetentionClass>,
     pub profile: Option<String>,
     /// Per-camera analysis Flow id. Tri-state: `None` = untouched,
     /// `Some(None)` = clear (NULL), `Some(Some(id))` = assign.
@@ -21496,6 +21499,24 @@ pub struct CameraPatch {
     pub depth_camera_offset_m: Option<[f64; 3]>,
 }
 
+/// A text column whose CHECK constraint names exactly the variants of `T`; a
+/// value outside them is a row written around the schema and fails the read.
+#[cfg(feature = "camera")]
+fn camera_enum_column<T>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+    parse: fn(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
+    let text: String = row.get(index)?;
+    parse(&text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!("unexpected camera column value '{text}'").into(),
+        )
+    })
+}
+
 #[cfg(feature = "camera")]
 fn row_to_camera(row: &rusqlite::Row<'_>) -> rusqlite::Result<CameraRow> {
     Ok(CameraRow {
@@ -21503,14 +21524,18 @@ fn row_to_camera(row: &rusqlite::Row<'_>) -> rusqlite::Result<CameraRow> {
         camera_id: row.get(1)?,
         owner_addon_id: row.get(2)?,
         display_name: row.get(3)?,
-        vendor: row.get(4)?,
+        vendor: camera_enum_column(row, 4, tentaflow_sdk_spec::CameraVendor::from_name)?,
         url: row.get(5)?,
         profile: row.get(6)?,
         target_fps: row.get(7)?,
         resolution_width: row.get(8)?,
         resolution_height: row.get(9)?,
-        retention_class: row.get(10)?,
-        status: row.get(11)?,
+        retention_class: camera_enum_column(
+            row,
+            10,
+            tentaflow_sdk_spec::RetentionClass::from_name,
+        )?,
+        status: camera_enum_column(row, 11, tentaflow_sdk_spec::CameraRunStatus::from_name)?,
         status_message: row.get(12)?,
         fps_actual: row.get(13)?,
         last_frame_at: row.get(14)?,
@@ -21968,7 +21993,7 @@ pub fn list_camera_grants(
     pool: &DbPool,
     camera_id: &str,
     org_id: &str,
-) -> Result<Vec<(String, String, String)>> {
+) -> Result<Vec<(String, tentaflow_sdk_spec::CameraGrantLevel, String)>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare(
         "SELECT grantee_addon_id, level, created_by FROM camera_grants \
@@ -21978,7 +22003,7 @@ pub fn list_camera_grants(
         .query_map(rusqlite::params![camera_id, org_id], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
+                camera_enum_column(r, 1, tentaflow_sdk_spec::CameraGrantLevel::from_name)?,
                 r.get::<_, String>(2)?,
             ))
         })?
@@ -23016,9 +23041,9 @@ pub fn update_camera(
         sets.push("resolution_height = ?");
         params.push(Box::new(v));
     }
-    if let Some(v) = patch.retention_class.as_ref() {
+    if let Some(v) = patch.retention_class {
         sets.push("retention_class = ?");
-        params.push(Box::new(v.clone()));
+        params.push(Box::new(v.as_str()));
     }
     if let Some(v) = patch.profile.as_ref() {
         sets.push("profile = ?");

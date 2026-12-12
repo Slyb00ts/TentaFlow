@@ -8,7 +8,8 @@
 //       lifecycle (install/uninstall) wola open_addon_db / close_addon_db.
 // =============================================================================
 
-use std::sync::OnceLock;
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dashmap::DashMap;
@@ -46,6 +47,24 @@ const SQLITE_BUSY_TIMEOUT_MS: i64 = 5000;
 #[derive(Clone)]
 pub struct AddonDbPool {
     inner: r2d2::Pool<SqliteConnectionManager>,
+    /// Lowercased names of the addon's node-local tables (`[[local_table]]`),
+    /// mirrored from `__tentaflow_local_tables` so the write paths classify a
+    /// statement without a query. Shared by every clone of the pool.
+    local_tables: Arc<parking_lot::RwLock<Arc<HashSet<String>>>>,
+    /// Shadow tables and triggers of the schema, keyed by `PRAGMA schema_version`.
+    /// Classifying a write needs them; reading them per write cost two extra
+    /// queries on every statement.
+    schema_names: Arc<parking_lot::RwLock<Option<Arc<SchemaNames>>>>,
+}
+
+/// Names a write classification treats specially, valid for one schema
+/// version of the addon database.
+pub(crate) struct SchemaNames {
+    pub(crate) version: i64,
+    /// Lowercased shadow tables of virtual tables (e.g. FTS5 `_data`).
+    pub(crate) shadow: HashSet<String>,
+    /// Lowercased trigger names.
+    pub(crate) triggers: HashSet<String>,
 }
 
 impl AddonDbPool {
@@ -64,6 +83,61 @@ impl AddonDbPool {
     /// Liczba aktualnie zaalokowanych polaczen (do testow / metryk).
     pub fn state(&self) -> r2d2::State {
         self.inner.state()
+    }
+
+    /// Node-local tables of this addon, lowercased (SQLite identifiers are
+    /// case-insensitive).
+    pub fn local_tables(&self) -> Arc<HashSet<String>> {
+        self.local_tables.read().clone()
+    }
+
+    /// Shadow tables and triggers for the schema version `conn` sees, read from
+    /// the schema only when that version changed since the last call.
+    pub(crate) fn schema_names(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> rusqlite::Result<Arc<SchemaNames>> {
+        let version: i64 = conn.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
+        if let Some(names) = self.schema_names.read().as_ref() {
+            if names.version == version {
+                return Ok(Arc::clone(names));
+            }
+        }
+        let read_names = |sql: &str| -> rusqlite::Result<HashSet<String>> {
+            let mut stmt = conn.prepare(sql)?;
+            let names = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(names)
+        };
+        let names = Arc::new(SchemaNames {
+            version,
+            shadow: read_names("SELECT lower(name) FROM pragma_table_list WHERE type = 'shadow'")?,
+            triggers: read_names("SELECT lower(name) FROM sqlite_schema WHERE type = 'trigger'")?,
+        });
+        *self.schema_names.write() = Some(Arc::clone(&names));
+        Ok(names)
+    }
+
+    /// Replaces the declared node-local tables. The declaration lives in the
+    /// addon database itself, so a replicated write arriving before the addon
+    /// runtime starts (or after a restart) is classified the same way.
+    pub fn set_local_tables(&self, names: &[String]) -> Result<(), AbiError> {
+        let normalized: HashSet<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut conn = self.get()?;
+        let tx = conn.transaction().map_err(|_| AbiError::Operation)?;
+        tx.execute("DELETE FROM __tentaflow_local_tables", [])
+            .map_err(|_| AbiError::Operation)?;
+        for name in &normalized {
+            tx.execute(
+                "INSERT INTO __tentaflow_local_tables (name) VALUES (?1)",
+                [name],
+            )
+            .map_err(|_| AbiError::Operation)?;
+        }
+        tx.commit().map_err(|_| AbiError::Operation)?;
+        *self.local_tables.write() = Arc::new(normalized);
+        Ok(())
     }
 }
 
@@ -112,7 +186,7 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
     // exclusive lock, and SQLite answers that kind of contention with an immediate
     // "database is locked" that the busy handler never sees. The file-level setup
     // therefore runs once on a single connection before the pool exists.
-    bootstrap_addon_db(&db_path).map_err(|_| AbiError::Operation)?;
+    let local_tables = bootstrap_addon_db(&db_path).map_err(|_| AbiError::Operation)?;
 
     let manager = SqliteConnectionManager::file(&db_path)
         .with_flags(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)
@@ -132,14 +206,19 @@ pub fn open_addon_db(org_id: &str, addon_id: &str) -> Result<AddonDbPool, AbiErr
         .build(manager)
         .map_err(|_| AbiError::Operation)?;
 
-    let pool = AddonDbPool { inner };
+    let pool = AddonDbPool {
+        inner,
+        local_tables: Arc::new(parking_lot::RwLock::new(Arc::new(local_tables))),
+        schema_names: Arc::new(parking_lot::RwLock::new(None)),
+    };
     registry().insert(key, pool.clone());
     Ok(pool)
 }
 
 /// One-time, file-level setup of an addon database: WAL (a property of the file,
-/// not of a connection) and the sync bookkeeping tables.
-fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<()> {
+/// not of a connection) and the sync bookkeeping tables. Returns the declared
+/// node-local tables.
+fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<HashSet<String>> {
     let conn = rusqlite::Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -192,7 +271,10 @@ fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_tentaflow_sync_conflicts_status
             ON __tentaflow_sync_conflicts(status, created_at_ms);
         CREATE INDEX IF NOT EXISTS idx_tentaflow_sync_conflicts_resource
-            ON __tentaflow_sync_conflicts(resource_type, resource_id);",
+            ON __tentaflow_sync_conflicts(resource_type, resource_id);
+        CREATE TABLE IF NOT EXISTS __tentaflow_local_tables (
+            name TEXT PRIMARY KEY
+        );",
     )?;
     let has_operation_id = conn
         .prepare("PRAGMA table_info(__tentaflow_sync_captures)")?
@@ -206,7 +288,22 @@ fn bootstrap_addon_db(db_path: &std::path::Path) -> rusqlite::Result<()> {
             [],
         )?;
     }
-    Ok(())
+    let local_tables = conn
+        .prepare("SELECT name FROM __tentaflow_local_tables")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(local_tables)
+}
+
+/// Records the addon's node-local tables (`[[local_table]]`) in its database.
+/// Called after the addon's migrations ran, so the tables exist when the
+/// declaration starts steering the write paths.
+pub fn set_addon_local_tables(
+    org_id: &str,
+    addon_id: &str,
+    names: &[String],
+) -> Result<(), AbiError> {
+    open_addon_db(org_id, addon_id)?.set_local_tables(names)
 }
 
 /// Usuwa pool z rejestru dla pary (org, addon). Wszystkie polaczenia zostana

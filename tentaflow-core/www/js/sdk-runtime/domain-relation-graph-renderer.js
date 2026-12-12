@@ -10,9 +10,8 @@
 // {node_id}/{edge_id} w detail) idą wprost do dispatcher-a przez
 // applyEventHandlers - komponent JEST root elementem.
 //
-// Spec ref: docs/ADDON_UI_COMPONENT_CATALOG_v1.md §0x0703 + inline.rs
-// GraphNode/GraphEdge. RelationGraph nie ma typed structu w sdk-spec -
-// FieldMap jest walidowany tutaj wg katalogu.
+// Spec ref: docs/ADDON_UI_COMPONENT_CATALOG_v1.md §0x0703, typed struct
+// tentaflow-sdk-spec protocol/ui/domain/graph.rs + inline.rs GraphNode/GraphEdge.
 // =============================================================================
 
 import {

@@ -1,7 +1,7 @@
 [addon]
 id = "teams"
 name = "Microsoft Teams"
-version = "0.1.0"
+version = "0.1.5"
 description = "Microsoft Teams integration - messages, files, calendar, meetings via Graph API."
 category = "communication"
 keywords = ["teams", "chat", "message", "channel", "meeting", "calendar", "conversation", "video", "call"]
@@ -72,12 +72,6 @@ id = "llm.generate"
 display_name = "Generate with LLM"
 description = "Use the LLM to draft replies and summarize chats."
 risk = "medium"
-
-[[permission]]
-id = "ui.render"
-display_name = "Render UI"
-description = "Show an in-app Teams view."
-risk = "low"
 
 [[permission]]
 id = "notifications.send"

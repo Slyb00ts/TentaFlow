@@ -20,6 +20,7 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
@@ -221,7 +222,7 @@ function applyLabelOrAria(el, labelBind, component, ctx, componentName) {
 // =============================================================================
 
 export const COMBOBOX_TAG = 0x0305;
-const COMBOBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+const COMBOBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 // Default debounce for the remote_search emit (ms). The Combobox spec does
 // not define one, so a UX-typical constant is used (300 ≈ usual autocomplete).
 const COMBOBOX_REMOTE_DEBOUNCE_MS = 300;
@@ -330,28 +331,24 @@ function renderCombobox(component, ctx) {
     }
   }
 
-  const findSelectedIdx = () => {
-    let current;
-    try { current = ctx.store.read(bindPath); } catch { current = undefined; }
-    if (current == null) return -1;
-    return options.findIndex((o) => selectValueEquals(o.value, current));
+  // Store value -> input text: the label of the matching option, otherwise
+  // the raw store string (free_input).
+  const textFor = (current) => {
+    if (current == null) return '';
+    const sel = options.findIndex((o) => selectValueEquals(o.value, current));
+    if (sel < 0) return String(current);
+    const v = resolveBindRef(options[sel].label, ctx.store);
+    return v == null ? '' : String(v);
   };
+  // A two_way bind must show the label too, not the raw option value.
+  registerTwoWayValueAdapter(el, textFor);
 
-  // Store → input text: the label of the matching option, otherwise the raw
-  // store string (free_input). Sync goes through the component `value`
-  // property - it never overwrites the input while it has focus, which
-  // protects in-progress typing.
+  // Sync goes through the component `value` property - it never overwrites
+  // the input while it has focus, which protects in-progress typing.
   const syncFromStore = () => {
-    const sel = findSelectedIdx();
-    let text;
-    if (sel >= 0) {
-      const v = resolveBindRef(options[sel].label, ctx.store);
-      text = v == null ? '' : String(v);
-    } else {
-      let cur;
-      try { cur = ctx.store.read(bindPath); } catch { cur = undefined; }
-      text = cur == null ? '' : String(cur);
-    }
+    let cur;
+    try { cur = ctx.store.read(bindPath); } catch { cur = undefined; }
+    const text = textFor(cur);
     if (el.getAttribute('value') !== text) el.value = text;
   };
   syncFromStore();
@@ -444,7 +441,7 @@ function renderCombobox(component, ctx) {
 // =============================================================================
 
 export const AUTOCOMPLETE_TAG = 0x0306;
-const AUTOCOMPLETE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
+const AUTOCOMPLETE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
 
 function renderAutocomplete(component, ctx) {
   assertOnlyKnownFields(component.fields, AUTOCOMPLETE_FIELD_KEYS, 'Autocomplete');

@@ -54,12 +54,14 @@ pub enum MeshMessage {
     ForwardRequest {
         request_id: String,
         target_node: String,
+        #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
 
     /// Odpowiedz na przekazany request
     ForwardResponse {
         request_id: String,
+        #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
 
@@ -89,6 +91,7 @@ pub enum MeshMessage {
     /// Potwierdzenie parowania - wymiana kluczy publicznych
     PairingConfirm {
         from_node_id: String,
+        #[serde(with = "serde_bytes")]
         public_key: Vec<u8>,
     },
 
@@ -99,7 +102,9 @@ pub enum MeshMessage {
     TrustRevoked { node_id: String },
 
     /// Synchronizacja kluczy zaufanych nodow po zatwierdzeniu parowania
-    TrustedKeysSync { keys: Vec<(String, Vec<u8>)> },
+    TrustedKeysSync {
+        keys: Vec<(String, serde_bytes::ByteBuf)>,
+    },
 
     /// Rotacja klucza szyfrowania - wymiana ephemeral X25519 public key
     KeyRotation {
@@ -356,6 +361,7 @@ pub enum MeshCommandType {
         bind_interface: String,
         duration_ms: u32,
         mode: String,
+        #[serde(with = "serde_bytes")]
         nonce: Vec<u8>,
         num_streams: u8,
     },
@@ -439,6 +445,7 @@ pub enum MeshCommandType {
     /// payload is an opaque minicbor `VectorOpRequest` (keeps this crate free of
     /// vector-type deps). New variant appended at END (ciborium index rule).
     VectorOp {
+        #[serde(with = "serde_bytes")]
         request_cbor: Vec<u8>,
     },
     /// Forwarded subscription OAuth login start. The receiver owns the service
@@ -520,6 +527,7 @@ pub enum MeshCommandType {
     /// addon, returning a `RobotControlResult`. Opaque CBOR keeps this crate free
     /// of robot types (like `VectorOp`). Appended at END (ciborium index rule).
     RobotControl {
+        #[serde(with = "serde_bytes")]
         request_cbor: Vec<u8>,
     },
     /// Enumeracja RoCE/RDMA interfejsow na nodzie (cluster-create network
@@ -624,6 +632,7 @@ pub enum MeshCommandType {
     /// executed - a re-encode on the way could change them. Appended at END.
     CodeStudioOp {
         assertion: SessionAssertion,
+        #[serde(with = "serde_bytes")]
         payload_cbor: Vec<u8>,
     },
     /// Code Studio (§12.1): push this node's current assertion signing keys to
@@ -660,6 +669,7 @@ pub enum MeshCommandType {
     /// Appended at END.
     CodeStudioStreamPull {
         assertion: SessionAssertion,
+        #[serde(with = "serde_bytes")]
         request_cbor: Vec<u8>,
     },
     /// Code Studio (§12.2): ask the owner node to OPEN a stream for the actor
@@ -673,6 +683,7 @@ pub enum MeshCommandType {
     /// Appended at END.
     CodeStudioStreamOpen {
         assertion: SessionAssertion,
+        #[serde(with = "serde_bytes")]
         request_cbor: Vec<u8>,
     },
 
@@ -699,6 +710,7 @@ pub enum MeshCommandType {
     /// as if the request had arrived locally. Appended at END.
     AppRouteOp {
         assertion: SessionAssertion,
+        #[serde(with = "serde_bytes")]
         payload_cbor: Vec<u8>,
     },
     /// Stop a whole distributed deployment on the node that coordinated it -
@@ -768,6 +780,7 @@ pub struct SessionAssertion {
     pub op_id: String,
     /// Lowercase hex SHA-256 of the exact `payload_cbor` bytes carried with it.
     pub args_digest: String,
+    #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
 }
 
@@ -777,6 +790,7 @@ pub struct SessionAssertion {
 pub struct AssertionKeyEntry {
     pub kid: String,
     /// 32-byte Ed25519 verifying key.
+    #[serde(with = "serde_bytes")]
     pub public_key: Vec<u8>,
     /// Unix milliseconds after which this key is no longer accepted. `0` marks
     /// the issuer's CURRENT key, which has no expiry of its own.
@@ -802,6 +816,7 @@ pub struct CodeStudioStreamFrame {
     /// Producer-side revision the frame corresponds to; `0` when the stream has
     /// no revision concept.
     pub revision: u64,
+    #[serde(with = "serde_bytes")]
     pub data: Vec<u8>,
 }
 
@@ -1032,7 +1047,10 @@ pub enum MeshCommandResponsePayload {
     },
     /// Opaque minicbor `VectorOpResponse` produced by the receiver running a
     /// forwarded `VectorOp` against its local Milvus. Appended at END.
-    VectorOpResult { result_cbor: Vec<u8> },
+    VectorOpResult {
+        #[serde(with = "serde_bytes")]
+        result_cbor: Vec<u8>,
+    },
     /// Subscription OAuth login-start result from the receiver. Appended at END.
     OauthStartResult {
         flow_id: String,
@@ -1065,7 +1083,10 @@ pub enum MeshCommandResponsePayload {
     /// forwarded `RobotControl` against its local robot addon. A rejection
     /// (timing/permission/unknown-robot) is carried as a successful response with
     /// the encoded `RobotControlResponse::rejected(...)`. Appended at END.
-    RobotControlResult { result_cbor: Vec<u8> },
+    RobotControlResult {
+        #[serde(with = "serde_bytes")]
+        result_cbor: Vec<u8>,
+    },
     /// Wynik `RoceProbe` - lista RoCE/RDMA interfejsow noda. Appended at END.
     RoceInterfaceList(Vec<RoceInterfaceInfo>),
     /// Wynik `ServiceDeployDistributed` - slug deployu (do streamu logow na
@@ -1106,6 +1127,7 @@ pub enum MeshCommandResponsePayload {
     /// its code intact, so the calling node reproduces the local answer
     /// verbatim instead of flattening everything into a string. Appended at END.
     CodeStudioOpResult {
+        #[serde(with = "serde_bytes")]
         payload_cbor: Vec<u8>,
         error: Option<crate::ProtocolError>,
     },
@@ -1148,6 +1170,7 @@ pub enum MeshCommandResponsePayload {
     /// donor's own current config bundle (whitelist tables only, no secrets).
     /// Appended at END.
     ConfigBundleExport {
+        #[serde(with = "serde_bytes")]
         archive_bytes: Vec<u8>,
         filename: String,
         manifest_sha256: String,
@@ -1164,6 +1187,7 @@ pub enum MeshCommandResponsePayload {
     /// code intact (the origin node relays it to the dashboard unchanged).
     /// Appended at END.
     AppRouteOpResult {
+        #[serde(with = "serde_bytes")]
         payload_cbor: Vec<u8>,
         error: Option<crate::ProtocolError>,
     },
@@ -1816,11 +1840,14 @@ pub struct TrustedKeysSyncPayload {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct HmacKeyEntry {
     pub scope: String,
+    #[serde(with = "serde_bytes")]
     pub current_key: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub previous_key: Vec<u8>,
     pub previous_expires_unix_ms: u64,
     /// Truncated SHA-256 of `current_key` - diagnostic only, never used as
     /// trust input. Kept short (8 bytes) to keep log lines readable.
+    #[serde(with = "serde_bytes")]
     pub key_id: Vec<u8>,
 }
 
@@ -2000,6 +2027,7 @@ pub enum FrameProxyResponsePayload {
     Found {
         raw_ref: String,
         request_id: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
         metadata: FrameMetadataWire,
     },
@@ -2216,6 +2244,7 @@ pub struct MeshServicesUpdatePayload {
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshSyncOperationWire {
+    #[serde(with = "serde_bytes")]
     pub op_id: Vec<u8>,
     // Partition stays for routing/materialization; the chain axis is now the
     // authoring node's `node_seq`, carried inside the encoded operation body.
@@ -2225,6 +2254,7 @@ pub struct MeshSyncOperationWire {
     pub node_seq: u64,
     // Full operation body (CBOR) for an op the requester is permitted to receive.
     // Empty when `redacted` is set - a redacted op carries no body at all.
+    #[serde(with = "serde_bytes")]
     pub operation: Vec<u8>,
     // Set when the serving peer holds this chain position but the requester is
     // NOT a sync target for the underlying resource. It carries only the
@@ -2246,6 +2276,7 @@ pub struct MeshSyncOperationWire {
 pub struct RedactedOperationWire {
     pub actor_node_id: String,
     pub prev_node_hash: Option<[u8; 32]>,
+    #[serde(with = "serde_bytes")]
     pub signature: Vec<u8>,
 }
 
@@ -2258,7 +2289,7 @@ pub struct MeshSyncPushPayload {
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshSyncAckPayload {
     pub from_node_id: String,
-    pub operation_ids: Vec<Vec<u8>>,
+    pub operation_ids: Vec<serde_bytes::ByteBuf>,
 }
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2306,7 +2337,9 @@ pub struct MeshSyncSnapshotResponsePayload {
     pub partition_id: String,
     pub up_to_sequence: u64,
     pub snapshot_id: String,
+    #[serde(with = "serde_bytes")]
     pub snapshot_bytes: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub blob_bytes: Vec<u8>,
     pub operations_after_snapshot: Vec<MeshSyncOperationWire>,
 }
@@ -2431,7 +2464,7 @@ pub enum StorageValueWire {
     I64(i64),
     F64(f64),
     Text(String),
-    Bytes(Vec<u8>),
+    Bytes(#[serde(with = "serde_bytes")] Vec<u8>),
 }
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2453,6 +2486,7 @@ pub enum StorageProxyRequestKind {
     KvSet {
         instance_id: String,
         key: String,
+        #[serde(with = "serde_bytes")]
         value: Vec<u8>,
     },
     KvDelete {
@@ -2476,6 +2510,7 @@ pub enum StorageProxyRequestKind {
         chunk_index: u32,
         chunk_count: u32,
         chunk_sha256: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
 }
@@ -2506,6 +2541,7 @@ pub enum StorageProxyResponseKind {
         row: Option<Vec<StorageValueWire>>,
     },
     KvValue {
+        #[serde(default, with = "serde_bytes")]
         value: Option<Vec<u8>>,
     },
     KvWrite {
@@ -2519,6 +2555,7 @@ pub enum StorageProxyResponseKind {
         mime: String,
         size_bytes: u64,
         offset: u64,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     BlobWrite {

@@ -35,10 +35,14 @@ pub enum ChatFlowSelector {
 /// wstawiony przez SSE wrapper. PII cleaning siedzi w `pii_filter`
 /// StreamingNodeAdapter wewnątrz flow_engine (Krok 6) - wire layer już
 /// nie filtruje.
+///
+/// `citations`, when the caller asked for them, receives the run's citations
+/// as soon as the outcome arrives - always before the stream yields its end.
 fn envelope_stream_to_chunk_stream(
     stream_exec: crate::flow_engine::executor::StreamingExecution,
     model: String,
     include_usage: bool,
+    citations: Option<crate::routing::FlowCitations>,
 ) -> std::pin::Pin<
     Box<
         dyn futures::Stream<
@@ -68,6 +72,11 @@ fn envelope_stream_to_chunk_stream(
         tokio::spawn(async move {
             match outcome.await {
                 Ok(o) => {
+                    // Published before the verdict is sent: the stream ends only
+                    // after the verdict, so its reader finds them in place.
+                    if let Some(sink) = &citations {
+                        sink.publish(&o.final_envelope.meta);
+                    }
                     tracing::info!(
                         latency_ms = o.total_latency_ms,
                         prompt_tokens = o.usage.prompt_tokens,
@@ -126,6 +135,7 @@ fn envelope_stream_to_chunk_stream(
             id,
             created,
             model,
+            citations,
         },
         move |state| async move {
             match state {
@@ -135,6 +145,7 @@ fn envelope_stream_to_chunk_stream(
                     id,
                     created,
                     model,
+                    citations,
                 } => loop {
                     match stream.next().await {
                         Some(Ok(EnvelopeDelta::Llm(c))) => {
@@ -147,6 +158,7 @@ fn envelope_stream_to_chunk_stream(
                                     id,
                                     created,
                                     model,
+                                    citations,
                                 },
                             ));
                         }
@@ -164,7 +176,11 @@ fn envelope_stream_to_chunk_stream(
                             ));
                         }
                         None => {
-                            break match outcome.await {
+                            let outcome = outcome.await;
+                            if let (Ok(o), Some(sink)) = (&outcome, &citations) {
+                                sink.publish(&o.final_envelope.meta);
+                            }
+                            break match outcome {
                                 Ok(o) if o.error.is_some() => Some((
                                     Err(crate::routing::chat::flow_failure_to_core(&o, &model)
                                         .into()),
@@ -201,6 +217,7 @@ enum SplitState {
         id: String,
         created: u64,
         model: String,
+        citations: Option<crate::routing::FlowCitations>,
     },
     Done,
 }
@@ -885,6 +902,21 @@ impl Router {
                         .and_then(|ctx| ctx.org_id.as_deref()),
                 );
             }
+            // Same identity and collection scope as the blocking path: an addon
+            // stream searching without them would read the wrong space.
+            crate::routing::apply_caller_scope(
+                &mut initial_stream,
+                &mut meta_stream,
+                compliance_context.as_ref(),
+            );
+            if let Some(steps) = compliance_context
+                .as_ref()
+                .and_then(|ctx| ctx.flow_steps.as_ref())
+            {
+                if let Some(sink) = meta_stream.progress_sink.take() {
+                    meta_stream.progress_sink = Some(steps.observe(sink));
+                }
+            }
             meta_stream.nested_in_run =
                 crate::routing::made_inside_a_run(compliance_context.as_ref());
             // §3.4: seed the turn's correlation key with the session event's
@@ -931,8 +963,15 @@ impl Router {
                     // jest aktywne, wymuszamy wewnętrzny usage-tail; ComplianceAuditStream
                     // go zbierze i - jeśli klient nie prosił - nie przepuszcza dalej.
                     let need_usage = include_usage || compliance_event.is_some();
-                    let chunk_stream =
-                        envelope_stream_to_chunk_stream(stream_exec, model_for_stream, need_usage);
+                    let citations = compliance_context
+                        .as_ref()
+                        .and_then(|ctx| ctx.flow_citations.clone());
+                    let chunk_stream = envelope_stream_to_chunk_stream(
+                        stream_exec,
+                        model_for_stream,
+                        need_usage,
+                        citations,
+                    );
                     // PII cleaning istnieje wyłącznie jako opcjonalny
                     // `pii_filter` node w jawnym user-defined flow (PII jest
                     // opt-in); direct execution i wire layer nie filtrują.
@@ -1242,5 +1281,104 @@ mod compliance_stream_tests {
 
         assert_eq!(response_payload, "pierwsza druga");
         assert_eq!(status, "success");
+    }
+}
+
+#[cfg(test)]
+mod flow_citations_tests {
+    use super::*;
+    use crate::flow_engine::envelope::{
+        EnvelopeDelta, FinishReason, FlowEnvelope, FlowExecutionOutcome, LlmStreamChunk, TokenUsage,
+    };
+    use crate::flow_engine::executor::StreamingExecution;
+    use futures::StreamExt;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// A run streaming one delta whose outcome arrives only after the stream
+    /// has ended, as the finalizer of a real run does.
+    fn execution(final_meta: Option<serde_json::Value>) -> StreamingExecution {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut final_envelope = FlowEnvelope::empty();
+        if let Some(citations) = final_meta {
+            final_envelope
+                .meta
+                .insert("rag_citations".into(), citations);
+        }
+        let outcome = FlowExecutionOutcome {
+            final_envelope,
+            trace: Vec::new(),
+            usage: TokenUsage::default(),
+            model: None,
+            perf: None,
+            finish_reason: FinishReason::Stop,
+            total_latency_ms: 0,
+            error: None,
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let _ = tx.send(outcome);
+        });
+        StreamingExecution {
+            stream: futures::stream::iter(vec![Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                text_delta: "odpowiedź [F1]".into(),
+                ..Default::default()
+            }))])
+            .boxed(),
+            outcome: rx,
+            producer_input: Arc::new(FlowEnvelope::empty()),
+        }
+    }
+
+    /// Whatever the usage mode, the citations are in the sink by the time the
+    /// stream has ended: the addon pump reads them right after its last item.
+    #[tokio::test]
+    async fn citations_are_published_before_the_stream_ends() {
+        let given = json!([{"doc_id": "d1", "chunk_index": 0, "text": "t"}]);
+        for include_usage in [false, true] {
+            let sink = crate::routing::FlowCitations::new();
+            let mut stream = envelope_stream_to_chunk_stream(
+                execution(Some(given.clone())),
+                "core:rag-agentic".into(),
+                include_usage,
+                Some(sink.clone()),
+            );
+            let mut text = String::new();
+            while let Some(item) = stream.next().await {
+                let chunk = item.expect("chunk");
+                if let Some(choice) = chunk.choices.first() {
+                    text.push_str(choice.delta.content.as_deref().unwrap_or(""));
+                }
+            }
+            assert_eq!(text, "odpowiedź [F1]", "include_usage={include_usage}");
+            assert_eq!(
+                sink.take(),
+                Some(given.clone()),
+                "include_usage={include_usage}"
+            );
+        }
+    }
+
+    /// A flow that is no search flow leaves the sink empty, and a caller that
+    /// asked for no citations gets an unchanged stream.
+    #[tokio::test]
+    async fn a_run_without_citations_publishes_nothing() {
+        let sink = crate::routing::FlowCitations::new();
+        let stream =
+            envelope_stream_to_chunk_stream(execution(None), "m".into(), true, Some(sink.clone()));
+        assert!(stream
+            .collect::<Vec<_>>()
+            .await
+            .iter()
+            .all(|item| item.is_ok()));
+        assert_eq!(sink.take(), None);
+
+        let stream = envelope_stream_to_chunk_stream(
+            execution(Some(json!([{"doc_id": "d1"}]))),
+            "m".into(),
+            false,
+            None,
+        );
+        assert_eq!(stream.collect::<Vec<_>>().await.len(), 1);
     }
 }

@@ -10715,6 +10715,27 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     };
     let db = &ctx.state.db;
 
+    // The addon permission checker answers from memory: its admin list and the
+    // group grants it expands per member are read from these rows. Refresh it
+    // once the request is over - also when it failed halfway, since the calls
+    // before the failure have already committed - or a new account, a changed
+    // role or membership waits for the 5-minute background refresh.
+    let changes_identity = matches!(
+        payload,
+        P::ReqCreateUser { .. }
+            | P::ReqUpdateUser { .. }
+            | P::ReqDeleteUser { .. }
+            | P::ReqSetUserGroups { .. }
+            | P::ReqUpdateGroup { .. }
+            | P::ReqDeleteGroup { .. }
+    );
+    let _refresh = crate::addon::permissions::RefreshOnDrop::new(
+        ctx.state
+            .permission_checker
+            .as_deref()
+            .filter(|_| changes_identity),
+    );
+
     let res = match payload {
         // ---- Users ----
         P::ReqListUsers => {
@@ -11223,6 +11244,7 @@ pub fn addon_ui_dispatch(
                     enabled: a.is_enabled,
                     target,
                     permissions,
+                    layout: app.layout.as_str().to_string(),
                 });
             }
             apps.sort_by(|a, b| {
@@ -13848,5 +13870,87 @@ mod bridge_key_handler_tests {
         assert_eq!(after.key_verifier, before.key_verifier, "no token was minted");
         assert!(audits(&ctx, "bus.bridge.key_refused") >= 2);
         assert_eq!(audits(&ctx, "apikey.rotate"), 0);
+    }
+}
+
+#[cfg(test)]
+mod iam_permission_refresh_tests {
+    use super::*;
+    use crate::addon::permissions::PermissionResult;
+    use crate::dispatch::RequestOrigin;
+    use crate::dispatch::state::AppState;
+    use tentaflow_protocol::{IamPayload, SessionAuth};
+
+    const ADDON: &str = "notes";
+
+    fn create_user(ctx: &HandlerContext, username: &str, role: &str, groups: &[String]) -> String {
+        let req = MessageBody::IamBody(IamPayload::ReqCreateUser {
+            username: username.to_string(),
+            password: "correct horse battery".to_string(),
+            display_name: username.to_string(),
+            email: format!("{username}@example.test"),
+            role: role.to_string(),
+            group_ids: groups.to_vec(),
+        });
+        match iam_dispatch(&req, ctx).expect("create user") {
+            MessageBody::IamBody(IamPayload::ResCreateUser { user_id }) => user_id,
+            other => panic!("unexpected response {other:?}"),
+        }
+    }
+
+    /// Regression: the checker's admin list and group expansion were loaded at
+    /// startup and every 5 minutes only, so an account created later - admin or
+    /// member of a granted group - was refused every addon UI action (0x1F01).
+    #[test]
+    fn a_user_created_after_startup_passes_the_addon_check_at_once() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let checker = ctx.state.permission_checker.clone().expect("checker");
+        ctx.state
+            .db
+            .write()
+            .expect("db lock")
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, package_id, is_enabled) \
+                 VALUES (?1, ?1, '1.0.0', ?1, 1)",
+                rusqlite::params![ADDON],
+            )
+            .expect("seed addon row");
+        let group = repository::create_group(&ctx.state.db, "writers", "").expect("group");
+        repository::upsert_permission(&ctx.state.db, ADDON, "group", &group, "llm", "allow", None)
+            .expect("group grant");
+        // The node's startup warm-up, before either account exists.
+        checker.refresh_all();
+
+        let admin = create_user(&ctx, "late-admin", "admin", &[]);
+        assert_eq!(
+            checker.check(ADDON, &admin, "llm", None),
+            PermissionResult::Granted
+        );
+
+        let member = create_user(&ctx, "late-member", "user", &[]);
+        assert_ne!(
+            checker.check(ADDON, &member, "llm", None),
+            PermissionResult::Granted
+        );
+        let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
+            user_id: member.clone(),
+            group_ids: vec![group],
+        });
+        iam_dispatch(&req, &ctx).expect("set groups");
+        assert_eq!(
+            checker.check(ADDON, &member, "llm", None),
+            PermissionResult::Granted
+        );
     }
 }

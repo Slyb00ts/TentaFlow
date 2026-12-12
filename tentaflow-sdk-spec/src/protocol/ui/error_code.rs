@@ -46,6 +46,9 @@ pub enum ErrorCode {
     PanelNotReady = 0x1204,
     RevisionMismatch = 0x1205,
     SnapshotRequired = 0x1206,
+    /// A newer call of the same action on the same connection replaced this
+    /// one on a `latest` or `stream` lane; its messages were not applied.
+    ActionSuperseded = 0x1207,
 
     // Sandbox (0x1300–0x13FF)
     SlotOwnershipViolation = 0x1301,
@@ -129,6 +132,7 @@ impl ErrorCode {
             0x1204 => Self::PanelNotReady,
             0x1205 => Self::RevisionMismatch,
             0x1206 => Self::SnapshotRequired,
+            0x1207 => Self::ActionSuperseded,
             0x1301 => Self::SlotOwnershipViolation,
             0x1302 => Self::PathOwnershipViolation,
             0x1303 => Self::ReservedNamespace,
@@ -206,6 +210,20 @@ mod tests {
             let d: ErrorCode = minicbor::decode(&buf).unwrap();
             assert_eq!(d, c);
         }
+    }
+
+    #[test]
+    fn action_superseded_is_0x1207() {
+        assert_eq!(ErrorCode::ActionSuperseded.as_u16(), 0x1207);
+        assert_eq!(
+            ErrorCode::from_u16(0x1207),
+            Some(ErrorCode::ActionSuperseded)
+        );
+        let mut buf = Vec::new();
+        minicbor::encode(ErrorCode::ActionSuperseded, &mut buf).unwrap();
+        assert_eq!(buf, [0x19, 0x12, 0x07]);
+        let d: ErrorCode = minicbor::decode(&buf).unwrap();
+        assert_eq!(d, ErrorCode::ActionSuperseded);
     }
 
     #[test]

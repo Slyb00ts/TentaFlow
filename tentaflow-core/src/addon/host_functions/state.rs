@@ -19,6 +19,7 @@ use super::super::state_store::{AddonStateStore, StateStoreError, Tier, MAX_VALU
 use super::abi_helpers::{write_output_with_retry_semantics, PayloadKind};
 use super::cbor_io::{read_input_cbor, write_cbor_capped};
 use super::{audit_log, check_permission, get_memory, read_guest_string, AddonState, WasmCaller};
+use crate::addon::ui_session::{global_registry, UiCallKind, UiCallStamp};
 
 const PERM_READ: &str = "state.read";
 const PERM_WRITE: &str = "state.write";
@@ -228,9 +229,31 @@ pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len:
         }
     };
 
+    // Per-tab UI state is written by the calls of that tab's panel. A call a
+    // newer one already replaced must not overwrite what the newer one wrote,
+    // so its ephemeral write is refused - a write conditional on the call still
+    // being current. Durable writes are data, not view state, and stay allowed.
+    let stamp = caller.data().call_provenance.ui.clone();
+    if !write_is_current(tier, stamp.as_ref()) {
+        audit_log(
+            caller.data(),
+            "state.set",
+            Some("state"),
+            Some(&input.key),
+            "denied",
+            Some("superseded"),
+        );
+        return AbiError::Conflict.as_i32();
+    }
+
     let addon_id = caller.data().addon_id.clone();
     match AddonStateStore::global().set(&addon_id, &input.key, input.value, tier) {
         Ok(()) => {
+            if matches!(tier, Tier::Ephemeral) {
+                if let Some(stamp) = &stamp {
+                    note_panel_key(&addon_id, stamp, &input.key);
+                }
+            }
             audit_log(
                 caller.data(),
                 "state.set",
@@ -254,6 +277,27 @@ pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len:
             abi.as_i32()
         }
     }
+}
+
+/// Whether a write may land: an ephemeral write of a superseded UI call may not.
+fn write_is_current(tier: Tier, stamp: Option<&UiCallStamp>) -> bool {
+    !(matches!(tier, Tier::Ephemeral) && stamp.is_some_and(|s| s.ticket.is_superseded()))
+}
+
+/// Ties an ephemeral key a panel's own call wrote to that panel, so closing
+/// the panel drops it (see `SessionRegistry::release_closed`). Addons key
+/// per-tab view state by the panel epoch, which is unique per tab: without
+/// this, every opened tab would leave its keys behind until LRU eviction.
+fn note_panel_key(addon_id: &str, stamp: &UiCallStamp, key: &str) {
+    if !matches!(stamp.kind, UiCallKind::Action | UiCallKind::PanelOpen) {
+        return;
+    }
+    let Some(connection) = global_registry().and_then(|r| r.get(stamp.connection_id)) else {
+        return;
+    };
+    connection
+        .lock()
+        .note_ephemeral_key(addon_id, &stamp.panel_id, stamp.panel_epoch, key);
 }
 
 // =============================================================================
@@ -430,6 +474,29 @@ mod tests {
         assert!(STATE_SET_MAX_INPUT_BYTES < 8 * 1024 * 1024);
         // It must still admit a full legal set: max value + max key + framing.
         assert!(STATE_SET_MAX_INPUT_BYTES >= MAX_VALUE_BYTES + MAX_KEY_LENGTH);
+    }
+
+    #[test]
+    fn superseded_call_cannot_write_ephemeral_state() {
+        use crate::addon::ui_session::LaneTicket;
+        use tentaflow_sdk_spec::protocol::ui::handler::ActionLane;
+        let stamp = UiCallStamp {
+            connection_id: 1,
+            panel_id: "main".into(),
+            panel_epoch: 3,
+            intent: 9,
+            kind: UiCallKind::Action,
+            lane: ActionLane::Latest,
+            action_id: Some("open_note".into()),
+            ticket: LaneTicket::new(),
+        };
+        assert!(write_is_current(Tier::Ephemeral, Some(&stamp)));
+        assert!(write_is_current(Tier::Ephemeral, None));
+
+        stamp.ticket.supersede();
+        assert!(!write_is_current(Tier::Ephemeral, Some(&stamp)));
+        // Durable data is not view state: a superseded call may still save it.
+        assert!(write_is_current(Tier::Durable, Some(&stamp)));
     }
 
     #[test]

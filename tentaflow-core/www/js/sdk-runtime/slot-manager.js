@@ -3,8 +3,9 @@
 // Description: Connects addon wire messages (SlotContent/SlotClear/SlotShow/
 // SlotHide) to DOM containers that renderers create with data-slot-id attrs.
 // Tracks containers by slot_id, renders fragment Components into them via
-// ComponentRenderer, manages visibility, default states and conditional
-// visibility subscriptions. A MutationObserver auto-registers/unregisters
+// ComponentRenderer and reconciles a re-pushed fragment by component id
+// (in-place `update` where a renderer has one, focus-preserving reorder),
+// manages visibility, default states and conditional visibility subscriptions. A MutationObserver auto-registers/unregisters
 // elements with data-slot-id as they enter/leave the DOM.
 // =============================================================================
 
@@ -74,6 +75,54 @@ function parseSlotDecl(raw) {
 }
 
 // =============================================================================
+// Keyed child placement
+// =============================================================================
+
+/// Reconcile key per sibling: `id:<id>` for a non-empty id unique in the
+/// list, `pos:<index>` otherwise (a repeated id cannot identify a child).
+function siblingKeys(children) {
+  const counts = new Map();
+  for (const c of children) {
+    if (c.id) counts.set(c.id, (counts.get(c.id) || 0) + 1);
+  }
+  return children.map((c, i) => (c.id && counts.get(c.id) === 1 ? `id:${c.id}` : `pos:${i}`));
+}
+
+/// Puts `nodes` in order as the only children of `parent` (stale children
+/// are already removed). The node containing focus is the anchor and never
+/// moves: nodes before it are chained in front of it right to left, nodes
+/// after it are chained behind it left to right. A node already next to the
+/// right neighbour is not touched, so an unchanged order costs no DOM write.
+function placeChildren(parent, nodes) {
+  const active = globalThis.document ? document.activeElement : null;
+  let anchor = -1;
+  if (active) {
+    anchor = nodes.findIndex((n) => n === active || n.contains(active));
+  }
+  if (anchor < 0) {
+    let ref = null;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i];
+      if (node.parentNode !== parent || node.nextSibling !== ref) parent.insertBefore(node, ref);
+      ref = node;
+    }
+    return;
+  }
+  for (let i = anchor - 1; i >= 0; i--) {
+    const node = nodes[i];
+    const ref = nodes[i + 1];
+    if (node.parentNode !== parent || node.nextSibling !== ref) parent.insertBefore(node, ref);
+  }
+  for (let i = anchor + 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    const prev = nodes[i - 1];
+    if (node.parentNode !== parent || node.previousSibling !== prev) {
+      parent.insertBefore(node, prev.nextSibling);
+    }
+  }
+}
+
+// =============================================================================
 // SlotManager
 // =============================================================================
 
@@ -97,9 +146,10 @@ export class SlotManager {
     // containers that the MutationObserver auto-registers asynchronously, so a
     // SlotContent sent right after the panel content can race ahead of the
     // registration. We keep the last content per slot_id and replay it on
-    // register. Map<string, { fragment, state_overlay }> (last write wins).
+    // register. Map<string, { fragment, state_overlay, basis }> (last write wins).
     this._pendingContent = new Map();
     this._observer = null;
+    this._observedRoot = null;
     this._destroyed = false;
   }
 
@@ -132,7 +182,7 @@ export class SlotManager {
     const pending = this._pendingContent.get(slotId);
     if (pending) {
       this._pendingContent.delete(slotId);
-      this._applySlotContent(entry, pending.fragment, pending.state_overlay);
+      this._applySlotContent(entry, pending.fragment, pending.state_overlay, pending.basis);
     }
   }
 
@@ -152,25 +202,27 @@ export class SlotManager {
   // Wire message handlers
   // ---------------------------------------------------------------------------
 
-  handleSlotContent({ slot_id, fragment, state_overlay }) {
+  /// `basis` is the intent the message is based on; the store uses it to tell
+  /// an answer to a pending user edit from a value computed before that edit.
+  handleSlotContent({ slot_id, fragment, state_overlay, basis }) {
     this._assertAlive();
     const entry = this._slots.get(slot_id);
     if (!entry) {
       // Container not registered yet - buffer the latest content and replay it
       // when the slot is registered (dynamic overlay containers register
       // asynchronously via MutationObserver). Last write wins.
-      this._pendingContent.set(slot_id, { fragment, state_overlay });
+      this._pendingContent.set(slot_id, { fragment, state_overlay, basis });
       return;
     }
 
-    this._applySlotContent(entry, fragment, state_overlay);
+    this._applySlotContent(entry, fragment, state_overlay, basis);
   }
 
-  _applySlotContent(entry, fragment, state_overlay) {
+  _applySlotContent(entry, fragment, state_overlay, basis) {
     // Apply state overlay before rendering so bindings (and reconcile, which
     // leaves unchanged reactive nodes alone) see the updated store values.
     if (state_overlay != null && Array.isArray(state_overlay) && state_overlay.length > 0) {
-      this._store.applyOverlay(state_overlay);
+      this._store.applyOverlay(state_overlay, basis);
     }
 
     if (fragment == null) {
@@ -191,15 +243,13 @@ export class SlotManager {
     const existingRoot = entry.element.firstChild;
     const prev = entry.currentFragment;
 
-    // Reconcile in place only when we already have a rendered tree, the slot
-    // currently holds exactly that one root element, and the root tag matches.
-    // Otherwise fall back to clear+render (first render, structural mismatch,
-    // or a slot that default-state put extra nodes into).
+    // Reconcile in place only when we already have a rendered tree and the
+    // slot holds exactly that one root element. Otherwise clear + render
+    // (first render, or a slot that default-state put extra nodes into).
     const canReconcile =
       prev != null &&
       existingRoot instanceof globalThis.Element &&
-      entry.element.childNodes.length === 1 &&
-      prev.tag === fragment.tag;
+      entry.element.childNodes.length === 1;
 
     if (canReconcile) {
       this._reconcile(existingRoot, prev, fragment);
@@ -213,100 +263,92 @@ export class SlotManager {
     entry.currentFragment = fragment;
   }
 
-  /// Patch `domNode` (currently representing `oldComp`) toward `newComp`,
-  /// reusing DOM nodes wherever it is provably safe so focus, scroll and
-  /// in-progress input values survive an addon re-pushing the same SlotContent.
+  /// Patches `domNode` (showing `oldComp`) toward `newComp` and returns the
+  /// node that now shows it - `domNode` itself, or its replacement.
   ///
-  /// Strategy (intentionally conservative - see component-renderer for why a
-  /// generic per-element attribute re-apply is not possible with tag handlers
-  /// that own their internal DOM and closures):
-  ///   1. tag changed             → render new + replace + destroy old.
-  ///   2. transparent container,
-  ///      shell unchanged          → REUSE the wrapper element, recurse into
-  ///                                 children 1:1 (this is what keeps a focused
-  ///                                 input alive across re-pushes).
-  ///   3. anything else            → if the component is byte-identical, leave
-  ///                                 the node and its live subscriptions
-  ///                                 untouched; otherwise render new + replace.
+  ///   1. byte-identical component      -> nothing to do; the node and its
+  ///                                       live subscriptions stay as they are.
+  ///   2. transparent container whose
+  ///      shell is unchanged            -> keep the wrapper, reconcile the
+  ///                                       children by key.
+  ///   3. renderer with an updater       -> `update(prev, next, el)` patches
+  ///                                       the element in place (a container
+  ///                                       updater reconciles its children
+  ///                                       through the same keyed pass).
+  ///   4. anything else (tag changed,
+  ///      no updater, updater declined)  -> render new, swap, destroy old.
   _reconcile(domNode, oldComp, newComp) {
-    if (oldComp.tag !== newComp.tag) {
-      this._replaceNode(domNode, newComp);
-      return;
-    }
+    if (oldComp.tag !== newComp.tag) return this._replaceNode(domNode, newComp);
+    if (componentDeepEqual(oldComp, newComp)) return domNode;
 
     const childKey = transparentContainerChildKey(newComp.tag);
-    const isContainer = childKey !== undefined;
-
-    // For a transparent container we can only reuse the wrapper when its own
-    // shell (classes/padding/handlers/bind/a11y) is unchanged - those are set
-    // by the tag handler from non-child fields and cannot be re-applied to an
-    // existing element without re-running the renderer.
-    if (isContainer && shellEqualsExceptChildKey(oldComp, newComp, childKey)) {
-      this._reconcileChildren(domNode, oldComp, newComp, childKey);
-      return;
+    if (childKey !== undefined && shellEqualsExceptChildKey(oldComp, newComp, childKey)) {
+      const oldChildren = readContainerChildren(oldComp);
+      const newChildren = readContainerChildren(newComp);
+      if (oldChildren != null && newChildren != null
+        && this._reconcileChildren(domNode, oldChildren, newChildren)) {
+        return domNode;
+      }
+      return this._replaceNode(domNode, newComp);
     }
 
-    // Leaf node (or container whose shell changed): if nothing changed at all,
-    // keep the node and its live store subscriptions exactly as-is. This is the
-    // common case for inputs that merely re-arrive in an unchanged fragment -
-    // zero DOM churn, focus and value preserved by definition.
-    if (componentDeepEqual(oldComp, newComp)) return;
-
-    // Something in this subtree changed and we cannot patch it in place safely
-    // → render fresh and swap just this node.
-    this._replaceNode(domNode, newComp);
+    const updated = this._renderer.update(oldComp, newComp, domNode, {
+      reconcileChildren: (parentEl, prevChildren, nextChildren) =>
+        this._reconcileChildren(parentEl, prevChildren, nextChildren),
+    });
+    if (updated) return domNode;
+    return this._replaceNode(domNode, newComp);
   }
 
-  _reconcileChildren(parentEl, oldComp, newComp, childKey) {
-    const oldChildren = readContainerChildren(oldComp);
-    const newChildren = readContainerChildren(newComp);
-    // If either side is not a clean Array<Component> the 1:1 assumption breaks
-    // - fall back to replacing the whole container subtree.
-    if (oldChildren == null || newChildren == null) {
-      this._replaceNode(parentEl, newComp);
-      return;
-    }
+  /// Keyed reconciliation of a container's children. The DOM element children
+  /// of `parentEl` show `oldChildren` one to one. A child is matched by its
+  /// `Component.id` when that id is non-empty and unique among its siblings,
+  /// otherwise by position. Matched children are reconciled, new ones
+  /// rendered, unmatched old ones destroyed. The node holding focus is never
+  /// moved - its siblings are placed around it, so the focused element keeps
+  /// its identity, caret and selection. Returns false when the DOM does not
+  /// line up with `oldChildren` (the caller then replaces the container).
+  _reconcileChildren(parentEl, oldChildren, newChildren) {
+    const domChildren = Array.from(parentEl.children);
+    if (domChildren.length !== oldChildren.length) return false;
 
-    const domChildren = parentEl.childNodes;
-    const common = Math.min(oldChildren.length, newChildren.length);
+    const oldByKey = new Map();
+    const oldKeys = siblingKeys(oldChildren);
+    oldChildren.forEach((comp, i) => {
+      oldByKey.set(oldKeys[i], { comp, dom: domChildren[i] });
+    });
 
-    // Common prefix - recurse pairwise on the DOM child elements.
-    for (let i = 0; i < common; i++) {
-      const childDom = domChildren[i];
-      if (!(childDom instanceof globalThis.Element)) {
-        // DOM/child-array desync (should not happen for transparent
-        // containers) - bail out to a safe full replace of the container.
-        this._replaceNode(parentEl, newComp);
-        return;
+    const nextNodes = [];
+    const newKeys = siblingKeys(newChildren);
+    newChildren.forEach((comp, i) => {
+      const match = oldByKey.get(newKeys[i]);
+      if (match) {
+        oldByKey.delete(newKeys[i]);
+        nextNodes.push(this._reconcile(match.dom, match.comp, comp));
+      } else {
+        nextNodes.push(this._renderer.render(comp));
       }
-      this._reconcile(childDom, oldChildren[i], newChildren[i]);
+    });
+
+    for (const { dom } of oldByKey.values()) {
+      this._renderer.destroy(dom);
+      dom.remove();
     }
 
-    // Surplus old children removed from the tail.
-    for (let i = oldChildren.length - 1; i >= newChildren.length; i--) {
-      const childDom = domChildren[i];
-      if (childDom instanceof globalThis.Element) {
-        this._renderer.destroy(childDom);
-      }
-      if (childDom) parentEl.removeChild(childDom);
-    }
-
-    // Surplus new children appended to the tail.
-    for (let i = oldChildren.length; i < newChildren.length; i++) {
-      const childEl = this._renderer.render(newChildren[i]);
-      parentEl.appendChild(childEl);
-    }
+    placeChildren(parentEl, nextNodes);
+    return true;
   }
 
   /// Render `newComp` fresh and swap it in for `domNode`, freeing the old
   /// subtree's store subscriptions / DOM listeners. Used whenever in-place
-  /// patching is unsafe (tag change, changed container shell, changed leaf).
+  /// patching is unsafe (tag change, no updater, updater declined).
   _replaceNode(domNode, newComp) {
     const fresh = this._renderer.render(newComp);
     domNode.replaceWith(fresh);
     if (domNode instanceof globalThis.Element) {
       this._renderer.destroy(domNode);
     }
+    return fresh;
   }
 
   handleSlotClear({ slot_id }) {
@@ -374,6 +416,7 @@ export class SlotManager {
       }
     }
 
+    this._observedRoot = root;
     this._observer = new MutationObserver((mutations) => {
       // Process ALL removals across the whole batch BEFORE ANY additions.
       // A reconcile _replaceNode (element.replaceWith(newEl)) on a component that
@@ -384,6 +427,9 @@ export class SlotManager {
       // removal would then unregister the slot entirely - leaving the visible new
       // div unregistered. Unregistering first frees the id so the new div
       // registers cleanly and replays its buffered/current content.
+      // A node a keyed reorder moved (insertBefore) is reported as removed and
+      // added in the same batch; it never left the tree, so its slots - and
+      // the content in them - stay registered.
       for (const mutation of mutations) {
         for (const node of mutation.removedNodes) {
           if (node.nodeType !== ELEMENT_NODE) continue;
@@ -412,6 +458,7 @@ export class SlotManager {
       this._observer.disconnect();
       this._observer = null;
     }
+    this._observedRoot = null;
     for (const entry of this._slots.values()) {
       // Free both the slot-level subscriptions and the rendered fragment's
       // store subscriptions - otherwise a panel rebuild leaks the old tree.
@@ -514,6 +561,8 @@ export class SlotManager {
   }
 
   _autoUnregisterTree(node) {
+    // Still in the observed tree after the batch: moved, not removed.
+    if (node.isConnected && this._observedRoot && this._observedRoot.contains(node)) return;
     const id = node.getAttribute && node.getAttribute('data-slot-id');
     if (id && this._slots.has(id)) {
       this.unregisterSlot(id);

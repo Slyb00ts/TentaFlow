@@ -12,18 +12,6 @@ using TentaFlow.Sdk.Cbor;
 
 namespace TentaFlow.Sdk.Components;
 
-/// <summary>Marker attribute carrying the wire string of an enum variant.</summary>
-[AttributeUsage(AttributeTargets.Field)]
-public sealed class WireAttribute : Attribute
-{
-    public string Name { get; }
-
-    public WireAttribute(string name)
-    {
-        Name = name;
-    }
-}
-
 public sealed class Value
 {
     public enum ValueKind

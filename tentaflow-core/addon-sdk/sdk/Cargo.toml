@@ -7,14 +7,9 @@ description = "SDK dla addonow TentaFlow - helpery, bindingi do host functions, 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }
-# Typed UI schema (shared with the host crate). Re-exported as `ui::*` so
-# addons build `PanelTree` values directly instead of `serde_json::json!{}`
-# (eliminates the intermediate `Value` round-trip).
-tentaflow-ui-schema = { workspace = true }
 # Base64 dla BLOB (SqlValue::Bytes) w SQL API. Wersja zgodna z core.
 base64 = { workspace = true }
-ciborium = { workspace = true }
 # Wspoldzielone struktury ABI (CBOR source of truth) - te same typy co host.
-tentaflow-sdk-spec = { workspace = true }
+tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 # minicbor - encode/decode wspoldzielonych struktur camera ABI.
 minicbor = { workspace = true, features = ["alloc", "derive"] }

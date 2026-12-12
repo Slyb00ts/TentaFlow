@@ -30,6 +30,7 @@ mod tests {
     use super::*;
     use crate::protocol::ui::bind::{BindRef, PathSegment, StatePath};
     use crate::protocol::ui::component::{Component, FieldMap};
+    use crate::protocol::ui::handler::ActionLane;
     use crate::protocol::ui::inline::{AspectRatio, DimensionToken, StepDef};
     use crate::protocol::ui::tokens::{
         AudioCaptureMode, AudioCaptureVariant, AudioControls, AudioVariant, CarouselGestures,
@@ -122,6 +123,7 @@ mod tests {
             disabled: Some(BindRef::Literal(Value::Bool(false))),
             active_path: Some(p("dictation.active")),
             variant: Some(AudioCaptureVariant::Docked),
+            lane: Some(ActionLane::Stream),
         };
         rt(
             v,
@@ -143,11 +145,42 @@ mod tests {
             disabled: None,
             active_path: None,
             variant: None,
+            lane: None,
         };
         rt(
             v,
             |m| m.into_component("ac2").unwrap(),
             AudioCapture::try_from_component,
+        );
+    }
+
+    #[test]
+    fn audio_capture_lane_takes_key_9_only_when_set() {
+        let base = AudioCapture {
+            action_id: "utteranceCaptured".into(),
+            mode: AudioCaptureMode::Vad,
+            silence_ms: None,
+            min_speech_ms: None,
+            language_hint: None,
+            recording_path: None,
+            disabled: None,
+            active_path: None,
+            variant: None,
+            lane: None,
+        };
+        let keys = |c: &Component| c.fields.0.iter().map(|(k, _)| *k).collect::<Vec<_>>();
+        // An absent lane (serial) leaves the wire exactly as before lanes.
+        assert_eq!(keys(&base.clone().into_component("a").unwrap()), vec![0, 1]);
+        let streamed = AudioCapture {
+            lane: Some(ActionLane::Stream),
+            ..base
+        }
+        .into_component("a")
+        .unwrap();
+        assert_eq!(keys(&streamed), vec![0, 1, 9]);
+        assert_eq!(
+            streamed.fields.0[2].1,
+            Value::U64(ActionLane::Stream.number().into())
         );
     }
 
@@ -188,6 +221,7 @@ mod tests {
             bracket_matching: true,
             autocomplete: true,
             linting_action_id: Some("lintRust".into()),
+            lane: None,
         };
         rt(
             v,

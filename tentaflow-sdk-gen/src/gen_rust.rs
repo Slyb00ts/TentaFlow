@@ -10,8 +10,8 @@
 //      fixed envelope/message support surface) - the addon-sdk build breaks
 //      the moment the spec drops or renames a catalog type;
 //   2. conformance tests binding the manifest to the spec types: component
-//      `TAG` constants must equal the manifest tags and every string-enum
-//      variant must encode to the manifest wire name.
+//      `TAG` constants must equal the manifest tags and every enum variant
+//      must encode to the manifest number.
 // =============================================================================
 
 use std::collections::BTreeMap;
@@ -23,10 +23,37 @@ use crate::ManifestEnvelope;
 /// and CBOR support types the UI client needs. Mirrors the hand-written
 /// support surface of the C# SDK (Component.cs / Messages.cs / Value.cs).
 const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
+    ("fold", &["fold", "fold_into", "FOLD_TABLE"]),
     ("protocol::control", &["CborMap"]),
     ("protocol::ui::a11y", &["Accessibility", "EventKind", "Visibility"]),
     ("protocol::ui::action", &["Action", "ActionAck", "FormFieldMap"]),
-    ("protocol::ui::bind", &["StatePath", "MAX_STATE_PATH_SEGMENTS"]),
+    (
+        "protocol::ui::bind",
+        &[
+            "PathSegment",
+            "StatePath",
+            "MAX_STATE_PATH_SEGMENTS",
+            "LOCAL_WRITABLE_ROOTS",
+            "roots",
+        ],
+    ),
+    (
+        "protocol::ui::collection",
+        &[
+            "CollectionCursor",
+            "CollectionDecl",
+            "CollectionDelta",
+            "CollectionDeltaError",
+            "CollectionDerive",
+            "DeltaContinuity",
+            "DeltaCursor",
+            "COLLECTION_CHUNK_TARGET_BYTES",
+            "COLLECTION_DELTA_MAX_ITEMS",
+            "COLLECTION_MAX_ITEMS",
+            "DERIVED_COUNT_FIELD",
+            "PANEL_MAX_COLLECTIONS",
+        ],
+    ),
     ("protocol::ui::command", &["Command"]),
     (
         "protocol::ui::component",
@@ -37,11 +64,27 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
     (
         "protocol::ui::handler",
         &[
+            "HandlerPathError",
             "HandlerValidationError",
             "DEBOUNCE_MAX_MS",
+            "INCLUDE_STATE_MAX_PATHS",
             "HANDLER_MAX_RECURSION_DEPTH",
             "HANDLER_MAX_TOTAL_STEPS",
+            "LIST_MAX_LEN",
             "SEQUENCE_MAX_ITEMS",
+        ],
+    ),
+    (
+        "protocol::ui::palette",
+        &[
+            "PaletteBackend",
+            "PaletteCommand",
+            "PaletteDecl",
+            "PaletteSource",
+            "PALETTE_MAX_COMMANDS",
+            "PALETTE_MAX_RESULTS",
+            "PALETTE_MAX_SOURCES",
+            "PALETTE_QUERY_PARAM",
         ],
     ),
     (
@@ -55,8 +98,16 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
             "PanelReady",
             "PanelReset",
             "PanelShell",
+            "I18nTable",
+            "TemplateDecl",
+            "TextTable",
+            "UiDecl",
             "Viewport",
         ],
+    ),
+    (
+        "protocol::ui::shortcut",
+        &["ChordError", "ShortcutDecl", "validate_chord"],
     ),
     (
         "protocol::ui::slot",
@@ -76,6 +127,17 @@ const SUPPORT_EXPORTS: &[(&str, &[&str])] = &[
         &["Batch", "BatchMember", "UiPayload", "UiTag", "BATCH_MAX_MEMBERS"],
     ),
     ("protocol::value", &["Value"]),
+    (
+        "protocol::ui::walk",
+        &[
+            "TreeError",
+            "TreeReport",
+            "TreeScope",
+            "validate_shell",
+            "validate_tree",
+            "walk_shell",
+        ],
+    ),
 ];
 
 /// Catalog section header → spec module holding the typed component structs.
@@ -88,11 +150,12 @@ fn section_module(section: &str) -> &'static str {
         "§6 Action" => "protocol::ui::actions",
         "§7 Feedback" => "protocol::ui::feedback",
         "§8 Specialized" => "protocol::ui::specialized",
+        "§9 Domain-specific" => "protocol::ui::domain",
         other => panic!("gen_rust: unknown catalog section '{other}'"),
     }
 }
 
-/// String-enum name → spec module. Most `string_enum!` blocks live in
+/// Enum name → spec module. Most `wire_enum!` blocks live in
 /// `tokens.rs`; the exceptions below are declared next to their consumers.
 /// A wrong/missing mapping fails loudly at addon-sdk compile time.
 fn enum_module(name: &str) -> &'static str {
@@ -102,6 +165,7 @@ fn enum_module(name: &str) -> &'static str {
         }
         "TrendDirection" => "protocol::ui::inline",
         "IconName" => "protocol::ui::icon_name",
+        "ActionLane" => "protocol::ui::handler",
         "ResumeMode" | "SessionEndCode" | "GrantRationale" | "BackpressureSeverity" => {
             "protocol::control"
         }
@@ -123,7 +187,7 @@ fn union_module(name: &str) -> &'static str {
     match name {
         "ResumeStatus" | "RejectReason" | "RateLimitScope" => "protocol::control",
         "ActionStatus" => "protocol::ui::action",
-        "PathSegment" | "BindRef" | "BindSpec" => "protocol::ui::bind",
+        "BindRef" | "BindSpec" => "protocol::ui::bind",
         "FormValidator" => "protocol::ui::form",
         "FailurePolicy" | "LocalAction" | "Handler" => "protocol::ui::handler",
         "PatchOpKind" => "protocol::ui::patch",
@@ -211,14 +275,14 @@ fn emit_reexports(out: &mut String, manifest: &ManifestEnvelope) {
 }
 
 /// Emit `#[cfg(test)]` conformance tests binding the spec types to the
-/// manifest: tag constants and string-enum wire names.
+/// manifest: tag constants and enum wire numbers.
 fn emit_conformance_tests(out: &mut String, manifest: &ManifestEnvelope) {
     out.push_str("#[cfg(test)]\n");
     out.push_str("mod catalog_conformance {\n");
     out.push_str("    use super::*;\n\n");
-    out.push_str("    fn tstr(s: &str) -> Vec<u8> {\n");
+    out.push_str("    fn uint(n: u16) -> Vec<u8> {\n");
     out.push_str("        let mut b = Vec::new();\n");
-    out.push_str("        minicbor::Encoder::new(&mut b).str(s).expect(\"tstr encode\");\n");
+    out.push_str("        minicbor::Encoder::new(&mut b).u16(n).expect(\"uint encode\");\n");
     out.push_str("        b\n");
     out.push_str("    }\n\n");
     out.push_str("    fn enc<T: minicbor::Encode<()>>(v: &T) -> Vec<u8> {\n");
@@ -238,15 +302,15 @@ fn emit_conformance_tests(out: &mut String, manifest: &ManifestEnvelope) {
     out.push_str("    }\n\n");
 
     out.push_str("    #[test]\n");
-    out.push_str("    fn enum_wire_names_match_catalog_manifest() {\n");
+    out.push_str("    fn enum_wire_numbers_match_catalog_manifest() {\n");
     for e in &manifest.enums {
         for v in &e.variants {
             let _ = writeln!(
                 out,
-                "        assert_eq!(enc(&{en}::{va}), tstr(\"{wire}\"), \"{en}::{va}\");",
+                "        assert_eq!(enc(&{en}::{va}), uint({number}), \"{en}::{va}\");",
                 en = e.name,
                 va = v.rust_name,
-                wire = v.wire,
+                number = v.number,
             );
         }
     }
@@ -281,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn generates_enum_wire_asserts_with_module_exceptions() {
+    fn generates_enum_number_asserts_with_module_exceptions() {
         let manifest = ManifestEnvelope {
             protocol_version: 1,
             components: vec![],
@@ -290,14 +354,16 @@ mod tests {
                     name: "Tone".into(),
                     variants: vec![EnumVariant {
                         rust_name: "Primary".into(),
-                        wire: "primary".into(),
+                        name: "primary".into(),
+                        number: 1,
                     }],
                 },
                 EnumEntry {
                     name: "IconName".into(),
                     variants: vec![EnumVariant {
                         rust_name: "Plus".into(),
-                        wire: "plus".into(),
+                        name: "plus".into(),
+                        number: 300,
                     }],
                 },
             ],
@@ -308,10 +374,10 @@ mod tests {
         assert!(code.contains("pub use tentaflow_sdk_spec::protocol::ui::tokens::{"));
         assert!(code.contains("pub use tentaflow_sdk_spec::protocol::ui::icon_name::{"));
         assert!(code.contains(
-            "assert_eq!(enc(&Tone::Primary), tstr(\"primary\"), \"Tone::Primary\");"
+            "assert_eq!(enc(&Tone::Primary), uint(1), \"Tone::Primary\");"
         ));
         assert!(code.contains(
-            "assert_eq!(enc(&IconName::Plus), tstr(\"plus\"), \"IconName::Plus\");"
+            "assert_eq!(enc(&IconName::Plus), uint(300), \"IconName::Plus\");"
         ));
     }
 

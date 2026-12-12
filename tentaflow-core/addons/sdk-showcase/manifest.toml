@@ -1,7 +1,7 @@
 [addon]
 id = "sdk-showcase"
 name = "SDK Showcase"
-version = "1.0.0"
+version = "1.0.5"
 description = "Consolidated test/showcase addon - exercises host functions, permissions and limits, and renders the full SDK component catalog (CBOR UI)."
 category = "test"
 keywords = ["test", "showcase", "catalog", "sdk"]
@@ -142,6 +142,14 @@ entry_panel = "main"
 title = "SDK Showcase"
 icon = "shield"
 sort_order = 999
+# The "n2" panel demonstrates the workspace layout (Split, Tree, focus mode).
+layout = "workspace"
+
+# Every LocalAction kind the panels use. "copy" also needs the admin's
+# approval of the addon permission ui.local.copy; without it the "n2" modal
+# body is rendered without the Copy button.
+[local_capabilities]
+declarations = ["show_modal", "hide_modal", "set_state", "delete_state", "toggle", "navigate", "copy", "confirm"]
 
 # --- Service (background tick driver) ---
 [service]

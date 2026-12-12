@@ -1,7 +1,7 @@
 [addon]
 id = "embeddings-chunker"
 name = "Embeddings Chunker"
-version = "0.1.0"
+version = "0.1.3"
 description = "Intelligent text chunking and embedding generation with Jina v5."
 category = "ai"
 keywords = ["embedding", "embeddings", "chunking", "chunk", "vector", "text", "Jina", "LoRA", "semantic"]

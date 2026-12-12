@@ -9,6 +9,7 @@
 #[macro_use]
 pub mod macros;
 
+pub mod alias;
 pub mod bus;
 pub mod camera;
 pub mod camera_metadata;
@@ -18,24 +19,37 @@ pub mod directory;
 pub mod doc_parse;
 pub mod document;
 pub mod envelope;
+pub mod events;
+pub mod export;
 pub mod flow;
 pub mod frame;
 pub mod gate;
 pub mod global_pose;
+pub mod http;
+pub mod identity;
 pub mod ids;
 pub mod inference;
 pub mod ingest;
+pub mod job;
 pub mod lidar;
 pub mod recording;
 pub mod robot;
 pub mod robot_joints;
 pub mod sensors;
 pub mod services;
+pub mod sql;
 pub mod state;
+pub mod storage;
 pub mod stream;
 pub mod streaming;
+pub mod sync_acl;
+pub mod tool;
 pub mod ui;
 pub mod value;
+#[cfg(feature = "json")]
+pub mod value_json;
 pub mod vector;
 pub mod vector_query;
+pub mod web_research;
 pub mod webrtc;
+pub mod wire_union;

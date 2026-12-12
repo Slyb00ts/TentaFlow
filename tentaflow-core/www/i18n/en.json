@@ -2079,6 +2079,8 @@
     "registries": "Registries",
     "catalog": "Service Catalog",
     "logout": "Logout",
+    "sidebar_collapse": "Collapse sidebar",
+    "sidebar_expand": "Expand sidebar",
     "addons": "Addons",
     "users": "Users",
     "access_keys": "Access & API keys",
@@ -4304,6 +4306,7 @@
       "node_status_ready": "Nodes ready",
       "node_status_unsupported": "Nodes unsupported",
       "node_status_init_error": "Nodes failed",
+      "node_status_wire_rev_refused": "Nodes refusing this add-on build",
       "node_status_unknown": "Nodes unknown",
       "instances_count": "{n} {n|instance|instances}"
     },
@@ -6364,7 +6367,13 @@
     "quick_added_toast": "Added \"{host}\" to the allowed list"
   },
   "addon": {
-    "disabled": "Disabled"
+    "disabled": "Disabled",
+    "action_not_sent": "The panel is reconnecting - the action was not sent.",
+    "edit_held": "Not saved - it will be sent once the connection is back",
+    "edit_not_saved": "Your last change was not saved",
+    "action_failed": "The action failed. Try again.",
+    "action_time_limit": "The action took too long and was stopped (error {code}).",
+    "action_failed_code": "The action failed (error {code}). Try again."
   },
   "addon_toggle": {
     "enabling": "Enabling…",
@@ -6372,6 +6381,10 @@
     "success_enabled": "Add-on enabled",
     "success_disabled": "Add-on disabled",
     "error": "Failed to toggle add-on"
+  },
+  "addon_wire_rev": {
+    "missing": "This add-on was built for an older TentaFlow and cannot run here: it does not declare its wire revision (required: {expected}). Install an update of the add-on.",
+    "mismatch": "This add-on uses wire revision {found}, but this node requires {expected}. It will not be started; install a version of the add-on built for this node."
   },
   "addon_uninstall": {
     "confirm_title": "Uninstall add-on",
@@ -13013,10 +13026,6 @@
         "diff_now_optional": "field “{field}” is no longer required",
         "diff_other": "The changes from version {version} do not touch the list of fields or the required fields.",
         "same_as": "The text is the same as version {version}.",
-        "impact_new": "version {version} is created.",
-        "impact_check": "The server first checks compatibility “{compat}” with version {version}; it does not add an incompatible version.",
-        "impact_topics": "{n|Topic|Topics} {topics} {n|starts|start} checking messages against it.",
-        "impact_no_topics": "No topic uses this pattern yet.",
         "button": "Add version",
         "refused": "Version {version} was not added.",
         "refused_withdrawn": "The pattern was withdrawn - no new versions are added to it.",
@@ -19542,10 +19551,26 @@
     "bad_regex": "Invalid regular expression",
     "folded_lines": "{n} {n|line|lines}"
   },
+  "palette": {
+    "label": "Command palette",
+    "placeholder": "Search screens, apps and commands…",
+    "results_label": "Results",
+    "results_count": "{n} {n|result|results}",
+    "empty": "No results",
+    "loading": "Searching…",
+    "error": "Search failed",
+    "hint_move": "move",
+    "hint_open": "open",
+    "hint_close": "close",
+    "section_navigation": "Go to",
+    "section_commands": "Commands",
+    "section_panel_commands": "Panel commands",
+    "cmd_toggle_sidebar": "Collapse or expand the sidebar",
+    "cmd_language": "Language: {lang}"
+  },
   "components": {
     "filter_chips_clear": "Clear filters",
     "search_placeholder": "Search…",
-    "command_palette_empty": "No results",
     "addon_frame_title": "Addon UI: {addon}",
     "addon_frame_loading": "Loading addon…",
     "addon_frame_no_source": "No UI bundle source",
@@ -21032,5 +21057,18 @@
       "vis_sees_own": "its own rule, set after creating",
       "vis_title": "How the bridge sees data sent outside"
     }
+  },
+  "addon_perf": {
+    "title": "Addon action timings",
+    "subtitle": "Developer panel: action round trip and first render",
+    "ack": "Round trip",
+    "render": "To render",
+    "ack_samples": "Round trip samples",
+    "render_samples": "Render samples",
+    "pending": "Awaiting render",
+    "reset": "Reset",
+    "local": "Local action",
+    "local_samples": "Local action samples",
+    "first_interaction": "First interaction"
   }
 }

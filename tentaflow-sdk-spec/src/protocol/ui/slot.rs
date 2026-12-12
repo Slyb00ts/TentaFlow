@@ -5,6 +5,9 @@
 // state_overlay arrays.
 // =============================================================================
 
+use crate::protocol::wire_union::{UnionReader, UnionWriter};
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::value::Value;
@@ -12,17 +15,17 @@ use crate::protocol::value::Value;
 use super::bind::StatePath;
 use super::component::Component;
 
-string_enum! {
+wire_enum! {
     /// Slot role hint that guides the renderer.
     pub enum SlotSemantics {
-        MainContent = "main_content",
-        Modal = "modal",
-        Drawer = "drawer",
-        Toast = "toast",
-        SidePanel = "side_panel",
-        TabPane = "tab_pane",
-        Popover = "popover",
-        Custom = "custom",
+        MainContent = 0 => "main_content",
+        Modal = 1 => "modal",
+        Drawer = 2 => "drawer",
+        Toast = 3 => "toast",
+        SidePanel = 4 => "side_panel",
+        TabPane = 5 => "tab_pane",
+        Popover = 6 => "popover",
+        Custom = 7 => "custom",
     }
 }
 
@@ -34,81 +37,49 @@ pub enum SlotDefault {
     Static { fragment: Component },
 }
 
+wire_union_meta! {
+    SlotDefault => slot_default {
+        Empty = 0 => "empty",
+        Loading = 1 => "loading",
+        Static = 2 => "static" {
+            fragment = 1: "Component",
+        },
+    }
+}
+
 impl<C> Encode<C> for SlotDefault {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical: fragment(0x66..) < kind(0x64..)? No: 0x64 < 0x66.
-        // So kind first, then fragment.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use slot_default as k;
         match self {
-            SlotDefault::Empty => {
-                e.map(1)?;
-                e.str("kind")?.str("empty")?;
-            }
-            SlotDefault::Loading => {
-                e.map(1)?;
-                e.str("kind")?.str("loading")?;
-            }
-            SlotDefault::Static { fragment } => {
-                e.map(2)?;
-                e.str("kind")?.str("static")?;
-                e.str("fragment")?;
-                fragment.encode(e, ctx)?;
+            Self::Empty => UnionWriter::new(e, k::Empty, 0)?.end(),
+            Self::Loading => UnionWriter::new(e, k::Loading, 0)?.end(),
+            Self::Static { fragment } => {
+                let mut w = UnionWriter::new(e, k::Static, 1)?;
+                w.field(k::Static::fragment, fragment, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for SlotDefault {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut fragment: Option<Component> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => kind = Some(d.str()?.to_string()),
-                "fragment" => fragment = Some(Component::decode(d, ctx)?),
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown SlotDefault key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("SlotDefault missing kind"))?;
-        match kind.as_str() {
-            "empty" => {
-                if fragment.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "SlotDefault.empty must not carry fragment",
-                    ));
-                }
-                Ok(SlotDefault::Empty)
-            }
-            "loading" => {
-                if fragment.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "SlotDefault.loading must not carry fragment",
-                    ));
-                }
-                Ok(SlotDefault::Loading)
-            }
-            "static" => Ok(SlotDefault::Static {
-                fragment: fragment.ok_or_else(|| {
-                    minicbor::decode::Error::message("SlotDefault.static missing fragment")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown SlotDefault.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use slot_default as k;
+        let (mut r, disc) = UnionReader::begin(d, "SlotDefault")?;
+        let v = match disc {
+            k::Empty => Self::Empty,
+            k::Loading => Self::Loading,
+            k::Static => Self::Static {
+                fragment: r.req(k::Static::fragment, "fragment", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -120,78 +91,49 @@ pub enum CachePolicy {
     TtlSeconds { value: u32 },
 }
 
+wire_union_meta! {
+    CachePolicy => cache_policy {
+        None = 0 => "none",
+        OnNavigateBack = 1 => "on_navigate_back",
+        TtlSeconds = 2 => "ttl_seconds" {
+            value = 1: "u32",
+        },
+    }
+}
+
 impl<C> Encode<C> for CachePolicy {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use cache_policy as k;
         match self {
-            CachePolicy::None => {
-                e.map(1)?;
-                e.str("kind")?.str("none")?;
-            }
-            CachePolicy::OnNavigateBack => {
-                e.map(1)?;
-                e.str("kind")?.str("on_navigate_back")?;
-            }
-            CachePolicy::TtlSeconds { value } => {
-                e.map(2)?;
-                e.str("kind")?.str("ttl_seconds")?;
-                e.str("value")?.u32(*value)?;
+            Self::None => UnionWriter::new(e, k::None, 0)?.end(),
+            Self::OnNavigateBack => UnionWriter::new(e, k::OnNavigateBack, 0)?.end(),
+            Self::TtlSeconds { value } => {
+                let mut w = UnionWriter::new(e, k::TtlSeconds, 1)?;
+                w.field(k::TtlSeconds::value, value, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for CachePolicy {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<u32> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => kind = Some(d.str()?.to_string()),
-                "value" => value = Some(d.u32()?),
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown CachePolicy key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("CachePolicy missing kind"))?;
-        match kind.as_str() {
-            "none" => {
-                if value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "CachePolicy.none must not carry value",
-                    ));
-                }
-                Ok(CachePolicy::None)
-            }
-            "on_navigate_back" => {
-                if value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "CachePolicy.on_navigate_back must not carry value",
-                    ));
-                }
-                Ok(CachePolicy::OnNavigateBack)
-            }
-            "ttl_seconds" => Ok(CachePolicy::TtlSeconds {
-                value: value.ok_or_else(|| {
-                    minicbor::decode::Error::message("CachePolicy.ttl_seconds missing value")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown CachePolicy.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use cache_policy as k;
+        let (mut r, disc) = UnionReader::begin(d, "CachePolicy")?;
+        let v = match disc {
+            k::None => Self::None,
+            k::OnNavigateBack => Self::OnNavigateBack,
+            k::TtlSeconds => Self::TtlSeconds {
+                value: r.req(k::TtlSeconds::value, "value", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -203,79 +145,49 @@ pub enum SlotVisibility {
     Conditional { path: StatePath },
 }
 
+wire_union_meta! {
+    SlotVisibility => slot_visibility {
+        Always = 0 => "always",
+        Hidden = 1 => "hidden",
+        Conditional = 2 => "conditional" {
+            path = 1: "StatePath",
+        },
+    }
+}
+
 impl<C> Encode<C> for SlotVisibility {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+    ) -> Result<(), EncodeError<W::Error>> {
+        use slot_visibility as k;
         match self {
-            SlotVisibility::Always => {
-                e.map(1)?;
-                e.str("kind")?.str("always")?;
-            }
-            SlotVisibility::Hidden => {
-                e.map(1)?;
-                e.str("kind")?.str("hidden")?;
-            }
-            SlotVisibility::Conditional { path } => {
-                e.map(2)?;
-                e.str("kind")?.str("conditional")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::Always => UnionWriter::new(e, k::Always, 0)?.end(),
+            Self::Hidden => UnionWriter::new(e, k::Hidden, 0)?.end(),
+            Self::Conditional { path } => {
+                let mut w = UnionWriter::new(e, k::Conditional, 1)?;
+                w.field(k::Conditional::path, path, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for SlotVisibility {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut path: Option<StatePath> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => kind = Some(d.str()?.to_string()),
-                "path" => path = Some(StatePath::decode(d, ctx)?),
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown SlotVisibility key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("SlotVisibility missing kind"))?;
-        match kind.as_str() {
-            "always" => {
-                if path.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "SlotVisibility.always must not carry path",
-                    ));
-                }
-                Ok(SlotVisibility::Always)
-            }
-            "hidden" => {
-                if path.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "SlotVisibility.hidden must not carry path",
-                    ));
-                }
-                Ok(SlotVisibility::Hidden)
-            }
-            "conditional" => Ok(SlotVisibility::Conditional {
-                path: path.ok_or_else(|| {
-                    minicbor::decode::Error::message("SlotVisibility.conditional missing path")
-                })?,
-            }),
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown SlotVisibility.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use slot_visibility as k;
+        let (mut r, disc) = UnionReader::begin(d, "SlotVisibility")?;
+        let v = match disc {
+            k::Always => Self::Always,
+            k::Hidden => Self::Hidden,
+            k::Conditional => Self::Conditional {
+                path: r.req(k::Conditional::path, "path", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -383,23 +295,5 @@ mod tests {
             path: StatePath::new(vec![PathSegment::Key("count".into())]),
             value: Value::U64(42),
         });
-    }
-
-    #[test]
-    fn cache_policy_none_with_value_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("none")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u32(1)
-            .unwrap();
-        let res: Result<CachePolicy, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 }

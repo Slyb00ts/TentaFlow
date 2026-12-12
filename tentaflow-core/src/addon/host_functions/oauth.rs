@@ -2,8 +2,7 @@
 //
 // Permission id: "oauth" (resource = provider_id).
 // ABI: oauth_get_token(provider_ptr, provider_len, out_ptr, out_cap, out_len_ptr) -> i32
-// Output: JSON `{ "access_token": "...", "token_type": "Bearer",
-//                 "expires_at": <u64 epoch | null>, "scopes": ["..."] }`.
+// Input: the provider id as UTF-8 text. Output: CBOR `OAuthTokenOutput`.
 //
 // Behavior:
 //  - Resolves the right user_oauth_accounts row for (addon_id, provider_id)
@@ -22,25 +21,17 @@
 // Never logs plaintext tokens. Audit records include provider_id + addon_id only.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use serde::Serialize;
+use tentaflow_sdk_spec::OAuthTokenOutput;
 
-use super::{
-    audit_log, check_permission, get_memory, read_guest_string, write_guest_output, AddonState,
-    WasmCaller, ABI_ERR_NOT_FOUND, ABI_ERR_OPERATION, ABI_ERR_PERMISSION,
-};
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::write_cbor_capped;
+use super::{audit_log, check_permission, get_memory, read_guest_string, AddonState, WasmCaller};
+use crate::addon::errors::AbiError;
 use crate::addon::{oauth, oauth_crypto};
 use crate::db::repository;
 
 /// Refresh when remaining lifetime is below this many seconds.
 const REFRESH_SKEW_SECS: i64 = 60;
-
-#[derive(Serialize)]
-struct OAuthTokenOut {
-    access_token: String,
-    token_type: String,
-    expires_at: Option<u64>,
-    scopes: Vec<String>,
-}
 
 /// Parses a DB datetime (RFC3339 or "YYYY-MM-DD HH:MM:SS") into a UTC epoch.
 fn parse_expires_at(s: &str) -> Option<i64> {
@@ -60,7 +51,8 @@ fn format_expires_at(expires_in_secs: u64) -> String {
 }
 
 /// Host function: returns the caller addon's current OAuth access token for
-/// `provider_id`, refreshing transparently when expired.
+/// `provider_id`, refreshing transparently when expired. Returns 0 or an
+/// `AbiError` code.
 pub fn oauth_get_token(
     mut caller: WasmCaller<'_, AddonState>,
     provider_ptr: i32,
@@ -71,12 +63,12 @@ pub fn oauth_get_token(
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let provider_id = match read_guest_string(&memory, &caller, provider_ptr, provider_len) {
         Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     if !check_permission(caller.data(), "oauth", Some(&provider_id)) {
@@ -88,7 +80,7 @@ pub fn oauth_get_token(
             "denied",
             None,
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
     let addon_id = caller.data().addon_id.clone();
@@ -108,22 +100,15 @@ pub fn oauth_get_token(
                 "ok",
                 None,
             );
-            let json = match serde_json::to_vec(&out) {
-                Ok(j) => j,
-                Err(e) => {
-                    let msg = format!("serialize: {}", e);
-                    audit_log(
-                        caller.data(),
-                        "oauth.get_token",
-                        Some("oauth"),
-                        Some(&provider_id),
-                        "error",
-                        Some(&msg),
-                    );
-                    return ABI_ERR_OPERATION;
-                }
-            };
-            write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &json)
+            write_cbor_capped(
+                &memory,
+                &mut caller,
+                &out,
+                out_ptr,
+                out_cap,
+                out_len_ptr,
+                PayloadKind::ServiceCall,
+            )
         }
         Err(HostOAuthError::NotConfigured) => {
             audit_log(
@@ -134,7 +119,7 @@ pub fn oauth_get_token(
                 "error",
                 Some("not_configured"),
             );
-            ABI_ERR_NOT_FOUND
+            AbiError::NotFound.as_i32()
         }
         Err(HostOAuthError::ModeDenied) => {
             audit_log(
@@ -145,7 +130,7 @@ pub fn oauth_get_token(
                 "denied",
                 Some("oauth_mode=none"),
             );
-            ABI_ERR_PERMISSION
+            AbiError::Permission.as_i32()
         }
         Err(HostOAuthError::AccountMissing) => {
             audit_log(
@@ -156,7 +141,7 @@ pub fn oauth_get_token(
                 "error",
                 Some("account_missing"),
             );
-            ABI_ERR_NOT_FOUND
+            AbiError::NotFound.as_i32()
         }
         Err(HostOAuthError::RefreshFailed(reason)) => {
             let msg = format!("refresh_failed: {}", reason);
@@ -168,7 +153,7 @@ pub fn oauth_get_token(
                 "error",
                 Some(&msg),
             );
-            ABI_ERR_OPERATION
+            AbiError::Operation.as_i32()
         }
         Err(HostOAuthError::ExpiredNoRefresh) => {
             audit_log(
@@ -179,7 +164,7 @@ pub fn oauth_get_token(
                 "error",
                 Some("expired_no_refresh_token"),
             );
-            ABI_ERR_OPERATION
+            AbiError::Operation.as_i32()
         }
         Err(HostOAuthError::Internal(msg)) => {
             audit_log(
@@ -190,7 +175,7 @@ pub fn oauth_get_token(
                 "error",
                 Some(&msg),
             );
-            ABI_ERR_OPERATION
+            AbiError::Operation.as_i32()
         }
     }
 }
@@ -211,7 +196,7 @@ pub(crate) fn resolve_and_refresh(
     addon_id: &str,
     provider_id: &str,
     user_id: Option<String>,
-) -> Result<OAuthTokenOutPublic, HostOAuthError> {
+) -> Result<OAuthTokenOutput, HostOAuthError> {
     let cfg = repository::get_oauth_config(&state.db, addon_id, provider_id)
         .map_err(|e| HostOAuthError::Internal(format!("get_oauth_config: {}", e)))?
         .ok_or(HostOAuthError::NotConfigured)?;
@@ -260,7 +245,7 @@ pub(crate) fn resolve_and_refresh(
 
     if !needs_refresh {
         let _ = repository::touch_oauth_last_used(&state.db, account.id);
-        return Ok(OAuthTokenOutPublic {
+        return Ok(OAuthTokenOutput {
             access_token,
             token_type: account.token_type,
             expires_at: expires_at_epoch.map(|e| e as u64),
@@ -302,7 +287,7 @@ pub(crate) fn resolve_and_refresh(
             if let Ok(plain) = oauth_crypto::decrypt(&master_key, blob) {
                 if let Ok(tok) = String::from_utf8(plain) {
                     let _ = repository::touch_oauth_last_used(&state.db, fresh.id);
-                    return Ok(OAuthTokenOutPublic {
+                    return Ok(OAuthTokenOutput {
                         access_token: tok,
                         token_type: fresh.token_type,
                         expires_at: fresh_exp.map(|e| e as u64),
@@ -365,7 +350,7 @@ pub(crate) fn resolve_and_refresh(
 
     let _ = repository::touch_oauth_last_used(&state.db, account.id);
 
-    Ok(OAuthTokenOutPublic {
+    Ok(OAuthTokenOutput {
         access_token: tokens.access_token,
         token_type: tokens.token_type,
         expires_at: new_expires
@@ -374,27 +359,6 @@ pub(crate) fn resolve_and_refresh(
             .map(|e| e as u64),
         scopes: parse_scopes(&new_scopes),
     })
-}
-
-/// Public-shaped token (same as serialized output).
-#[derive(Debug)]
-pub(crate) struct OAuthTokenOutPublic {
-    pub access_token: String,
-    pub token_type: String,
-    pub expires_at: Option<u64>,
-    pub scopes: Vec<String>,
-}
-
-impl Serialize for OAuthTokenOutPublic {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let wire = OAuthTokenOut {
-            access_token: self.access_token.clone(),
-            token_type: self.token_type.clone(),
-            expires_at: self.expires_at,
-            scopes: self.scopes.clone(),
-        };
-        wire.serialize(s)
-    }
 }
 
 fn parse_scopes(s: &str) -> Vec<String> {
@@ -458,7 +422,6 @@ mod tests {
             manifest: Arc::new(AddonManifest::default()),
             memory_limit: 64 * 1024 * 1024,
             router: None,
-            ui_panels: None,
             oauth_refresh_guard: Arc::new(
                 crate::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
             ),

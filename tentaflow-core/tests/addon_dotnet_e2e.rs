@@ -76,7 +76,6 @@ fn create_addon_state(db: db::DbPool, permissions: Vec<String>) -> AddonState {
         memory_limit: 256 * 1024 * 1024,
         router: None,
         oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
-        ui_panels: None,
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }
 }
@@ -390,39 +389,45 @@ fn translator_addon_panel_open_renders() {
     assert_eq!(rc, 0, "tentaflow_on_panel_open powinno zwrocic 0");
 }
 
-/// Kolektuje wszystkie zdarzenia `ui.cbor_message` z ring buffera event busa,
-/// ktore pojawily sie od `since` (indeks). Zwraca pary (tag, cbor_bytes).
-fn drain_ui_cbor(store: &wasmtime::Store<AddonState>, since: usize) -> Vec<(u16, Vec<u8>)> {
-    // recent_events zwraca najnowsze-pierwsze; odwracamy do chronologicznego,
-    // zeby skip(since) pominal wczesniejsze wiadomosci a nie najnowsze.
-    let mut events = store.data().event_bus.recent_events(1000);
-    events.reverse();
-    events
-        .into_iter()
-        .filter(|e| e.event_type == "ui.cbor_message")
-        .skip(since)
-        .filter_map(|e| {
-            let tag = e.payload.get("tag").and_then(|t| t.as_u64())? as u16;
-            let cbor = e
-                .payload
-                .get("cbor")?
-                .as_array()?
-                .iter()
-                .map(|n| n.as_u64().unwrap_or(0) as u8)
-                .collect::<Vec<u8>>();
-            Some((tag, cbor))
+/// Takes the UI messages queued on a connection's outbox since the previous
+/// call, as (tag, payload cbor) pairs in send order - the payload bytes the
+/// browser decodes out of each envelope.
+fn drain_ui_cbor(outbox: &tentaflow_core::addon::ui_session::UiOutbox) -> Vec<(u16, Vec<u8>)> {
+    use tentaflow_sdk_spec::{Envelope, UiPayload};
+    std::iter::from_fn(|| outbox.pop_encoded())
+        .map(|bytes| {
+            let envelope: Envelope<UiPayload> =
+                minicbor::decode(&bytes).expect("UI envelope decodes");
+            let tag = envelope.payload.tag().as_u16();
+            (
+                tag,
+                minicbor::to_vec(&envelope.payload).expect("payload encodes"),
+            )
         })
         .collect()
 }
 
-fn count_ui_cbor(store: &wasmtime::Store<AddonState>) -> usize {
-    store
-        .data()
-        .event_bus
-        .recent_events(1000)
-        .into_iter()
-        .filter(|e| e.event_type == "ui.cbor_message")
-        .count()
+/// Marks the next call of `store` as a request of `connection_id`'s panel, so
+/// its UI messages land on that connection's outbox.
+fn stamp_ui_call(
+    store: &mut wasmtime::Store<tentaflow_core::addon::AddonState>,
+    connection_id: u64,
+    epoch: u64,
+    intent: u64,
+    kind: tentaflow_core::addon::ui_session::UiCallKind,
+) {
+    use tentaflow_core::addon::ui_session::{LaneTicket, UiCallStamp};
+    store.data_mut().call_provenance =
+        tentaflow_core::addon::AddonCallProvenance::ui(UiCallStamp {
+            connection_id,
+            panel_id: "main".into(),
+            panel_epoch: epoch,
+            intent,
+            kind,
+            lane: tentaflow_sdk_spec::protocol::ui::handler::ActionLane::Serial,
+            action_id: None,
+            ticket: LaneTicket::new(),
+        });
 }
 
 /// Przechwytuje realne payloady UI (PanelShell + SlotContent + StatePatch) z
@@ -444,24 +449,35 @@ fn translator_capture_payloads() {
         vec!["ui".to_string(), "storage".to_string()],
     );
 
+    // Messages reach a browser only through a UI session: open the panel on
+    // a connection of the process-wide registry, as the dashboard does.
+    use tentaflow_core::addon::ui_session::{self, SessionRegistry, UiCallKind};
+    ui_session::init_global_registry(std::sync::Arc::new(SessionRegistry::new()));
+    let registry = ui_session::global_registry().expect("global registry");
+    const CONN: u64 = 9_201;
+    let outbox = registry.register(CONN, "capture-user", false);
+    let epoch = registry
+        .open_panel(CONN, "translator", "main")
+        .expect("open panel");
+
     // Segmentuje przechwycone wiadomosci per wywolanie (panel_open + set_mode).
     let mut segments: Vec<(String, Vec<(u16, Vec<u8>)>)> = Vec::new();
 
-    let mark = count_ui_cbor(&store);
-    let rc = call_on_panel_open(&mut store, &instance, "main", 7);
+    stamp_ui_call(&mut store, CONN, epoch, 1, UiCallKind::PanelOpen);
+    let rc = call_on_panel_open(&mut store, &instance, "main", epoch as i64);
     assert_eq!(rc, 0, "panel_open trap");
-    segments.push(("open".to_string(), drain_ui_cbor(&store, mark)));
+    segments.push(("open".to_string(), drain_ui_cbor(&outbox)));
 
-    for mode in ["live", "settings", "text"] {
-        let mark = count_ui_cbor(&store);
+    for (intent, mode) in (2..).zip(["live", "settings", "text"]) {
+        stamp_ui_call(&mut store, CONN, epoch, intent, UiCallKind::Action);
         let resp = call_on_request(
             &mut store,
             &instance,
             "ui.main.set_mode",
-            serde_json::json!({ "value": mode, "__panel_epoch": 7 }),
+            serde_json::json!({ "value": mode, "__panel_epoch": epoch }),
         );
         assert_eq!(resp["ok"], true, "set_mode {mode}: {resp:?}");
-        segments.push((mode.to_string(), drain_ui_cbor(&store, mark)));
+        segments.push((mode.to_string(), drain_ui_cbor(&outbox)));
     }
 
     // Serializuj: [{ call, messages: [{ tag, cbor: [u8...] }] }]

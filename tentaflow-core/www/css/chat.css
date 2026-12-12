@@ -14,7 +14,10 @@
 
 /* Full-bleed screen: replaces the standard .main padding. */
 .main:has(.chat-root) { padding: 0 !important; overflow: hidden; }
-.main:has(.chat-root) > * { height: 100%; }
+/* The child is named directly, not as `.main:has(...) > *`: a :has() in the
+   ancestor part makes Chrome restyle every element under .main on any DOM
+   insertion or attribute change inside it (~2,900 elements per addon click). */
+.main > .chat-root { height: 100%; }
 
 .chat-root { position: relative; }
 /* The container is a separate element from the grid it sizes: a container cannot

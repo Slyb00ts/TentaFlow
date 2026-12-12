@@ -4319,6 +4319,45 @@ fn spawn_permission_backfill() {
     });
 }
 
+static SYNC_MAINTENANCE_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// Wall-clock ms of the last retention pass; 0 = none yet in this process.
+static SYNC_RETENTION_LAST_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Minimum spacing of two retention passes. Each pass does bounded work, so a
+/// backlog drains over several passes without holding up a tick.
+const SYNC_RETENTION_INTERVAL_MS: i64 = 60_000;
+/// Inbox entries applied per drain of writes reopened by an addon migration.
+const SCHEMA_REOPEN_DRAIN_LIMIT: usize = 1000;
+
+/// Applies replicated writes an addon migration just made applicable, and
+/// runs the retention pass of the sync bookkeeping once a minute. Both read
+/// and write SQLite and the ledger, so they run on the blocking pool, one at a
+/// time.
+fn spawn_sync_maintenance() {
+    use std::sync::atomic::Ordering;
+    if SYNC_MAINTENANCE_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tokio::task::spawn_blocking(|| {
+        if let Err(e) =
+            crate::sync::runtime::apply_reopened_schema_writes(SCHEMA_REOPEN_DRAIN_LIMIT)
+        {
+            warn!("sync repair: applying schema-reopened writes failed: {}", e);
+        }
+        let now = crate::sync::runtime::now_ms();
+        if now - SYNC_RETENTION_LAST_MS.load(Ordering::Acquire) >= SYNC_RETENTION_INTERVAL_MS {
+            SYNC_RETENTION_LAST_MS.store(now, Ordering::Release);
+            if let Err(e) = crate::sync::runtime::run_sync_retention() {
+                warn!("sync repair: retention pass failed: {}", e);
+            }
+        }
+        SYNC_MAINTENANCE_RUNNING.store(false, Ordering::Release);
+    });
+}
+
 pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>(
     qm: &IrohMeshManager,
     mesh_security: &MeshSecurity,
@@ -4350,6 +4389,7 @@ pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>
         Err(e) => warn!("sync repair: core capture drain failed: {}", e),
     }
     spawn_permission_backfill();
+    spawn_sync_maintenance();
     let peers = qm.connected_peers().await;
     for peer_id in peers {
         if !mesh_security.is_trusted(&peer_id) {

@@ -2,18 +2,95 @@
 // File: protocol/ui/bind.rs - StatePath, PathSegment, BindRef, BindSpec
 // Purpose: reactive state path + binding declarations from catalog §1.4 and
 // protocol §6.4. Decoders reject paths > 32 segments (§6 ServerLimits) and
-// foreign per-variant fields in tagged unions.
+// foreign per-variant fields in tagged unions. Also the reserved root keys of
+// a panel's state namespace (§8.3), the i18n reference grammar (§10.5) and
+// the collection references (`collection_count`, `collection_field`, §6.9)
+// the value switch `match` and the map builder `record` (§10.5).
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use crate::protocol::ui::collection::{
+    is_valid_collection_id, is_valid_item_field, validate_conditions,
+};
+use crate::protocol::ui::inline::{
+    I18nArg, MatchCase, QueryCondition, RecordField, QUERY_MAX_CONDITIONS,
+};
 use crate::protocol::value::Value;
+use crate::protocol::wire_union::{prealloc, count, UnionReader, UnionWriter};
 
 /// Maximum number of segments per StatePath (matches ServerLimits.max_state_path_segments).
 pub const MAX_STATE_PATH_SEGMENTS: usize = 32;
 
-/// One segment of a StatePath: either a map key or an array index.
+/// Root keys of a panel's state namespace that carry a platform meaning
+/// (§8.3). Only the FIRST segment of a path is compared, byte-exact, so
+/// `"__ui.x"` or a nested `"__ui"` key are ordinary addon keys.
+pub mod roots {
+    /// Read-only facts about the client (viewport, locale, theme).
+    pub const SYSTEM: &str = "__system";
+    /// Read-only facts about the signed-in user.
+    pub const USER: &str = "__user";
+    /// Local scratch (form drafts), written by local actions and the addon.
+    pub const DRAFT: &str = "__draft";
+    /// Optimistic predictions waiting for the backend.
+    pub const OPTIMISTIC: &str = "__optimistic";
+    /// Server truth, written only by the addon's StatePatch.
+    pub const COMMITTED: &str = "__committed";
+    /// Client-owned view state (open tab, split size, expanded nodes). Only
+    /// the browser writes it; the addon gives defaults in `PanelShell.ui` and
+    /// reads it only through `Handler.include_state`.
+    pub const UI: &str = "__ui";
+    /// Not a state root: a path starting with it is relative to the item a
+    /// template is instantiated for (List rows, Table expanded rows, tab
+    /// content). Valid only inside a template; never written.
+    pub const ITEM: &str = "__item";
+}
+
+/// Roots a local action (SetState, DeleteState, Toggle, Increment) may write.
+/// Everything else - addon domain keys and `__committed` included - changes
+/// only through the addon's StatePatch (§10.3.1).
+pub const LOCAL_WRITABLE_ROOTS: &[&str] = &[roots::DRAFT, roots::OPTIMISTIC, roots::UI];
+
+/// Maximum length of an i18n key, in bytes.
+pub const I18N_KEY_MAX_LEN: usize = 128;
+/// Maximum number of named arguments of one i18n reference.
+pub const I18N_MAX_ARGS: usize = 8;
+/// Maximum length of an i18n argument name, in bytes.
+pub const I18N_ARG_NAME_MAX_LEN: usize = 32;
+/// Maximum number of cases of one `BindRef::Match`.
+pub const MATCH_MAX_CASES: usize = 16;
+/// Maximum number of fields of one `BindRef::Record`.
+pub const RECORD_MAX_FIELDS: usize = 16;
+/// Maximum nesting of `BindRef::Match` references (a match inside a case
+/// or `otherwise` of another one counts one level more).
+pub const MATCH_MAX_DEPTH: usize = 3;
+
+/// An i18n key is a dotted identifier (`notes.list.empty`): ASCII letters,
+/// digits, `_`, `-` and `.`, 1..=128 bytes. Keeping it ASCII lets every
+/// table lookup be a byte compare on any client.
+pub fn is_valid_i18n_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= I18N_KEY_MAX_LEN
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// An argument name is what a `{name}` / `{name|...}` placeholder of the
+/// translated text refers to: `[a-z0-9_]`, 1..=32 bytes.
+pub fn is_valid_i18n_arg_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= I18N_ARG_NAME_MAX_LEN
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// One segment of a StatePath: either a map key or an array index. On the
+/// wire a key is a bare tstr and an index a bare uint - the CBOR type is the
+/// discriminant, so a segment has no union map and no wire numbers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PathSegment {
     Key(String),
@@ -21,116 +98,28 @@ pub enum PathSegment {
 }
 
 impl<C> Encode<C> for PathSegment {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: "kind"(0x64..) < "value"(0x65..).
-        e.map(2)?;
-        e.str("kind")?;
+    ) -> Result<(), EncodeError<W::Error>> {
         match self {
-            PathSegment::Key(_) => {
-                e.str("key")?;
-            }
-            PathSegment::Index(_) => {
-                e.str("index")?;
-            }
-        }
-        e.str("value")?;
-        match self {
-            PathSegment::Key(s) => {
-                e.str(s)?;
-            }
-            PathSegment::Index(i) => {
-                e.u32(*i)?;
-            }
-        }
+            Self::Key(s) => e.str(s)?,
+            Self::Index(i) => e.u32(*i)?,
+        };
         Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for PathSegment {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut key_value: Option<String> = None;
-        let mut index_value: Option<u32> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "PathSegment", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    // Either slot already populated → duplicate `value` key.
-                    if key_value.is_some() || index_value.is_some() {
-                        return Err(minicbor::decode::Error::message(
-                            "PathSegment: duplicate key 'value'",
-                        ));
-                    }
-                    // Value type depends on already-known kind. If kind not yet
-                    // seen we decode as either tstr or u32 by peeking datatype.
-                    match kind.as_deref() {
-                        Some("key") => key_value = Some(d.str()?.to_string()),
-                        Some("index") => index_value = Some(d.u32()?),
-                        _ => {
-                            // Type-peek fallback (canonical-order maps put kind first).
-                            match d.datatype()? {
-                                minicbor::data::Type::String => {
-                                    key_value = Some(d.str()?.to_string());
-                                }
-                                minicbor::data::Type::U8
-                                | minicbor::data::Type::U16
-                                | minicbor::data::Type::U32
-                                | minicbor::data::Type::U64 => {
-                                    index_value = Some(d.u32()?);
-                                }
-                                _ => {
-                                    return Err(minicbor::decode::Error::message(
-                                        "PathSegment.value: unsupported type",
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown PathSegment key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("PathSegment missing kind"))?;
-        match kind.as_str() {
-            "key" => {
-                if index_value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "PathSegment.key must carry a tstr value, not integer",
-                    ));
-                }
-                Ok(PathSegment::Key(key_value.ok_or_else(|| {
-                    minicbor::decode::Error::message("PathSegment.key missing value")
-                })?))
-            }
-            "index" => {
-                if key_value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "PathSegment.index must carry an integer value, not tstr",
-                    ));
-                }
-                Ok(PathSegment::Index(index_value.ok_or_else(|| {
-                    minicbor::decode::Error::message("PathSegment.index missing value")
-                })?))
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown PathSegment.kind: {other}"
-            ))),
+    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, DecodeError> {
+        use minicbor::data::Type;
+        match d.datatype()? {
+            Type::String => Ok(Self::Key(d.str()?.to_string())),
+            Type::U8 | Type::U16 | Type::U32 => Ok(Self::Index(d.u32()?)),
+            _ => Err(DecodeError::message(
+                "PathSegment must be a text key or an unsigned index",
+            )),
         }
     }
 }
@@ -153,6 +142,27 @@ impl StatePath {
     pub fn is_empty(&self) -> bool {
         self.segments.is_empty()
     }
+
+    /// The first segment when it is a map key - the only segment §8.3 rules
+    /// look at. `None` for an empty path or an index root (never valid).
+    pub fn root_key(&self) -> Option<&str> {
+        match self.segments.first() {
+            Some(PathSegment::Key(k)) => Some(k.as_str()),
+            _ => None,
+        }
+    }
+
+    /// True when the path is relative to a template's item (`["__item", ...]`).
+    pub fn is_item_relative(&self) -> bool {
+        self.root_key() == Some(roots::ITEM)
+    }
+
+    /// True when a local action may write this path (root in
+    /// [`LOCAL_WRITABLE_ROOTS`]).
+    pub fn is_locally_writable(&self) -> bool {
+        self.root_key()
+            .is_some_and(|root| LOCAL_WRITABLE_ROOTS.contains(&root))
+    }
 }
 
 impl<C> Encode<C> for StatePath {
@@ -174,12 +184,12 @@ impl<'b, C> Decode<'b, C> for StatePath {
         let n = d
             .array()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length array forbidden"))?;
-        if (n as usize) > MAX_STATE_PATH_SEGMENTS {
+        if n > MAX_STATE_PATH_SEGMENTS as u64 {
             return Err(minicbor::decode::Error::message(
                 "StatePath exceeds MAX_STATE_PATH_SEGMENTS (32)",
             ));
         }
-        let mut segments = Vec::with_capacity(n as usize);
+        let mut segments = Vec::with_capacity(prealloc(n));
         for _ in 0..n {
             segments.push(PathSegment::decode(d, ctx)?);
         }
@@ -187,97 +197,366 @@ impl<'b, C> Decode<'b, C> for StatePath {
     }
 }
 
-/// Reference to either a literal value or a state path.
+/// Reference to a literal value, a state path, a translated text or a value
+/// computed from a collection of the panel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BindRef {
     Literal(Value),
     Bound(StatePath),
+    /// Text looked up by `key` in the panel's i18n table (`PanelShell.i18n`,
+    /// filled by Core for the client's locale). `args` fill the `{name}` and
+    /// `{name|one|few|many}` placeholders; an argument is a literal, a bound
+    /// value or a collection reference, never another i18n reference, so
+    /// resolution is one level.
+    I18n {
+        key: String,
+        args: Vec<I18nArg>,
+    },
+    /// Number of items of `collection_id` matching every condition (same
+    /// rules as `CollectionQuery.conditions`: a bound value that is absent or
+    /// null switches its condition off). Null while the collection is loading,
+    /// so a counter never shows a partial number.
+    CollectionCount {
+        collection_id: String,
+        conditions: Vec<QueryCondition>,
+    },
+    /// Top-level `field` of the item of `collection_id` whose `id` is the
+    /// value at `id_path` (an `__ui` path, or `__item` inside a template).
+    /// Null when the id is absent or no such item is held.
+    CollectionField {
+        collection_id: String,
+        id_path: StatePath,
+        field: String,
+    },
+    /// Resolves to the `then` of the first case whose `when` equals the value
+    /// of `on`, otherwise to `otherwise`; an absent value equals a null
+    /// `when`. `on` is a literal, bound or collection reference; a case or
+    /// `otherwise` may be any reference, another match included (at most
+    /// [`MATCH_MAX_DEPTH`] levels). Lets one template show a different text
+    /// per kind of row, e.g. a tab's label by its `kind`.
+    Match {
+        on: Box<BindRef>,
+        cases: Vec<MatchCase>,
+        otherwise: Box<BindRef>,
+    },
+    /// A map built from references: `{name: value, ...}` with each value a
+    /// literal or a bound path (absent = null). 1..=16 fields, names unique
+    /// and [a-z0-9_]{1,32}. Lets a list operation add an element assembled
+    /// from a bound id and fixed fields, e.g. a tab `{id, kind: "note"}`.
+    Record {
+        fields: Vec<RecordField>,
+    },
+}
+
+wire_union_meta! {
+    BindRef => bind_ref {
+        Literal = 0 => "literal" { value = 1: "Value" },
+        Bound = 1 => "bound" { path = 1: "StatePath" },
+        I18n = 2 => "i18n" {
+            key = 1: "tstr",
+            args = 2: "Option<Array<Inline<I18nArg>>>" => "[]",
+        },
+        CollectionCount = 3 => "collection_count" {
+            collection_id = 1: "tstr",
+            conditions = 2: "Option<Array<Inline<QueryCondition>>>" => "[]",
+        },
+        CollectionField = 4 => "collection_field" {
+            collection_id = 1: "tstr",
+            id_path = 2: "StatePath",
+            field = 3: "tstr",
+        },
+        Match = 5 => "match" {
+            on = 1: "BindRef",
+            cases = 2: "Array<Inline<MatchCase>>",
+            otherwise = 3: "BindRef",
+        },
+        Record = 6 => "record" { fields = 1: "Array<Inline<RecordField>>" },
+    }
 }
 
 impl<C> Encode<C> for BindRef {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical order: "kind"(0x64..) < "path"(0x64..) < "value"(0x65..).
-        // "kind"=[0x64 6b 69 6e 64], "path"=[0x64 70 61 74 68], "value"=[0x65 76 ...].
-        // kind < path < value.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use bind_ref as k;
         match self {
-            BindRef::Literal(v) => {
-                e.map(2)?;
-                e.str("kind")?.str("literal")?;
-                e.str("value")?;
-                v.encode(e, ctx)?;
+            Self::Literal(v) => {
+                let mut w = UnionWriter::new(e, k::Literal, 1)?;
+                w.field(k::Literal::value, v, ctx)?;
+                w.end()
             }
-            BindRef::Bound(path) => {
-                e.map(2)?;
-                e.str("kind")?.str("bound")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::Bound(path) => {
+                let mut w = UnionWriter::new(e, k::Bound, 1)?;
+                w.field(k::Bound::path, path, ctx)?;
+                w.end()
+            }
+            // Empty `args` / `conditions` are omitted.
+            Self::I18n { key, args } => {
+                let mut w = UnionWriter::new(e, k::I18n, count(1, &[!args.is_empty()]))?;
+                w.field(k::I18n::key, key, ctx)?;
+                if !args.is_empty() {
+                    w.field(k::I18n::args, args, ctx)?;
+                }
+                w.end()
+            }
+            Self::CollectionCount {
+                collection_id,
+                conditions,
+            } => {
+                let n = count(1, &[!conditions.is_empty()]);
+                let mut w = UnionWriter::new(e, k::CollectionCount, n)?;
+                w.field(k::CollectionCount::collection_id, collection_id, ctx)?;
+                if !conditions.is_empty() {
+                    w.field(k::CollectionCount::conditions, conditions, ctx)?;
+                }
+                w.end()
+            }
+            Self::CollectionField {
+                collection_id,
+                id_path,
+                field,
+            } => {
+                let mut w = UnionWriter::new(e, k::CollectionField, 3)?;
+                w.field(k::CollectionField::collection_id, collection_id, ctx)?
+                    .field(k::CollectionField::id_path, id_path, ctx)?
+                    .field(k::CollectionField::field, field, ctx)?;
+                w.end()
+            }
+            Self::Match {
+                on,
+                cases,
+                otherwise,
+            } => {
+                let mut w = UnionWriter::new(e, k::Match, 3)?;
+                w.field(k::Match::on, on, ctx)?
+                    .field(k::Match::cases, cases, ctx)?
+                    .field(k::Match::otherwise, otherwise, ctx)?;
+                w.end()
+            }
+            Self::Record { fields } => {
+                let mut w = UnionWriter::new(e, k::Record, 1)?;
+                w.field(k::Record::fields, fields, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for BindRef {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut value: Option<Value> = None;
-        let mut path: Option<StatePath> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "BindRef", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "value" => {
-                    assert_no_dup_tstr(&value, "BindRef", "value")?;
-                    value = Some(Value::decode(d, ctx)?);
-                }
-                "path" => {
-                    assert_no_dup_tstr(&path, "BindRef", "path")?;
-                    path = Some(StatePath::decode(d, ctx)?);
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown BindRef key: {other}"
-                    )))
-                }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use bind_ref as k;
+        let (mut r, disc) = UnionReader::begin(d, "BindRef")?;
+        let v = match disc {
+            k::Literal => Self::Literal(r.value(k::Literal::value, "value")?),
+            k::Bound => Self::Bound(r.req(k::Bound::path, "path", ctx)?),
+            k::I18n => {
+                let key: String = r.req(k::I18n::key, "key", ctx)?;
+                let args = r.list_or_empty(k::I18n::args, I18N_MAX_ARGS, "args", ctx)?;
+                validate_i18n_ref(&key, &args).map_err(|m| r.invalid(m))?;
+                Self::I18n { key, args }
             }
+            k::CollectionCount => Self::CollectionCount {
+                collection_id: r.req(k::CollectionCount::collection_id, "collection_id", ctx)?,
+                conditions: r.list_or_empty(
+                    k::CollectionCount::conditions,
+                    QUERY_MAX_CONDITIONS,
+                    "conditions",
+                    ctx,
+                )?,
+            },
+            k::CollectionField => Self::CollectionField {
+                collection_id: r.req(k::CollectionField::collection_id, "collection_id", ctx)?,
+                id_path: r.req(k::CollectionField::id_path, "id_path", ctx)?,
+                field: r.req(k::CollectionField::field, "field", ctx)?,
+            },
+            k::Match => Self::Match {
+                on: r.req(k::Match::on, "on", ctx)?,
+                cases: r.req_list(k::Match::cases, MATCH_MAX_CASES, "cases", ctx)?,
+                otherwise: r.req(k::Match::otherwise, "otherwise", ctx)?,
+            },
+            k::Record => Self::Record {
+                fields: r.req_list(k::Record::fields, RECORD_MAX_FIELDS, "fields", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        match &v {
+            Self::CollectionCount { .. } | Self::CollectionField { .. } => {
+                v.validate_collection_ref()
+            }
+            Self::Match { .. } => v.validate_match(),
+            Self::Record { .. } => v.validate_record(),
+            _ => Ok(()),
         }
-        let kind = kind.ok_or_else(|| minicbor::decode::Error::message("BindRef missing kind"))?;
-        match kind.as_str() {
-            "literal" => {
-                if path.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "BindRef.literal must not carry path",
-                    ));
-                }
-                Ok(BindRef::Literal(value.ok_or_else(|| {
-                    minicbor::decode::Error::message("BindRef.literal missing value")
-                })?))
-            }
-            "bound" => {
-                if value.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "BindRef.bound must not carry value",
-                    ));
-                }
-                Ok(BindRef::Bound(path.ok_or_else(|| {
-                    minicbor::decode::Error::message("BindRef.bound missing path")
-                })?))
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown BindRef.kind: {other}"
-            ))),
+        .map_err(DecodeError::message)?;
+        Ok(v)
+    }
+}
+
+impl BindRef {
+    /// Collection a `collection_count` / `collection_field` reference reads.
+    pub fn collection_id(&self) -> Option<&str> {
+        match self {
+            BindRef::CollectionCount { collection_id, .. }
+            | BindRef::CollectionField { collection_id, .. } => Some(collection_id),
+            BindRef::Literal(_)
+            | BindRef::Bound(_)
+            | BindRef::I18n { .. }
+            | BindRef::Match { .. }
+            | BindRef::Record { .. } => None,
         }
     }
+
+    /// Shape rules of a `record` reference (no-op for other kinds): 1..=16
+    /// fields with unique [a-z0-9_]{1,32} names not starting with `__`, each
+    /// value a literal or a bound path. A built map is a plain JS object in
+    /// the browser, so a name like `__proto__` would reach its prototype; the
+    /// `__` prefix also stays reserved like the `__ui` / `__item` roots.
+    pub fn validate_record(&self) -> Result<(), &'static str> {
+        let BindRef::Record { fields } = self else {
+            return Ok(());
+        };
+        if fields.is_empty() || fields.len() > RECORD_MAX_FIELDS {
+            return Err("BindRef.record needs 1..=16 fields");
+        }
+        for (i, f) in fields.iter().enumerate() {
+            if !is_valid_i18n_arg_name(&f.name) {
+                return Err("BindRef.record field name must be 1..=32 bytes of [a-z0-9_]");
+            }
+            if f.name.starts_with("__") {
+                return Err("BindRef.record field name must not start with __");
+            }
+            if !matches!(f.value, BindRef::Literal(_) | BindRef::Bound(_)) {
+                return Err("BindRef.record field value must be a literal or a bound path");
+            }
+            if fields[..i].iter().any(|prev| prev.name == f.name) {
+                return Err("BindRef.record field names must be unique");
+            }
+        }
+        Ok(())
+    }
+
+    /// Shape rules of a `match` reference (no-op for other kinds): 1..=16
+    /// cases with distinct null / bool / integer / text `when` values, an
+    /// `on` that is a literal, bound or collection reference, and at most
+    /// [`MATCH_MAX_DEPTH`] nested matches. The decoder checks every nested
+    /// match on its own, so this checks this level and the depth below it.
+    pub fn validate_match(&self) -> Result<(), &'static str> {
+        let BindRef::Match { on, cases, .. } = self else {
+            return Ok(());
+        };
+        if cases.is_empty() || cases.len() > MATCH_MAX_CASES {
+            return Err("BindRef.match needs 1..=16 cases");
+        }
+        if matches!(**on, BindRef::I18n { .. } | BindRef::Match { .. }) {
+            return Err("BindRef.match: on must be a literal, bound or collection reference");
+        }
+        for (i, c) in cases.iter().enumerate() {
+            if !matches!(
+                c.when,
+                Value::Null | Value::Bool(_) | Value::U64(_) | Value::I64(_) | Value::Text(_)
+            ) {
+                return Err("BindRef.match: when must be null, bool, integer or text");
+            }
+            if cases[..i].iter().any(|prev| prev.when == c.when) {
+                return Err("BindRef.match: when values must be unique");
+            }
+        }
+        if self.match_depth() > MATCH_MAX_DEPTH {
+            return Err("BindRef.match nests deeper than MATCH_MAX_DEPTH (3)");
+        }
+        Ok(())
+    }
+
+    // Levels of `match` from this reference down (0 for any other kind).
+    fn match_depth(&self) -> usize {
+        match self {
+            BindRef::Match {
+                cases, otherwise, ..
+            } => {
+                1 + cases
+                    .iter()
+                    .map(|c| c.then.match_depth())
+                    .chain(std::iter::once(otherwise.match_depth()))
+                    .max()
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Shape rules of a collection reference (no-op for other kinds): a
+    /// valid collection id, conditions per
+    /// [`crate::protocol::ui::collection::validate_conditions`], a non-empty
+    /// `id_path` and a valid `field`. Whether the collection is declared is
+    /// `validate_shell`'s.
+    pub fn validate_collection_ref(&self) -> Result<(), &'static str> {
+        match self {
+            BindRef::CollectionCount {
+                collection_id,
+                conditions,
+            } => {
+                if !is_valid_collection_id(collection_id) {
+                    return Err(
+                        "BindRef.collection_count: collection_id must match [a-z0-9_-]{1,64}",
+                    );
+                }
+                validate_conditions(conditions)
+            }
+            BindRef::CollectionField {
+                collection_id,
+                id_path,
+                field,
+            } => {
+                if !is_valid_collection_id(collection_id) {
+                    return Err(
+                        "BindRef.collection_field: collection_id must match [a-z0-9_-]{1,64}",
+                    );
+                }
+                if id_path.root_key().is_none() {
+                    return Err("BindRef.collection_field: id_path must start with a key");
+                }
+                if !is_valid_item_field(field) {
+                    return Err("BindRef.collection_field: field must be 1..=64 bytes");
+                }
+                Ok(())
+            }
+            BindRef::Literal(_)
+            | BindRef::Bound(_)
+            | BindRef::I18n { .. }
+            | BindRef::Match { .. }
+            | BindRef::Record { .. } => Ok(()),
+        }
+    }
+}
+
+/// Checks the i18n reference grammar shared by encoder users and decoders:
+/// key and argument names well-formed, argument names unique, at most
+/// [`I18N_MAX_ARGS`] arguments, no argument that is itself an i18n reference.
+pub fn validate_i18n_ref(key: &str, args: &[I18nArg]) -> Result<(), &'static str> {
+    if !is_valid_i18n_key(key) {
+        return Err("BindRef.i18n key must be 1..=128 bytes of [A-Za-z0-9_.-]");
+    }
+    if args.len() > I18N_MAX_ARGS {
+        return Err("BindRef.i18n carries more than I18N_MAX_ARGS (8) args");
+    }
+    for (i, arg) in args.iter().enumerate() {
+        if !is_valid_i18n_arg_name(&arg.name) {
+            return Err("BindRef.i18n argument name must be 1..=32 bytes of [a-z0-9_]");
+        }
+        if matches!(
+            arg.value,
+            BindRef::I18n { .. } | BindRef::Match { .. } | BindRef::Record { .. }
+        ) {
+            return Err("BindRef.i18n argument must not be an i18n, match or record reference");
+        }
+        if args[..i].iter().any(|prev| prev.name == arg.name) {
+            return Err("BindRef.i18n argument names must be unique");
+        }
+    }
+    Ok(())
 }
 
 /// Declarative reactive binding attached to a component (§1.4).
@@ -308,232 +587,119 @@ pub enum BindSpec {
     TwoWay { path: StatePath },
 }
 
+wire_union_meta! {
+    BindSpec => bind_spec {
+        Text = 0 => "text" {
+            path = 1: "StatePath",
+            format = 2: "Option<Inline<ValueFormat>>",
+        },
+        Attr = 1 => "attr" { name = 1: "tstr", path = 2: "StatePath" },
+        ClassToggle = 2 => "class_toggle" {
+            class_name = 1: "tstr",
+            path = 2: "StatePath",
+            negate = 3: "bool",
+        },
+        Show = 3 => "show" { path = 1: "StatePath", negate = 2: "bool" },
+        List = 4 => "list" {
+            path = 1: "StatePath",
+            item_template_id = 2: "tstr",
+            key_field = 3: "Option<tstr>",
+        },
+        TwoWay = 5 => "two_way" { path = 1: "StatePath" },
+    }
+}
+
 impl<C> Encode<C> for BindSpec {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Encoded as {kind: tstr, ...variant_fields}. Keys emitted in canonical
-        // bytewise tstr order. We compute and emit per-variant explicitly to
-        // avoid runtime sort cost for fixed shapes.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use bind_spec as k;
         match self {
-            // class_toggle:
-            //   "class_name"(0x6a..) < "kind"(0x64..) - wait, 0x6a > 0x64; recompute.
-            // Recompute canonical order for involved keys:
-            //   "format"      [0x66 66 6f 72 6d 61 74]                      (header 0x66)
-            //   "kind"        [0x64 6b 69 6e 64]                            (header 0x64)
-            //   "key_field"   [0x69 6b 65 79 5f 66 69 65 6c 64]              (header 0x69)
-            //   "name"        [0x64 6e 61 6d 65]                             (header 0x64)
-            //   "negate"      [0x66 6e 65 67 61 74 65]                       (header 0x66)
-            //   "path"        [0x64 70 61 74 68]                             (header 0x64)
-            //   "class_name"  [0x6a 63 6c 61 73 73 5f 6e 61 6d 65]            (header 0x6a)
-            //   "item_template_id" [0x70 69 74 65 6d ...]                    (header 0x70)
-            // Sorted by full bytes:
-            //   "kind" (0x64 6b...) < "name" (0x64 6e...) < "path" (0x64 70...)
-            //   < "format" (0x66 66...) < "negate" (0x66 6e...)
-            //   < "key_field" (0x69 6b...) < "class_name" (0x6a 63...)
-            //   < "item_template_id" (0x70 ...)
-            BindSpec::Text { path, format } => {
-                let n = if format.is_some() { 3 } else { 2 };
-                e.map(n)?;
-                e.str("kind")?.str("text")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                if let Some(fmt) = format {
-                    e.str("format")?;
-                    fmt.encode(e, ctx)?;
-                }
+            Self::Text { path, format } => {
+                let mut w = UnionWriter::new(e, k::Text, count(1, &[format.is_some()]))?;
+                w.field(k::Text::path, path, ctx)?
+                    .opt(k::Text::format, format, ctx)?;
+                w.end()
             }
-            BindSpec::Attr { name, path } => {
-                e.map(3)?;
-                e.str("kind")?.str("attr")?;
-                e.str("name")?.str(name)?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::Attr { name, path } => {
+                let mut w = UnionWriter::new(e, k::Attr, 2)?;
+                w.field(k::Attr::name, name, ctx)?
+                    .field(k::Attr::path, path, ctx)?;
+                w.end()
             }
-            BindSpec::ClassToggle {
+            Self::ClassToggle {
                 class_name,
                 path,
                 negate,
             } => {
-                e.map(4)?;
-                e.str("kind")?.str("class_toggle")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                e.str("negate")?.bool(*negate)?;
-                e.str("class_name")?.str(class_name)?;
+                let mut w = UnionWriter::new(e, k::ClassToggle, 3)?;
+                w.field(k::ClassToggle::class_name, class_name, ctx)?
+                    .field(k::ClassToggle::path, path, ctx)?
+                    .field(k::ClassToggle::negate, negate, ctx)?;
+                w.end()
             }
-            BindSpec::Show { path, negate } => {
-                e.map(3)?;
-                e.str("kind")?.str("show")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                e.str("negate")?.bool(*negate)?;
+            Self::Show { path, negate } => {
+                let mut w = UnionWriter::new(e, k::Show, 2)?;
+                w.field(k::Show::path, path, ctx)?
+                    .field(k::Show::negate, negate, ctx)?;
+                w.end()
             }
-            BindSpec::List {
+            Self::List {
                 path,
                 item_template_id,
                 key_field,
             } => {
-                let n = if key_field.is_some() { 4 } else { 3 };
-                e.map(n)?;
-                e.str("kind")?.str("list")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
-                if let Some(kf) = key_field {
-                    e.str("key_field")?.str(kf)?;
-                }
-                e.str("item_template_id")?.str(item_template_id)?;
+                let mut w = UnionWriter::new(e, k::List, count(2, &[key_field.is_some()]))?;
+                w.field(k::List::path, path, ctx)?
+                    .field(k::List::item_template_id, item_template_id, ctx)?
+                    .opt(k::List::key_field, key_field, ctx)?;
+                w.end()
             }
-            BindSpec::TwoWay { path } => {
-                e.map(2)?;
-                e.str("kind")?.str("two_way")?;
-                e.str("path")?;
-                path.encode(e, ctx)?;
+            Self::TwoWay { path } => {
+                let mut w = UnionWriter::new(e, k::TwoWay, 1)?;
+                w.field(k::TwoWay::path, path, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for BindSpec {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut path: Option<StatePath> = None;
-        let mut format: Option<super::value_format::ValueFormat> = None;
-        let mut name: Option<String> = None;
-        let mut class_name: Option<String> = None;
-        let mut negate: Option<bool> = None;
-        let mut item_template_id: Option<String> = None;
-        let mut key_field: Option<String> = None;
-        for _ in 0..len {
-            let k = d.str()?;
-            match k {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "BindSpec", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "path" => {
-                    assert_no_dup_tstr(&path, "BindSpec", "path")?;
-                    path = Some(StatePath::decode(d, ctx)?);
-                }
-                "format" => {
-                    assert_no_dup_tstr(&format, "BindSpec", "format")?;
-                    format = Some(super::value_format::ValueFormat::decode(d, ctx)?)
-                }
-                "name" => {
-                    assert_no_dup_tstr(&name, "BindSpec", "name")?;
-                    name = Some(d.str()?.to_string());
-                }
-                "class_name" => {
-                    assert_no_dup_tstr(&class_name, "BindSpec", "class_name")?;
-                    class_name = Some(d.str()?.to_string());
-                }
-                "negate" => {
-                    assert_no_dup_tstr(&negate, "BindSpec", "negate")?;
-                    negate = Some(d.bool()?);
-                }
-                "item_template_id" => {
-                    assert_no_dup_tstr(&item_template_id, "BindSpec", "item_template_id")?;
-                    item_template_id = Some(d.str()?.to_string());
-                }
-                "key_field" => {
-                    assert_no_dup_tstr(&key_field, "BindSpec", "key_field")?;
-                    key_field = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown BindSpec key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind = kind.ok_or_else(|| minicbor::decode::Error::message("BindSpec missing kind"))?;
-        let no_extras = |allow_format: bool,
-                         allow_name: bool,
-                         allow_class: bool,
-                         allow_negate: bool,
-                         allow_item_template: bool,
-                         allow_key_field: bool|
-         -> Result<(), minicbor::decode::Error> {
-            if !allow_format && format.is_some()
-                || !allow_name && name.is_some()
-                || !allow_class && class_name.is_some()
-                || !allow_negate && negate.is_some()
-                || !allow_item_template && item_template_id.is_some()
-                || !allow_key_field && key_field.is_some()
-            {
-                return Err(minicbor::decode::Error::message(
-                    "BindSpec variant carries fields not allowed by its kind",
-                ));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use bind_spec as k;
+        let (mut r, disc) = UnionReader::begin(d, "BindSpec")?;
+        let v = match disc {
+            k::Text => Self::Text {
+                path: r.req(k::Text::path, "path", ctx)?,
+                format: r.opt(k::Text::format, ctx)?,
+            },
+            k::Attr => Self::Attr {
+                name: r.req(k::Attr::name, "name", ctx)?,
+                path: r.req(k::Attr::path, "path", ctx)?,
+            },
+            k::ClassToggle => Self::ClassToggle {
+                class_name: r.req(k::ClassToggle::class_name, "class_name", ctx)?,
+                path: r.req(k::ClassToggle::path, "path", ctx)?,
+                negate: r.req(k::ClassToggle::negate, "negate", ctx)?,
+            },
+            k::Show => Self::Show {
+                path: r.req(k::Show::path, "path", ctx)?,
+                negate: r.req(k::Show::negate, "negate", ctx)?,
+            },
+            k::List => Self::List {
+                path: r.req(k::List::path, "path", ctx)?,
+                item_template_id: r.req(k::List::item_template_id, "item_template_id", ctx)?,
+                key_field: r.opt(k::List::key_field, ctx)?,
+            },
+            k::TwoWay => Self::TwoWay {
+                path: r.req(k::TwoWay::path, "path", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
         };
-        let take_path = |path: Option<StatePath>| -> Result<StatePath, minicbor::decode::Error> {
-            path.ok_or_else(|| minicbor::decode::Error::message("BindSpec missing path"))
-        };
-        match kind.as_str() {
-            "text" => {
-                no_extras(true, false, false, false, false, false)?;
-                Ok(BindSpec::Text {
-                    path: take_path(path)?,
-                    format,
-                })
-            }
-            "attr" => {
-                no_extras(false, true, false, false, false, false)?;
-                Ok(BindSpec::Attr {
-                    name: name.ok_or_else(|| {
-                        minicbor::decode::Error::message("BindSpec.attr missing name")
-                    })?,
-                    path: take_path(path)?,
-                })
-            }
-            "class_toggle" => {
-                no_extras(false, false, true, true, false, false)?;
-                Ok(BindSpec::ClassToggle {
-                    class_name: class_name.ok_or_else(|| {
-                        minicbor::decode::Error::message("BindSpec.class_toggle missing class_name")
-                    })?,
-                    path: take_path(path)?,
-                    negate: negate.ok_or_else(|| {
-                        minicbor::decode::Error::message("BindSpec.class_toggle missing negate")
-                    })?,
-                })
-            }
-            "show" => {
-                no_extras(false, false, false, true, false, false)?;
-                Ok(BindSpec::Show {
-                    path: take_path(path)?,
-                    negate: negate.ok_or_else(|| {
-                        minicbor::decode::Error::message("BindSpec.show missing negate")
-                    })?,
-                })
-            }
-            "list" => {
-                no_extras(false, false, false, false, true, true)?;
-                Ok(BindSpec::List {
-                    path: take_path(path)?,
-                    item_template_id: item_template_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("BindSpec.list missing item_template_id")
-                    })?,
-                    key_field,
-                })
-            }
-            "two_way" => {
-                no_extras(false, false, false, false, false, false)?;
-                Ok(BindSpec::TwoWay {
-                    path: take_path(path)?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown BindSpec.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -583,26 +749,93 @@ mod tests {
         )])));
     }
 
+    fn i18n(key: &str, args: Vec<I18nArg>) -> BindRef {
+        BindRef::I18n {
+            key: key.into(),
+            args,
+        }
+    }
+
+    /// `{0: i18n, 1: "a"}`; empty args have no key.
     #[test]
-    fn bind_ref_literal_with_path_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(3)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("literal")
-            .unwrap()
-            .str("path")
-            .unwrap()
-            .array(0)
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .u8(1)
-            .unwrap();
-        let res: Result<BindRef, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
+    fn bind_ref_i18n_golden_bytes() {
+        let bytes = minicbor::to_vec(i18n("a", vec![])).unwrap();
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "a20002016161");
+        let with_arg = minicbor::to_vec(i18n(
+            "a",
+            vec![I18nArg {
+                name: "n".into(),
+                value: BindRef::Literal(Value::U64(1)),
+            }],
+        ))
+        .unwrap();
+        let hex: String = with_arg.iter().map(|b| format!("{b:02x}")).collect();
+        // {0: i18n, 1: "a", 2: [{0: "n", 1: {0: literal, 1: 1}}]}
+        assert_eq!(hex, "a300020161610281a200616e01a200000101");
+    }
+
+    #[test]
+    fn bind_ref_i18n_rejects_bad_key_nested_ref_and_duplicate_args() {
+        let encode_raw = |v: &BindRef| minicbor::to_vec(v).unwrap();
+        for bad in [
+            i18n("", vec![]),
+            i18n("bad key", vec![]),
+            i18n(
+                "k",
+                vec![I18nArg {
+                    name: "x".into(),
+                    value: i18n("inner", vec![]),
+                }],
+            ),
+            i18n(
+                "k",
+                vec![
+                    I18nArg {
+                        name: "x".into(),
+                        value: BindRef::Literal(Value::U64(1)),
+                    },
+                    I18nArg {
+                        name: "x".into(),
+                        value: BindRef::Literal(Value::U64(2)),
+                    },
+                ],
+            ),
+            i18n(
+                "k",
+                vec![I18nArg {
+                    name: "Upper".into(),
+                    value: BindRef::Literal(Value::U64(1)),
+                }],
+            ),
+        ] {
+            assert!(
+                minicbor::decode::<BindRef>(&encode_raw(&bad)).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn root_helpers_compare_first_segment_only() {
+        let ui = StatePath::new(vec![PathSegment::Key("__ui".into())]);
+        assert!(ui.is_locally_writable());
+        let nested = StatePath::new(vec![
+            PathSegment::Key("x".into()),
+            PathSegment::Key("__ui".into()),
+        ]);
+        assert!(!nested.is_locally_writable());
+        let dotted = StatePath::new(vec![PathSegment::Key("__ui.tab".into())]);
+        assert!(!dotted.is_locally_writable());
+        let committed = StatePath::new(vec![PathSegment::Key("__committed".into())]);
+        assert!(!committed.is_locally_writable());
+        let item = StatePath::new(vec![
+            PathSegment::Key("__item".into()),
+            PathSegment::Key("title".into()),
+        ]);
+        assert!(item.is_item_relative());
+        assert!(!item.is_locally_writable());
+        assert_eq!(StatePath::new(vec![PathSegment::Index(0)]).root_key(), None);
     }
 
     #[test]
@@ -631,35 +864,292 @@ mod tests {
         });
     }
 
-    #[test]
-    fn bind_spec_unknown_kind_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(1)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("future")
-            .unwrap();
-        let res: Result<BindSpec, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
+    fn ui(key: &str) -> StatePath {
+        StatePath::new(vec![
+            PathSegment::Key("__ui".into()),
+            PathSegment::Key(key.into()),
+        ])
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     #[test]
-    fn path_segment_kind_index_with_tstr_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("index")
-            .unwrap()
-            .str("value")
-            .unwrap()
-            .str("not_an_int")
-            .unwrap();
-        let res: Result<PathSegment, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
+    fn collection_count_roundtrip_and_bytes() {
+        use crate::protocol::ui::tokens::QueryOp;
+        let all = BindRef::CollectionCount {
+            collection_id: "n".into(),
+            conditions: vec![],
+        };
+        rt(all.clone());
+        // {0: collection_count, 1: "n"}; empty conditions have no key.
+        assert_eq!(hex(&minicbor::to_vec(&all).unwrap()), "a2000301616e");
+        let trash = BindRef::CollectionCount {
+            collection_id: "notes".into(),
+            conditions: vec![QueryCondition {
+                field: "folder_id".into(),
+                op: QueryOp::Eq,
+                value: BindRef::Bound(ui("folder")),
+            }],
+        };
+        rt(trash.clone());
+        assert_eq!(trash.collection_id(), Some("notes"));
+    }
+
+    #[test]
+    fn collection_field_roundtrip_and_bytes() {
+        let title = BindRef::CollectionField {
+            collection_id: "n".into(),
+            id_path: ui("t"),
+            field: "f".into(),
+        };
+        rt(title.clone());
+        // {0: collection_field, 1: "n", 2: [__ui, t], 3: "f"}
+        assert_eq!(
+            hex(&minicbor::to_vec(&title).unwrap()),
+            "a4000401616e0282645f5f75696174036166"
+        );
+        let item = BindRef::CollectionField {
+            collection_id: "notes".into(),
+            id_path: StatePath::new(vec![
+                PathSegment::Key("__item".into()),
+                PathSegment::Key("id".into()),
+            ]),
+            field: "title".into(),
+        };
+        rt(item);
+    }
+
+    #[test]
+    fn collection_refs_reject_bad_shapes() {
+        use crate::protocol::ui::tokens::QueryOp;
+        let cond = |value| QueryCondition {
+            field: "f".into(),
+            op: QueryOp::Eq,
+            value,
+        };
+        for bad in [
+            BindRef::CollectionCount {
+                collection_id: "Bad".into(),
+                conditions: vec![],
+            },
+            BindRef::CollectionCount {
+                collection_id: "n".into(),
+                conditions: vec![cond(BindRef::CollectionCount {
+                    collection_id: "n".into(),
+                    conditions: vec![],
+                })],
+            },
+            BindRef::CollectionCount {
+                collection_id: "n".into(),
+                conditions: vec![cond(BindRef::I18n {
+                    key: "k".into(),
+                    args: vec![],
+                })],
+            },
+            BindRef::CollectionField {
+                collection_id: "n".into(),
+                id_path: StatePath::default(),
+                field: "title".into(),
+            },
+            BindRef::CollectionField {
+                collection_id: "n".into(),
+                id_path: ui("t"),
+                field: String::new(),
+            },
+        ] {
+            assert!(bad.validate_collection_ref().is_err(), "{bad:?}");
+            let bytes = minicbor::to_vec(&bad).unwrap();
+            assert!(minicbor::decode::<BindRef>(&bytes).is_err(), "{bad:?}");
+        }
+    }
+
+    fn item_path(key: &str) -> StatePath {
+        StatePath::new(vec![
+            PathSegment::Key("__item".into()),
+            PathSegment::Key(key.into()),
+        ])
+    }
+
+    fn case(when: Value, then: BindRef) -> MatchCase {
+        MatchCase { when, then }
+    }
+
+    fn text(t: &str) -> BindRef {
+        BindRef::Literal(Value::Text(t.into()))
+    }
+
+    #[test]
+    fn match_roundtrip_and_bytes() {
+        let m = BindRef::Match {
+            on: Box::new(BindRef::Bound(ui("k"))),
+            cases: vec![case(Value::Text("a".into()), text("A"))],
+            otherwise: Box::new(text("B")),
+        };
+        rt(m.clone());
+        // {0: match, 1: bound [__ui, k], 2: [{0: "a", 1: literal "A"}],
+        //  3: literal "B"}
+        assert_eq!(
+            hex(&minicbor::to_vec(&m).unwrap()),
+            "a4000501a200010182645f5f7569616b0281a200616101a2000001614103a20000016142"
+        );
+        // Nested matches up to the depth cap, with a collection `on`.
+        let nested = BindRef::Match {
+            on: Box::new(BindRef::Bound(item_path("kind"))),
+            cases: vec![
+                case(Value::Text("search".into()), text("Search")),
+                case(Value::Null, text("?")),
+            ],
+            otherwise: Box::new(BindRef::Match {
+                on: Box::new(BindRef::CollectionField {
+                    collection_id: "notes".into(),
+                    id_path: item_path("id"),
+                    field: "id".into(),
+                }),
+                cases: vec![case(
+                    Value::Null,
+                    BindRef::I18n {
+                        key: "notes.draft".into(),
+                        args: vec![],
+                    },
+                )],
+                otherwise: Box::new(BindRef::CollectionField {
+                    collection_id: "notes".into(),
+                    id_path: item_path("id"),
+                    field: "title".into(),
+                }),
+            }),
+        };
+        rt(nested.clone());
+        assert!(nested.validate_match().is_ok());
+    }
+
+    #[test]
+    fn match_rejects_bad_shapes() {
+        let deep = |depth: usize| {
+            let mut b = text("x");
+            for _ in 0..depth {
+                b = BindRef::Match {
+                    on: Box::new(BindRef::Bound(ui("k"))),
+                    cases: vec![case(Value::Bool(true), text("y"))],
+                    otherwise: Box::new(b),
+                };
+            }
+            b
+        };
+        let ok = deep(MATCH_MAX_DEPTH);
+        rt(ok);
+        for bad in [
+            deep(MATCH_MAX_DEPTH + 1),
+            BindRef::Match {
+                on: Box::new(BindRef::Bound(ui("k"))),
+                cases: vec![],
+                otherwise: Box::new(text("x")),
+            },
+            BindRef::Match {
+                on: Box::new(BindRef::Bound(ui("k"))),
+                cases: (0..=MATCH_MAX_CASES as u64)
+                    .map(|i| case(Value::U64(i), text("x")))
+                    .collect(),
+                otherwise: Box::new(text("x")),
+            },
+            BindRef::Match {
+                on: Box::new(BindRef::Bound(ui("k"))),
+                cases: vec![
+                    case(Value::Text("a".into()), text("x")),
+                    case(Value::Text("a".into()), text("y")),
+                ],
+                otherwise: Box::new(text("x")),
+            },
+            BindRef::Match {
+                on: Box::new(BindRef::Bound(ui("k"))),
+                cases: vec![case(Value::F64(1.5), text("x"))],
+                otherwise: Box::new(text("x")),
+            },
+            BindRef::Match {
+                on: Box::new(BindRef::I18n {
+                    key: "k".into(),
+                    args: vec![],
+                }),
+                cases: vec![case(Value::Null, text("x"))],
+                otherwise: Box::new(text("x")),
+            },
+        ] {
+            assert!(bad.validate_match().is_err(), "{bad:?}");
+            let bytes = minicbor::to_vec(&bad).unwrap();
+            assert!(minicbor::decode::<BindRef>(&bytes).is_err(), "{bad:?}");
+        }
+        // A match is not an i18n argument: texts resolve one level.
+        assert!(validate_i18n_ref(
+            "k",
+            &[I18nArg {
+                name: "a".into(),
+                value: deep(1),
+            }]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn record_roundtrip_bytes_and_bad_shapes() {
+        let field = |name: &str, value: BindRef| RecordField {
+            name: name.into(),
+            value,
+        };
+        let tab = BindRef::Record {
+            fields: vec![
+                field("id", BindRef::Bound(ui("k"))),
+                field("kind", text("note")),
+            ],
+        };
+        rt(tab.clone());
+        // {0: record, 1: [{0: "id", 1: bound [__ui, k]},
+        //  {0: "kind", 1: literal "note"}]}
+        assert_eq!(
+            hex(&minicbor::to_vec(&tab).unwrap()),
+            "a200060182a20062696401a200010182645f5f7569616ba200646b696e6401a2000001646e6f7465"
+        );
+        for bad in [
+            BindRef::Record { fields: vec![] },
+            BindRef::Record {
+                fields: vec![field("Id", text("x"))],
+            },
+            BindRef::Record {
+                fields: vec![field("__proto__", text("x"))],
+            },
+            BindRef::Record {
+                fields: vec![field("id", text("x")), field("__ui", text("y"))],
+            },
+            BindRef::Record {
+                fields: vec![field("id", text("x")), field("id", text("y"))],
+            },
+            BindRef::Record {
+                fields: vec![field(
+                    "id",
+                    BindRef::CollectionCount {
+                        collection_id: "n".into(),
+                        conditions: vec![],
+                    },
+                )],
+            },
+            BindRef::Record {
+                fields: (0..=RECORD_MAX_FIELDS)
+                    .map(|i| field(&format!("f{i}"), text("x")))
+                    .collect(),
+            },
+        ] {
+            assert!(bad.validate_record().is_err(), "{bad:?}");
+            let bytes = minicbor::to_vec(&bad).unwrap();
+            assert!(minicbor::decode::<BindRef>(&bytes).is_err(), "{bad:?}");
+        }
+        assert!(validate_i18n_ref(
+            "k",
+            &[I18nArg {
+                name: "a".into(),
+                value: tab,
+            }]
+        )
+        .is_err());
     }
 }

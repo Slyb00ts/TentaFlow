@@ -1,7 +1,7 @@
 [addon]
 id = "notes"
 name = "Notatki"
-version = "0.4.1"
+version = "0.4.5"
 description = "Notatki z lokalną analizą treści: lista, edytor z autozapisem, dyktowanie głosowe (STT przez alias notes-stt), granularne udostępnianie (osoby, grupy, organizacja), auto-graf powiązań (encje z LLM, podobieństwo semantyczne z embeddingów, sugestie scalania duplikatów encji), hybrydowe wyszukiwanie (wektory + graf, streamowana odpowiedź LLM) oraz bloki Flow Buildera i narzędzia LLM."
 category = "productivity"
 keywords = ["notes", "notatki", "graf", "encje", "wiedza", "dyktowanie"]
@@ -207,6 +207,14 @@ title = "Notatki"
 icon = "file-text"
 description = "Notatki z auto-grafem powiązań i udostępnianiem."
 sort_order = 25
+layout = "workspace"
+
+# Browser-side steps of the workspace: tabs and panes (list_add, list_remove,
+# set_state, delete_state, toggle), dialogs (show_modal, hide_modal), the
+# purge / empty-trash question (confirm), the editor save debounce and the
+# Mod+S focus hop.
+[local_capabilities]
+declarations = ["show_modal", "hide_modal", "set_state", "delete_state", "toggle", "confirm", "debounce", "flush_debounce", "sequence", "conditional", "noop", "list_add", "list_remove"]
 
 [storage]
 sql = true
@@ -215,6 +223,42 @@ sql_dialect = "sqlite"
 migrations_dir = "migrations"
 encryption = "none"
 scope = "org"
+
+# Node-local tables: derived from replicated rows by this node (triggers, the
+# service tick) and never replicated. A statement writing one of them touches
+# no replicated table; replicated writes reach them only through triggers.
+[[local_table]]
+name = "note_tags"
+
+[[local_table]]
+name = "note_wikilinks"
+
+[[local_table]]
+name = "note_title_norms"
+
+[[local_table]]
+name = "note_fts"
+
+[[local_table]]
+name = "note_fts_keys"
+
+[[local_table]]
+name = "note_feed_clock"
+
+[[local_table]]
+name = "note_feed_removals"
+
+[[local_table]]
+name = "note_feed_marks"
+
+[[local_table]]
+name = "note_feed_members"
+
+[[local_table]]
+name = "note_drafts"
+
+[[local_table]]
+name = "note_node"
 
 [resources]
 memory_mb = 128
@@ -228,22 +272,24 @@ llm_tokens_per_min = 200000
 background = false
 auto_start = false
 
-# --- Narzedzia ---
-
-# Worker kolejki analizy - wolany przez Admin Scheduler (interval) ORAZ recznie.
-# Przetwarza do 5 notatek z analysis_queue (debounce 3 s od ostatniej edycji).
-[[tool]]
-id = "analyze_pending"
-display_name = "Analiza notatek w kolejce"
-description = "Przetwarza zaległe notatki z kolejki analizy (chunking, embeddingi, encje, powiązania). Batch do 5 notatek na wywołanie."
-keywords = ["notes", "analysis", "graph", "queue", "worker"]
+# Analysis queue worker: the only place analysis runs (a click never does).
+# One note per tick. 2 s sits below the 3 s edit debounce, so a note is
+# analysed within about 5 s of the last keystroke, while an empty queue costs
+# one indexed SELECT per tick. No tick_timeout_ms: a pass spends its time in
+# embedding and LLM host calls, which an epoch deadline cannot interrupt (it
+# fires only inside wasm code). Fuel matches [resources].fuel_limit, which is
+# sized for this pipeline; the 50M tick default is not.
+[service]
+enabled = true
+tick_interval_ms = 2000
+tick_fuel_budget = 200000000
 
 # --- Narzedzia LLM (tool-calling) - te same sciezki kodu co bloki flow ---
 
 [[tool]]
 id = "search_notes"
 display_name = "Szukaj w notatkach"
-description = "Hybrydowe wyszukiwanie w notatkach użytkownika: podobieństwo semantyczne (embeddingi) połączone z grafem powiązań (encje, linki). Zwraca tylko notatki dostępne dla użytkownika."
+description = "Wyszukiwanie w notatkach użytkownika: znaczenie (embeddingi i graf powiązań) połączone z wyszukiwaniem słów (tytuł, treść, tagi; każde słowo jako początek wyrazu, bez polskich znaków też trafia). Wynik: note_id, title, snippet, scope, score 0-100 (pozycja po połączeniu), method (vector, graph, text albo words) i word_match. Zwraca tylko notatki dostępne dla użytkownika, bez notatek w koszu."
 keywords = ["notes", "search", "notatki", "szukaj", "wiedza"]
 
 [[tool.parameter]]
@@ -255,7 +301,7 @@ required = true
 [[tool.parameter]]
 name = "scope"
 param_type = "string"
-description = "Zakres: all (domyślnie), mine, group albo org."
+description = "Zakres: all (domyślnie), mine (moje), shared (udostępnione mi), group albo org."
 required = false
 
 [[tool.parameter]]
@@ -267,7 +313,7 @@ required = false
 [[tool]]
 id = "create_note"
 display_name = "Utwórz notatkę"
-description = "Tworzy nową notatkę użytkownika z tytułem, treścią i opcjonalnymi tagami. Notatka trafia do kolejki analizy auto-grafu."
+description = "Tworzy nową notatkę użytkownika (w katalogu głównym, bez folderu) z tytułem, treścią i opcjonalnymi tagami. Tagi #tag i wiki-linki [[Tytuł]] w treści są indeksowane od razu. Zwraca note_id i zapisane tagi jawne. Notatka trafia do kolejki analizy auto-grafu."
 keywords = ["notes", "create", "notatka", "utworz"]
 
 [[tool.parameter]]
@@ -285,13 +331,13 @@ required = true
 [[tool.parameter]]
 name = "tags"
 param_type = "array"
-description = "Lista tagów (opcjonalna, max 32)."
+description = "Lista tagów jawnych (opcjonalna, max 32). Zapisywane małymi literami, bez #, spacje zamieniane na -; dozwolone litery, cyfry, -, _ i /. Niepoprawne są pomijane."
 required = false
 
 [[tool]]
 id = "append_note"
 display_name = "Dopisz do notatki"
-description = "Dopisuje treść na końcu istniejącej notatki. Wymaga uprawnienia do edycji tej notatki."
+description = "Dopisuje treść na końcu istniejącej notatki (po pustej linii). Wymaga uprawnienia do edycji; notatki w koszu nie są zmieniane. Gdy notatka zmieni się w trakcie, dopisek trafia na nowszą wersję, a nie nadpisuje cudzej zmiany."
 keywords = ["notes", "append", "notatka", "dopisz"]
 
 [[tool.parameter]]

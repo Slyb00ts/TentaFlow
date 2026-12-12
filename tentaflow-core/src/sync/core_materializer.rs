@@ -405,6 +405,10 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
 
     tx.commit()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+    // The writer lock goes before any post-commit hook: several of them read
+    // the applied rows back, and on a pool without readers `read()` is the
+    // writer mutex itself.
+    drop(conn);
 
     // A row that moves a partition to this node (a transfer) is acted on by the
     // replication manager's poll, which this wakes instead of leaving the row to
@@ -428,10 +432,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         crate::sla::bump_generation();
     }
     // A replicated alias must reach the router the way a local edit does, or
-    // requests keep resolving through the cache loaded before the write. The
-    // writer lock goes first: both calls read the alias table back.
+    // requests keep resolving through the cache loaded before the write.
     if rows > 0 && descriptor.kind == CoreSyncResourceKind::ModelAlias {
-        drop(conn);
         if let Some(router) = crate::routing::router::active_router() {
             router.reload_alias_cache();
             router.rebuild_catalog();
@@ -518,6 +520,24 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         crate::provider_accounts::credential_sync::spawn_reconcile(pool);
     }
     Ok(rows)
+}
+
+/// True when the operation writes an account, role or membership row. The
+/// addon permission checker keeps the admin list and the per-member expansion
+/// of group grants in memory, so an applied one must refresh it the way the
+/// local IAM handler does - otherwise a user created on another node is
+/// refused every addon action here. The inbox drain collects these and
+/// refreshes once per batch (`runtime::apply_unapplied_inbox_round`): a full
+/// reload per row made a first sync with N memberships do N reloads.
+pub(crate) fn changes_cached_identity(operation: &SyncOperation) -> bool {
+    descriptor_for_table(&operation.body.table_name).is_some_and(|descriptor| {
+        matches!(
+            descriptor.kind,
+            CoreSyncResourceKind::UserAccount
+                | CoreSyncResourceKind::UserGroup
+                | CoreSyncResourceKind::GroupMember
+        )
+    })
 }
 
 /// Returns true when `incoming` strictly exceeds the HLC currently recorded for

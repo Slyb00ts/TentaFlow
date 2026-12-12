@@ -1,19 +1,20 @@
 // =============================================================================
 // File: addons/notes/src/ui_search.rs
-// Purpose: "Szukaj" view (mockup n05). A static hero (prominent search box +
-//          scope chips) lives in the panel shell; every search re-renders the
+// Purpose: meaning half of the workspace Search tab (mockup n05). A static
+//          hero (prominent search box + scope chips) lives in the panel
+//          shell; every search re-renders the
 //          results slot: streamed LLM answer card with source citations,
 //          ranked result cards (snippet with structural term highlight, scope
 //          badge, score bar, method badge, graph-path breadcrumb) and a right
-//          rail (entities in results, graph narrowing). The answer streams
-//          through llm_generate_stream via StatePatch batches into a bound
-//          Text; a per-session generation counter cancels a stale stream when
-//          a new query or a view switch supersedes it.
+//          rail (entities in results, graph narrowing). The answer stream is
+//          handed to Core, which writes it into the bound answer Text; a newer
+//          search or opening a note ends it. The query, scope and narrowing
+//          of this tab live in the session record (H15).
 // =============================================================================
 
 use serde_json::{json, Value as JsonValue};
 
-use tentaflow_addon_sdk::ui_v1::{self as ui, backend, bound, lit, state_path};
+use tentaflow_addon_sdk::ui_v1::{self as ui, bound, lit, state_path};
 use tentaflow_addon_sdk::ui_v1::{
     Badge, BadgeVariant, Card, CardVariant, Chip,
     ChipVariant, Cluster, Component, DimensionToken, EmptyState, EmptyStateVariant, EventKind,
@@ -21,12 +22,12 @@ use tentaflow_addon_sdk::ui_v1::{
     FlexWrap, IconName, PatchOp, PatchOpKind, SearchBox, SearchVariant, ShadowToken, StateEntry,
     Text, TextStyle, Tone, Value as CborValue, ValueFormat,
 };
-use tentaflow_addon_sdk::{generate_stream_start, log, state_get, state_set, StateTier};
+use tentaflow_addon_sdk::{generate_stream_start, log, ui_stream_cancel, AbiError, LlmOptions};
 
 use crate::analysis;
 use crate::db::{self, UserCtx};
 use crate::search::{self, Method, SearchHit, SearchOutput};
-use crate::ui::panel_epoch;
+use crate::ui::{backend, open_note_literal, t, t_with, title_or_untitled, tr};
 
 pub const SLOT_RESULTS: &str = "search-results";
 
@@ -35,44 +36,8 @@ pub const SP_QUERY: &str = "search.query";
 pub const SP_SCOPE: &str = "search.scope";
 const SP_ANSWER: &str = "search.answer";
 const SP_STREAMING: &str = "search.streaming";
-/// "Ostatnie 90 dni" recency chip selected flag.
+/// Recency chip selected flag.
 const SP_RECENT: &str = "search.recent";
-
-// Streaming bounds (translator pattern): per-batch wait, wall-clock deadline
-// and a consecutive-empty-batch cap so a stalled backend cannot pin the
-// action forever.
-const STREAM_BATCH_TIMEOUT_MS: u64 = 5_000;
-const STREAM_DEADLINE_MS: u128 = 90_000;
-const STREAM_MAX_EMPTY_BATCHES: u32 = 12;
-
-fn generation_key() -> String {
-    format!("sgen:{}:{}", crate::ui::session_user(), panel_epoch())
-}
-
-fn load_generation() -> u64 {
-    state_get(&generation_key())
-        .ok()
-        .flatten()
-        .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
-}
-
-fn store_generation(value: u64) {
-    let _ = state_set(
-        &generation_key(),
-        value.to_string().as_bytes(),
-        StateTier::Ephemeral,
-    );
-}
-
-/// Supersedes any in-flight answer stream (new query / view switch). The
-/// streaming loop reads the counter per batch and aborts on mismatch.
-pub(crate) fn bump_generation() -> u64 {
-    let next = load_generation() + 1;
-    store_generation(next);
-    next
-}
 
 // =============================================================================
 // Shell subtree - hero (search box + scope chips), never re-rendered
@@ -103,58 +68,38 @@ pub(crate) fn initial_search_state() -> Vec<StateEntry> {
     ]
 }
 
-/// Model pill (mockup n05 top-right): the REAL notes-llm target name with a
-/// live-status dot. Absent when the alias is unbound - never a hardcoded name.
-/// Lives in the shell topbar (same row as the mode switch), not the hero.
-pub(crate) fn model_pill() -> Option<Component> {
-    let model = analysis::llm_target()?;
-    Some(
-        Chip {
-            variant: ChipVariant::Soft,
-            tone: Tone::Neutral,
-            label: lit(model),
-            icon: None,
-            avatar: None,
-            selected: None,
-            removable: false,
-            dot: Some(Tone::Success),
-        }
-        .into_component("search-model-pill")
-        .expect("Chip encode"),
-    )
-}
-
 /// The hero: prominent search box (Enter/blur commits → run_search) and the
 /// scope filter chips underneath (mockup search-hero).
 pub(crate) fn search_hero_component() -> Component {
-    let mut big_search = crate::ui::with_a11y_label(
+    let mut big_search = crate::ui::with_a11y(
         SearchBox {
             bind_path: state_path(SP_QUERY),
-            placeholder: lit("Zapytaj o cokolwiek ze swoich notatek…"),
+            placeholder: t("notes.search.placeholder"),
             debounce_ms: 300,
             variant: SearchVariant::Prominent,
             shortcut_hint: Some("⏎".to_string()),
             on_search_action_id: None,
+            lane: None,
         }
         .into_component("search-hero-box")
         .expect("SearchBox encode"),
-        "Szukaj w notatkach",
+        "notes.search.label",
     );
     big_search.handlers = Some(backend(EventKind::Change, "run_search"));
 
-    let chip = |id: &str, label: &str, icon_name: IconName| FilterChipDef {
+    let chip = |id: &str, key: &str, icon_name: IconName| FilterChipDef {
         id: id.into(),
-        label: lit(label),
+        label: t(key),
         icon: Some(crate::ui::icon(icon_name)),
         badge: None,
         count_path: None,
     };
     let mut chips = FilterChips {
         chips: vec![
-            chip("all", "Wszystkie zakresy", IconName::Filter),
-            chip("mine", "Moje", IconName::User),
-            chip("group", "Grupa", IconName::Users),
-            chip("org", "Organizacja", IconName::Users),
+            chip("all", "notes.search.scope_all", IconName::Filter),
+            chip("mine", "notes.search.scope_mine", IconName::User),
+            chip("group", "notes.search.scope_group", IconName::Users),
+            chip("org", "notes.search.scope_org", IconName::Users),
         ],
         selected_ids: state_path(SP_SCOPE),
         mode: FilterChipsMode::Single,
@@ -169,7 +114,7 @@ pub(crate) fn search_hero_component() -> Component {
     let mut recent_chip = Chip {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
-        label: lit("Ostatnie 90 dni"),
+        label: t("notes.search.recent"),
         icon: Some(crate::ui::icon(IconName::Clock)),
         avatar: None,
         selected: Some(bound(SP_RECENT)),
@@ -216,18 +161,21 @@ pub(crate) fn search_hero_component() -> Component {
 
 fn method_badge(id: &str, method: &Method) -> Component {
     let (tone, icon_name, label) = match method {
-        Method::Vector => (Tone::Primary, IconName::Sparkle, "wektorowo".to_string()),
+        Method::Vector => (Tone::Primary, IconName::Sparkle, t("notes.search.method_vector")),
         Method::Graph { hops, .. } => (
             Tone::Info,
             IconName::Branch,
-            format!("graf · {hops} {}", if *hops == 1 { "skok" } else { "skoki" }),
+            t_with(
+                "notes.search.method_graph",
+                vec![("hops", ui::lit_value(CborValue::U64(u64::from(*hops))))],
+            ),
         ),
-        Method::Text => (Tone::Neutral, IconName::FileText, "tekstowo".to_string()),
+        Method::Text => (Tone::Neutral, IconName::FileText, t("notes.search.method_text")),
     };
     Badge {
         variant: BadgeVariant::Soft,
         tone,
-        label: lit(label),
+        label,
         icon: Some(crate::ui::icon(icon_name)),
         count: None,
         max: 0,
@@ -309,26 +257,22 @@ fn breadcrumb(id: &str, entity: &str, via: Option<&str>, result_title: &str) -> 
     .expect("Cluster encode")
 }
 
-fn result_card(index: usize, hit: &SearchHit) -> Component {
+fn result_card(
+    index: usize,
+    hit: &SearchHit,
+    names: &std::collections::HashMap<String, String>,
+) -> Component {
     let id = format!("res-{index}");
-    let title = if hit.title.is_empty() {
-        "(bez tytułu)"
-    } else {
-        &hit.title
-    };
-
-    let title_text = Text {
-        content: lit(title),
-        style: TextStyle::BodyStrong,
-        tone: None,
-        align: None,
-        wrap: None,
-        max_lines: Some(2),
-        format: None,
-        streaming: None,
-    }
-    .into_component(format!("{id}-title"))
-    .expect("Text encode");
+    let title = hit.title.as_str();
+    let title_text = crate::ui::button(
+        &format!("{id}-title"),
+        title_or_untitled(title),
+        ui::ButtonVariant::Ghost,
+        Tone::Primary,
+        Some(IconName::FileText),
+        open_note_literal(&hit.note_id),
+    );
+    let title_text = crate::ui::tested(title_text, "search-result-open");
 
     let date = Text {
         content: ui::lit_value(CborValue::U64((hit.updated_at.max(0) as u64) * 1000)),
@@ -359,7 +303,10 @@ fn result_card(index: usize, hit: &SearchHit) -> Component {
             date,
             crate::ui::text_c(
                 &format!("{id}-author"),
-                lit(db::user_display_name(&hit.owner_user_id)),
+                lit(names
+                    .get(&hit.owner_user_id)
+                    .cloned()
+                    .unwrap_or_else(|| hit.owner_user_id.clone())),
                 TextStyle::Caption,
                 Some(Tone::Muted),
             ),
@@ -379,7 +326,11 @@ fn result_card(index: usize, hit: &SearchHit) -> Component {
             &format!("{id}-path"),
             entity,
             via.as_deref(),
-            title,
+            &if title.is_empty() {
+                tr("notes.workspace.untitled")
+            } else {
+                title.to_string()
+            },
         ));
     }
     let left = ui::Box {
@@ -482,7 +433,7 @@ fn result_card(index: usize, hit: &SearchHit) -> Component {
     .into_component(format!("{id}-score"))
     .expect("Box encode");
 
-    let mut card = Card {
+    let card = Card {
         variant: CardVariant::Outlined,
         padding: ui::Spacing::Md,
         gap: ui::Spacing::Sm,
@@ -517,26 +468,22 @@ fn result_card(index: usize, hit: &SearchHit) -> Component {
         }
         .into_component(format!("{id}-row"))
         .expect("Flex encode")],
-        interactive: true,
-        clickable: true,
+        interactive: false,
+        clickable: false,
         style: None,
     }
     .into_component(id.clone())
     .expect("Card encode");
-    card.handlers = Some(crate::ui::backend_params(
-        EventKind::Click,
-        "search_open_note",
-        vec![("note_id", CborValue::Text(hit.note_id.clone()))],
-    ));
-    card
+    crate::ui::tested(card, "search-result")
 }
 
 /// Citation pill label for source `index` (0-based): a bracketed number that
 /// mirrors the inline `[n]` markers the LLM emits in the answer body, followed
 /// by the source title. Pure - unit-tested.
 fn citation_label(index: usize, title: &str) -> String {
+    let untitled = tr("notes.workspace.untitled");
     let title = if title.trim().is_empty() {
-        "(bez tytułu)"
+        untitled.as_str()
     } else {
         title.trim()
     };
@@ -549,7 +496,7 @@ fn citation_label(index: usize, title: &str) -> String {
 fn answer_card(sources: &[&SearchHit]) -> Component {
     let title = crate::ui::text_c(
         "ans-title",
-        lit("Odpowiedź"),
+        t("notes.search.answer"),
         TextStyle::Overline,
         Some(Tone::Primary),
     );
@@ -557,14 +504,14 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
     // sample model - never hardcode it). Falls back to a bare "streaming" when
     // the alias target can't be resolved.
     let streaming_label = match analysis::llm_target() {
-        Some(model) => format!("streaming · {model}"),
-        None => "streaming".to_string(),
+        Some(model) => t_with("notes.search.streaming_model", vec![("model", lit(model))]),
+        None => t("notes.search.streaming"),
     };
     let streaming_chip = crate::ui::with_visible_bound(
         Chip {
             variant: ChipVariant::Soft,
             tone: Tone::Primary,
-            label: lit(streaming_label),
+            label: streaming_label,
             icon: None,
             avatar: None,
             selected: None,
@@ -606,28 +553,20 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
 
     let mut src_children: Vec<Component> = vec![crate::ui::text_c(
         "ans-src-label",
-        lit("Źródła:"),
+        t("notes.search.sources"),
         TextStyle::Caption,
         Some(Tone::Muted),
     )];
     for (i, hit) in sources.iter().enumerate() {
-        let mut cite = Chip {
-            variant: ChipVariant::Soft,
-            tone: Tone::Primary,
-            label: lit(citation_label(i, &hit.title)),
-            icon: None,
-            avatar: None,
-            selected: None,
-            removable: false,
-            dot: None,
-        }
-        .into_component(format!("ans-cite-{i}"))
-        .expect("Chip encode");
-        cite.handlers = Some(crate::ui::backend_params(
-            EventKind::Click,
-            "search_open_note",
-            vec![("note_id", CborValue::Text(hit.note_id.clone()))],
-        ));
+        let cite = crate::ui::button(
+            &format!("ans-cite-{i}"),
+            lit(citation_label(i, &hit.title)),
+            ui::ButtonVariant::Ghost,
+            Tone::Primary,
+            None,
+            open_note_literal(&hit.note_id),
+        );
+        let cite = crate::ui::tested(cite, "search-citation");
         src_children.push(cite);
     }
     let sources_row = Cluster {
@@ -666,8 +605,8 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
     .expect("Card encode")
 }
 
-fn rail_title(id: &str, label: &str) -> Component {
-    crate::ui::text_c(id, lit(label), TextStyle::Overline, Some(Tone::Primary))
+fn rail_title(id: &str, key: &str) -> Component {
+    crate::ui::text_c(id, t(key), TextStyle::Overline, Some(Tone::Primary))
 }
 
 fn rail_card(id: &str, children: Vec<Component>) -> Component {
@@ -697,7 +636,7 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
         let mut clear = Chip {
             variant: ChipVariant::Soft,
             tone: Tone::Info,
-            label: lit(format!("Zawężono: {name}")),
+            label: t_with("notes.search.narrowed", vec![("name", lit(name))]),
             icon: None,
             avatar: None,
             selected: None,
@@ -711,11 +650,11 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
     }
 
     // Entities in results.
-    let mut ent_children = vec![rail_title("rail-ent-title", "Encje w wynikach")];
+    let mut ent_children = vec![rail_title("rail-ent-title", "notes.search.entities")];
     if output.entities.is_empty() {
         ent_children.push(crate::ui::text_c(
             "rail-ent-empty",
-            lit("Brak wykrytych encji w wynikach."),
+            t("notes.search.entities_empty"),
             TextStyle::Caption,
             Some(Tone::Muted),
         ));
@@ -763,11 +702,11 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
     cards.push(rail_card("rail-entities", ent_children));
 
     // Graph narrowing suggestions (top entities).
-    let mut narrow_children = vec![rail_title("rail-narrow-title", "Zawęź przez graf")];
+    let mut narrow_children = vec![rail_title("rail-narrow-title", "notes.search.narrow_title")];
     if output.entities.is_empty() {
         narrow_children.push(crate::ui::text_c(
             "rail-narrow-empty",
-            lit("Sugestie pojawią się, gdy wyniki będą miały encje."),
+            t("notes.search.narrow_empty"),
             TextStyle::Caption,
             Some(Tone::Muted),
         ));
@@ -778,51 +717,22 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
         .take(search::MAX_NARROW_SUGGESTIONS)
         .enumerate()
     {
-        let mut item = Card {
-            variant: CardVariant::Outlined,
-            padding: ui::Spacing::Sm,
-            gap: ui::Spacing::Xs,
-            radius: ui::RadiusToken::Md,
-            shadow: ShadowToken::None,
-            border: ui::BorderToken::Hairline,
-            background: ui::BackgroundToken::Subtle,
-            accent: None,
-            children: vec![Cluster {
-                gap: ui::Spacing::Xs,
-                align: FlexAlign::Center,
-                justify: FlexJustify::Start,
-                children: vec![
-                    crate::ui::text_c(
-                        &format!("rail-nr-{i}-pre"),
-                        lit("tylko notatki połączone z:"),
-                        TextStyle::Caption,
-                        Some(Tone::Muted),
-                    ),
-                    crate::ui::text_c(
-                        &format!("rail-nr-{i}-name"),
-                        lit(&e.name),
-                        TextStyle::BodyStrong,
-                        None,
-                    ),
+        let item = crate::ui::button(
+            &format!("rail-nr-{i}"),
+            t_with("notes.search.narrow_to", vec![("name", lit(&e.name))]),
+            ui::ButtonVariant::Ghost,
+            Tone::Info,
+            Some(IconName::Branch),
+            crate::ui::backend_handler(
+                "search_narrow",
+                vec![
+                    ("entity_id", CborValue::Text(e.id.clone())),
+                    ("entity_name", CborValue::Text(e.name.clone())),
                 ],
-                wrap: Some(true),
-            }
-            .into_component(format!("rail-nr-{i}-row"))
-            .expect("Cluster encode")],
-            interactive: true,
-            clickable: true,
-            style: None,
-        }
-        .into_component(format!("rail-nr-{i}"))
-        .expect("Card encode");
-        item.handlers = Some(crate::ui::backend_params(
-            EventKind::Click,
-            "search_narrow",
-            vec![
-                ("entity_id", CborValue::Text(e.id.clone())),
-                ("entity_name", CborValue::Text(e.name.clone())),
-            ],
-        ));
+                &[],
+            ),
+        );
+        let item = crate::ui::tested(item, "search-narrow");
         narrow_children.push(item);
     }
     cards.push(rail_card("rail-narrow", narrow_children));
@@ -864,6 +774,7 @@ fn right_rail(output: &SearchOutput, narrow_name: Option<&str>) -> Component {
 /// view because the slot container lives outside the shell subtree.
 fn results_fragment(
     output: &SearchOutput,
+    names: &std::collections::HashMap<String, String>,
     query: &str,
     narrow_name: Option<&str>,
     with_answer: bool,
@@ -875,21 +786,15 @@ fn results_fragment(
     }
     if output.hits.is_empty() {
         let (heading, message) = if query.trim().is_empty() {
-            (
-                "Szukaj w notatkach",
-                "Zadaj pytanie w polu powyżej - wyniki połączą podobieństwo semantyczne z grafem powiązań.",
-            )
+            ("notes.search.idle_title", "notes.search.idle_hint")
         } else {
-            (
-                "Brak wyników",
-                "Żadna dostępna notatka nie pasuje do zapytania.",
-            )
+            ("notes.search.none_title", "notes.search.none_hint")
         };
         main_children.push(
             EmptyState {
                 icon: crate::ui::icon(IconName::Search),
-                heading: lit(heading),
-                message: Some(lit(message)),
+                heading: t(heading),
+                message: Some(t(message)),
                 primary_action: None,
                 secondary_action: None,
                 variant: EmptyStateVariant::Default,
@@ -899,7 +804,7 @@ fn results_fragment(
         );
     }
     for (i, hit) in output.hits.iter().enumerate() {
-        main_children.push(result_card(i, hit));
+        main_children.push(result_card(i, hit, names));
     }
 
     let main = ui::Box {
@@ -949,9 +854,7 @@ fn results_fragment(
     .into_component("search-layout")
     .expect("Flex encode");
 
-    // The slot container sits at the shell root (outside the view subtrees),
-    // so the fragment root carries the view-visibility binding itself.
-    crate::ui::with_visible_bound(
+    crate::ui::tested(
         ui::Box {
             width: None,
             grow: None,
@@ -968,7 +871,7 @@ fn results_fragment(
         }
         .into_component("search-root")
         .expect("Box encode"),
-        crate::ui::SP_VIEW_SEARCH,
+        "search-root",
     )
 }
 
@@ -977,7 +880,7 @@ pub(crate) fn send_search_placeholder() {
     let output = SearchOutput::default();
     crate::ui::send_slot(
         SLOT_RESULTS,
-        results_fragment(&output, "", None, false),
+        results_fragment(&output, &std::collections::HashMap::new(), "", None, false),
         None,
     );
 }
@@ -1003,9 +906,42 @@ fn set_answer_ops(text: &str, streaming: bool) -> Vec<PatchOp> {
     ]
 }
 
+/// Ends the answer stream Core writes into this panel's answer Text. `true`
+/// when one was running; nothing bound (finished or never started) is the
+/// normal case, not an error.
+pub(crate) fn cancel_answer_stream() -> bool {
+    match ui_stream_cancel(state_path(SP_ANSWER)) {
+        Ok(()) => true,
+        Err(AbiError::StreamNotFound) => false,
+        Err(e) => {
+            log::warn(&format!("notes: answer stream cancel failed: {e:?}"));
+            false
+        }
+    }
+}
+
+/// Leaving the semantic results (another note, a new one, the graph) stops
+/// their answer.
+pub(crate) fn leave_answer() {
+    if cancel_answer_stream() {
+        send_answer_idle();
+    }
+}
+
+/// Lowers the streaming flag after a cancel: Core sends no final patch for a
+/// cancelled stream, and the text written so far stays.
+fn send_answer_idle() {
+    crate::ui::send_state_patch(vec![PatchOp {
+        path: state_path(SP_STREAMING),
+        op: PatchOpKind::Set {
+            value: CborValue::Bool(false),
+        },
+    }]);
+}
+
 /// Runs a search (query commit, scope change, narrowing). Renders the results
-/// slot first, then - in hybrid mode - streams the answer synthesis into the
-/// bound Text, superseded by any newer generation.
+/// slot, then - in hybrid mode - hands the answer synthesis to Core and
+/// returns without waiting for it.
 pub(crate) fn run_search(ctx: &UserCtx) -> JsonValue {
     let sess = crate::ui::load_session();
     let query = sess.s_query.clone();
@@ -1021,140 +957,99 @@ pub(crate) fn run_search(ctx: &UserCtx) -> JsonValue {
         Some(sess.s_narrow_name.as_str())
     };
 
-    let generation = bump_generation();
+    // The previous answer belongs to the previous results. Core ends it on its
+    // own only when this very action bound it, or once a new answer binds;
+    // another search action, or a search without hits, must stop it here.
+    cancel_answer_stream();
 
     let output = match search::run_hybrid(ctx, &query, &scope, narrow, sess.s_recent) {
         Ok(o) => o,
         Err(e) => {
             crate::ui::send_slot(
                 SLOT_RESULTS,
-                crate::ui::with_visible_bound(
-                    crate::ui::error_fragment("search-error", &e),
-                    crate::ui::SP_VIEW_SEARCH,
-                ),
+                crate::ui::error_fragment("search-error", &e),
                 None,
             );
-            return json!({"ok": false, "error": e});
+            crate::ui::send_state_patch(set_answer_ops("", false));
+            return crate::ui::fail(&e);
         }
     };
 
     let with_answer = !output.text_fallback && !output.hits.is_empty();
+    let names = db::display_names(ctx, output.hits.iter().map(|h| h.owner_user_id.as_str()));
     crate::ui::send_slot(
         SLOT_RESULTS,
-        results_fragment(&output, &query, narrow_name, with_answer),
+        results_fragment(&output, &names, &query, narrow_name, with_answer),
         None,
     );
     crate::ui::send_state_patch(set_answer_ops("", with_answer));
 
     if with_answer {
-        stream_answer(&query, &output, generation);
+        bind_answer(&query, &output);
     }
     json!({"ok": true, "results": output.hits.len(), "fallback": output.text_fallback})
 }
 
-/// Streams the LLM synthesis into SP_ANSWER (translator pattern): batches →
-/// StatePatch, wall-clock deadline, empty-batch cap, generation guard, and an
-/// explicit cancel on every early exit so no host stream slot leaks.
-fn stream_answer(query: &str, output: &SearchOutput, generation: u64) {
-    let sources: Vec<(String, String)> = output
+/// Sources the answer prompt numbers `[1]..[n]`, as (title, content).
+fn answer_sources(output: &SearchOutput) -> Vec<(String, String)> {
+    output
         .hits
         .iter()
         .take(search::ANSWER_SOURCES)
         .map(|h| {
             (
                 if h.title.is_empty() {
-                    "(bez tytułu)".to_string()
+                    tr("notes.workspace.untitled")
                 } else {
                     h.title.clone()
                 },
                 h.content.clone(),
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Starts the LLM synthesis and binds it to the answer Text and streaming
+/// flag. Core writes it from here on and drops `[k]` markers that cite no
+/// source given to the model, so a slow answer never holds this action open.
+fn bind_answer(query: &str, output: &SearchOutput) {
+    let sources = answer_sources(output);
     let prompt = search::build_answer_prompt(query, &sources);
 
-    let mut stream = match generate_stream_start(
+    let stream = match generate_stream_start(
         &prompt,
         Some(analysis::ANSWER_ALIAS),
-        Some(&json!({"temperature": 0.3, "max_tokens": 700})),
+        LlmOptions {
+            temperature: Some(0.3),
+            max_tokens: Some(700),
+            ..Default::default()
+        },
     ) {
         Ok(s) => s,
         Err(e) => {
             log::warn(&format!("notes: answer stream start failed: {e:?}"));
-            crate::ui::send_state_patch(set_answer_ops(
-                "Nie udało się uruchomić syntezy odpowiedzi - sprawdź alias notes-llm.",
-                false,
-            ));
+            crate::ui::send_state_patch(set_answer_ops(&tr("notes.search.start_failed"), false));
             return;
         }
     };
-
-    let started = db::now_unix_ms();
-    let mut answer = String::new();
-    // Drops [n] markers pointing outside the numbered sources; buffers a
-    // marker split across batch boundaries.
-    let mut citations = search::CitationFilter::new(sources.len());
-    let mut empty_batches: u32 = 0;
-    let mut finished_cleanly = false;
-    loop {
-        // A newer query / view switch supersedes this stream.
-        if load_generation() != generation {
-            break;
+    // ANSWER_SOURCES is a small constant, so the count always fits.
+    let cited = u32::try_from(sources.len()).unwrap_or(u32::MAX);
+    match stream.bind_to_panel(
+        state_path(SP_ANSWER),
+        state_path(SP_STREAMING),
+        Some(cited),
+        None,
+    ) {
+        Ok(()) => {}
+        // The panel closed or a newer search superseded this call: nobody is
+        // waiting for this answer, and the refused stream is already dropped.
+        Err(AbiError::Operation) => {
+            log::info("notes: answer stream not bound - panel gone or call superseded");
         }
-        if db::now_unix_ms() - started > STREAM_DEADLINE_MS {
-            log::warn("notes: answer stream exceeded deadline");
-            break;
+        Err(e) => {
+            log::warn(&format!("notes: answer stream bind failed: {e:?}"));
+            crate::ui::send_state_patch(set_answer_ops(&tr("notes.search.start_failed"), false));
         }
-        let batch = match stream.next_batch(STREAM_BATCH_TIMEOUT_MS) {
-            Ok(b) => b,
-            Err(e) => {
-                log::warn(&format!("notes: answer stream next failed: {e:?}"));
-                break;
-            }
-        };
-        if batch.chunks.is_empty() && !batch.finished {
-            empty_batches += 1;
-            if empty_batches >= STREAM_MAX_EMPTY_BATCHES {
-                log::warn("notes: answer stream stalled");
-                break;
-            }
-        } else {
-            empty_batches = 0;
-        }
-        if !batch.chunks.is_empty() {
-            for c in &batch.chunks {
-                answer.push_str(&citations.push(c));
-            }
-            // The addon gets no panel-close callback (the host consumes
-            // PanelClose without calling into the instance), but the host
-            // DOES reject outbound StatePatch for a closed panel - a refused
-            // patch is therefore the close signal: stop consuming and cancel
-            // the host stream instead of generating into the void until the
-            // 90 s deadline. The host's 60 s idle reaper backstops paths that
-            // never reach this send.
-            if !crate::ui::send_state_patch(set_answer_ops(&answer, true)) {
-                log::info("notes: answer stream aborted - panel closed");
-                break;
-            }
-        }
-        if batch.finished {
-            finished_cleanly = true;
-            if let Some(err) = batch.error {
-                log::warn(&format!("notes: answer stream error: {err}"));
-            }
-            break;
-        }
-    }
-    if !finished_cleanly {
-        let _ = stream.cancel();
-    }
-    // A dangling partial marker withheld by the filter is prose, not a
-    // citation - it belongs in the final text.
-    answer.push_str(&citations.finish());
-    // Only the OWNING generation clears the streaming chip - a superseding
-    // search already repainted the card.
-    if load_generation() == generation {
-        crate::ui::send_state_patch(set_answer_ops(&answer, false));
     }
 }
 
@@ -1166,7 +1061,9 @@ pub(crate) fn action_run_search(ctx: &UserCtx, params: &JsonValue) -> JsonValue 
     // A fresh query drops the previous narrowing.
     sess.s_narrow.clear();
     sess.s_narrow_name.clear();
-    crate::ui::store_session(&sess);
+    if !crate::ui::store_session(&sess) {
+        return crate::ui::superseded();
+    }
     run_search(ctx)
 }
 
@@ -1180,7 +1077,9 @@ pub(crate) fn action_search_scope(ctx: &UserCtx, params: &JsonValue) -> JsonValu
     };
     let mut sess = crate::ui::load_session();
     sess.s_scope = scope.to_string();
-    crate::ui::store_session(&sess);
+    if !crate::ui::store_session(&sess) {
+        return crate::ui::superseded();
+    }
     run_search(ctx)
 }
 
@@ -1188,21 +1087,40 @@ pub(crate) fn action_search_scope(ctx: &UserCtx, params: &JsonValue) -> JsonValu
 pub(crate) fn action_search_narrow(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let entity_id = params.get("entity_id").and_then(|v| v.as_str()).unwrap_or("");
     if entity_id.is_empty() {
-        return json!({"ok": false, "error": "Brak entity_id"});
+        return json!({"ok": false, "error": "missing entity_id"});
     }
     let name = params.get("entity_name").and_then(|v| v.as_str()).unwrap_or("");
     let mut sess = crate::ui::load_session();
     sess.s_narrow = entity_id.to_string();
     sess.s_narrow_name = name.to_string();
-    crate::ui::store_session(&sess);
+    if !crate::ui::store_session(&sess) {
+        return crate::ui::superseded();
+    }
     run_search(ctx)
 }
 
-/// Toggles the "Ostatnie 90 dni" recency filter and re-runs the search.
-pub(crate) fn action_search_recent_toggle(ctx: &UserCtx) -> JsonValue {
+/// Target state of the recency chip: the browser sends the state it
+/// shows as the top-level boolean `selected`. Flipping the stored flag instead
+/// would invert the filter whenever a click and the stored session disagree
+/// (two tabs, a superseded call), so a missing value is refused, not guessed.
+fn recent_from_params(params: &JsonValue) -> Result<bool, &'static str> {
+    params
+        .get("selected")
+        .and_then(JsonValue::as_bool)
+        .ok_or("missing selected (bool)")
+}
+
+/// Sets the recency filter and re-runs the search.
+pub(crate) fn action_search_recent_toggle(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
+    let recent = match recent_from_params(params) {
+        Ok(recent) => recent,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
     let mut sess = crate::ui::load_session();
-    sess.s_recent = !sess.s_recent;
-    crate::ui::store_session(&sess);
+    sess.s_recent = recent;
+    if !crate::ui::store_session(&sess) {
+        return crate::ui::superseded();
+    }
     // Reflect the new chip state immediately (the hero is not re-rendered).
     crate::ui::send_state_patch(vec![PatchOp {
         path: state_path(SP_RECENT),
@@ -1217,25 +1135,38 @@ pub(crate) fn action_search_narrow_clear(ctx: &UserCtx) -> JsonValue {
     let mut sess = crate::ui::load_session();
     sess.s_narrow.clear();
     sess.s_narrow_name.clear();
-    crate::ui::store_session(&sess);
+    if !crate::ui::store_session(&sess) {
+        return crate::ui::superseded();
+    }
     run_search(ctx)
-}
-
-/// Result / citation click: jump to the notes view with that note open (same
-/// flow as the graph detail rail).
-pub(crate) fn action_search_open_note(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
-    crate::ui::open_note_from_other_view(ctx, params)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::citation_label;
+    use super::{citation_label, recent_from_params};
+    use serde_json::json;
+
+    #[test]
+    fn recent_filter_follows_the_chip_state_and_never_flips() {
+        assert_eq!(recent_from_params(&json!({"selected": true})), Ok(true));
+        assert_eq!(
+            recent_from_params(&json!({"selected": false, "__panel_epoch": 7})),
+            Ok(false)
+        );
+        // No state, or one that is not a boolean, is refused - not guessed.
+        assert!(recent_from_params(&json!({"__panel_epoch": 7})).is_err());
+        assert!(recent_from_params(&json!({"selected": "true"})).is_err());
+        assert!(recent_from_params(&json!({"value": {"selected": true}})).is_err());
+    }
 
     #[test]
     fn citation_label_is_bracketed_one_based_and_titled() {
         assert_eq!(citation_label(0, "Plan rollbacku"), "[1] Plan rollbacku");
         assert_eq!(citation_label(2, "  spacje  "), "[3] spacje");
         // Mirrors the inline [n] markers the LLM emits in the answer body.
-        assert_eq!(citation_label(0, ""), "[1] (bez tytułu)");
+        assert_eq!(
+            citation_label(0, ""),
+            format!("[1] {}", crate::ui::tr("notes.workspace.untitled"))
+        );
     }
 }

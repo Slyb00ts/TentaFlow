@@ -21,6 +21,7 @@ iroh = { workspace = true, features = ["portmapper", "tls-ring"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 parking_lot = { workspace = true }
+serde_bytes = { workspace = true }
 
 # Utils
 anyhow = { workspace = true }

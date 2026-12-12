@@ -145,6 +145,7 @@ pub struct EnvironmentExportBundleRequest {}
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentExportBundleResponse {
     pub filename: String,
+    #[serde(with = "serde_bytes")]
     pub archive_bytes: Vec<u8>,
     pub manifest_sha256: String,
     pub source_environment: NodeEnvironment,
@@ -156,6 +157,7 @@ pub struct EnvironmentExportBundleResponse {
 /// it goes through the same preview/apply pair as the QUIC pull.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentImportFromFileRequest {
+    #[serde(with = "serde_bytes")]
     pub archive_bytes: Vec<u8>,
 }
 

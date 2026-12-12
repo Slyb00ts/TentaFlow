@@ -38,11 +38,12 @@ fn emit_enums(out: &mut String, enums: &[EnumEntry]) {
             out.push_str("    pass\n");
         } else {
             for v in &e.variants {
+                // `.value` is the uint the wire carries.
                 let _ = writeln!(
                     out,
-                    "    {} = \"{}\"",
+                    "    {} = {}",
                     rust_name_to_screaming_snake(&v.rust_name),
-                    v.wire
+                    v.number
                 );
             }
         }
@@ -73,8 +74,8 @@ fn emit_tagged_unions(out: &mut String, unions: &[UnionEntry]) {
         let _ = writeln!(out, "class {}:", u.name);
         let _ = writeln!(
             out,
-            "    \"\"\"Tagged union: {} (discriminator: \\\"{}\\\")\"\"\"",
-            u.name, u.discriminator_key
+            "    \"\"\"Tagged union: {} (wire map {{0: discriminant, 1..n: fields}})\"\"\"",
+            u.name
         );
         out.push_str("    pass\n\n\n");
 
@@ -90,10 +91,10 @@ fn emit_union_variant_py(out: &mut String, union_name: &str, v: &VariantEntry) {
     let _ = writeln!(out, "class {}({}):", class_name, union_name);
     let _ = writeln!(
         out,
-        "    \"\"\"Variant {} (wire kind \\\"{}\\\")\"\"\"",
-        v.rust_name, v.wire_kind
+        "    \"\"\"Variant {} (\\\"{}\\\")\"\"\"",
+        v.rust_name, v.name
     );
-    let _ = writeln!(out, "    KIND: str = \"{}\"", v.wire_kind);
+    let _ = writeln!(out, "    DISCRIMINANT: int = {}", v.discriminant);
     if !v.fields.is_empty() {
         emit_dataclass_fields(out, &v.fields);
     }
@@ -299,11 +300,13 @@ mod tests {
             variants: vec![
                 EnumVariant {
                     rust_name: "Primary".into(),
-                    wire: "primary".into(),
+                    name: "primary".into(),
+                    number: 0,
                 },
                 EnumVariant {
                     rust_name: "Secondary".into(),
-                    wire: "secondary".into(),
+                    name: "secondary".into(),
+                    number: 1,
                 },
             ],
         }];
@@ -316,8 +319,8 @@ mod tests {
         };
         let code = generate(&manifest);
         assert!(code.contains("class ButtonVariant(Enum):"));
-        assert!(code.contains("PRIMARY = \"primary\""));
-        assert!(code.contains("SECONDARY = \"secondary\""));
+        assert!(code.contains("PRIMARY = 0\n"));
+        assert!(code.contains("SECONDARY = 1\n"));
     }
 
     #[test]

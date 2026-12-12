@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Notatki 2.0 · Mockupy</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<style>
+  body { padding-bottom: 40px; }
+  .grp { margin-bottom: 34px; }
+  .grp-title { font-size: 13px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent-2); font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .grp-title .ln { flex: 1; height: 1px; background: var(--border); margin-left: 6px; }
+  .index-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .index-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; color: inherit; display: block; transition: border-color .12s, transform .12s; }
+  .index-card:hover { border-color: var(--accent-1); transform: translateY(-2px); box-shadow: var(--shadow); }
+  .index-card .id { font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--accent-2); margin-bottom: 6px; }
+  .index-card h3 { font-size: 14px; font-weight: 800; color: var(--text); }
+  .index-card p { font-size: 12px; color: var(--text-3); line-height: 1.55; margin-top: 4px; }
+  .index-card .params { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font: 500 11px/1.6 'JetBrains Mono', ui-monospace, monospace; color: var(--text-2); overflow-wrap: anywhere; }
+  .index-card .params i { font-style: normal; color: var(--text-3); }
+  .intro .lead code { font: 500 12px 'JetBrains Mono', ui-monospace, monospace; color: var(--accent-2); white-space: nowrap; }
+  .intro .lead b { color: var(--text); }
+  .intro .rule p { font-size: 12px; }
+  @media (max-width: 900px) { .index-grid { grid-template-columns: 1fr 1fr; } .intro .rules { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) { .index-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="intro">
+  <h1>Notatki 2.0 · obszar roboczy, edytor, graf (2026-12)</h1>
+  <p class="lead">
+    Nowa aplikacja <b>Notatki</b> zaprojektowana od zera: obszar roboczy na całą wysokość okna, edytor wizualny nad markdownem z
+    paskiem narzędzi, tabelami, obrazami i dyktowaniem, graf wiedzy z tysiącami węzłów oraz wspólna wiedza z Projektami. Lista
+    w mockupach ma <b>2 431 notatek</b>, żeby filtr, paleta i przewijanie pokazywały płynność na prawdziwej skali. Każdy ekran ma
+    w nagłówku przełącznik ramki <b>Desktop / Telefon 390</b> i przełączniki scen (tylko mockup). To samo ustawia adres:
+    <code>?view=phone</code> otwiera ramkę telefonu (poza N10), <code>?reset=1</code> zapomina zapamiętany układ paneli i karty,
+    a parametry scen są wypisane na kartach poniżej.
+  </p>
+  <div class="rules">
+    <div class="rule"><h3>Zasada 1</h3><p><b>Nic, co dzieje się tylko na ekranie, nie czeka.</b> Zakładka, panel, zaznaczenie, filtr listy, paleta, przełączenie notatki: reakcja w tej samej klatce, bez sztucznych opóźnień i bez wskaźników ładowania. Rozłożone w czasie są tylko deterministyczne scenariusze (dyktowanie, odpowiedź modelu).</p></div>
+    <div class="rule"><h3>Zasada 2</h3><p><b>Cały ekran pracuje.</b> Obszar roboczy zajmuje całą przestrzeń obok paska aplikacji, bez marginesów zewnętrznych i bez przewijania strony; przewijają się tylko lista, treść notatki i panel kontekstu.</p></div>
+    <div class="rule"><h3>Zasada 3</h3><p><b>Markdown jest pod spodem, nie na wierzchu.</b> Użytkownik widzi sformatowany tekst i pasek narzędzi; źródło jest dostępne jednym przełącznikiem.</p></div>
+  </div>
+</div>
+
+<div class="screen">
+  <div class="grp">
+    <div class="grp-title">Obszar roboczy i edytor<span class="ln"></span></div>
+    <div class="index-grid">
+      <a class="index-card" href="n01-obszar-roboczy.html"><div class="id">N01</div><h3>Obszar roboczy</h3><p>Ekran referencyjny: zwijany pasek TentaFlow, drzewko z akcjami i lista 2 431 notatek (pod drzewkiem albo obok), górny pasek z kartami, także dla Szukaj i Grafu, edytor z krótkim paskiem narzędzi i panel kontekstu z powiązaniami, spisem treści, mini-grafem i właściwościami.</p><div class="params">?view=phone <i>·</i> ?reset=1</div></a>
+      <a class="index-card" href="n02-edytor.html"><div class="id">N02</div><h3>Edytor</h3><p>Działający edytor: pasek narzędzi, pasek nad zaznaczeniem, skróty markdownu, menu pod ukośnikiem, podpowiedzi notatek, tabela z uchwytami, obraz, podział źródło / podgląd i tryb czytania.</p><div class="params">?scene=formatowanie <i>|</i> tabela <i>|</i> obraz <i>|</i> menu <i>|</i> wiki-link <i>|</i> zrodlo <i>|</i> czytanie</div></a>
+      <a class="index-card" href="n03-dyktowanie.html"><div class="id">N03</div><h3>Dyktowanie</h3><p>Dok dyktowania nad notatką: hipoteza szarą kursywą w miejscu wstawiania, zatwierdzone zdania, komendy głosowe i brak zgody na mikrofon. Stały scenariusz, bez mikrofonu.</p><div class="params">?scene=slucha <i>|</i> rozpoznaje <i>|</i> komenda <i>|</i> pauza <i>|</i> brak <i>· bez parametru scenariusz gra od początku</i></div></a>
+    </div>
+  </div>
+  <div class="grp">
+    <div class="grp-title">Graf i wyszukiwanie<span class="ln"></span></div>
+    <div class="index-grid">
+      <a class="index-card" href="n04-graf.html"><div class="id">N04</div><h3>Graf</h3><p>Karta Graf: płótno WebGL2 z 3 000 węzłów i 9 000 krawędzi: układ liczony w workerze i zapamiętany, wyszukiwanie z dolotem kamery, warstwy, oś czasu, sąsiedztwo zaznaczenia i mosty do projektów.</p><div class="params">?n=1000 <i>|</i> 3000 <i>|</i> 10000 <i>|</i> 20000 <i>·</i> ?seed=N <i>·</i> ?fresh=1 <i>·</i> ?nogl=1</div></a>
+      <a class="index-card" href="n05-szukaj.html"><div class="id">N05</div><h3>Paleta i wyszukiwanie</h3><p>Karta Szukaj: tytuły i tagi odpowiadają przy każdym znaku, pełne wyszukiwanie i odpowiedź z notatek z przypisami ruszają po Enter. Druga scena: paleta nad edytorem.</p><div class="params">?scene=szukaj <i>|</i> paleta</div></a>
+      <a class="index-card" href="shared/graf-harness.html"><div class="id">Test silnika</div><h3>Stanowisko testowe grafu</h3><p>Strona testowa silnika <span class="mono">shared/graf.js</span>: przełącznik skali, czas klatki, wyszukiwanie i filtry. Narzędzie do pomiarów, nie ekran produktu.</p><div class="params">shared/graf-harness.html</div></a>
+    </div>
+  </div>
+  <div class="grp">
+    <div class="grp-title">Współpraca i projekty<span class="ln"></span></div>
+    <div class="index-grid">
+      <a class="index-card" href="n06-udostepnianie.html"><div class="id">N06</div><h3>Udostępnianie</h3><p>Okno udostępniania osobom, grupom i projektowi z rolami Odczyt / Edycja, widok „Udostępnione mi” (otwierany z Widoków): udostępniona notatka jest tam od razu, ze znacznikiem „Nowe” i informacją, kto jest teraz w notatce, oraz cudza notatka edytowana razem na żywo: obecność, kursor autora i pisanie w tym samym czasie.</p><div class="params">?scene=okno <i>|</i> dla-mnie <i>|</i> cudza</div></a>
+      <a class="index-card" href="n07-projekt.html"><div class="id">N07</div><h3>Projekt</h3><p>Podpięcie notatki do projektu i osobno udostępnienie członkom, zakładka Projekt z mostami do wiedzy projektu, połączenie dwóch grafów, widok spoza projektu i instalacja bez addonu Projekty.</p><div class="params">?scene=podepnij <i>|</i> mosty <i>|</i> graf <i>|</i> spoza <i>|</i> bez-addonu</div></a>
+      <a class="index-card" href="n08-historia.html"><div class="id">N08</div><h3>Historia i wspólna edycja</h3><p>Oś wersji z porównaniem, przywracaniem, nazywaniem punktów („Oznacz wersję”) i oznaczeniem, kto co napisał, oraz wspólna edycja na żywo: kilka osób pisze jednocześnie w jednej notatce, każda w swoim kolorze, a po zerwaniu połączenia niewysłane zmiany scalają się same.</p><div class="params">?scene=historia <i>|</i> razem</div></a>
+    </div>
+  </div>
+  <div class="grp">
+    <div class="grp-title">Stany i telefon<span class="ln"></span></div>
+    <div class="index-grid">
+      <a class="index-card" href="n09-stany.html"><div class="id">N09</div><h3>Stany</h3><p>Sześć stanów jednego obszaru roboczego: pusty start, import plików .md albo sejfu Obsidiana, praca offline (zmiany czekają tylko w pamięci karty, zamknięcie karty ostrzega), indeksowanie po dużym wklejeniu, brak modelu i kosz (otwierany z Widoków).</p><div class="params">?scene=pusty <i>|</i> import <i>|</i> offline <i>|</i> indeksowanie <i>|</i> brak-modelu <i>|</i> kosz</div></a>
+      <a class="index-card" href="n10-telefon.html"><div class="id">N10</div><h3>Telefon</h3><p>Cztery ramki 390 × 844, każda to działający obszar roboczy w innym stanie: lista, edytor z paskiem narzędzi nad klawiaturą, graf i paleta. Dolny pasek ma pięć pozycji.</p><div class="params"><i>bez parametrów: cztery stałe ramki</i></div></a>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

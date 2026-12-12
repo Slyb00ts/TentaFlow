@@ -8,9 +8,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using TentaFlow.Sdk;
 using TentaFlow.Sdk.Components;
+using WireValue = TentaFlow.Sdk.Components.Value;
 
 namespace HelloDotnet;
 
@@ -31,7 +31,7 @@ internal sealed class HelloAddon : AddonBase
         Log.Info("hello-dotnet addon started (.NET NativeAOT-LLVM, wasm32-wasip1)");
     }
 
-    public override void OnPanelOpen(string panelId, ulong epoch)
+    public override void OnPanelOpen(string panelId, ulong epoch, PanelOpenContext? context)
     {
         if (panelId != PanelId)
         {
@@ -41,66 +41,33 @@ internal sealed class HelloAddon : AddonBase
         SendContent(epoch);
     }
 
-    public override string OnRequest(string requestJson)
+    public override WireValue OnRequest(ToolRequest request) => request.Tool switch
     {
-        using var doc = JsonDocument.Parse(requestJson);
-        var root = doc.RootElement;
-        string tool = root.TryGetProperty("tool", out var t) ? t.GetString() ?? "" : "";
-        var params_ = root.TryGetProperty("params", out var p) ? p : default;
+        "echo" => HandleEcho(request),
+        "test_storage" => HandleStorage(request),
+        _ => WireValue.MapOf(("ok", WireValue.Bool(false)), ("error", WireValue.Text("unknown tool"))),
+    };
 
-        return tool switch
-        {
-            "echo" => HandleEcho(params_),
-            "test_storage" => HandleStorage(params_),
-            _ => "{\"ok\":false,\"error\":\"unknown tool\"}",
-        };
-    }
+    private static string TextParam(ToolRequest request, string name, string fallback) =>
+        request.Param(name) is { Kind: WireValue.ValueKind.Text } v ? v.AsText : fallback;
 
-    private static string HandleEcho(JsonElement params_)
+    private static WireValue HandleEcho(ToolRequest request) =>
+        Ok(WireValue.MapOf(("echo", WireValue.Text(TextParam(request, "text", "")))));
+
+    private static WireValue HandleStorage(ToolRequest request)
     {
-        string text = params_.ValueKind == JsonValueKind.Object
-            && params_.TryGetProperty("text", out var t)
-            ? t.GetString() ?? ""
-            : "";
-        using var stream = new System.IO.MemoryStream();
-        using (var jw = new Utf8JsonWriter(stream))
-        {
-            jw.WriteStartObject();
-            jw.WriteBoolean("ok", true);
-            jw.WriteStartObject("data");
-            jw.WriteString("echo", text);
-            jw.WriteEndObject();
-            jw.WriteEndObject();
-        }
-        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
-    }
-
-    private static string HandleStorage(JsonElement params_)
-    {
-        string key = params_.ValueKind == JsonValueKind.Object
-            && params_.TryGetProperty("key", out var k)
-            ? k.GetString() ?? "k"
-            : "k";
-        string value = params_.ValueKind == JsonValueKind.Object
-            && params_.TryGetProperty("value", out var v)
-            ? v.GetString() ?? ""
-            : "";
+        string key = TextParam(request, "key", "k");
+        string value = TextParam(request, "value", "");
         Storage.Set(key, value);
         string? readBack = Storage.Get(key);
-        using var stream = new System.IO.MemoryStream();
-        using (var jw = new Utf8JsonWriter(stream))
-        {
-            jw.WriteStartObject();
-            jw.WriteBoolean("ok", true);
-            jw.WriteStartObject("data");
-            jw.WriteString("written", value);
-            jw.WriteString("read", readBack);
-            jw.WriteBoolean("match", readBack == value);
-            jw.WriteEndObject();
-            jw.WriteEndObject();
-        }
-        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        return Ok(WireValue.MapOf(
+            ("written", WireValue.Text(value)),
+            ("read", readBack is null ? WireValue.Null() : WireValue.Text(readBack)),
+            ("match", WireValue.Bool(readBack == value))));
     }
+
+    private static WireValue Ok(WireValue data) =>
+        WireValue.MapOf(("ok", WireValue.Bool(true)), ("data", data));
 
     private void SendShell(ulong epoch)
     {

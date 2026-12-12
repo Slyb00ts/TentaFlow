@@ -304,7 +304,23 @@ mod serde_array64 {
 // which core migration 217 rewrites on every node. A v32 peer would keep
 // sending rows with the old names into a fleet whose engine no longer knows
 // them, so the bump refuses it at connect.
-pub const SCHEMA_VERSION: u16 = 33;
+//
+// v34: every byte field of this crate travels as a CBOR byte string (major
+// type 2) instead of an array of integers. A `Vec<u8>` field carries
+// `serde_bytes`; a list of byte vectors is `Vec<serde_bytes::ByteBuf>`
+// (`MeshSyncAckPayload.operation_ids`, `audio_samples`, `ImageResult.images`)
+// and `MeshMessage::TrustedKeysSync.keys` is `(String, ByteBuf)`. Covered are
+// mesh commands and responses (`ForwardRequest`, `CodeStudioOp`, `AppRouteOp`,
+// Sync Ledger `op_id`/`operation`/`signature` and ACKs, storage proxy, HMAC key
+// sync), the teams-bot sidecar payloads in `types.rs` and the browser's
+// `UiChannelCbor`. v33 shipped
+// in v0.6.0-beta, so node-to-node bytes of a released contract change. ciborium
+// 0.2.2 happens to read a byte string into a plain `Vec<u8>` and serde_bytes
+// reads an array, but that is library behaviour, not a contract, and it does not
+// survive serde's buffered `Content` path (tagged/untagged/flatten), so a mixed
+// fleet is refused at connect. The UI v1 integer-key work (cbor-int step 1)
+// ships under this same 34 and does not bump again.
+pub const SCHEMA_VERSION: u16 = 34;
 
 // =============================================================================
 // Message kind discriminants

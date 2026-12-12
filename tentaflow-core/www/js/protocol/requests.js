@@ -503,7 +503,6 @@ export const requests = {
   encodeRoleCatalogGetBySlugRequest: (slug) => encode('RoleCatalogBody', 'GetBySlugRequest', { slug }),
   encodeRoleCatalogListLocalesRequest: () => encode('RoleCatalogBody', 'ListLocalesRequest', {}),
   encodeRoleCatalogDeactivateRequest: (id) => encode('RoleCatalogBody', 'DeactivateRequest', { id }),
-  encodeUiChannelCbor: (cborBytes) => encodeBlobs('', 'UiChannelCbor', { $bytes: 0 }, [cborBytes]),
   encodeRobotsListRequest: () => encode('RobotsBody', 'ListRequest', {}),
   encodeRobotControlRequest: (robotId, kind, vx, vy, vyaw, p1, p2, p3, p4) => encode('RobotsBody', 'ControlRequest', { robot_id: robotId, action: { kind, vx, vy, vyaw, p1, p2, p3, p4 } }),
   encodeRobotCameraShareRequest: (robotId, cameraId) => encode('RobotsBody', 'CameraShareRequest', { robot_id: robotId, camera_id: cameraId }),

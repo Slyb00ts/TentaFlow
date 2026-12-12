@@ -388,6 +388,13 @@ Model aliases (`core.model_alias`) are keyed by NAME, never by the local `id`; e
 (`model_alias_owners.owner_type = 'addon'`) is node-local: not captured, never overwritten or deleted by a
 peer. A platform-seeded alias (`db::seed::is_platform_seeded_alias`) replicates its binding but never its
 removal. `backfill_model_alias_captures` (startup, marker-guarded) seeds the ledger from pre-existing rows.
+Addon SQL writes replay per author in `node_seq` order (authors interleaved by HLC), never by partition hash.
+A write parked `schema_pending` (replica lacks the table/column) holds back that author's later writes; a
+write deferred as an ordering gap (missing row) does not. Writes to `__tentaflow_*` are refused by the
+SQLite authorizer, also from triggers.
+Every write to identity or RBAC (IAM dispatch, sync materializer, baseline import, SSO) must refresh the
+`PermissionChecker` AFTER the write lock is released (`refresh_all` reads on its own connection); refreshes
+are serialized and sync refreshes once per drain. Without it a new admin is refused until the 5-minute reload.
 
 ## Mesh
 
@@ -496,10 +503,111 @@ idempotent, and an `Err` from a hook reaches the wizard as `failed`. Step ids, f
 key shapes are validated at manifest load; `bundled.rs` tests check the hook and that every key exists in all five locales.
 
 Notable bundled addons: `eureka`, `company-lookup`, `contacts` (CRM source of truth), `memory`,
-`embeddings-chunker`, `notes` (note graph in its own SQLite + zvec namespaces, vector deletes
-through a durable `vector_outbox`, hybrid RRF search), `deep-research` (thin facade over the web-research service).
-Protocol `SCHEMA_VERSION` 33 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
+`embeddings-chunker`, `notes` (`workspace` layout on the `notes` collection: tabs, folders,
+trash with 30-day retention and purge tombstones, `[[wiki-links]]` resolved per reader, FTS5
+word search; tags, links, FTS and feed clock are node-local tables kept by triggers; old note
+graph and hybrid RRF search stay as modes), `deep-research` (thin facade over the web-research service).
+Every host fn and export payload is CBOR with uint keys and `wire_enum!` numbers (types in
+`tentaflow-sdk-spec/src/protocol/`, no JSON or TOML mode). `on_request` takes `ToolRequest
+{0: tool, 1: params (CborMap), 2: user_id, 3?: idempotency_key}` and replies one CBOR `Value`;
+`on_event` takes `EventDelivery`. Free-form content (tool/action params, event payloads, schemas,
+flow input/result) is `Value`/`CborMap`; Core converts it to JSON only at its own boundary
+(`protocol/value_json.rs`) and flow input/result to TOML in `host_functions/flow.rs`, refusing what
+the target cannot hold instead of coercing. Captured SQL write params still reach the Sync Ledger in the `{"$bytes"}` JSON form, so a
+non-finite REAL is refused on both the local and the storage-proxy path. `[[local_table]]` tables are
+never captured; one statement writing local and replicated tables is refused (`mixed_local_replicated`).
+Protocol `SCHEMA_VERSION` 34 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
+
+### Addon UI channel
+
+Spec: `docs/ADDON_BINARY_PROTOCOL_v1.md` §4.3, §6.4, §6.5, §6.9, §8.2, §8.3, §10.3-§10.9. Code: `dispatch/ui_channel.rs`,
+`dispatch/ui_lanes.rs`, `addon/ui_session.rs`, `addon/ui_stream.rs`, `addon/host_functions/ui.rs`,
+`addon/background/jobs.rs`, `www/js/sdk-runtime/ui-freshness.js`.
+- **Wire.** Structs and unions are uint-keyed maps; a union is `{0: discriminant, 1..n: variant fields}` (tuple
+  payload at key 1, unit variant `{0: d}`, absent optional = no key, explicit null refused, key 0 first, keys
+  strictly increasing, unknown keys refused) via `protocol/wire_union.rs` + `wire_union_meta!`. Unit enums are
+  uints (`wire_enum!`); `PathSegment` is a bare tstr/uint; `HandlerMap` keys are `EventKind` numbers. Text stays
+  only in free-form maps (`CborMap` params, i18n tables, form field id maps), state `Value`s and `BindRef`
+  literals - no map mixes uint and tstr keys. Every number is pinned in `tentaflow-sdk-spec/wire-numbers.lock`:
+  append-only, never renumbered or reused, a removed entry stays with ` reserved`. Golden vectors
+  (`TentaFlow.Sdk.Tests/golden/vectors.txt`, shared by Rust, C# and `ui-golden-vectors.test.js`) are regenerated
+  with `TENTAFLOW_PRINT_DOTNET_GOLDEN=1`, never edited by hand. The wasm codec (`tentaflow-protocol-wasm/src/ui_plan.rs`)
+  projects numbers back to names (`kind`, enum names), so the JS runtime only ever sees names. ABI gate: every
+  addon exports `tentaflow_wire_rev() -> i32` = `ADDON_WIRE_REV` (`tentaflow-sdk-spec/src/lib.rs`, bump rule beside
+  it; Rust SDK `#[no_mangle]`, C# `AddonRuntime.cs` via generated `AddonWire.Rev`). Bump it for a changed encoding
+  of an existing item in EITHER direction and for a new key, variant or discriminant in anything Core sends and an
+  addon decodes (`ActionStatus`, `ResumeStatus`, host-function replies); only an addon-to-Core addition old addons
+  never send, or a new host function, needs no bump. Core checks it on enable (before the flag is written; any other
+  boot error refuses enable too), on EVERY instance start, and before boot / sync reconcile registers tools and
+  blocks (refusal recorded as `__node_status/<node>` = `wire_rev_refused`). Missing, different, a trapping getter or
+  imports that do not link (the revision is then read with unknown imports as traps) = `AddonWireRevRefused`, no
+  start, dashboard text `addon_wire_rev.{missing,mismatch}`. `tentaflow-core/build.rs` fails when a bundled addon
+  lacks the export.
+- **Lanes.** Every browser call (`Action`, `PanelOpen`) runs on the lane of (addon, user, panel), one worker at a
+  time, shared by all the user's tabs. `ActionLane` is `serial` (default), `latest` or `stream`, declared on the
+  handler or on a component's `lane` field; the declaration read last wins. An admitted `latest`/`stream` call
+  supersedes queued and running calls of the SAME action from the SAME connection: the running one gets
+  `ABI_ERR_OPERATION` from `ui_render_cbor`, both get an ack with `ActionSuperseded` (0x1207). Caps: 16 queued per
+  lane, 32 lanes and 16 open panels per connection. A full lane answers `rate_limited` at once and never blocks.
+- **Hard action deadline.** `serial`/`latest` 2 s (`UI_HANDLER_BUDGET`), `stream` 120 s (`STREAM_ACTION_DEADLINE`).
+  Desktop cuts an overrunning action with an epoch trap: ack `Error` + `AddonTimeout` (0x1F03), the trapped
+  instance is never pooled again. A blocking host call (HTTP, LLM, SQL, sleep) is NOT interrupted. `PanelOpen` has
+  no hard limit; mobile (wasmi) only measures. Long work goes to a user-scoped job (`job_start_v1`: runs as the
+  calling user off the panel lane, `JOB_DEADLINE` 10 min, 1 running per user / 2 per addon) or a Core-owned stream.
+- **Host-only completions.** Stream and job `on_complete` actions run only from Core, with
+  `__host_completion: true`; a handler trusting `text`/`citations`/`result` must check it. Core strips every `__`
+  key from browser params except `__ui` / `__ui.<path>` (`is_host_reserved_param`), and a browser Action naming a
+  live completion id (`HostCompletions`) is refused `UnknownAction`. A completion id must never be a declared action.
+- **Ordered outbox.** Everything to the browser goes through the connection's `UiOutbox` (`UiChannelEnvelope`);
+  `msg_id` is assigned on send, so it is continuous. The host sends `ActionAck` only after the call's messages,
+  on the same queue. On overflow (1024) the backlog is dropped and exactly one `PanelReset` per open panel is sent;
+  queued acks and panel errors survive. The browser resyncs (PanelClose + PanelOpen) on a gap, PatchRejected or
+  PanelReset. Actions are never replayed, except a debounced action that was never sent: it is held
+  across a resync or disconnect (newest edit per handler, with the `include_state` values of its
+  trigger) and sent once under the new epoch, and a toast (`addon.edit_held`, once per hold) tells
+  the user. A panel being left (teardown, unloading page) holds nothing: an edit it cannot send,
+  or one held before, is dropped with an `addon.edit_not_saved` toast.
+- **Stamp and basis.** Only the host stamps a call (`UiCallStamp`); an addon can neither see nor forge it.
+  `basis_seq` = the request's own intent for an action / PanelOpen; for background work it is the last intent
+  the connection completed BEFORE the call started, never one that completed while it ran.
+- **Routing.** Action and PanelOpen messages go only to the stamp's connection. Background messages go to the
+  connections of the instance's fixed background user that have the panel open, or with `ui_render_cbor_to_v1`
+  to addon-named users ∩ open panels ∩ visibility (`session_sees_addon`, as in `may_open_addon`). No user or no
+  recipient means nothing is delivered; there is never a broadcast. Epochs are process-unique.
+- **PanelOpen.** Only the 5-arg `on_panel_open(panel_ptr, panel_len, epoch, ctx_ptr, ctx_len)` is called; ctx =
+  `PanelOpenContext` CBOR (locale, `collection_cursors`), Core overwrites `user_id` and the epoch.
+- **Validation.** Every shell / fragment passes `validate_shell` / `validate_tree`. Reserved roots include `__ui`
+  (written only by the browser, never by Core or an addon) and `__item` (read-only, templates only). Local
+  capabilities: `[local_capabilities] declarations`; `confirm` is on by default, `copy` needs admin approval of
+  `ui.local.copy`. Addon texts come from `i18n/<locale>.json`: all five locales mandatory for bundled addons,
+  part of `bundle_hash`, validated at install, merged table capped.
+- **Collections.** `CollectionDelta` lives outside the revision chain. Core never renumbers `seq`; it checks
+  continuity per connection and a gap resets that tab's panel (`PanelReset` `collection_gap`). The browser keeps
+  collections per (server, user, addon, panel) for the page lifetime and sends cursors on reopen/resync.
+  The receiver state is `DeltaCursor {seq, resetting, reported}`: a delta applies when `base_seq <= seq < d.seq`
+  (overlapping windows of several senders are fine), `d.seq <= seq` is AlreadyHeld, during a chunked reset
+  only `base_seq == seq` continues, the first reset after PanelOpen always applies. The rule is mirrored in
+  Core `ui_session.rs`, C# `Collections.cs` and browser `collection-store.js` - change all three together.
+- **Revisions are Core's.** The host assigns state revisions per recipient; addons send 0/0. State messages
+  before the panel's shell and split (`truncated`) snapshots are refused. An addon must NEVER keep its own
+  revision or generation counter (static, KV or blob): pooled instances and several tabs make it wrong.
+- **Panel streams are Core's.** After `ui_stream_bind_llm_v1` Core owns the LLM stream: it coalesces,
+  optionally filters citations, caps and writes the panel state, and ends it with the panel/connection/addon. The addon does not
+  pull a bound stream. A stream an addon starts carries the same addon identity and flow scope as the blocking
+  path (`routing::apply_caller_scope`); flow citations reach the completion; a finished flow step counts as
+  liveness only before the first token; 180 s total. Rules: `tentaflow-core/docs/ADDON_HOST_FUNCTIONS.md`.
+- **Browser.** A local action never consumes the backend intent counter, and a local touch gates only
+  SlotShow/SlotHide (never SlotContent). `__ui` persists with a flush on `pagehide`. Editing chords and AltGr
+  typing are never addon shortcuts. `[application] layout = "workspace"` hands the addon the main area.
+  Two-way binds write the store only under `__ui` and `__draft`; a bind to addon state needs an Input/Change
+  handler that carries the value. `flush_debounce` sends pending debounced actions inside its step, so the
+  rest of the sequence follows them - every Notes editor switch must start with it (test
+  `every_editor_switch_starts_with_the_flush`). A debounced save is flushed on teardown, `pagehide` and
+  `visibilitychange`, and PanelClose waits for its ack. `ShortcutDecl.in_editable` is allowed only for Mod
+  chords, Escape and F1-F12.
+- **Fuel.** `DEFAULT_FUEL_LIMIT` = 1 G per call, one constant for wasmtime and wasmi. On mobile (no epoch
+  trap) fuel is the only hard bound on a runaway call.
 
 ### Web research
 

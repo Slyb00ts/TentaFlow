@@ -171,7 +171,7 @@ test('slot re-push with a stale state_overlay keeps a pending user edit', () => 
   sm.registerSlot('s', el);
   const frag = (text) => ({ ...comp(text), tag: BOUND_TAG });
 
-  store.setLocalEdit(PATH('on'), true);
+  store.setLocalEdit(PATH('on'), true, 1);
   sm.handleSlotContent({
     slot_id: 's', fragment: frag('v1'),
     state_overlay: [{ path: PATH('on'), value: false }],
@@ -473,6 +473,44 @@ test('observer re-registers dynamic slot on replaceWith (removals before additio
   assertEq(b.children[0].textContent, 'Modal body', 'B holds the rendered content');
   assertEq(a.children.length, 0, 'stale old element A receives nothing');
 
+  sm.destroy();
+});
+
+test('a keyed reorder (insertBefore) keeps a nested dynamic slot and its content', () => {
+  setup();
+  const { sm } = makeSlotManager();
+  let observerCb = null;
+  const RealMO = globalThis.MutationObserver;
+  globalThis.MutationObserver = class extends RealMO {
+    constructor(cb) { super(cb); observerCb = cb; }
+  };
+  try {
+    sm.observe(document.body);
+  } finally {
+    globalThis.MutationObserver = RealMO;
+  }
+  const first = document.createElement('div');
+  const second = document.createElement('div');
+  const nested = document.createElement('div');
+  nested.setAttribute('data-slot-id', 'detail');
+  second.appendChild(nested);
+  document.body.append(first, second);
+  sm.registerSlot('detail', nested);
+  sm.handleSlotContent({ slot_id: 'detail', fragment: comp('Body') });
+  assertEq(nested.children.length, 1);
+
+  // The reorder moves `second` in front of `first`: the browser reports it as
+  // removed and added in one batch, and it is still in the tree afterwards.
+  document.body.insertBefore(second, first);
+  observerCb([{ addedNodes: [], removedNodes: [second] }, { addedNodes: [second], removedNodes: [] }]);
+  assert(sm.getSlotElement('detail') === nested, 'the slot stays registered on the same element');
+  assertEq(nested.children.length, 1, 'its content is not cleared');
+  assertEq(nested.textContent, 'Body');
+
+  // A real removal still unregisters it.
+  second.remove();
+  observerCb([{ addedNodes: [], removedNodes: [second] }]);
+  assertEq(sm.hasSlot('detail'), false);
   sm.destroy();
 });
 

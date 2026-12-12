@@ -26,12 +26,14 @@ import {
   subscribeBindSpec,
   readBindSpec,
   formatValue,
+  createStoreScope,
+  tagBoundEdit,
 } from './bind-resolver.js';
 import {
   SEARCHBOX_TAG, renderSearchBox,
   SCROLLCONTAINER_TAG, renderScrollContainer,
 } from './form-search-scroll-renderer.js';
-import { SPLIT_TAG, renderSplit } from './layout-containers-renderers.js';
+import { SPLIT_TAG, renderSplit, updateSplit } from './layout-containers-renderers.js';
 
 // =============================================================================
 // Public registry - per-tag rendererzy
@@ -68,6 +70,114 @@ export function lookupComponentRenderer(tag) {
 /// Eksponowane jako pomoc do testów; produkcja nigdy nie woła.
 export function _clearComponentRendererRegistry() {
   TAG_HANDLERS.clear();
+  TAG_UPDATERS.clear();
+}
+
+// =============================================================================
+// Update registry - in-place patching of an already rendered element
+// =============================================================================
+
+const TAG_UPDATERS = new Map();
+
+/// Registers `update(prev, next, el, ctx) -> boolean` for a tag. The reconciler
+/// calls it when a component kept its place (same tag, matched by id or
+/// position) but changed. Returning true means `el` now shows `next`; false
+/// asks the caller to replace the element. A tag without an updater is always
+/// replaced. `ctx` is the render context plus `rehost(component)` and
+/// `reconcileChildren(parentEl, prevChildren, nextChildren)`.
+export function registerComponentUpdater(tag, updateFn) {
+  if (!Number.isInteger(tag) || tag < 0 || tag > 0xFFFF) {
+    throw new TypeError('registerComponentUpdater: tag must be u16');
+  }
+  if (typeof updateFn !== 'function') {
+    throw new TypeError('registerComponentUpdater: updateFn must be function');
+  }
+  if (TAG_UPDATERS.has(tag)) {
+    throw new Error(
+      `registerComponentUpdater: tag 0x${tag.toString(16).padStart(4, '0')} already registered`
+    );
+  }
+  TAG_UPDATERS.set(tag, updateFn);
+}
+
+export function lookupComponentUpdater(tag) {
+  return TAG_UPDATERS.get(tag);
+}
+
+/// Updater for renderers that build their whole element from the component
+/// and honour `ctx.host`: the renderer runs again on the same element, so a
+/// web component keeps its internal DOM (the caret of a focused tf-input).
+export function rehostUpdate(_prev, next, _el, ctx) {
+  return ctx.rehost(next);
+}
+
+/// Updater for a leaf whose element is built from its fields alone: equal
+/// fields mean the element already shows `next`, since `update` itself swaps
+/// the handlers (other params) - a note switch then keeps the element. Any
+/// other change declines, and the element is rendered anew.
+export function sameFieldsUpdate(prev, next) {
+  return fieldMapEqualExcept(prev.fields, next.fields, undefined);
+}
+
+/// Updater for a component whose children live under `childKey` inside
+/// `childParent(el)`: with every other field equal the shell stays and the
+/// children are reconciled by id; a changed shell declines.
+export function childrenUpdate(childKey, childParent) {
+  return (prev, next, el, ctx) => {
+    if (typeof ctx.reconcileChildren !== 'function') return false;
+    if (!fieldMapEqualExcept(prev.fields, next.fields, childKey)) return false;
+    const parent = childParent(el);
+    const prevChildren = readField(prev.fields, childKey) ?? [];
+    const nextChildren = readField(next.fields, childKey) ?? [];
+    if (!parent || !Array.isArray(prevChildren) || !Array.isArray(nextChildren)) return false;
+    return ctx.reconcileChildren(parent, prevChildren, nextChildren);
+  };
+}
+
+/// JSON text of a decoded wire value for an equality check: an i64/u64 past
+/// 2^53 decodes to BigInt, which plain `JSON.stringify` refuses.
+export function jsonKey(value) {
+  return JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? `${v}n` : v));
+}
+
+/// A group of cleanups a renderer can drop and rebuild on update without
+/// touching the cleanups the element registered once at render time.
+export function createCleanupScope() {
+  const fns = [];
+  return {
+    add(fn) {
+      fns.push(fn);
+      return fn;
+    },
+    dispose() {
+      while (fns.length > 0) {
+        const fn = fns.pop();
+        try { fn(); } catch (e) {
+          // eslint-disable-next-line no-console
+          console.error('[component-renderer] cleanup threw:', e);
+        }
+      }
+    },
+  };
+}
+
+/// True when a `BindRef` is bound to a path the client may write without a
+/// round trip (`__ui`, `__draft`), so a renderer can keep view state locally.
+export function localBindPath(bindRef) {
+  if (!bindRef || bindRef.kind !== 'bound' || !Array.isArray(bindRef.path)) return null;
+  return isLocalPath(bindRef.path) ? bindRef.path : null;
+}
+
+const LOCAL_VIEW_ROOTS = new Set(['__ui', '__draft']);
+
+export function isLocalPath(path) {
+  return Array.isArray(path) && path.length >= 2 && path[0] != null
+    && path[0].kind === 'key' && LOCAL_VIEW_ROOTS.has(path[0].value);
+}
+
+/// The Handler a renderer runs for a client-owned write: `SetState` at `path`.
+export function localSetState(path, value) {
+  return { kind: 'local', action: { kind: 'set_state', path, value } };
 }
 
 // =============================================================================
@@ -112,13 +222,18 @@ export function _clearResponsiveStyles() {
 export class ComponentRenderer {
   /// @param {object} opts
   /// @param {StateStore} opts.store
-  /// @param {EventDispatcher} opts.eventDispatcher  - chunk 3.6 wstawi
-  ///   realny dispatcher. Tu wymagamy tylko `.emit(addonId, panelId,
-  ///   panelEpoch, eventKind, source_id, payload)` - sygnatura stub'owa
-  ///   z możliwością nadpisania w testach.
-  /// @param {string=} opts.locale - przekazywane do bind-resolver
-  ///   `formatValue`. Domyślnie pochodzi od `navigator.language`.
-  constructor({ store, eventDispatcher, locale } = {}) {
+  /// @param {EventDispatcher} opts.eventDispatcher - `.emit({...})` sends a
+  ///   backend handler's action.
+  /// @param {string=} opts.locale - passed to `formatValue`; defaults to
+  ///   `navigator.language`.
+  /// @param {function=} opts.runLocal - `(handler, eventDetail) => Promise`,
+  ///   runs a `local` or `both` handler (and inline `local_action` fields).
+  /// @param {object=} opts.collections - `get(collectionId)` -> collection
+  ///   (`subscribe`, `query`, `item`, `version`).
+  /// @param {object=} opts.i18n - `{ locale, texts }` from PanelShell.i18n.
+  /// @param {Array|Map=} opts.templates - PanelShell.templates
+  ///   (`[{ id, root }]`) or a Map id -> root Component.
+  constructor({ store, eventDispatcher, locale, runLocal, collections, i18n, templates } = {}) {
     if (!store || typeof store.subscribe !== 'function') {
       throw new TypeError('ComponentRenderer: store must be a StateStore');
     }
@@ -128,18 +243,33 @@ export class ComponentRenderer {
     if (typeof eventDispatcher.emit !== 'function') {
       throw new TypeError('ComponentRenderer: eventDispatcher.emit must be function');
     }
+    if (runLocal != null && typeof runLocal !== 'function') {
+      throw new TypeError('ComponentRenderer: runLocal must be function');
+    }
     this.store = store;
     this.eventDispatcher = eventDispatcher;
     this.locale = locale;
-    // Map<Element, Array<unsub fn>> - cleanup'y per element. `destroy`
-    // przelatuje, woła każdą funkcję i czyści mapę.
-    this._cleanups = new WeakMap();
+    this.runLocal = runLocal ?? null;
+    this.collections = collections ?? null;
+    this.i18n = i18n ?? null;
+    this.templates = toTemplateMap(templates);
+    // Renderers read through this scope: it carries the i18n table and the
+    // collections (BindRef collection references) and lets template
+    // instances answer `__item` paths without touching the store.
+    this.renderStore = createStoreScope(store, { i18n: this.i18n, collections: this.collections }).store;
+    // Element -> { own, common, handlers, store, attrs, classes }. `own` are
+    // the tag renderer's cleanups (replaced by a rehost), `common` the shell
+    // ones (a11y, visibility, handlers, BindSpec) that live as long as the
+    // element. `attrs`/`classes` are what the renderer wrote on the element,
+    // so a rehost can drop the ones the new component no longer sets.
+    this._records = new WeakMap();
   }
 
-  /// Renderuje `Component` do DOM. Zwraca root `Element`. Cleanup
-  /// subskrypcji jest powiązany z elementem - `destroy(element)` zwalnia
-  /// wszystkie powiązane handlery store'a i listenery DOM.
-  render(component) {
+  /// Renders a `Component` to DOM and returns its root `Element`.
+  /// `destroy(element)` frees every store subscription and DOM listener of
+  /// the element and its subtree. `opts.store` renders against another store
+  /// scope (a template instance).
+  render(component, opts = {}) {
     assertComponent(component, 'ComponentRenderer.render');
     const tagHandler = TAG_HANDLERS.get(component.tag);
     if (!tagHandler) {
@@ -149,34 +279,17 @@ export class ComponentRenderer {
           .padStart(4, '0')}`
       );
     }
-    const cleanups = [];
-    // Dzieci wyrenderowane przez `renderChild` mają cleanup'y przypięte do
-    // SWOICH elementów (per-element ownership), nie do `cleanups` rodzica. Gdy
-    // render rodzica rzuci PO wyrenderowaniu dziecka, lokalna pętla cleanup'ów
-    // nie tknie subskrypcji dziecka - leak. Śledzimy je tu i w catch wołamy
-    // `destroy(childEl)`, żeby zwolnić całe poddrzewo dziecka.
+    const store = opts.store ?? this.renderStore;
+    const own = [];
+    const common = [];
+    // Children rendered through `renderChild` keep their cleanups on their own
+    // elements, so when the parent throws after rendering a child, the loop
+    // below would not reach them - they are tracked here and destroyed too.
     const childElements = [];
-    const ctx = {
-      engine: this,
-      store: this.store,
-      eventDispatcher: this.eventDispatcher,
-      locale: this.locale,
-      cleanups,
-      registerCleanup: (fn) => cleanups.push(fn),
-      renderChild: (child) => {
-        // Cleanup'y dziecka ZOSTAJĄ przypięte do elementu dziecka (per-element
-        // ownership), a nie spłaszczane do rodzica. `destroy(root)` schodzi po
-        // poddrzewie DOM i zwalnia je rekurencyjnie, a reconcile może wymienić
-        // pojedyncze dziecko i zwolnić dokładnie jego subskrypcje bez tykania
-        // rodzeństwa.
-        const childEl = this.render(child);
-        childElements.push(childEl);
-        return childEl;
-      },
-      readField: (fields, key) => readField(fields, key),
-      formatValue: (value, fmt) => formatValue(value, fmt, this.locale),
-    };
+    const ctx = this._makeCtx(store, own, null, childElements);
+    const tracked = TAG_UPDATERS.has(component.tag);
     let element;
+    let writes = null;
     try {
       element = tagHandler(component, ctx);
       if (!(element instanceof globalThis.Element)) {
@@ -184,43 +297,202 @@ export class ComponentRenderer {
           `ComponentRenderer: renderer for tag 0x${component.tag.toString(16)} did not return an Element`
         );
       }
-      applyCommonAttributes(element, component, ctx);
-      applyEventHandlers(element, component, ctx);
-      applyBindings(element, component, ctx);
+      if (tracked) {
+        writes = {
+          attrs: rendererAttributes(element),
+          classes: new Set(element.classList),
+          styles: styleProperties(element),
+        };
+      }
+      const commonCtx = { ...ctx, registerCleanup: (fn) => common.push(fn), cleanups: common };
+      const visibleScope = createCleanupScope();
+      common.push(() => visibleScope.dispose());
+      commonCtx.visibleScope = visibleScope;
+      applyCommonAttributes(element, component, commonCtx);
+      // Bindings first: a `two_way` listener tags the event's bound edit,
+      // which the component's own handler for the same event then carries.
+      applyBindings(element, component, commonCtx);
+      const handlers = applyEventHandlers(element, component, commonCtx);
+      this._records.set(element, {
+        own,
+        common,
+        handlers,
+        store,
+        visibleScope: commonCtx.visibleScope,
+        attrs: writes ? writes.attrs : null,
+        classes: writes ? writes.classes : null,
+        styles: writes ? writes.styles : null,
+      });
     } catch (err) {
-      // Subskrypcje/listenery zarejestrowane przed throw'em muszą zostać
-      // zwolnione, inaczej store leak'uje callback'i nieusuniętej skróty.
-      for (const fn of cleanups) {
-        try {
-          fn();
-        } catch {}
+      for (const fn of [...own, ...common]) {
+        try { fn(); } catch {}
       }
-      // Dzieci wyrenderowane przed throw'em trzymają cleanup'y w WeakMap pod
-      // swoimi elementami - `destroy` schodzi rekurencyjnie i jest idempotentny
-      // (usuwa wpis z WeakMap), więc nie ma podwójnego zwolnienia.
-      for (const childEl of childElements) {
-        this.destroy(childEl);
-      }
+      for (const childEl of childElements) this.destroy(childEl);
       throw err;
     }
-    this._cleanups.set(element, cleanups);
     return element;
   }
 
-  /// Zwalnia subskrypcje store'a i listenery DOM przypięte do `element` ORAZ
-  /// całego jego poddrzewa DOM (cleanup'y są przypięte per-element, więc
-  /// schodzimy rekurencyjnie po dzieciach). Bezpieczne dla detached nodes.
+  /// Patches `el` (showing `prev`) toward `next` in place. Returns true when
+  /// `el` now represents `next`, false when the caller must replace it: no
+  /// updater for the tag, a changed id/a11y/bind/test_id, a changed visibility
+  /// other than the path `visible` binds (that one is rebound), a changed set
+  /// of handled events, or an updater that declined. `hooks` supplies
+  /// `reconcileChildren` for containers.
+  update(prev, next, el, hooks = {}) {
+    if (prev.tag !== next.tag) return false;
+    const updater = TAG_UPDATERS.get(next.tag);
+    const record = this._records.get(el);
+    if (!updater || !record) return false;
+    if (prev.id !== next.id) return false;
+    if (!deepEqual(prev.a11y ?? null, next.a11y ?? null)) return false;
+    const visibleChanged = !deepEqual(prev.visibility ?? null, next.visibility ?? null);
+    if (visibleChanged && !onlyVisibleDiffers(prev.visibility, next.visibility)) return false;
+    if (!deepEqual(prev.bind ?? null, next.bind ?? null)) return false;
+    if ((prev.test_id ?? null) !== (next.test_id ?? null)) return false;
+    if (!sameHandlerKinds(record.handlers, next.handlers)) return false;
+    validateFragmentTree(next, 'ComponentRenderer.update');
+
+    const childElements = [];
+    const ctx = this._makeCtx(record.store, record.own, el, childElements);
+    ctx.rehost = (component) => this._rehost(el, component, record);
+    ctx.reconcileChildren = hooks.reconcileChildren ?? null;
+    if (!updater(prev, next, el, ctx)) return false;
+    // A visibility bound to another path (a per-note flag) is rebound on the
+    // same element; the element itself stays.
+    if (visibleChanged) {
+      record.visibleScope.dispose();
+      bindVisible(el, next.visibility, record.store, record.visibleScope);
+    }
+    // Handlers are read through holders, so a new handler (other params, a
+    // local action instead of a backend one) takes effect without rebinding.
+    for (const [kind, handler] of next.handlers || []) {
+      record.handlers.get(kind).handler = handler;
+    }
+    return true;
+  }
+
+  /// Re-runs the tag renderer of `component` on `el` (renderers honour
+  /// `ctx.host`). The renderer's previous cleanups go first; attributes and
+  /// classes it wrote before but not now are removed; the shell parts
+  /// (a11y, visibility, handlers, BindSpec) stay as they are.
+  _rehost(el, component, record) {
+    const tagHandler = TAG_HANDLERS.get(component.tag);
+    for (const fn of record.own.splice(0)) {
+      try { fn(); } catch (e) {
+        // eslint-disable-next-line no-console
+        console.error('[component-renderer] cleanup threw:', e);
+      }
+    }
+    if (record.classes) {
+      for (const c of record.classes) el.classList.remove(c);
+    }
+    if (record.styles) {
+      for (const p of record.styles) el.style.removeProperty(p);
+    }
+    const classesBefore = new Set(el.classList);
+    const stylesBefore = styleProperties(el);
+    const writes = { attrs: new Set(), classes: null };
+    const ctx = this._makeCtx(record.store, record.own, el, []);
+    const result = trackWrites(el, writes, () => tagHandler(component, ctx));
+    if (result !== el) {
+      throw new Error(
+        `ComponentRenderer: renderer for tag 0x${component.tag.toString(16)} ignored ctx.host`
+      );
+    }
+    for (const name of record.attrs || []) {
+      if (!writes.attrs.has(name)) el.removeAttribute(name);
+    }
+    record.attrs = writes.attrs;
+    record.classes = new Set([...el.classList].filter((c) => !classesBefore.has(c)));
+    record.styles = new Set([...styleProperties(el)].filter((p) => !stylesBefore.has(p)));
+    return true;
+  }
+
+  _makeCtx(store, cleanups, host, childElements) {
+    const ctx = {
+      engine: this,
+      store,
+      eventDispatcher: this.eventDispatcher,
+      locale: this.locale,
+      i18n: this.i18n,
+      collections: this.collections,
+      templates: this.templates,
+      host,
+      cleanups,
+      registerCleanup: (fn) => cleanups.push(fn),
+      renderChild: (child) => {
+        // A child's cleanups stay on the child element (per-element
+        // ownership), so `destroy(root)` walks the DOM subtree and a reconcile
+        // can swap one child without touching its siblings.
+        const childEl = this.render(child, { store });
+        childElements.push(childEl);
+        return childEl;
+      },
+      renderTemplate: (templateId, item) => this.renderTemplate(templateId, item, store),
+      runLocal: (handler, detail, opts) => this.runLocalHandler(handler, detail, opts),
+      readField: (fields, key) => readField(fields, key),
+      formatValue: (value, fmt) => formatValue(value, fmt, this.locale),
+    };
+    return ctx;
+  }
+
+  /// Instantiates template `templateId` for `item`. Paths starting with
+  /// `__item` read from the item; `setItem(next)` updates only the subtree's
+  /// `__item` bindings. Returns `{ element, setItem, item, destroy }`.
+  renderTemplate(templateId, item, baseStore = this.renderStore) {
+    const root = this.templates.get(templateId);
+    if (!root) {
+      throw new Error(`ComponentRenderer: unknown template '${templateId}'`);
+    }
+    const scope = createStoreScope(baseStore, { item });
+    const element = this.render(root, { store: scope.store });
+    return {
+      element,
+      get item() { return scope.item; },
+      setItem: (next) => scope.setItem(next),
+      destroy: () => this.destroy(element),
+    };
+  }
+
+  /// Runs a `local` / `both` handler through the session's executor. `opts`
+  /// (`{ target, boundEdits }`) reach the backend part of a `both` handler:
+  /// the firing element's slot and the bound edits of the event. Errors are
+  /// logged: an event listener has no caller to report them to.
+  runLocalHandler(handler, detail, opts = {}) {
+    if (!this.runLocal) {
+      warnOnce('runLocal', '[component-renderer] no local action executor; local handler dropped');
+      return;
+    }
+    let result;
+    try {
+      result = this.runLocal(handler, detail ?? null, opts);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.error('[component-renderer] local action failed:', e);
+      return;
+    }
+    if (result && typeof result.catch === 'function') {
+      result.catch((e) => {
+        // eslint-disable-next-line no-console
+        console.error('[component-renderer] local action failed:', e);
+      });
+    }
+  }
+
+  /// Frees the store subscriptions and DOM listeners of `element` AND its
+  /// whole DOM subtree (cleanups are per element, so the walk recurses).
+  /// Safe for detached nodes and idempotent.
   destroy(element) {
     if (element instanceof globalThis.Element) {
-      // Najpierw dzieci - porządek nie ma znaczenia dla niezależnych
-      // subskrypcji, ale trzymamy go deterministycznie (bottom-up).
       for (const child of Array.from(element.children)) {
         this.destroy(child);
       }
     }
-    const cleanups = this._cleanups.get(element);
-    if (!cleanups) return;
-    for (const fn of cleanups) {
+    const record = this._records.get(element);
+    if (!record) return;
+    this._records.delete(element);
+    for (const fn of [...record.own, ...record.common]) {
       try {
         fn();
       } catch (e) {
@@ -228,8 +500,90 @@ export class ComponentRenderer {
         console.error('[component-renderer] cleanup threw:', e);
       }
     }
-    this._cleanups.delete(element);
   }
+}
+
+function toTemplateMap(templates) {
+  if (templates == null) return new Map();
+  if (templates instanceof Map) return templates;
+  if (!Array.isArray(templates)) {
+    throw new TypeError('ComponentRenderer: templates must be Array<{ id, root }> or Map');
+  }
+  const map = new Map();
+  for (const t of templates) {
+    if (!t || typeof t.id !== 'string' || !t.root) {
+      throw new TypeError('ComponentRenderer: template must be { id, root }');
+    }
+    map.set(t.id, t.root);
+  }
+  return map;
+}
+
+const _warned = new Set();
+function warnOnce(key, message) {
+  if (_warned.has(key)) return;
+  _warned.add(key);
+  // eslint-disable-next-line no-console
+  console.warn(message);
+}
+
+function sameHandlerKinds(holders, nextHandlers) {
+  const kinds = (nextHandlers || []).map(([kind]) => kind);
+  if (kinds.length !== holders.size) return false;
+  return kinds.every((k) => holders.has(k));
+}
+
+const ATTR_WRITERS = ['setAttribute', 'removeAttribute', 'toggleAttribute', 'setAttributeNS'];
+
+/// Runs `fn` (a renderer pass over `host`) recording the attribute names it
+/// writes on `host`. Only explicit attribute calls are recorded, so a write
+/// through a reflecting property (`el.hidden = ...`) is never removed later.
+function trackWrites(host, writes, fn) {
+  const restore = instrument(host, writes.attrs);
+  try { return fn(); } finally { restore(); }
+}
+
+/// Attribute names a fresh renderer pass left on its element. The element is
+/// not connected yet and custom element constructors may not add attributes,
+/// so every attribute present now was written by the renderer.
+function rendererAttributes(el) {
+  const out = new Set();
+  for (const name of el.getAttributeNames()) {
+    if (name !== 'class' && name !== 'style') out.add(name);
+  }
+  return out;
+}
+
+function styleProperties(el) {
+  const out = new Set();
+  const style = el.style;
+  if (!style) return out;
+  for (let i = 0; i < style.length; i++) out.add(style.item(i));
+  return out;
+}
+
+function instrument(el, attrs) {
+  const saved = [];
+  for (const name of ATTR_WRITERS) {
+    const had = Object.prototype.hasOwnProperty.call(el, name);
+    saved.push([name, had, el[name]]);
+    const proto = Object.getPrototypeOf(el);
+    const original = el[name];
+    el[name] = function (...args) {
+      const attr = name === 'setAttributeNS' ? args[1] : args[0];
+      if (typeof attr === 'string') {
+        const lower = attr.toLowerCase();
+        if (lower !== 'class' && lower !== 'style') attrs.add(lower);
+      }
+      return (had ? original : proto[name]).apply(this, args);
+    };
+  }
+  return () => {
+    for (const [name, had, value] of saved) {
+      if (had) el[name] = value;
+      else delete el[name];
+    }
+  };
 }
 
 // =============================================================================
@@ -539,34 +893,37 @@ function applyVisibility(element, visibility, ctx) {
     // aria-hidden który musi pozostać przez hidden_for_assistive.
     element.dataset.hiddenForAssistive = 'true';
   }
-  if (visibility.visible != null) {
-    // Preserve any pre-existing inline display (some renderers set
-    // inline-flex/grid directly) so showing again restores it exactly.
-    const originalDisplay = element.style.display;
-    const apply = () => {
-      const v = resolveBindRef(visibility.visible, ctx.store);
-      if (v === false) {
-        element.setAttribute('hidden', '');
-        // The bare `[hidden]` attribute (UA `display:none`) loses to any class
-        // or `:host` rule that sets `display:flex/grid/inline-flex` - which the
-        // tf-* components and stack containers all do. Force it with an inline
-        // `display:none` (inline beats class specificity) so the element is
-        // actually hidden, not just attribute-marked.
-        element.style.display = 'none';
-        // aria-hidden ustawiamy też przy visible=false, ale tylko jeśli
-        // nie był wymuszony przez hidden_for_assistive (zachowujemy go).
-        element.setAttribute('aria-hidden', 'true');
-      } else {
-        element.removeAttribute('hidden');
-        // Restore the original inline display (usually empty → CSS class wins).
-        if (element.style.display === 'none') element.style.display = originalDisplay;
-        if (!hiddenForAssistive) element.removeAttribute('aria-hidden');
-      }
-    };
-    apply();
-    const off = subscribeBindRef(visibility.visible, ctx.store, apply);
-    ctx.registerCleanup(off);
-  }
+  bindVisible(element, visibility, ctx.store, ctx.visibleScope);
+}
+
+/// Binds `visibility.visible` to the element's `hidden`; the subscription
+/// goes into `scope`, so an in-place update can rebind it to another path.
+function bindVisible(element, visibility, store, scope) {
+  if (visibility.visible == null) return;
+  const hiddenForAssistive = visibility.hidden_for_assistive === true;
+  const apply = () => {
+    const v = resolveBindRef(visibility.visible, store);
+    if (v === false) {
+      element.setAttribute('hidden', '');
+      // aria-hidden is set for visible=false too, but a forced
+      // hidden_for_assistive one is kept when it turns visible again.
+      element.setAttribute('aria-hidden', 'true');
+    } else {
+      element.removeAttribute('hidden');
+      if (!hiddenForAssistive) element.removeAttribute('aria-hidden');
+    }
+  };
+  apply();
+  scope.add(subscribeBindRef(visibility.visible, store, apply));
+}
+
+/// True when two visibilities differ only in which value `visible` binds:
+/// breakpoints and `hidden_for_assistive` shape attributes set once.
+function onlyVisibleDiffers(a, b) {
+  if (a == null || b == null || a.visible == null || b.visible == null) return false;
+  return (a.display_above_breakpoint ?? null) === (b.display_above_breakpoint ?? null)
+    && (a.display_below_breakpoint ?? null) === (b.display_below_breakpoint ?? null)
+    && (a.hidden_for_assistive === true) === (b.hidden_for_assistive === true);
 }
 
 function valueToString(v) {
@@ -585,8 +942,14 @@ function valueToBoolStr(v) {
 // Event handlers
 // =============================================================================
 
+/// Installs one listener per handled event and returns Map<EventKind,
+/// { handler }>: the listener reads the handler from its holder, so an update
+/// can swap the handler without rebinding. `local` and `both` handlers go to
+/// the local executor (it owns the optimistic part and the send of `both`);
+/// `backend` handlers go to the event dispatcher.
 function applyEventHandlers(element, component, ctx) {
-  if (!component.handlers) return;
+  const holders = new Map();
+  if (!component.handlers) return holders;
   for (const entry of component.handlers) {
     if (!Array.isArray(entry) || entry.length !== 2) {
       throw new TypeError(
@@ -599,24 +962,43 @@ function applyEventHandlers(element, component, ctx) {
         `EventKind '${eventKind}' is not in the spec whitelist (§1.6)`
       );
     }
-    // Native DOM events idą do prawdziwej nazwy zdarzenia, komponent-
-    // -specyficzne (np. row_click, files_selected) lecą jako CustomEvent
-    // o tej samej nazwie - emit'owane są przez kod konkretnego renderer'a.
+    if (holders.has(eventKind)) {
+      throw new TypeError(`Component.handlers: duplicate EventKind '${eventKind}'`);
+    }
+    const holder = { handler };
+    holders.set(eventKind, holder);
+    // Native DOM events use their real name; component-specific ones (e.g.
+    // row_click, files_selected) are CustomEvents of the same name that the
+    // tag renderer emits.
     const domEventName = NATIVE_EVENT_MAP.get(eventKind) || eventKind;
     const listener = (domEvent) => {
+      const current = holder.handler;
+      if (current && (current.kind === 'local' || current.kind === 'both')) {
+        const detail = domEvent && domEvent.detail && typeof domEvent.detail === 'object'
+          ? domEvent.detail
+          : null;
+        ctx.engine.runLocalHandler(current, detail, {
+          target: domEvent ? domEvent.target : null,
+          boundEdits: (domEvent && domEvent.__tfBoundEdits) || [],
+          // `__item` of a template row resolves against the row's scope.
+          scope: ctx.store,
+        });
+        return;
+      }
       ctx.eventDispatcher.emit({
         addon_id: ctx.store.addon_id,
         panel_id: ctx.store.panel_id,
         panel_epoch: ctx.store.panel_epoch,
         source_id: component.id,
         event_kind: eventKind,
-        handler,
+        handler: current,
         dom_event: domEvent,
       });
     };
     element.addEventListener(domEventName, listener);
     ctx.registerCleanup(() => element.removeEventListener(domEventName, listener));
   }
+  return holders;
 }
 
 /// Pełna lista wartości `EventKind` z spec'u §1.6 (`a11y.rs`). Wszystkie są
@@ -832,8 +1214,9 @@ function applyBindSpec(element, bindSpec, ctx) {
           try {
             str = safeUrlValueOrNull(str);
           } catch (e) {
+            // The rejected value comes from addon state, so it stays out of the log.
             // eslint-disable-next-line no-console
-            console.warn('[component-renderer]', e.message);
+            console.warn('[component-renderer] unsafe URL removed from attribute', safeName);
             element.removeAttribute(safeName);
             return;
           }
@@ -881,21 +1264,157 @@ function applyBindSpec(element, bindSpec, ctx) {
       return;
     }
     case 'list':
+      applyListBinding(element, bindSpec, ctx);
+      return;
     case 'two_way':
-      // List wymaga template lookup z PanelShell - chunk 3.5 (slot manager)
-      // dostarczy registry templates. TwoWay wymaga input-element-style
-      // pisania z powrotem do store'a + msg_id correlation - chunk 3.6
-      // (event dispatcher). Tutaj zamarkuj-i-trzymaj - element dostanie
-      // data-bind-list / data-bind-two-way + path attrs, a 3.5/3.6 dopnie
-      // logikę. Bez stub'ów logiki na razie - odrzucamy.
-      throw new Error(
-        `applyBindSpec: BindSpec.${bindSpec.kind} wymaga slot manager/event dispatcher (chunki 3.5/3.6)`
-      );
+      applyTwoWayBinding(element, bindSpec, ctx);
+      return;
     default:
       throw new TypeError(`applyBindSpec: unknown BindSpec.kind ${bindSpec.kind}`);
   }
 }
 
+// =============================================================================
+// BindSpec.list - one template instance per array element, keyed
+// =============================================================================
+
+/// Renders one instance of `item_template_id` per element of the array at
+/// `path`, appended after the children the tag renderer made. Instances are
+/// keyed by `key_field` (falling back to the index when the field is absent
+/// or repeats), so a changed element updates its own subtree through
+/// `setItem`, an unchanged one is left alone and order changes only move nodes.
+function applyListBinding(element, bindSpec, ctx) {
+  if (typeof bindSpec.item_template_id !== 'string' || bindSpec.item_template_id.length === 0) {
+    throw new TypeError('BindSpec.list.item_template_id must be non-empty string');
+  }
+  if (bindSpec.key_field != null && typeof bindSpec.key_field !== 'string') {
+    throw new TypeError('BindSpec.list.key_field must be string or null');
+  }
+  if (!ctx.templates.has(bindSpec.item_template_id)) {
+    throw new Error(`BindSpec.list: unknown template '${bindSpec.item_template_id}'`);
+  }
+  // key -> instance from ctx.renderTemplate
+  let instances = new Map();
+  const apply = () => {
+    const raw = readBindSpec(bindSpec, ctx.store);
+    const items = Array.isArray(raw) ? raw : [];
+    const next = new Map();
+    const order = [];
+    const seen = new Set();
+    items.forEach((item, index) => {
+      let key = `#${index}`;
+      if (bindSpec.key_field != null && item != null && typeof item === 'object') {
+        const k = item[bindSpec.key_field];
+        if ((typeof k === 'string' || typeof k === 'number') && !seen.has(`k:${k}`)) key = `k:${k}`;
+      }
+      seen.add(key);
+      let inst = instances.get(key);
+      if (inst) {
+        instances.delete(key);
+        inst.setItem(item);
+      } else {
+        inst = ctx.renderTemplate(bindSpec.item_template_id, item);
+      }
+      next.set(key, inst);
+      order.push(inst.element);
+    });
+    for (const inst of instances.values()) {
+      inst.destroy();
+      inst.element.remove();
+    }
+    instances = next;
+    // Place nodes back to front: a node already followed by the right
+    // sibling stays where it is.
+    let ref = null;
+    for (let i = order.length - 1; i >= 0; i--) {
+      const node = order[i];
+      if (node.parentNode !== element || node.nextSibling !== ref) {
+        element.insertBefore(node, ref);
+      }
+      ref = node;
+    }
+  };
+  apply();
+  ctx.registerCleanup(subscribeBindSpec(bindSpec, ctx.store, apply));
+  ctx.registerCleanup(() => {
+    for (const inst of instances.values()) inst.destroy();
+    instances = new Map();
+  });
+}
+
+// =============================================================================
+// BindSpec.two_way - a form control mirrors a state path both ways
+// =============================================================================
+
+const CHECKED_CONTROLS = new Set(['TF-CHECKBOX', 'TF-TOGGLE', 'TF-SWITCH']);
+
+const twoWayValueAdapters = new WeakMap();
+
+/// Lets a renderer whose control holds a different string than the store
+/// (Select keeps `tstr:updated` on its options for a store value `updated`)
+/// translate store values before two_way writes them to the control. Without
+/// it two_way assigns the raw store value, no option matches and the control
+/// shows nothing selected.
+export function registerTwoWayValueAdapter(element, toControlValue) {
+  twoWayValueAdapters.set(element, toControlValue);
+}
+
+/// Store -> control: the value at `path` is written to the control unless the
+/// control has focus and the store still holds what was last applied (the
+/// user is typing). Control -> store: `input`/`change` write the value; on a
+/// client-owned path (`__ui`, `__draft`) as a local SetState with no network
+/// traffic, elsewhere as a bound edit the next action of that event carries.
+function applyTwoWayBinding(element, bindSpec, ctx) {
+  const checked = CHECKED_CONTROLS.has(element.tagName);
+  // Looked up on every use: a renderer may register (or replace) its adapter
+  // after the bind was applied, e.g. when it rebuilds its options.
+  const toControl = (v) => {
+    const adapter = twoWayValueAdapters.get(element);
+    return adapter ? adapter(v) : (v == null ? '' : String(v));
+  };
+  let lastApplied;
+  const apply = () => {
+    const v = readBindSpec(bindSpec, ctx.store);
+    const focused = element === document.activeElement || element.contains(document.activeElement);
+    if (checked) {
+      const next = v === true;
+      if (focused && next === lastApplied) return;
+      lastApplied = next;
+      if (element.checked !== next) element.checked = next;
+      return;
+    }
+    const next = toControl(v);
+    if (focused && next === lastApplied) return;
+    lastApplied = next;
+    if (element.value !== next) element.value = next;
+  };
+  apply();
+  ctx.registerCleanup(subscribeBindSpec(bindSpec, ctx.store, apply));
+
+  const local = isLocalPath(bindSpec.path);
+  const onEdit = (e) => {
+    const detail = e.detail && typeof e.detail === 'object' ? e.detail : null;
+    let value;
+    if (detail && 'value' in detail) value = detail.value;
+    else if (detail && 'checked' in detail) value = detail.checked === true;
+    else value = checked ? element.checked === true : element.value;
+    if (value === undefined) return;
+    lastApplied = checked ? value === true : toControl(value);
+    if (local) {
+      ctx.engine.runLocalHandler(localSetState(bindSpec.path, value), null);
+    } else if (detail && 'value' in detail) {
+      tagBoundEdit(e, bindSpec.path);
+    }
+  };
+  element.addEventListener('input', onEdit);
+  element.addEventListener('change', onEdit);
+  ctx.registerCleanup(() => {
+    element.removeEventListener('input', onEdit);
+    element.removeEventListener('change', onEdit);
+  });
+}
+
 registerComponentRenderer(SEARCHBOX_TAG, renderSearchBox);
 registerComponentRenderer(SCROLLCONTAINER_TAG, renderScrollContainer);
 registerComponentRenderer(SPLIT_TAG, renderSplit);
+registerComponentUpdater(SPLIT_TAG, updateSplit);

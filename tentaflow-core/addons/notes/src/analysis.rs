@@ -1,8 +1,8 @@
 // =============================================================================
 // File: addons/notes/src/analysis.rs
 // Purpose: auto-graph analysis pipeline. A saved/deleted note lands in
-//          analysis_queue; the worker (opportunistic UI drain, budget 1, or the
-//          analyze_pending tool, batch 5) chunks the content, embeds chunks
+//          analysis_queue; the service tick drains it one note at a time,
+//          never a UI action. The worker chunks the content, embeds chunks
 //          into the 'notes' vector namespace, extracts entities with the
 //          notes-llm alias, links notes (semantic similarity + shared
 //          entities) and keeps the graph in its own SQLite (notes, entities,
@@ -12,33 +12,18 @@
 //          becomes an open merge_suggestion for the user.
 // =============================================================================
 
+use crate::errors::NotesError;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::{
-    alias_get, log, sql_exec, sql_query, sql_query_one, sql_transaction, state_get, state_set,
-    vector_delete, vector_search, vector_upsert, SqlValue, StateTier, VectorField,
-    VectorFieldValue, VectorFilter,
+    alias_get, embed, generate_with_options, log, sql_exec, sql_query, sql_query_one,
+    sql_transaction, state_get, state_set, vector_delete, vector_search, vector_upsert, AbiError,
+    LlmOptions, SqlRow, SqlValue, StateTier, VectorField, VectorFieldValue, VectorFilter,
 };
 
-use crate::db::{new_id, now_unix};
-
-// Raw llm_generate binding with the full ABI (model + options) - the same
-// mechanism as rag/embeddings-chunker (the host routes to the embeddings
-// service when options.task == "embedding").
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn llm_generate(
-        prompt_ptr: i32,
-        prompt_len: i32,
-        model_ptr: i32,
-        model_len: i32,
-        options_ptr: i32,
-        options_len: i32,
-        out_ptr: i32,
-        out_cap: i32,
-        out_len_ptr: i32,
-    ) -> i32;
-}
+use crate::db::{new_id, now_unix, ListRead};
 
 // Vector namespaces (must match manifest declarations).
 const NOTES_NS: &str = "notes";
@@ -69,10 +54,6 @@ fn is_transient_llm_error(err: &str) -> bool {
 /// from data, the manifest value is declarative only) - rag pattern.
 const EMBED_DIM_STATE_KEY: &str = "embed_dimensions";
 
-/// Embedding response buffer (a 2048-f32 vector as JSON is tens of KB).
-const EMBED_BUFFER_SIZE: usize = 262_144;
-/// Entity extraction response buffer.
-const EXTRACT_BUFFER_SIZE: usize = 65_536;
 
 // Chunking: ~512 tokens per chunk with overlap, 1 token ~ 4 chars.
 const CHUNK_MAX_CHARS: usize = 512 * 4;
@@ -105,6 +86,12 @@ const DEBOUNCE_SECS: i64 = 3;
 /// Poisoned entries stop retrying after this many failures (last_error stays
 /// visible in the panel); a fresh save resets the counter.
 const MAX_ATTEMPTS: i64 = 5;
+/// Wait before the first retry of a failed run; it doubles per consecutive
+/// failure up to `RETRY_BACKOFF_MAX_SECS`. A transient model outage spends no
+/// attempt, so without the wait a note behind an unreachable model would be
+/// retried on every 2 s tick for as long as the outage lasts.
+const RETRY_BACKOFF_BASE_SECS: i64 = 5;
+const RETRY_BACKOFF_MAX_SECS: i64 = 10 * 60;
 
 // Vector outbox drain batching (batch + hard iteration cap = anti-DoS).
 const OUTBOX_DRAIN_BATCH: usize = 256;
@@ -398,14 +385,12 @@ fn split_sentences(paragraph: &str) -> Vec<String> {
     let mut chars = paragraph.chars().peekable();
     while let Some(c) = chars.next() {
         current.push(c);
-        if matches!(c, '.' | '!' | '?') {
-            if chars.peek().is_none_or(|n| n.is_whitespace()) {
-                let s = current.trim().to_string();
-                if !s.is_empty() {
-                    out.push(s);
-                }
-                current.clear();
+        if matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|n| n.is_whitespace()) {
+            let s = current.trim().to_string();
+            if !s.is_empty() {
+                out.push(s);
             }
+            current.clear();
         }
     }
     let s = current.trim().to_string();
@@ -457,87 +442,21 @@ fn value_f64(v: &SqlValue) -> Option<f64> {
 // Embeddings (llm_generate task=embedding - rag / embeddings-chunker pattern)
 // =============================================================================
 
-fn llm_call(prompt: &str, model: &str, options: &JsonValue, buffer_size: usize) -> Result<String, String> {
-    let options_str =
-        serde_json::to_string(options).map_err(|e| format!("options serialization: {e}"))?;
-    let mut buffer = vec![0u8; buffer_size];
-    let mut out_len: i32 = 0;
-    let rc = unsafe {
-        llm_generate(
-            prompt.as_ptr() as i32,
-            prompt.len() as i32,
-            model.as_ptr() as i32,
-            model.len() as i32,
-            options_str.as_ptr() as i32,
-            options_str.len() as i32,
-            buffer.as_mut_ptr() as i32,
-            buffer_size as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if rc < 0 {
-        // Router/backend failure (model not resolvable, backend down) - transient
-        // from the note's perspective; defer instead of poisoning (see prefix doc).
-        return Err(format!(
-            "{LLM_UNAVAILABLE_PREFIX}llm_generate ({model}) returned error {rc}"
-        ));
-    }
-    if out_len <= 0 {
-        return Err(format!(
-            "{LLM_UNAVAILABLE_PREFIX}llm_generate ({model}) returned an empty response"
-        ));
-    }
-    Ok(String::from_utf8_lossy(&buffer[..out_len as usize]).to_string())
+/// A host-side model failure (model not resolvable, backend down) is
+/// transient from the note's perspective: it defers instead of poisoning
+/// (see `LLM_UNAVAILABLE_PREFIX`).
+fn llm_unavailable(model: &str, e: AbiError) -> String {
+    format!("{LLM_UNAVAILABLE_PREFIX}llm_generate ({model}) failed: {e}")
 }
 
-fn embed_raw(text: &str) -> Result<String, String> {
-    llm_call(
-        text,
-        EMBED_ALIAS,
-        &json!({ "task": "embedding", "adapter": "retrieval" }),
-        EMBED_BUFFER_SIZE,
-    )
-}
-
-/// Extracts the f32 vector from an embedding response (bare array or an
-/// object with embedding / vector / data[0].embedding) without dimension
-/// validation.
-pub fn parse_embedding_vector(response: &str) -> Result<Vec<f32>, String> {
-    let parsed: JsonValue = serde_json::from_str(response)
-        .map_err(|e| format!("embedding response parse: {e}"))?;
-    let arr = if let Some(a) = parsed.as_array() {
-        a.clone()
-    } else if let Some(a) = parsed
-        .get("embedding")
-        .or_else(|| parsed.get("vector"))
-        .and_then(|v| v.as_array())
-    {
-        a.clone()
-    } else if let Some(a) = parsed
-        .get("data")
-        .and_then(|d| d.as_array())
-        .and_then(|d| d.first())
-        .and_then(|f| f.get("embedding"))
-        .and_then(|v| v.as_array())
-    {
-        a.clone()
-    } else {
+fn embed_vector(text: &str) -> Result<Vec<f32>, String> {
+    let vector = embed(text, Some(EMBED_ALIAS), None).map_err(|e| llm_unavailable(EMBED_ALIAS, e))?;
+    if vector.is_empty() {
         return Err(format!(
-            "unrecognized embedding response shape: {}",
-            &response[..response.len().min(200)]
+            "{LLM_UNAVAILABLE_PREFIX}llm_generate ({EMBED_ALIAS}) returned no embedding"
         ));
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for (i, v) in arr.iter().enumerate() {
-        match v.as_f64() {
-            Some(f) => out.push(f as f32),
-            None => return Err(format!("embedding element {i} is not a number")),
-        }
     }
-    if out.is_empty() {
-        return Err("empty embedding vector".to_string());
-    }
-    Ok(out)
+    Ok(vector)
 }
 
 fn embed_dim_cached() -> Option<usize> {
@@ -556,13 +475,13 @@ fn ensure_embed_dim() -> Result<usize, String> {
     if let Some(d) = embed_dim_cached() {
         return Ok(d);
     }
-    let dim = parse_embedding_vector(&embed_raw("x")?)?.len();
+    let dim = embed_vector("x")?.len();
     let _ = state_set(EMBED_DIM_STATE_KEY, dim.to_string().as_bytes(), StateTier::Durable);
     Ok(dim)
 }
 
 fn embed_text(text: &str, expected_dim: usize) -> Result<Vec<f32>, String> {
-    let vector = parse_embedding_vector(&embed_raw(text)?)?;
+    let vector = embed_vector(text)?;
     if vector.len() != expected_dim {
         return Err(format!(
             "embedding dimension mismatch: {} (expected {expected_dim})",
@@ -588,12 +507,16 @@ fn call_extraction_llm(text: &str) -> Result<String, String> {
          Używaj TYLKO nazw występujących dosłownie w tekście. Maksymalnie 20 encji.\n\n\
          Tekst:\n{text}"
     );
-    llm_call(
+    generate_with_options(
         &prompt,
-        LLM_ALIAS,
-        &json!({ "temperature": 0.1, "max_tokens": 1024 }),
-        EXTRACT_BUFFER_SIZE,
+        Some(LLM_ALIAS),
+        LlmOptions {
+            temperature: Some(0.1),
+            max_tokens: Some(1024),
+            ..Default::default()
+        },
     )
+    .map_err(|e| llm_unavailable(LLM_ALIAS, e))
 }
 
 /// True when the alias is bound to an active, non-empty target.
@@ -668,7 +591,7 @@ pub fn query_note_vectors(vector: &[f32], k: u32) -> Result<Vec<(String, f64)>, 
             None => best.push((note_id, similarity)),
         }
     }
-    best.sort_by(|a, b| b.1.total_cmp(&a.1));
+    best.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(best)
 }
 
@@ -676,34 +599,34 @@ pub fn query_note_vectors(vector: &[f32], k: u32) -> Result<Vec<(String, f64)>, 
 // Queue
 // =============================================================================
 
-/// Durable enqueue on save/delete. INSERT OR REPLACE resets attempts -
-/// fresh content deserves fresh retries.
+/// Statement of [`enqueue`]. Pure - tested on SQLite.
+pub(crate) fn enqueue_stmt(note_id: &str, now: i64) -> (&'static str, Vec<SqlValue>) {
+    (
+        "INSERT OR REPLACE INTO analysis_queue \
+         (note_id, enqueued_at, attempts, last_error, failures, next_attempt_at) \
+         VALUES (?, ?, 0, NULL, 0, 0)",
+        vec![SqlValue::String(note_id.to_string()), SqlValue::I64(now)],
+    )
+}
+
+/// Durable enqueue on save/delete. INSERT OR REPLACE resets attempts and the
+/// retry backoff - fresh content deserves fresh retries, at once.
 pub fn enqueue(note_id: &str) {
-    let res = sql_exec(
-        "INSERT OR REPLACE INTO analysis_queue (note_id, enqueued_at, attempts, last_error) \
-         VALUES (?, ?, 0, NULL)",
-        &[
-            SqlValue::String(note_id.to_string()),
-            SqlValue::I64(now_unix()),
-        ],
-    );
+    let (sql, params) = enqueue_stmt(note_id, now_unix());
+    let res = sql_exec(sql, &params);
     if let Err(e) = res {
         log::warn(&format!("notes: analysis enqueue failed for '{note_id}': {e}"));
     }
 }
 
-/// Queue state of one note for the panel: Some((attempts, last_error)).
-pub fn queue_state(note_id: &str) -> Option<(i64, String)> {
-    let row = sql_query_one(
-        "SELECT attempts, COALESCE(last_error, '') FROM analysis_queue WHERE note_id = ?",
-        &[SqlValue::String(note_id.to_string())],
-    )
-    .ok()
-    .flatten()?;
-    Some((
-        row.first().and_then(|v| v.as_i64()).unwrap_or(0),
-        row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-    ))
+/// Queue state of one note for the panel: at most one row, its attempts.
+/// Pure - tested on SQLite.
+pub fn queue_list(note_id: &str) -> ListRead {
+    ListRead {
+        sql: "SELECT 1 AS rn, attempts FROM analysis_queue WHERE note_id = ?".into(),
+        params: vec![SqlValue::String(note_id.to_string())],
+        columns: 1,
+    }
 }
 
 /// True when the note still has retries left (drives "W kolejce analizy…").
@@ -711,44 +634,147 @@ pub fn is_pending(attempts: i64) -> bool {
     attempts < MAX_ATTEMPTS
 }
 
-/// Drains up to `budget` due notes from the queue. A note is due when its last
-/// edit is older than the debounce window and it has retries left. Returns the
-/// ids of successfully processed notes (the UI refreshes the open one).
-///
-/// Concurrency: pooled instances of different users may drain in parallel.
-/// The dequeue is conditional on the captured enqueued_at, so a save that
-/// raced the analysis re-queues the note instead of losing the update; a
-/// double analysis of the same note is idempotent (deterministic ref_ids,
-/// INSERT OR REPLACE rows, dedup-keyed outbox).
-pub fn process_queue(budget: usize) -> Vec<String> {
-    let now = now_unix();
-    let rows = match sql_query(
-        "SELECT q.note_id, q.enqueued_at, n.deleted_at, n.id IS NULL \
+/// Due queue rows, oldest first: notes whose last edit left the debounce
+/// window, that have retries left and whose retry backoff has passed.
+/// `tombstones_only` keeps just deleted or vanished notes, whose cleanup needs
+/// no model. Columns: note_id, enqueued_at, deleted_at, vanished, failures,
+/// attempts.
+/// Pure - tested on SQLite.
+fn due_queue_query(now: i64, budget: usize, tombstones_only: bool) -> (&'static str, Vec<SqlValue>) {
+    let sql = if tombstones_only {
+        "SELECT q.note_id, q.enqueued_at, n.deleted_at, n.id IS NULL, q.failures, q.attempts \
          FROM analysis_queue q LEFT JOIN notes n ON n.id = q.note_id \
-         WHERE q.attempts < ? AND (n.id IS NULL OR n.deleted_at IS NOT NULL OR n.updated_at <= ?) \
-         ORDER BY q.enqueued_at LIMIT ?",
-        &[
-            SqlValue::I64(MAX_ATTEMPTS),
-            SqlValue::I64(now - DEBOUNCE_SECS),
-            SqlValue::I64(budget as i64),
+         WHERE q.attempts < ? AND q.next_attempt_at <= ? \
+           AND (n.id IS NULL OR n.deleted_at IS NOT NULL) \
+         ORDER BY q.enqueued_at, q.note_id LIMIT ?"
+    } else {
+        "SELECT q.note_id, q.enqueued_at, n.deleted_at, n.id IS NULL, q.failures, q.attempts \
+         FROM analysis_queue q LEFT JOIN notes n ON n.id = q.note_id \
+         WHERE q.attempts < ? AND q.next_attempt_at <= ? \
+           AND (n.id IS NULL OR n.deleted_at IS NOT NULL OR n.updated_at <= ?) \
+         ORDER BY q.enqueued_at, q.note_id LIMIT ?"
+    };
+    let mut params = vec![SqlValue::I64(MAX_ATTEMPTS), SqlValue::I64(now)];
+    if !tombstones_only {
+        params.push(SqlValue::I64(now - DEBOUNCE_SECS));
+    }
+    params.push(SqlValue::I64(budget as i64));
+    (sql, params)
+}
+
+/// Wait before the next run of a note that has now failed `failures` times
+/// in a row: 5 s, 10 s, 20 s, ... capped at 10 min. Pure - unit-tested.
+pub fn retry_backoff_secs(failures: i64) -> i64 {
+    if failures <= 0 {
+        return 0;
+    }
+    let doublings = (failures - 1).min(32) as u32;
+    RETRY_BACKOFF_BASE_SECS
+        .saturating_mul(1i64 << doublings)
+        .min(RETRY_BACKOFF_MAX_SECS)
+}
+
+/// Statement recording one failed run of the queue row captured at
+/// `enqueued_at` with `attempts` / `failures_before`. `transient` (model
+/// unreachable) keeps `attempts`, any other failure spends one; both push the
+/// next run out by the backoff. Guarded by the captured enqueued_at: a save
+/// that raced the failed run re-queued the note with fresh attempts and no
+/// backoff, and the stale failure must not touch that new entry.
+///
+/// Written as an upsert whose row is named by its primary key only, with the
+/// guard in the SELECT, and with absolute values instead of `x = x + 1`: the
+/// write is replicated, and on a peer whose own queue already dropped or
+/// replaced the entry it must be a no-op, never an UPDATE matching no row
+/// (which the sync apply treats as an ordering gap and retries forever).
+/// Pure - tested on SQLite.
+fn failure_stmt(
+    note_id: &str,
+    enqueued_at: i64,
+    attempts: i64,
+    failures_before: i64,
+    transient: bool,
+    error: &str,
+    now: i64,
+) -> (&'static str, Vec<SqlValue>) {
+    let attempts = if transient { attempts } else { attempts + 1 };
+    let failures = failures_before.max(0) + 1;
+    (
+        "INSERT INTO analysis_queue \
+         (note_id, enqueued_at, attempts, last_error, failures, next_attempt_at) \
+         SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM analysis_queue \
+         WHERE note_id = ? AND enqueued_at = ?) \
+         ON CONFLICT(note_id) DO UPDATE SET attempts = excluded.attempts, \
+         last_error = excluded.last_error, failures = excluded.failures, \
+         next_attempt_at = excluded.next_attempt_at",
+        vec![
+            SqlValue::String(note_id.to_string()),
+            SqlValue::I64(enqueued_at),
+            SqlValue::I64(attempts),
+            SqlValue::String(error.chars().take(500).collect()),
+            SqlValue::I64(failures),
+            SqlValue::I64(now + retry_backoff_secs(failures)),
+            SqlValue::String(note_id.to_string()),
+            SqlValue::I64(enqueued_at),
         ],
-    ) {
-        Ok(r) => r,
+    )
+}
+
+/// Runs [`due_queue_query`]; `None` when the read failed (logged).
+fn read_due(budget: usize, tombstones_only: bool) -> Option<Vec<SqlRow>> {
+    let (sql, params) = due_queue_query(now_unix(), budget, tombstones_only);
+    match sql_query(sql, &params) {
+        Ok(rows) => Some(rows),
         Err(e) => {
             log::warn(&format!("notes: analysis queue read failed: {e}"));
-            return Vec::new();
+            None
+        }
+    }
+}
+
+/// Whether the "notes-llm unbound" deferral was already logged. The service
+/// instance lives across ticks, so this keeps a 2 s tick from repeating the
+/// same line until the admin binds the alias.
+static LLM_DEFERRAL_LOGGED: AtomicBool = AtomicBool::new(false);
+
+fn note_llm_deferral(deferred: bool) {
+    let logged = LLM_DEFERRAL_LOGGED.swap(deferred, Ordering::Relaxed);
+    if deferred && !logged {
+        log::info("notes: analysis deferred - notes-llm alias not bound (tombstones still run)");
+    }
+}
+
+/// Drains up to `budget` due notes from the queue. A note is due when its last
+/// edit is older than the debounce window and it has retries left. Called by
+/// the service tick only.
+///
+/// The dequeue is conditional on the captured enqueued_at, so a save that
+/// raced the analysis re-queues the note instead of losing the update; a
+/// repeated analysis of the same note is idempotent (deterministic ref_ids,
+/// INSERT OR REPLACE rows, dedup-keyed outbox).
+pub fn process_queue(budget: usize) {
+    let Some(due) = read_due(budget, false) else {
+        return;
+    };
+    // The tick runs every few seconds; an idle queue must cost no alias
+    // lookup and log nothing.
+    if due.is_empty() {
+        return;
+    }
+    // Live-note analysis needs the notes-llm alias (entity extraction). Without
+    // it, live notes stay queued - no attempt is spent - until the admin binds
+    // the alias, and only tombstone cleanups (no model needed) are picked, so
+    // a live note at the head of the queue cannot hold them back.
+    let rows = if llm_ready() {
+        note_llm_deferral(false);
+        due
+    } else {
+        note_llm_deferral(true);
+        match read_due(budget, true) {
+            Some(rows) => rows,
+            None => return,
         }
     };
 
-    // Live-note analysis needs the notes-llm alias (entity extraction). Without
-    // it, live notes stay queued - no attempt is spent - until the admin binds
-    // the alias; a tombstone cleanup needs no model and always runs.
-    let llm = llm_ready();
-    if !llm {
-        log::info("notes: analysis deferred - notes-llm alias not bound (tombstones still run)");
-    }
-
-    let mut processed = Vec::new();
     for row in &rows {
         let note_id = row
             .first()
@@ -758,13 +784,15 @@ pub fn process_queue(budget: usize) -> Vec<String> {
         let enqueued_at = row.get(1).and_then(|v| v.as_i64()).unwrap_or(0);
         let deleted = row.get(2).and_then(|v| v.as_i64()).is_some()
             || row.get(3).and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+        let failures = row.get(4).and_then(|v| v.as_i64()).unwrap_or(0);
+        let attempts = row.get(5).and_then(|v| v.as_i64()).unwrap_or(0);
         if note_id.is_empty() {
             continue;
         }
-        if !deleted && !llm {
-            continue;
-        }
 
+        // Links of the note before the run: a re-analysis or cleanup that
+        // drops one changes the related list of the note on the other end.
+        let linked_before = crate::links::neighbours(&note_id);
         let result = if deleted {
             cleanup_deleted_note(&note_id)
         } else {
@@ -781,44 +809,43 @@ pub fn process_queue(budget: usize) -> Vec<String> {
                         SqlValue::I64(enqueued_at),
                     ],
                 );
-                processed.push(note_id);
-            }
-            Err(e) if is_transient_llm_error(&e) => {
-                // Model host call failed (backend/router unreachable) - NOT the
-                // note's fault. Keep it queued WITHOUT spending an attempt so a
-                // cold-mesh window can't poison every note; it retries once the
-                // model becomes reachable. Mirrors the unbound-alias defer.
-                log::info(&format!(
-                    "notes: analysis of '{note_id}' deferred - model unavailable: {e}"
-                ));
-                let _ = sql_exec(
-                    "UPDATE analysis_queue SET last_error = ? \
-                     WHERE note_id = ? AND enqueued_at = ?",
-                    &[
-                        SqlValue::String(e.chars().take(500).collect()),
-                        SqlValue::String(note_id.clone()),
-                        SqlValue::I64(enqueued_at),
-                    ],
-                );
+                let mut touched = linked_before;
+                touched.extend(crate::links::neighbours(&note_id));
+                touched.push(note_id.clone());
+                crate::links::bump(&touched);
             }
             Err(e) => {
-                log::warn(&format!("notes: analysis of '{note_id}' failed: {e}"));
-                // Guarded by the captured enqueued_at: a save that raced the
-                // failed run re-queued the note with fresh attempts - the
-                // stale failure must not poison the new entry.
-                let _ = sql_exec(
-                    "UPDATE analysis_queue SET attempts = attempts + 1, last_error = ? \
-                     WHERE note_id = ? AND enqueued_at = ?",
-                    &[
-                        SqlValue::String(e.chars().take(500).collect()),
-                        SqlValue::String(note_id.clone()),
-                        SqlValue::I64(enqueued_at),
-                    ],
+                // A model host call that failed (backend/router unreachable) is
+                // NOT the note's fault: it keeps its attempts so a cold-mesh
+                // window can't poison every note. Every failure backs off.
+                let transient = is_transient_llm_error(&e);
+                let wait = retry_backoff_secs(failures + 1);
+                if transient {
+                    log::info(&format!(
+                        "notes: analysis of '{note_id}' deferred {wait} s - model unavailable: {e}"
+                    ));
+                } else {
+                    log::warn(&format!(
+                        "notes: analysis of '{note_id}' failed, retry in {wait} s: {e}"
+                    ));
+                }
+                let (sql, params) = failure_stmt(
+                    &note_id,
+                    enqueued_at,
+                    attempts,
+                    failures,
+                    transient,
+                    &e,
+                    now_unix(),
                 );
+                let _ = sql_exec(sql, &params);
+                // The last attempt turns "queued" into "failed" on the panel.
+                if !transient && !is_pending(attempts + 1) {
+                    crate::links::bump(std::slice::from_ref(&note_id));
+                }
             }
         }
     }
-    processed
 }
 
 // =============================================================================
@@ -1022,7 +1049,8 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
             if let Err(e) = scan_merge_candidates(eid, name, etype, now) {
                 // Best-effort: a failed scan must not fail the whole analysis;
                 // the entity stays unmerged and a later note can re-trigger it.
-                log::warn(&format!("notes: merge scan for '{name}' failed: {e}"));
+                // The entity id, not its name: names come from note text.
+                log::warn(&format!("notes: merge scan for entity '{eid}' failed: {e}"));
             }
         }
     }
@@ -1123,7 +1151,7 @@ fn similar_notes(note_id: &str, chunk_vectors: &[Vec<f32>]) -> Result<Vec<(Strin
             }
         }
     }
-    best.sort_by(|a, b| b.1.total_cmp(&a.1));
+    best.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     best.truncate(MAX_LINKS_PER_NOTE);
 
     // Drop targets that are deleted (their vectors may linger until cleanup).
@@ -1177,7 +1205,7 @@ fn shared_entity_links(note_id: &str) -> Result<Vec<(String, usize, String)>, St
             None => agg.push((other, 1, cid)),
         }
     }
-    agg.sort_by(|a, b| b.1.cmp(&a.1));
+    agg.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     agg.truncate(MAX_LINKS_PER_NOTE);
     Ok(agg)
 }
@@ -1443,14 +1471,15 @@ fn scan_merge_candidates(
                      (id, entity_a, entity_b, similarity, status, created_at) \
                      VALUES (?, ?, ?, ?, 'open', ?)",
                     &[
-                        SqlValue::String(new_id("msug")),
-                        SqlValue::String(a),
-                        SqlValue::String(b),
+                        SqlValue::String(new_id("msug").map_err(|e| e.to_string())?),
+                        SqlValue::String(a.clone()),
+                        SqlValue::String(b.clone()),
                         SqlValue::F64(f64::from(similarity)),
                         SqlValue::I64(now),
                     ],
                 )
                 .map_err(|e| format!("merge suggestion insert: {e}"))?;
+                crate::links::bump(&crate::links::notes_with_entities(&[a, b]));
                 return Ok(());
             }
             MergeBand::None => break,
@@ -1512,24 +1541,26 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
         return Err("merge would create a canonical pointer cycle".to_string());
     }
 
-    let merge_id = new_id("merge");
+    let merge_id = new_id("merge").map_err(|e| e.to_string())?;
+    // Path compression: aliases that pointed at `from` now point at the root.
+    // Every write names its row by key (checked above), so a replica applying
+    // it never matches zero rows on a predicate.
+    let aliases: Vec<String> = sql_query(
+        "SELECT id FROM entities WHERE canonical_id = ? ORDER BY id",
+        &[SqlValue::String(from.to_string())],
+    )
+    .map_err(|e| format!("alias read: {e}"))?
+    .iter()
+    .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
+    .collect();
 
     let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
-    stmts.push((
-        "UPDATE entities SET canonical_id = ? WHERE id = ? AND canonical_id IS NULL".to_string(),
-        vec![
-            SqlValue::String(into_root.clone()),
-            SqlValue::String(from.to_string()),
-        ],
-    ));
-    // Path compression: aliases that pointed at `from` now point at the root.
-    stmts.push((
-        "UPDATE entities SET canonical_id = ? WHERE canonical_id = ?".to_string(),
-        vec![
-            SqlValue::String(into_root.clone()),
-            SqlValue::String(from.to_string()),
-        ],
-    ));
+    for id in std::iter::once(from.to_string()).chain(aliases) {
+        stmts.push((
+            "UPDATE entities SET canonical_id = ? WHERE id = ?".to_string(),
+            vec![SqlValue::String(into_root.clone()), SqlValue::String(id)],
+        ));
+    }
     // The log records the ROOT actually merged into - undo restores exactly
     // this transition.
     stmts.push((
@@ -1550,6 +1581,10 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
         now,
     );
     run_transaction(&stmts).map_err(|e| format!("merge persist: {e}"))?;
+    crate::links::bump(&crate::links::notes_with_entities(&[
+        from.to_string(),
+        into_root.clone(),
+    ]));
     // The merge is committed and its vector delete sits in the outbox, which
     // the next drain applies; reporting the drain as a failed merge would
     // invite a retry of a merge that already happened.
@@ -1565,17 +1600,17 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
 fn load_visible_suggestion(
     ctx: &crate::db::UserCtx,
     suggestion_id: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), NotesError> {
     let row = sql_query_one(
         "SELECT entity_a, entity_b FROM merge_suggestions WHERE id = ? AND status = 'open'",
         &[SqlValue::String(suggestion_id.to_string())],
     )
-    .map_err(|e| format!("suggestion read: {e}"))?
-    .ok_or_else(|| "Sugestia nie istnieje albo została już rozstrzygnięta.".to_string())?;
+    .map_err(|e| NotesError::internal("suggestion read", e))?
+    .ok_or(NotesError::SuggestionGone)?;
     let a = row.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
     let b = row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
     if !crate::db::entity_visible(ctx, &a) || !crate::db::entity_visible(ctx, &b) {
-        return Err("Brak dostępu do encji tej sugestii.".to_string());
+        return Err(NotesError::SuggestionNoAccess);
     }
     Ok((a, b))
 }
@@ -1583,20 +1618,26 @@ fn load_visible_suggestion(
 /// Accepts an open suggestion: performs the merge (survivor chosen by
 /// reference count) and closes the suggestion. Requires visibility of both
 /// entities for the acting user.
-pub fn merge_accept(ctx: &crate::db::UserCtx, suggestion_id: &str) -> Result<(), String> {
+pub fn merge_accept(ctx: &crate::db::UserCtx, suggestion_id: &str) -> Result<(), NotesError> {
     let (a, b) = load_visible_suggestion(ctx, suggestion_id)?;
     let now = now_unix();
-    let (from, into) = merge_direction(&a, &b)?;
-    perform_merge(&from, &into, now)?;
-    decide_suggestion(suggestion_id, "accepted", &ctx.user_id, now)
+    let (from, into) = merge_direction(&a, &b).map_err(|e| NotesError::internal("merge direction", e))?;
+    perform_merge(&from, &into, now).map_err(|e| NotesError::internal("merge", e))?;
+    decide_suggestion(suggestion_id, "accepted", &ctx.user_id, now)?;
+    // The merge already bumped these notes; the closed suggestion is a second
+    // change of the same panels.
+    crate::links::bump(&crate::links::notes_with_entities(&[a, b]));
+    Ok(())
 }
 
 /// Rejects an open suggestion (same visibility guard as accept). Detection
 /// runs only for NEWLY created entity rows and entity ids are stable per
 /// (type, name), so a rejected pair is not re-suggested by later analyses.
-pub fn merge_reject(ctx: &crate::db::UserCtx, suggestion_id: &str) -> Result<(), String> {
-    let _ = load_visible_suggestion(ctx, suggestion_id)?;
-    decide_suggestion(suggestion_id, "rejected", &ctx.user_id, now_unix())
+pub fn merge_reject(ctx: &crate::db::UserCtx, suggestion_id: &str) -> Result<(), NotesError> {
+    let (a, b) = load_visible_suggestion(ctx, suggestion_id)?;
+    decide_suggestion(suggestion_id, "rejected", &ctx.user_id, now_unix())?;
+    crate::links::bump(&crate::links::notes_with_entities(&[a, b]));
+    Ok(())
 }
 
 fn decide_suggestion(
@@ -1604,10 +1645,17 @@ fn decide_suggestion(
     status: &str,
     decided_by: &str,
     now: i64,
-) -> Result<(), String> {
-    let res = sql_exec(
-        "UPDATE merge_suggestions SET status = ?, decided_at = ?, decided_by = ? \
-         WHERE id = ? AND status = 'open'",
+) -> Result<(), NotesError> {
+    let open = sql_query_one(
+        "SELECT 1 FROM merge_suggestions WHERE id = ? AND status = 'open'",
+        &[SqlValue::String(suggestion_id.to_string())],
+    )
+    .map_err(|e| NotesError::internal("suggestion read", e))?;
+    if open.is_none() {
+        return Err(NotesError::SuggestionGone);
+    }
+    sql_exec(
+        "UPDATE merge_suggestions SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
         &[
             SqlValue::String(status.to_string()),
             SqlValue::I64(now),
@@ -1615,10 +1663,7 @@ fn decide_suggestion(
             SqlValue::String(suggestion_id.to_string()),
         ],
     )
-    .map_err(|e| format!("suggestion update: {e}"))?;
-    if res.rows_affected == 0 {
-        return Err("Sugestia nie istnieje albo została już rozstrzygnięta.".to_string());
-    }
+    .map_err(|e| NotesError::internal("suggestion update", e))?;
     Ok(())
 }
 
@@ -1628,18 +1673,18 @@ fn decide_suggestion(
 /// and still pointing at `into`) back to `from`, and re-embeds the alias name
 /// vector (best-effort). Requires visibility of both entities for the
 /// acting user.
-pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String> {
+pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), NotesError> {
     let row = sql_query_one(
         "SELECT from_entity_id, into_entity_id FROM entity_merge_log \
          WHERE id = ? AND undone_at IS NULL",
         &[SqlValue::String(merge_id.to_string())],
     )
-    .map_err(|e| format!("merge log read: {e}"))?
-    .ok_or_else(|| "Scalenie nie istnieje albo zostało już cofnięte.".to_string())?;
+    .map_err(|e| NotesError::internal("merge log read", e))?
+    .ok_or(NotesError::MergeGone)?;
     let from = row.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
     let into = row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
     if !crate::db::entity_visible(ctx, &from) || !crate::db::entity_visible(ctx, &into) {
-        return Err("Brak dostępu do encji tego scalenia.".to_string());
+        return Err(NotesError::MergeNoAccess);
     }
     let now = now_unix();
 
@@ -1647,8 +1692,8 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
         "SELECT name, entity_type FROM entities WHERE id = ?",
         &[SqlValue::String(from.clone())],
     )
-    .map_err(|e| format!("entity read: {e}"))?
-    .ok_or_else(|| "Encja scalenia nie istnieje.".to_string())?;
+    .map_err(|e| NotesError::internal("entity read", e))?
+    .ok_or(NotesError::MergeEntityMissing)?;
     let from_name = from_meta.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
     let from_type = from_meta.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
 
@@ -1666,37 +1711,37 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
             SqlValue::String(into.clone()),
         ],
     )
-    .map_err(|e| format!("restored aliases read: {e}"))?
+    .map_err(|e| NotesError::internal("restored aliases read", e))?
     .iter()
     .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
     .collect();
 
-    let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
-    if !restored.is_empty() {
-        let mut params = vec![SqlValue::String(from.clone()), SqlValue::String(into.clone())];
-        params.extend(
-            restored
-                .iter()
-                .map(|id| SqlValue::String(id.clone())),
-        );
-        let ph = restored.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-        stmts.push((
-            format!(
-                "UPDATE entities SET canonical_id = ? \
-                 WHERE canonical_id = ? AND id IN ({ph})"
-            ),
-            params,
-        ));
+    // The alias must still point where this merge left it; the writes below
+    // then name their rows by key only.
+    if entity_pointer(&from)
+        .map_err(|e| NotesError::internal("entity pointer", e))?
+        .as_deref() != Some(into.as_str()) {
+        return Err(NotesError::MergeChanged);
     }
+    let mut stmts: Vec<(String, Vec<SqlValue>)> = restored
+        .iter()
+        .map(|id| {
+            (
+                "UPDATE entities SET canonical_id = ? WHERE id = ?".to_string(),
+                vec![SqlValue::String(from.clone()), SqlValue::String(id.clone())],
+            )
+        })
+        .collect();
     stmts.push((
-        "UPDATE entities SET canonical_id = NULL WHERE id = ? AND canonical_id = ?".to_string(),
-        vec![SqlValue::String(from.clone()), SqlValue::String(into.clone())],
+        "UPDATE entities SET canonical_id = NULL WHERE id = ?".to_string(),
+        vec![SqlValue::String(from.clone())],
     ));
     stmts.push((
-        "UPDATE entity_merge_log SET undone_at = ? WHERE id = ? AND undone_at IS NULL".to_string(),
+        "UPDATE entity_merge_log SET undone_at = ? WHERE id = ?".to_string(),
         vec![SqlValue::I64(now), SqlValue::String(merge_id.to_string())],
     ));
-    run_transaction(&stmts).map_err(|e| format!("undo persist: {e}"))?;
+    run_transaction(&stmts).map_err(|e| NotesError::internal("undo persist", e))?;
+    crate::links::bump(&crate::links::notes_with_entities(&[from.clone(), into.clone()]));
 
     // Name vector restore is best-effort: it only affects future candidate
     // detection, and the next scan touching this name would re-add it anyway.
@@ -1862,48 +1907,45 @@ pub struct MergeSuggestionView {
     pub similarity: f64,
 }
 
-pub fn open_suggestions_for(
-    ctx: &crate::db::UserCtx,
-    entity_ids: &[String],
-) -> Vec<MergeSuggestionView> {
-    if entity_ids.is_empty() {
-        return Vec::new();
+/// Entity rows of a suggestion or merge are shown only when the reader can
+/// see BOTH of them through readable notes of their own; checked in SQL, so
+/// the list costs one query instead of two per row.
+fn both_visible(ctx: &crate::db::UserCtx, a: &str, b: &str) -> String {
+    let visibility = crate::db::entity_visibility_sql(ctx.group_ids.len());
+    format!(
+        "EXISTS ({}) AND EXISTS ({})",
+        visibility.replace("ne.entity_id = ?", &format!("ne.entity_id = {a}")),
+        visibility.replace("ne.entity_id = ?", &format!("ne.entity_id = {b}"))
+    )
+}
+
+/// Open suggestions involving `entity_ids` the reader may see, best first.
+/// Columns: id, name a, name b, similarity. `entity_ids` must not be empty.
+/// Pure - tested on SQLite.
+pub fn suggestions_list(ctx: &crate::db::UserCtx, entity_ids: &[String]) -> ListRead {
+    let ph = crate::db::placeholders(entity_ids.len());
+    let ids = entity_ids.iter().map(|id| SqlValue::String(id.clone()));
+    let mut params: Vec<SqlValue> = ids.clone().chain(ids).collect();
+    params.extend(crate::db::acl_params(ctx));
+    params.extend(crate::db::acl_params(ctx));
+    ListRead {
+        sql: format!(
+            "SELECT * FROM (SELECT ROW_NUMBER() OVER (ORDER BY ms.similarity DESC, ms.id) AS rn, \
+                    ms.id, ea.name, eb.name, ms.similarity \
+             FROM merge_suggestions ms \
+             JOIN entities ea ON ea.id = ms.entity_a \
+             JOIN entities eb ON eb.id = ms.entity_b \
+             WHERE ms.status = 'open' AND (ms.entity_a IN ({ph}) OR ms.entity_b IN ({ph})) \
+               AND {}) WHERE rn <= 4",
+            both_visible(ctx, "ms.entity_a", "ms.entity_b")
+        ),
+        params,
+        columns: 4,
     }
-    let placeholders = entity_ids
-        .iter()
-        .map(|_| "?")
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT s.id, ea.name, eb.name, s.similarity, s.entity_a, s.entity_b \
-         FROM merge_suggestions s \
-         JOIN entities ea ON ea.id = s.entity_a \
-         JOIN entities eb ON eb.id = s.entity_b \
-         WHERE s.status = 'open' AND (s.entity_a IN ({placeholders}) \
-            OR s.entity_b IN ({placeholders})) \
-         ORDER BY s.similarity DESC LIMIT 8"
-    );
-    let mut params: Vec<SqlValue> = entity_ids
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    params.extend(entity_ids.iter().map(|id| SqlValue::String(id.clone())));
-    let rows = match sql_query(&sql, &params) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    // A suggestion (and the OTHER entity's name) is shown only when the
-    // reader can see BOTH entities through readable notes of their own.
+}
+
+pub fn suggestions_from_rows(rows: &[SqlRow]) -> Vec<MergeSuggestionView> {
     rows.iter()
-        .filter(|r| {
-            let a = r.get(4).and_then(|v| v.as_str()).unwrap_or("");
-            let b = r.get(5).and_then(|v| v.as_str()).unwrap_or("");
-            !a.is_empty()
-                && !b.is_empty()
-                && crate::db::entity_visible(ctx, a)
-                && crate::db::entity_visible(ctx, b)
-        })
-        .take(4)
         .map(|r| MergeSuggestionView {
             id: r.first().and_then(|v| v.as_str()).unwrap_or("").to_string(),
             name_a: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -1911,6 +1953,18 @@ pub fn open_suggestions_for(
             similarity: r.get(3).and_then(value_f64).unwrap_or(0.0),
         })
         .collect()
+}
+
+pub fn open_suggestions_for(
+    ctx: &crate::db::UserCtx,
+    entity_ids: &[String],
+) -> Vec<MergeSuggestionView> {
+    if entity_ids.is_empty() {
+        return Vec::new();
+    }
+    crate::db::run_list(&suggestions_list(ctx, entity_ids))
+        .map(|rows| suggestions_from_rows(&rows))
+        .unwrap_or_default()
 }
 
 /// Recent (24 h), not yet undone merge whose survivor is one of the note's
@@ -1922,46 +1976,33 @@ pub struct RecentMergeView {
     pub into_name: String,
 }
 
-pub fn recent_merges_for(
-    ctx: &crate::db::UserCtx,
-    entity_ids: &[String],
-) -> Vec<RecentMergeView> {
-    if entity_ids.is_empty() {
-        return Vec::new();
-    }
-    let placeholders = entity_ids
-        .iter()
-        .map(|_| "?")
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT m.id, ef.name, ei.name, m.from_entity_id, m.into_entity_id \
-         FROM entity_merge_log m \
-         JOIN entities ef ON ef.id = m.from_entity_id \
-         JOIN entities ei ON ei.id = m.into_entity_id \
-         WHERE m.undone_at IS NULL AND m.merged_at > ? \
-           AND m.into_entity_id IN ({placeholders}) \
-         ORDER BY m.merged_at DESC LIMIT 8"
-    );
+/// Recent merges into `entity_ids` the reader may see, newest first.
+/// Columns: merge id, from name, into name. `entity_ids` must not be empty.
+/// Pure - tested on SQLite.
+pub fn recent_merges_list(ctx: &crate::db::UserCtx, entity_ids: &[String]) -> ListRead {
     let mut params: Vec<SqlValue> = vec![SqlValue::I64(now_unix() - 86_400)];
     params.extend(entity_ids.iter().map(|id| SqlValue::String(id.clone())));
-    let rows = match sql_query(&sql, &params) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    // Same visibility rule as suggestions: both sides of the merge must be
-    // reachable through the reader's own notes, or the card (and the alias
-    // name) stays hidden.
+    params.extend(crate::db::acl_params(ctx));
+    params.extend(crate::db::acl_params(ctx));
+    ListRead {
+        sql: format!(
+            "SELECT * FROM (SELECT ROW_NUMBER() OVER (ORDER BY m.merged_at DESC, m.id) AS rn, \
+                    m.id, ef.name, ei.name \
+             FROM entity_merge_log m \
+             JOIN entities ef ON ef.id = m.from_entity_id \
+             JOIN entities ei ON ei.id = m.into_entity_id \
+             WHERE m.undone_at IS NULL AND m.merged_at > ? \
+               AND m.into_entity_id IN ({}) AND {}) WHERE rn <= 4",
+            crate::db::placeholders(entity_ids.len()),
+            both_visible(ctx, "m.from_entity_id", "m.into_entity_id")
+        ),
+        params,
+        columns: 3,
+    }
+}
+
+pub fn recent_merges_from_rows(rows: &[SqlRow]) -> Vec<RecentMergeView> {
     rows.iter()
-        .filter(|r| {
-            let from = r.get(3).and_then(|v| v.as_str()).unwrap_or("");
-            let into = r.get(4).and_then(|v| v.as_str()).unwrap_or("");
-            !from.is_empty()
-                && !into.is_empty()
-                && crate::db::entity_visible(ctx, from)
-                && crate::db::entity_visible(ctx, into)
-        })
-        .take(4)
         .map(|r| RecentMergeView {
             merge_id: r.first().and_then(|v| v.as_str()).unwrap_or("").to_string(),
             from_name: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -2052,6 +2093,114 @@ mod vector_outbox_db_tests {
         );
     }
 
+    fn due_ids(conn: &rusqlite::Connection, now: i64, budget: usize, tombstones_only: bool) -> Vec<String> {
+        let (sql, params) = due_queue_query(now, budget, tombstones_only);
+        let params: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
+        conn.prepare(sql)
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    /// One note per tick takes the oldest due row. While notes-llm is unbound
+    /// a live note at the head is skipped without being dequeued, so the
+    /// tombstone-only read is what lets a deleted note's cleanup run at all.
+    #[test]
+    fn tombstone_read_reaches_cleanups_behind_a_live_head() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for (_, sql) in migrations() {
+            conn.execute_batch(&sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO notes (id, org_id, owner_user_id, created_at, updated_at, deleted_at) VALUES
+               ('live', 'o', 'u', 1, 100, NULL),
+               ('gone', 'o', 'u', 1, 100, 150),
+               ('fresh', 'o', 'u', 1, 999, NULL);
+             INSERT INTO analysis_queue (note_id, enqueued_at, attempts) VALUES
+               ('live', 10, 0),
+               ('gone', 20, 0),
+               ('vanished', 30, 0),
+               ('fresh', 5, 0),
+               ('spent', 1, 5);",
+        )
+        .unwrap();
+        // 'fresh' is still inside the debounce window and 'spent' has no
+        // retries left; neither is ever due.
+        assert_eq!(due_ids(&conn, 1000, 1, false), vec!["live".to_string()]);
+        assert_eq!(due_ids(&conn, 1000, 10, false), vec!["live", "gone", "vanished"]);
+        assert_eq!(due_ids(&conn, 1000, 1, true), vec!["gone".to_string()]);
+        assert_eq!(due_ids(&conn, 1000, 10, true), vec!["gone", "vanished"]);
+    }
+
+    fn exec_stmt(conn: &rusqlite::Connection, (sql, params): (&str, Vec<SqlValue>)) -> usize {
+        let params: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
+        conn.execute(sql, rusqlite::params_from_iter(params)).unwrap()
+    }
+
+    /// A note whose analysis keeps failing is not picked on every tick: each
+    /// failure (a transient model outage included) pushes its next run out
+    /// by the backoff, the note behind it runs meanwhile, and an edit of the
+    /// failing note makes it due again at once.
+    #[test]
+    fn failing_note_backs_off_and_an_edit_resets_it() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for (_, sql) in migrations() {
+            conn.execute_batch(&sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO notes (id, org_id, owner_user_id, created_at, updated_at) VALUES
+               ('bad', 'o', 'u', 1, 100), ('good', 'o', 'u', 1, 100);",
+        )
+        .unwrap();
+        exec_stmt(&conn, enqueue_stmt("bad", 100));
+        exec_stmt(&conn, enqueue_stmt("good", 200));
+        let now = 1_000;
+        assert_eq!(due_ids(&conn, now, 1, false), vec!["bad".to_string()]);
+
+        // Transient outage: no attempt spent, but no retry on the next tick.
+        exec_stmt(&conn, failure_stmt("bad", 100, 0, 0, true, "llm-unavailable: x", now));
+        assert_eq!(due_ids(&conn, now + 2, 1, false), vec!["good".to_string()]);
+        assert_eq!(due_ids(&conn, now + 5, 1, false), vec!["bad".to_string()]);
+        let (attempts, failures): (i64, i64) = conn
+            .query_row(
+                "SELECT attempts, failures FROM analysis_queue WHERE note_id = 'bad'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((attempts, failures), (0, 1));
+
+        // A second failure doubles the wait.
+        exec_stmt(&conn, failure_stmt("bad", 100, 0, 1, false, "parse", now + 5));
+        assert_eq!(due_ids(&conn, now + 14, 10, false), vec!["good".to_string()]);
+        assert_eq!(due_ids(&conn, now + 15, 1, false), vec!["bad".to_string()]);
+
+        // A failure recorded for an entry an edit already replaced is void.
+        exec_stmt(&conn, enqueue_stmt("bad", now + 20));
+        assert_eq!(
+            exec_stmt(&conn, failure_stmt("bad", 100, 1, 2, false, "stale", now + 20)),
+            0
+        );
+        conn.execute("UPDATE notes SET updated_at = ? WHERE id = 'bad'", [now - 10])
+            .unwrap();
+        assert_eq!(due_ids(&conn, now + 20, 1, false), vec!["good".to_string()]);
+        assert_eq!(
+            due_ids(&conn, now + 20, 10, false),
+            vec!["good".to_string(), "bad".to_string()]
+        );
+        let (attempts, failures, next): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT attempts, failures, next_attempt_at FROM analysis_queue \
+                 WHERE note_id = 'bad'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((attempts, failures, next), (0, 0, 0));
+    }
+
     /// A re-enqueue of a pending key refreshes its payload instead of adding a
     /// second intent; once applied, the same key may queue again.
     #[test]
@@ -2092,13 +2241,13 @@ mod tests {
 
     #[test]
     fn transient_classifier_matches_host_call_failures() {
-        // The two shapes `llm_call` emits on a host-side failure both classify
+        // The two shapes a failed model host call produces both classify
         // as transient - process_queue must defer them without spending a retry.
         assert!(is_transient_llm_error(&format!(
-            "{LLM_UNAVAILABLE_PREFIX}llm_generate (notes-llm) returned error -2"
+            "{LLM_UNAVAILABLE_PREFIX}llm_generate (notes-llm) failed: operation"
         )));
         assert!(is_transient_llm_error(&format!(
-            "{LLM_UNAVAILABLE_PREFIX}llm_generate (notes-llm) returned an empty response"
+            "{LLM_UNAVAILABLE_PREFIX}llm_generate (notes-embeddings) returned no embedding"
         )));
     }
 
@@ -2457,24 +2606,5 @@ mod tests {
         assert!(entity_link_weight(2) < entity_link_weight(4));
         assert_eq!(entity_link_weight(4), entity_link_weight(40));
         assert!(entity_link_weight(40) <= 0.9);
-    }
-
-    #[test]
-    fn embedding_parser_accepts_known_shapes_and_rejects_garbage() {
-        assert_eq!(parse_embedding_vector("[0.1, 0.2]").unwrap().len(), 2);
-        assert_eq!(
-            parse_embedding_vector("{\"embedding\": [1, 2, 3]}").unwrap().len(),
-            3
-        );
-        assert_eq!(
-            parse_embedding_vector("{\"data\": [{\"embedding\": [1.5]}]}")
-                .unwrap()
-                .len(),
-            1
-        );
-        assert!(parse_embedding_vector("{\"foo\": 1}").is_err());
-        assert!(parse_embedding_vector("[]").is_err());
-        assert!(parse_embedding_vector("[\"x\"]").is_err());
-        assert!(parse_embedding_vector("nie json").is_err());
     }
 }

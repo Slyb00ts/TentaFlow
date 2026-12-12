@@ -15,6 +15,9 @@
 //       Atrybut `compact` zdejmuje 180px min-width i zweza wiersze - dla menu
 //       kotwiczonego w tabeli, gdzie panel wisi nad rekordami. Tylko dla
 //       wskaznika: zwezony wiersz jest ponizej celu dotykowego 44px.
+//       Klasa `tf-menu--inline` (menu SDK bez wyzwalacza) trzyma panel w normalnym
+//       przeplywie strony i nigdy go nie zamyka: ani klik poza nim, ani wybor
+//       pozycji, ani Escape/Tab.
 // Przyklad:
 //   <tf-menu placement="bottom-start">
 //     <tf-menu-item action="edit" icon="edit">Edytuj</tf-menu-item>
@@ -146,7 +149,7 @@ customElements.define('tf-menu-divider', TfMenuDivider);
 
 class TfMenu extends HTMLElement {
   static get observedAttributes() {
-    return ['open', 'placement', 'heading'];
+    return ['open', 'placement', 'heading', 'class'];
   }
 
   constructor() {
@@ -175,6 +178,7 @@ class TfMenu extends HTMLElement {
 
   connectedCallback() {
     if (!this._box) this._build();
+    this._syncInline();
     this._update();
     document.addEventListener('pointerdown', this._onDocClick, true);
     document.addEventListener('keydown', this._onKey);
@@ -194,6 +198,16 @@ class TfMenu extends HTMLElement {
     if (!this._box) return;
     if (name === 'open') this._update();
     if (name === 'placement' || name === 'heading') this._update();
+    if (name === 'class') this._syncInline();
+  }
+
+  // An inline menu has nothing to reopen it: once closed, its panel would be
+  // inert and hidden for good. The flag is reflected into the shadow root, where
+  // the stylesheet cannot see the host's class (`:host-context` is Chromium-only).
+  _inline() { return this.classList.contains('tf-menu--inline'); }
+
+  _syncInline() {
+    if (this._box) this._box.toggleAttribute('data-inline', this._inline());
   }
 
   open() { this.setAttribute('open', ''); }
@@ -417,7 +431,7 @@ class TfMenu extends HTMLElement {
   }
 
   _onDocClick(e) {
-    if (!this.hasAttribute('open')) return;
+    if (!this.hasAttribute('open') || this._inline()) return;
     const path = e.composedPath();
     if (path.includes(this)) return;
     // The anchor is the trigger: its own click toggles, so closing here as well
@@ -455,12 +469,13 @@ class TfMenu extends HTMLElement {
     if (e === this._openedBy) return;
     if (!this.hasAttribute('open')) return;
     if (e.key === 'Escape') {
+      if (this._inline()) return;
       e.stopPropagation();
       this.close();
       return;
     }
     if (!this.contains(document.activeElement)) return;
-    if (e.key === 'Tab') { this.close(); return; }
+    if (e.key === 'Tab') { if (!this._inline()) this.close(); return; }
     // A hidden item cannot take focus and a disabled one cannot act, so neither
     // is a stop: the arrows would otherwise end on the first of them.
     const all = [...this.querySelectorAll(':scope > tf-menu-item > .tf-menu-item')];
@@ -492,7 +507,7 @@ class TfMenu extends HTMLElement {
   }
 
   _onSelect(e) {
-    this.close();
+    if (!this._inline()) this.close();
     this.dispatchEvent(new CustomEvent('action', {
       bubbles: true,
       detail: { action: e.detail.action },

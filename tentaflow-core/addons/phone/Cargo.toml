@@ -8,3 +8,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde_json = { workspace = true, features = ["alloc"] }
+tentaflow-sdk-spec = { workspace = true, features = ["json"] }
+minicbor = { workspace = true, features = ["alloc"] }

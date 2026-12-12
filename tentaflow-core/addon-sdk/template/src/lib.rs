@@ -26,7 +26,7 @@ pub extern "C" fn on_install() -> i32 {
 }
 
 /// Wywolywane przy uruchomieniu instancji addonu.
-/// Rejestracja narzedzi, subskrypcja eventow, renderowanie UI.
+/// Rejestracja narzedzi i subskrypcja eventow.
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
     log::info("Template addon uruchomiony");
@@ -45,37 +45,6 @@ pub extern "C" fn on_start() -> i32 {
             }
         }),
     );
-
-    // Render the addon UI panel using typed primitives. `render_panel_typed`
-    // serializes the `PanelTree` straight to JSON - no intermediate
-    // `serde_json::Value` allocation versus the legacy `json!({...})` macro
-    // path (see `notes/addon-ui-perf-plan.md`).
-    use ui::legacy::LegacyComponent;
-    use ui::{PanelTree, UiComponent};
-
-    let panel = PanelTree {
-        root: vec![UiComponent::Legacy(LegacyComponent::Card {
-            title: "Template Addon".to_string(),
-            children: vec![
-                UiComponent::Legacy(LegacyComponent::Text {
-                    content: "Status: aktywny".to_string(),
-                    style: None,
-                }),
-                UiComponent::Legacy(LegacyComponent::Button {
-                    id: "greet_button".to_string(),
-                    label: "Wyślij powitanie".to_string(),
-                    action: "greet".to_string(),
-                    style: None,
-                }),
-            ],
-        })],
-        overlays: vec![],
-        navigation: None,
-    };
-
-    if let Err(e) = render_panel_typed("main", &panel) {
-        log::warn(&format!("Blad renderowania panelu UI: {}", e));
-    }
 
     0
 }
@@ -111,25 +80,18 @@ pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
 }
 
 /// Wywolywane gdy addon otrzyma event z event bus.
-/// Parametry: wskaznik i dlugosc JSON eventu w pamieci WASM.
+/// Parametry: wskaznik i dlugosc CBOR `EventDelivery` w pamieci WASM.
 #[no_mangle]
 pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
-    let event_json = tentaflow_addon_sdk::read_string(event_ptr, event_len);
-
-    // Parsuj event
-    let event: Value = match serde_json::from_str(&event_json) {
-        Ok(v) => v,
+    let event = match read_event_delivery(event_ptr, event_len) {
+        Ok(event) => event,
         Err(e) => {
-            log::error(&format!("Blad parsowania eventu: {}", e));
+            log::error(&format!("Blad dekodowania eventu: {}", e));
             return 1;
         }
     };
 
-    let event_type = event.get("event_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-
-    log::info(&format!("Otrzymano event: {}", event_type));
+    log::info(&format!("Otrzymano event: {}", event.event_type));
 
     0
 }
@@ -140,8 +102,8 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
 
 /// Glowny handler requestow z hosta - obsluguje tool calls i akcje UI.
 /// Parametry:
-/// - input_ptr/input_len: JSON requestu (tool, params, user_id)
-/// - out_ptr/out_cap: bufor na odpowiedz
+/// - input_ptr/input_len: CBOR `ToolRequest` (tool, params, user_id)
+/// - out_ptr/out_cap: bufor na odpowiedz (CBOR)
 /// - out_len_ptr: wskaznik na dlugosc odpowiedzi (4 bajty LE)
 #[no_mangle]
 pub extern "C" fn on_request(
@@ -151,31 +113,23 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = tentaflow_addon_sdk::read_string(input_ptr, input_len);
-
-    // Parsuj request
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    // Params as JSON: the tools below work with serde_json.
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error_response = json!({"error": format!("Błąd parsowania requestu: {}", e)});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error_response);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error_response);
         }
     };
-
-    let tool_name = request.get("tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let params = request.get("params")
-        .cloned()
-        .unwrap_or(json!({}));
+    let (tool_name, params) = (request.tool, request.params);
 
     // Dispatchuj po nazwie narzedzia
-    let result = match tool_name {
+    let result = match tool_name.as_str() {
         "hello" => handle_hello(&params),
         _ => json!({"error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -215,32 +169,3 @@ fn handle_hello(params: &Value) -> Value {
 // -10 = limit polaczen (max 10) przekroczony
 // -11 = polaczenie o podanym ID nie istnieje
 // -12 = blad nawiazywania polaczenia (DNS, timeout, odmowa)
-
-// =============================================================================
-// Helpery
-// =============================================================================
-
-/// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-
-    // Zapisz odpowiedz do bufora (overflow: write_string zglosi wymagany
-    // rozmiar do out_len_ptr i zwroci -1)
-    let written = tentaflow_addon_sdk::write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz");
-        return tentaflow_addon_sdk::ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-
-    // Zapisz dlugosc odpowiedzi (4 bajty little-endian)
-    let len_bytes = (written as i32).to_le_bytes();
-    let dest = unsafe {
-        std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4)
-    };
-    dest.copy_from_slice(&len_bytes);
-
-    0
-}

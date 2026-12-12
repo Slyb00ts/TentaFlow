@@ -2079,6 +2079,8 @@
     "registries": "Registries",
     "catalog": "Dienstkatalog",
     "logout": "Abmelden",
+    "sidebar_collapse": "Seitenleiste einklappen",
+    "sidebar_expand": "Seitenleiste ausklappen",
     "addons": "Addons",
     "users": "Benutzer",
     "access_keys": "Zugriff & API-Schlüssel",
@@ -4271,6 +4273,7 @@
       "node_status_ready": "Knoten bereit",
       "node_status_unsupported": "Knoten nicht unterstützt",
       "node_status_init_error": "Knoten fehlerhaft",
+      "node_status_wire_rev_refused": "Knoten, die diesen Add-on-Build ablehnen",
       "node_status_unknown": "Knoten unbekannt",
       "instances_count": "{n} {n|Instanz|Instanzen}"
     },
@@ -4456,7 +4459,13 @@
     "quick_added_toast": "„{host}“ zur Positivliste hinzugefügt"
   },
   "addon": {
-    "disabled": "Deaktiviert"
+    "disabled": "Deaktiviert",
+    "action_not_sent": "Das Panel verbindet sich neu - die Aktion wurde nicht gesendet.",
+    "edit_held": "Nicht gespeichert - wird gesendet, sobald die Verbindung wieder steht",
+    "edit_not_saved": "Die letzte Änderung wurde nicht gespeichert",
+    "action_failed": "Die Aktion ist fehlgeschlagen. Versuchen Sie es erneut.",
+    "action_time_limit": "Die Aktion dauerte zu lange und wurde abgebrochen (Fehler {code}).",
+    "action_failed_code": "Die Aktion ist fehlgeschlagen (Fehler {code}). Versuchen Sie es erneut."
   },
   "addon_toggle": {
     "enabling": "Wird aktiviert…",
@@ -4464,6 +4473,10 @@
     "success_enabled": "Addon aktiviert",
     "success_disabled": "Addon deaktiviert",
     "error": "Addon konnte nicht umgeschaltet werden"
+  },
+  "addon_wire_rev": {
+    "missing": "Dieses Add-on wurde für eine ältere TentaFlow-Version erstellt und kann hier nicht laufen: Es gibt keine Wire-Revision an (erforderlich: {expected}). Installieren Sie ein Update des Add-ons.",
+    "mismatch": "Dieses Add-on verwendet Wire-Revision {found}, dieser Knoten erfordert jedoch {expected}. Es wird nicht gestartet; installieren Sie eine für diesen Knoten erstellte Version des Add-ons."
   },
   "addon_uninstall": {
     "confirm_title": "Addon deinstallieren",
@@ -13013,10 +13026,6 @@
         "diff_now_optional": "Feld „{field}“ ist keine Pflicht mehr",
         "diff_other": "Die Änderungen gegenüber Version {version} betreffen weder die Feldliste noch die Pflichtfelder.",
         "same_as": "Der Text ist derselbe wie in Version {version}.",
-        "impact_new": "Version {version} entsteht.",
-        "impact_check": "Zuerst prüft der Server die Kompatibilität „{compat}“ mit Version {version}; eine inkompatible Version fügt er nicht hinzu.",
-        "impact_topics": "{n|Topic|Topics} {topics} {n|prüft|prüfen} Nachrichten dann nach ihr.",
-        "impact_no_topics": "Noch verwendet kein Topic dieses Muster.",
         "button": "Version hinzufügen",
         "refused": "Version {version} wurde nicht hinzugefügt.",
         "refused_withdrawn": "Das Muster wurde zurückgezogen - neue Versionen werden nicht hinzugefügt.",
@@ -19542,10 +19551,26 @@
     "bad_regex": "Ungültiger regulärer Ausdruck",
     "folded_lines": "{n} {n|Zeile|Zeilen}"
   },
+  "palette": {
+    "label": "Befehlspalette",
+    "placeholder": "Bildschirme, Apps und Befehle suchen…",
+    "results_label": "Ergebnisse",
+    "results_count": "{n} {n|Ergebnis|Ergebnisse}",
+    "empty": "Keine Treffer",
+    "loading": "Suche läuft…",
+    "error": "Suche fehlgeschlagen",
+    "hint_move": "auswählen",
+    "hint_open": "öffnen",
+    "hint_close": "schließen",
+    "section_navigation": "Gehe zu",
+    "section_commands": "Befehle",
+    "section_panel_commands": "Befehle des Panels",
+    "cmd_toggle_sidebar": "Seitenleiste ein- oder ausklappen",
+    "cmd_language": "Sprache: {lang}"
+  },
   "components": {
     "filter_chips_clear": "Filter zurücksetzen",
     "search_placeholder": "Suchen…",
-    "command_palette_empty": "Keine Treffer",
     "addon_frame_title": "Addon-Oberfläche: {addon}",
     "addon_frame_loading": "Addon wird geladen…",
     "addon_frame_no_source": "Keine Quelle für das UI-Bundle",
@@ -21032,5 +21057,18 @@
       "vis_sees_own": "eigene Regel, nach dem Erstellen festzulegen",
       "vis_title": "Wie die Brücke nach außen gesendete Daten sieht"
     }
+  },
+  "addon_perf": {
+    "title": "Addon-Aktionszeiten",
+    "subtitle": "Entwicklerpanel: Aktionsumlauf und erstes Rendern",
+    "ack": "Umlauf",
+    "render": "Bis Rendern",
+    "ack_samples": "Umlauf-Stichproben",
+    "render_samples": "Render-Stichproben",
+    "pending": "Wartet auf Rendern",
+    "reset": "Zurücksetzen",
+    "local": "Lokale Aktion",
+    "local_samples": "Proben lokaler Aktionen",
+    "first_interaction": "Erste Interaktion"
   }
 }

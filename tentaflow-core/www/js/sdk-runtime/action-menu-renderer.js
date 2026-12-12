@@ -289,13 +289,13 @@ function renderMenuButton(component, ctx) {
   trigger.addEventListener('click', onTriggerClick);
   ctx.registerCleanup(() => trigger.removeEventListener('click', onTriggerClick));
 
-  // Forward tf-menu-select to wrapper as item_click
+  // Catalog 0x0406: the "select" handler gets params { id } of the item.
   const onSelect = (e) => {
     menu.close();
     wrapper.dispatchEvent(
-      new (globalThis.CustomEvent || globalThis.Event)('item_click', {
+      new (globalThis.CustomEvent || globalThis.Event)('select', {
         bubbles: false,
-        detail: { item_id: e.detail && e.detail.action },
+        detail: { id: e.detail && e.detail.action },
       })
     );
   };
@@ -350,16 +350,24 @@ function renderMenu(component, ctx) {
   if (searchInput) {
     const onInput = () => ctrl.refreshFilter(searchInput.value);
     searchInput.addEventListener('input', onInput);
-    ctx.registerCleanup(() => searchInput.removeEventListener('input', onInput));
+    // Selecting text in the search field fires a native, bubbling `select`,
+    // which would otherwise reach the wrapper as the Menu's "select" handler
+    // with no item id.
+    const stopTextSelect = (e) => e.stopPropagation();
+    searchInput.addEventListener('select', stopTextSelect);
+    ctx.registerCleanup(() => {
+      searchInput.removeEventListener('input', onInput);
+      searchInput.removeEventListener('select', stopTextSelect);
+    });
   }
 
-  // Forward tf-menu-select to wrapper as item_click
+  // Catalog 0x0407: the "select" handler gets params { id } of the item.
   const onSelect = (e) => {
     e.stopPropagation();
     wrapper.dispatchEvent(
-      new (globalThis.CustomEvent || globalThis.Event)('item_click', {
+      new (globalThis.CustomEvent || globalThis.Event)('select', {
         bubbles: false,
-        detail: { item_id: e.detail && e.detail.action },
+        detail: { id: e.detail && e.detail.action },
       })
     );
   };

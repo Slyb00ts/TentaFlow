@@ -616,6 +616,33 @@ impl AddonStateStore {
         }
     }
 
+    /// Remove a key only while it is still `Ephemeral`. Panel cleanup uses it:
+    /// a key the addon later promoted to `Durable` is no longer per-tab state.
+    /// Returns true if an ephemeral entry was removed.
+    pub fn delete_ephemeral(&self, addon_id: &str, key: &str) -> bool {
+        loop {
+            let Some(shard) = self.shards.get(addon_id) else {
+                return false;
+            };
+            let shard = shard.clone();
+            let mut inner = shard.entries.write();
+            if inner.closed {
+                drop(inner);
+                continue;
+            }
+            if !matches!(inner.map.get(key), Some(e) if matches!(e.tier, Tier::Ephemeral)) {
+                return false;
+            }
+            if let Some(removed) = inner.map.remove(key) {
+                if let Some(sz) = Entry::size(key, &removed.value) {
+                    shard.entry_count.fetch_sub(1, Ordering::Relaxed);
+                    shard.byte_count.fetch_sub(sz, Ordering::Relaxed);
+                }
+            }
+            return true;
+        }
+    }
+
     /// List keys for an addon, optionally filtered by prefix. Returns
     /// `(key, value_size_bytes, tier)`. Order is unspecified. UNBOUNDED - only
     /// for internal callers/tests that know the shard is small; the host ABI

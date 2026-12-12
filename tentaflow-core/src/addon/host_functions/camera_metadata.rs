@@ -305,7 +305,6 @@ pub fn camera_metadata_subscribe_v1(
 
     let out = MetadataSubscribeOutput {
         subscription_id: stream_id.as_str().to_string(),
-        status: "subscribed".to_string(),
     };
     write_cbor_capped(
         &memory,

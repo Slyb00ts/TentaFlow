@@ -291,6 +291,9 @@ pub async fn handle_sso_callback(
         // Dodaj do domyslnej grupy jesli skonfigurowana
         if let Some(group_id) = config.default_group_id.as_deref() {
             let _ = db::repository::add_user_to_group(db, group_id, &user_id);
+            // Grants of the default group reach this user only once the
+            // checker re-expands group members.
+            crate::addon::permissions::refresh_global_identity();
         }
 
         // Audit log

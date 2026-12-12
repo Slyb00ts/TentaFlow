@@ -12,6 +12,7 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 
@@ -379,6 +380,10 @@ function renderRadio(component, ctx) {
 
   const el = document.createElement('tf-radio');
   el.setAttribute('value', String(parsedValue.value));
+  // tf-radio's `value` is the option it stands for and is read-only; a two_way
+  // bind writing the store value into it would throw whenever the store holds
+  // another option. Checked state follows the store through applyChecked.
+  registerTwoWayValueAdapter(el, () => String(parsedValue.value));
 
   // Reactive label attr
   const applyLabel = () => {

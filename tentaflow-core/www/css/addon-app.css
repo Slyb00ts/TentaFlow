@@ -48,6 +48,38 @@
   }
 }
 
+/* `[application] layout = "workspace"` (js/lib/addon-workspace.js): the shell
+   sits in a <tf-screen class="addon-workspace">, so the existing
+   `.main:has(tf-screen)` rule in style.css zeroes #main's padding and stops it
+   scrolling. Here the screen loses its own head and body padding, nothing on
+   the page scrolls, and the addon's panes own their scrolling. Only the safe
+   area at the bottom (home indicator) stays as padding. */
+tf-screen.addon-workspace > .tf-screen-head {
+  display: none;
+}
+tf-screen.addon-workspace > .tf-screen-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.addon-app-shell.addon-app-shell--workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0 0 env(safe-area-inset-bottom);
+  gap: 0;
+  overflow: hidden;
+}
+/* The panel's root layout fills the shell; every direct child may shrink, so
+   a long pane scrolls inside itself instead of growing the shell. */
+.addon-app-shell--workspace > * {
+  min-height: 0;
+}
+.addon-app-shell--workspace > :first-child {
+  flex: 1 1 auto;
+}
+
 .addon-app-title {
   font-size: 22px;
   font-weight: 700;
@@ -458,6 +490,7 @@ tf-textarea.tf-textarea--variant-ghost .tf-input.tf-textarea {
   border-radius: 0;
   box-shadow: none;
   line-height: 1.85;
+  --tf-textarea-chrome: 0px;
 }
 /* Size lg ghost textarea = inline title that wraps (single-row auto-grow):
    same h1-like typography as the lg ghost input. */
@@ -466,4 +499,18 @@ tf-textarea.tf-textarea--variant-ghost.tf-textarea--size-lg .tf-input.tf-textare
   font-weight: 800;
   letter-spacing: -0.01em;
   line-height: 1.3;
+}
+
+/* Developer timing panel (modules/addon-app-perf-panel.js), shown only with
+   the tentaflow_dev_addon_perf flag. */
+.addon-perf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.addon-perf-panel__stats,
+.addon-perf-panel__counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }

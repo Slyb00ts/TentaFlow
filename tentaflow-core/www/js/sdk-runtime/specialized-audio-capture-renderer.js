@@ -23,7 +23,7 @@ import {
 const t = (key, vars) => I18n.t(`sdk_runtime.${key}`, vars);
 
 export const AUDIO_CAPTURE_TAG = 0x0612;
-const AC_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+const AC_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 const AC_MODES = new Set(['push_to_talk', 'vad']);
 const AC_VARIANTS = new Set(['standalone', 'docked']);
 

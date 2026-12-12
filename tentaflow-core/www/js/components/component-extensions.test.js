@@ -177,6 +177,32 @@ function activity(attrs = {}) {
 // 9. tf-menu - the compact panel for a row-anchored menu
 // ---------------------------------------------------------------------------
 
+// Regression: an inline (trigger-less) menu was closed by any pointerdown
+// outside it, which left its panel inert and hidden with nothing to reopen it.
+test('tf-menu: an inline menu stays open on an outside click and after a pick', async () => {
+  await import('./tf-menu.js');
+  const menu = document.createElement('tf-menu');
+  menu.setAttribute('open', '');
+  menu.classList.add('tf-menu--inline');
+  mount(menu);
+  const actions = [];
+  menu.addEventListener('action', (e) => actions.push(e.detail.action));
+  const box = menu.shadowRoot.querySelector('.tf-menu');
+  assert.equal(box.hasAttribute('data-inline'), true);
+  document.body.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, composed: true }));
+  menu.dispatchEvent(new CustomEvent('tf-menu-select', { detail: { action: 'a' } }));
+  assert.deepEqual(actions, ['a']);
+  assert.equal(menu.hasAttribute('open'), true);
+  assert.equal(box.inert, false);
+  assert.equal(box.hidden, false);
+  // A floating menu still closes on an outside click.
+  const floating = mount(document.createElement('tf-menu'), { open: '' });
+  document.body.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, composed: true }));
+  assert.equal(floating.hasAttribute('open'), false);
+  menu.remove();
+  floating.remove();
+});
+
 // ---------------------------------------------------------------------------
 // 10. tf-window - the close control sits top-right
 // ---------------------------------------------------------------------------

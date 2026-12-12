@@ -8,21 +8,23 @@
 //              wynik bez efektow ubocznych.
 // =============================================================================
 
-use super::{
-    audit_log, check_permission, get_memory, read_guest_string, write_guest_output, AddonState,
-    WasmCaller, ABI_ERR_NOT_FOUND, ABI_ERR_OPERATION, ABI_ERR_PERMISSION, ABI_OK,
-};
+use tentaflow_sdk_spec::UserInfoOutput;
+
+use super::abi_helpers::PayloadKind;
+use super::cbor_io::write_cbor_capped;
+use super::{audit_log, check_permission, get_memory, read_guest_string, AddonState, WasmCaller};
+use crate::addon::errors::AbiError;
 
 // =============================================================================
 // user_get_current - informacje o aktualnym uzytkowniku
 // =============================================================================
 
-/// Host function: pobiera informacje o aktualnym uzytkowniku.
+/// Host function: who the call acts for.
 ///
-/// ABI:
-/// - out_ptr/out_cap: bufor na JSON {id, username, display_name, email, groups: [...]}
-/// - out_len_ptr: ile bajtow zapisano
-/// - Zwraca: ABI_OK lub kod bledu
+/// ABI: (out_ptr, out_cap, out_len_ptr) -> i32, output CBOR `UserInfoOutput`.
+/// Returns 0, `AbiError::Permission` without "user_info", `NotFound` for a
+/// user id without an account, `Operation` on a DB error, or the
+/// `write_cbor_capped` retry codes.
 pub fn user_get_current(
     mut caller: WasmCaller<'_, AddonState>,
     out_ptr: i32,
@@ -31,10 +33,9 @@ pub fn user_get_current(
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
-    // Sprawdz uprawnienie user_info
     if !check_permission(caller.data(), "user_info", None) {
         audit_log(
             caller.data(),
@@ -44,73 +45,22 @@ pub fn user_get_current(
             "denied",
             None,
         );
-        return ABI_ERR_PERMISSION;
+        return AbiError::Permission.as_i32();
     }
 
-    let user_id = match caller.data().user_id.clone() {
-        Some(id) => id,
-        None => {
-            // Brak uzytkownika - instancja systemowa
-            let system_json = serde_json::json!({
-                "id": null,
-                "username": "system",
-                "display_name": "System",
-                "email": null,
-                "groups": ["system"],
-            });
-            let bytes = serde_json::to_vec(&system_json).unwrap_or_default();
-            return write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &bytes);
-        }
-    };
-
-    // Pobierz dane uzytkownika z DB
-    let user_json = {
-        match caller.data().db.read() {
-            Ok(conn) => {
-                // Pobierz uzytkownika
-                let user_data: Option<(String, Option<String>, Option<String>)> = conn
-                    .query_row(
-                        "SELECT username, display_name, email FROM user_accounts WHERE id = ?1",
-                        rusqlite::params![user_id],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .ok();
-
-                match user_data {
-                    Some((username, display_name, email)) => {
-                        // Pobierz grupy uzytkownika
-                        let groups: Vec<String> = {
-                            let mut stmt = match conn.prepare(
-                                "SELECT g.name FROM user_groups g \
-                                 JOIN group_members gm ON g.id = gm.group_id \
-                                 WHERE gm.user_id = ?1",
-                            ) {
-                                Ok(s) => s,
-                                Err(_) => return ABI_ERR_OPERATION,
-                            };
-                            stmt.query_map(rusqlite::params![user_id], |row| row.get(0))
-                                .map(|rows| rows.filter_map(|r| r.ok()).collect())
-                                .unwrap_or_default()
-                        };
-
-                        serde_json::json!({
-                            "id": user_id,
-                            "username": username,
-                            "display_name": display_name,
-                            "email": email,
-                            "groups": groups,
-                        })
-                    }
-                    None => return ABI_ERR_NOT_FOUND,
-                }
-            }
-            Err(_) => return ABI_ERR_OPERATION,
-        }
-    };
-
-    let bytes = match serde_json::to_vec(&user_json) {
-        Ok(b) => b,
-        Err(_) => return ABI_ERR_OPERATION,
+    let info = match caller.data().user_id.clone() {
+        // A system call acts for no user.
+        None => UserInfoOutput {
+            id: None,
+            username: "system".into(),
+            display_name: Some("System".into()),
+            email: None,
+            groups: vec!["system".into()],
+        },
+        Some(user_id) => match load_user(&caller.data().db, user_id) {
+            Ok(info) => info,
+            Err(code) => return code,
+        },
     };
 
     audit_log(
@@ -122,38 +72,74 @@ pub fn user_get_current(
         None,
     );
 
-    write_guest_output(&memory, &mut caller, out_ptr, out_cap, out_len_ptr, &bytes)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &info,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
+}
+
+/// The account row and group names of `user_id`, or the ABI code to return.
+fn load_user(db: &crate::db::DbPool, user_id: String) -> Result<UserInfoOutput, i32> {
+    let conn = db.read().map_err(|_| AbiError::Operation.as_i32())?;
+    let (username, display_name, email) = conn
+        .query_row(
+            "SELECT username, display_name, email FROM user_accounts WHERE id = ?1",
+            rusqlite::params![user_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|_| AbiError::NotFound.as_i32())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT g.name FROM user_groups g \
+             JOIN group_members gm ON g.id = gm.group_id \
+             WHERE gm.user_id = ?1",
+        )
+        .map_err(|_| AbiError::Operation.as_i32())?;
+    let groups = stmt
+        .query_map(rusqlite::params![user_id], |row| row.get(0))
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default();
+    Ok(UserInfoOutput {
+        id: Some(user_id),
+        username,
+        display_name,
+        email,
+        groups,
+    })
 }
 
 // =============================================================================
 // user_check_permission - sprawdzenie uprawnienia
 // =============================================================================
 
-/// Host function: sprawdza czy aktualny uzytkownik ma dane uprawnienie.
+/// Host function: whether the current user holds a permission. Permissions
+/// are granted or not, with no access levels.
 ///
-/// ABI:
-/// - permission_type_ptr/permission_type_len: typ uprawnienia
-/// - resource_ptr/resource_len: zasob (opcjonalny)
-/// - access_level_ptr/access_level_len: poziom dostepu ("ro", "rw", "rwd")
-/// - Zwraca: 0 = przyznano, -1 = odmowiono
+/// ABI: (permission_type_ptr, permission_type_len, resource_ptr, resource_len)
+/// -> i32, both UTF-8 text, the resource optional (`resource_len` 0).
+/// Returns 0 when granted (always for a system call), `AbiError::Permission`
+/// when refused.
 pub fn user_check_permission(
     mut caller: WasmCaller<'_, AddonState>,
     permission_type_ptr: i32,
     permission_type_len: i32,
     resource_ptr: i32,
     resource_len: i32,
-    access_level_ptr: i32,
-    access_level_len: i32,
 ) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
 
     let permission_type =
         match read_guest_string(&memory, &caller, permission_type_ptr, permission_type_len) {
             Some(s) => s.to_string(),
-            None => return ABI_ERR_OPERATION,
+            None => return AbiError::Operation.as_i32(),
         };
 
     let resource = if resource_ptr != 0 && resource_len > 0 {
@@ -162,19 +148,9 @@ pub fn user_check_permission(
         None
     };
 
-    let _access_level_str = if access_level_ptr != 0 && access_level_len > 0 {
-        read_guest_string(&memory, &caller, access_level_ptr, access_level_len)
-            .unwrap_or("ro")
-            .to_string()
-    } else {
-        "ro".to_string()
-    };
-
-    // access_level ignorowany - uprawnienia sa boolean (przyznane/nieprzyznane)
-
     let user_id = match caller.data().user_id.clone() {
         Some(id) => id,
-        None => return ABI_OK, // Systemowe wywolanie - zawsze przyznane
+        None => return AbiError::Ok.as_i32(), // Systemowe wywolanie - zawsze przyznane
     };
 
     let granted = caller
@@ -189,8 +165,8 @@ pub fn user_check_permission(
         .is_granted();
 
     if granted {
-        ABI_OK
+        AbiError::Ok.as_i32()
     } else {
-        ABI_ERR_PERMISSION
+        AbiError::Permission.as_i32()
     }
 }

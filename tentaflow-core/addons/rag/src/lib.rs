@@ -12,22 +12,6 @@ mod ui;
 use tentaflow_addon_sdk::prelude::*;
 use tentaflow_addon_sdk::{vector_delete, vector_upsert, VectorField, VectorFieldValue};
 
-// Niskopoziomowy binding llm_generate z pelnym ABI (model + opcje) - dokladnie
-// ten sam mechanizm embeddingow co addon embeddings-chunker (Core routuje na
-// serwis embeddingow gdy options.task == "embedding").
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn llm_generate(
-        prompt_ptr: i32, prompt_len: i32,
-        model_ptr: i32, model_len: i32,
-        options_ptr: i32, options_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
-    ) -> i32;
-}
-
-/// Bufor na odpowiedz embeddingu (wektor 2048 f32 jako JSON to ~kilkadziesiat KB).
-const EMBED_BUFFER_SIZE: usize = 262_144;
-
 /// Nazwa przestrzeni wektorowej (zgodna z [[vector_namespace]] w manifescie).
 const PASSAGES_NS: &str = "passages";
 
@@ -47,10 +31,6 @@ const ENTITIES_NS: &str = "entities";
 const EMBED_DIM_STATE_KEY: &str = "embed_dimensions";
 
 // --- Ekstrakcja encji/relacji do grafu wiedzy (GraphRAG, Etap 2 / slice E3.0) ---
-
-/// Bufor na odpowiedz ekstrakcji (JSON z lista encji/relacji - kilka KB wystarcza,
-/// ale dajemy zapas na wieksze chunki).
-const EXTRACT_BUFFER_SIZE: usize = 65_536;
 
 /// Domyslna pewnosc faktu, gdy LLM jej nie poda (ekstrakcja z tekstu, nie pewnik).
 const DEFAULT_CONFIDENCE: f32 = 0.6;
@@ -202,17 +182,22 @@ pub extern "C" fn on_start() -> i32 {
     0
 }
 
-/// Reopen panelu: host nadaje swiezy epoch i resetuje oczekiwana rewizje stanu do 0,
-/// wiec addon adoptuje nowy epoch, restartuje wlasny licznik rewizji i re-rejestruje
-/// shell (wzor sdk-showcase).
+/// Panel open: the host passes the opening tab's epoch, which this call
+/// renders the shell under.
 #[no_mangle]
-pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    panel_id_ptr: i32,
+    panel_id_len: i32,
+    epoch: i64,
+    _ctx_ptr: i32,
+    _ctx_len: i32,
+) -> i32 {
     let panel_id = read_string(panel_id_ptr, panel_id_len);
     if panel_id != ui::PANEL_ID {
         log::warn(&format!("rag: on_panel_open nieznany panel '{panel_id}'"));
         return 0;
     }
-    ui::reset_for_open(epoch as u64);
+    ui::set_call_epoch(epoch as u64);
     ui::send_panel_shell();
     0
 }
@@ -240,18 +225,16 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("Błąd parsowania requestu: {e}")});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
 
     // Akcje UI (panel main) jada przez ui_channel hosta jako tool "ui.<panel>.<action>".
     // Obsluguje je modul ui - wola odpowiedni read/write tool ponizej i odswieza panel.
@@ -259,29 +242,43 @@ pub extern "C" fn on_request(
         // Tozsamosc usera (per-call z hosta) musi byc ustawiona PRZED akcja, bo
         // wartosci pol formularza sa kluczowane per-sesja (`f:{user}:{epoch}:{field}`),
         // inaczej KV (scope = addon_id) przeciekalby miedzy userami tej instancji.
-        let user_id = request.get("user_id").and_then(|v| v.as_str());
+        let user_id = Some(request.user_id.as_str());
         ui::set_session_user(user_id);
-        // Adopcja HOST-zwalidowanego `panel_epoch` z akcji (params.__panel_epoch). Instancja
-        // WASM jest pulowana/reuzywana, wiec statyk PANEL_EPOCH moze byc cudzy/stale - epoch
-        // z akcji jest ZRODLEM PRAWDY dla tego wywolania (session_key + emisja StatePatch/
-        // SlotContent), zeby host nie odrzucil odpowiedzi jako stale i nie bylo kolizji pol
-        // miedzy dwiema kartami tego samego usera (rozne epoch z akcji).
-        if let Some(epoch) = params.get("__panel_epoch").and_then(|v| v.as_u64()) {
-            ui::adopt_action_epoch(epoch);
-        }
+        // The host-validated epoch of the acting tab addresses this call's
+        // messages and keys its form fields; a pooled instance serves every tab.
+        let Some(epoch) = params.get("__panel_epoch").and_then(|v| v.as_u64()) else {
+            let error = json!({"ok": false, "error": "UI action without __panel_epoch"});
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
+        };
+        ui::set_call_epoch(epoch);
         let result = ui::handle_ui_action(action_id, &params);
-        return write_response(out_ptr, out_cap, out_len_ptr, &result);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
+    }
+
+    // Background jobs started by a panel action (`job.<name>`). Core runs them
+    // as the user whose action started them; the panel epoch travels in the
+    // params because the job reports to that tab and keys its session fields.
+    if let Some(job) = tool_name.strip_prefix("job.") {
+        let user_id = Some(request.user_id.as_str());
+        ui::set_session_user(user_id);
+        let Some(epoch) = params.get(ui::JOB_EPOCH_PARAM).and_then(|v| v.as_u64()) else {
+            let error = json!({"ok": false, "error": "job without panel epoch"});
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
+        };
+        ui::set_call_epoch(epoch);
+        let result = ui::handle_job(job, &params);
+        return write_json_response(out_ptr, out_cap, out_len_ptr, &result);
     }
 
     let result = match tool_name {
         "create_collection" => handle_create_collection(&params),
         "list_collections" => handle_list_collections(),
-        "delete_collection" => handle_delete_collection(&params),
+        "delete_collection" => handle_delete_collection(&params, DeletionStart::Fresh),
         "ask" => handle_ask(&params),
         "ingest_document" => handle_ingest_document(&params),
         "ingest_drain" => handle_ingest_drain(&params),
         "list_documents" => handle_list_documents(&params),
-        "delete_document" => handle_delete_document(&params),
+        "delete_document" => handle_delete_document(&params, DeletionStart::Fresh),
         "ingest_status" => handle_ingest_status(&params),
         "collection_ingest_status" => handle_collection_ingest_status(&params),
         "list_conflicts" => handle_list_conflicts(&params),
@@ -295,7 +292,7 @@ pub extern "C" fn on_request(
         _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {tool_name}")}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -325,14 +322,22 @@ fn handle_create_collection(params: &Value) -> Value {
     }
 }
 
+/// Collections with their document count; one being deleted is not listed,
+/// and neither is a document being deleted counted.
+const LIST_COLLECTIONS_SQL: &str = "SELECT c.id, c.name, c.created_at, \
+     (SELECT COUNT(*) FROM documents d \
+      WHERE d.collection_id = c.id AND d.deleting_at IS NULL) \
+     FROM collections c WHERE c.deleting_at IS NULL ORDER BY c.created_at DESC";
+
+/// Documents of one collection, without those being deleted.
+const LIST_DOCUMENTS_SQL: &str = "SELECT d.id, d.filename, d.mime, d.status, d.page_count, \
+     d.created_at, d.chunk_count, d.entity_count, d.relation_count, d.graph_partial \
+     FROM documents d WHERE d.collection_id = ? AND d.deleting_at IS NULL \
+     ORDER BY d.created_at DESC";
+
 /// Lista kolekcji z liczba dokumentow.
 fn handle_list_collections() -> Value {
-    let rows = match sql_query(
-        "SELECT c.id, c.name, c.created_at, \
-         (SELECT COUNT(*) FROM documents d WHERE d.collection_id = c.id) \
-         FROM collections c ORDER BY c.created_at DESC",
-        &[],
-    ) {
+    let rows = match sql_query(LIST_COLLECTIONS_SQL, &[]) {
         Ok(r) => r,
         Err(e) => return err(&format!("Błąd odczytu kolekcji: {e}")),
     };
@@ -359,14 +364,11 @@ fn handle_list_collections() -> Value {
 /// Izolacja per-instancja NIE zalezy od tego, kto jest wlascicielem flow: wezly
 /// vector/store biora scope z `ctx.addon_id`, ktore Core przepisuje z tozsamosci
 /// wolajacego. Wspolny flow, osobne dane.
-const QUERY_FLOW_MODEL: &str = "core:rag-agentic";
+pub(crate) const QUERY_FLOW_MODEL: &str = "core:rag-agentic";
 
 /// Published-name platformowego flow-ingestu. Wiazanie `flow_model_bindings`
 /// matchuje DOKLADNIE te nazwe.
 const INGEST_FLOW_MODEL: &str = "core:rag-ingest";
-
-/// Bufor na odpowiedz query-flow (odpowiedz LLM + kontekst moga byc spore).
-const ASK_BUFFER_SIZE: usize = 262_144;
 
 /// `ask(collection_id, question, top_k?)` - wyzwala query-flow JAKO MODEL przez
 /// llm_generate(model=<published name tej instancji>). Flow robi retrieval
@@ -386,61 +388,21 @@ fn handle_ask(params: &Value) -> Value {
         Some(q) if !q.trim().is_empty() => q.trim(),
         _ => return err("Brak wymaganego parametru 'question'"),
     };
-    let top_k = params.get("top_k").and_then(|v| v.as_i64()).filter(|n| *n > 0);
+    let top_k = params
+        .get("top_k")
+        .and_then(|v| v.as_i64())
+        .filter(|n| *n > 0);
 
-    // Kolekcja musi istniec (czytelny blad zamiast pustego retrievalu).
-    match sql_query_one(
-        "SELECT id FROM collections WHERE id = ?",
-        &[SqlValue::String(collection_id.to_string())],
-    ) {
-        Ok(Some(_)) => {}
-        Ok(None) => return err("Kolekcja nie istnieje"),
-        Err(e) => return err(&format!("Błąd weryfikacji kolekcji: {e}")),
+    if let Err(e) = check_collection_live(collection_id) {
+        return err(&e.to_string());
     }
+    let options = ask_options(collection_id, top_k);
 
-    let model = QUERY_FLOW_MODEL;
-
-    // Wyzwol flow JAKO MODEL. Pytanie jest promptem (trigger.text -> embeddings),
-    // a collection_id/top_k jada w options - Core przeprowadza je do envelope.meta,
-    // wiec vector node FILTRUJE retrieval po tej kolekcji (izolacja per-kolekcja).
-    let mut options = json!({ "collection_id": collection_id });
-    if let Some(k) = top_k {
-        options["top_k"] = json!(k);
-    }
-    // Bramka grafu dla query-flow: graf moze zyc w osobnym procesie flow, ktory NIE
-    // czyta instancyjnego KV addona. Przekazujemy flage w options -> envelope.meta, by
-    // wezly grafowe (rag_graph_seed/PPR/fuzja faktow) wiedzialy, czy fuzja grafowa jest
-    // wlaczona. Gdy false -> retrieval degraduje do czysto wektorowego (rerank + LLM) -
-    // ta sama degradacja, ktora flow juz stosuje przy braku grafu/encji. NIE wysylamy
-    // tez aliasow encji przy grafie OFF (rewrite alias->canonical jest bez sensu, gdy
-    // fuzja grafowa nie dziala) - czysty RAG nie potrzebuje warstwy grafu.
-    let graph_on = graph_enabled();
-    options["graph_enabled"] = json!(graph_on);
-    // D5 alias-rewrite seedow (R5, TYLKO retrieval-side): przekazujemy aktywne aliasy encji do
-    // flow.meta, by rag_graph_seed przepisal alias->canonical na seedach PPR (zapytanie o
-    // "Einstein" trafia w kanoniczny "albert einstein"). Aliasy zyja w SQLite addona (R1), wiec
-    // to JEDYNE miejsce, ktore moze je wstrzyknac do core'owego flow. Cap chroni rozmiar opcji.
-    // Tylko przy grafie ON - bez fuzji grafowej alias-rewrite seedow PPR nie ma odbiorcy.
-    if graph_on {
-        let aliases = load_active_aliases();
-        if !aliases.is_empty() {
-            options["entity_aliases"] = json!(aliases);
-        }
-        // Information Density (MemGraphRAG eq. 19): mapa rzadkosci encji (znormalizowane
-        // IDF z graph_artifacts) -> flow.meta. rag_graph_facts skaluje nia P_init relevance,
-        // by rzadkie/informacyjne encje w pasazu byly mocniejszymi kotwicami PPR. df liczone
-        // w SQLite addona (R1), wiec to JEDYNE miejsce, ktore moze je wstrzyknac. Cap chroni
-        // rozmiar opcji. Tylko przy grafie ON - bez PPR nie ma odbiorcy.
-        let density = load_entity_density();
-        if !density.is_empty() {
-            options["entity_density"] = json!(density);
-        }
-    }
     // Flow zwraca JSON `{answer, citations}` w tresci odpowiedzi: answer to tekst
     // LLM, citations to REALNE hity retrievalu (doc_id/chunk_index/text/score)
     // zebrane przez output node z meta vector node. Cytaty = dokladnie to, co
     // retrieval zwrocil - zero zmyslania, zero osobnego SELECT-a.
-    let (answer, citations) = match call_query_flow(model, question, &options) {
+    let (answer, citations) = match call_query_flow(QUERY_FLOW_MODEL, question, options) {
         Ok(a) => a,
         Err(e) => return err(&e),
     };
@@ -454,36 +416,76 @@ fn handle_ask(params: &Value) -> Value {
     })
 }
 
+/// Why a collection cannot take a question or a document. Its `Display` is
+/// the tool error; the panel shows its own translated text per variant.
+#[derive(Debug)]
+pub(crate) enum CollectionUnavailable {
+    /// Gone or being deleted.
+    Missing,
+    /// The lookup itself failed.
+    CheckFailed(String),
+}
+
+impl std::fmt::Display for CollectionUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => f.write_str("Kolekcja nie istnieje"),
+            Self::CheckFailed(e) => write!(f, "Błąd weryfikacji kolekcji: {e}"),
+        }
+    }
+}
+
+/// The collection a question is asked of exists and is not being deleted (a
+/// clear refusal instead of an empty retrieval).
+pub(crate) fn check_collection_live(collection_id: &str) -> Result<(), CollectionUnavailable> {
+    match sql_query_one(
+        "SELECT id FROM collections WHERE id = ? AND deleting_at IS NULL",
+        &[SqlValue::String(collection_id.to_string())],
+    ) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(CollectionUnavailable::Missing),
+        Err(e) => Err(CollectionUnavailable::CheckFailed(e.to_string())),
+    }
+}
+
+/// Options of a question to the query flow, shared by the `ask` tool and the
+/// panel's streamed question. `collection_id`/`top_k` are the only ones Core
+/// carries into the flow's meta, so its `vector` node searches this collection
+/// alone.
+pub(crate) fn ask_options(collection_id: &str, top_k: Option<i64>) -> LlmOptions {
+    LlmOptions {
+        collection_id: Some(collection_id.to_string()),
+        top_k: top_k.and_then(|k| u32::try_from(k).ok()),
+        ..Default::default()
+    }
+}
+
+/// File name of a document of this instance (a citation names its document
+/// by id only); `None` when it is gone or unreadable.
+pub(crate) fn document_filename(document_id: &str) -> Option<String> {
+    sql_query_one(
+        "SELECT filename FROM documents WHERE id = ?",
+        &[SqlValue::String(document_id.to_string())],
+    )
+    .ok()
+    .flatten()
+    .and_then(|row| row.first().and_then(|v| v.as_str()).map(str::to_string))
+    .filter(|name| !name.is_empty())
+}
+
 /// Wywoluje query-flow przez host llm_generate i zwraca `(odpowiedz, cytaty)`.
 /// Tresc flow to JSON `{answer, citations}` (output node z emit_citations);
 /// gdy flow zwroci goly tekst (np. inna konfiguracja), cytaty sa puste.
-fn call_query_flow(model: &str, question: &str, options: &Value) -> Result<(String, Vec<Value>), String> {
-    let options_str =
-        serde_json::to_string(options).map_err(|e| format!("Błąd serializacji opcji: {e}"))?;
-
-    let prompt_bytes = question.as_bytes();
-    let model_bytes = model.as_bytes();
-    let options_bytes = options_str.as_bytes();
-    let mut buffer = vec![0u8; ASK_BUFFER_SIZE];
-    let mut out_len: i32 = 0;
-
-    let rc = unsafe {
-        llm_generate(
-            prompt_bytes.as_ptr() as i32, prompt_bytes.len() as i32,
-            model_bytes.as_ptr() as i32, model_bytes.len() as i32,
-            options_bytes.as_ptr() as i32, options_bytes.len() as i32,
-            buffer.as_mut_ptr() as i32, ASK_BUFFER_SIZE as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if rc < 0 {
-        return Err(format!("Wyzwolenie query-flow ({model}) zwróciło błąd: {rc}"));
-    }
-    if out_len <= 0 {
+fn call_query_flow(
+    model: &str,
+    question: &str,
+    options: LlmOptions,
+) -> Result<(String, Vec<Value>), String> {
+    let raw = generate_with_options(question, Some(model), options)
+        .map_err(|e| format!("Wyzwolenie query-flow ({model}) zwróciło błąd: {e}"))?;
+    if raw.is_empty() {
         return Err("Query-flow zwrócił pustą odpowiedź".to_string());
     }
-
-    let raw = String::from_utf8_lossy(&buffer[..out_len as usize]).to_string();
     Ok(parse_flow_response(&raw))
 }
 
@@ -541,17 +543,17 @@ fn handle_ingest_document(params: &Value) -> Value {
         Some(d) if !d.is_empty() => d,
         _ => return err("Brak wymaganego parametru 'doc_id_blob'"),
     };
-    let filename = params.get("filename").and_then(|v| v.as_str()).unwrap_or("dokument");
+    let filename = params
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .unwrap_or("dokument");
     let mime = match params.get("mime").and_then(|v| v.as_str()) {
         Some(m) if !m.is_empty() => m,
         _ => return err("Brak wymaganego parametru 'mime'"),
     };
 
-    // Kolekcja musi istniec.
-    match sql_query_one("SELECT id FROM collections WHERE id = ?", &[SqlValue::String(collection_id.to_string())]) {
-        Ok(Some(_)) => {}
-        Ok(None) => return err("Kolekcja nie istnieje"),
-        Err(e) => return err(&format!("Błąd weryfikacji kolekcji: {e}")),
+    if let Err(e) = check_collection_live(collection_id) {
+        return err(&e.to_string());
     }
 
     // Dedup po tresci: sha256 wgranego bloba pobieramy z metadanych store'a
@@ -568,13 +570,18 @@ fn handle_ingest_document(params: &Value) -> Value {
         .unwrap_or_default();
     if !content_hash.is_empty() {
         if let Ok(Some(existing)) = sql_query_one(
-            "SELECT id FROM documents WHERE collection_id = ? AND content_hash = ? AND status != 'failed' LIMIT 1",
+            "SELECT id FROM documents WHERE collection_id = ? AND content_hash = ? \
+             AND status != 'failed' AND deleting_at IS NULL LIMIT 1",
             &[
                 SqlValue::String(collection_id.to_string()),
                 SqlValue::String(content_hash.clone()),
             ],
         ) {
-            let dup_id = existing.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let dup_id = existing
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             return json!({
                 "ok": true,
                 "data": {"document_id": dup_id, "status": "duplicate", "content_hash": content_hash}
@@ -589,24 +596,31 @@ fn handle_ingest_document(params: &Value) -> Value {
     // Wpis dokumentu (status pending) + job (queued) atomowo.
     let insert_doc = "INSERT INTO documents (id, collection_id, doc_id_blob, filename, mime, status, page_count, created_at, content_hash) \
                       VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)";
-    let insert_job = "INSERT INTO ingest_jobs (id, document_id, status, progress, created_at, updated_at) \
+    let insert_job =
+        "INSERT INTO ingest_jobs (id, document_id, status, progress, created_at, updated_at) \
                       VALUES (?, ?, 'queued', 0, ?, ?)";
     if let Err(e) = sql_transaction(&[
-        (insert_doc, &[
-            SqlValue::String(document_id.clone()),
-            SqlValue::String(collection_id.to_string()),
-            SqlValue::String(doc_id_blob.to_string()),
-            SqlValue::String(filename.to_string()),
-            SqlValue::String(mime.to_string()),
-            SqlValue::I64(now),
-            SqlValue::String(content_hash.clone()),
-        ]),
-        (insert_job, &[
-            SqlValue::String(job_id.clone()),
-            SqlValue::String(document_id.clone()),
-            SqlValue::I64(now),
-            SqlValue::I64(now),
-        ]),
+        (
+            insert_doc,
+            &[
+                SqlValue::String(document_id.clone()),
+                SqlValue::String(collection_id.to_string()),
+                SqlValue::String(doc_id_blob.to_string()),
+                SqlValue::String(filename.to_string()),
+                SqlValue::String(mime.to_string()),
+                SqlValue::I64(now),
+                SqlValue::String(content_hash.clone()),
+            ],
+        ),
+        (
+            insert_job,
+            &[
+                SqlValue::String(job_id.clone()),
+                SqlValue::String(document_id.clone()),
+                SqlValue::I64(now),
+                SqlValue::I64(now),
+            ],
+        ),
     ]) {
         return err(&format!("Błąd inicjalizacji ingestu: {e}"));
     }
@@ -632,6 +646,7 @@ fn handle_ingest_drain(_params: &Value) -> Value {
     // mid-ingest (przed mark_ingested/fail_job) wraca do 'queued', zeby sie dokonczyl
     // zamiast wisiec na zawsze. Bez tego reset TentaFlow gubi dokument w locie.
     reclaim_stale_running_jobs();
+    resume_stale_deletions();
 
     // Batch-drain: jedno wywolanie (scheduled worker co ~30s) mieli CALA zaleglosc az
     // do opróznienia kolejki albo capa DRAIN_CAP. Bez petli byloby 1 dok / interwal
@@ -670,18 +685,39 @@ fn drain_one_queued() -> DrainStep {
     let row = match sql_query_one(
         "SELECT j.id, j.document_id, d.collection_id, d.doc_id_blob, d.mime \
          FROM ingest_jobs j JOIN documents d ON d.id = j.document_id \
-         WHERE j.status = 'queued' ORDER BY j.created_at ASC, j.id ASC LIMIT 1",
+         WHERE j.status = 'queued' AND d.deleting_at IS NULL \
+         ORDER BY j.created_at ASC, j.id ASC LIMIT 1",
         &[],
     ) {
         Ok(Some(r)) => r,
         Ok(None) => return DrainStep::Empty,
         Err(e) => return DrainStep::Error(format!("Błąd odczytu kolejki ingestu: {e}")),
     };
-    let job_id = row.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let document_id = row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let collection_id = row.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let doc_id_blob = row.get(3).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let mime = row.get(4).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let job_id = row
+        .first()
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let document_id = row
+        .get(1)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let collection_id = row
+        .get(2)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let doc_id_blob = row
+        .get(3)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mime = row
+        .get(4)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if job_id.is_empty() || document_id.is_empty() {
         return DrainStep::Error("Kolejka ingestu: niespójny wiersz joba".to_string());
     }
@@ -700,9 +736,15 @@ fn drain_one_queued() -> DrainStep {
         Ok(_) => {
             if let Err(e) = mark_ingested(&document_id, &job_id) {
                 if let Err(ce) = cleanup_document_artifacts(&document_id) {
-                    log::warn(&format!("rag: cleanup po nieudanym mark_ingested '{document_id}' nieudany: {ce}"));
+                    log::warn(&format!(
+                        "rag: cleanup po nieudanym mark_ingested '{document_id}' nieudany: {ce}"
+                    ));
                 }
-                fail_job(&document_id, &job_id, &format!("Zapis statusu po ingescie nieudany: {e}"));
+                fail_job(
+                    &document_id,
+                    &job_id,
+                    &format!("Zapis statusu po ingescie nieudany: {e}"),
+                );
             }
         }
         Err(msg) => fail_job(&document_id, &job_id, &msg),
@@ -731,13 +773,23 @@ fn reclaim_stale_running_jobs() {
     ) {
         Ok(r) => r,
         Err(e) => {
-            log::warn(&format!("rag: reclaim odczyt osieroconych jobow nieudany: {e}"));
+            log::warn(&format!(
+                "rag: reclaim odczyt osieroconych jobow nieudany: {e}"
+            ));
             return;
         }
     };
     for row in rows {
-        let job_id = row.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let document_id = row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let job_id = row
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let document_id = row
+            .get(1)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if job_id.is_empty() || document_id.is_empty() {
             continue;
         }
@@ -753,18 +805,23 @@ fn reclaim_stale_running_jobs() {
             Ok(_) => log::info(&format!(
                 "rag: reclaim osieroconego joba '{job_id}' (dok '{document_id}') -> queued"
             )),
-            Err(e) => log::warn(&format!("rag: reclaim re-queue joba '{job_id}' nieudany: {e}")),
+            Err(e) => log::warn(&format!(
+                "rag: reclaim re-queue joba '{job_id}' nieudany: {e}"
+            )),
         }
     }
 }
 
 /// Liczba jobow czekajacych w kolejce (status 'queued').
 fn queued_count() -> i64 {
-    sql_query_one("SELECT COUNT(*) FROM ingest_jobs WHERE status = 'queued'", &[])
-        .ok()
-        .flatten()
-        .and_then(|r| r.first().and_then(|v| v.as_i64()))
-        .unwrap_or(0)
+    sql_query_one(
+        "SELECT COUNT(*) FROM ingest_jobs WHERE status = 'queued'",
+        &[],
+    )
+    .ok()
+    .flatten()
+    .and_then(|r| r.first().and_then(|v| v.as_i64()))
+    .unwrap_or(0)
 }
 
 /// Pipeline ingestu jednego dokumentu zbudowany na flow-ingescie core
@@ -802,18 +859,22 @@ fn run_ingest_pipeline(
         "doc_id": document_id,
         "graph_enabled": graph_on,
     });
-    let options_str = options.to_string();
+    let options = tentaflow_addon_sdk::json_to_value(&options)
+        .map_err(|e| format!("Flow-ingest options: {e}"))?;
 
     // Jedno wywolanie = caly DAG parse->chunk->embed->store. Bledy flow (zly mime,
     // pusty parse, blad store) wracaja jako AbiError -> czytelny komunikat.
-    let result = tentaflow_addon_sdk::ingest_invoke(doc_id_blob, mime, model, Some(&options_str))
+    let result = tentaflow_addon_sdk::ingest_invoke(doc_id_blob, mime, model, Some(&options))
         .map_err(|e| format!("Flow-ingest nieudany: {e:?}"))?;
     update_progress(job_id, 70);
 
     if result.page_count > 0 {
         let _ = sql_exec(
             "UPDATE documents SET page_count = ? WHERE id = ?",
-            &[SqlValue::I64(result.page_count as i64), SqlValue::String(document_id.to_string())],
+            &[
+                SqlValue::I64(result.page_count as i64),
+                SqlValue::String(document_id.to_string()),
+            ],
         );
     }
 
@@ -827,7 +888,10 @@ fn run_ingest_pipeline(
     // dokumentow czyta `documents.chunk_count` zamiast COUNT(*) z pustej `chunks`.
     let _ = sql_exec(
         "UPDATE documents SET chunk_count = ? WHERE id = ?",
-        &[SqlValue::I64(total as i64), SqlValue::String(document_id.to_string())],
+        &[
+            SqlValue::I64(total as i64),
+            SqlValue::String(document_id.to_string()),
+        ],
     );
 
     // Ekstrakcja grafu wiedzy z tekstow chunkow zwroconych przez flow (jego store to
@@ -1068,10 +1132,7 @@ fn handle_list_documents(params: &Value) -> Value {
     };
 
     let rows = match sql_query(
-        "SELECT d.id, d.filename, d.mime, d.status, d.page_count, d.created_at, \
-         d.chunk_count, \
-         d.entity_count, d.relation_count, d.graph_partial \
-         FROM documents d WHERE d.collection_id = ? ORDER BY d.created_at DESC",
+        LIST_DOCUMENTS_SQL,
         &[SqlValue::String(collection_id.to_string())],
     ) {
         Ok(r) => r,
@@ -1204,20 +1265,32 @@ fn register_read_side_tools() {
 /// Usuwa kolekcje kaskadowo: najpierw cleanup KAZDEGO dokumentu (wektory + chunki +
 /// graf przez istniejaca, odwracalna sciezke cleanup_document_artifacts), potem joby,
 /// dokumenty i sam wiersz kolekcji. Zwraca liczbe usunietych dokumentow.
-fn handle_delete_collection(params: &Value) -> Value {
+///
+/// `start` says which deletion mark this call may take over; once it holds the
+/// mark it never gives it back. A failure or an interruption leaves the
+/// collection hidden, and the drain finishes it once the mark is stale.
+pub(crate) fn handle_delete_collection(params: &Value, start: DeletionStart) -> Value {
     let collection_id = match params.get("collection_id").and_then(|v| v.as_str()) {
         Some(c) if !c.is_empty() => c,
         _ => return err("Brak wymaganego parametru 'collection_id'"),
     };
+    let table = DeletionTable::Collections;
 
-    // Kolekcja musi istniec (czytelny blad zamiast cichego no-op).
-    match sql_query_one(
-        "SELECT id FROM collections WHERE id = ?",
-        &[SqlValue::String(collection_id.to_string())],
+    let mut stamp = match claim_deletion(table, collection_id, start) {
+        Ok(Some(stamp)) => stamp,
+        Ok(None) => return unclaimed_deletion(table, collection_id, start),
+        Err(e) => return err(&format!("Błąd oznaczenia kolekcji do usunięcia: {e}")),
+    };
+    // Documents are hidden with their collection; a document job still queued
+    // for one of them finds its mark taken and leaves it to this deletion.
+    if let Err(e) = sql_exec(
+        MARK_COLLECTION_DOCUMENTS_DELETING_SQL,
+        &[
+            SqlValue::I64(stamp),
+            SqlValue::String(collection_id.to_string()),
+        ],
     ) {
-        Ok(Some(_)) => {}
-        Ok(None) => return err("Kolekcja nie istnieje"),
-        Err(e) => return err(&format!("Błąd weryfikacji kolekcji: {e}")),
+        return err(&format!("Błąd oznaczenia dokumentów kolekcji: {e}"));
     }
 
     // Cleanup grafu/wektorow/chunkow per dokument (bezposrednie DELETE z SQL
@@ -1235,25 +1308,28 @@ fn handle_delete_collection(params: &Value) -> Value {
 
     let doc_count = doc_ids.len();
     for doc_id in &doc_ids {
+        // Stopping between documents keeps the mark: the deletion is resumed
+        // by the drain, never abandoned with the collection hidden.
+        if job_interrupted() {
+            return interrupted_deletion("collection_id", collection_id);
+        }
+        // The renewed stamp keeps the drain off a deletion that is still
+        // working; a lost stamp means the drain took a stalled deletion over,
+        // and two deleters must not run side by side.
+        stamp = match renew_deletion(table, collection_id, stamp) {
+            Ok(Some(renewed)) => renewed,
+            Ok(None) => return deletion_taken_over("collection_id", collection_id),
+            Err(e) => return err(&format!("Błąd odnowienia znacznika usuwania: {e}")),
+        };
         // Per-dokument: blad cleanupu grafu PRZERYWA kaskade z jasnym bledem.
         // Nie usuwamy wiersza dokumentu (ani kolekcji) jesli graf nie zostal
-        // spojnie wyczyszczony - inaczej zostalyby osierocone artefakty grafu. Juz
-        // usuniete (wczesniejsze) dokumenty pozostaja usuniete; kolekcja zostaje, bo
-        // jej DELETE jest na koncu - admin moze ponowic.
-        if let Err(e) = cleanup_document_artifacts(doc_id) {
-            return err(&format!("Cleanup dokumentu '{doc_id}' nieudany; usuwanie kolekcji przerwane: {e}"));
-        }
-        if let Err(e) = sql_exec(
-            "DELETE FROM ingest_jobs WHERE document_id = ?",
-            &[SqlValue::String(doc_id.clone())],
-        ) {
-            return err(&format!("Błąd usunięcia jobów dokumentu '{doc_id}': {e}"));
-        }
-        if let Err(e) = sql_exec(
-            "DELETE FROM documents WHERE id = ?",
-            &[SqlValue::String(doc_id.clone())],
-        ) {
-            return err(&format!("Błąd usunięcia dokumentu '{doc_id}': {e}"));
+        // spojnie wyczyszczony - inaczej zostalyby osierocone artefakty grafu.
+        // Kolekcja zostaje ukryta: czesc dokumentow juz zniknela, wiec drain
+        // dokonczy usuwanie zamiast pokazywac niepelna kolekcje.
+        if let Err(e) = delete_document_rows(doc_id) {
+            return err(&format!(
+                "Usunięcie dokumentu '{doc_id}' nieudane; usuwanie kolekcji zostanie ponowione w tle: {e}"
+            ));
         }
     }
 
@@ -1261,46 +1337,383 @@ fn handle_delete_collection(params: &Value) -> Value {
         "DELETE FROM collections WHERE id = ?",
         &[SqlValue::String(collection_id.to_string())],
     ) {
-        Ok(_) => json!({"ok": true, "data": {"collection_id": collection_id, "deleted_documents": doc_count}}),
-        Err(e) => err(&format!("Błąd usunięcia kolekcji: {e}")),
+        Ok(_) => {
+            json!({"ok": true, "data": {"collection_id": collection_id, "deleted_documents": doc_count}})
+        }
+        Err(e) => err(&format!(
+            "Błąd usunięcia kolekcji; zostanie ponowione w tle: {e}"
+        )),
     }
 }
 
 /// Usuwa pojedynczy dokument: cleanup wektorow + chunkow + grafu (istniejaca sciezka),
-/// potem job(y) i wiersz dokumentu.
-fn handle_delete_document(params: &Value) -> Value {
+/// potem job(y) i wiersz dokumentu. Like a collection, a document whose
+/// deletion failed stays hidden: the cleanup may already have removed part of
+/// its vectors or graph rows, so the drain finishes it.
+pub(crate) fn handle_delete_document(params: &Value, start: DeletionStart) -> Value {
     let document_id = match params.get("document_id").and_then(|v| v.as_str()) {
         Some(d) if !d.is_empty() => d,
         _ => return err("Brak wymaganego parametru 'document_id'"),
     };
+    let table = DeletionTable::Documents;
 
-    match sql_query_one(
-        "SELECT id FROM documents WHERE id = ?",
-        &[SqlValue::String(document_id.to_string())],
-    ) {
+    match claim_deletion(table, document_id, start) {
         Ok(Some(_)) => {}
-        Ok(None) => return err("Dokument nie istnieje"),
-        Err(e) => return err(&format!("Błąd weryfikacji dokumentu: {e}")),
+        Ok(None) => return unclaimed_deletion(table, document_id, start),
+        Err(e) => return err(&format!("Błąd oznaczenia dokumentu do usunięcia: {e}")),
     }
 
-    // Blad cleanupu grafu PRZERYWA usuwanie - nie usuwamy wiersza dokumentu nad
-    // osieroconymi artefaktami grafu. Admin moze ponowic po usunieciu przyczyny.
-    if let Err(e) = cleanup_document_artifacts(document_id) {
-        return err(&format!("Cleanup dokumentu nieudany; usuwanie przerwane: {e}"));
+    match delete_document_rows(document_id) {
+        Ok(()) => json!({"ok": true, "data": {"document_id": document_id}}),
+        Err(e) => err(&format!(
+            "Usunięcie dokumentu nieudane; zostanie ponowione w tle: {e}"
+        )),
     }
-    if let Err(e) = sql_exec(
+}
+
+/// Artifacts (vectors, graph rows, chunks), ingest jobs and the row of one
+/// document, in that order: the row goes last so a failure never leaves
+/// artifacts without the document that names them.
+fn delete_document_rows(document_id: &str) -> Result<(), String> {
+    cleanup_document_artifacts(document_id).map_err(|e| format!("cleanup: {e}"))?;
+    sql_exec(
         "DELETE FROM ingest_jobs WHERE document_id = ?",
         &[SqlValue::String(document_id.to_string())],
-    ) {
-        return err(&format!("Błąd usunięcia jobów dokumentu: {e}"));
-    }
-    match sql_exec(
+    )
+    .map_err(|e| format!("usunięcie jobów: {e}"))?;
+    sql_exec(
         "DELETE FROM documents WHERE id = ?",
         &[SqlValue::String(document_id.to_string())],
-    ) {
-        Ok(_) => json!({"ok": true, "data": {"document_id": document_id}}),
-        Err(e) => err(&format!("Błąd usunięcia dokumentu: {e}")),
+    )
+    .map_err(|e| format!("usunięcie wiersza: {e}"))?;
+    Ok(())
+}
+
+/// A deletion that stopped at its job's cancellation or deadline. The mark
+/// stays, so the drain finishes it once the mark is stale.
+fn interrupted_deletion(key: &str, id: &str) -> Value {
+    json!({"ok": false, "interrupted": true, key: id,
+           "error": "Usuwanie przerwane; zostanie dokończone w tle."})
+}
+
+/// A deletion whose mark the drain took over while this call was stalled:
+/// the drain finishes it, this call stops touching it.
+fn deletion_taken_over(key: &str, id: &str) -> Value {
+    json!({"ok": false, "interrupted": true, key: id,
+           "error": "Usuwanie przejęte przez proces w tle."})
+}
+
+/// The answer when `start` found no mark it may take over: the item is gone
+/// (a queued job whose deletion the drain already finished counts as done) or
+/// another deleter holds it.
+fn unclaimed_deletion(table: DeletionTable, id: &str, start: DeletionStart) -> Value {
+    let key = table.id_param();
+    let exists = match sql_query_one(table.exists_sql(), &[SqlValue::String(id.to_string())]) {
+        Ok(row) => row.is_some(),
+        Err(e) => return err(&format!("Błąd odczytu stanu usuwania: {e}")),
+    };
+    match (exists, start) {
+        (false, DeletionStart::Fresh) => err(table.missing_message()),
+        (false, _) => json!({"ok": true, "data": {key: id, "already_deleted": true}}),
+        (true, _) => json!({"ok": false, "in_progress": true, key: id,
+                            "error": "Usuwanie trwa w tle."}),
     }
+}
+
+/// Which deletion mark a call may take over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletionStart {
+    /// A direct tool call: only an item nobody is deleting.
+    Fresh,
+    /// The panel's delete job: only the mark its action queued. Once the
+    /// drain has taken a long-queued mark over, the job finds nothing to do.
+    QueuedJob,
+    /// The drain: only the exact stale mark it read, so two drains (or a
+    /// drain and a late job) never take the same mark.
+    Stale { stamp: i64, queued: bool },
+}
+
+/// The two kinds of item a deletion mark sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletionTable {
+    Collections,
+    Documents,
+}
+
+impl DeletionTable {
+    fn id_param(self) -> &'static str {
+        match self {
+            Self::Collections => "collection_id",
+            Self::Documents => "document_id",
+        }
+    }
+
+    fn missing_message(self) -> &'static str {
+        match self {
+            Self::Collections => "Kolekcja nie istnieje",
+            Self::Documents => "Dokument nie istnieje",
+        }
+    }
+
+    fn exists_sql(self) -> &'static str {
+        match self {
+            Self::Collections => "SELECT 1 FROM collections WHERE id = ?",
+            Self::Documents => "SELECT 1 FROM documents WHERE id = ?",
+        }
+    }
+
+    fn queue_sql(self) -> &'static str {
+        match self {
+            Self::Collections => QUEUE_COLLECTION_DELETION_SQL,
+            Self::Documents => QUEUE_DOCUMENT_DELETION_SQL,
+        }
+    }
+
+    fn claim_sql(self, start: DeletionStart) -> &'static str {
+        match (self, start) {
+            (Self::Collections, DeletionStart::Fresh) => CLAIM_FRESH_COLLECTION_SQL,
+            (Self::Collections, DeletionStart::QueuedJob) => CLAIM_QUEUED_COLLECTION_SQL,
+            (Self::Collections, DeletionStart::Stale { .. }) => CLAIM_STALE_COLLECTION_SQL,
+            (Self::Documents, DeletionStart::Fresh) => CLAIM_FRESH_DOCUMENT_SQL,
+            (Self::Documents, DeletionStart::QueuedJob) => CLAIM_QUEUED_DOCUMENT_SQL,
+            (Self::Documents, DeletionStart::Stale { .. }) => CLAIM_STALE_DOCUMENT_SQL,
+        }
+    }
+
+    fn renew_sql(self) -> &'static str {
+        match self {
+            Self::Collections => RENEW_COLLECTION_DELETION_SQL,
+            Self::Documents => RENEW_DOCUMENT_DELETION_SQL,
+        }
+    }
+}
+
+/// Bound parameters of [`DeletionTable::claim_sql`].
+fn claim_params(now: i64, id: &str, start: DeletionStart) -> Vec<SqlValue> {
+    let mut params = vec![SqlValue::I64(now), SqlValue::String(id.to_string())];
+    if let DeletionStart::Stale { stamp, queued } = start {
+        params.push(SqlValue::I64(stamp));
+        params.push(SqlValue::I64(i64::from(queued)));
+    }
+    params
+}
+
+/// Takes the deletion mark of one item over for this call. `Some(stamp)` is
+/// the mark's new stamp, which the caller renews while it works.
+fn claim_deletion(
+    table: DeletionTable,
+    id: &str,
+    start: DeletionStart,
+) -> Result<Option<i64>, String> {
+    let now = now_unix();
+    let res = sql_exec(table.claim_sql(start), &claim_params(now, id, start))
+        .map_err(|e| e.to_string())?;
+    Ok((res.rows_affected == 1).then_some(now))
+}
+
+/// Re-stamps a mark this call holds. `None` when the stamp is no longer ours.
+fn renew_deletion(table: DeletionTable, id: &str, stamp: i64) -> Result<Option<i64>, String> {
+    let now = now_unix();
+    let res = sql_exec(
+        table.renew_sql(),
+        &[
+            SqlValue::I64(now),
+            SqlValue::String(id.to_string()),
+            SqlValue::I64(stamp),
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((res.rows_affected == 1).then_some(now))
+}
+
+/// Marks an item as queued for deletion by a panel job. `Some(stamp)` when
+/// it was marked; `None` when it does not exist or is already being deleted.
+pub(crate) fn queue_deletion(table: DeletionTable, id: &str) -> Result<Option<i64>, String> {
+    let now = now_unix();
+    let res = sql_exec(
+        table.queue_sql(),
+        &[SqlValue::I64(now), SqlValue::String(id.to_string())],
+    )
+    .map_err(|e| e.to_string())?;
+    if res.rows_affected == 0 {
+        return Ok(None);
+    }
+    if table == DeletionTable::Collections {
+        // The collection row is marked first: once it is, the drain finishes
+        // the deletion even if marking the documents fails.
+        sql_exec(
+            MARK_COLLECTION_DOCUMENTS_DELETING_SQL,
+            &[SqlValue::I64(now), SqlValue::String(id.to_string())],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(Some(now))
+}
+
+/// Takes back a queue mark whose job never started (Core refused it), while
+/// nothing has been deleted yet. Only the mark this action set, still queued
+/// under its stamp, is taken back; the documents go with it in one
+/// transaction, since documents shown under a hidden collection would be
+/// deleted alone by the drain.
+pub(crate) fn unqueue_deletion(table: DeletionTable, id: &str, stamp: i64) {
+    let id = SqlValue::String(id.to_string());
+    let stamp = SqlValue::I64(stamp);
+    let result = match table {
+        DeletionTable::Collections => {
+            let docs = [id.clone(), id.clone(), stamp.clone()];
+            let coll = [id, stamp];
+            sql_transaction(&[
+                (UNQUEUE_COLLECTION_DOCUMENTS_SQL, &docs[..]),
+                (UNQUEUE_COLLECTION_SQL, &coll[..]),
+            ])
+            .map(|_| ())
+        }
+        DeletionTable::Documents => sql_exec(UNQUEUE_DOCUMENT_SQL, &[id, stamp]).map(|_| ()),
+    };
+    if let Err(e) = result {
+        log::warn(&format!("rag: zdjęcie znacznika usuwania nieudane: {e}"));
+    }
+}
+
+const QUEUE_COLLECTION_DELETION_SQL: &str =
+    "UPDATE collections SET deleting_at = ?, deletion_queued = 1 \
+     WHERE id = ? AND deleting_at IS NULL";
+const QUEUE_DOCUMENT_DELETION_SQL: &str =
+    "UPDATE documents SET deleting_at = ?, deletion_queued = 1 \
+     WHERE id = ? AND deleting_at IS NULL";
+const MARK_COLLECTION_DOCUMENTS_DELETING_SQL: &str =
+    "UPDATE documents SET deleting_at = ?, deletion_queued = 0 WHERE collection_id = ?";
+const CLAIM_FRESH_COLLECTION_SQL: &str =
+    "UPDATE collections SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deleting_at IS NULL";
+const CLAIM_QUEUED_COLLECTION_SQL: &str =
+    "UPDATE collections SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deletion_queued = 1";
+const CLAIM_STALE_COLLECTION_SQL: &str =
+    "UPDATE collections SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deleting_at = ? AND deletion_queued = ?";
+const CLAIM_FRESH_DOCUMENT_SQL: &str = "UPDATE documents SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deleting_at IS NULL";
+const CLAIM_QUEUED_DOCUMENT_SQL: &str =
+    "UPDATE documents SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deletion_queued = 1";
+const CLAIM_STALE_DOCUMENT_SQL: &str = "UPDATE documents SET deleting_at = ?, deletion_queued = 0 \
+     WHERE id = ? AND deleting_at = ? AND deletion_queued = ?";
+const RENEW_COLLECTION_DELETION_SQL: &str = "UPDATE collections SET deleting_at = ? \
+     WHERE id = ? AND deleting_at = ? AND deletion_queued = 0";
+const RENEW_DOCUMENT_DELETION_SQL: &str = "UPDATE documents SET deleting_at = ? \
+     WHERE id = ? AND deleting_at = ? AND deletion_queued = 0";
+const UNQUEUE_COLLECTION_DOCUMENTS_SQL: &str =
+    "UPDATE documents SET deleting_at = NULL, deletion_queued = 0 \
+     WHERE collection_id = ? AND EXISTS (SELECT 1 FROM collections \
+       WHERE id = ? AND deletion_queued = 1 AND deleting_at = ?)";
+const UNQUEUE_COLLECTION_SQL: &str =
+    "UPDATE collections SET deleting_at = NULL, deletion_queued = 0 \
+     WHERE id = ? AND deletion_queued = 1 AND deleting_at = ?";
+const UNQUEUE_DOCUMENT_SQL: &str = "UPDATE documents SET deleting_at = NULL, deletion_queued = 0 \
+     WHERE id = ? AND deletion_queued = 1 AND deleting_at = ?";
+
+/// Age after which a mark held by a working deleter belongs to none: longer
+/// than a background job may run (10 min), and a collection deletion renews
+/// its stamp before every document, so the drain never deletes beside a
+/// deleter that is still working on the same rows.
+const STALE_DELETION_SECS: i64 = 900;
+
+/// Core's job limits (`addon/background/jobs.rs`): deadline, jobs running at
+/// once per addon, jobs waiting per addon.
+const CORE_JOB_DEADLINE_SECS: i64 = 600;
+const CORE_MAX_RUNNING_JOBS_PER_ADDON: i64 = 2;
+const CORE_MAX_QUEUED_JOBS_PER_ADDON: i64 = 32;
+
+/// Age after which a queued mark belongs to no job: the longest a job can
+/// wait behind a full queue of this addon's jobs, each running to its
+/// deadline, plus its own run. Only a job lost with a node restart (Core
+/// keeps jobs in memory) or refused after queueing gets this old.
+const STALE_QUEUED_DELETION_SECS: i64 =
+    (CORE_MAX_QUEUED_JOBS_PER_ADDON / CORE_MAX_RUNNING_JOBS_PER_ADDON + 1) * CORE_JOB_DEADLINE_SECS
+        + (STALE_DELETION_SECS - CORE_JOB_DEADLINE_SECS);
+
+const _: () = assert!(STALE_DELETION_SECS > CORE_JOB_DEADLINE_SECS);
+const _: () = assert!(STALE_QUEUED_DELETION_SECS > STALE_DELETION_SECS);
+
+/// Collections whose deletion was cut short, oldest first. Params: cutoff of
+/// a working mark, cutoff of a queued mark.
+const STALE_DELETING_COLLECTIONS_SQL: &str =
+    "SELECT id, deleting_at, deletion_queued FROM collections \
+     WHERE deleting_at IS NOT NULL \
+       AND ((deletion_queued = 0 AND deleting_at < ?) \
+         OR (deletion_queued = 1 AND deleting_at < ?)) \
+     ORDER BY deleting_at LIMIT 5";
+
+/// Single documents whose deletion was cut short; documents of a collection
+/// being deleted go with their collection.
+const STALE_DELETING_DOCUMENTS_SQL: &str =
+    "SELECT d.id, d.deleting_at, d.deletion_queued FROM documents d \
+     JOIN collections c ON c.id = d.collection_id \
+     WHERE d.deleting_at IS NOT NULL AND c.deleting_at IS NULL \
+       AND ((d.deletion_queued = 0 AND d.deleting_at < ?) \
+         OR (d.deletion_queued = 1 AND d.deleting_at < ?)) \
+     ORDER BY d.deleting_at LIMIT 50";
+
+/// Finishes deletions whose deleter was lost (node restart) or stopped
+/// (deadline, failure). Called by the drain; it skips every mark a queued or
+/// working deleter still holds, and a failure keeps the mark for the next
+/// drain.
+fn resume_stale_deletions() {
+    let now = now_unix();
+    let cutoffs = [
+        SqlValue::I64(now - STALE_DELETION_SECS),
+        SqlValue::I64(now - STALE_QUEUED_DELETION_SECS),
+    ];
+    let marks = |sql: &str| -> Vec<(String, DeletionStart)> {
+        match sql_query(sql, &cutoffs) {
+            Ok(rows) => rows
+                .iter()
+                .filter_map(|r| stale_mark(r))
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                log::warn(&format!("rag: odczyt przerwanych usunięć nieudany: {e}"));
+                Vec::new()
+            }
+        }
+    };
+    for (id, start) in marks(STALE_DELETING_COLLECTIONS_SQL) {
+        let res = handle_delete_collection(&json!({ "collection_id": id }), start);
+        log_resumed_deletion("kolekcji", &id, &res);
+    }
+    for (id, start) in marks(STALE_DELETING_DOCUMENTS_SQL) {
+        let res = handle_delete_document(&json!({ "document_id": id }), start);
+        log_resumed_deletion("dokumentu", &id, &res);
+    }
+}
+
+/// One row of the stale-mark queries as the exact mark the drain may take.
+fn stale_mark(row: &[SqlValue]) -> Option<(String, DeletionStart)> {
+    let id = row.first()?.as_str()?.to_string();
+    let stamp = row.get(1)?.as_i64()?;
+    let queued = row.get(2)?.as_i64()? != 0;
+    Some((id, DeletionStart::Stale { stamp, queued }))
+}
+
+fn log_resumed_deletion(kind: &str, id: &str, res: &Value) {
+    if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        log::info(&format!("rag: dokończono usuwanie {kind} '{id}'"));
+    } else {
+        log::warn(&format!(
+            "rag: dokończenie usuwania {kind} '{id}' nieudane, ponowienie przy kolejnym drainie: {}",
+            res.get("error").and_then(|v| v.as_str()).unwrap_or("")
+        ));
+    }
+}
+
+/// True when the background job running this call was cancelled or passed
+/// its deadline. A plain tool call or the scheduled drain is no job, so for
+/// them there is nothing to stop.
+fn job_interrupted() -> bool {
+    matches!(
+        tentaflow_addon_sdk::job_state(),
+        Ok(tentaflow_addon_sdk::JobState::Cancelled | tentaflow_addon_sdk::JobState::TimedOut)
+    )
 }
 
 /// Zagregowany status ingestu kolekcji: liczniki dokumentow per status (pending/
@@ -1318,7 +1731,7 @@ fn handle_collection_ingest_status(params: &Value) -> Value {
            SUM(CASE WHEN status = 'pending'  THEN 1 ELSE 0 END), \
            SUM(CASE WHEN status = 'failed'   THEN 1 ELSE 0 END), \
            SUM(CASE WHEN graph_partial = 1   THEN 1 ELSE 0 END) \
-         FROM documents WHERE collection_id = ?",
+         FROM documents WHERE collection_id = ? AND deleting_at IS NULL",
         &[SqlValue::String(collection_id.to_string())],
     ) {
         Ok(Some(r)) => r,
@@ -1348,7 +1761,8 @@ fn handle_list_conflicts(params: &Value) -> Value {
         .and_then(|v| v.as_str())
         .map(str::to_string);
 
-    let members_subq = "(SELECT COUNT(*) FROM conflict_members m WHERE m.conflict_dedup_key = c.dedup_key)";
+    let members_subq =
+        "(SELECT COUNT(*) FROM conflict_members m WHERE m.conflict_dedup_key = c.dedup_key)";
     let rows = if let Some(s) = status.as_deref() {
         sql_query(
             &format!(
@@ -1563,9 +1977,21 @@ fn handle_resolve_escalated(params: &Value) -> Value {
         Ok(None) => return err("Konflikt nie istnieje"),
         Err(e) => return err(&format!("Błąd odczytu konfliktu: {e}")),
     };
-    let dedup_key = row.first().and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let head_id = row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let rel = row.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let dedup_key = row
+        .first()
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let head_id = row
+        .get(1)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let rel = row
+        .get(2)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let status = row.get(3).and_then(|v| v.as_str()).unwrap_or("");
     let rev0 = row.get(4).and_then(|v| v.as_i64()).unwrap_or(0);
     if status != "escalated" {
@@ -1582,10 +2008,13 @@ fn handle_resolve_escalated(params: &Value) -> Value {
 
     match action {
         "keep_winner" => {
-            let winner = match params.get("winner_fact_key").and_then(|v| v.as_str()) {
-                Some(w) if facts.iter().any(|f| f.fact_key == w) => w.to_string(),
-                _ => return err("keep_winner wymaga 'winner_fact_key' będącego członkiem grupy konfliktu"),
-            };
+            let winner =
+                match params.get("winner_fact_key").and_then(|v| v.as_str()) {
+                    Some(w) if facts.iter().any(|f| f.fact_key == w) => w.to_string(),
+                    _ => return err(
+                        "keep_winner wymaga 'winner_fact_key' będącego członkiem grupy konfliktu",
+                    ),
+                };
             let losers: Vec<&ConflictFact> =
                 facts.iter().filter(|f| f.fact_key != winner).collect();
 
@@ -1604,7 +2033,10 @@ fn handle_resolve_escalated(params: &Value) -> Value {
             let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::new();
             for loser in &losers {
                 stmts.push(escalated_deactivate_loser_stmt(
-                    conflict_id, rev0, &loser.fact_key, now,
+                    conflict_id,
+                    rev0,
+                    &loser.fact_key,
+                    now,
                 ));
             }
             stmts.push(escalated_finalize_stmt(conflict_id, rev0, &decision, now));
@@ -1612,7 +2044,14 @@ fn handle_resolve_escalated(params: &Value) -> Value {
             match run_escalated_apply(conflict_id, rev0, &stmts) {
                 Ok(true) => {
                     // TA proba domknela konflikt - audytuj WLASNA decyzje.
-                    audit_decision(conflict_id, "keep_winner_manual", &head_id, &rel, false, &members);
+                    audit_decision(
+                        conflict_id,
+                        "keep_winner_manual",
+                        &head_id,
+                        &rel,
+                        false,
+                        &members,
+                    );
                     json!({"ok": true, "data": {"conflict_id": conflict_id, "status": "resolved_auto", "action": "keep_winner"}})
                 }
                 // No-op: inny resolver wygral wczesniej ALBO zbior czlonkow sie zmienil
@@ -1633,10 +2072,19 @@ fn handle_resolve_escalated(params: &Value) -> Value {
             let stmts = [escalated_finalize_stmt(conflict_id, rev0, &decision, now)];
             match run_escalated_apply(conflict_id, rev0, &stmts) {
                 Ok(true) => {
-                    audit_decision(conflict_id, "dismiss_manual", &head_id, &rel, false, &members);
+                    audit_decision(
+                        conflict_id,
+                        "dismiss_manual",
+                        &head_id,
+                        &rel,
+                        false,
+                        &members,
+                    );
                     json!({"ok": true, "data": {"conflict_id": conflict_id, "status": "resolved_auto", "action": "dismiss"}})
                 }
-                Ok(false) => err("Konflikt nie jest już eskalowany lub jego zbiór członków się zmienił"),
+                Ok(false) => {
+                    err("Konflikt nie jest już eskalowany lub jego zbiór członków się zmienił")
+                }
                 Err(e) => err(&format!("Błąd zamknięcia konfliktu: {e}")),
             }
         }
@@ -1720,8 +2168,10 @@ fn run_escalated_apply(
     rev0: i64,
     stmts: &[(String, Vec<SqlValue>)],
 ) -> Result<bool, String> {
-    let refs: Vec<(&str, &[SqlValue])> =
-        stmts.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
+    let refs: Vec<(&str, &[SqlValue])> = stmts
+        .iter()
+        .map(|(q, p)| (q.as_str(), p.as_slice()))
+        .collect();
     let affected = sql_transaction(&refs)
         .map_err(|e| format!("atomowy apply ręcznego rozstrzygnięcia konfliktu id={id}: {e}"))?;
     if !escalated_apply_applied(affected) {
@@ -2099,7 +2549,8 @@ fn parse_extraction_lines(content: &str) -> Option<Value> {
                 entities.push(json!({ "name": name, "type": typ }));
             }
         } else if tag == "R" || tag == "RELACJA" || tag == "RELATION" {
-            if rest.len() >= 3 && !rest[0].is_empty() && !rest[1].is_empty() && !rest[2].is_empty() {
+            if rest.len() >= 3 && !rest[0].is_empty() && !rest[1].is_empty() && !rest[2].is_empty()
+            {
                 // Odrzuc relacje z placeholderem w head/relacji/tail.
                 if is_extraction_placeholder(rest[0])
                     || is_extraction_placeholder(rest[1])
@@ -2149,7 +2600,11 @@ fn parse_extraction_value(value: &Value) -> ChunkExtraction {
                 .unwrap_or("Entity")
                 .to_string();
             seen_ids.push(id.clone());
-            entities.push(ExtractedEntity { id, name: name.to_string(), entity_type });
+            entities.push(ExtractedEntity {
+                id,
+                name: name.to_string(),
+                entity_type,
+            });
         }
     }
 
@@ -2161,8 +2616,16 @@ fn parse_extraction_value(value: &Value) -> ChunkExtraction {
                 truncated = true;
                 break;
             }
-            let head = item.get("head").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
-            let tail = item.get("tail").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+            let head = item
+                .get("head")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let tail = item
+                .get("tail")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
             let relation = item
                 .get("relation")
                 .and_then(|v| v.as_str())
@@ -2190,7 +2653,11 @@ fn parse_extraction_value(value: &Value) -> ChunkExtraction {
         }
     }
 
-    ChunkExtraction { entities, relations, truncated }
+    ChunkExtraction {
+        entities,
+        relations,
+        truncated,
+    }
 }
 
 /// Znajduje pierwszy zbalansowany obiekt JSON `{...}` w tekscie (toleruje proze i
@@ -2256,33 +2723,21 @@ fn call_extraction_llm(chunk_text: &str) -> Result<String, String> {
          PRZYKLAD_. Wypisz RZECZYWISTE encje i relacje z poniższego tekstu.\n\n\
          TEKST DO ANALIZY:\n{chunk_text}"
     );
-    let model = "rag-llm";
-    let options = json!({ "task": "chat", "temperature": 0.0 });
-    let options_str =
-        serde_json::to_string(&options).map_err(|e| format!("Błąd serializacji opcji: {e}"))?;
+    rag_llm_call(&prompt).map_err(|e| format!("rag-llm zwrócił błąd: {e}"))
+}
 
-    let prompt_bytes = prompt.as_bytes();
-    let model_bytes = model.as_bytes();
-    let options_bytes = options_str.as_bytes();
-    let mut buffer = vec![0u8; EXTRACT_BUFFER_SIZE];
-    let mut out_len: i32 = 0;
-
-    let rc = unsafe {
-        llm_generate(
-            prompt_bytes.as_ptr() as i32, prompt_bytes.len() as i32,
-            model_bytes.as_ptr() as i32, model_bytes.len() as i32,
-            options_bytes.as_ptr() as i32, options_bytes.len() as i32,
-            buffer.as_mut_ptr() as i32, EXTRACT_BUFFER_SIZE as i32,
-            &mut out_len as *mut i32 as i32,
-        )
+/// One deterministic `rag-llm` chat call; an empty answer is an error.
+fn rag_llm_call(prompt: &str) -> Result<String, String> {
+    let options = LlmOptions {
+        temperature: Some(0.0),
+        ..Default::default()
     };
-    if rc < 0 {
-        return Err(format!("rag-llm zwrócił błąd: {rc}"));
+    let text =
+        generate_with_options(prompt, Some("rag-llm"), options).map_err(|e| e.to_string())?;
+    if text.is_empty() {
+        return Err("pusta odpowiedź".to_string());
     }
-    if out_len <= 0 {
-        return Err("rag-llm zwrócił pustą odpowiedź".to_string());
-    }
-    Ok(String::from_utf8_lossy(&buffer[..out_len as usize]).to_string())
+    Ok(text)
 }
 
 /// Parsuje wartosc progu tau z surowego stanu KV (bajty zapisane przez admina jako
@@ -2310,7 +2765,10 @@ fn denoising_threshold() -> u64 {
 /// integralna czescia RAG, wiec nowa instancja buduje go od razu; wlasciciel moze go
 /// swiadomie wylaczyc przelacznikiem (zapisuje "0"). Czysta funkcja: testowalna bez hosta.
 fn parse_graph_enabled(raw: Option<&[u8]>) -> bool {
-    match raw.and_then(|b| std::str::from_utf8(b).ok()).map(|s| s.trim()) {
+    match raw
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .map(|s| s.trim())
+    {
         // Jawne wylaczenie przelacznikiem.
         Some(s) if s.eq_ignore_ascii_case("0") || s.eq_ignore_ascii_case("false") => false,
         // Brak wpisu (nowa instancja) lub jawne "1"/"true" => graf aktywny.
@@ -2713,6 +3171,10 @@ fn scan_conflicts_locked(batch: usize) -> Result<ConflictScanStats, String> {
     let mut cap_hit = true;
 
     for _ in 0..CONFLICT_SCAN_MAX_ITERS {
+        // A stopped job leaves the rest to the next run: the cursor is durable.
+        if job_interrupted() {
+            break;
+        }
         // Batch nowo-aktywnych faktow ponad kursorem activation_seq. active=1: skanujemy
         // tylko fakty wpuszczone do aktywnego widoku (po denoisingu). ORDER BY activation_seq
         // => deterministyczna kolejnosc i kursor = max(activation_seq) batcha. activation_seq
@@ -3018,8 +3480,10 @@ fn upsert_group_conflict(
         ],
     ));
 
-    let refs: Vec<(&str, &[SqlValue])> =
-        owned.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
+    let refs: Vec<(&str, &[SqlValue])> = owned
+        .iter()
+        .map(|(q, p)| (q.as_str(), p.as_slice()))
+        .collect();
     sql_transaction(&refs).map_err(|e| format!("zapis grupy konfliktu (atomowy): {e}"))?;
 
     Ok(is_new)
@@ -3077,10 +3541,6 @@ const MAX_EVIDENCE_PER_MEMBER_FETCH: usize = 32;
 /// Dluzszy niz realistyczny czas jednej adjudykacji LLM (latencja modelu), by NIE re-claimowac
 /// konfliktu, ktory jest wlasnie adjudykowany przez wspolbiezny, zywy przebieg.
 const CONFLICT_RESOLVE_RESOLVING_TTL_SECS: i64 = 900;
-
-/// Bufor na odpowiedz adjudykacji LLM (decyzja JSON - kilkaset bajtow wystarcza, ale dajemy
-/// zapas na dluzsze 'reason').
-const RESOLVE_BUFFER_SIZE: usize = 16_384;
 
 /// Decyzja adjudykacji sparsowana z odpowiedzi LLM (po odpornym parsowaniu). action steruje
 /// zastosowaniem; winner_fact_key jest wymagany tylko dla keep_winner; reason jest audytowy.
@@ -3218,12 +3678,37 @@ fn run_conflict_resolve(max_conflicts: usize) -> Result<ConflictResolveStats, St
     }
 
     for row in candidates.iter().take(max_conflicts) {
+        // Checked before a claim, so a stopped job leaves no conflict claimed.
+        if job_interrupted() {
+            stats.cap_hit = true;
+            break;
+        }
         let id = row.first().and_then(|v| v.as_i64()).unwrap_or(0);
-        let conflict_type = row.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let schema_id = row.get(2).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let head_id = row.get(3).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let rel = row.get(4).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let dedup_key = row.get(5).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let conflict_type = row
+            .get(1)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let schema_id = row
+            .get(2)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let head_id = row
+            .get(3)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let rel = row
+            .get(4)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let dedup_key = row
+            .get(5)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         let prior_decision = row.get(6).and_then(|v| v.as_str()).map(str::to_string);
         let prior_hash = row.get(7).and_then(|v| v.as_str()).map(str::to_string);
 
@@ -3364,7 +3849,14 @@ fn resolve_one_conflict(
             "members": facts.iter().map(|f| f.fact_key.clone()).collect::<Vec<_>>(),
             "auto": true,
         });
-        finalize_conflict(id, owner, rev0, "resolved_auto", &decision, &member_set_hash)?;
+        finalize_conflict(
+            id,
+            owner,
+            rev0,
+            "resolved_auto",
+            &decision,
+            &member_set_hash,
+        )?;
         return Ok(ResolveOutcome::ResolvedAuto { cache_hit: false });
     }
 
@@ -3397,8 +3889,17 @@ fn resolve_one_conflict(
                         .unwrap_or("")
                         .to_string(),
                 };
-                let outcome =
-                    apply_decision(id, owner, rev0, &facts, &member_set_hash, &decision, head_id, rel, true)?;
+                let outcome = apply_decision(
+                    id,
+                    owner,
+                    rev0,
+                    &facts,
+                    &member_set_hash,
+                    &decision,
+                    head_id,
+                    rel,
+                    true,
+                )?;
                 return Ok(outcome);
             }
         }
@@ -3414,7 +3915,17 @@ fn resolve_one_conflict(
     let decision = parse_resolution_response(&raw, &facts);
 
     // (5) Zastosuj decyzje ODWRACALNIE.
-    apply_decision(id, owner, rev0, &facts, &member_set_hash, &decision, head_id, rel, false)
+    apply_decision(
+        id,
+        owner,
+        rev0,
+        &facts,
+        &member_set_hash,
+        &decision,
+        head_id,
+        rel,
+        false,
+    )
 }
 
 /// (2) Zbiera AKTYWNE fakty grupy konfliktowej: conflict_members(dedup_key) JOIN fact_state.
@@ -3440,10 +3951,27 @@ fn collect_conflict_facts(dedup_key: &str) -> Result<Vec<ConflictFact>, String> 
         .iter()
         .filter_map(|r| {
             let fact_key = r.first().and_then(|v| v.as_str())?.to_string();
-            let head_id = r.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            let rel = r.get(2).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            let tail_id = r.get(3).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            Some(ConflictFact { fact_key, head_id, rel, tail_id })
+            let head_id = r
+                .get(1)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let rel = r
+                .get(2)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let tail_id = r
+                .get(3)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            Some(ConflictFact {
+                fact_key,
+                head_id,
+                rel,
+                tail_id,
+            })
         })
         .collect())
 }
@@ -3473,9 +4001,21 @@ fn load_schema(schema_id: &str) -> Result<Option<SchemaContext>, String> {
     )
     .map_err(|e| format!("odczyt schematu konfliktu: {e}"))?;
     Ok(row.map(|r| SchemaContext {
-        head_type: r.first().and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        relation: r.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        tail_type: r.get(2).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        head_type: r
+            .first()
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        relation: r
+            .get(1)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        tail_type: r
+            .get(2)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
     }))
 }
 
@@ -3515,7 +4055,11 @@ fn collect_evidence(facts: &[ConflictFact]) -> Result<Vec<EvidencePassage>, Stri
 
         let mut passages = Vec::with_capacity(rows.len());
         for r in &rows {
-            let fact_key = r.first().and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let fact_key = r
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
             let raw_text = r.get(1).and_then(|v| v.as_str()).unwrap_or_default();
             // confidence to REAL (SqlValue::F64) - sql_query mapuje liczby na I64 gdy calkowite,
             // wiec probujemy oba (jak gdzie indziej w addonie evidence ma ulamkowa pewnosc).
@@ -3526,7 +4070,11 @@ fn collect_evidence(facts: &[ConflictFact]) -> Result<Vec<EvidencePassage>, Stri
             };
             // Przytnij pojedynczy pasaz (znaki, nie bajty - granica UTF-8).
             let text: String = raw_text.chars().take(MAX_EVIDENCE_PASSAGE_CHARS).collect();
-            passages.push(EvidencePassage { fact_key, text, confidence });
+            passages.push(EvidencePassage {
+                fact_key,
+                text,
+                confidence,
+            });
         }
         per_member.push(passages);
     }
@@ -3641,33 +4189,7 @@ fn call_resolution_llm(
          Bez komentarza, bez markdown."
     );
 
-    let model = "rag-llm";
-    let options = json!({ "task": "chat", "temperature": 0.0 });
-    let options_str =
-        serde_json::to_string(&options).map_err(|e| format!("Błąd serializacji opcji: {e}"))?;
-
-    let prompt_bytes = prompt.as_bytes();
-    let model_bytes = model.as_bytes();
-    let options_bytes = options_str.as_bytes();
-    let mut buffer = vec![0u8; RESOLVE_BUFFER_SIZE];
-    let mut out_len: i32 = 0;
-
-    let rc = unsafe {
-        llm_generate(
-            prompt_bytes.as_ptr() as i32, prompt_bytes.len() as i32,
-            model_bytes.as_ptr() as i32, model_bytes.len() as i32,
-            options_bytes.as_ptr() as i32, options_bytes.len() as i32,
-            buffer.as_mut_ptr() as i32, RESOLVE_BUFFER_SIZE as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if rc < 0 {
-        return Err(format!("rag-llm (adjudykacja) zwrócił błąd: {rc}"));
-    }
-    if out_len <= 0 {
-        return Err("rag-llm (adjudykacja) zwrócił pustą odpowiedź".to_string());
-    }
-    Ok(String::from_utf8_lossy(&buffer[..out_len as usize]).to_string())
+    rag_llm_call(&prompt).map_err(|e| format!("rag-llm (adjudykacja) zwrócił błąd: {e}"))
 }
 
 /// (4) ODPORNE parsowanie decyzji LLM (wzor parse_extraction_response): rozpakuj
@@ -3709,7 +4231,10 @@ fn parse_resolution_response(raw: &str, facts: &[ConflictFact]) -> ResolveDecisi
         ResolveAction::KeepWinner => {
             // winner_fact_key OBOWIAZKOWY i MUSI nalezec do grupy (anty-halucynacja: LLM nie
             // moze wskazac faktu spoza konfliktu). Brak/spoza grupy => eskalacja, nie zgadywanie.
-            let winner = value.get("winner_fact_key").and_then(|v| v.as_str()).unwrap_or("");
+            let winner = value
+                .get("winner_fact_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if winner.is_empty() || !facts.iter().any(|f| f.fact_key == winner) {
                 return escalate("keep_winner bez prawidłowego winner_fact_key z grupy konfliktu");
             }
@@ -3719,7 +4244,11 @@ fn parse_resolution_response(raw: &str, facts: &[ConflictFact]) -> ResolveDecisi
                 reason,
             }
         }
-        other => ResolveDecision { action: other, winner_fact_key: None, reason },
+        other => ResolveDecision {
+            action: other,
+            winner_fact_key: None,
+            reason,
+        },
     }
 }
 
@@ -3770,11 +4299,20 @@ fn apply_decision(
             for loser in &losers {
                 stmts.push(deactivate_loser_stmt(id, owner, rev0, &loser.fact_key));
             }
-            stmts.push(finalize_conflict_stmt(id, owner, rev0, "resolved_auto", &decision_json, member_set_hash));
+            stmts.push(finalize_conflict_stmt(
+                id,
+                owner,
+                rev0,
+                "resolved_auto",
+                &decision_json,
+                member_set_hash,
+            ));
             run_owned_apply(id, owner, rev0, &stmts)?;
 
             audit_decision(id, "keep_winner", head_id, rel, from_cache, &members);
-            Ok(ResolveOutcome::ResolvedAuto { cache_hit: from_cache })
+            Ok(ResolveOutcome::ResolvedAuto {
+                cache_hit: from_cache,
+            })
         }
         ResolveAction::TemporalSplit => {
             // Oba/wszystkie fakty ZOSTAJA aktywne (relacja zmienna w czasie). Nie tombstone'ujemy
@@ -3786,10 +4324,19 @@ fn apply_decision(
                 "reason": decision.reason,
                 "note": "fakty zachowane jako poprawne w różnych okresach (temporal)",
             });
-            let stmts = vec![finalize_conflict_stmt(id, owner, rev0, "resolved_auto", &decision_json, member_set_hash)];
+            let stmts = vec![finalize_conflict_stmt(
+                id,
+                owner,
+                rev0,
+                "resolved_auto",
+                &decision_json,
+                member_set_hash,
+            )];
             run_owned_apply(id, owner, rev0, &stmts)?;
             audit_decision(id, "temporal_split", head_id, rel, from_cache, &members);
-            Ok(ResolveOutcome::ResolvedAuto { cache_hit: from_cache })
+            Ok(ResolveOutcome::ResolvedAuto {
+                cache_hit: from_cache,
+            })
         }
         ResolveAction::MergeEntities => {
             // Granularnosc/aliasy encji -> entity merge (D5). TU tylko oznaczamy; merge robi D5.
@@ -3798,7 +4345,14 @@ fn apply_decision(
                 "members": members,
                 "reason": decision.reason,
             });
-            let stmts = vec![finalize_conflict_stmt(id, owner, rev0, "resolved_merge_pending", &decision_json, member_set_hash)];
+            let stmts = vec![finalize_conflict_stmt(
+                id,
+                owner,
+                rev0,
+                "resolved_merge_pending",
+                &decision_json,
+                member_set_hash,
+            )];
             run_owned_apply(id, owner, rev0, &stmts)?;
             audit_decision(id, "merge_entities", head_id, rel, from_cache, &members);
             Ok(ResolveOutcome::MergePending)
@@ -3811,7 +4365,14 @@ fn apply_decision(
                 "members": members,
                 "reason": decision.reason,
             });
-            let stmts = vec![finalize_conflict_stmt(id, owner, rev0, "escalated", &decision_json, member_set_hash)];
+            let stmts = vec![finalize_conflict_stmt(
+                id,
+                owner,
+                rev0,
+                "escalated",
+                &decision_json,
+                member_set_hash,
+            )];
             run_owned_apply(id, owner, rev0, &stmts)?;
             audit_decision(id, "escalate", head_id, rel, from_cache, &members);
             Ok(ResolveOutcome::Escalated)
@@ -3835,8 +4396,10 @@ fn run_owned_apply(
     rev0: i64,
     stmts: &[(String, Vec<SqlValue>)],
 ) -> Result<(), String> {
-    let refs: Vec<(&str, &[SqlValue])> =
-        stmts.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
+    let refs: Vec<(&str, &[SqlValue])> = stmts
+        .iter()
+        .map(|(q, p)| (q.as_str(), p.as_slice()))
+        .collect();
     let affected = sql_transaction(&refs)
         .map_err(|e| format!("atomowy apply decyzji konfliktu id={id}: {e}"))?;
     if affected != 0 {
@@ -3901,7 +4464,12 @@ fn run_owned_apply(
 /// konfliktem (EXISTS na conflicts.status='resolving' AND resolve_owner=owner). ODWRACALNE:
 /// re-aktywacja (active=1) odtworzylaby krawedz; conflict_state='resolved_loser' jest jednak
 /// TERMINALNE dla reconcile (nie re-aktywuje takiego faktu - blocker 1).
-fn deactivate_loser_stmt(id: i64, owner: &str, rev0: i64, fact_key: &str) -> (String, Vec<SqlValue>) {
+fn deactivate_loser_stmt(
+    id: i64,
+    owner: &str,
+    rev0: i64,
+    fact_key: &str,
+) -> (String, Vec<SqlValue>) {
     (
         "UPDATE fact_state SET active = 0, conflict_state = 'resolved_loser', updated_at = ? \
          WHERE fact_key = ? \
@@ -4160,8 +4728,21 @@ fn extract_chunk_graph(
         // kolejnego SELECT COUNT w tej samej tx - to naprawia bug #3 double-count przy
         // rownoleglym re-ingescie: freq nie zalezy od freq+1, tylko od realnej liczby par).
         push_fact_schema(&mut tx, &fact_key, &schema_id, document_id);
-        push_fact_evidence(&mut tx, &fact_key, document_id, &chunk_id, DEFAULT_CONFIDENCE);
-        push_schema_registry(&mut tx, &schema_id, &head_type, &rel.relation, &tail_type, now);
+        push_fact_evidence(
+            &mut tx,
+            &fact_key,
+            document_id,
+            &chunk_id,
+            DEFAULT_CONFIDENCE,
+        );
+        push_schema_registry(
+            &mut tx,
+            &schema_id,
+            &head_type,
+            &rel.relation,
+            &tail_type,
+            now,
+        );
 
         // fact_state: NOWE fakty z active=0. Istniejacych NIE cofamy (MAX(active,0)):
         // reconcile mogl je juz aktywowac, a re-ingest nie moze zabrac stabilnej krawedzi.
@@ -4188,7 +4769,12 @@ fn extract_chunk_graph(
 /// Dokleja INSERT wezla do graph_artifacts (refcount cleanupu) do transakcji. INSERT OR
 /// IGNORE (bug #4 idempotencja): ux_graph_artifacts_node dedupuje per (document_id, n_id),
 /// wiec ponowny ingest/aktywacja nie mnozy wierszy rejestru.
-fn push_node_artifact(tx: &mut Vec<(String, Vec<SqlValue>)>, document_id: &str, node_id: &str, now: i64) {
+fn push_node_artifact(
+    tx: &mut Vec<(String, Vec<SqlValue>)>,
+    document_id: &str,
+    node_id: &str,
+    now: i64,
+) {
     tx.push((
         "INSERT OR IGNORE INTO graph_artifacts (document_id, kind, n_id, created_at) VALUES (?, 'node', ?, ?)"
             .to_string(),
@@ -4667,7 +5253,10 @@ fn snapshot_alias_fact(old_fact_key: &str) -> AliasFactSnapshot {
     .map(|r| {
         (
             r.first().and_then(|v| v.as_i64()).unwrap_or(0),
-            r.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            r.get(1)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
         )
     })
     .unwrap_or((0, String::new()));
@@ -4708,7 +5297,12 @@ fn snapshot_alias_fact(old_fact_key: &str) -> AliasFactSnapshot {
     })
     .unwrap_or_default();
 
-    AliasFactSnapshot { active, schema_id, documents, evidence }
+    AliasFactSnapshot {
+        active,
+        schema_id,
+        documents,
+        evidence,
+    }
 }
 
 /// PELNY snapshot KANONICZNEJ krawedzi SPRZED merge, gdy kanoniczny fakt juz istnial
@@ -4735,7 +5329,10 @@ fn snapshot_canonical_fact(new_fact_key: &str) -> CanonicalFactSnapshot {
     .map(|r| {
         (
             r.first().and_then(|v| v.as_i64()).unwrap_or(0),
-            r.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            r.get(1)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
         )
     })
     .unwrap_or((0, String::new()));
@@ -4776,7 +5373,12 @@ fn snapshot_canonical_fact(new_fact_key: &str) -> CanonicalFactSnapshot {
     })
     .unwrap_or_default();
 
-    CanonicalFactSnapshot { active, schema_id, documents, evidence }
+    CanonicalFactSnapshot {
+        active,
+        schema_id,
+        documents,
+        evidence,
+    }
 }
 
 /// True jezeli fact_state ma wiersz danego fact_key (kanoniczny pre-existed przed merge, Blocker 1).
@@ -4812,8 +5414,14 @@ fn snapshot_node_documents(node_id: &str) -> Vec<String> {
 /// Dwie krawedzie scalane w ten sam kanoniczny fact_key dostaja IDENTYCZNY schema_id niezaleznie od
 /// pierwotnych typow aliasu - to czyni fact_state.schema_id i fact_schema.schema_id spojnymi.
 fn derive_canonical_schema_id(new_src: &str, rel: &str, new_dst: &str) -> String {
-    let head_type = node_label(new_src).ok().flatten().unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string());
-    let tail_type = node_label(new_dst).ok().flatten().unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string());
+    let head_type = node_label(new_src)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string());
+    let tail_type = node_label(new_dst)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| FALLBACK_ENTITY_TYPE.to_string());
     derive_schema_id(&head_type, rel, &tail_type)
 }
 
@@ -4837,8 +5445,16 @@ fn conflict_groups_of_fact(fact_key: &str) -> Vec<String> {
 /// self-loop (alias--rel-->alias) degenerujace do canonical--rel-->canonical, ktory ma sens,
 /// wiec ZACHOWUJEMY (graf moze miec petle). Zwraca (new_src, new_dst).
 fn redirect_endpoints(edge: &AliasEdge, alias_id: &str, canonical_id: &str) -> (String, String) {
-    let new_src = if edge.src == alias_id { canonical_id } else { &edge.src };
-    let new_dst = if edge.dst == alias_id { canonical_id } else { &edge.dst };
+    let new_src = if edge.src == alias_id {
+        canonical_id
+    } else {
+        &edge.src
+    };
+    let new_dst = if edge.dst == alias_id {
+        canonical_id
+    } else {
+        &edge.dst
+    };
     (new_src.to_string(), new_dst.to_string())
 }
 
@@ -4908,7 +5524,8 @@ fn merge_entities(
         // wspoldzielony przez inne fakty). canonical_pre_existed rozstrzyga, czy undo moze skasowac
         // kanoniczna krawedz (tylko gdy NIE istniala przed tym merge i jest teraz niereferowana).
         let snap = snapshot_alias_fact(&old_fact_key);
-        let canonical_pre_existed = old_fact_key != new_fact_key && fact_state_exists(&new_fact_key);
+        let canonical_pre_existed =
+            old_fact_key != new_fact_key && fact_state_exists(&new_fact_key);
         // Blocker 1+2: gdy kanoniczny fakt JUZ istnial, snapshotujemy TAKZE jego pelny stan SPRZED
         // merge (active/schema_id/Phi-docs/Psi). Undo dla pre_existed musi cofnac DOKLADNIE to, co
         // merge dodal/zmienil na kanonicznym: przywrocic stary active/schema_id, usunac z grafu i
@@ -4917,7 +5534,12 @@ fn merge_entities(
         let canon = if canonical_pre_existed {
             snapshot_canonical_fact(&new_fact_key)
         } else {
-            CanonicalFactSnapshot { active: 0, schema_id: String::new(), documents: Vec::new(), evidence: Vec::new() }
+            CanonicalFactSnapshot {
+                active: 0,
+                schema_id: String::new(),
+                documents: Vec::new(),
+                evidence: Vec::new(),
+            }
         };
 
         diff_edges.push(json!({
@@ -4940,7 +5562,9 @@ fn merge_entities(
         // INSERT OR IGNORE kanonicznych per dokument trzymajacy stara krawedz, potem usun stare.
         // Refcount kanonicznej = DISTINCT document_id (kolizja z istniejaca kanoniczna krawedzia
         // z innego dokumentu nie podwaja - unique (document_id,src,rel,dst), OR IGNORE).
-        tx.push(redirect_edge_artifacts_stmt(edge, &new_src, &edge.rel, &new_dst));
+        tx.push(redirect_edge_artifacts_stmt(
+            edge, &new_src, &edge.rel, &new_dst,
+        ));
         tx.push(delete_old_edge_artifacts_stmt(edge));
 
         // Blocker 3: kanoniczny schema_id przeliczony DETERMINISTYCZNIE z KANONICZNYCH typow koncow
@@ -4951,13 +5575,27 @@ fn merge_entities(
         // (d) fact_state: przenies na kanoniczny fact_key. KOLIZJA (kanoniczny fakt juz istnieje,
         // np. canonical mial juz te krawedz) => scal: active = MAX(obu), schema_id := kanoniczny
         // (deterministyczny), usun aliasowy wiersz.
-        for stmt in redirect_fact_state_stmts(&old_fact_key, &new_fact_key, &new_src, &new_dst, &canonical_schema_id, now) {
+        for stmt in redirect_fact_state_stmts(
+            &old_fact_key,
+            &new_fact_key,
+            &new_src,
+            &new_dst,
+            &canonical_schema_id,
+            now,
+        ) {
             tx.push(stmt);
         }
         // (e) Phi/Psi/conflict_members: przepnij na kanoniczny fact_key (idempotentnie), potem usun stare.
         // fact_schema kanonicznego ujednolicamy do kanonicznego schema_id (spojnosc fact_state<->Phi).
-        tx.push(redirect_fact_schema_stmt(&old_fact_key, &new_fact_key, &canonical_schema_id));
-        tx.push(unify_fact_schema_id_stmt(&new_fact_key, &canonical_schema_id));
+        tx.push(redirect_fact_schema_stmt(
+            &old_fact_key,
+            &new_fact_key,
+            &canonical_schema_id,
+        ));
+        tx.push(unify_fact_schema_id_stmt(
+            &new_fact_key,
+            &canonical_schema_id,
+        ));
         tx.push(redirect_fact_evidence_stmt(&old_fact_key, &new_fact_key));
         tx.push(redirect_conflict_members_stmt(&old_fact_key, &new_fact_key));
         // Blocker 3: zbierz grupy konfliktowe, ktorych czlonkostwo dotyka redirect (stary fact_key
@@ -5043,8 +5681,10 @@ fn merge_entities(
         ],
     ));
 
-    let refs: Vec<(&str, &[SqlValue])> = tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
-    sql_transaction(&refs).map_err(|e| format!("atomowy merge encji '{alias_id}'->'{canonical_id}': {e}"))?;
+    let refs: Vec<(&str, &[SqlValue])> =
+        tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
+    sql_transaction(&refs)
+        .map_err(|e| format!("atomowy merge encji '{alias_id}'->'{canonical_id}': {e}"))?;
 
     log::info(&format!(
         "rag: entity merge '{alias_id}' -> '{canonical_id}' (method={method} edges={}) zastosowany (odwracalny)",
@@ -5059,7 +5699,12 @@ fn merge_entities(
 /// kanoniczna krawedzia tego samego dokumentu => OR IGNORE (unique document_id,src,rel,dst), refcount
 /// sie nie podwaja. Zwraca POJEDYNCZY statement zlozony? Nie - para. Tu zwracamy jeden statement
 /// (INSERT...SELECT) i osobny DELETE jest w wywolaniu nizej.
-fn redirect_edge_artifacts_stmt(edge: &AliasEdge, new_src: &str, new_rel: &str, new_dst: &str) -> (String, Vec<SqlValue>) {
+fn redirect_edge_artifacts_stmt(
+    edge: &AliasEdge,
+    new_src: &str,
+    new_rel: &str,
+    new_dst: &str,
+) -> (String, Vec<SqlValue>) {
     // INSERT kanonicznych z zachowaniem document_id starych; potem DELETE starych jest osobnym
     // statementem (zwracamy go jako drugi w parze przez caller? - robimy oba tu przez CTE niemozliwe
     // w jednym; wiec ten statement robi INSERT, a DELETE dokladamy w redirect_fact_state_stmts? Nie).
@@ -5085,7 +5730,8 @@ fn redirect_edge_artifacts_stmt(edge: &AliasEdge, new_src: &str, new_rel: &str, 
 /// (musi byc PO insercie kanonicznych w kolejnosci tx).
 fn delete_old_edge_artifacts_stmt(edge: &AliasEdge) -> (String, Vec<SqlValue>) {
     (
-        "DELETE FROM graph_artifacts WHERE kind = 'edge' AND src = ? AND rel = ? AND dst = ?".to_string(),
+        "DELETE FROM graph_artifacts WHERE kind = 'edge' AND src = ? AND rel = ? AND dst = ?"
+            .to_string(),
         vec![
             SqlValue::String(edge.src.clone()),
             SqlValue::String(edge.rel.clone()),
@@ -5163,7 +5809,11 @@ fn redirect_fact_state_stmts(
 /// KANONICZNYM schema_id (Blocker 3: spojnosc z fact_state), zachowujac document_id; DELETE starych
 /// robi redirect_delete_old_indexes_stmts. Kolizja (kanoniczny juz ma wiersz dla tego dokumentu) =>
 /// OR IGNORE (PK fact_key,document_id) - istniejacy wiersz ujednolica osobny unify_fact_schema_id_stmt.
-fn redirect_fact_schema_stmt(old_fact_key: &str, new_fact_key: &str, canonical_schema_id: &str) -> (String, Vec<SqlValue>) {
+fn redirect_fact_schema_stmt(
+    old_fact_key: &str,
+    new_fact_key: &str,
+    canonical_schema_id: &str,
+) -> (String, Vec<SqlValue>) {
     (
         "INSERT OR IGNORE INTO fact_schema (fact_key, schema_id, document_id) \
          SELECT ?, ?, document_id FROM fact_schema WHERE fact_key = ?"
@@ -5180,7 +5830,10 @@ fn redirect_fact_schema_stmt(old_fact_key: &str, new_fact_key: &str, canonical_s
 /// kanonicznego schema_id (Blocker 3). Konieczne, bo INSERT OR IGNORE wyzej NIE nadpisuje juz
 /// istniejacych (pre-existed) wierszy kanonicznego dokumentu - bez tego Phi mialoby mieszane
 /// schema_id (aliasowy vs kanoniczny), rozjezdzajac sie z fact_state.schema_id.
-fn unify_fact_schema_id_stmt(new_fact_key: &str, canonical_schema_id: &str) -> (String, Vec<SqlValue>) {
+fn unify_fact_schema_id_stmt(
+    new_fact_key: &str,
+    canonical_schema_id: &str,
+) -> (String, Vec<SqlValue>) {
     (
         "UPDATE fact_schema SET schema_id = ? WHERE fact_key = ? AND schema_id <> ?".to_string(),
         vec![
@@ -5208,7 +5861,10 @@ fn redirect_fact_evidence_stmt(old_fact_key: &str, new_fact_key: &str) -> (Strin
 /// conflict_members: przepnij czlonkostwo konfliktow ze starego fact_key na kanoniczny (INSERT OR
 /// IGNORE, PK conflict_dedup_key,fact_key). Bez tego konflikt fakt-krawedzi po merge wskazywalby
 /// martwy fact_key. Stare usuwane przez redirect_delete_old_indexes_stmt.
-fn redirect_conflict_members_stmt(old_fact_key: &str, new_fact_key: &str) -> (String, Vec<SqlValue>) {
+fn redirect_conflict_members_stmt(
+    old_fact_key: &str,
+    new_fact_key: &str,
+) -> (String, Vec<SqlValue>) {
     (
         "INSERT OR IGNORE INTO conflict_members (conflict_dedup_key, fact_key, added_at) \
          SELECT conflict_dedup_key, ?, added_at FROM conflict_members WHERE fact_key = ?"
@@ -5223,9 +5879,18 @@ fn redirect_conflict_members_stmt(old_fact_key: &str, new_fact_key: &str) -> (St
 /// Usuwa STARE wiersze Phi/Psi/conflict_members aliasowego fact_key po przepieciu na kanoniczny.
 fn redirect_delete_old_indexes_stmts(old_fact_key: &str) -> Vec<(String, Vec<SqlValue>)> {
     vec![
-        ("DELETE FROM fact_schema WHERE fact_key = ?".to_string(), vec![SqlValue::String(old_fact_key.to_string())]),
-        ("DELETE FROM fact_evidence WHERE fact_key = ?".to_string(), vec![SqlValue::String(old_fact_key.to_string())]),
-        ("DELETE FROM conflict_members WHERE fact_key = ?".to_string(), vec![SqlValue::String(old_fact_key.to_string())]),
+        (
+            "DELETE FROM fact_schema WHERE fact_key = ?".to_string(),
+            vec![SqlValue::String(old_fact_key.to_string())],
+        ),
+        (
+            "DELETE FROM fact_evidence WHERE fact_key = ?".to_string(),
+            vec![SqlValue::String(old_fact_key.to_string())],
+        ),
+        (
+            "DELETE FROM conflict_members WHERE fact_key = ?".to_string(),
+            vec![SqlValue::String(old_fact_key.to_string())],
+        ),
     ]
 }
 
@@ -5267,93 +5932,6 @@ fn active_alias_canonical(alias_id: &str) -> Result<Option<String>, String> {
     )
     .map_err(|e| format!("odczyt aliasu '{alias_id}': {e}"))?
     .and_then(|r| r.first().and_then(|v| v.as_str()).map(str::to_string)))
-}
-
-/// Twardy cap liczby aliasow przekazywanych do flow.meta przy zapytaniu (rozmiar opcji).
-/// Alias-rewrite to TYLKO ulatwienie retrievalu - gdy aliasow jest wiecej, najczestsze (po
-/// created_at malejaco = najswiezsze decyzje) wystarczaja; reszta degraduje do braku rewrite.
-const ALIAS_REWRITE_MAX: i64 = 256;
-
-/// Laduje AKTYWNE aliasy encji jako liste `[{alias, canonical}]` do alias-rewrite seedow w
-/// rag_graph_seed (R5). Tylko status='active' (reverted nie obowiazuja). Cap ALIAS_REWRITE_MAX.
-fn load_active_aliases() -> Vec<Value> {
-    sql_query(
-        "SELECT alias_id, canonical_id FROM entity_aliases WHERE status = 'active' \
-         ORDER BY created_at DESC LIMIT ?",
-        &[SqlValue::I64(ALIAS_REWRITE_MAX)],
-    )
-    .ok()
-    .map(|rows| {
-        rows.iter()
-            .filter_map(|r| {
-                let alias = r.first().and_then(|v| v.as_str())?;
-                let canonical = r.get(1).and_then(|v| v.as_str())?;
-                Some(json!({ "alias": alias, "canonical": canonical }))
-            })
-            .collect()
-    })
-    .unwrap_or_default()
-}
-
-/// Cap liczby encji w mapie information-density (rozmiar flow.meta). Najrzadsze
-/// (najwyzsze IDF) maja pierwszenstwo - to one nosza sygnal; encje pospolite
-/// degraduja do plaskiego boostu po stronie core.
-const ENTITY_DENSITY_MAX: i64 = 512;
-
-/// Laduje mape rzadkosci encji `[{id, density}]` (MemGraphRAG eq. 19, Information
-/// Density) do skalowania P_init relevance w rag_graph_facts. `density` ∈ [0,1] to
-/// IDF encji znormalizowane przez maksimum w zwroconym zbiorze: `IDF(e)=ln(N/df(e))`,
-/// gdzie `df` = liczba dokumentow z dana encja (z `graph_artifacts`), `N` = liczba
-/// dokumentow w grafie. Zwraca najrzadsze encje (do `ENTITY_DENSITY_MAX`). Korpus
-/// <=1 dokumentu => pusto (IDF nieinformatywne).
-fn load_entity_density() -> Vec<Value> {
-    let n_docs = sql_query(
-        "SELECT COUNT(DISTINCT document_id) FROM graph_artifacts WHERE kind = 'node'",
-        &[],
-    )
-    .ok()
-    .and_then(|rows| rows.first().and_then(|r| r.first().and_then(|v| v.as_i64())))
-    .unwrap_or(0);
-    if n_docs <= 1 {
-        return Vec::new();
-    }
-    let rows = match sql_query(
-        "SELECT n_id, COUNT(DISTINCT document_id) AS df FROM graph_artifacts \
-         WHERE kind = 'node' AND n_id IS NOT NULL AND n_id <> '' \
-         GROUP BY n_id ORDER BY df ASC LIMIT ?",
-        &[SqlValue::I64(ENTITY_DENSITY_MAX)],
-    ) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    let n = n_docs as f64;
-    // raw IDF, potem normalizacja do [0,1] przez max w zbiorze.
-    let mut raw: Vec<(String, f64)> = Vec::with_capacity(rows.len());
-    let mut max_idf = 0.0f64;
-    for r in &rows {
-        let id = match r.first().and_then(|v| v.as_str()).filter(|x| !x.is_empty()) {
-            Some(s) => s,
-            None => continue,
-        };
-        let df = r.get(1).and_then(|v| v.as_i64()).unwrap_or(0);
-        if df <= 0 {
-            continue;
-        }
-        let idf = (n / df as f64).ln();
-        if !idf.is_finite() || idf <= 0.0 {
-            continue;
-        }
-        if idf > max_idf {
-            max_idf = idf;
-        }
-        raw.push((id.to_string(), idf));
-    }
-    if max_idf <= 0.0 {
-        return Vec::new();
-    }
-    raw.into_iter()
-        .map(|(id, idf)| json!({ "id": id, "density": idf / max_idf }))
-        .collect()
 }
 
 // =============================================================================
@@ -5467,6 +6045,10 @@ fn scan_merge_locked(batch: usize) -> Result<EntityMergeScanStats, String> {
     let mut cursor = read_merge_scan_cursor()?;
     let mut cap_hit = true;
     for _ in 0..ENTITY_MERGE_SCAN_MAX_ITERS {
+        // A stopped job leaves the rest to the next run: the cursor is durable.
+        if job_interrupted() {
+            break;
+        }
         let rows = sql_query(
             "SELECT fact_seq, head_id, tail_id FROM fact_state \
              WHERE fact_seq > ? ORDER BY fact_seq LIMIT ?",
@@ -5529,7 +6111,10 @@ fn scan_merge_locked(batch: usize) -> Result<EntityMergeScanStats, String> {
 ///   2. similarity-based: embedding nazwy + k-NN w 'entities' (filtr po label), klasyfikacja pasma.
 /// AUTO -> merge_entities; GRAY -> konflikt 'entity_merge' (open) dla A_res. Best-effort: blad
 /// embeddingu/vector NIE wywraca skanu (degradacja do samego type-based), tylko warn.
-fn consider_entity_for_merge(node_id: &str, stats: &mut EntityMergeScanStats) -> Result<(), String> {
+fn consider_entity_for_merge(
+    node_id: &str,
+    stats: &mut EntityMergeScanStats,
+) -> Result<(), String> {
     let label = node_label(node_id)?;
     let Some(label) = label else { return Ok(()) };
 
@@ -5581,7 +6166,9 @@ fn apply_or_gate_merge(
             }
             match merge_entities(alias, canonical, method, similarity) {
                 Ok(_) => stats.auto_merged += 1,
-                Err(e) => log::warn(&format!("rag: auto-merge '{alias}'->'{canonical}' nieudany: {e}")),
+                Err(e) => log::warn(&format!(
+                    "rag: auto-merge '{alias}'->'{canonical}' nieudany: {e}"
+                )),
             }
             Ok(())
         }
@@ -5656,7 +6243,10 @@ const TYPE_CANDIDATE_LIMIT: i64 = 256;
 /// labelu, ktorego nazwa klasyfikuje sie (classify_type_based_merge) na pasmo != None z node_id.
 /// Zwraca (kandydat, pasmo): Auto -> auto-merge, Gray -> konflikt do A_res (Blocker 5). Kandydaci
 /// to dystynktne head/tail encje z fact_state z tym labelem. ORDER BY -> stabilnie. None gdy brak.
-fn find_type_based_candidate(node_id: &str, label: &str) -> Result<Option<(String, MergeBand)>, String> {
+fn find_type_based_candidate(
+    node_id: &str,
+    label: &str,
+) -> Result<Option<(String, MergeBand)>, String> {
     // Dystynktne encje (head LUB tail) o schemacie z tym labelem, rozne od node_id, jeszcze nie aliasy.
     let rows = sql_query(
         "SELECT DISTINCT cand FROM ( \
@@ -5712,9 +6302,19 @@ fn embed_and_match_entity(node_id: &str, label: &str) -> Result<Option<(String, 
         .map_err(|e| format!("upsert wektora nazwy encji '{node_id}': {e}"))?;
 
     // k-NN po label (similarity-merge tylko w obrebie typu). +1 do k, bo trafimy tez siebie.
-    let filter = VectorFilter::Eq("label".to_string(), VectorFieldValue::Str(label.to_string()));
-    let hits = vector_search(ENTITIES_NS, &vector, MERGE_KNN_K + 1, None, Some(&filter), &["node_id"])
-        .map_err(|e| format!("k-NN nazw encji '{node_id}': {e}"))?;
+    let filter = VectorFilter::Eq(
+        "label".to_string(),
+        VectorFieldValue::Str(label.to_string()),
+    );
+    let hits = vector_search(
+        ENTITIES_NS,
+        &vector,
+        MERGE_KNN_K + 1,
+        None,
+        Some(&filter),
+        &["node_id"],
+    )
+    .map_err(|e| format!("k-NN nazw encji '{node_id}': {e}"))?;
 
     // UWAGA: dla cosine `hit.score` to ODLEGLOSC (nizej = blizej, hity rosnaco po dystansie),
     // wiec similarity = 1.0 - dystans. Pierwszy hit ROZNY od siebie i nie-aliasu jest najblizszy.
@@ -5757,38 +6357,23 @@ fn embed_dim_cached() -> Option<usize> {
 
 /// Zapamietuje wymiar embeddingu (Durable, per-instancja) przy pierwszym poznaniu.
 fn cache_embed_dim(dim: usize) {
-    let _ = state_set(EMBED_DIM_STATE_KEY, dim.to_string().as_bytes(), StateTier::Durable);
+    let _ = state_set(
+        EMBED_DIM_STATE_KEY,
+        dim.to_string().as_bytes(),
+        StateTier::Durable,
+    );
 }
 
-/// Surowa odpowiedz embeddingu rag-embeddings dla `text`. Opcje NIE wymuszaja
-/// `dimensions` - model zwraca swoj natywny wymiar, spojny z flow-ingestem (ten sam
-/// model, tez bez wymuszonego wymiaru), wiec wektory nazw encji i pasazy zyja w tej
-/// samej przestrzeni. Zwraca surowy JSON (parsowanie/walidacja u wolajacego).
-fn embed_raw(text: &str) -> Result<String, String> {
-    let model = "rag-embeddings";
-    let options = json!({ "task": "embedding", "adapter": "retrieval" });
-    let options_str = serde_json::to_string(&options).map_err(|e| format!("Błąd serializacji opcji: {e}"))?;
-    let prompt_bytes = text.as_bytes();
-    let model_bytes = model.as_bytes();
-    let options_bytes = options_str.as_bytes();
-    let mut buffer = vec![0u8; EMBED_BUFFER_SIZE];
-    let mut out_len: i32 = 0;
-    let rc = unsafe {
-        llm_generate(
-            prompt_bytes.as_ptr() as i32, prompt_bytes.len() as i32,
-            model_bytes.as_ptr() as i32, model_bytes.len() as i32,
-            options_bytes.as_ptr() as i32, options_bytes.len() as i32,
-            buffer.as_mut_ptr() as i32, EMBED_BUFFER_SIZE as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-    if rc < 0 {
-        return Err(format!("llm_generate (embedding) zwrócił błąd: {rc}"));
+/// Embedding of `text` from rag-embeddings. No forced `dimensions`: the model
+/// returns its native size, the same as the flow ingest (same model, no forced
+/// size), so entity-name and passage vectors live in one space.
+fn embed_text(text: &str) -> Result<Vec<f32>, String> {
+    let vector = embed(text, Some("rag-embeddings"), None)
+        .map_err(|e| format!("llm_generate (embedding) zwrócił błąd: {e}"))?;
+    if vector.is_empty() {
+        return Err("Pusty wektor embeddingu".to_string());
     }
-    if out_len <= 0 {
-        return Err("llm_generate (embedding) zwrócił pustą odpowiedź".to_string());
-    }
-    Ok(String::from_utf8_lossy(&buffer[..out_len as usize]).to_string())
+    Ok(vector)
 }
 
 /// Wymiar embeddingu rag-embeddings dla TEJ instancji. Cache w KV; gdy brak, liczy
@@ -5798,11 +6383,7 @@ fn ensure_embed_dim() -> Result<usize, String> {
     if let Some(d) = embed_dim_cached() {
         return Ok(d);
     }
-    let response = embed_raw("x")?;
-    let dim = parse_embedding_vector(&response)?.len();
-    if dim == 0 {
-        return Err("rag-embeddings zwrócił pusty wektor (wymiar 0)".to_string());
-    }
+    let dim = embed_text("x")?.len();
     cache_embed_dim(dim);
     Ok(dim)
 }
@@ -5811,8 +6392,14 @@ fn ensure_embed_dim() -> Result<usize, String> {
 /// Walidacja wymiaru wzgledem realnego wymiaru przestrzeni tej instancji.
 fn generate_name_embedding(name: &str) -> Result<Vec<f32>, String> {
     let dim = ensure_embed_dim()?;
-    let response = embed_raw(name)?;
-    parse_embedding_response(&response, dim)
+    let vector = embed_text(name)?;
+    if vector.len() != dim {
+        return Err(format!(
+            "Zły wymiar embeddingu: {} (oczekiwano {dim})",
+            vector.len()
+        ));
+    }
+    Ok(vector)
 }
 
 /// Konsumuje konflikty 'resolved_merge_pending' (A_res zdecydowal merge_entities w D4). Dla kazdego
@@ -5829,9 +6416,15 @@ fn consume_merge_pending() -> Result<u64, String> {
     let mut done = 0u64;
     for row in &rows {
         let id = row.first().and_then(|v| v.as_i64()).unwrap_or(0);
-        let dedup_key = row.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let dedup_key = row
+            .get(1)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         if let Err(e) = consume_one_merge_pending(id, &dedup_key) {
-            log::warn(&format!("rag: merge_pending id={id} nieudany (zostaje, wroci): {e}"));
+            log::warn(&format!(
+                "rag: merge_pending id={id} nieudany (zostaje, wroci): {e}"
+            ));
             continue;
         }
         done += 1;
@@ -5884,7 +6477,11 @@ fn consume_one_merge_pending(id: i64, dedup_key: &str) -> Result<(), String> {
         sql_exec(
             "UPDATE conflicts SET status = 'resolved_merge_done', resolved_at = ?, updated_at = ? \
              WHERE id = ? AND status = 'resolved_merge_pending'",
-            &[SqlValue::I64(now_unix()), SqlValue::I64(now_unix()), SqlValue::I64(id)],
+            &[
+                SqlValue::I64(now_unix()),
+                SqlValue::I64(now_unix()),
+                SqlValue::I64(id),
+            ],
         )
         .map_err(|e| format!("domknięcie pustego merge_pending id={id}: {e}"))?;
         return Ok(());
@@ -5902,7 +6499,9 @@ fn consume_one_merge_pending(id: i64, dedup_key: &str) -> Result<(), String> {
     for extra in entities.iter().skip(2) {
         if *extra != canonical && active_alias_canonical(extra)?.is_none() {
             if let Err(e) = merge_entities(extra, &canonical, "merge_pending", None) {
-                log::warn(&format!("rag: merge_pending dodatkowy '{extra}'->'{canonical}' nieudany: {e}"));
+                log::warn(&format!(
+                    "rag: merge_pending dodatkowy '{extra}'->'{canonical}' nieudany: {e}"
+                ));
             }
         }
     }
@@ -5910,7 +6509,11 @@ fn consume_one_merge_pending(id: i64, dedup_key: &str) -> Result<(), String> {
     sql_exec(
         "UPDATE conflicts SET status = 'resolved_merge_done', resolved_at = ?, updated_at = ? \
          WHERE id = ? AND status = 'resolved_merge_pending'",
-        &[SqlValue::I64(now_unix()), SqlValue::I64(now_unix()), SqlValue::I64(id)],
+        &[
+            SqlValue::I64(now_unix()),
+            SqlValue::I64(now_unix()),
+            SqlValue::I64(id),
+        ],
     )
     .map_err(|e| format!("domknięcie merge_pending id={id}: {e}"))?;
     Ok(())
@@ -5993,14 +6596,24 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
     .map_err(|e| format!("odczyt entity_merge_log '{alias_id}': {e}"))?;
 
     let Some(row) = log_row else {
-        return Err(format!("brak aktywnego merge'u dla aliasu '{alias_id}' (nic do cofnięcia)"));
+        return Err(format!(
+            "brak aktywnego merge'u dla aliasu '{alias_id}' (nic do cofnięcia)"
+        ));
     };
     let log_id = row.first().and_then(|v| v.as_i64()).unwrap_or(0);
-    let canonical_id = row.get(1).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let canonical_id = row
+        .get(1)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     let diff_raw = row.get(2).and_then(|v| v.as_str()).unwrap_or("{}");
     let diff: Value = serde_json::from_str(diff_raw)
         .map_err(|e| format!("deserializacja edge_diff '{alias_id}': {e}"))?;
-    let edges = diff.get("edges").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let edges = diff
+        .get("edges")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
 
     let now = now_unix();
 
@@ -6025,9 +6638,16 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
         // Blocker 1: odtwarzamy WYLACZNIE ze snapshotu sprzed merge (edge_diff), nie z aktualnego
         // kanonicznego wiersza (ktory moze byc wspoldzielony lub zmieniony). canonical_pre_existed
         // decyduje, czy kanoniczna krawedz nalezala do innego faktu juz przed tym merge.
-        let canonical_pre_existed = e.get("canonical_pre_existed").and_then(|v| v.as_bool()).unwrap_or(false);
+        let canonical_pre_existed = e
+            .get("canonical_pre_existed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let old_active = e.get("old_active").and_then(|v| v.as_i64()).unwrap_or(0);
-        let old_schema_id = e.get("old_schema_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let old_schema_id = e
+            .get("old_schema_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         // Phi aliasu: pary (document_id, schema_id). schema_id jest PER (fact_key, document_id),
         // wiec undo odtwarza kazdy wiersz fact_schema z jego ORYGINALNYM schema_id (bit-w-bit).
         let snap_doc_pairs: Vec<(String, String)> = e
@@ -6037,14 +6657,21 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                 a.iter()
                     .filter_map(|d| {
                         let doc = d.get("document_id").and_then(|x| x.as_str())?;
-                        let sid = d.get("schema_id").and_then(|x| x.as_str()).unwrap_or_default();
+                        let sid = d
+                            .get("schema_id")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default();
                         Some((doc.to_string(), sid.to_string()))
                     })
                     .collect()
             })
             .unwrap_or_default();
         let snap_docs: Vec<String> = snap_doc_pairs.iter().map(|(doc, _)| doc.clone()).collect();
-        let snap_evidence = e.get("evidence").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let snap_evidence = e
+            .get("evidence")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
 
         // (a) graph_artifacts aliasowej krawedzi: odtworz po DOKUMENTACH ze snapshotu (Phi alias).
         // Dla kazdego dokumentu wstaw wiersz aliasowej krawedzi (INSERT OR IGNORE, refcount per dok).
@@ -6095,8 +6722,14 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
         }
         // (d) Psi aliasu: odtworz pelne wiersze evidence ze snapshotu (document/chunk/span/confidence).
         for ev in &snap_evidence {
-            let doc = ev.get("document_id").and_then(|v| v.as_str()).unwrap_or_default();
-            let chunk = ev.get("chunk_id").and_then(|v| v.as_str()).unwrap_or_default();
+            let doc = ev
+                .get("document_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let chunk = ev
+                .get("chunk_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
             if doc.is_empty() || chunk.is_empty() {
                 continue;
             }
@@ -6122,7 +6755,15 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
             let canon_docs: std::collections::HashSet<String> = e
                 .get("old_canonical_documents")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|d| d.get("document_id").and_then(|x| x.as_str()).map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|d| {
+                            d.get("document_id")
+                                .and_then(|x| x.as_str())
+                                .map(str::to_string)
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             let canon_doc_schema: std::collections::HashMap<String, String> = e
                 .get("old_canonical_documents")
@@ -6131,7 +6772,10 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                     a.iter()
                         .filter_map(|d| {
                             let doc = d.get("document_id").and_then(|x| x.as_str())?;
-                            let sid = d.get("schema_id").and_then(|x| x.as_str()).unwrap_or_default();
+                            let sid = d
+                                .get("schema_id")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or_default();
                             Some((doc.to_string(), sid.to_string()))
                         })
                         .collect()
@@ -6152,8 +6796,15 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                 .unwrap_or_default();
 
             // (f1) Przywroc kanoniczny fact_state do (old_canonical_active, old_canonical_schema_id).
-            let old_canon_active = e.get("old_canonical_active").and_then(|v| v.as_i64()).unwrap_or(0);
-            let old_canon_schema = e.get("old_canonical_schema_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let old_canon_active = e
+                .get("old_canonical_active")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let old_canon_schema = e
+                .get("old_canonical_schema_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
             tx.push((
                 "UPDATE fact_state SET active = ?, schema_id = ?, updated_at = ? WHERE fact_key = ?".to_string(),
                 vec![
@@ -6192,15 +6843,24 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
                 ));
                 tx.push((
                     "DELETE FROM fact_schema WHERE fact_key = ? AND document_id = ?".to_string(),
-                    vec![SqlValue::String(new_fact_key.clone()), SqlValue::String(doc.clone())],
+                    vec![
+                        SqlValue::String(new_fact_key.clone()),
+                        SqlValue::String(doc.clone()),
+                    ],
                 ));
             }
 
             // (f3) Z kanonicznego Psi usun tylko evidence wniesione przez alias
             // (alias_evidence \ old_canonical_evidence); reszte (kanoniczny mial) ZOSTAW.
             for ev in &snap_evidence {
-                let doc = ev.get("document_id").and_then(|v| v.as_str()).unwrap_or_default();
-                let chunk = ev.get("chunk_id").and_then(|v| v.as_str()).unwrap_or_default();
+                let doc = ev
+                    .get("document_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let chunk = ev
+                    .get("chunk_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
                 if doc.is_empty() || chunk.is_empty() {
                     continue;
                 }
@@ -6246,12 +6906,20 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
     let alias_node_docs: Vec<String> = diff
         .get("alias_node_documents")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     let canonical_node_docs: std::collections::HashSet<String> = diff
         .get("canonical_node_documents")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     for doc in &alias_node_docs {
         tx.push((
@@ -6260,23 +6928,32 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
         ));
         if !canonical_node_docs.contains(doc) {
             tx.push((
-                "DELETE FROM graph_artifacts WHERE kind = 'node' AND n_id = ? AND document_id = ?".to_string(),
-                vec![SqlValue::String(canonical_id.clone()), SqlValue::String(doc.clone())],
+                "DELETE FROM graph_artifacts WHERE kind = 'node' AND n_id = ? AND document_id = ?"
+                    .to_string(),
+                vec![
+                    SqlValue::String(canonical_id.clone()),
+                    SqlValue::String(doc.clone()),
+                ],
             ));
         }
     }
 
     // (g) Oznacz alias 'reverted' i log reverted_at (audyt; rekordy zostaja).
     tx.push((
-        "UPDATE entity_aliases SET status = 'reverted' WHERE alias_id = ? AND canonical_id = ?".to_string(),
-        vec![SqlValue::String(alias_id.to_string()), SqlValue::String(canonical_id.clone())],
+        "UPDATE entity_aliases SET status = 'reverted' WHERE alias_id = ? AND canonical_id = ?"
+            .to_string(),
+        vec![
+            SqlValue::String(alias_id.to_string()),
+            SqlValue::String(canonical_id.clone()),
+        ],
     ));
     tx.push((
         "UPDATE entity_merge_log SET reverted_at = ? WHERE id = ?".to_string(),
         vec![SqlValue::I64(now), SqlValue::I64(log_id)],
     ));
 
-    let refs: Vec<(&str, &[SqlValue])> = tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
+    let refs: Vec<(&str, &[SqlValue])> =
+        tx.iter().map(|(q, p)| (q.as_str(), p.as_slice())).collect();
     sql_transaction(&refs).map_err(|e| format!("atomowy undo merge '{alias_id}': {e}"))?;
     log::info(&format!(
         "rag: undo merge '{alias_id}' (canonical='{canonical_id}', przywrocono {restored} krawedzi) - odwrocony"
@@ -6286,91 +6963,46 @@ fn undo_merge(alias_id: &str) -> Result<usize, String> {
 
 /// Usuwa kanoniczny fact_state/Phi/Psi GDY kanoniczna krawedz nie ma juz zadnego graph_artifacts
 /// (refcount==0 po undo). Gdy wspoldzielona (refcount>0) - zostawiamy (cudzy fakt).
-fn delete_canonical_if_unreferenced_stmts(new_fact_key: &str, src: &str, rel: &str, dst: &str) -> Vec<(String, Vec<SqlValue>)> {
+fn delete_canonical_if_unreferenced_stmts(
+    new_fact_key: &str,
+    src: &str,
+    rel: &str,
+    dst: &str,
+) -> Vec<(String, Vec<SqlValue>)> {
     let cond = "NOT EXISTS (SELECT 1 FROM graph_artifacts WHERE kind = 'edge' AND src = ? AND rel = ? AND dst = ?)";
-    let p = || vec![
-        SqlValue::String(src.to_string()),
-        SqlValue::String(rel.to_string()),
-        SqlValue::String(dst.to_string()),
-    ];
+    let p = || {
+        vec![
+            SqlValue::String(src.to_string()),
+            SqlValue::String(rel.to_string()),
+            SqlValue::String(dst.to_string()),
+        ]
+    };
     vec![
-        (format!("DELETE FROM fact_state WHERE fact_key = ? AND {cond}"),
-         { let mut v = vec![SqlValue::String(new_fact_key.to_string())]; v.extend(p()); v }),
-        (format!("DELETE FROM fact_schema WHERE fact_key = ? AND {cond}"),
-         { let mut v = vec![SqlValue::String(new_fact_key.to_string())]; v.extend(p()); v }),
-        (format!("DELETE FROM fact_evidence WHERE fact_key = ? AND {cond}"),
-         { let mut v = vec![SqlValue::String(new_fact_key.to_string())]; v.extend(p()); v }),
+        (
+            format!("DELETE FROM fact_state WHERE fact_key = ? AND {cond}"),
+            {
+                let mut v = vec![SqlValue::String(new_fact_key.to_string())];
+                v.extend(p());
+                v
+            },
+        ),
+        (
+            format!("DELETE FROM fact_schema WHERE fact_key = ? AND {cond}"),
+            {
+                let mut v = vec![SqlValue::String(new_fact_key.to_string())];
+                v.extend(p());
+                v
+            },
+        ),
+        (
+            format!("DELETE FROM fact_evidence WHERE fact_key = ? AND {cond}"),
+            {
+                let mut v = vec![SqlValue::String(new_fact_key.to_string())];
+                v.extend(p());
+                v
+            },
+        ),
     ]
-}
-
-// =============================================================================
-// Embeddingi - mechanizm jak embeddings-chunker (llm_generate, task=embedding)
-// =============================================================================
-
-/// Wyciaga wektor f32 z odpowiedzi embeddingu (tablica floatow albo obiekt z
-/// polem embedding/vector/data[0].embedding) BEZ walidacji wymiaru. Walidacje
-/// (wzgledem realnego wymiaru przestrzeni) robi `parse_embedding_response`.
-fn parse_embedding_vector(response: &str) -> Result<Vec<f32>, String> {
-    let parsed: Value = serde_json::from_str(response)
-        .map_err(|e| format!("Błąd parsowania odpowiedzi embeddingu: {e}"))?;
-
-    let vector = extract_vector(&parsed).ok_or_else(|| {
-        format!(
-            "Nie udało się wyciągnąć wektora z odpowiedzi: {}",
-            &response[..response.len().min(200)]
-        )
-    })??;
-    Ok(vector)
-}
-
-fn parse_embedding_response(response: &str, expected_dim: usize) -> Result<Vec<f32>, String> {
-    let vector = parse_embedding_vector(response)?;
-    if vector.len() != expected_dim {
-        return Err(format!(
-            "Zły wymiar embeddingu: {} (oczekiwano {expected_dim})",
-            vector.len()
-        ));
-    }
-    Ok(vector)
-}
-
-/// Rozpoznaje ksztalt odpowiedzi i zwraca surowy wektor (bez walidacji wymiaru).
-/// `None` = nie rozpoznano ksztaltu; `Some(Err)` = rozpoznano, ale element nie jest
-/// liczba.
-fn extract_vector(parsed: &Value) -> Option<Result<Vec<f32>, String>> {
-    if let Some(arr) = parsed.as_array() {
-        return Some(floats_from(arr));
-    }
-    for key in ["embedding", "vector"] {
-        if let Some(arr) = parsed.get(key).and_then(|v| v.as_array()) {
-            return Some(floats_from(arr));
-        }
-    }
-    if let Some(data) = parsed.get("data") {
-        if let Some(arr) = data.as_array() {
-            if let Some(emb) = arr.first().and_then(|f| f.get("embedding")).and_then(|v| v.as_array()) {
-                return Some(floats_from(emb));
-            }
-            if arr.first().and_then(|v| v.as_f64()).is_some() {
-                return Some(floats_from(arr));
-            }
-        }
-    }
-    None
-}
-
-fn floats_from(arr: &[Value]) -> Result<Vec<f32>, String> {
-    let mut out = Vec::with_capacity(arr.len());
-    for (i, v) in arr.iter().enumerate() {
-        match v.as_f64() {
-            Some(f) => out.push(f as f32),
-            None => return Err(format!("Element {i} wektora nie jest liczbą: {v}")),
-        }
-    }
-    if out.is_empty() {
-        return Err("Pusty wektor embeddingu".to_string());
-    }
-    Ok(out)
 }
 
 // Chunking, klasyfikacja MIME (SourceKind/classify_mime) i ekstraktory office
@@ -6426,9 +7058,13 @@ fn fail_job(document_id: &str, job_id: &str, message: &str) {
         &[SqlValue::String(document_id.to_string())],
     ) {
         Ok(r) if r.rows_affected == 0 => {
-            log::warn(&format!("rag: status 'failed' nie objal dokumentu {document_id}"));
+            log::warn(&format!(
+                "rag: status 'failed' nie objal dokumentu {document_id}"
+            ));
         }
-        Err(e) => log::error(&format!("rag: blad zapisu statusu failed dokumentu {document_id}: {e}")),
+        Err(e) => log::error(&format!(
+            "rag: blad zapisu statusu failed dokumentu {document_id}: {e}"
+        )),
         _ => {}
     }
     match sql_exec(
@@ -6442,7 +7078,9 @@ fn fail_job(document_id: &str, job_id: &str, message: &str) {
         Ok(r) if r.rows_affected == 0 => {
             log::warn(&format!("rag: status 'failed' nie objal joba {job_id}"));
         }
-        Err(e) => log::error(&format!("rag: blad zapisu statusu failed joba {job_id}: {e}")),
+        Err(e) => log::error(&format!(
+            "rag: blad zapisu statusu failed joba {job_id}: {e}"
+        )),
         _ => {}
     }
 }
@@ -6473,22 +7111,6 @@ fn err(message: &str) -> Value {
     json!({"ok": false, "error": message})
 }
 
-/// Zapisuje JSON do bufora wyjsciowego i ustawia dlugosc (4 bajty LE).
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response);
-    if written < 0 {
-        log::error("rag: bufor wyjsciowy za maly na odpowiedz");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-    0
-}
 
 // =============================================================================
 // Testy jednostkowe - czyste funkcje (bez host ABI): walidacja dim, allowlista
@@ -6508,29 +7130,75 @@ fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -
 #[cfg(test)]
 mod host_stubs {
     #[no_mangle]
-    extern "C" fn log_info(_p: i32, _l: i32) -> i32 { 0 }
+    extern "C" fn log_info(_p: i32, _l: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn log_warn(_p: i32, _l: i32) -> i32 { 0 }
+    extern "C" fn log_warn(_p: i32, _l: i32) -> i32 {
+        0
+    }
     #[no_mangle]
-    extern "C" fn sql_exec_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn sql_query_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn sql_query_one_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn sql_transaction_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn vector_delete_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn vector_search_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn state_get_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn state_set_v1(_a: i32, _b: i32) -> i32 { -1 }
-    #[no_mangle]
-    extern "C" fn llm_generate(
-        _a: i32, _b: i32, _c: i32, _d: i32, _e: i32, _f: i32, _g: i32, _h: i32, _i: i32,
+    extern "C" fn sql_exec_v1(
+        _a: i32,
+        _b: i32,
+        _c: i32,
+        _d: i32,
+        _e: i32,
+        _f: i32,
+        _g: i32,
     ) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn sql_query_v1(
+        _a: i32,
+        _b: i32,
+        _c: i32,
+        _d: i32,
+        _e: i32,
+        _f: i32,
+        _g: i32,
+    ) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn sql_query_one_v1(
+        _a: i32,
+        _b: i32,
+        _c: i32,
+        _d: i32,
+        _e: i32,
+        _f: i32,
+        _g: i32,
+    ) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn sql_transaction_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn vector_delete_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn vector_search_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn state_get_v1(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn state_set_v1(_a: i32, _b: i32) -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn job_state_v1() -> i32 {
+        -1
+    }
+    #[no_mangle]
+    extern "C" fn llm_generate(_a: i32, _b: i32, _c: i32, _d: i32, _e: i32) -> i32 {
         -1
     }
 }
@@ -6595,12 +7263,22 @@ mod graph_db_tests {
         conn.execute(
             "INSERT INTO fact_state (fact_key, schema_id, head_id, rel, tail_id, active) \
              VALUES (?1, 's', ?2, ?3, ?4, ?5)",
-            rusqlite::params![fact_key_for(src, rel, dst), src, rel, dst, i64::from(active)],
+            rusqlite::params![
+                fact_key_for(src, rel, dst),
+                src,
+                rel,
+                dst,
+                i64::from(active)
+            ],
         )
         .unwrap();
     }
 
-    fn neighbors(conn: &rusqlite::Connection, node: &str, limit: u32) -> Vec<(String, String, i64)> {
+    fn neighbors(
+        conn: &rusqlite::Connection,
+        node: &str,
+        limit: u32,
+    ) -> Vec<(String, String, i64)> {
         let (sql, params) = graph_neighbors_query(node, limit);
         let bound: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
         let mut stmt = conn.prepare(&sql).unwrap();
@@ -6667,11 +7345,371 @@ mod graph_db_tests {
     #[test]
     fn document_cleanup_keeps_edges_another_document_carries() {
         let conn = seeded();
-        conn.execute(CLEANUP_DOCUMENT_GRAPH_SQL, rusqlite::params!["d1"]).unwrap();
+        conn.execute(CLEANUP_DOCUMENT_GRAPH_SQL, rusqlite::params!["d1"])
+            .unwrap();
         assert_eq!(
             neighbors(&conn, "einstein", 60),
             vec![("bohr".to_string(), "knows".to_string(), 1)],
             "d2 still carries einstein-knows-bohr; curie-met-einstein was d1's alone"
+        );
+    }
+
+    fn add_collection(conn: &rusqlite::Connection, id: &str) {
+        conn.execute(
+            "INSERT INTO collections (id, name, created_at) VALUES (?1, ?1, 1)",
+            rusqlite::params![id],
+        )
+        .unwrap();
+    }
+
+    fn add_document(conn: &rusqlite::Connection, id: &str, collection: &str) {
+        conn.execute(
+            "INSERT INTO documents (id, collection_id, doc_id_blob, filename, mime, created_at) \
+             VALUES (?1, ?2, 'blob', 'f.txt', 'text/plain', 1)",
+            rusqlite::params![id, collection],
+        )
+        .unwrap();
+    }
+
+    fn ids(conn: &rusqlite::Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Vec<String> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        stmt.query_map(params, |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn exec(conn: &rusqlite::Connection, sql: &str, params: &[SqlValue]) -> usize {
+        let bound: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
+        conn.execute(sql, rusqlite::params_from_iter(bound))
+            .unwrap()
+    }
+
+    fn s(v: &str) -> SqlValue {
+        SqlValue::String(v.to_string())
+    }
+
+    /// Queues a collection deletion the way `queue_deletion` does.
+    fn queue_collection(conn: &rusqlite::Connection, id: &str, at: i64) -> bool {
+        let queued = exec(
+            conn,
+            QUEUE_COLLECTION_DELETION_SQL,
+            &[SqlValue::I64(at), s(id)],
+        ) == 1;
+        if queued {
+            exec(
+                conn,
+                MARK_COLLECTION_DOCUMENTS_DELETING_SQL,
+                &[SqlValue::I64(at), s(id)],
+            );
+        }
+        queued
+    }
+
+    fn claim(
+        conn: &rusqlite::Connection,
+        table: DeletionTable,
+        id: &str,
+        at: i64,
+        start: DeletionStart,
+    ) -> bool {
+        exec(conn, table.claim_sql(start), &claim_params(at, id, start)) == 1
+    }
+
+    fn stale(conn: &rusqlite::Connection, sql: &str, now: i64) -> Vec<(String, DeletionStart)> {
+        let mut stmt = conn.prepare(sql).unwrap();
+        stmt.query_map(
+            rusqlite::params![now - STALE_DELETION_SECS, now - STALE_QUEUED_DELETION_SECS],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    DeletionStart::Stale {
+                        stamp: r.get(1)?,
+                        queued: r.get::<_, i64>(2)? != 0,
+                    },
+                ))
+            },
+        )
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+
+    /// The queue mark hides a collection and its documents at once; taking it
+    /// back (Core refused the job) shows them again, documents included.
+    #[test]
+    fn a_collection_queued_for_deletion_leaves_the_lists() {
+        let conn = migrated_db();
+        add_collection(&conn, "keep");
+        add_collection(&conn, "gone");
+        add_document(&conn, "k1", "keep");
+        add_document(&conn, "g1", "gone");
+        assert!(queue_collection(&conn, "gone", 10));
+        assert!(
+            !queue_collection(&conn, "gone", 11),
+            "an item already being deleted is not queued twice"
+        );
+
+        assert_eq!(
+            ids(&conn, LIST_COLLECTIONS_SQL, &[]),
+            vec!["keep".to_string()]
+        );
+        assert!(ids(&conn, LIST_DOCUMENTS_SQL, &[&"gone"]).is_empty());
+        assert_eq!(
+            ids(&conn, LIST_DOCUMENTS_SQL, &[&"keep"]),
+            vec!["k1".to_string()]
+        );
+
+        assert_eq!(
+            exec(
+                &conn,
+                UNQUEUE_COLLECTION_DOCUMENTS_SQL,
+                &[s("gone"), s("gone"), SqlValue::I64(10)]
+            ),
+            1
+        );
+        assert_eq!(
+            exec(
+                &conn,
+                UNQUEUE_COLLECTION_SQL,
+                &[s("gone"), SqlValue::I64(10)]
+            ),
+            1
+        );
+        assert_eq!(ids(&conn, LIST_COLLECTIONS_SQL, &[]).len(), 2);
+        assert_eq!(
+            ids(&conn, LIST_DOCUMENTS_SQL, &[&"gone"]),
+            vec!["g1".to_string()]
+        );
+    }
+
+    /// A queue mark the job already took over is never taken back: the job
+    /// may have deleted part of the collection.
+    #[test]
+    fn a_started_deletion_is_never_shown_again() {
+        let conn = migrated_db();
+        add_collection(&conn, "c");
+        add_document(&conn, "d1", "c");
+        assert!(queue_collection(&conn, "c", 10));
+        assert!(claim(
+            &conn,
+            DeletionTable::Collections,
+            "c",
+            20,
+            DeletionStart::QueuedJob
+        ));
+
+        assert_eq!(
+            exec(
+                &conn,
+                UNQUEUE_COLLECTION_DOCUMENTS_SQL,
+                &[s("c"), s("c"), SqlValue::I64(10)]
+            ),
+            0
+        );
+        assert_eq!(
+            exec(&conn, UNQUEUE_COLLECTION_SQL, &[s("c"), SqlValue::I64(10)]),
+            0
+        );
+        assert!(ids(&conn, LIST_COLLECTIONS_SQL, &[]).is_empty());
+        assert!(ids(&conn, LIST_DOCUMENTS_SQL, &[&"c"]).is_empty());
+    }
+
+    /// A document being deleted is neither listed nor counted for its
+    /// collection.
+    #[test]
+    fn a_document_marked_for_deletion_is_not_counted() {
+        let conn = migrated_db();
+        add_collection(&conn, "c");
+        add_document(&conn, "d1", "c");
+        add_document(&conn, "d2", "c");
+        assert_eq!(
+            exec(
+                &conn,
+                QUEUE_DOCUMENT_DELETION_SQL,
+                &[SqlValue::I64(10), s("d2")]
+            ),
+            1
+        );
+        assert_eq!(
+            exec(
+                &conn,
+                QUEUE_DOCUMENT_DELETION_SQL,
+                &[SqlValue::I64(10), s("missing")]
+            ),
+            0,
+            "a missing document reports nothing marked"
+        );
+        assert_eq!(
+            ids(&conn, LIST_DOCUMENTS_SQL, &[&"c"]),
+            vec!["d1".to_string()]
+        );
+        let count: i64 = conn
+            .query_row(LIST_COLLECTIONS_SQL, [], |r| r.get(3))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    /// A job queued longer than a working deletion may stall is still the
+    /// job's: the drain leaves it alone until no job can be waiting any more.
+    #[test]
+    fn the_drain_skips_a_deletion_whose_job_is_still_queued() {
+        let conn = migrated_db();
+        add_collection(&conn, "c");
+        assert!(queue_collection(&conn, "c", 1_000));
+
+        let after_working_window = 1_000 + STALE_DELETION_SECS + 60;
+        assert!(stale(&conn, STALE_DELETING_COLLECTIONS_SQL, after_working_window).is_empty());
+
+        // The job starts late, re-stamps the mark and owns it.
+        assert!(claim(
+            &conn,
+            DeletionTable::Collections,
+            "c",
+            after_working_window,
+            DeletionStart::QueuedJob
+        ));
+        assert!(stale(
+            &conn,
+            STALE_DELETING_COLLECTIONS_SQL,
+            after_working_window + 1
+        )
+        .is_empty());
+
+        // Only a job lost with a restart leaves a queue mark that old.
+        add_collection(&conn, "lost");
+        assert!(queue_collection(&conn, "lost", 1_000));
+        let just_before = stale(
+            &conn,
+            STALE_DELETING_COLLECTIONS_SQL,
+            1_000 + STALE_QUEUED_DELETION_SECS,
+        );
+        assert!(just_before.iter().all(|(id, _)| id != "lost"));
+        let found = stale(
+            &conn,
+            STALE_DELETING_COLLECTIONS_SQL,
+            1_000 + STALE_QUEUED_DELETION_SECS + 1,
+        );
+        assert!(found.contains(&(
+            "lost".to_string(),
+            DeletionStart::Stale {
+                stamp: 1_000,
+                queued: true
+            }
+        )));
+    }
+
+    /// A working deletion keeps renewing its stamp, so the drain never takes
+    /// it over; once it stalls past the window the drain takes the exact mark
+    /// it read, the stalled deleter loses its stamp and a second drain finds
+    /// nothing to take.
+    #[test]
+    fn a_stale_deletion_has_exactly_one_owner() {
+        let conn = migrated_db();
+        add_collection(&conn, "c");
+        assert!(claim(
+            &conn,
+            DeletionTable::Collections,
+            "c",
+            100,
+            DeletionStart::Fresh
+        ));
+        assert!(
+            !claim(
+                &conn,
+                DeletionTable::Collections,
+                "c",
+                101,
+                DeletionStart::Fresh
+            ),
+            "a fresh call never joins a running deletion"
+        );
+
+        let renew = |stamp: i64, at: i64| {
+            exec(
+                &conn,
+                RENEW_COLLECTION_DELETION_SQL,
+                &[SqlValue::I64(at), s("c"), SqlValue::I64(stamp)],
+            ) == 1
+        };
+        assert!(renew(100, 800));
+        assert!(stale(
+            &conn,
+            STALE_DELETING_COLLECTIONS_SQL,
+            800 + STALE_DELETION_SECS - 1
+        )
+        .is_empty());
+
+        let now = 800 + STALE_DELETION_SECS + 1;
+        let found = stale(&conn, STALE_DELETING_COLLECTIONS_SQL, now);
+        assert_eq!(found.len(), 1);
+        let (_, start) = found[0];
+        assert!(claim(&conn, DeletionTable::Collections, "c", now, start));
+        assert!(
+            !claim(&conn, DeletionTable::Collections, "c", now, start),
+            "the same stale read claims once"
+        );
+        assert!(!renew(800, now + 1), "the stalled deleter lost its mark");
+        assert!(
+            !claim(
+                &conn,
+                DeletionTable::Collections,
+                "c",
+                now + 1,
+                DeletionStart::QueuedJob
+            ),
+            "a late job finds the deletion taken"
+        );
+    }
+
+    /// The drain takes a document of a collection being deleted along with
+    /// its collection instead of deleting it twice, and a document job still
+    /// queued when its collection's deletion started finds nothing to do.
+    #[test]
+    fn a_document_goes_with_its_collection() {
+        let conn = migrated_db();
+        add_collection(&conn, "c");
+        add_collection(&conn, "plain");
+        add_document(&conn, "in-c", "c");
+        add_document(&conn, "lone", "plain");
+        assert_eq!(
+            exec(
+                &conn,
+                QUEUE_DOCUMENT_DELETION_SQL,
+                &[SqlValue::I64(10), s("in-c")]
+            ),
+            1
+        );
+        assert!(queue_collection(&conn, "c", 20));
+        assert!(!claim(
+            &conn,
+            DeletionTable::Documents,
+            "in-c",
+            30,
+            DeletionStart::QueuedJob
+        ));
+
+        assert!(claim(
+            &conn,
+            DeletionTable::Documents,
+            "lone",
+            10,
+            DeletionStart::Fresh
+        ));
+        let found = stale(
+            &conn,
+            STALE_DELETING_DOCUMENTS_SQL,
+            10 + STALE_QUEUED_DELETION_SECS + 1,
+        );
+        assert_eq!(
+            found,
+            vec![(
+                "lone".to_string(),
+                DeletionStart::Stale {
+                    stamp: 10,
+                    queued: false
+                }
+            )]
         );
     }
 
@@ -6707,8 +7745,16 @@ mod graph_db_tests {
             )
             .ok()
         };
-        assert_eq!(find("_").as_deref(), Some("a_c"), "'_' is not any character");
-        assert_eq!(find("%").as_deref(), Some("100% rabatu"), "'%' is not any text");
+        assert_eq!(
+            find("_").as_deref(),
+            Some("a_c"),
+            "'_' is not any character"
+        );
+        assert_eq!(
+            find("%").as_deref(),
+            Some("100% rabatu"),
+            "'%' is not any text"
+        );
         assert_eq!(find("\\").as_deref(), Some("c:\\dane"));
         assert_eq!(find("x").as_deref(), Some("axc"));
         assert_eq!(find("a%c"), None, "no node contains 'a%c' literally");
@@ -6734,12 +7780,6 @@ mod graph_db_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Buduje odpowiedz embeddingu jako goly JSON-array o zadanej dlugosci.
-    fn array_response(len: usize) -> String {
-        let arr: Vec<f32> = (0..len).map(|i| i as f32 * 0.001).collect();
-        serde_json::to_string(&arr).unwrap()
-    }
 
     /// Dwie proby recznego apply na TYM SAMYM rev0: tylko zwycieska tx (guardowane writy
     /// fire'uja) ma affected>0 i jest "applied"; przegrana ma affected==0 i NIE jest applied
@@ -6789,9 +7829,18 @@ mod tests {
     #[test]
     fn read_tools_reject_missing_required_params() {
         // Walidacja parametrow read/write tooli BEZ host-fn (czysta sciezka bledu).
-        assert_eq!(handle_delete_collection(&json!({}))["ok"], json!(false));
-        assert_eq!(handle_delete_document(&json!({}))["ok"], json!(false));
-        assert_eq!(handle_collection_ingest_status(&json!({}))["ok"], json!(false));
+        assert_eq!(
+            handle_delete_collection(&json!({}), DeletionStart::Fresh)["ok"],
+            json!(false)
+        );
+        assert_eq!(
+            handle_delete_document(&json!({}), DeletionStart::Fresh)["ok"],
+            json!(false)
+        );
+        assert_eq!(
+            handle_collection_ingest_status(&json!({}))["ok"],
+            json!(false)
+        );
         assert_eq!(handle_conflict_detail(&json!({}))["ok"], json!(false));
         assert_eq!(
             handle_resolve_escalated(&json!({"action": "keep_winner"}))["ok"],
@@ -6806,46 +7855,6 @@ mod tests {
         // Brak conflict_id -> blad walidacji przed jakimkolwiek SQL.
         let res = handle_resolve_escalated(&json!({"action": "dismiss"}));
         assert_eq!(res["ok"], json!(false));
-    }
-
-    #[test]
-    fn parse_embedding_accepts_exact_dimension() {
-        // Wymiar jest dynamiczny (runtime per-instancja) - test sprawdza walidacje
-        // wzgledem podanego oczekiwanego wymiaru (tu 1024 = jina-v5-small).
-        let resp = array_response(1024);
-        let v = parse_embedding_response(&resp, 1024).expect("powinien przejsc dla 1024");
-        assert_eq!(v.len(), 1024);
-    }
-
-    #[test]
-    fn parse_embedding_rejects_wrong_dimension() {
-        for len in [1usize, 512, 1023, 1025, 2048] {
-            let resp = array_response(len);
-            let res = parse_embedding_response(&resp, 1024);
-            assert!(res.is_err(), "dlugosc {len} powinna byc odrzucona dla expected=1024");
-            assert!(res.unwrap_err().contains("wymiar"), "blad powinien wskazywac wymiar");
-        }
-    }
-
-    #[test]
-    fn parse_embedding_validates_object_shapes() {
-        // Pole "embedding" w obiekcie tez podlega walidacji wymiaru.
-        let inner = array_response(1024);
-        let ok = format!(r#"{{"embedding":{inner}}}"#);
-        assert!(parse_embedding_response(&ok, 1024).is_ok());
-
-        let bad_inner = array_response(10);
-        let bad = format!(r#"{{"embedding":{bad_inner}}}"#);
-        assert!(parse_embedding_response(&bad, 1024).is_err());
-
-        // data[0].embedding (ksztalt OpenAI).
-        let data_ok = format!(r#"{{"data":[{{"embedding":{inner}}}]}}"#);
-        assert!(parse_embedding_response(&data_ok, 1024).is_ok());
-    }
-
-    #[test]
-    fn parse_embedding_rejects_unrecognized_shape() {
-        assert!(parse_embedding_response(r#"{"foo":123}"#, 1024).is_err());
     }
 
     #[test]
@@ -6867,7 +7876,8 @@ mod tests {
     #[test]
     fn parse_flow_response_handles_direct_answer_citations() {
         // Tresc bezposrednio jako {answer, citations} (bez owijki chat-completion).
-        let raw = r#"{"answer":"A","citations":[{"doc_id":"d","chunk_index":2,"text":"t","score":0.5}]}"#;
+        let raw =
+            r#"{"answer":"A","citations":[{"doc_id":"d","chunk_index":2,"text":"t","score":0.5}]}"#;
         let (answer, citations) = parse_flow_response(raw);
         assert_eq!(answer, "A");
         assert_eq!(citations.len(), 1);
@@ -6949,7 +7959,11 @@ mod tests {
         let raw = r#"{"entities":[{"name":"Ada","type":"Person"},
             {"name":"ada","type":"Person"},{"name":" ADA ","type":"X"}],"relations":[]}"#;
         let ex = parse_extraction_response(raw);
-        assert_eq!(ex.entities.len(), 1, "rozne warianty tej samej nazwy -> jeden wezel");
+        assert_eq!(
+            ex.entities.len(),
+            1,
+            "rozne warianty tej samej nazwy -> jeden wezel"
+        );
         assert_eq!(ex.entities[0].id, "ada");
     }
 
@@ -6964,8 +7978,15 @@ mod tests {
         }
         let raw = format!(r#"{{"entities":[{items}],"relations":[]}}"#);
         let ex = parse_extraction_response(&raw);
-        assert_eq!(ex.entities.len(), MAX_ENTITIES_PER_CHUNK, "nadmiar encji przyciety");
-        assert!(ex.truncated, "obciecie capem encji musi sygnalizowac truncated (bug 5)");
+        assert_eq!(
+            ex.entities.len(),
+            MAX_ENTITIES_PER_CHUNK,
+            "nadmiar encji przyciety"
+        );
+        assert!(
+            ex.truncated,
+            "obciecie capem encji musi sygnalizowac truncated (bug 5)"
+        );
     }
 
     #[test]
@@ -6975,12 +7996,21 @@ mod tests {
             if i > 0 {
                 items.push(',');
             }
-            items.push_str(&format!(r#"{{"head":"a{i}","relation":"R","tail":"b{i}"}}"#));
+            items.push_str(&format!(
+                r#"{{"head":"a{i}","relation":"R","tail":"b{i}"}}"#
+            ));
         }
         let raw = format!(r#"{{"entities":[],"relations":[{items}]}}"#);
         let ex = parse_extraction_response(&raw);
-        assert_eq!(ex.relations.len(), MAX_RELATIONS_PER_CHUNK, "nadmiar relacji przyciety");
-        assert!(ex.truncated, "obciecie capem relacji musi sygnalizowac truncated (bug 5)");
+        assert_eq!(
+            ex.relations.len(),
+            MAX_RELATIONS_PER_CHUNK,
+            "nadmiar relacji przyciety"
+        );
+        assert!(
+            ex.truncated,
+            "obciecie capem relacji musi sygnalizowac truncated (bug 5)"
+        );
     }
 
     #[test]
@@ -7003,9 +8033,16 @@ mod tests {
                 {{"head":"c","relation":"OK","tail":"d"}}]}}"#
         );
         let ex = parse_extraction_response(&raw);
-        assert_eq!(ex.relations.len(), 1, "za dluga relacja odrzucona, krotka zostaje");
+        assert_eq!(
+            ex.relations.len(),
+            1,
+            "za dluga relacja odrzucona, krotka zostaje"
+        );
         assert_eq!(ex.relations[0].relation, "OK");
-        assert!(ex.truncated, "pominiecie za-dlugiej relacji ustawia truncated (bug 6)");
+        assert!(
+            ex.truncated,
+            "pominiecie za-dlugiej relacji ustawia truncated (bug 6)"
+        );
     }
 
     // --- Propagacja bledu rejestru graph_artifacts -> graph_partial (bug 4) ---
@@ -7016,14 +8053,20 @@ mod tests {
         // Err i MUSI oznaczyc graf jako czesciowy - bez tego byl cichy rozjazd
         // "w grafie ale nie w rejestrze" i cleanup nie usunalby artefaktu.
         let err: Result<(usize, usize), String> = Err("zapis ledgera grafu: sql padl".into());
-        assert!(chunk_extraction_marks_partial(&err), "blad rejestru -> graph_partial (bug 4)");
+        assert!(
+            chunk_extraction_marks_partial(&err),
+            "blad rejestru -> graph_partial (bug 4)"
+        );
     }
 
     #[test]
     fn successful_extraction_does_not_mark_partial() {
         // Sukces ekstrakcji NIE podnosi graph_partial (obciecie sygnalizuje truncated).
         let ok: Result<(usize, usize), String> = Ok((3, 2));
-        assert!(!chunk_extraction_marks_partial(&ok), "Ok nie oznacza grafu czesciowego");
+        assert!(
+            !chunk_extraction_marks_partial(&ok),
+            "Ok nie oznacza grafu czesciowego"
+        );
     }
 
     #[test]
@@ -7087,12 +8130,18 @@ mod tests {
     #[test]
     fn fact_key_is_canonical_and_unambiguous() {
         // fact_key = kanoniczny length-prefixed klucz z (src, rel, dst).
-        assert_eq!(fact_key_for("ada", "knows", "babbage"), canonical_key(&["ada", "knows", "babbage"]));
+        assert_eq!(
+            fact_key_for("ada", "knows", "babbage"),
+            canonical_key(&["ada", "knows", "babbage"])
+        );
         // KLUCZOWE: '|' w id encji albo nazwie relacji NIE moze powodowac kolizji.
         // Goly join "a|b|c|d" mial te dwie trojki nierozroznialne; kanoniczny je rozdziela.
         let a = fact_key_for("a", "b|c", "d");
         let b = fact_key_for("a|b", "c", "d");
-        assert_ne!(a, b, "rozne fakty z '|' w segmentach musza miec rozne fact_key");
+        assert_ne!(
+            a, b,
+            "rozne fakty z '|' w segmentach musza miec rozne fact_key"
+        );
     }
 
     // --- MemGraphRAG D2: Thematic Denoising (prog tau, gate krawedzi, promocja) ---
@@ -7101,10 +8150,19 @@ mod tests {
     fn parse_threshold_defaults_and_overrides() {
         // Brak wpisu / pusty / smieci -> domyslny prog.
         assert_eq!(parse_denoising_threshold(None), DEFAULT_DENOISING_THRESHOLD);
-        assert_eq!(parse_denoising_threshold(Some(b"")), DEFAULT_DENOISING_THRESHOLD);
-        assert_eq!(parse_denoising_threshold(Some(b"abc")), DEFAULT_DENOISING_THRESHOLD);
+        assert_eq!(
+            parse_denoising_threshold(Some(b"")),
+            DEFAULT_DENOISING_THRESHOLD
+        );
+        assert_eq!(
+            parse_denoising_threshold(Some(b"abc")),
+            DEFAULT_DENOISING_THRESHOLD
+        );
         // 0 jest niedozwolone (promowaloby wszystko od razu, mylne z tau=1) -> domyslny.
-        assert_eq!(parse_denoising_threshold(Some(b"0")), DEFAULT_DENOISING_THRESHOLD);
+        assert_eq!(
+            parse_denoising_threshold(Some(b"0")),
+            DEFAULT_DENOISING_THRESHOLD
+        );
         // Realne nadpisanie: tau=1 (off), tau=3 (serwer), z otaczajacymi spacjami.
         assert_eq!(parse_denoising_threshold(Some(b"1")), 1);
         assert_eq!(parse_denoising_threshold(Some(b"3")), 3);
@@ -7117,8 +8175,14 @@ mod tests {
         // DOMYSLNIE ON: brak wpisu (nowa instancja) => graf aktywny.
         assert!(parse_graph_enabled(None), "brak wpisu => on (domyslnie)");
         assert!(parse_graph_enabled(Some(b"")), "pusty => on (domyslnie)");
-        assert!(parse_graph_enabled(Some(b"abc")), "smieci => on (domyslnie)");
-        assert!(parse_graph_enabled(Some(b"2")), "inna liczba => on (domyslnie)");
+        assert!(
+            parse_graph_enabled(Some(b"abc")),
+            "smieci => on (domyslnie)"
+        );
+        assert!(
+            parse_graph_enabled(Some(b"2")),
+            "inna liczba => on (domyslnie)"
+        );
         assert!(parse_graph_enabled(Some(b"1")), "1 => on");
         assert!(parse_graph_enabled(Some(b"true")), "true => on");
         assert!(parse_graph_enabled(Some(b"TRUE")), "TRUE => on");
@@ -7126,7 +8190,10 @@ mod tests {
         // Jawne wylaczenie przelacznikiem: "0"/"false".
         assert!(!parse_graph_enabled(Some(b"0")), "0 => off");
         assert!(!parse_graph_enabled(Some(b"false")), "false => off");
-        assert!(!parse_graph_enabled(Some(b"  false  ")), "spacje wokol false => off");
+        assert!(
+            !parse_graph_enabled(Some(b"  false  ")),
+            "spacje wokol false => off"
+        );
     }
 
     #[test]
@@ -7136,7 +8203,10 @@ mod tests {
         assert!(!schema_reaches_threshold(1, 2), "freq<tau nie promuje");
         assert!(schema_reaches_threshold(2, 2), "freq==tau promuje");
         assert!(schema_reaches_threshold(7, 2), "freq>tau promuje");
-        assert!(schema_reaches_threshold(1, 1), "tau=1: denoising off, promocja od razu");
+        assert!(
+            schema_reaches_threshold(1, 1),
+            "tau=1: denoising off, promocja od razu"
+        );
     }
 
     // Model RECONCILE bez hosta SQL. Odwzorowuje DOKLADNIE nowy podzial:
@@ -7163,7 +8233,10 @@ mod tests {
 
     impl SchemaModel {
         fn new() -> Self {
-            SchemaModel { status: "candidate".to_string(), ..Default::default() }
+            SchemaModel {
+                status: "candidate".to_string(),
+                ..Default::default()
+            }
         }
         fn freq(&self) -> u64 {
             self.pairs.len() as u64
@@ -7220,9 +8293,20 @@ mod tests {
         m.ingest_fact("f1", "docA");
         m.ingest_fact("f1", "docA");
         m.reconcile(2);
-        assert_eq!(m.freq(), 1, "re-ingest tego samego (fact,doc) nie zawyza freq");
-        assert_eq!(m.status, "candidate", "freq<tau -> schemat pozostaje candidate");
-        assert_eq!(m.active_count(), 0, "candidate ponizej progu -> krawedz nieaktywna");
+        assert_eq!(
+            m.freq(),
+            1,
+            "re-ingest tego samego (fact,doc) nie zawyza freq"
+        );
+        assert_eq!(
+            m.status, "candidate",
+            "freq<tau -> schemat pozostaje candidate"
+        );
+        assert_eq!(
+            m.active_count(),
+            0,
+            "candidate ponizej progu -> krawedz nieaktywna"
+        );
     }
 
     #[test]
@@ -7240,8 +8324,15 @@ mod tests {
         m.reconcile(2);
         assert_eq!(m.status, "stable", "freq>=tau -> promocja");
         assert_eq!(m.promotions, 1, "promocja dokladnie raz");
-        assert_eq!(m.active_count(), 2, "reconcile aktywuje WSZYSTKIE zalegle (tez f1 z poprzedniej rundy)");
-        assert!(m.invariant_no_inactive_when_stable(), "inwariant: brak active=0 przy stable");
+        assert_eq!(
+            m.active_count(),
+            2,
+            "reconcile aktywuje WSZYSTKIE zalegle (tez f1 z poprzedniej rundy)"
+        );
+        assert!(
+            m.invariant_no_inactive_when_stable(),
+            "inwariant: brak active=0 przy stable"
+        );
     }
 
     #[test]
@@ -7265,11 +8356,22 @@ mod tests {
         m.reconcile(1);
         assert_eq!(m.status, "stable");
         assert_eq!(m.promotions, 1);
-        assert_eq!(m.active_count(), 1, "tau=1: pierwszy fakt aktywny po reconcile");
+        assert_eq!(
+            m.active_count(),
+            1,
+            "tau=1: pierwszy fakt aktywny po reconcile"
+        );
         m.ingest_fact("f2", "docB");
         m.reconcile(1);
-        assert_eq!(m.active_count(), 2, "kolejne fakty stabilnego schematu aktywne");
-        assert_eq!(m.promotions, 1, "stabilny schemat nie jest promowany ponownie");
+        assert_eq!(
+            m.active_count(),
+            2,
+            "kolejne fakty stabilnego schematu aktywne"
+        );
+        assert_eq!(
+            m.promotions, 1,
+            "stabilny schemat nie jest promowany ponownie"
+        );
     }
 
     #[test]
@@ -7283,7 +8385,11 @@ mod tests {
         assert_eq!(m.status, "stable");
         m.ingest_fact("f3", "docC");
         m.reconcile(2);
-        assert_eq!(m.active_count(), 3, "nowy fakt stabilnego schematu aktywny po reconcile");
+        assert_eq!(
+            m.active_count(),
+            3,
+            "nowy fakt stabilnego schematu aktywny po reconcile"
+        );
         assert_eq!(m.promotions, 1, "brak ponownej promocji");
         assert!(m.invariant_no_inactive_when_stable());
     }
@@ -7298,7 +8404,10 @@ mod tests {
         m.reconcile(2);
         m.reconcile(2);
         m.reconcile(2);
-        assert_eq!(m.promotions, 1, "promocja dokladnie raz mimo wielu reconcile");
+        assert_eq!(
+            m.promotions, 1,
+            "promocja dokladnie raz mimo wielu reconcile"
+        );
         assert_eq!(m.active_count(), 2);
         assert!(m.invariant_no_inactive_when_stable());
     }
@@ -7313,7 +8422,11 @@ mod tests {
         m.reconcile(2); // f1, f2 aktywne
         assert_eq!(m.active_count(), 2);
         m.ingest_fact("f1", "docA"); // re-ingest: active=0 ON CONFLICT MAX -> bez zmian
-        assert_eq!(m.active_count(), 2, "re-ingest nie deaktywuje juz aktywnego faktu");
+        assert_eq!(
+            m.active_count(),
+            2,
+            "re-ingest nie deaktywuje juz aktywnego faktu"
+        );
     }
 
     #[test]
@@ -7343,7 +8456,11 @@ mod tests {
             after_first,
             "po aktywacji kolejne reconcile NIE aktywuja ponownie (exactly-once)"
         );
-        assert_eq!(m.total_activations(), 2, "lacznie dokladnie jedna aktywacja na fakt");
+        assert_eq!(
+            m.total_activations(),
+            2,
+            "lacznie dokladnie jedna aktywacja na fakt"
+        );
     }
 
     #[test]
@@ -7356,9 +8473,21 @@ mod tests {
         m.reconcile(2); // f1, f2 -> active, po 1 aktywacji
         m.ingest_fact("f3", "docC"); // nowy nieaktywny fakt stabilnego schematu
         m.reconcile(2);
-        assert_eq!(m.total_activations(), 3, "tylko nowy f3 aktywowany przy drugim reconcile");
-        assert_eq!(*m.activations.get("f1").unwrap(), 1, "f1 aktywowany dokladnie raz");
-        assert_eq!(*m.activations.get("f3").unwrap(), 1, "f3 aktywowany dokladnie raz");
+        assert_eq!(
+            m.total_activations(),
+            3,
+            "tylko nowy f3 aktywowany przy drugim reconcile"
+        );
+        assert_eq!(
+            *m.activations.get("f1").unwrap(),
+            1,
+            "f1 aktywowany dokladnie raz"
+        );
+        assert_eq!(
+            *m.activations.get("f3").unwrap(),
+            1,
+            "f3 aktywowany dokladnie raz"
+        );
     }
 
     /// Lustro dedupe z migracji 004: zostaw MIN(id) per klucz naturalny. Wejscie: lista
@@ -7390,7 +8519,11 @@ mod tests {
             (30, "edge", "docB|a|rel|b"),
         ];
         let kept = dedupe_keep_min_id(&rows);
-        assert_eq!(kept, vec![5, 10, 15, 30], "zostaje MIN(id) per (kind, klucz naturalny)");
+        assert_eq!(
+            kept,
+            vec![5, 10, 15, 30],
+            "zostaje MIN(id) per (kind, klucz naturalny)"
+        );
     }
 
     #[test]
@@ -7411,7 +8544,10 @@ mod tests {
     fn conflict_type_maps_each_cardinality_kind() {
         // functional -> twardy mutual_exclusive; temporal -> miekki temporal;
         // hierarchical -> granularity-kandydat. To rdzen klasyfikacji A_det.
-        assert_eq!(conflict_type_for_kind("functional"), Some("mutual_exclusive"));
+        assert_eq!(
+            conflict_type_for_kind("functional"),
+            Some("mutual_exclusive")
+        );
         assert_eq!(conflict_type_for_kind("temporal"), Some("temporal"));
         assert_eq!(conflict_type_for_kind("hierarchical"), Some("granularity"));
     }
@@ -7432,16 +8568,31 @@ mod tests {
         // nie tworzy drugiego. Partial-unique ux_conflicts_open(dedup_key) => max 1 open per grupa.
         let two = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
         let three = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
-        assert_eq!(two, three, "ta sama grupa => ten sam dedup_key niezaleznie od liczby faktow");
+        assert_eq!(
+            two, three,
+            "ta sama grupa => ten sam dedup_key niezaleznie od liczby faktow"
+        );
     }
 
     #[test]
     fn conflict_dedup_key_distinguishes_group_dimensions() {
         // Rozny typ / head_id / rel -> rozny dedup_key (rozne grupy konfliktowe).
         let base = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
-        assert_ne!(base, conflict_dedup_key("temporal", "Alice", "born_in"), "typ rozroznia grupe");
-        assert_ne!(base, conflict_dedup_key("mutual_exclusive", "Bob", "born_in"), "head rozroznia");
-        assert_ne!(base, conflict_dedup_key("mutual_exclusive", "Alice", "died_in"), "rel rozroznia");
+        assert_ne!(
+            base,
+            conflict_dedup_key("temporal", "Alice", "born_in"),
+            "typ rozroznia grupe"
+        );
+        assert_ne!(
+            base,
+            conflict_dedup_key("mutual_exclusive", "Bob", "born_in"),
+            "head rozroznia"
+        );
+        assert_ne!(
+            base,
+            conflict_dedup_key("mutual_exclusive", "Alice", "died_in"),
+            "rel rozroznia"
+        );
     }
 
     #[test]
@@ -7454,7 +8605,10 @@ mod tests {
         assert!(!cursor_advances(5, 4), "mniejszy seq -> juz przeskanowany");
         // Fakt o niskim fact_seq (ingest wczesny), aktywowany pozno => wysoki activation_seq.
         // Kursor na 5 (fakty aktywowane wczesniej) NIE pomija seq=100 (pozna aktywacja).
-        assert!(cursor_advances(5, 100), "pozna aktywacja (wysoki seq) zlapana");
+        assert!(
+            cursor_advances(5, 100),
+            "pozna aktywacja (wysoki seq) zlapana"
+        );
     }
 
     // Model monotonicznosci activation_seq: lustro flipu reconcile
@@ -7470,7 +8624,9 @@ mod tests {
     impl ActivationModel {
         // Ingest faktu w kolejnosci ingestu (rosnacy fact_seq), nieaktywny (activation_seq=None).
         fn ingest(&mut self, fact_key: &str, fact_seq: i64) {
-            self.facts.entry(fact_key.to_string()).or_insert((fact_seq, None));
+            self.facts
+                .entry(fact_key.to_string())
+                .or_insert((fact_seq, None));
         }
         // Aktywacja (active 0->1): przydziel MONOTONICZNY activation_seq = MAX+1.
         fn activate(&mut self, fact_key: &str) {
@@ -7506,12 +8662,20 @@ mod tests {
         m.activate("fB");
         m.activate("fC");
         let (first, cursor) = m.scan_from(0);
-        assert_eq!(first, vec!["fB".to_string(), "fC".into()], "pierwszy skan: B,C");
+        assert_eq!(
+            first,
+            vec!["fB".to_string(), "fC".into()],
+            "pierwszy skan: B,C"
+        );
         assert_eq!(cursor, 2);
         // Teraz aktywujemy fA (niski fact_seq=1, ale activation_seq=3 bo aktywowany NAJPOZNIEJ).
         m.activate("fA");
         let (second, cursor2) = m.scan_from(cursor);
-        assert_eq!(second, vec!["fA".to_string()], "pozna aktywacja fA ZLAPANA mimo fact_seq=1");
+        assert_eq!(
+            second,
+            vec!["fA".to_string()],
+            "pozna aktywacja fA ZLAPANA mimo fact_seq=1"
+        );
         assert_eq!(cursor2, 3);
         // Kolejny skan: brak nowych aktywacji.
         let (third, cursor3) = m.scan_from(cursor2);
@@ -7528,10 +8692,17 @@ mod tests {
         m.activate("fY");
         m.activate("fX");
         assert_eq!(m.facts["fY"].1, Some(1), "fY aktywowany pierwszy -> seq 1");
-        assert_eq!(m.facts["fX"].1, Some(2), "fX aktywowany drugi -> seq 2 (mimo fact_seq=10)");
+        assert_eq!(
+            m.facts["fX"].1,
+            Some(2),
+            "fX aktywowany drugi -> seq 2 (mimo fact_seq=10)"
+        );
         // Ponowna aktywacja fY (active juz 1) NIE marnuje numeru (warunek active=0).
         m.activate("fY");
-        assert_eq!(m.next_activation_seq, 2, "powtorna aktywacja nie zwieksza licznika");
+        assert_eq!(
+            m.next_activation_seq, 2,
+            "powtorna aktywacja nie zwieksza licznika"
+        );
     }
 
     // Model blokady skanu: lustro acquire (rows_affected==1) + release (WHERE owner).
@@ -7541,7 +8712,10 @@ mod tests {
     }
     impl LockModel {
         fn new() -> Self {
-            LockModel { lock_until: 0, owner: None }
+            LockModel {
+                lock_until: 0,
+                owner: None,
+            }
         }
         // Atomowy warunkowy UPDATE: przejmuje lock TYLKO gdy wygasl (lock_until<now).
         // Zwraca rows_affected (1=przyznano, 0=zajete) - lustro acquire_scan_lock.
@@ -7570,8 +8744,16 @@ mod tests {
         let mut lock = LockModel::new();
         let now = 1000;
         let lock_until = now + 600;
-        assert_eq!(lock.acquire(now, lock_until, "scan_A"), 1, "pierwszy bierze lock");
-        assert_eq!(lock.acquire(now, lock_until, "scan_B"), 0, "drugi w tej samej sek odrzucony");
+        assert_eq!(
+            lock.acquire(now, lock_until, "scan_A"),
+            1,
+            "pierwszy bierze lock"
+        );
+        assert_eq!(
+            lock.acquire(now, lock_until, "scan_B"),
+            0,
+            "drugi w tej samej sek odrzucony"
+        );
     }
 
     #[test]
@@ -7584,7 +8766,11 @@ mod tests {
         assert_eq!(lock.acquire(1601, 2201, "scan_B"), 1, "B przejmuje po TTL");
         // scan_A probuje zwolnic SWOJ lock - ale wlascicielem jest juz scan_B => no-op.
         lock.release("scan_A");
-        assert_eq!(lock.owner.as_deref(), Some("scan_B"), "lock scan_B nietkniety");
+        assert_eq!(
+            lock.owner.as_deref(),
+            Some("scan_B"),
+            "lock scan_B nietkniety"
+        );
         assert_eq!(lock.lock_until, 2201, "TTL scan_B zachowany");
         // scan_B zwalnia wlasny lock poprawnie.
         lock.release("scan_B");
@@ -7662,7 +8848,8 @@ mod tests {
         // Lustro claim_conflict: open->resolving, zwraca rev0 = members_rev w chwili claimu
         // (czytany PO przejsciu na resolving, czyli PRZED snapshotem czlonkow przez A_res).
         fn claim(&mut self, dedup_key: &str) -> i64 {
-            self.status.insert(dedup_key.to_string(), "resolving".into());
+            self.status
+                .insert(dedup_key.to_string(), "resolving".into());
             self.rev(dedup_key)
         }
         // Lustro snapshotu A_res: collect_conflict_facts czyta czlonkow PO odczycie rev0.
@@ -7696,8 +8883,14 @@ mod tests {
         // NIE drugi open. Jeden konflikt per grupa (head,rel) - wymaganie D4 (A_res).
         let mut m = ConflictGroupModel::default();
         let dk = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
-        assert!(m.upsert(&dk, &["fA".into(), "fB".into()]), "pierwszy zbior -> NOWY open");
-        assert!(!m.upsert(&dk, &["fA".into(), "fB".into(), "fC".into()]), "rosnacy zbior -> dopisanie");
+        assert!(
+            m.upsert(&dk, &["fA".into(), "fB".into()]),
+            "pierwszy zbior -> NOWY open"
+        );
+        assert!(
+            !m.upsert(&dk, &["fA".into(), "fB".into(), "fC".into()]),
+            "rosnacy zbior -> dopisanie"
+        );
         assert_eq!(m.inserts, 1, "DOKLADNIE jeden open dla grupy");
         assert_eq!(
             m.members[&dk],
@@ -7713,10 +8906,20 @@ mod tests {
         let mut m = ConflictGroupModel::default();
         let dk = conflict_dedup_key("temporal", "Acme", "ceo_of");
         assert!(m.upsert(&dk, &["f1".into(), "f2".into()]));
-        assert!(!m.upsert(&dk, &["f1".into(), "f2".into()]), "ten sam zbior -> brak detekcji");
-        assert!(!m.upsert(&dk, &["f2".into(), "f1".into()]), "kolejnosc bez znaczenia");
+        assert!(
+            !m.upsert(&dk, &["f1".into(), "f2".into()]),
+            "ten sam zbior -> brak detekcji"
+        );
+        assert!(
+            !m.upsert(&dk, &["f2".into(), "f1".into()]),
+            "kolejnosc bez znaczenia"
+        );
         assert_eq!(m.inserts, 1);
-        assert_eq!(m.member_count(&dk), 2, "zero zdublowanych czlonkow (idempotencja)");
+        assert_eq!(
+            m.member_count(&dk),
+            2,
+            "zero zdublowanych czlonkow (idempotencja)"
+        );
     }
 
     #[test]
@@ -7735,7 +8938,10 @@ mod tests {
             MAX_CONFLICT_MEMBERS as usize,
             "liczba czlonkow ograniczona twardym capem"
         );
-        assert!(m.capped > 0, "cap zostal trafiony i odnotowany (log::warn w kodzie)");
+        assert!(
+            m.capped > 0,
+            "cap zostal trafiony i odnotowany (log::warn w kodzie)"
+        );
     }
 
     #[test]
@@ -7748,7 +8954,11 @@ mod tests {
         assert_eq!(m.rev(&dk), 2, "members_rev = COUNT po dwoch czlonkach");
         m.upsert(&dk, &["fC".into()]);
         assert_eq!(m.rev(&dk), 3, "doszedl trzeci czlonek -> rev=3");
-        assert_eq!(m.rev(&dk) as usize, m.member_count(&dk), "members_rev == COUNT(*) zawsze");
+        assert_eq!(
+            m.rev(&dk) as usize,
+            m.member_count(&dk),
+            "members_rev == COUNT(*) zawsze"
+        );
     }
 
     #[test]
@@ -7761,17 +8971,27 @@ mod tests {
         // members_rev == COUNT czlonkow. Sprawdzamy ten inwariant po upsercie.
         let mut m = ConflictGroupModel::default();
         let dk = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
-        assert!(m.upsert(&dk, &["fA".into(), "fB".into()]), "pierwszy upsert -> NOWY open");
+        assert!(
+            m.upsert(&dk, &["fA".into(), "fB".into()]),
+            "pierwszy upsert -> NOWY open"
+        );
         // Inwariant po commicie: open => komplet czlonkow + members_rev spojny z COUNT.
         assert!(m.open_keys.contains(&dk), "konflikt jest open");
-        assert!(m.member_count(&dk) >= 1, "open NIGDY nie jest widoczny bez czlonkow");
+        assert!(
+            m.member_count(&dk) >= 1,
+            "open NIGDY nie jest widoczny bez czlonkow"
+        );
         assert_eq!(
             m.rev(&dk) as usize,
             m.member_count(&dk),
             "members_rev == COUNT czlonkow (atomowo, brak okna memberless)"
         );
         // A_res na tak utworzonym konflikcie widzi PELNY zbior (>=2 -> realny konflikt).
-        assert_eq!(m.snapshot(&dk).len(), 2, "A_res widzi komplet czlonkow, nie pusty zbior");
+        assert_eq!(
+            m.snapshot(&dk).len(),
+            2,
+            "A_res widzi komplet czlonkow, nie pusty zbior"
+        );
     }
 
     #[test]
@@ -7783,7 +9003,11 @@ mod tests {
         m.upsert(&dk, &["f1".into(), "f2".into()]);
         let rev_before = m.rev(&dk);
         m.upsert(&dk, &["f2".into(), "f1".into()]); // te same fakty, inna kolejnosc
-        assert_eq!(m.rev(&dk), rev_before, "duplikat nie zmienia COUNT => members_rev staly");
+        assert_eq!(
+            m.rev(&dk),
+            rev_before,
+            "duplikat nie zmienia COUNT => members_rev staly"
+        );
         assert_eq!(m.rev(&dk), 2);
     }
 
@@ -7812,16 +9036,29 @@ mod tests {
         assert_eq!(m.rev(&dk), 3, "nowy czlonek -> members_rev=COUNT=3 != rev0");
 
         // A_res finalize warunkowany na members_rev=:rev0 - MUSI byc no-op (rev urosl).
-        assert!(!m.finalize(&dk, rev0), "finalize na nieaktualnym zbiorze ODRZUCONY (stale-close niemozliwy)");
-        assert_ne!(m.status[&dk], "resolved", "konflikt NIE zostal domkniety na niepelnym zbiorze");
+        assert!(
+            !m.finalize(&dk, rev0),
+            "finalize na nieaktualnym zbiorze ODRZUCONY (stale-close niemozliwy)"
+        );
+        assert_ne!(
+            m.status[&dk], "resolved",
+            "konflikt NIE zostal domkniety na niepelnym zbiorze"
+        );
 
         // run_owned_apply: revert do open => nastepny przebieg re-claimnie PELNY zbior.
         m.revert_to_open(&dk);
         let rev1 = m.claim(&dk);
         let snapshot2 = m.snapshot(&dk);
-        assert_eq!(snapshot2.len(), 3, "re-adjudykacja widzi PELNY zbior [fA, fB, fC]");
+        assert_eq!(
+            snapshot2.len(),
+            3,
+            "re-adjudykacja widzi PELNY zbior [fA, fB, fC]"
+        );
         // Tym razem zbior stabilny (zaden D3 w trakcie) => finalize przechodzi.
-        assert!(m.finalize(&dk, rev1), "finalize na pelnym, stabilnym zbiorze przechodzi");
+        assert!(
+            m.finalize(&dk, rev1),
+            "finalize na pelnym, stabilnym zbiorze przechodzi"
+        );
         assert_eq!(m.status[&dk], "resolved");
     }
 
@@ -7836,7 +9073,10 @@ mod tests {
         let rev0 = m.claim(&dk);
         let _ = m.snapshot(&dk);
         // Zaden D3 nie dopisuje czlonka -> members_rev == rev0.
-        assert!(m.finalize(&dk, rev0), "stabilny zbior => finalize przechodzi od razu");
+        assert!(
+            m.finalize(&dk, rev0),
+            "stabilny zbior => finalize przechodzi od razu"
+        );
         assert_eq!(m.status[&dk], "resolved");
     }
 
@@ -7873,7 +9113,8 @@ mod tests {
     fn parse_decision_tolerates_fence_and_prose() {
         // LLM owija JSON w ```json i prozę - extract_json_object wycina obiekt (wzor ekstrakcji).
         let facts = conflict_facts("Acme", "ceo_of", &["X", "Y"]);
-        let raw = "Oto decyzja:\n```json\n{\"action\":\"temporal_split\",\"reason\":\"rozne lata\"}\n```";
+        let raw =
+            "Oto decyzja:\n```json\n{\"action\":\"temporal_split\",\"reason\":\"rozne lata\"}\n```";
         let d = parse_resolution_response(raw, &facts);
         assert_eq!(d.action, ResolveAction::TemporalSplit);
         assert_eq!(d.reason, "rozne lata");
@@ -7892,8 +9133,14 @@ mod tests {
     fn parse_decision_garbage_escalates() {
         // Niesparsowalny / pusty / bez akcji => bezpieczny default Escalate (nie zgadujemy).
         let facts = conflict_facts("Eve", "born_in", &["P", "Q"]);
-        assert_eq!(parse_resolution_response("totalny smieci", &facts).action, ResolveAction::Escalate);
-        assert_eq!(parse_resolution_response("{\"foo\":1}", &facts).action, ResolveAction::Escalate);
+        assert_eq!(
+            parse_resolution_response("totalny smieci", &facts).action,
+            ResolveAction::Escalate
+        );
+        assert_eq!(
+            parse_resolution_response("{\"foo\":1}", &facts).action,
+            ResolveAction::Escalate
+        );
         assert_eq!(
             parse_resolution_response("{\"action\":\"wymyslona\"}", &facts).action,
             ResolveAction::Escalate
@@ -7906,7 +9153,11 @@ mod tests {
         let facts = conflict_facts("Alice", "born_in", &["Paris", "London"]);
         let raw = "{\"action\":\"keep_winner\",\"winner_fact_key\":\"3:fXX\",\"reason\":\"r\"}";
         let d = parse_resolution_response(raw, &facts);
-        assert_eq!(d.action, ResolveAction::Escalate, "winner spoza grupy -> eskalacja");
+        assert_eq!(
+            d.action,
+            ResolveAction::Escalate,
+            "winner spoza grupy -> eskalacja"
+        );
         assert!(d.winner_fact_key.is_none());
     }
 
@@ -7930,7 +9181,10 @@ mod tests {
             assert_eq!(ResolveAction::from_str(a.as_label()), Some(a));
         }
         assert_eq!(ResolveAction::from_str("nope"), None);
-        assert_eq!(ResolveAction::from_str(" keep_winner "), Some(ResolveAction::KeepWinner));
+        assert_eq!(
+            ResolveAction::from_str(" keep_winner "),
+            Some(ResolveAction::KeepWinner)
+        );
     }
 
     #[test]
@@ -7939,10 +9193,18 @@ mod tests {
         let a = conflict_facts("H", "r", &["t1", "t2", "t3"]);
         let mut b = a.clone();
         b.reverse();
-        assert_eq!(member_set_hash(&a), member_set_hash(&b), "kolejnosc bez wplywu na hash");
+        assert_eq!(
+            member_set_hash(&a),
+            member_set_hash(&b),
+            "kolejnosc bez wplywu na hash"
+        );
         // Inny zbior czlonkow -> inny hash (dojscie nowego faktu uniewaznia cache => re-LLM).
         let c = conflict_facts("H", "r", &["t1", "t2"]);
-        assert_ne!(member_set_hash(&a), member_set_hash(&c), "zmiana zbioru -> inny hash");
+        assert_ne!(
+            member_set_hash(&a),
+            member_set_hash(&c),
+            "zmiana zbioru -> inny hash"
+        );
     }
 
     // Model CLAIM exactly-once: lustro claim_conflict (warunkowy UPDATE open/resolving-po-TTL
@@ -7955,7 +9217,10 @@ mod tests {
     }
     impl ConflictRow {
         fn open() -> Self {
-            ConflictRow { status: "open".into(), updated_at: 0 }
+            ConflictRow {
+                status: "open".into(),
+                updated_at: 0,
+            }
         }
         // Lustro claim_conflict: zwraca rows_affected (1=przejal, 0=zajete/poza-warunkiem).
         fn claim(&mut self, now: i64, resolving_deadline: i64) -> u64 {
@@ -7979,13 +9244,20 @@ mod tests {
         let deadline = now - CONFLICT_RESOLVE_RESOLVING_TTL_SECS;
         assert_eq!(c.claim(now, deadline), 1, "pierwszy przejmuje open");
         assert_eq!(c.status, "resolving");
-        assert_eq!(c.claim(now, deadline), 0, "drugi widzi resolving (swiezy) -> 0");
+        assert_eq!(
+            c.claim(now, deadline),
+            0,
+            "drugi widzi resolving (swiezy) -> 0"
+        );
     }
 
     #[test]
     fn claim_recovers_stale_resolving_after_ttl() {
         // Punkt 8: crash zostawil 'resolving'; po TTL kolejny przebieg re-claimuje (jak open).
-        let mut c = ConflictRow { status: "resolving".into(), updated_at: 1_000 };
+        let mut c = ConflictRow {
+            status: "resolving".into(),
+            updated_at: 1_000,
+        };
         // now tuz po wstawieniu: NIE re-claim (resolving swiezy, moze byc adjudykowany teraz).
         let now_fresh = 1_000 + CONFLICT_RESOLVE_RESOLVING_TTL_SECS - 1;
         assert_eq!(
@@ -8019,10 +9291,18 @@ mod tests {
             for f in facts {
                 active.insert(f.fact_key.clone(), true);
             }
-            ApplyModel { active, ..Default::default() }
+            ApplyModel {
+                active,
+                ..Default::default()
+            }
         }
         // Lustro apply_decision (efekty na ledger). Zwraca etykiete outcome.
-        fn apply(&mut self, facts: &[ConflictFact], d: &ResolveDecision, hash: &str) -> &'static str {
+        fn apply(
+            &mut self,
+            facts: &[ConflictFact],
+            d: &ResolveDecision,
+            hash: &str,
+        ) -> &'static str {
             self.decision_members = facts.iter().map(|f| f.fact_key.clone()).collect();
             self.resolved_hash = Some(hash.to_string());
             match d.action {
@@ -8066,9 +9346,17 @@ mod tests {
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, &hash), "resolved_auto");
         assert!(m.active[&winner], "winner pozostaje aktywny");
-        assert_eq!(m.active.values().filter(|v| !**v).count(), 2, "dwaj przegrani deaktywowani");
+        assert_eq!(
+            m.active.values().filter(|v| !**v).count(),
+            2,
+            "dwaj przegrani deaktywowani"
+        );
         // Odwracalnosc: decision niesie wszystkich czlonkow + hash zapisany (cache + undo).
-        assert_eq!(m.decision_members.len(), 3, "decision JSON kompletny (wszyscy czlonkowie)");
+        assert_eq!(
+            m.decision_members.len(),
+            3,
+            "decision JSON kompletny (wszyscy czlonkowie)"
+        );
         assert_eq!(m.resolved_hash.as_deref(), Some(hash.as_str()));
     }
 
@@ -8076,7 +9364,11 @@ mod tests {
     fn apply_temporal_keeps_all_active() {
         // temporal_split: WSZYSTKIE fakty zostaja aktywne, status auto.
         let facts = conflict_facts("Acme", "ceo_of", &["X", "Y"]);
-        let d = ResolveDecision { action: ResolveAction::TemporalSplit, winner_fact_key: None, reason: "lata".into() };
+        let d = ResolveDecision {
+            action: ResolveAction::TemporalSplit,
+            winner_fact_key: None,
+            reason: "lata".into(),
+        };
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "resolved_auto");
         assert!(m.active.values().all(|v| *v), "oba fakty aktywne");
@@ -8086,7 +9378,11 @@ mod tests {
     fn apply_merge_marks_pending_without_deactivation() {
         // merge_entities: status resolved_merge_pending (D5), bez deaktywacji tutaj.
         let facts = conflict_facts("Shanghai", "located_in", &["China", "Asia"]);
-        let d = ResolveDecision { action: ResolveAction::MergeEntities, winner_fact_key: None, reason: "granular".into() };
+        let d = ResolveDecision {
+            action: ResolveAction::MergeEntities,
+            winner_fact_key: None,
+            reason: "granular".into(),
+        };
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "resolved_merge_pending");
         assert!(m.active.values().all(|v| *v));
@@ -8096,7 +9392,11 @@ mod tests {
     fn apply_escalate_keeps_all_active() {
         // escalate: czlowiek (D7), graf nietkniety (wszyscy aktywni), status escalated.
         let facts = conflict_facts("Eve", "born_in", &["P", "Q"]);
-        let d = ResolveDecision { action: ResolveAction::Escalate, winner_fact_key: None, reason: "sprzeczne".into() };
+        let d = ResolveDecision {
+            action: ResolveAction::Escalate,
+            winner_fact_key: None,
+            reason: "sprzeczne".into(),
+        };
         let mut m = ApplyModel::new(&facts);
         assert_eq!(m.apply(&facts, &d, "h"), "escalated");
         assert!(m.active.values().all(|v| *v));
@@ -8104,7 +9404,11 @@ mod tests {
 
     // Model CACHE R8: identyczny member_set_hash + istniejaca decyzja => brak ponownego LLM.
     // Lustro galezi cache w resolve_one_conflict (prior_hash == member_set_hash).
-    fn cache_should_skip_llm(prior_hash: Option<&str>, current_hash: &str, has_decision: bool) -> bool {
+    fn cache_should_skip_llm(
+        prior_hash: Option<&str>,
+        current_hash: &str,
+        has_decision: bool,
+    ) -> bool {
         matches!(prior_hash, Some(h) if h == current_hash) && has_decision
     }
 
@@ -8113,15 +9417,27 @@ mod tests {
         let facts = conflict_facts("Alice", "born_in", &["Paris", "London"]);
         let hash = member_set_hash(&facts);
         // Ten sam zbior + zapisana decyzja => cache HIT (bez LLM).
-        assert!(cache_should_skip_llm(Some(&hash), &hash, true), "zbior bez zmian -> cache HIT");
+        assert!(
+            cache_should_skip_llm(Some(&hash), &hash, true),
+            "zbior bez zmian -> cache HIT"
+        );
         // Brak zapisanej decyzji => musi wolac LLM (pierwsza adjudykacja).
-        assert!(!cache_should_skip_llm(Some(&hash), &hash, false), "brak decyzji -> LLM");
+        assert!(
+            !cache_should_skip_llm(Some(&hash), &hash, false),
+            "brak decyzji -> LLM"
+        );
         // Zmieniony zbior (dojscie nowego faktu) => inny hash => LLM.
         let grown = conflict_facts("Alice", "born_in", &["Paris", "London", "Berlin"]);
         let grown_hash = member_set_hash(&grown);
-        assert!(!cache_should_skip_llm(Some(&hash), &grown_hash, true), "zmiana zbioru -> LLM");
+        assert!(
+            !cache_should_skip_llm(Some(&hash), &grown_hash, true),
+            "zmiana zbioru -> LLM"
+        );
         // Pierwszy raz (brak prior_hash) => LLM.
-        assert!(!cache_should_skip_llm(None, &hash, true), "brak prior_hash -> LLM");
+        assert!(
+            !cache_should_skip_llm(None, &hash, true),
+            "brak prior_hash -> LLM"
+        );
     }
 
     #[test]
@@ -8132,7 +9448,10 @@ mod tests {
         let clamp = |n: u64| (n as usize).clamp(1, MAX_CONFLICTS_PER_RUN);
         assert_eq!(clamp(0), 1, "0 -> co najmniej 1");
         assert_eq!(clamp(1000), MAX_CONFLICTS_PER_RUN, "powyzej capu -> cap");
-        assert_eq!(clamp(5).min(MAX_CONFLICTS_PER_RUN), 5.min(MAX_CONFLICTS_PER_RUN));
+        assert_eq!(
+            clamp(5).min(MAX_CONFLICTS_PER_RUN),
+            5.min(MAX_CONFLICTS_PER_RUN)
+        );
     }
 
     // --- Blocker 1: reconcile NIE re-aktywuje przegranych konfliktu (resolved_loser) ---
@@ -8148,10 +9467,16 @@ mod tests {
     fn reconcile_does_not_reactivate_resolved_loser() {
         // Blocker 1: przegrany konfliktu (active=0, conflict_state='resolved_loser') NIE jest
         // re-aktywowany przez kolejny reconcile - inaczej cofalibysmy rozwiazanie konfliktu.
-        assert!(!reconcile_activates(0, Some("resolved_loser")), "loser NIE re-aktywowany");
+        assert!(
+            !reconcile_activates(0, Some("resolved_loser")),
+            "loser NIE re-aktywowany"
+        );
         // Swiezy fakt (NULL) i kandydat konfliktu ('candidate') SA aktywowane (pending).
         assert!(reconcile_activates(0, None), "swiezy fakt aktywowany");
-        assert!(reconcile_activates(0, Some("candidate")), "kandydat aktywowany");
+        assert!(
+            reconcile_activates(0, Some("candidate")),
+            "kandydat aktywowany"
+        );
         // Juz aktywny fakt nie wchodzi (predykat active=0).
         assert!(!reconcile_activates(1, None), "aktywny pominiety");
     }
@@ -8204,13 +9529,19 @@ mod tests {
         // samej grupy - dokleja czlonka do istniejacego resolving (jeden aktywny lifecycle).
         let mut m = LifecycleGroupModel::default();
         let dk = conflict_dedup_key("mutual_exclusive", "Alice", "born_in");
-        assert!(m.upsert(&dk, &["fA".into(), "fB".into()]), "pierwszy -> NOWY open");
+        assert!(
+            m.upsert(&dk, &["fA".into(), "fB".into()]),
+            "pierwszy -> NOWY open"
+        );
         m.claim(&dk); // A_res przejmuje: open -> resolving
         assert!(
             !m.upsert(&dk, &["fC".into()]),
             "podczas resolving NOWY open NIE powstaje (dolaczamy czlonka)"
         );
-        assert_eq!(m.inserts, 1, "DOKLADNIE jeden aktywny konflikt per grupa w calym cyklu");
+        assert_eq!(
+            m.inserts, 1,
+            "DOKLADNIE jeden aktywny konflikt per grupa w calym cyklu"
+        );
         assert_eq!(
             m.groups[&dk].1,
             ["fA", "fB", "fC"].iter().map(|s| s.to_string()).collect(),
@@ -8225,7 +9556,10 @@ mod tests {
         let dk = conflict_dedup_key("temporal", "Acme", "ceo_of");
         assert!(m.upsert(&dk, &["f1".into()]));
         m.groups.get_mut(&dk).unwrap().0 = "resolved_auto".into(); // domkniety
-        assert!(m.upsert(&dk, &["f2".into()]), "zamkniety -> klucz wolny -> NOWY open");
+        assert!(
+            m.upsert(&dk, &["f2".into()]),
+            "zamkniety -> klucz wolny -> NOWY open"
+        );
         assert_eq!(m.inserts, 2);
     }
 
@@ -8240,11 +9574,7 @@ mod tests {
     impl OwnedApplyModel {
         // Lustro run_owned_apply: writy przechodza TYLKO gdy owner pasuje do db_owner.
         // Zwraca (deaktywowani, finalized).
-        fn apply_keep_winner(
-            &self,
-            owner: &str,
-            losers: usize,
-        ) -> (usize, bool) {
+        fn apply_keep_winner(&self, owner: &str, losers: usize) -> (usize, bool) {
             let owns = self.db_owner.as_deref() == Some(owner);
             if owns {
                 // Atomowo: kazdy loser dostaje deaktywacje razem z finalize (te same warunki ownera).
@@ -8260,7 +9590,9 @@ mod tests {
     fn apply_atomic_loser_deactivation_with_finalize() {
         // Blocker 3: deaktywacja przegranych i finalize sa w jednej tx pod tym samym warunkiem
         // ownera (crash nie rozjedzie stanu).
-        let m = OwnedApplyModel { db_owner: Some("res_1".into()) };
+        let m = OwnedApplyModel {
+            db_owner: Some("res_1".into()),
+        };
         let (deact, fin) = m.apply_keep_winner("res_1", 2);
         assert_eq!(deact, 2);
         assert!(fin, "finalize w tej samej tx");
@@ -8271,7 +9603,9 @@ mod tests {
         // Blocker 4: drugi resolver przejal konflikt po TTL (db_owner=res_2); spozniony apply
         // pierwszego (owner=res_1) jest NO-OP: zero deaktywacji, brak finalize -> brak
         // podwojnego apply i brak rozjazdu (split) stanu.
-        let m = OwnedApplyModel { db_owner: Some("res_2".into()) };
+        let m = OwnedApplyModel {
+            db_owner: Some("res_2".into()),
+        };
         let (deact, fin) = m.apply_keep_winner("res_1", 2);
         assert_eq!(deact, 0, "utracony owner -> zero zmian");
         assert!(!fin, "utracony owner -> brak finalize (no-op)");
@@ -8364,7 +9698,7 @@ mod tests {
         let rev0 = m.claim("res_1");
         m.add_member("fC");
         m.apply("res_1", rev0); // revert do open
-        // Re-claim: rev1 odzwierciedla pelny zbior {fA,fB,fC}.
+                                // Re-claim: rev1 odzwierciedla pelny zbior {fA,fB,fC}.
         let rev1 = m.claim("res_2");
         assert_eq!(rev1, 1, "re-claim widzi zaktualizowany members_rev");
         let (applied, reverted) = m.apply("res_2", rev1);
@@ -8386,8 +9720,15 @@ mod tests {
         let _ = m.claim("res_2"); // drugi resolver przejal (owner=res_2)
         let (applied, reverted) = m.apply("res_1", rev0);
         assert!(!applied, "spozniony apply pierwszego -> no-op");
-        assert!(!reverted, "utrata ownershipu -> NIE revert (inny resolver dziala)");
-        assert_eq!(m.owner.as_deref(), Some("res_2"), "owner drugiego nietkniety");
+        assert!(
+            !reverted,
+            "utrata ownershipu -> NIE revert (inny resolver dziala)"
+        );
+        assert_eq!(
+            m.owner.as_deref(),
+            Some("res_2"),
+            "owner drugiego nietkniety"
+        );
         assert_eq!(m.status, "resolving");
     }
 
@@ -8412,7 +9753,10 @@ mod tests {
     }
     impl DeleteModel {
         fn new(cleanup_ok: bool) -> Self {
-            Self { cleanup_ok, row_deleted: false }
+            Self {
+                cleanup_ok,
+                row_deleted: false,
+            }
         }
         // Lustro handle_delete_document: if cleanup Err -> return early (row NIE usuniety).
         fn delete(&mut self) -> Result<(), String> {
@@ -8430,7 +9774,10 @@ mod tests {
         // wiec nie powstaja osierocone artefakty grafu nad skasowanym dokumentem.
         let mut m = DeleteModel::new(false);
         assert!(m.delete().is_err(), "blad cleanupu -> delete zwraca Err");
-        assert!(!m.row_deleted, "wiersz dokumentu NIE usuniety przy bledzie cleanupu");
+        assert!(
+            !m.row_deleted,
+            "wiersz dokumentu NIE usuniety przy bledzie cleanupu"
+        );
     }
 
     #[test]
@@ -8528,7 +9875,10 @@ mod tests {
         m.add_member("fC"); // zbior urosl po odczycie
         let applied = m.apply_keep_winner(rev0, 1);
         assert!(!applied, "zmieniony zbior -> apply no-op");
-        assert_eq!(m.status, "escalated", "konflikt zostaje eskalowany (NIE revert-do-open)");
+        assert_eq!(
+            m.status, "escalated",
+            "konflikt zostaje eskalowany (NIE revert-do-open)"
+        );
         assert_eq!(m.deactivated, 0, "zaden przegrany nie zdeaktywowany");
     }
 
@@ -8543,14 +9893,21 @@ mod tests {
         // Ponowienie: swiezy odczyt rev.
         let rev1 = m.read_rev();
         assert_eq!(rev1, 1, "swiezy odczyt widzi zaktualizowany members_rev");
-        assert!(m.apply_keep_winner(rev1, 2), "re-rozstrzygniecie na pelnym zbiorze przechodzi");
+        assert!(
+            m.apply_keep_winner(rev1, 2),
+            "re-rozstrzygniecie na pelnym zbiorze przechodzi"
+        );
         assert_eq!(m.status, "resolved_auto");
     }
 
     // --- Wazne 5: evidence balance per-czlonek (LLM widzi OBIE strony konfliktu) ---
 
     fn ev(fact_key: &str, conf: f64, text: &str) -> EvidencePassage {
-        EvidencePassage { fact_key: fact_key.into(), text: text.into(), confidence: conf }
+        EvidencePassage {
+            fact_key: fact_key.into(),
+            text: text.into(),
+            confidence: conf,
+        }
     }
 
     #[test]
@@ -8564,7 +9921,10 @@ mod tests {
         let (out, _pc, _cc) = balance_evidence(vec![member_a, member_b]);
         // Pierwsze dwa pasaze to po jednym z A i B (round-robin pas 0), MIMO ze B ma nizsza conf.
         assert_eq!(out[0].fact_key, "fA");
-        assert_eq!(out[1].fact_key, "fB", "B wchodzi w pierwszym pasie, nie zaglodzony");
+        assert_eq!(
+            out[1].fact_key, "fB",
+            "B wchodzi w pierwszym pasie, nie zaglodzony"
+        );
         assert!(out.iter().any(|p| p.fact_key == "fB"), "obie strony obecne");
     }
 
@@ -8572,17 +9932,31 @@ mod tests {
     fn evidence_balance_respects_global_passage_cap() {
         // Globalny cap MAX_EVIDENCE_PASSAGES nadal obowiazuje mimo balansu per-czlonek.
         let members: Vec<Vec<EvidencePassage>> = (0..8)
-            .map(|m| (0..8).map(|i| ev(&format!("f{m}"), 0.5, &format!("t{m}_{i}"))).collect())
+            .map(|m| {
+                (0..8)
+                    .map(|i| ev(&format!("f{m}"), 0.5, &format!("t{m}_{i}")))
+                    .collect()
+            })
             .collect();
         let (out, passages_capped, _cc) = balance_evidence(members);
-        assert!(out.len() <= MAX_EVIDENCE_PASSAGES, "globalny cap pasazy respektowany");
+        assert!(
+            out.len() <= MAX_EVIDENCE_PASSAGES,
+            "globalny cap pasazy respektowany"
+        );
         assert!(passages_capped, "obciecie zgloszone (zakaz cichego capu)");
     }
 
     // --- Wazne 6: audit log NIE zawiera surowego reason z LLM ---
 
     /// Lustro audit_decision: buduje linie logu BEZ pola reason (reason zostaje w DB.decision).
-    fn audit_line(id: i64, action: &str, head: &str, rel: &str, from_cache: bool, members: &[&str]) -> String {
+    fn audit_line(
+        id: i64,
+        action: &str,
+        head: &str,
+        rel: &str,
+        from_cache: bool,
+        members: &[&str],
+    ) -> String {
         let source = if from_cache { "cache" } else { "llm" };
         format!(
             "rag: A_res decyzja id={id} action={action} head={head} rel={rel} \
@@ -8606,7 +9980,11 @@ mod tests {
         // similarity-gate (§8): >= prog twardy => Auto; szara strefa => Gray (do A_res); nizej => None.
         assert_eq!(classify_merge_band(0.99), MergeBand::Auto);
         assert_eq!(classify_merge_band(MERGE_SIM_THRESHOLD), MergeBand::Auto);
-        assert_eq!(classify_merge_band(0.90), MergeBand::Gray, "pasmo graniczne => konflikt, nie auto");
+        assert_eq!(
+            classify_merge_band(0.90),
+            MergeBand::Gray,
+            "pasmo graniczne => konflikt, nie auto"
+        );
         assert_eq!(classify_merge_band(MERGE_SIM_GRAY_BAND), MergeBand::Gray);
         assert_eq!(classify_merge_band(0.50), MergeBand::None);
         // Prog konserwatywny: szara strefa istnieje (THRESHOLD > GRAY), nie scalamy luzno podobnych.
@@ -8631,33 +10009,66 @@ mod tests {
             MergeBand::Gray
         );
         // Klasyczne pulapki prefiksu pelnoslownego -> Gray, NIGDY auto.
-        assert_eq!(classify_type_based_merge("john", "john smith"), MergeBand::Gray);
-        assert_eq!(classify_type_based_merge("paris", "paris texas"), MergeBand::Gray);
-        assert_eq!(classify_type_based_merge("apple", "apple inc"), MergeBand::Gray);
+        assert_eq!(
+            classify_type_based_merge("john", "john smith"),
+            MergeBand::Gray
+        );
+        assert_eq!(
+            classify_type_based_merge("paris", "paris texas"),
+            MergeBand::Gray
+        );
+        assert_eq!(
+            classify_type_based_merge("apple", "apple inc"),
+            MergeBand::Gray
+        );
         // "ein" nie jest slowo-prefiksem "einstein" (granica w srodku slowa) => None.
-        assert_eq!(classify_type_based_merge("ein", "einstein"), MergeBand::None);
+        assert_eq!(
+            classify_type_based_merge("ein", "einstein"),
+            MergeBand::None
+        );
         // Drobna literowka (edit_distance==1, substytucja) przy DLUGIEJ nazwie, ta sama liczba slow => Auto.
-        assert_eq!(classify_type_based_merge("microsoft", "microsoff"), MergeBand::Auto);
+        assert_eq!(
+            classify_type_based_merge("microsoft", "microsoff"),
+            MergeBand::Auto
+        );
         // Usuniecie jednego znaku tez edit_distance==1 (dlugosci roznia sie o 1) => Auto.
-        assert_eq!(classify_type_based_merge("microsoft", "microsft"), MergeBand::Auto);
+        assert_eq!(
+            classify_type_based_merge("microsoft", "microsft"),
+            MergeBand::Auto
+        );
         // edit_distance==2 => zbyt niepewne dla auto => None.
-        assert_eq!(classify_type_based_merge("microsoft", "micrxsxft"), MergeBand::None);
+        assert_eq!(
+            classify_type_based_merge("microsoft", "micrxsxft"),
+            MergeBand::None
+        );
         // Krotkie nazwy (< MERGE_TYPE_MIN_AUTO_LEN): 1 edycja zmienia znaczenie => None.
         assert_eq!(classify_type_based_merge("usa", "usb"), MergeBand::None);
         assert_eq!(classify_type_based_merge("paris", "parts"), MergeBand::None);
         // Identyczne => None (to juz jeden wezel, nie ma czego scalac).
         assert_eq!(classify_type_based_merge("paris", "paris"), MergeBand::None);
         // Zupelnie rozne => None.
-        assert_eq!(classify_type_based_merge("germany", "france"), MergeBand::None);
+        assert_eq!(
+            classify_type_based_merge("germany", "france"),
+            MergeBand::None
+        );
     }
 
     #[test]
     fn choose_canonical_is_deterministic() {
         // Wiekszy refcount wygrywa (bardziej ugruntowana encja).
-        assert_eq!(choose_canonical("usa", 1, "united states", 5), ("united states", "usa"));
-        assert_eq!(choose_canonical("united states", 5, "usa", 1), ("united states", "usa"));
+        assert_eq!(
+            choose_canonical("usa", 1, "united states", 5),
+            ("united states", "usa")
+        );
+        assert_eq!(
+            choose_canonical("united states", 5, "usa", 1),
+            ("united states", "usa")
+        );
         // Remis refcount => dluzsza pelna nazwa kanoniczna (pelniejsza forma).
-        assert_eq!(choose_canonical("usa", 3, "united states", 3), ("united states", "usa"));
+        assert_eq!(
+            choose_canonical("usa", 3, "united states", 3),
+            ("united states", "usa")
+        );
         // Remis refcount i dlugosci => leksykograficznie (stabilnie).
         let (c, a) = choose_canonical("bbb", 2, "aaa", 2);
         assert_eq!((c, a), ("aaa", "bbb"));
@@ -8666,28 +10077,58 @@ mod tests {
     #[test]
     fn entity_vector_ref_is_stable_and_nonneg() {
         // Deterministyczny: ten sam node_id -> ten sam ref_id (re-embedding nadpisuje, nie duplikuje).
-        assert_eq!(entity_vector_ref("albert einstein"), entity_vector_ref("albert einstein"));
-        assert_ne!(entity_vector_ref("albert einstein"), entity_vector_ref("isaac newton"));
+        assert_eq!(
+            entity_vector_ref("albert einstein"),
+            entity_vector_ref("albert einstein")
+        );
+        assert_ne!(
+            entity_vector_ref("albert einstein"),
+            entity_vector_ref("isaac newton")
+        );
         // Nieujemny (mapowany na SQLite INTEGER po stronie hosta).
         assert!(entity_vector_ref("x") <= 0x7fff_ffff_ffff_ffff);
     }
 
     #[test]
     fn redirect_endpoints_rewrites_alias_only() {
-        let e = AliasEdge { src: "usa".into(), rel: "capital_of".into(), dst: "x".into() };
-        assert_eq!(redirect_endpoints(&e, "usa", "united states"), ("united states".into(), "x".into()));
-        let e2 = AliasEdge { src: "x".into(), rel: "located_in".into(), dst: "usa".into() };
-        assert_eq!(redirect_endpoints(&e2, "usa", "united states"), ("x".into(), "united states".into()));
+        let e = AliasEdge {
+            src: "usa".into(),
+            rel: "capital_of".into(),
+            dst: "x".into(),
+        };
+        assert_eq!(
+            redirect_endpoints(&e, "usa", "united states"),
+            ("united states".into(), "x".into())
+        );
+        let e2 = AliasEdge {
+            src: "x".into(),
+            rel: "located_in".into(),
+            dst: "usa".into(),
+        };
+        assert_eq!(
+            redirect_endpoints(&e2, "usa", "united states"),
+            ("x".into(), "united states".into())
+        );
         // Self-loop alias--rel-->alias degeneruje w canonical--rel-->canonical (zachowane).
-        let e3 = AliasEdge { src: "usa".into(), rel: "r".into(), dst: "usa".into() };
-        assert_eq!(redirect_endpoints(&e3, "usa", "us"), ("us".into(), "us".into()));
+        let e3 = AliasEdge {
+            src: "usa".into(),
+            rel: "r".into(),
+            dst: "usa".into(),
+        };
+        assert_eq!(
+            redirect_endpoints(&e3, "usa", "us"),
+            ("us".into(), "us".into())
+        );
     }
 
     #[test]
     fn entity_sentinel_round_trips() {
         // Czlonek konfliktu entity_merge = canonical_key(["entity", id]); decode odzyskuje id.
         let s = canonical_key(&["entity", "albert einstein"]);
-        assert_eq!(decode_entity_sentinel(&s).as_deref(), Some("albert einstein"));
+        assert_eq!(
+            decode_entity_sentinel(&s).as_deref(),
+            Some("albert einstein")
+        );
         // Zwykly fact_key krawedzi NIE jest sentinelem encji.
         let fk = fact_key_for("ada", "knows", "babbage");
         assert_eq!(decode_entity_sentinel(&fk), None);
@@ -8701,7 +10142,11 @@ mod tests {
         assert!(lodz.len() != lodz.chars().count());
         for id in [lodz, "caf\u{e9}", "M\u{fc}nchen"] {
             let s = canonical_key(&["entity", id]);
-            assert_eq!(decode_entity_sentinel(&s).as_deref(), Some(id), "round-trip dla {id}");
+            assert_eq!(
+                decode_entity_sentinel(&s).as_deref(),
+                Some(id),
+                "round-trip dla {id}"
+            );
         }
     }
 
@@ -8709,9 +10154,17 @@ mod tests {
     // kanonizacje fact_key, kolizje (kanoniczny fakt juz istnieje) i refcount po DISTINCT
     // document_id - kluczowe inwarianty R5 wyrazone jako reguly na strukturach danych.
     #[derive(Clone)]
-    struct FactRow { fact_key: String, active: i64 }
+    struct FactRow {
+        fact_key: String,
+        active: i64,
+    }
     #[derive(Clone)]
-    struct EdgeArtifact { document_id: String, src: String, rel: String, dst: String }
+    struct EdgeArtifact {
+        document_id: String,
+        src: String,
+        rel: String,
+        dst: String,
+    }
 
     /// Lustro redirect_fact_state_stmts: przenosi old->new fact_key z obsluga kolizji (MAX active).
     fn model_redirect_fact_state(rows: &mut Vec<FactRow>, old_fk: &str, new_fk: &str) {
@@ -8734,10 +10187,16 @@ mod tests {
         // Krawedz aliasu (usa, capital_of, washington) -> kanoniczna (united states, capital_of, washington).
         let old_fk = fact_key_for("usa", "capital_of", "washington");
         let new_fk = fact_key_for("united states", "capital_of", "washington");
-        let mut rows = vec![FactRow { fact_key: old_fk.clone(), active: 1 }];
+        let mut rows = vec![FactRow {
+            fact_key: old_fk.clone(),
+            active: 1,
+        }];
         model_redirect_fact_state(&mut rows, &old_fk, &new_fk);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].fact_key, new_fk, "fact_key skanonizowany do kanonicznego wezla");
+        assert_eq!(
+            rows[0].fact_key, new_fk,
+            "fact_key skanonizowany do kanonicznego wezla"
+        );
         assert_eq!(rows[0].active, 1);
     }
 
@@ -8748,11 +10207,21 @@ mod tests {
         let old_fk = fact_key_for("usa", "borders", "canada");
         let new_fk = fact_key_for("united states", "borders", "canada");
         let mut rows = vec![
-            FactRow { fact_key: new_fk.clone(), active: 0 },
-            FactRow { fact_key: old_fk.clone(), active: 1 },
+            FactRow {
+                fact_key: new_fk.clone(),
+                active: 0,
+            },
+            FactRow {
+                fact_key: old_fk.clone(),
+                active: 1,
+            },
         ];
         model_redirect_fact_state(&mut rows, &old_fk, &new_fk);
-        assert_eq!(rows.len(), 1, "kolizja => jeden kanoniczny wiersz, alias usuniety");
+        assert_eq!(
+            rows.len(),
+            1,
+            "kolizja => jeden kanoniczny wiersz, alias usuniety"
+        );
         assert_eq!(rows[0].fact_key, new_fk);
         assert_eq!(rows[0].active, 1, "active = MAX(istniejacy, aliasowy)");
     }
@@ -8778,26 +10247,30 @@ mod tests {
         // Krawedz wniesiona przez DWA dokumenty (jeden jako alias 'usa', drugi juz jako 'united states').
         // Po redirect refcount = 2 (DISTINCT document_id), nie 3 - kolizja kanoniczna nie podwaja.
         let arts = vec![
-            EdgeArtifact { document_id: "docA".into(), src: "usa".into(), rel: "capital_of".into(), dst: "washington".into() },
-            EdgeArtifact { document_id: "docB".into(), src: "united states".into(), rel: "capital_of".into(), dst: "washington".into() },
+            EdgeArtifact {
+                document_id: "docA".into(),
+                src: "usa".into(),
+                rel: "capital_of".into(),
+                dst: "washington".into(),
+            },
+            EdgeArtifact {
+                document_id: "docB".into(),
+                src: "united states".into(),
+                rel: "capital_of".into(),
+                dst: "washington".into(),
+            },
             // docA tez ma juz kanoniczna z innego chunku (po OR IGNORE to ten sam dokument).
-            EdgeArtifact { document_id: "docA".into(), src: "united states".into(), rel: "capital_of".into(), dst: "washington".into() },
+            EdgeArtifact {
+                document_id: "docA".into(),
+                src: "united states".into(),
+                rel: "capital_of".into(),
+                dst: "washington".into(),
+            },
         ];
-        assert_eq!(model_refcount_after_redirect(&arts, "usa", "united states"), 2);
-    }
-
-    #[test]
-    fn alias_rewrite_seeds_maps_and_merges_weights() {
-        // To samo co rag_graphrag::rewrite_seeds_with_aliases, ale tu sprawdzamy reguly merge encji:
-        // dwa aliasy tej samej encji wskazuja jeden canonical; alias-rewrite zamienia je przy retrievalu.
-        // Test pelnej funkcji rewrite jest w rag_graphrag.rs (core); tu sprawdzamy load_active_aliases ksztalt.
-        let aliases = vec![
-            json!({ "alias": "usa", "canonical": "united states" }),
-            json!({ "alias": "us", "canonical": "united states" }),
-        ];
-        assert_eq!(aliases.len(), 2);
-        assert_eq!(aliases[0]["alias"], "usa");
-        assert_eq!(aliases[0]["canonical"], "united states");
+        assert_eq!(
+            model_refcount_after_redirect(&arts, "usa", "united states"),
+            2
+        );
     }
 
     /// Model UNDO: inverse z edge_diff przywraca krawedzie aliasu, kasuje kanoniczne gdy nie
@@ -8816,7 +10289,11 @@ mod tests {
             }]
         });
         let edges = diff.get("edges").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(edges.len(), 1, "diff niesie KAZDA przekierowana krawedz (kompletny do undo)");
+        assert_eq!(
+            edges.len(),
+            1,
+            "diff niesie KAZDA przekierowana krawedz (kompletny do undo)"
+        );
         let e = &edges[0];
         // Inverse: przywracamy 'old' (alias) i kasujemy 'new' (kanoniczna dodana).
         assert_eq!(e["old"]["src"], "usa");
@@ -8829,7 +10306,11 @@ mod tests {
     // WYLACZNIE wklad aliasu (alias \ kanoniczny-sprzed-merge); to, co kanoniczny mial, ZOSTAJE.
     fn canonical_docs_removed_by_undo(alias_docs: &[&str], canon_docs: &[&str]) -> Vec<String> {
         let canon: std::collections::HashSet<&str> = canon_docs.iter().copied().collect();
-        alias_docs.iter().filter(|d| !canon.contains(**d)).map(|d| d.to_string()).collect()
+        alias_docs
+            .iter()
+            .filter(|d| !canon.contains(**d))
+            .map(|d| d.to_string())
+            .collect()
     }
     fn canonical_evidence_removed_by_undo(
         alias_ev: &[(&str, &str)],
@@ -8848,7 +10329,11 @@ mod tests {
         // Kanoniczny mial docB; alias wniosl docA i docB (docB kolizja). Undo kasuje z kanonicznego
         // TYLKO docA - docB zostaje (kanoniczny go mial samodzielnie). Bez tego undo zabieralby cudzy doc.
         let removed = canonical_docs_removed_by_undo(&["docA", "docB"], &["docB"]);
-        assert_eq!(removed, vec!["docA".to_string()], "tylko doc wniesiony przez alias znika");
+        assert_eq!(
+            removed,
+            vec!["docA".to_string()],
+            "tylko doc wniesiony przez alias znika"
+        );
 
         // Evidence: kanoniczny mial (docB,c1); alias wniosl (docA,c0)+(docB,c1). Undo usuwa tylko (docA,c0).
         let ev_removed = canonical_evidence_removed_by_undo(
@@ -8863,7 +10348,10 @@ mod tests {
         // Kanoniczny mial docA i docB; alias zdublowal oba (sam kolizyjny merge). Undo NIE rusza grafu
         // kanonicznego - wszystko bylo jego. Bit-w-bit: zero usuniec.
         let removed = canonical_docs_removed_by_undo(&["docA", "docB"], &["docA", "docB"]);
-        assert!(removed.is_empty(), "nic nie usuwamy gdy kanoniczny mial wszystkie dokumenty");
+        assert!(
+            removed.is_empty(),
+            "nic nie usuwamy gdy kanoniczny mial wszystkie dokumenty"
+        );
     }
 
     #[test]
@@ -8892,7 +10380,10 @@ mod tests {
         // ingest zaktualizowal schema_id niezaleznie per dokument.
         let sid_a = derive_schema_id("Person", "born_in", "City");
         let sid_b = derive_schema_id("Person", "born_in", "Country");
-        assert_ne!(sid_a, sid_b, "rozne typy konca -> rozny schema_id per dokument");
+        assert_ne!(
+            sid_a, sid_b,
+            "rozne typy konca -> rozny schema_id per dokument"
+        );
         let e = json!({
             "old_active": 1,
             "old_schema_id": sid_a.clone(),
@@ -8916,11 +10407,22 @@ mod tests {
             })
             .collect();
 
-        let by_doc: std::collections::HashMap<&str, &str> =
-            pairs.iter().map(|(d, s)| (d.as_str(), s.as_str())).collect();
+        let by_doc: std::collections::HashMap<&str, &str> = pairs
+            .iter()
+            .map(|(d, s)| (d.as_str(), s.as_str()))
+            .collect();
         // Undo MUSI odtworzyc per-dokumentowy schema_id, NIE old_schema_id z fact_state dla obu.
-        assert_eq!(by_doc["docA"], derive_schema_id("Person", "born_in", "City"));
-        assert_eq!(by_doc["docB"], derive_schema_id("Person", "born_in", "Country"));
-        assert_ne!(by_doc["docA"], by_doc["docB"], "kazdy dokument odtworzony z wlasnym schema_id");
+        assert_eq!(
+            by_doc["docA"],
+            derive_schema_id("Person", "born_in", "City")
+        );
+        assert_eq!(
+            by_doc["docB"],
+            derive_schema_id("Person", "born_in", "Country")
+        );
+        assert_ne!(
+            by_doc["docA"], by_doc["docB"],
+            "kazdy dokument odtworzony z wlasnym schema_id"
+        );
     }
 }

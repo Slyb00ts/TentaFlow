@@ -14483,6 +14483,7 @@ version = "0.2.0"
 dependencies = [
  "minicbor",
  "serde_json",
+ "tentaflow-addon-sdk",
  "tentaflow-sdk-spec",
 ]
 
@@ -14562,7 +14563,6 @@ version = "0.4.0"
 dependencies = [
  "minicbor",
  "rusqlite",
- "serde",
  "serde_json",
  "tentaflow-addon-sdk",
  "tentaflow-sdk-spec",
@@ -14572,7 +14572,6 @@ dependencies = [
 name = "tentaflow-addon-outlook"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "tentaflow-addon-sdk",
 ]
@@ -14581,14 +14580,15 @@ dependencies = [
 name = "tentaflow-addon-phone"
 version = "0.0.1"
 dependencies = [
+ "minicbor",
  "serde_json",
+ "tentaflow-sdk-spec",
 ]
 
 [[package]]
 name = "tentaflow-addon-rag"
 version = "0.1.0"
 dependencies = [
- "minicbor",
  "rusqlite",
  "serde",
  "serde_json",
@@ -14601,12 +14601,10 @@ name = "tentaflow-addon-sdk"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "ciborium",
  "minicbor",
  "serde",
  "serde_json",
  "tentaflow-sdk-spec",
- "tentaflow-ui-schema",
 ]
 
 [[package]]
@@ -14631,14 +14629,13 @@ dependencies = [
 name = "tentaflow-addon-teams"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "tentaflow-addon-sdk",
 ]
 
 [[package]]
 name = "tentaflow-addon-template"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -14651,7 +14648,10 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "minicbor",
+ "rusqlite",
+ "serde",
  "serde_json",
+ "tentaflow-addon-sdk",
  "tentaflow-sdk-spec",
 ]
 
@@ -14700,6 +14700,7 @@ dependencies = [
  "hex",
  "iroh",
  "parking_lot",
+ "serde_bytes",
  "tentaflow-protocol",
  "tentaflow-transport",
  "tokio",
@@ -15073,6 +15074,7 @@ dependencies = [
  "getrandom 0.4.3",
  "lz4_flex",
  "minicbor",
+ "serde_json",
  "zeroize",
 ]
 
@@ -15168,17 +15170,6 @@ dependencies = [
  "egui_extras",
  "serde",
  "tokio",
-]
-
-[[package]]
-name = "tentaflow-ui-schema"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "ciborium",
- "regex",
- "serde",
- "serde_json",
 ]
 
 [[package]]

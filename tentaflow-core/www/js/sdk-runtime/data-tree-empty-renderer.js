@@ -4,13 +4,21 @@
 //              (nodes/expandedIds/selectedId properties, expand/collapse/select
 //              events bridged 1:1 to SDK events) - and EmptyCell (0x0214) as a
 //              plain inline placeholder span. Keyboard nav and lazy_load live
-//              in <tf-tree>.
+//              in <tf-tree>. When `expanded_ids` / `selected_id` are bound to a
+//              client-owned path (`__ui`), expanding and selecting write there
+//              with a local SetState, without a round trip. Tree updates in
+//              place on a re-pushed fragment.
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs.
 // =============================================================================
 
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  createCleanupScope,
+  localBindPath,
+  localSetState,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
@@ -67,15 +75,22 @@ function validateNode(node, ctx) {
 export const TREE_TAG = 0x0213;
 const TREE_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
 
-function renderTree(component, ctx) {
+function parseTree(component, ctx) {
   assertOnlyKnownFields(component.fields, TREE_FIELD_KEYS, 'Tree');
-
   const nodesPath = requirePath(ctx.readField(component.fields, 0), 'Tree.nodes_path');
   const expandedIdsBind = ctx.readField(component.fields, 1);
   if (expandedIdsBind == null) throw new TypeError('Tree.expanded_ids is required (BindRef)');
-  const selectedIdBind = ctx.readField(component.fields, 2);
+  const selectedIdBind = ctx.readField(component.fields, 2) ?? null;
   const variant = requireEnum(ctx.readField(component.fields, 3), TREE_VARIANTS, 'Tree.variant');
   const lazyLoad = requireBool(ctx.readField(component.fields, 4), 'Tree.lazy_load');
+  return { nodesPath, expandedIdsBind, selectedIdBind, variant, lazyLoad };
+}
+
+// Tree wrapper -> controller ({ update(component) -> bool }).
+const TREE_CONTROLLERS = new WeakMap();
+
+function renderTree(component, ctx) {
+  let cfg = parseTree(component, ctx);
 
   // Wrapper is the SDK event boundary: <tf-tree> emits generic
   // expand/collapse/select with `{ id }`, the wrapper re-emits the SDK shapes.
@@ -83,18 +98,15 @@ function renderTree(component, ctx) {
   wrapper.classList.add('tf-tree-wrapper');
 
   const tfTree = document.createElement('tf-tree');
-  tfTree.setAttribute('variant', variant);
-  if (lazyLoad) tfTree.setAttribute('lazy', '');
   wrapper.appendChild(tfTree);
 
-  const getExpandedSet = () => {
-    const raw = resolveBindRef(expandedIdsBind, ctx.store);
-    if (!Array.isArray(raw)) return new Set();
-    return new Set(raw.filter((s) => typeof s === 'string'));
+  const readExpanded = () => {
+    const raw = resolveBindRef(cfg.expandedIdsBind, ctx.store);
+    return Array.isArray(raw) ? raw.filter((s) => typeof s === 'string') : [];
   };
   const getSelected = () => {
-    if (selectedIdBind == null) return null;
-    const v = resolveBindRef(selectedIdBind, ctx.store);
+    if (cfg.selectedIdBind == null) return null;
+    const v = resolveBindRef(cfg.selectedIdBind, ctx.store);
     return typeof v === 'string' ? v : null;
   };
 
@@ -111,7 +123,7 @@ function renderTree(component, ctx) {
       disabled: node.disabled === true,
       hasChildren: node.has_children === true,
     };
-    if (variant === 'with_icons' && node.icon != null) {
+    if (cfg.variant === 'with_icons' && node.icon != null) {
       mapped.icon = renderIcon(node.icon, `Tree.node[${node.id}].icon`);
     }
     if (Array.isArray(node.children)) {
@@ -120,28 +132,63 @@ function renderTree(component, ctx) {
     return mapped;
   }
 
-  const rebuild = () => {
+  // Nodes are mapped again only when the node data changes; expanding or
+  // selecting only hands tf-tree the new id set.
+  const applyNodes = () => {
     let nodes;
-    try { nodes = ctx.store.read(nodesPath); } catch { nodes = undefined; }
+    try { nodes = ctx.store.read(cfg.nodesPath); } catch { nodes = undefined; }
     tfTree.nodes = Array.isArray(nodes) ? nodes.map((n) => mapNode(n, 0)) : [];
-    tfTree.expandedIds = getExpandedSet();
+    applyState();
+  };
+  const applyState = () => {
+    tfTree.expandedIds = new Set(readExpanded());
     tfTree.selectedId = getSelected();
   };
-  rebuild();
-  ctx.registerCleanup(ctx.store.subscribe(nodesPath, rebuild));
-  ctx.registerCleanup(subscribeBindRef(expandedIdsBind, ctx.store, rebuild));
-  if (selectedIdBind != null) {
-    ctx.registerCleanup(subscribeBindRef(selectedIdBind, ctx.store, rebuild));
-  }
+
+  const bindScope = createCleanupScope();
+  const bind = () => {
+    bindScope.dispose();
+    tfTree.setAttribute('variant', cfg.variant);
+    tfTree.toggleAttribute('lazy', cfg.lazyLoad);
+    applyNodes();
+    bindScope.add(ctx.store.subscribe(cfg.nodesPath, applyNodes));
+    bindScope.add(subscribeBindRef(cfg.expandedIdsBind, ctx.store, applyState));
+    if (cfg.selectedIdBind != null) {
+      bindScope.add(subscribeBindRef(cfg.selectedIdBind, ctx.store, applyState));
+    }
+  };
+  bind();
+  ctx.registerCleanup(() => bindScope.dispose());
 
   const emit = (kind, detail) => {
     wrapper.dispatchEvent(
       new (globalThis.CustomEvent || globalThis.Event)(kind, { bubbles: false, detail })
     );
   };
-  const onExpand = (e) => emit('expand', { node_id: e.detail.id, lazy_load: lazyLoad });
-  const onCollapse = (e) => emit('collapse', { node_id: e.detail.id });
-  const onSelect = (e) => emit('select', { node_id: e.detail.id });
+  // tf-tree is controlled: expanding changes nothing until the id set comes
+  // back. With a client-owned binding the set is written here, locally.
+  const writeExpanded = (id, open) => {
+    const path = localBindPath(cfg.expandedIdsBind);
+    if (!path) return;
+    const current = readExpanded();
+    const has = current.includes(id);
+    if (open === has) return;
+    const next = open ? [...current, id] : current.filter((x) => x !== id);
+    ctx.runLocal(localSetState(path, next), { node_id: id });
+  };
+  const onExpand = (e) => {
+    writeExpanded(e.detail.id, true);
+    emit('expand', { node_id: e.detail.id, lazy_load: cfg.lazyLoad });
+  };
+  const onCollapse = (e) => {
+    writeExpanded(e.detail.id, false);
+    emit('collapse', { node_id: e.detail.id });
+  };
+  const onSelect = (e) => {
+    const path = cfg.selectedIdBind == null ? null : localBindPath(cfg.selectedIdBind);
+    if (path) ctx.runLocal(localSetState(path, e.detail.id), { node_id: e.detail.id });
+    emit('select', { node_id: e.detail.id });
+  };
   tfTree.addEventListener('expand', onExpand);
   tfTree.addEventListener('collapse', onCollapse);
   tfTree.addEventListener('select', onSelect);
@@ -151,7 +198,19 @@ function renderTree(component, ctx) {
     tfTree.removeEventListener('select', onSelect);
   });
 
+  TREE_CONTROLLERS.set(wrapper, {
+    update(next) {
+      cfg = parseTree(next, ctx);
+      bind();
+      return true;
+    },
+  });
   return wrapper;
+}
+
+function updateTree(_prev, next, el) {
+  const controller = TREE_CONTROLLERS.get(el);
+  return controller ? controller.update(next) : false;
 }
 
 // =============================================================================
@@ -198,5 +257,6 @@ function renderEmptyCell(component, ctx) {
 
 export function registerDataTreeEmptyRenderers() {
   if (!lookupComponentRenderer(TREE_TAG)) registerComponentRenderer(TREE_TAG, renderTree);
+  if (!lookupComponentUpdater(TREE_TAG)) registerComponentUpdater(TREE_TAG, updateTree);
   if (!lookupComponentRenderer(EMPTY_CELL_TAG)) registerComponentRenderer(EMPTY_CELL_TAG, renderEmptyCell);
 }

@@ -6,15 +6,21 @@
 //          not by addon-callable ABI. Each call is permission-gated
 //          (`alias.read`), audited as risk_class=A, payload-size enforced,
 //          and validates alias id format via repository::validate_alias_id.
+//          Outputs are CBOR (`AliasInfo`, `AliasListOutput`,
+//          `AvailableAliasListOutput`); the closed vocabularies stored as text
+//          in the DB are mapped to their wire enums here.
 // =============================================================================
 
 #![allow(clippy::too_many_arguments)]
 
-use serde::Serialize;
-use serde_json::{json, Value as JsonValue};
+use tentaflow_sdk_spec::{
+    AliasGrantStatus, AliasInfo, AliasListOutput, AliasOwnerKind, AliasStrategy, AliasVisibility,
+    AvailableAlias, AvailableAliasListOutput,
+};
 use tracing::warn;
 
-use super::abi_helpers::{enforce_payload_size, write_output_with_retry_semantics, PayloadKind};
+use super::abi_helpers::{enforce_payload_size, PayloadKind};
+use super::cbor_io::write_cbor_capped;
 use super::{
     audit_log_with_risk, check_permission, get_memory, read_guest_string, AddonState, WasmCaller,
 };
@@ -36,32 +42,13 @@ const PERM_ALIAS_READ: &str = "alias.read";
 // Internal logic - alias_get
 // =============================================================================
 
-/// Output schema for both `alias_get_v1` (single object) and
-/// `alias_list_owned_v1` (array elements). Usage stats may be stripped to
-/// `None`/`0` when the caller is not the owner - see `build_alias_info`
-/// for the visibility rules.
-#[derive(Debug, Serialize)]
-struct AliasInfoOut {
-    id: String,
-    /// "addon:<id>" or "manual" or null when no owner row is present.
-    owner: Option<String>,
-    current_target: String,
-    fallback_targets: Vec<String>,
-    strategy: String,
-    is_active: bool,
-    last_used_target: Option<String>,
-    last_used_at: Option<i64>,
-    calls_24h: u64,
-    fallback_calls_24h: u64,
-}
-
 /// Joins `model_aliases` + `model_alias_owners` + `alias_calls` aggregates.
 /// Returns `Err(AbiError::NotFound)` if the alias row does not exist.
 fn do_alias_get(
     db: &DbPool,
     alias_id: &str,
     caller_addon_id: &str,
-) -> Result<AliasInfoOut, AbiError> {
+) -> Result<AliasInfo, AbiError> {
     enforce_payload_size(alias_id.len(), PayloadKind::SqlCombined)?;
     validate_alias_id(alias_id).map_err(|_| AbiError::Operation)?;
     let conn = db.read().map_err(|_| AbiError::Operation)?;
@@ -102,7 +89,7 @@ struct AliasCoreRow {
     owner_id: Option<String>,
 }
 
-/// Builds the `AliasInfoOut` for a fetched row plus per-alias usage stats
+/// Builds the `AliasInfo` for a fetched row plus per-alias usage stats
 /// from `alias_calls`. Visibility rules for usage stats:
 /// - Manual aliases (`owner_type='manual'`): stats are public - they belong
 ///   to the operator-managed registry and are surfaced in M16 dashboards.
@@ -115,22 +102,26 @@ fn build_alias_info(
     conn: &rusqlite::Connection,
     row: AliasCoreRow,
     caller_addon_id: &str,
-) -> Result<AliasInfoOut, AbiError> {
+) -> Result<AliasInfo, AbiError> {
     let fallback_targets: Vec<String> = match row.fallback_targets.as_deref() {
         None | Some("") => Vec::new(),
         Some(s) => serde_json::from_str(s).map_err(|_| AbiError::Operation)?,
     };
 
-    let owner = match (row.owner_type.as_deref(), row.owner_id.as_deref()) {
-        (Some("addon"), Some(id)) => Some(format!("addon:{}", id)),
-        (Some("manual"), _) => Some("manual".to_string()),
+    let owner_kind = row
+        .owner_type
+        .as_deref()
+        .map(|t| AliasOwnerKind::from_name(t).ok_or(AbiError::Operation))
+        .transpose()?;
+    let owner_addon_id = match owner_kind {
+        Some(AliasOwnerKind::Addon) => row.owner_id.clone(),
         _ => None,
     };
 
-    let stats_visible = match (row.owner_type.as_deref(), row.owner_id.as_deref()) {
-        (Some("manual"), _) => true,
-        (Some("addon"), Some(id)) => id == caller_addon_id,
-        _ => false,
+    let stats_visible = match owner_kind {
+        Some(AliasOwnerKind::Manual) => true,
+        Some(AliasOwnerKind::Addon) => owner_addon_id.as_deref() == Some(caller_addon_id),
+        None => false,
     };
 
     let (last_used_target, last_used_at, calls_24h, fallback_calls_24h) = if stats_visible {
@@ -163,14 +154,13 @@ fn build_alias_info(
         (None, None, 0u64, 0u64)
     };
 
-    Ok(AliasInfoOut {
+    Ok(AliasInfo {
         id: row.alias,
-        owner,
+        owner_kind,
+        owner_addon_id,
         current_target: row.target_model,
         fallback_targets,
-        strategy: row
-            .strategy
-            .unwrap_or_else(|| "first_available".to_string()),
+        strategy: parse_strategy(row.strategy.as_deref())?.unwrap_or(AliasStrategy::FirstAvailable),
         is_active: row.is_active,
         last_used_target,
         last_used_at,
@@ -179,11 +169,18 @@ fn build_alias_info(
     })
 }
 
+/// The DB keeps these vocabularies as text under CHECK constraints, so an
+/// unknown value is a broken row, not a newer variant.
+fn parse_strategy(s: Option<&str>) -> Result<Option<AliasStrategy>, AbiError> {
+    s.map(|s| AliasStrategy::from_name(s).ok_or(AbiError::Operation))
+        .transpose()
+}
+
 // =============================================================================
 // Internal logic - alias_list_owned
 // =============================================================================
 
-fn do_alias_list_owned(db: &DbPool, caller_addon_id: &str) -> Result<Vec<AliasInfoOut>, AbiError> {
+fn do_alias_list_owned(db: &DbPool, caller_addon_id: &str) -> Result<Vec<AliasInfo>, AbiError> {
     let conn = db.read().map_err(|_| AbiError::Operation)?;
     let mut stmt = conn
         .prepare(
@@ -266,7 +263,7 @@ fn audit_outcome_for_error(e: AbiError, validation_failed: bool) -> (&'static st
 
 /// ABI: (alias_id_ptr, alias_id_len, out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Returns the full `AliasInfo` schema. Read access is allowed for any
+/// Returns CBOR `AliasInfo`. Read access is allowed for any
 /// addon holding `alias.read` regardless of ownership - alias metadata
 /// is part of the global registry and is not considered confidential
 /// (no PII, no secrets). Usage stats (`last_used_*`, `calls_24h`,
@@ -334,11 +331,15 @@ pub fn alias_get_v1(
 
     audit(caller.data(), "alias.get", Some(&alias_id), "ok", None);
 
-    let bytes = match serde_json::to_vec(&info) {
-        Ok(b) => b,
-        Err(_) => return AbiError::Operation.as_i32(),
-    };
-    write_output_with_retry_semantics(&memory, &mut caller, &bytes, out_ptr, out_cap, out_len_ptr)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &info,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 // =============================================================================
@@ -347,7 +348,7 @@ pub fn alias_get_v1(
 
 /// ABI: (out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Returns `{"aliases":[AliasInfo,...]}` - only rows where
+/// Returns CBOR `AliasListOutput` - only rows where
 /// `model_alias_owners.owner_id = caller.addon_id`. Manual or other-addon
 /// rows are never visible through this endpoint; admins use M16 UI for
 /// global enumeration.
@@ -393,31 +394,20 @@ pub fn alias_list_owned_v1(
 
     audit(caller.data(), "alias.list_owned", None, "ok", None);
 
-    let response = json!({ "aliases": list });
-    let bytes = match serde_json::to_vec(&response) {
-        Ok(b) => b,
-        Err(_) => return AbiError::Operation.as_i32(),
-    };
-    write_output_with_retry_semantics(&memory, &mut caller, &bytes, out_ptr, out_cap, out_len_ptr)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &AliasListOutput { aliases: list },
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 // =============================================================================
 // Internal logic - alias_list_available
 // =============================================================================
-
-/// Output schema for `alias_list_available_v1` array elements. Mirrors the
-/// `DbAvailableAlias` repository row 1:1.
-#[derive(Debug, Serialize)]
-struct AvailableAliasOut {
-    alias_id: String,
-    target_model: Option<String>,
-    methods: Vec<String>,
-    strategy: Option<String>,
-    grant_status: String,
-    visibility: Option<String>,
-    active: bool,
-    required: bool,
-}
 
 /// Include-policy: returns ALL `[[uses_alias]]` declarations of the calling
 /// addon with their honest reconciled `grant_status` - `granted`,
@@ -431,22 +421,28 @@ struct AvailableAliasOut {
 fn do_alias_list_available(
     db: &DbPool,
     caller_addon_id: &str,
-) -> Result<Vec<AvailableAliasOut>, AbiError> {
+) -> Result<Vec<AvailableAlias>, AbiError> {
     let rows = crate::db::repository::list_addon_available_aliases(db, caller_addon_id)
         .map_err(|_| AbiError::Operation)?;
-    Ok(rows
-        .into_iter()
-        .map(|r| AvailableAliasOut {
-            alias_id: r.alias_id,
-            target_model: r.target_model,
-            methods: r.methods,
-            strategy: r.strategy,
-            grant_status: r.grant_status,
-            visibility: r.visibility,
-            active: r.active,
-            required: r.required,
+    rows.into_iter()
+        .map(|r| {
+            Ok(AvailableAlias {
+                strategy: parse_strategy(r.strategy.as_deref())?,
+                grant_status: AliasGrantStatus::from_name(&r.grant_status)
+                    .ok_or(AbiError::Operation)?,
+                visibility: r
+                    .visibility
+                    .as_deref()
+                    .map(|v| AliasVisibility::from_name(v).ok_or(AbiError::Operation))
+                    .transpose()?,
+                alias_id: r.alias_id,
+                target_model: r.target_model,
+                methods: r.methods,
+                active: r.active,
+                required: r.required,
+            })
         })
-        .collect())
+        .collect()
 }
 
 // =============================================================================
@@ -455,7 +451,7 @@ fn do_alias_list_available(
 
 /// ABI: (out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Returns `{"aliases":[AvailableAlias,...]}` - the aliases/models the calling
+/// Returns CBOR `AvailableAliasListOutput` - the aliases/models the calling
 /// addon declared via `[[uses_alias]]`, each joined with the concrete resolved
 /// target model, capability methods, routing strategy, owner visibility, active
 /// flag and the reconciled grant status. Unlike `alias_list_owned_v1` (which
@@ -504,12 +500,15 @@ pub fn alias_list_available_v1(
 
     audit(caller.data(), "alias.list_available", None, "ok", None);
 
-    let response = json!({ "aliases": list });
-    let bytes = match serde_json::to_vec(&response) {
-        Ok(b) => b,
-        Err(_) => return AbiError::Operation.as_i32(),
-    };
-    write_output_with_retry_semantics(&memory, &mut caller, &bytes, out_ptr, out_cap, out_len_ptr)
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &AvailableAliasListOutput { aliases: list },
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::ServiceCall,
+    )
 }
 
 // =============================================================================
@@ -528,27 +527,16 @@ pub mod test_api {
         db: &DbPool,
         alias_id: &str,
         caller_addon_id: &str,
-    ) -> Result<JsonValue, AbiError> {
-        let info = do_alias_get(db, alias_id, caller_addon_id)?;
-        serde_json::to_value(info).map_err(|_| AbiError::Operation)
-    }
-
-    #[doc(hidden)]
-    pub fn alias_list_owned_internal(
-        db: &DbPool,
-        caller_addon_id: &str,
-    ) -> Result<JsonValue, AbiError> {
-        let list = do_alias_list_owned(db, caller_addon_id)?;
-        Ok(json!({ "aliases": list }))
+    ) -> Result<AliasInfo, AbiError> {
+        do_alias_get(db, alias_id, caller_addon_id)
     }
 
     #[doc(hidden)]
     pub fn alias_list_available_internal(
         db: &DbPool,
         caller_addon_id: &str,
-    ) -> Result<JsonValue, AbiError> {
-        let list = do_alias_list_available(db, caller_addon_id)?;
-        Ok(json!({ "aliases": list }))
+    ) -> Result<Vec<AvailableAlias>, AbiError> {
+        do_alias_list_available(db, caller_addon_id)
     }
 }
 

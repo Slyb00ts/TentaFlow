@@ -597,6 +597,17 @@ pub struct InboxEntry {
     /// instead of cycling through reopen/exhaust on every drain.
     #[serde(default)]
     pub reopen_cycles: u8,
+    /// Set while a replicated addon-SQL write waits for the addon schema (a
+    /// table or column this node's migrations do not have yet, or the addon is
+    /// not installed). Such an entry is not drained until the addon's
+    /// migrations change or the node restarts.
+    #[serde(default)]
+    pub schema_pending: bool,
+    /// Local wall-clock ms at which the entry reached a final state (applied or
+    /// a terminal conflict); 0 before that and for entries settled before the
+    /// field existed. Retention measures an entry's age from here.
+    #[serde(default)]
+    pub settled_at_ms: i64,
 }
 
 /// What the local node has observed of one remote node's chain: the highest

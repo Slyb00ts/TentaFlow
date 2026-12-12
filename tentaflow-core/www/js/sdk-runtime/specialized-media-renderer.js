@@ -481,7 +481,7 @@ function renderMapView(component, ctx) {
 // =============================================================================
 
 export const CODE_EDITOR_TAG = 0x0607;
-const CE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+const CE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 const CE_THEMES = new Set(['auto', 'light', 'dark']);
 
 function renderCodeEditor(component, ctx) {

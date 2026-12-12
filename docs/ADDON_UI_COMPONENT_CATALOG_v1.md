@@ -43,74 +43,95 @@ Komponenty są pogrupowane w **8 kategorii** po high-byte taga:
 
 ## 1. Common type definitions (referenced by components)
 
+### 1.0 Enumy i unie na drucie
+
+Reguły pełne: protokół §4 (konwencja enumów i unii). Skrót dla tego katalogu:
+
+- `(enum, uint)`: na drucie jest **numer** wariantu (uint, minimalna szerokość), nie nazwa. Nazwy w cudzysłowach poniżej to nazwy wariantów, które przeglądarka dostaje po rzutowaniu przez codec wasm. Kolejność na listach w tym dokumencie nie jest źródłem numerów.
+- `discriminated union`: na drucie mapa `{0: dyskryminator, 1..n: pola wariantu}`. Zapis `{ kind: "px", value: u32 }` jest logiczny: `kind` to dyskryminator pod kluczem 0, pola dostają klucze od 1. Wariant jednostkowy to `{0: d}`. Pole nieobecne nie ma klucza; jawny `null` jest odrzucany.
+- **Źródło numerów:** `tentaflow-sdk-spec/wire-numbers.lock` (`Typ.Wariant = n` dla enumów i dyskryminatorów, `Typ.Wariant.pole = klucz` dla pól unii). Plik jest append-only; numerów nie przepisujemy do tego dokumentu.
+
+Przykłady (numery z `wire-numbers.lock`):
+
+```
+Tone.Primary                          → 01
+BorderToken { kind: "hairline" }      → a1 00 01                    // {0: 1}
+BorderToken { kind: "accent",         → a2 00 04 01 01              // {0: 4, 1: Tone.Primary}
+              tone: "primary" }
+ValueFormat { kind: "percent",        → a2 00 02 01 02              // {0: 2, 1: 2}
+              decimals: 2 }
+BindRef { kind: "bound", path: ["ed", 0] }
+                                      → a2 00 01 01 82 62 65 64 00  // {0: 1, 1: ["ed", 0]}
+```
+
 ### 1.1 Semantic tokens
 
 ```
-Tone (enum, tstr):
+Tone (enum, uint):                             // 0..6 w kolejności poniżej
   "neutral" | "primary" | "success" | "warning" | "critical" | "info" | "muted"
 
-ButtonVariant (enum, tstr):
+ButtonVariant (enum, uint):
   "primary" | "secondary" | "tertiary" | "ghost" | "destructive" | "link"
 
-BadgeVariant (enum, tstr):
+BadgeVariant (enum, uint):
   "solid" | "soft" | "outline" | "pulse" | "dot"
 
-ChipVariant (enum, tstr):
+ChipVariant (enum, uint):
   "solid" | "soft" | "outline" | "removable" | "selectable" | "toggle"
 
-Density (enum, tstr):
+Density (enum, uint):
   "compact" | "default" | "comfortable"
 
-Spacing (enum, tstr):                          // mapuje 0/2/4/8/12/16/24/32 px
+Spacing (enum, uint):                          // mapuje 0/2/4/8/12/16/24/32 px
   "zero" | "xxs" | "xs" | "sm" | "md" | "lg" | "xl" | "xxl"
 
-TextStyle (enum, tstr):
+TextStyle (enum, uint):
   "display" | "title" | "h1" | "h2" | "h3" | "h4"
   | "body_lg" | "body" | "body_strong" | "caption" | "overline"
   | "code" | "mono" | "quote"
 
-TextAlign (enum, tstr):
+TextAlign (enum, uint):
   "start" | "center" | "end" | "justify"
 
-TextWrap (enum, tstr):
+TextWrap (enum, uint):
   "wrap" | "nowrap" | "balance" | "pretty"
 
-RadiusToken (enum, tstr):
+RadiusToken (enum, uint):
   "none" | "xs" | "sm" | "md" | "lg" | "xl" | "pill" | "circle"
 
-ShadowToken (enum, tstr):
+ShadowToken (enum, uint):
   "none" | "subtle" | "medium" | "elevated" | "floating"
 
-BorderToken (discriminated union, always CBOR map z `kind`):
+BorderToken (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "none" } | { kind: "hairline" } | { kind: "thin" } | { kind: "strong" }
   - { kind: "accent", tone: Tone }
 
-Breakpoint (enum, tstr):                       // 640 / 768 / 1024 / 1280 / 1536 / 1920 px
+Breakpoint (enum, uint):                       // 640 / 768 / 1024 / 1280 / 1536 / 1920 px
   "xs" | "sm" | "md" | "lg" | "xl" | "xxl"
 
-IconSize (enum, tstr):                         // 12 / 16 / 20 / 24 / 32 px
+IconSize (enum, uint):                         // 12 / 16 / 20 / 24 / 32 px
   "xs" | "sm" | "md" | "lg" | "xl"
 
-ScrollBehavior (enum, tstr):
+ScrollBehavior (enum, uint):
   "auto" | "smooth" | "instant"
 
-DrawerSide (enum, tstr):
+DrawerSide (enum, uint):
   "left" | "right" | "top" | "bottom"
 
-NavigateTarget (enum, tstr):
+NavigateTarget (enum, uint):
   "new_tab" | "same_tab" | "system_browser"
 
-LiveRegion (enum, tstr):
+LiveRegion (enum, uint):
   "off" | "polite" | "assertive"
 
-CursorToken (enum, tstr):
+CursorToken (enum, uint):
   "default" | "pointer" | "text" | "move" | "grab" | "grabbing"
   | "not_allowed" | "crosshair" | "col_resize" | "row_resize"
 ```
 
 ### 1.2 IconName (142 named SVG sprites)
 
-Enum tstr, wire form **snake_case** (np. `"arrow_down"`). Renderer mapuje do kebab-prefixed SVG symbol id (`icon-arrow-down`) w `tentaflow-core/www/img/icons.svg`. **Lista autorytatywna** żyje w `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` (142 wariantów); `icons.svg` MUSI być w sync.
+Enum uint (`IconName.ArrowDown = n` w `wire-numbers.lock`; numery od 24 zajmują 2 B). Nazwa **snake_case** (np. `"arrow_down"`) to postać po rzutowaniu w przeglądarce. Renderer mapuje do kebab-prefixed SVG symbol id (`icon-arrow-down`) w `tentaflow-core/www/img/icons.svg`. **Lista autorytatywna** żyje w `tentaflow-sdk-spec/src/protocol/ui/icon_name.rs` (142 wariantów); `icons.svg` MUSI być w sync.
 
 Reprezentatywne (wszystkie obecne w enum):
 
@@ -129,16 +150,17 @@ Reprezentatywne (wszystkie obecne w enum):
 // pełna lista 142 nazw w tentaflow-sdk-spec/src/protocol/ui/icon_name.rs
 ```
 
-Unknown icon name → `Error{InvalidIcon}` w validatorze (Krok 4).
+Nieznany numer ikony jest odrzucany przy dekodzie.
 
 ### 1.3 ValueFormat (localized display formatting)
 
 ```
-ValueFormat (discriminated union):
+ValueFormat (discriminated union; dyskryminatory 0..9 w kolejności poniżej,
+             np. { kind: "percent", decimals: 2 } = {0: 2, 1: 2}):
   - { kind: "number", decimals: u8, thousands_sep: bool }
   - { kind: "currency", code: tstr }                                // ISO 4217: "EUR", "PLN", "USD"
   - { kind: "percent", decimals: u8 }
-  - { kind: "bytes", base: BytesBase }                              // BytesBase: "1000" | "1024"
+  - { kind: "bytes", base: BytesBase }                              // BytesBase (enum, uint): 0 = 1000, 1 = 1024
   - { kind: "duration", style: DurationStyle }                      // "short" | "long" | "stopwatch"
   - { kind: "date", style: DateStyle }                              // "short" | "medium" | "long" | "full"
   - { kind: "time", style: TimeStyle }                              // "short" | "medium" | "long"
@@ -153,13 +175,27 @@ ValueFormat (discriminated union):
 StatePath:
   segments: array<PathSegment>                                      // max 32 segments
 
-PathSegment (enum):
-  - { kind: "key", value: tstr }
-  - { kind: "index", value: u32 }
+PathSegment (goły, bez mapy unii):
+  - tstr                                                            // klucz mapy stanu
+  - u32                                                             // indeks tablicy
 
-BindRef (referencja do state path lub literal):
+BindRef (referencja do state path, literal, tekstu i18n albo wartości z kolekcji;
+         dyskryminatory 0..4 w kolejności poniżej, klucze pól wg wire-numbers.lock):
   - { kind: "literal", value: Value }
   - { kind: "bound", path: StatePath }
+  - { kind: "i18n", key: tstr, args: array<I18nArg> or absent }   // tekst z PanelShell.i18n (protokół §10.6)
+  - { kind: "collection_count", conditions: array<QueryCondition> or absent, collection_id: tstr }
+                                                                    // liczba pasujących elementów; null w trakcie ładowania
+  - { kind: "collection_field", field: tstr, id_path: StatePath, collection_id: tstr }
+                                                                    // pole elementu o id spod id_path; null gdy brak (protokół §10.7)
+
+I18nArg:
+  0: name            tstr                                           // [a-z0-9_]{1,32}, unikalna
+  1: value           BindRef                                        // literal, bound albo odwołanie do kolekcji, nie i18n
+
+Zarezerwowany pierwszy segment "__item": ścieżka względna wobec elementu renderowanego
+przez szablon (List, TabItem, Table expanded row, kolumna custom_template); tylko odczyt,
+poza szablonem odrzucana (protokół §8.3, §10.5).
 
 BindSpec (deklaracja reactivnego bindingu na komponencie):
   - { kind: "text", path: StatePath, format: ValueFormat or null }
@@ -225,7 +261,7 @@ AvatarRef (discriminated union):
 
 AvatarSource = AvatarRef                                                    // alias
 
-ColorToken (enum, tstr):
+ColorToken (enum, uint):
   "background_default" | "background_subtle" | "background_muted"
   | "surface_default" | "surface_raised" | "surface_overlay"
   | "border_default" | "border_strong" | "border_subtle"
@@ -233,10 +269,10 @@ ColorToken (enum, tstr):
   | "accent_primary" | "accent_secondary"
   | "tone_neutral" | "tone_success" | "tone_warning" | "tone_critical" | "tone_info"
 
-BackgroundToken (enum, tstr):
+BackgroundToken (enum, uint):
   "none" | "subtle" | "muted" | "accent" | "inverse"
 
-DimensionToken (discriminated union, always CBOR map z `kind` keyem):
+DimensionToken (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "auto" } | { kind: "full" } | { kind: "fit_content" }
   - { kind: "px", value: u32 }
   - { kind: "vh", value: u8 }                                               // viewport height %
@@ -245,25 +281,25 @@ DimensionToken (discriminated union, always CBOR map z `kind` keyem):
   - { kind: "percent", value: u8 }
   - { kind: "spacing", value: Spacing }
 
-AspectRatio (discriminated union, always CBOR map z `kind` keyem):
+AspectRatio (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "1:1" } | { kind: "16:9" } | { kind: "4:3" } | { kind: "21:9" }
   - { kind: "3:2" } | { kind: "2:1" } | { kind: "9:16" } | { kind: "3:4" }
   - { kind: "custom", ratio: f32 }                                          // width/height
 
-BorderColor (enum, tstr):                                                   // semantic → theme CSS var
+BorderColor (enum, uint):                                                   // semantic → theme CSS var
   "default" | "hover" | "accent" | "success" | "warning" | "danger" | "transparent"
 
-BorderLineStyle (enum, tstr):
+BorderLineStyle (enum, uint):
   "solid" | "dashed" | "none"
 
-Overflow (enum, tstr):
+Overflow (enum, uint):
   "visible" | "hidden" | "auto" | "scroll"
 
-SpaceValue (discriminated union, always CBOR map z `kind`):                 // margins/paddings BoxStyle
+SpaceValue (discriminated union, na drucie `{0: d, 1..n: pola}`):                 // margins/paddings BoxStyle
   - { kind: "token", value: Spacing }
   - { kind: "px",    value: u16 }
 
-RadiusValue (discriminated union, always CBOR map z `kind`):                // narożniki BoxStyle
+RadiusValue (discriminated union, na drucie `{0: d, 1..n: pola}`):                // narożniki BoxStyle
   - { kind: "token", value: RadiusToken }
   - { kind: "px",    value: u16 }
 
@@ -535,13 +571,14 @@ TableColumn:
   sortable: bool
   hidden_by_default: bool
   sticky_left: bool                                                         // pinned-left
+  template_id: tstr or null                                                 // klucz 10; wymagany dla render "custom_template", zabroniony dla innych
 
-TableColumnWidth (discriminated union, always CBOR map z `kind`):
+TableColumnWidth (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "auto" } | { kind: "min_content" } | { kind: "max_content" }
   - { kind: "px", value: u32 }
   - { kind: "fr", value: u8 }
 
-ColumnRender (enum, tstr):
+ColumnRender (enum, uint):
   "text" | "number" | "currency" | "percent" | "bytes"
   | "date" | "time" | "datetime" | "relative"
   | "badge" | "chip" | "tag" | "avatar" | "avatar_group"
@@ -607,7 +644,7 @@ DefItem:
 DatePreset:
   id: tstr
   label: BindRef<tstr>
-  resolve: DatePresetResolve                                                // discriminated union, always CBOR map z `kind`: {kind:"today"} | {kind:"yesterday"} | {kind:"last_7_days"} | {kind:"last_30_days"} | {kind:"this_month"} | {kind:"last_month"} | {kind:"custom", offset_days: i32}
+  resolve: DatePresetResolve                                                // discriminated union, na drucie `{0: d, 1..n: pola}`: {kind:"today"} | {kind:"yesterday"} | {kind:"last_7_days"} | {kind:"last_30_days"} | {kind:"this_month"} | {kind:"last_month"} | {kind:"custom", offset_days: i32}
 
 RangePreset:
   id: tstr
@@ -625,7 +662,7 @@ FileMeta:                                                                   // F
   signed_url_ref: tstr or null                                              // populated after upload complete
   error_message: tstr or null
 
-SheetDetent (enum, tstr):
+SheetDetent (enum, uint):
   "small" | "medium" | "large" | "full"
 
 ValidationRule (discriminated union):
@@ -695,10 +732,10 @@ WGPUBindingDef:
   resource_type: WGPUResourceType                                           // "uniform" | "storage_read" | "storage_rw" | "texture" | "sampler"
   visibility: array<WGPUShaderStage>                                        // ["vertex", "fragment", "compute"]
 
-ChartSeriesStyle (enum, tstr):
+ChartSeriesStyle (enum, uint):
   "solid" | "dashed" | "dotted"
 
-ChartAxisScale (enum, tstr):
+ChartAxisScale (enum, uint):
   "linear" | "log" | "time" | "category"
 ```
 
@@ -828,10 +865,10 @@ KeyModifiers:
   meta: bool                                                                 // Cmd on Mac, Win on Windows
 
 PointerButton (enum, u8):                                                    // 0=primary, 1=middle, 2=secondary, 3=back, 4=forward
-PointerType (enum, tstr):                                                    // "mouse" | "pen" | "touch"
-DropPosition (enum, tstr):                                                    // "before" | "after" | "inside"
-ScrollEdge (enum, tstr):                                                      // "top" | "bottom" | "left" | "right"
-CloseReason (enum, tstr):                                                     // "user_dismissed" | "backdrop_click" | "escape" | "programmatic"
+PointerType (enum, uint):                                                    // "mouse" | "pen" | "touch"
+DropPosition (enum, uint):                                                    // "before" | "after" | "inside"
+ScrollEdge (enum, uint):                                                      // "top" | "bottom" | "left" | "right"
+CloseReason (enum, uint):                                                     // "user_dismissed" | "backdrop_click" | "escape" | "programmatic"
 ```
 
 Validator wymusza że `Action.params` przy danym EventKind ma keys zgodne ze schema. Nadmiarowe keys → reject. Brakujące optional keys → OK.
@@ -862,7 +899,7 @@ Component (CBOR map z integer keys):
 ```
 
 ```
-EventKind (canonical enum, tstr - definicja używana przez protokół i katalog):
+EventKind (canonical enum, uint - definicja używana przez protokół i katalog; numer jest też kluczem HandlerMap):
   # podstawowe interakcje
   "click" | "double_click" | "long_press" | "context_menu"
   # form
@@ -1137,11 +1174,11 @@ Fields:
   6: align_items     FlexAlign or null
   7: style           BoxStyle or null               // §1.5
 
-GridTrack (discriminated union, always CBOR map z `kind`):
+GridTrack (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "equal",    count: u8 }                                 // N equal-width columns
   - { kind: "explicit", cols: array<GridCol> }                      // per-column track sizing
 
-GridCol (discriminated union, always CBOR map z `kind`):
+GridCol (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "auto" } | { kind: "fill" } | { kind: "min_content" } | { kind: "max_content" }
   - { kind: "fr", value: u8 }
   - { kind: "px", value: u32 }
@@ -1198,8 +1235,11 @@ Fields:
                                                     // wypelnia wolna przestrzen rodzica flex
                                                     // (flex-grow:1, basis zostaje auto);
                                                     // brak/false = rozmiar od contentu
+ 10: size_path       StatePath or null              // ścieżka `__ui`, pod którą klient trzyma
+                                                    // przeciągnięty rozmiar (SplitSize); zmiana
+                                                    // bez round-tripu, z UiDecl.persist trwała
 
-SplitSize (discriminated union, always CBOR map z `kind`):
+SplitSize (discriminated union, na drucie `{0: d, 1..n: pola}`):
   - { kind: "auto" }
   - { kind: "px",      value: u32 }
   - { kind: "percent", value: f64 }                                  // 0.0..=100.0 (finite, non-NaN)
@@ -1385,7 +1425,7 @@ Scrollable area z opcjonalnymi sticky headers.
 ```
 Fields:
   0: orientation     ScrollOrientation              // "vertical" | "horizontal" | "both"
-  1: height          DimensionToken                 // schema in §1.5 - always CBOR map z `kind`
+  1: height          DimensionToken                 // schema in §1.5 - na drucie `{0: d, 1..n: pola}`
   2: max_height      DimensionToken or null
   3: children        array<Component>
   4: sticky_header_slot tstr or null
@@ -1676,12 +1716,14 @@ TableColumn:
   id: tstr
   header: BindRef<tstr>
   field_path: array<PathSegment>                       // relative to row
-  width: TableColumnWidth                              // schema w §1.5 - always CBOR map z `kind`
-  render: ColumnRender                                 // "text" | "number" | "currency" | "badge" | "chip" | "avatar" | "icon" | "stat" | "actions" | "custom_component"
+  width: TableColumnWidth                              // schema w §1.5 - na drucie `{0: d, 1..n: pola}`
+  render: ColumnRender                                 // pełna lista w §1.5 (m.in. "checkbox", "boolean", "custom_template")
   format: ValueFormat or null
   align: TextAlign or null
   sortable: bool
   hidden_by_default: bool
+  sticky_left: bool
+  template_id: tstr or null                            // tylko dla "custom_template" (PanelShell.templates)
 ```
 
 ### 0x0212 - `List`
@@ -1697,9 +1739,46 @@ Fields:
   4: virtualize      bool
   5: empty_state     ComponentRef<EmptyState> or null
   6: max_visible     u32 or null                      // show only first N, rest behind "Show more"
+  7: collection_id   tstr or null                     // kolekcja z PanelShell.collections zamiast
+                                                      // items_path (wtedy items_path = pusta ścieżka)
+  8: query           CollectionQuery or null          // filtr AND, sortowanie (+ "id" na końcu),
+                                                      // wyszukiwanie tekstu po złożeniu diakrytyków
+  9: row_height_px   u32 or null                      // stała wysokość wiersza dla wirtualizacji (> 0)
+ 10: selected_path   StatePath or null                // ścieżka __ui z id zaznaczonego elementu; podświetlenie,
+                                                      // ArrowUp/ArrowDown przesuwają, Enter = item_click
+ 11: orientation     ListOrientation or null          // "vertical" (domyślnie) | "horizontal"; pozioma z
+                                                      // selected_path = pasek kart (tablist/tab,
+                                                      // ArrowLeft/ArrowRight, Home/End; aktywacja przy
+                                                      // zaznaczeniu = item_click po każdym ruchu;
+                                                      // Delete klika jedyną kontrolkę karty); bez virtualize
 Handlers:
-  "item_click":      Handler                           // params { id, index }
+  "item_click":      Handler                           // params { id, index }; klik najpierw zapisuje selected_path;
+                                                      // klik kontrolki w wierszu (np. przycisk zamknięcia)
+                                                      // wywołuje tylko jej handler, bez item_click i zaznaczenia
+
+CollectionQuery:
+  0: conditions      array<QueryCondition>            // ≤ 16
+  1: sort            array<QuerySortKey>              // ≤ 4
+  2: text_fields     array<tstr>                      // ≤ 8, razem z `text`
+  3: text            BindRef or null
+  4: sort_presets    array<QuerySortPreset> or absent // ≤ 8; pomijane gdy puste
+  5: sort_preset_path StatePath or null               // ścieżka __ui z id presetu; razem z sort_presets;
+                                                      // brak / null / nieznane id = `sort`
+QueryCondition:
+  0: field           tstr                             // klucz najwyższego poziomu elementu
+  1: op              QueryOp                          // "eq" | "ne" | "lt" | "lte" | "gt" | "gte"
+                                                      // | "in" | "contains" | "prefix"
+  2: value           BindRef                          // literal albo bound; null wyłącza warunek
+QuerySortKey:
+  0: field           tstr
+  1: direction       SortDirection                    // "asc" | "desc"
+QuerySortPreset:
+  0: id              tstr                             // [a-z0-9_-]{1,64}, unikalny w zapytaniu
+  1: sort            array<QuerySortKey>              // 1..=4
 ```
+
+Lista może renderować kolekcję pochodną (`CollectionDecl.derive`, protokół §6.9): elementy
+`{ id, count }`, np. tagi z licznikami.
 
 ### 0x0213 - `Tree`
 
@@ -1986,7 +2065,7 @@ Fields:
   2: width           DimensionToken or null
   3: height          DimensionToken or null
   4: fit             ImageFit                         // "cover" | "contain" | "fill" | "none"
-  5: aspect_ratio    AspectRatio or null              // schema in §1.5 - always CBOR map z `kind`
+  5: aspect_ratio    AspectRatio or null              // schema in §1.5 - na drucie `{0: d, 1..n: pola}`
   6: radius          RadiusToken or null
   7: clickable       bool
   8: lazy_load       bool
@@ -3296,7 +3375,7 @@ LogEvent (inline struct):
   details: map<tstr, Value> or null                    // expandable extra data
   trace_id: tstr or null
 
-LogLevel (enum, tstr):
+LogLevel (enum, uint):
   "trace" | "debug" | "info" | "warn" | "error" | "fatal"
 ```
 
@@ -3505,7 +3584,7 @@ Każdy komponent jest validated po stronie core'a (decoded payload) i frontend (
 7. **Array length:** max declared per field (np. Header.meta_chips ≤ 6, BulletList.items ≤ 100)
 8. **Nested depth:** rekursywne komponenty (Card.children) liczone do `max_component_depth`
 9. **Handler eligibility:** EventKind nie deklarowany przez ten component tag → reject
-10. **Local capability:** każdy LocalAction w handler tree sprawdzany przeciw `declared_local_capabilities`
+10. **Local capability:** każdy LocalAction w handler tree sprawdzany przeciw zbiorowi dozwolonemu dla addonu: deklaracje z manifestu `[local_capabilities] declarations` (brak tabeli = wszystkie akcje niewymagające zgody) minus akcje wymagające zgody, których administrator nie zatwierdził. `copy` wymaga zgody `ui.local.copy`; `confirm` i reszta są włączone domyślnie. Akcja spoza zbioru → `local_action_not_approved:<kind>` (protokół §8.2 reguła 11)
 11. **Bind paths valid:** StatePath w bind/handler referencing root key out of allowed set (per §10.3.1 protokołu) → reject
 
 ## 11. Catalog versioning

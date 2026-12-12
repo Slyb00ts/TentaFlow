@@ -157,7 +157,7 @@ test('List XSS regression - HTML in item fields renders as text, never elements'
   assert(window.__pwn === undefined, 'onerror payload must not execute');
 });
 
-test('List item click re-emits item_click with item_id+item_index+template_id', () => {
+test('List item click re-emits item_click with { id, index }', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -170,7 +170,7 @@ test('List item click re-emits item_click with item_id+item_index+template_id', 
   let got = null;
   el.addEventListener('item_click', (e) => { got = e.detail; });
   el.querySelectorAll('.tf-list-item')[1].click();
-  assertEq(got, { item_id: 'b', item_index: 1, template_id: 'my_tpl' });
+  assertEq(got, { id: 'b', index: 1 });
 });
 
 test('List density=compact sets compact attribute on tf-list', () => {
@@ -291,7 +291,7 @@ test('List reactive rebuild - replaced items detach and stop emitting clicks', (
   assertEq(got, null);
   // the rebuilt item is live and bound to the new data
   el.querySelector('.tf-list-item').click();
-  assertEq(got.item_id, 'b');
+  assertEq(got.id, 'b');
 });
 
 test('List unknown field throws', () => {

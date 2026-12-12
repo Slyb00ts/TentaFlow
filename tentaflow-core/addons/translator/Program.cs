@@ -1,11 +1,12 @@
 // ===== File: Program.cs - Translator (Tłumacz) addon =====
 // Local translation addon with three modes:
-//  - "text": two panels; the source textarea is translated token-by-token from a
-//    local LLM via the streaming LLM host API (StatePatch per batch);
+//  - "text": two panels; the source textarea is translated by a local LLM whose
+//    token stream is handed to Core, which writes it into the panel state;
 //  - "live": single-user live captioning. The device mic (AudioCapture VAD) hears
-//    the speaker, stt_transcribe turns it into text, the LLM streams a translation,
-//    and the translated line is rendered onto THIS user's own screen as large
-//    subtitles (current line + a couple of fading prior lines). Fully local - no
+//    the speaker, stt_transcribe turns it into text, the LLM streams a translation
+//    that Core writes into the panel state, and the translated line is rendered
+//    onto THIS user's own screen as large subtitles (current line + a couple of
+//    fading prior lines). Fully local - no
 //    session, no sharing, subtitles never leave the device;
 //  - "settings": LLM/STT model names, default language pair, speech
 //    auto-detection, subtitle delay and history toggle, persisted to storage.
@@ -41,11 +42,11 @@ internal sealed class TranslatorAddon : AddonBase
     private const string PanelId = "main";
     private const string ContentSlot = "content";
 
-    // Host-validated panel epoch (adopted from on_panel_open / action params) and
-    // the local mirror of the host state revision (reset to 0 on every shell,
-    // advanced only when a StatePatch is accepted).
-    private ulong _epoch;
-    private ulong _revision;
+    // Paths Core writes while a translation streams: the text so far (text
+    // pane or live caption) and the flag that drives the spinner and caret.
+    private static readonly StatePath TargetTextPath = StatePath.Keys("target_text");
+    private static readonly StatePath LiveCurPath = StatePath.Keys("live_cur");
+    private static readonly StatePath TranslatingPath = StatePath.Keys("translating");
 
     // -------------------------------------------------------------------------
     // Language tables
@@ -110,29 +111,24 @@ internal sealed class TranslatorAddon : AddonBase
         Log.Info("translator addon started (.NET, wasm32-wasip1)");
     }
 
-    public override void OnPanelOpen(string panelId, ulong epoch)
+    public override void OnPanelOpen(string panelId, ulong epoch, PanelOpenContext? context)
     {
         if (panelId != PanelId)
         {
             return;
         }
-        _epoch = epoch;
-        _revision = 0;
         SendShell(epoch);
-        RenderMode("text");
+        RenderMode(epoch, "text");
     }
 
-    public override string OnRequest(string requestJson)
+    public override TfValue OnRequest(ToolRequest request)
     {
-        using var doc = JsonDocument.Parse(requestJson);
-        var root = doc.RootElement;
-        string tool = root.TryGetProperty("tool", out var t) ? t.GetString() ?? "" : "";
-        var pars = root.TryGetProperty("params", out var p) ? p : default;
-        string userId = root.TryGetProperty("user_id", out var u)
-            ? (u.ValueKind == JsonValueKind.String ? u.GetString() ?? "" : u.ToString())
-            : "";
+        string tool = request.Tool;
+        string userId = request.UserId;
 
-        AdoptEpoch(pars);
+        // The epoch of the panel this call came from; one instance serves every
+        // tab, so a value remembered from another call could belong to another.
+        ulong epoch = PanelEpoch(request);
 
         // UI actions arrive as tool = "ui.<panel_id>.<action_id>".
         string actionId = tool.StartsWith("ui.", StringComparison.Ordinal)
@@ -143,16 +139,22 @@ internal sealed class TranslatorAddon : AddonBase
         {
             return actionId switch
             {
-                "set_mode" => HandleSetMode(pars, userId),
-                "set_draft" => HandleSetDraft(pars, userId),
-                "set_config" => HandleSetConfig(pars),
-                "translate" => HandleTranslate(userId),
-                "swap_langs" => HandleSwapLangs(userId),
-                "clear_text" => HandleClearText(userId),
-                "copy_result" => HandleCopyResult(),
-                "speak_result" => HandleSpeakResult(),
-                "save_settings" => HandleSaveSettings(),
-                "audio_utterance" => HandleAudioUtterance(pars, userId),
+                "set_mode" => HandleSetMode(epoch, request, userId),
+                "set_draft" => HandleSetDraft(epoch, request, userId),
+                "set_config" => HandleSetConfig(request),
+                "translate" => HandleTranslate(epoch, userId),
+                "swap_langs" => HandleSwapLangs(epoch, userId),
+                "clear_text" => HandleClearText(epoch, userId),
+                "copy_result" => HandleCopyResult(epoch),
+                "speak_result" => HandleSpeakResult(epoch),
+                "save_settings" => HandleSaveSettings(epoch),
+                "audio_utterance" => HandleAudioUtterance(epoch, request, userId),
+                // Completions Core runs when a bound translation ends; the panel
+                // never declares them, so only the host can call them.
+                _ when actionId.StartsWith(TranslateDonePrefix, StringComparison.Ordinal) =>
+                    HandleTranslateDone(epoch, request, userId, actionId[TranslateDonePrefix.Length..]),
+                _ when actionId.StartsWith(LiveLineDonePrefix, StringComparison.Ordinal) =>
+                    HandleLiveLineDone(epoch, request, userId, actionId[LiveLineDonePrefix.Length..]),
                 _ => Err($"unknown action: {actionId}"),
             };
         }
@@ -167,24 +169,40 @@ internal sealed class TranslatorAddon : AddonBase
     // Action handlers
     // -------------------------------------------------------------------------
 
-    private string HandleSetMode(JsonElement pars, string userId)
+    private TfValue HandleSetMode(ulong epoch, ToolRequest pars, string userId)
     {
         string mode = GetString(pars, "value") ?? "text";
-        // A mode change supersedes any in-flight translation / live stream: the
-        // generation bump makes StreamTranslation abort + Cancel() its LLM slot
-        // (calls may run on a different worker), and we clear its transient flags.
-        BumpGeneration(userId);
-        SendPatch(
+        // A mode change stops whatever Core still streams into either pane. A
+        // cancelled binding sends no final patch and runs no completion, so this
+        // call resets the flag and status itself and forgets the cancelled line.
+        bool textCancelled = CancelBinding(TargetTextPath);
+        bool liveCancelled = CancelBinding(LiveCurPath);
+        if (textCancelled)
+        {
+            DropCurrent(TextKind, userId);
+        }
+        if (liveCancelled)
+        {
+            DropCurrent(LiveKind, userId);
+        }
+        var ops = new List<PatchOp>
+        {
             SetOp("translating", TfValue.Bool(false)),
-            SetOp("pipeline", "Gotowy - mów, aby rozpocząć"));
-        RenderMode(mode);
+            SetOp("pipeline", "Gotowy - mów, aby rozpocząć"),
+        };
+        if (textCancelled)
+        {
+            ops.Add(SetOp("status", $"{ModelLabel()} · gotowy"));
+        }
+        SendPatch(epoch, ops.ToArray());
+        RenderMode(epoch, mode);
         return Ok();
     }
 
     // Mirrors an input's current value into per-user storage so a later action
     // (translate / utterance) can read it - backend actions never receive the
     // live panel state, only their own event detail.
-    private string HandleSetDraft(JsonElement pars, string userId)
+    private TfValue HandleSetDraft(ulong epoch, ToolRequest pars, string userId)
     {
         string key = GetString(pars, "key") ?? "";
         string value = GetValueAsString(pars);
@@ -196,18 +214,18 @@ internal sealed class TranslatorAddon : AddonBase
 
         if (key == "source")
         {
-            SendPatch(SetOp("char_count", value.Length.ToString(CultureInfo.InvariantCulture)));
+            SendPatch(epoch, SetOp("char_count", value.Length.ToString(CultureInfo.InvariantCulture)));
             // "Translate automatically while typing" - the textarea commits its
             // value on change, which we treat as the debounce boundary.
             if (AutoTranslate() && value.Trim().Length > 0)
             {
-                return HandleTranslate(userId);
+                return HandleTranslate(epoch, userId);
             }
         }
         return Ok();
     }
 
-    private string HandleSetConfig(JsonElement pars)
+    private TfValue HandleSetConfig(ToolRequest pars)
     {
         string key = GetString(pars, "key") ?? "";
         string value = GetValueAsString(pars);
@@ -219,7 +237,7 @@ internal sealed class TranslatorAddon : AddonBase
         return Ok();
     }
 
-    private string HandleSwapLangs(string userId)
+    private TfValue HandleSwapLangs(ulong epoch, string userId)
     {
         string src = DraftOr(userId, "src", DefaultSrc());
         string tgt = DraftOr(userId, "tgt", DefaultTgt());
@@ -229,22 +247,33 @@ internal sealed class TranslatorAddon : AddonBase
         string newTgt = src == "auto" ? DefaultTgt() : src;
         Storage.Set(DraftKey(userId, "src"), newSrc);
         Storage.Set(DraftKey(userId, "tgt"), newTgt);
-        SendPatch(
+        SendPatch(epoch,
             SetOp("src_lang", newSrc),
             SetOp("tgt_lang", newTgt),
             SetOp("detected", ""));
         return Ok();
     }
 
-    private string HandleClearText(string userId)
+    private TfValue HandleClearText(ulong epoch, string userId)
     {
         Storage.Set(DraftKey(userId, "source"), "");
-        SendPatch(
+        var ops = new List<PatchOp>
+        {
             SetOp("source_text", ""),
             SetOp("target_text", ""),
             SetOp("char_count", "0"),
             SetOp("detected", ""),
-            SetOp("status", "Gotowy"));
+            SetOp("status", "Gotowy"),
+        };
+        // A still running translation would keep writing into the cleared
+        // pane. Its binding ends without a final patch or completion, so the
+        // flag is ours and its history record is dropped.
+        if (CancelBinding(TargetTextPath))
+        {
+            DropCurrent(TextKind, userId);
+            ops.Add(SetOp("translating", TfValue.Bool(false)));
+        }
+        SendPatch(epoch, ops.ToArray());
         return Ok();
     }
 
@@ -252,70 +281,88 @@ internal sealed class TranslatorAddon : AddonBase
     // wasm sandbox cannot reach directly (no host clipboard/TTS command is
     // exposed to guests yet), so these actions acknowledge the request with a
     // truthful transient status rather than claiming a copy/playback happened.
-    private string HandleCopyResult()
+    private TfValue HandleCopyResult(ulong epoch)
     {
-        SendPatch(SetOp("status", $"{ModelLabel()} · tłumaczenie gotowe do skopiowania"));
+        SendPatch(epoch, SetOp("status", $"{ModelLabel()} · tłumaczenie gotowe do skopiowania"));
         return Ok();
     }
 
-    private string HandleSpeakResult()
+    private TfValue HandleSpeakResult(ulong epoch)
     {
-        SendPatch(SetOp("status", $"{ModelLabel()} · odsłuch niedostępny w tej wersji"));
+        SendPatch(epoch, SetOp("status", $"{ModelLabel()} · odsłuch niedostępny w tej wersji"));
         return Ok();
     }
 
     // Settings already persist on each control's change event, so the explicit
     // Save button is a confirmation: it re-affirms the stored values and reports
     // that they take effect on the next session.
-    private string HandleSaveSettings()
+    private TfValue HandleSaveSettings(ulong epoch)
     {
-        SendPatch(SetOp("settings_saved", "Zapisano - zmiany działają od następnej sesji"));
+        SendPatch(epoch, SetOp("settings_saved", "Zapisano - zmiany działają od następnej sesji"));
         return Ok();
     }
 
-    private string HandleTranslate(string userId)
+    // The LLM stream is handed to Core, which writes the growing text into
+    // `target_text` and holds `translating` true until the end. The action
+    // returns as soon as the stream is bound; `translate_done-<token>` finishes
+    // the job (status, history) once Core reports how the stream ended.
+    private TfValue HandleTranslate(ulong epoch, string userId)
     {
         string source = Storage.Get(DraftKey(userId, "source")) ?? "";
         if (source.Trim().Length == 0)
         {
-            SendPatch(SetOp("status", "Wpisz tekst do przetłumaczenia"));
+            SendPatch(epoch, SetOp("status", "Wpisz tekst do przetłumaczenia"));
             return Ok();
         }
         if (ConfigOrNull("llm_model") == null)
         {
-            SendPatch(SetOp("status", "Wybierz model tłumaczenia w Ustawieniach"));
+            SendPatch(epoch, SetOp("status", "Wybierz model tłumaczenia w Ustawieniach"));
             return Ok();
         }
         string src = DraftOr(userId, "src", DefaultSrc());
         string tgt = DraftOr(userId, "tgt", DefaultTgt());
 
-        long gen = BumpGeneration(userId);
-        SendPatch(
-            SetOp("translating", TfValue.Bool(true)),
-            SetOp("target_text", ""),
-            SetOp("status", $"{ModelLabel()} · tłumaczę…"));
+        string? token = BindTranslation(source, BuildSystemPrompt(src, tgt),
+            TargetTextPath, TranslateDonePrefix);
+        if (token == null)
+        {
+            SendPatch(epoch, SetOp("status", $"{ModelLabel()} · błąd tłumaczenia"));
+            return Ok();
+        }
+        if (token.Length == 0)
+        {
+            // Superseded by a newer translation, or the panel is gone.
+            return Ok();
+        }
+        AddPending(TextKind, userId, new PendingLine(token, src, tgt, source));
+        SendPatch(epoch, SetOp("status", $"{ModelLabel()} · tłumaczę…"));
+        return Ok();
+    }
 
-        var (translation, finish, tokens) = StreamTranslation(
-            source, BuildSystemPrompt(src, tgt), "target_text",
-            () => IsStaleGeneration(userId, gen));
-
-        // A newer translation / utterance or a mode switch took over - leave the
-        // display to the newest generation instead of clobbering it.
-        if (IsStaleGeneration(userId, gen))
+    // Host-only completion of a text translation (see HandleTranslate).
+    private TfValue HandleTranslateDone(ulong epoch, ToolRequest pars, string userId, string token)
+    {
+        string text = GetString(pars, "text") ?? "";
+        string reason = GetString(pars, "finish_reason") ?? "";
+        var line = TakePending(TextKind, userId, token, out bool current);
+        // A replaced translation was cut by a newer one, which owns the pane
+        // and the status; the cut text is no translation worth keeping.
+        if (line == null || reason == ReplacedReason)
         {
             return Ok();
         }
-
-        string status = finish == "error"
-            ? $"{ModelLabel()} · błąd tłumaczenia"
-            : $"{ModelLabel()} · gotowe · {tokens} tok.";
-        SendPatch(
-            SetOp("translating", TfValue.Bool(false)),
-            SetOp("status", status));
-
-        if (finish != "error" && SaveHistory())
+        bool complete = IsComplete(reason);
+        // A translation that ended while a newer one was being started still
+        // goes to history, but the status belongs to the newer one.
+        if (current)
         {
-            SaveTranslationHistory(src, tgt, source, translation);
+            SendPatch(epoch, SetOp("status", complete
+                ? $"{ModelLabel()} · gotowe"
+                : $"{ModelLabel()} · błąd tłumaczenia"));
+        }
+        if (complete && SaveHistory())
+        {
+            SaveTranslationHistory(line.Src, line.Tgt, line.Source, text);
         }
         return Ok();
     }
@@ -326,7 +373,10 @@ internal sealed class TranslatorAddon : AddonBase
     // Single-user live captioning: the phone mic hears the speaker, we transcribe
     // and translate locally, and the translated line is streamed onto THIS user's
     // own screen. No session, no sharing - the subtitles never leave the device.
-    private string HandleAudioUtterance(JsonElement pars, string userId)
+    // Utterances stay on the serial lane so each one is transcribed and shown;
+    // binding the next line replaces the one still streaming, whose completion
+    // then commits its partial text (see HandleLiveLineDone).
+    private TfValue HandleAudioUtterance(ulong epoch, ToolRequest pars, string userId)
     {
         string? docRef = GetString(pars, "doc_ref");
         string mime = GetString(pars, "mime") ?? "audio/wav";
@@ -337,7 +387,7 @@ internal sealed class TranslatorAddon : AddonBase
         }
         if (ConfigOrNull("llm_model") == null)
         {
-            SendPatch(SetOp("pipeline", "Wybierz model tłumaczenia w Ustawieniach"));
+            SendPatch(epoch, SetOp("pipeline", "Wybierz model tłumaczenia w Ustawieniach"));
             return Ok();
         }
 
@@ -356,16 +406,12 @@ internal sealed class TranslatorAddon : AddonBase
             sttModel = ResolveTargetModel(sttAlias);
             if (sttModel == null)
             {
-                SendPatch(SetOp("pipeline", "Wybrany model transkrypcji jest niedostępny - sprawdź Ustawienia"));
+                SendPatch(epoch, SetOp("pipeline", "Wybrany model transkrypcji jest niedostępny - sprawdź Ustawienia"));
                 return Ok();
             }
         }
 
-        // This fresh utterance supersedes any still-streaming previous one - we
-        // want the latest speech, not a backlog. The bump also lets the older
-        // stream (possibly on another worker) abort and free its LLM slot.
-        long gen = BumpGeneration(userId);
-        SendPatch(SetOp("pipeline", "Transkrypcja mowy…"));
+        SendPatch(epoch, SetOp("pipeline", "Transkrypcja mowy…"));
 
         // Read the captured WAV back from the document store and transcribe it.
         // "auto" is not an ISO code - with auto-detection (or an explicit "auto"
@@ -383,72 +429,88 @@ internal sealed class TranslatorAddon : AddonBase
         string orig = stt.Text.Trim();
         if (orig.Length == 0)
         {
-            // Terminal path: clear the streaming caret, but only if this is still
-            // the current generation (a newer utterance owns the flag otherwise) -
-            // a prior superseded utterance may have left `translating` true.
-            if (!IsStaleGeneration(userId, gen))
-            {
-                SendPatch(
-                    SetOp("translating", TfValue.Bool(false)),
-                    SetOp("pipeline", "Gotowy - mów, aby rozpocząć"));
-            }
+            // Nothing to show. A previous line may still be streaming: its flag
+            // is Core's, and the pipeline goes back to describing it.
+            SendPatch(epoch, SetOp("pipeline", HasCurrent(LiveKind, userId)
+                ? $"{ModelLabel()} - tłumaczenie…"
+                : "Gotowy - mów, aby rozpocząć"));
             return Ok();
         }
         string detectedSpeaker = stt.DetectedLanguage ?? (speaker == "auto" ? "en" : speaker);
 
-        // A newer utterance or a mode switch already took over during transcription.
-        if (IsStaleGeneration(userId, gen))
-        {
-            return Ok();
-        }
-
-        // Surface the two most recent finished lines as fading context while the
-        // new translation streams into the big current line.
+        // The buffer holds the lines whose completion already ran. A line still
+        // streaming joins it through its own completion, which runs after this
+        // handler and moves it into live_prev1 then.
         var buffer = ReadLiveBuffer(userId);
-        string prev1 = buffer.Count >= 1 ? buffer[^1].Trans : "";
-        string prev2 = buffer.Count >= 2 ? buffer[^2].Trans : "";
-        SendPatch(
-            SetOp("live_prev2", prev2),
-            SetOp("live_prev1", prev1),
+        SendPatch(epoch,
+            SetOp("live_prev2", buffer.Count >= 2 ? buffer[^2].Trans : ""),
+            SetOp("live_prev1", buffer.Count >= 1 ? buffer[^1].Trans : ""),
             SetOp("live_orig", orig),
-            SetOp("live_cur", ""),
-            // `translating` drives the streaming caret on the current line.
-            SetOp("translating", TfValue.Bool(true)),
             SetOp("pipeline", $"{ModelLabel()} - tłumaczenie…"));
 
-        var (trans, finish, _) = StreamTranslation(
-            orig, BuildSystemPrompt(detectedSpeaker, subtitle), "live_cur",
-            () => IsStaleGeneration(userId, gen));
-
-        // Superseded mid-translation - don't append the stale line or clobber the
-        // newest utterance's display.
-        if (IsStaleGeneration(userId, gen))
+        string? token = BindTranslation(orig, BuildSystemPrompt(detectedSpeaker, subtitle),
+            LiveCurPath, LiveLineDonePrefix);
+        if (token == null)
+        {
+            SendPatch(epoch, SetOp("pipeline", "Błąd tłumaczenia - spróbuj ponownie"));
+            return Ok();
+        }
+        if (token.Length == 0)
         {
             return Ok();
         }
+        AddPending(LiveKind, userId, new PendingLine(token, detectedSpeaker, subtitle, orig));
+        return Ok();
+    }
 
-        if (finish == "error")
+    // Host-only completion of one live line. Completions run on the panel lane
+    // in line order: a line replaced by the next utterance completes right after
+    // that utterance's handler, before the next line can complete.
+    private TfValue HandleLiveLineDone(ulong epoch, ToolRequest pars, string userId, string token)
+    {
+        string text = GetString(pars, "text") ?? "";
+        string reason = GetString(pars, "finish_reason") ?? "";
+        var line = TakePending(LiveKind, userId, token, out bool current);
+        if (line == null)
         {
-            SendPatch(
-                SetOp("translating", TfValue.Bool(false)),
-                SetOp("pipeline", "Błąd tłumaczenia - spróbuj ponownie"));
             return Ok();
         }
-
-        buffer.Add((orig, trans));
-        while (buffer.Count > LiveWindow)
+        bool complete = IsComplete(reason);
+        // A replaced line is what the user read before the next one cut it, so
+        // it stays among the previous lines; a failed one is dropped, as before.
+        bool keep = (complete || reason == ReplacedReason) && text.Trim().Length > 0;
+        List<(string Orig, string Trans)>? buffer = null;
+        if (keep)
         {
-            buffer.RemoveAt(0);
+            buffer = ReadLiveBuffer(userId);
+            buffer.Add((line.Source, text));
+            while (buffer.Count > LiveWindow)
+            {
+                buffer.RemoveAt(0);
+            }
+            WriteLiveBuffer(userId, buffer);
         }
-        WriteLiveBuffer(userId, buffer);
 
-        SendPatch(
-            SetOp("translating", TfValue.Bool(false)),
-            SetOp("pipeline", "Gotowy - mów dalej"));
-
-        if (SaveHistory())
+        if (current)
         {
-            SaveTranslationHistory(detectedSpeaker, subtitle, orig, trans);
+            // The finished line stays on screen as the current caption; the
+            // previous lines move when the next utterance starts.
+            SendPatch(epoch, SetOp("pipeline", complete
+                ? "Gotowy - mów dalej"
+                : "Błąd tłumaczenia - spróbuj ponownie"));
+        }
+        else if (buffer != null)
+        {
+            // A newer line is already on screen, so this one becomes the most
+            // recent previous line.
+            SendPatch(epoch,
+                SetOp("live_prev2", buffer.Count >= 2 ? buffer[^2].Trans : ""),
+                SetOp("live_prev1", buffer[^1].Trans));
+        }
+
+        if (complete && SaveHistory())
+        {
+            SaveTranslationHistory(line.Src, line.Tgt, line.Source, text);
         }
         return Ok();
     }
@@ -489,177 +551,207 @@ internal sealed class TranslatorAddon : AddonBase
 
     private void WriteLiveBuffer(string userId, List<(string Orig, string Trans)> lines)
     {
-        using var stream = new System.IO.MemoryStream();
-        using (var jw = new Utf8JsonWriter(stream))
+        var rows = new List<string[]>(lines.Count);
+        foreach (var (orig, trans) in lines)
         {
-            jw.WriteStartArray();
-            foreach (var (orig, trans) in lines)
-            {
-                jw.WriteStartArray();
-                jw.WriteStringValue(orig);
-                jw.WriteStringValue(trans);
-                jw.WriteEndArray();
-            }
-            jw.WriteEndArray();
+            rows.Add(new[] { orig, trans });
         }
-        Storage.Set(LiveBufKey(userId), Encoding.UTF8.GetString(stream.ToArray()));
+        Storage.Set(LiveBufKey(userId), JsonRows(rows));
     }
 
     // -------------------------------------------------------------------------
-    // Generation guard (per-user "current translation" token)
+    // Bound translations awaiting their completion
     // -------------------------------------------------------------------------
     //
-    // A monotonically increasing per-user counter in storage identifies the
-    // freshest translation/live utterance. Every new translate/utterance and
-    // every mode change bumps it; an in-flight StreamTranslation polls it and
-    // aborts (Cancel()) as soon as a newer generation appears. Storage is the
-    // source of truth because addon calls may land on different pooled workers,
-    // so an instance field would not be visible across them.
+    // A completion carries only the shown text and the finish reason, so what
+    // it needs besides (languages, source text) is kept here under a random
+    // token that is also part of the completion's action id. "Current" is the
+    // token of the newest bound translation of a kind; a completion of any
+    // other token belongs to a translation a newer one already took over from.
+    // Storage, not instance fields: calls may run on different pooled workers.
 
-    private static string GenKey(string userId) => $"xlate.gen.{userId}";
+    private const string TextKind = "xlate";
+    private const string LiveKind = "live";
+    private const string TranslateDonePrefix = "translate_done-";
+    private const string LiveLineDonePrefix = "live_line_done-";
+    private const string ReplacedReason = "replaced";
 
-    private long ReadGeneration(string userId)
+    /// <summary>
+    /// Records kept per user and kind. A binding ended silently (panel closed,
+    /// disconnect) never completes, so the oldest records are dropped beyond
+    /// this bound; a live one cannot be that far behind the newest.
+    /// </summary>
+    private const int MaxPending = 16;
+
+    private sealed record PendingLine(string Token, string Src, string Tgt, string Source);
+
+    private static string PendingKey(string kind, string userId) => $"{kind}.pending.{userId}";
+
+    private static string CurrentKey(string kind, string userId) => $"{kind}.current.{userId}";
+
+    // Natural ends that delivered the whole translation; cap, stall, deadline
+    // and error leave it unfinished.
+    private static bool IsComplete(string reason) => reason == "stop" || reason == "length";
+
+    private static List<PendingLine> ReadPending(string kind, string userId)
     {
-        string v = Storage.Get(GenKey(userId)) ?? "";
-        return long.TryParse(v, out long g) ? g : 0;
+        var lines = new List<PendingLine>();
+        string json = Storage.Get(PendingKey(kind, userId)) ?? "";
+        if (json.Length == 0)
+        {
+            return lines;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in doc.RootElement.EnumerateArray())
+                {
+                    if (row.ValueKind == JsonValueKind.Array && row.GetArrayLength() >= 4)
+                    {
+                        lines.Add(new PendingLine(row[0].GetString() ?? "", row[1].GetString() ?? "",
+                            row[2].GetString() ?? "", row[3].GetString() ?? ""));
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return lines;
     }
 
-    private long BumpGeneration(string userId)
+    private static void WritePending(string kind, string userId, List<PendingLine> lines)
     {
-        long next = ReadGeneration(userId) + 1;
-        Storage.Set(GenKey(userId), next.ToString(CultureInfo.InvariantCulture));
-        return next;
+        var rows = new List<string[]>(lines.Count);
+        foreach (var l in lines)
+        {
+            rows.Add(new[] { l.Token, l.Src, l.Tgt, l.Source });
+        }
+        Storage.Set(PendingKey(kind, userId), JsonRows(rows));
     }
 
-    private bool IsStaleGeneration(string userId, long gen) => ReadGeneration(userId) != gen;
+    private static void AddPending(string kind, string userId, PendingLine line)
+    {
+        var lines = ReadPending(kind, userId);
+        lines.Add(line);
+        while (lines.Count > MaxPending)
+        {
+            lines.RemoveAt(0);
+        }
+        WritePending(kind, userId, lines);
+        Storage.Set(CurrentKey(kind, userId), line.Token);
+    }
+
+    private static PendingLine? TakePending(string kind, string userId, string token, out bool current)
+    {
+        current = token.Length > 0 && Storage.Get(CurrentKey(kind, userId)) == token;
+        if (current)
+        {
+            Storage.Delete(CurrentKey(kind, userId));
+        }
+        var lines = ReadPending(kind, userId);
+        int i = lines.FindIndex(l => l.Token == token);
+        if (i < 0)
+        {
+            return null;
+        }
+        var line = lines[i];
+        lines.RemoveAt(i);
+        WritePending(kind, userId, lines);
+        return line;
+    }
+
+    private static bool HasCurrent(string kind, string userId) =>
+        !string.IsNullOrEmpty(Storage.Get(CurrentKey(kind, userId)));
+
+    // Forgets the newest translation of a kind after its binding was cancelled:
+    // a cancelled binding never completes.
+    private static void DropCurrent(string kind, string userId)
+    {
+        string token = Storage.Get(CurrentKey(kind, userId)) ?? "";
+        if (token.Length > 0)
+        {
+            TakePending(kind, userId, token, out _);
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Translation streaming
     // -------------------------------------------------------------------------
 
-    /// <summary>Per-batch wait (ms) for the first delta of a batch.</summary>
-    private const ulong StreamBatchTimeoutMs = 5000;
-
-    /// <summary>Hard wall-clock ceiling for a single translation (ms).</summary>
-    private const long StreamDeadlineMs = 120_000;
-
-    /// <summary>
-    /// Consecutive empty (timed-out) batches after which we give up - a stalled
-    /// backend must not pin the addon action forever. 5 s × 12 ≈ 60 s of silence.
-    /// </summary>
-    private const int StreamMaxEmptyBatches = 12;
+    // The instruction goes in the SYSTEM message; the user message is the pure
+    // source text - no "Text:"/"Translation:" scaffolding, so an
+    // instruction-tuned model won't echo a label.
+    private LlmStream StartTranslationStream(string userText, string system) =>
+        Llm.GenerateStream(userText, ConfigOrNull("llm_model"),
+            new LlmOptions { Temperature = 0.2, MaxTokens = 2048, System = system });
 
     /// <summary>
-    /// Streams a translation into `statePath`, emitting a StatePatch per batch.
-    /// Returns (full text, finish reason, token count). Bounded by a wall-clock
-    /// deadline and a consecutive-empty-batch cap; the stream is always cancelled
-    /// unless it finished on its own, so a failed or stalled generation cannot
-    /// leak a host stream slot (quota is 4 per addon). When `isStale` is provided
-    /// and starts returning true (a newer generation superseded this one, or the
-    /// user left the mode), the loop stops and Cancel() frees the slot at once.
+    /// Starts a translation and hands it to Core, which writes it into
+    /// `textPath` with `translating` as its flag and runs `donePrefix + token`
+    /// when it ends. Returns the token; "" when the call was superseded or its
+    /// panel is gone (nothing to report); null on a failure to show the user.
     /// </summary>
-    private (string Text, string Finish, int Tokens) StreamTranslation(
-        string userText, string system, string statePath, Func<bool>? isStale = null)
+    private string? BindTranslation(string userText, string system, StatePath textPath, string donePrefix)
     {
-        var sb = new StringBuilder();
-        int tokens = 0;
-        string finish = "stop";
-
         LlmStream stream;
         try
         {
-            // The instruction goes in the SYSTEM message; the user message is the
-            // pure source text - no "Text:"/"Translation:" scaffolding, so an
-            // instruction-tuned model won't echo a label.
-            stream = Llm.GenerateStream(userText, ConfigOrNull("llm_model"),
-                "{\"temperature\":0.2,\"max_tokens\":2048}", system);
+            stream = StartTranslationStream(userText, system);
         }
         catch (HostCallException e)
         {
             Log.Error($"stream start failed: {e.Code}");
-            return ("", "error", 0);
+            return null;
         }
 
-        long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        int emptyBatches = 0;
-        bool finishedCleanly = false;
+        string token = Guid.NewGuid().ToString("N");
         try
         {
-            while (true)
-            {
-                if (isStale != null && isStale())
-                {
-                    Log.Info("translation superseded - aborting");
-                    finish = "stop";
-                    break;
-                }
-                if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - start > StreamDeadlineMs)
-                {
-                    Log.Warn("translation exceeded wall-clock deadline - aborting");
-                    finish = "error";
-                    break;
-                }
-
-                LlmStreamBatch batch;
-                try
-                {
-                    batch = stream.NextBatch(StreamBatchTimeoutMs);
-                }
-                catch (HostCallException e)
-                {
-                    Log.Error($"stream next failed: {e.Code}");
-                    finish = "error";
-                    break;
-                }
-
-                if (batch.Chunks.Count > 0)
-                {
-                    emptyBatches = 0;
-                    foreach (var c in batch.Chunks)
-                    {
-                        sb.Append(c);
-                        tokens++;
-                    }
-                    SendPatch(SetOp(statePath, sb.ToString()));
-                }
-                else if (!batch.Finished)
-                {
-                    // Timed-out poll with no data - a live backend keeps producing;
-                    // a stalled one trips this cap and we bail.
-                    if (++emptyBatches >= StreamMaxEmptyBatches)
-                    {
-                        Log.Warn("translation stalled (no data) - aborting");
-                        finish = "error";
-                        break;
-                    }
-                }
-
-                if (batch.Finished)
-                {
-                    finish = batch.Error != null ? "error" : batch.FinishReason ?? "stop";
-                    finishedCleanly = true;
-                    break;
-                }
-            }
+            stream.BindToPanel(textPath, TranslatingPath, null, donePrefix + token);
         }
-        finally
+        catch (HostCallException e)
         {
-            // The stream already reached its terminal batch on a clean finish;
-            // otherwise (deadline / stall / error / early return) free the host
-            // slot now instead of waiting for the 60 s idle reaper.
-            if (!finishedCleanly)
+            // A refused binding leaves the stream with this addon; free its slot
+            // now instead of waiting for the idle reaper.
+            CancelQuietly(stream);
+            if (e.Code == (int)AbiError.Operation)
             {
-                try
-                {
-                    stream.Cancel();
-                }
-                catch (HostCallException e)
-                {
-                    Log.Warn($"stream cancel failed: {e.Code}");
-                }
+                return "";
             }
+            Log.Error($"stream bind failed: {e.Code}");
+            return null;
         }
-        return (sb.ToString(), finish, tokens);
+        return token;
+    }
+
+    private static void CancelQuietly(LlmStream stream)
+    {
+        try
+        {
+            stream.Cancel();
+        }
+        catch (HostCallException e)
+        {
+            Log.Warn($"stream cancel failed: {e.Code}");
+        }
+    }
+
+    // Ends the binding Core streams into `textPath` of this panel. Returns
+    // false when none is bound. Operation means the call has no panel any more
+    // (closed or superseded), and Core already ended its bindings then.
+    private static bool CancelBinding(StatePath textPath)
+    {
+        try
+        {
+            return Ui.CancelStream(textPath);
+        }
+        catch (HostCallException e) when (e.Code == (int)AbiError.Operation)
+        {
+            return false;
+        }
     }
 
     // System instruction for the translator. The source text is sent SEPARATELY
@@ -689,7 +781,7 @@ internal sealed class TranslatorAddon : AddonBase
         Sql.Exec(
             "INSERT INTO translation_history (src_lang, tgt_lang, source_text, target_text, created_at) " +
             "VALUES (?, ?, ?, ?, ?)",
-            JsonArray(src, tgt, source, target, NowSeconds()));
+            src, tgt, source, target, NowSeconds());
         PruneHistory();
     }
 
@@ -699,7 +791,7 @@ internal sealed class TranslatorAddon : AddonBase
         Sql.Exec(
             "DELETE FROM translation_history WHERE id NOT IN " +
             "(SELECT id FROM translation_history ORDER BY id DESC LIMIT ?)",
-            JsonArray(HistoryMaxRows));
+            HistoryMaxRows);
     }
 
     // -------------------------------------------------------------------------
@@ -769,7 +861,7 @@ internal sealed class TranslatorAddon : AddonBase
         {
             if (a.AliasId == aliasId)
             {
-                if (!IsGranted(a) || !a.Active || string.IsNullOrEmpty(a.TargetModel))
+                if (!a.IsUsable || !a.Active || string.IsNullOrEmpty(a.TargetModel))
                 {
                     return null;
                 }
@@ -820,9 +912,6 @@ internal sealed class TranslatorAddon : AddonBase
         }
     }
 
-    private static bool IsGranted(AvailableAlias a) =>
-        a.GrantStatus == "granted" || a.GrantStatus == "auto_granted";
-
     private static bool HasAnyMethod(AvailableAlias a, string[] wanted)
     {
         foreach (var m in a.Methods)
@@ -845,7 +934,7 @@ internal sealed class TranslatorAddon : AddonBase
         var outp = new List<AvailableAlias>();
         foreach (var a in all)
         {
-            if (IsGranted(a) && a.Active && (a.Methods.Count == 0 || HasAnyMethod(a, LlmMethods)))
+            if (a.IsUsable && a.Active && (a.Methods.Count == 0 || HasAnyMethod(a, LlmMethods)))
             {
                 outp.Add(a);
             }
@@ -859,7 +948,7 @@ internal sealed class TranslatorAddon : AddonBase
         var outp = new List<AvailableAlias>();
         foreach (var a in all)
         {
-            if (IsGranted(a) && a.Active && HasAnyMethod(a, SttMethods))
+            if (a.IsUsable && a.Active && HasAnyMethod(a, SttMethods))
             {
                 outp.Add(a);
             }
@@ -1018,20 +1107,20 @@ internal sealed class TranslatorAddon : AddonBase
         };
     }
 
-    private void RenderMode(string mode)
+    private void RenderMode(ulong epoch, string mode)
     {
-        SendPatch(SetOp("mode", mode));
+        SendPatch(epoch, SetOp("mode", mode));
         Component fragment = mode switch
         {
             "live" => LiveMode(),
             "settings" => SettingsMode(),
             _ => TextMode(),
         };
-        Ui.Render(new SlotContent
+        SendUi(new SlotContent
         {
             AddonId = AddonId,
             PanelId = PanelId,
-            PanelEpoch = _epoch,
+            PanelEpoch = epoch,
             SlotId = ContentSlot,
             Fragment = fragment,
         });
@@ -1187,7 +1276,7 @@ internal sealed class TranslatorAddon : AddonBase
                     Size = ButtonSize.Md,
                     Loading = Bind.State("translating"),
                     IconLeading = new IconRefNamed { Name = IconName.Globe },
-                    Handlers = Backend(EventKind.Click, "translate"),
+                    Handlers = Backend(EventKind.Click, "translate", ActionLane.Stream),
                 },
             },
         };
@@ -1722,39 +1811,35 @@ internal sealed class TranslatorAddon : AddonBase
     // State / patch plumbing
     // -------------------------------------------------------------------------
 
-    private void AdoptEpoch(JsonElement pars)
-    {
-        if (pars.ValueKind == JsonValueKind.Object
-            && pars.TryGetProperty("__panel_epoch", out var e)
-            && e.TryGetUInt64(out ulong epoch)
-            && epoch != _epoch)
-        {
-            _epoch = epoch;
-            _revision = 0;
-        }
-    }
+    // Core puts the epoch of the calling panel into every action's params.
+    private static ulong PanelEpoch(ToolRequest pars) =>
+        pars.Param("__panel_epoch") is { Kind: TfValue.ValueKind.UInt } e ? e.AsUInt : 0;
 
-    private void SendPatch(params PatchOp[] ops)
-    {
-        var patch = new StatePatch
+    // Core assigns state revisions, so a patch carries 0/0.
+    private static void SendPatch(ulong epoch, params PatchOp[] ops) =>
+        SendUi(new StatePatch
         {
             AddonId = AddonId,
             PanelId = PanelId,
-            PanelEpoch = _epoch,
-            BaseRevision = _revision,
-            NewRevision = _revision + 1,
+            PanelEpoch = epoch,
             Ops = new List<PatchOp>(ops),
-        };
+        });
+
+    // A UI message Core refuses has nothing left to repaint. ErrOperation is
+    // what a superseded call or a closed panel gets; Core logs and audits a
+    // rejected message itself, so it is dropped quietly here.
+    private static void SendUi(IUiPayload payload)
+    {
         try
         {
-            Ui.Render(patch);
-            _revision++;
+            Ui.Render(payload);
         }
-        catch (HostCallException e)
+        catch (HostCallException e) when (e.Code != LegacyAbi.ErrOperation)
         {
-            // Advancing locally on rejection would drift the counters apart; leave
-            // the revision as-is so the next patch retries from the host's value.
-            Log.Warn($"state patch rejected ({e.Code})");
+            Log.Warn($"ui message rejected ({e.Code})");
+        }
+        catch (HostCallException)
+        {
         }
     }
 
@@ -1770,8 +1855,13 @@ internal sealed class TranslatorAddon : AddonBase
     private static StateEntry Entry(string path, TfValue value) =>
         new(StatePath.Keys(path), value);
 
-    private static HandlerMap Backend(EventKind kind, string actionId) =>
-        new(kind, new HandlerBackend { ActionId = actionId, OnFailure = new FailurePolicyToast() });
+    private static HandlerMap Backend(EventKind kind, string actionId, ActionLane? lane = null) =>
+        new(kind, new HandlerBackend
+        {
+            ActionId = actionId,
+            OnFailure = new FailurePolicyToast(),
+            Lane = lane,
+        });
 
     private static HandlerMap BackendKV(EventKind kind, string actionId, string key)
     {
@@ -1835,70 +1925,46 @@ internal sealed class TranslatorAddon : AddonBase
     }
 
     // -------------------------------------------------------------------------
-    // JSON helpers (params in / SQL params + rows)
+    // Params in / SQL params + rows
     // -------------------------------------------------------------------------
 
-    private static string? GetString(JsonElement pars, string name)
-    {
-        if (pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty(name, out var v))
-        {
-            return v.ValueKind switch
-            {
-                JsonValueKind.String => v.GetString(),
-                JsonValueKind.Number => v.ToString(),
-                JsonValueKind.True => "true",
-                JsonValueKind.False => "false",
-                _ => null,
-            };
-        }
-        return null;
-    }
+    private static string? GetString(ToolRequest pars, string name) => ScalarText(pars.Param(name));
 
-    private static uint? GetUInt(JsonElement pars, string name)
-    {
-        if (pars.ValueKind == JsonValueKind.Object
-            && pars.TryGetProperty(name, out var v)
-            && v.ValueKind == JsonValueKind.Number
-            && v.TryGetUInt32(out uint n))
-        {
-            return n;
-        }
-        return null;
-    }
+    private static uint? GetUInt(ToolRequest pars, string name) =>
+        pars.Param(name) is { Kind: TfValue.ValueKind.UInt } v && v.AsUInt <= uint.MaxValue
+            ? (uint)v.AsUInt
+            : null;
 
     // The change-event detail carries "value" as string/bool/number; normalize to
     // the canonical string the addon persists ("true"/"false" for booleans).
-    private static string GetValueAsString(JsonElement pars)
-    {
-        if (pars.ValueKind != JsonValueKind.Object || !pars.TryGetProperty("value", out var v))
-        {
-            return "";
-        }
-        return v.ValueKind switch
-        {
-            JsonValueKind.String => v.GetString() ?? "",
-            JsonValueKind.Number => v.ToString(),
-            JsonValueKind.True => "true",
-            JsonValueKind.False => "false",
-            _ => "",
-        };
-    }
+    private static string GetValueAsString(ToolRequest pars) => ScalarText(pars.Param("value")) ?? "";
 
-    private static string JsonArray(params object[] values)
+    private static string? ScalarText(TfValue? v) => v?.Kind switch
+    {
+        TfValue.ValueKind.Text => v.AsText,
+        TfValue.ValueKind.UInt => v.AsUInt.ToString(CultureInfo.InvariantCulture),
+        TfValue.ValueKind.NegInt => v.AsInt.ToString(CultureInfo.InvariantCulture),
+        TfValue.ValueKind.Float => v.AsFloat.ToString(CultureInfo.InvariantCulture),
+        TfValue.ValueKind.Bool => v.AsBool ? "true" : "false",
+        _ => null,
+    };
+
+    // Array of string arrays - the storage form of the live buffer and of the
+    // pending translations.
+    private static string JsonRows(List<string[]> rows)
     {
         using var stream = new System.IO.MemoryStream();
         using (var jw = new Utf8JsonWriter(stream))
         {
             jw.WriteStartArray();
-            foreach (var v in values)
+            foreach (var row in rows)
             {
-                switch (v)
+                jw.WriteStartArray();
+                foreach (var cell in row)
                 {
-                    case string s: jw.WriteStringValue(s); break;
-                    case long l: jw.WriteNumberValue(l); break;
-                    case int i: jw.WriteNumberValue(i); break;
-                    default: jw.WriteStringValue(v.ToString()); break;
+                    jw.WriteStringValue(cell);
                 }
+                jw.WriteEndArray();
             }
             jw.WriteEndArray();
         }
@@ -1909,18 +1975,8 @@ internal sealed class TranslatorAddon : AddonBase
     // Response envelopes
     // -------------------------------------------------------------------------
 
-    private static string Ok() => "{\"ok\":true}";
+    private static TfValue Ok() => TfValue.MapOf(("ok", TfValue.Bool(true)));
 
-    private static string Err(string message)
-    {
-        using var stream = new System.IO.MemoryStream();
-        using (var jw = new Utf8JsonWriter(stream))
-        {
-            jw.WriteStartObject();
-            jw.WriteBoolean("ok", false);
-            jw.WriteString("error", message);
-            jw.WriteEndObject();
-        }
-        return Encoding.UTF8.GetString(stream.ToArray());
-    }
+    private static TfValue Err(string message) =>
+        TfValue.MapOf(("ok", TfValue.Bool(false)), ("error", TfValue.Text(message)));
 }

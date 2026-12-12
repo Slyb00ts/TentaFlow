@@ -1028,6 +1028,7 @@ pub enum TentaQuantPayload {
         kind: String,
         seq: u32,
         total_chunks: u32,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     FileUploadChunkResponse {

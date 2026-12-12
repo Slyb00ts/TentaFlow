@@ -5,7 +5,7 @@
 // Criterion micro-benches for the SQL host-function backend used by addons:
 // `sql_exec_v1`, `sql_query_v1`, `sql_query_one_v1`. The ABI wrappers live in
 // `addon/host_functions/sql.rs`; the cost they add over the raw rusqlite call
-// is dominated by `read_guest_string` + JSON param parse + `write_guest_output`
+// is dominated by `read_guest_string` + CBOR param decode + `write_guest_output`
 // (all in-process memcpy, sub-microsecond). The real hot path is rusqlite
 // against the per-addon `AddonDbPool` - exactly what we exercise here.
 //
@@ -24,11 +24,12 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use rusqlite::params;
 
 use tentaflow_core::addon::storage_sql::{close_addon_db, open_addon_db, AddonDbPool};
+use tentaflow_core::services::org::DEFAULT_ORG_ID;
 
 const ADDON_ID: &str = "bench-sql";
 
 fn setup_pool() -> AddonDbPool {
-    let pool = open_addon_db(ADDON_ID).expect("open addon db");
+    let pool = open_addon_db(DEFAULT_ORG_ID, ADDON_ID).expect("open addon db");
     let conn = pool.get().expect("get connection");
     // DDL is forbidden from addon code at runtime - migrations apply schema -
     // but for bench fixtures we use the raw rusqlite path on the same pool to
@@ -82,7 +83,7 @@ fn pin_home() -> tempfile::TempDir {
 
 fn bench_sql_insert(c: &mut Criterion) {
     let _tmp = pin_home();
-    close_addon_db(ADDON_ID);
+    close_addon_db(DEFAULT_ORG_ID, ADDON_ID);
     let pool = setup_pool();
 
     let mut group = c.benchmark_group("sql/insert");
@@ -111,7 +112,7 @@ fn bench_sql_insert(c: &mut Criterion) {
     });
     group.finish();
 
-    close_addon_db(ADDON_ID);
+    close_addon_db(DEFAULT_ORG_ID, ADDON_ID);
 }
 
 // -----------------------------------------------------------------------------
@@ -120,7 +121,7 @@ fn bench_sql_insert(c: &mut Criterion) {
 
 fn bench_sql_query(c: &mut Criterion) {
     let _tmp = pin_home();
-    close_addon_db(ADDON_ID);
+    close_addon_db(DEFAULT_ORG_ID, ADDON_ID);
     let pool = setup_pool();
     populate(&pool, 1000);
 
@@ -165,7 +166,7 @@ fn bench_sql_query(c: &mut Criterion) {
     }
 
     group.finish();
-    close_addon_db(ADDON_ID);
+    close_addon_db(DEFAULT_ORG_ID, ADDON_ID);
 }
 
 criterion_group!(benches, bench_sql_insert, bench_sql_query);

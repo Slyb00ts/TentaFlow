@@ -18,7 +18,7 @@ import { parseDimensionToken } from './data-specialised-renderer.js';
 // =============================================================================
 
 export const SEARCHBOX_TAG = 0x0307;
-const SEARCHBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
+const SEARCHBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
 const SEARCH_VARIANTS = new Set(['default', 'subtle', 'prominent']);
 
 export function renderSearchBox(component, ctx) {

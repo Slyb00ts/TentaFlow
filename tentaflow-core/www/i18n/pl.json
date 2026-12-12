@@ -2079,6 +2079,8 @@
     "registries": "Rejestry",
     "catalog": "Katalog serwisów",
     "logout": "Wyloguj",
+    "sidebar_collapse": "Zwiń pasek boczny",
+    "sidebar_expand": "Rozwiń pasek boczny",
     "addons": "Addons",
     "users": "Użytkownicy",
     "access_keys": "Dostęp i klucze API",
@@ -4306,6 +4308,7 @@
       "node_status_ready": "Nody gotowe",
       "node_status_unsupported": "Nody niewspierane",
       "node_status_init_error": "Nody z błędem",
+      "node_status_wire_rev_refused": "Węzły odrzucające wersję dodatku",
       "node_status_unknown": "Nody nieznane",
       "instances_count": "{n} {n|instancja|instancje|instancji}"
     },
@@ -6426,7 +6429,13 @@
     "quick_added_toast": "Dodano „{host}” do listy dozwolonych"
   },
   "addon": {
-    "disabled": "Wyłączony"
+    "disabled": "Wyłączony",
+    "action_not_sent": "Panel łączy się ponownie - akcja nie została wysłana.",
+    "edit_held": "Nie zapisano - wyślę po ponownym połączeniu",
+    "edit_not_saved": "Ostatnia zmiana nie została zapisana",
+    "action_failed": "Akcja nie powiodła się. Spróbuj ponownie.",
+    "action_time_limit": "Akcja trwała zbyt długo i została przerwana (błąd {code}).",
+    "action_failed_code": "Akcja nie powiodła się (błąd {code}). Spróbuj ponownie."
   },
   "addon_toggle": {
     "enabling": "Włączanie…",
@@ -6434,6 +6443,10 @@
     "success_enabled": "Dodatek włączony",
     "success_disabled": "Dodatek wyłączony",
     "error": "Błąd przełączenia dodatku"
+  },
+  "addon_wire_rev": {
+    "missing": "Ten dodatek zbudowano dla starszej wersji TentaFlow i nie może tu działać: nie podaje rewizji formatu danych (wymagana {expected}). Zainstaluj aktualizację dodatku.",
+    "mismatch": "Ten dodatek używa rewizji formatu danych {found}, a ten węzeł wymaga {expected}. Dodatek nie zostanie uruchomiony; zainstaluj jego wersję zgodną z tym węzłem."
   },
   "addon_uninstall": {
     "confirm_title": "Odinstaluj dodatek",
@@ -13013,10 +13026,6 @@
         "diff_now_optional": "pole „{field}” nie jest już wymagane",
         "diff_other": "Zmiany względem wersji {version} nie dotyczą listy pól ani pól wymaganych.",
         "same_as": "Tekst jest taki sam jak wersja {version}.",
-        "impact_new": "powstanie wersja {version}.",
-        "impact_check": "Najpierw serwer sprawdzi zgodność „{compat}” z wersją {version}; niezgodnej wersji nie doda.",
-        "impact_topics": "{n|Topik|Topiki|Topiki} {topics} {n|zacznie|zaczną|zaczną} sprawdzać wiadomości według niej.",
-        "impact_no_topics": "Żaden topik jeszcze nie używa tego wzoru.",
         "button": "Dodaj wersję",
         "refused": "Nie dodano wersji {version}.",
         "refused_withdrawn": "Wzór został wycofany - nowych wersji się do niego nie dodaje.",
@@ -19542,10 +19551,26 @@
     "bad_regex": "Błędne wyrażenie regularne",
     "folded_lines": "{n} {n|linia|linie|linii}"
   },
+  "palette": {
+    "label": "Paleta poleceń",
+    "placeholder": "Szukaj ekranów, aplikacji i poleceń…",
+    "results_label": "Wyniki",
+    "results_count": "{n} {n|wynik|wyniki|wyników}",
+    "empty": "Brak wyników",
+    "loading": "Szukam…",
+    "error": "Wyszukiwanie nie powiodło się",
+    "hint_move": "wybór",
+    "hint_open": "otwórz",
+    "hint_close": "zamknij",
+    "section_navigation": "Przejdź do",
+    "section_commands": "Polecenia",
+    "section_panel_commands": "Polecenia panelu",
+    "cmd_toggle_sidebar": "Zwiń lub rozwiń pasek boczny",
+    "cmd_language": "Język: {lang}"
+  },
   "components": {
     "filter_chips_clear": "Wyczyść filtry",
     "search_placeholder": "Szukaj…",
-    "command_palette_empty": "Brak wyników",
     "addon_frame_title": "Interfejs addona: {addon}",
     "addon_frame_loading": "Ładowanie addona…",
     "addon_frame_no_source": "Brak źródła pakietu interfejsu",
@@ -21032,5 +21057,18 @@
       "vis_sees_own": "własna zasada, ustawisz ją po utworzeniu",
       "vis_title": "Jak mostek widzi dane wysyłane na zewnątrz"
     }
+  },
+  "addon_perf": {
+    "title": "Czasy akcji addonu",
+    "subtitle": "Panel deweloperski: runda akcji i pierwszy render",
+    "ack": "Runda akcji",
+    "render": "Do renderu",
+    "ack_samples": "Próbki rundy",
+    "render_samples": "Próbki renderu",
+    "pending": "Czeka na render",
+    "reset": "Wyzeruj",
+    "local": "Akcja lokalna",
+    "local_samples": "Próbki akcji lokalnych",
+    "first_interaction": "Pierwsza interakcja"
   }
 }

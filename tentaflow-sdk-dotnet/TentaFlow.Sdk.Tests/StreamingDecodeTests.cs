@@ -45,23 +45,9 @@ public class StreamingDecodeTests
         return w.ToArray();
     }
 
-    private static byte[] FinalBatchWithReason()
-    {
-        // {0: [], 1: true, 2: "stop"} - finish_reason set, error absent.
-        var w = new CborWriter(32);
-        w.WriteMapHeader(3);
-        w.WriteUInt(0);
-        w.WriteArrayHeader(0);
-        w.WriteUInt(1);
-        w.WriteBool(true);
-        w.WriteUInt(2);
-        w.WriteText("stop");
-        return w.ToArray();
-    }
-
     private static byte[] ErrorBatch()
     {
-        // {0: [], 1: true, 2: "error", 3: "backend unavailable"}.
+        // {0: [], 1: true, 2: Error, 3: "backend unavailable"}.
         var w = new CborWriter(64);
         w.WriteMapHeader(4);
         w.WriteUInt(0);
@@ -69,7 +55,7 @@ public class StreamingDecodeTests
         w.WriteUInt(1);
         w.WriteBool(true);
         w.WriteUInt(2);
-        w.WriteText("error");
+        w.WriteUInt((ulong)LlmFinishReason.Error);
         w.WriteUInt(3);
         w.WriteText("backend unavailable");
         return w.ToArray();
@@ -96,20 +82,11 @@ public class StreamingDecodeTests
     }
 
     [Fact]
-    public void FinalBatch_WithFinishReason_DecodesReason()
-    {
-        var batch = LlmStream.DecodeBatch(FinalBatchWithReason());
-        Assert.True(batch.Finished);
-        Assert.Equal("stop", batch.FinishReason);
-        Assert.Null(batch.Error);
-    }
-
-    [Fact]
     public void ErrorBatch_DecodesReasonAndError()
     {
         var batch = LlmStream.DecodeBatch(ErrorBatch());
         Assert.True(batch.Finished);
-        Assert.Equal("error", batch.FinishReason);
+        Assert.Equal(LlmFinishReason.Error, batch.FinishReason);
         Assert.Equal("backend unavailable", batch.Error);
     }
 

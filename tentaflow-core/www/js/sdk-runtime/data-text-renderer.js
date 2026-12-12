@@ -20,6 +20,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  rehostUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
 import { I18n } from '../i18n.js';
@@ -363,7 +366,7 @@ function renderText(component, ctx) {
   // declares "this text is mid-stream" instead of animating its own cursor.
   const streaming = ctx.readField(component.fields, 7);
 
-  const el = document.createElement('span');
+  const el = ctx.host ?? document.createElement('span');
   el.classList.add('tf-text');
   el.classList.add(`tf-text--style-${style}`);
   if (tone) el.classList.add(`tf-text--tone-${tone}`);
@@ -697,6 +700,7 @@ function renderCodeBlock(component, ctx) {
 
 export function registerDataTextRenderers() {
   if (!lookupComponentRenderer(TEXT_TAG)) registerComponentRenderer(TEXT_TAG, renderText);
+  if (!lookupComponentUpdater(TEXT_TAG)) registerComponentUpdater(TEXT_TAG, rehostUpdate);
   if (!lookupComponentRenderer(HEADING_TAG)) registerComponentRenderer(HEADING_TAG, renderHeading);
   if (!lookupComponentRenderer(PARAGRAPH_TAG)) registerComponentRenderer(PARAGRAPH_TAG, renderParagraph);
   if (!lookupComponentRenderer(RICH_TEXT_TAG)) registerComponentRenderer(RICH_TEXT_TAG, renderRichText);

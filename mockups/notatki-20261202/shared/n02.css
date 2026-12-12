@@ -1,0 +1,229 @@
+/* ===== File: n02.css - working editor (N02, reused by N03): toolbar states, selection bubble, slash and wiki-link menus, link and grid popovers, table handles, image frame, upload, external image, split source view, reading view ===== */
+/*
+   Builds on shared/notatki.css. Colours come from the tokens of styles.css and notatki.css only.
+   Everything that floats (bubble, typed menus, and the .tf-menu popovers built by n02.js) takes its surface from the
+   shared recipe .nt-float; this file adds layout only.
+   Everything that decorates the note without being part of it (table handles, image frame, highlights)
+   lives in .n2-ov, a layer over the prose, so the saved body stays clean.
+   Motion: opacity, transform and colour only.
+*/
+
+@keyframes n2In { from { opacity: 0; } to { opacity: 1; } }
+
+/* =============================================================================
+   1. Toolbar additions
+   ============================================================================= */
+.nt-tb-btn[aria-disabled="true"] { opacity: .36; pointer-events: none; }
+.nt-tb-btn[data-color] .icon { color: var(--_c); }
+
+/* colour menu: one row of swatches, tones of the design system only */
+.tf-menu.n2-colors { min-width: 0; }
+.n2-swatches { display: flex; gap: 2px; padding: 2px 4px 4px; }
+.tf-menu .n2-swatches button { width: 30px; height: 30px; padding: 0; justify-content: center; border-radius: 50%; }
+.n2-swatches .nt-tb-swatch { width: 16px; height: 16px; }
+.tf-menu .n2-swatches button[aria-checked="true"] { box-shadow: inset 0 0 0 2px var(--accent-1); }
+
+.tf-menu button[disabled] { opacity: .38; cursor: default; pointer-events: none; }
+
+/* =============================================================================
+   2. Selection bubble
+   ============================================================================= */
+.n2-bubble { display: flex; align-items: center; gap: 1px; padding: 4px; border-radius: var(--radius); animation: ntMenuIn var(--dur) var(--ease-emph) both; }
+.n2-bubble[hidden] { display: none; }
+.n2-bubble .n2-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border); flex-shrink: 0; }
+.n2-bubble .nt-tb-select.is-size { width: 46px; }
+/* anchor of a menu opened at the caret (slash commands "Tabela" and "Kolor tekstu") */
+.n2-pin { width: 0; pointer-events: none; }
+
+/* the selection stays painted while a popover field has the focus */
+::highlight(n2-sel) { background-color: color-mix(in srgb, var(--accent-1) 42%, transparent); }
+
+/* =============================================================================
+   3. Typed menus: "/" commands and "[[" note suggestions
+   ============================================================================= */
+.n2-list {
+  width: 312px; max-width: calc(100% - 16px); max-height: 344px; display: flex; flex-direction: column; overflow: hidden; padding: 0;
+  border-radius: var(--radius); font-size: 12px; animation: ntMenuIn var(--dur) var(--ease-emph) both;
+}
+.n2-list.is-wide { width: 420px; }
+.n2-list[hidden] { display: none; }
+.n2-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 5px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.n2-sec { padding: 6px 9px 3px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.n2-item { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 5px 9px; border-radius: 6px; color: var(--text-2); cursor: pointer; }
+.n2-item > .icon { width: 15px; height: 15px; color: var(--text-3); }
+.n2-item .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n2-item .m { flex-shrink: 0; max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); }
+.n2-item.sel { background: var(--nt-tint-strong); color: var(--text); }
+.n2-item.sel > .icon { color: var(--k-note); }
+.n2-item.is-create { color: var(--k-note); }
+.n2-item.is-create > .icon { color: var(--k-note); }
+.n2-item mark { background: transparent; color: var(--text); font-weight: 800; text-decoration: underline; text-decoration-color: var(--accent-1); text-underline-offset: 3px; }
+.n2-empty { padding: 16px 10px; text-align: center; color: var(--text-3); }
+.n2-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.n2-foot span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* =============================================================================
+   4. Link popover and table grid picker (both are .tf-menu, opened by notatki.js)
+   ============================================================================= */
+.tf-menu.n2-link { width: 328px; max-width: calc(100% - 16px); padding: 10px; }
+.n2-link .mn-label { padding: 0 0 6px; }
+.n2-field { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 9px; border: 1px solid var(--border-hover); border-radius: 7px; background: var(--bg-input); transition: border-color var(--dur-fast) var(--ease); }
+.n2-field:focus-within { border-color: var(--accent-1); }
+.n2-field .icon { width: 14px; height: 14px; color: var(--text-3); }
+.n2-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.n2-link-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.tf-menu .n2-link-acts button { width: auto; padding: 5px 10px; border: 1px solid var(--border); font-weight: 600; }
+.tf-menu .n2-link-acts button.is-primary { background: var(--accent-1); border-color: transparent; color: white; }
+.tf-menu .n2-link-acts button.is-primary:hover { background: color-mix(in srgb, var(--accent-1) 86%, white); color: white; }
+.tf-menu .n2-link-acts button[hidden] { display: none; }
+
+.tf-menu.n2-gridpop { min-width: 0; padding: 10px; overflow: hidden; }
+.n2-grid { display: grid; grid-template-columns: repeat(8, 18px); gap: 3px; cursor: pointer; }
+.n2-grid i { width: 18px; height: 18px; border: 1px solid var(--border-hover); border-radius: 4px; background: var(--bg-input); transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.n2-grid i.on { background: var(--nt-tint-strong); border-color: var(--accent-1); }
+.n2-grid i.is-head.on { background: color-mix(in srgb, var(--accent-1) 46%, transparent); }
+.n2-grid-label { margin-top: 8px; text-align: center; font-size: 12px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.n2-align { display: flex; gap: 2px; padding: 0 4px 2px; }
+.tf-menu .n2-align button { width: auto; flex: 1; justify-content: center; padding: 6px 0; }
+.tf-menu .n2-align button[aria-checked="true"] { background: var(--nt-tint-strong); color: var(--text); }
+
+/* =============================================================================
+   5. Overlay above the prose: table handles, image frame
+   ============================================================================= */
+.n2-ov { position: absolute; z-index: 4; overflow: hidden; pointer-events: none; }
+.n2-ov > * { position: absolute; }
+.n2-ov[hidden] { display: none; }
+
+.n2-tbl { pointer-events: auto; animation: n2In var(--dur-fast) var(--ease) both; }
+.n2-tbl[hidden] { display: none; }
+.n2-h {
+  position: absolute; padding: 0; border: 0; border-radius: 3px; background: var(--border-hover); cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.n2-h:hover, .n2-h[aria-expanded="true"] { background: var(--accent-1); }
+.n2-add {
+  display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--text-3); cursor: pointer; pointer-events: auto;
+  animation: n2In var(--dur-fast) var(--ease) both;
+}
+.n2-add[hidden] { display: none; }
+.n2-add span {
+  display: grid; place-items: center; width: 100%; height: 100%; border: 1px dashed var(--border-hover); border-radius: 5px; background: var(--bg-2);
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.n2-add .icon { width: 9px; height: 9px; stroke-width: 2.5; }
+.n2-add:hover span { border-color: var(--accent-1); background: var(--nt-tint); color: var(--text); }
+.n2-add.is-col { padding-left: 3px; }
+.n2-add.is-row { padding-top: 2px; }
+
+.nt-prose th[data-align="center"], .nt-prose td[data-align="center"] { text-align: center; }
+.nt-prose th[data-align="right"], .nt-prose td[data-align="right"] { text-align: right; }
+.nt-prose td, .nt-prose th { min-width: 56px; }
+
+.n2-imgsel { border: 2px solid var(--accent-1); border-radius: var(--radius); pointer-events: none; }
+.n2-imgsel[hidden], .n2-imgh[hidden], .n2-imgbadge[hidden] { display: none; }
+.n2-imgh {
+  width: 10px; height: 46px; padding: 0; border: 2px solid var(--bg); border-radius: 6px; background: var(--accent-1); cursor: ew-resize;
+  pointer-events: auto; touch-action: none; transition: background-color var(--dur-fast) var(--ease);
+}
+.n2-imgh:hover, .n2-imgh.is-active { background: var(--k-note); }
+.n2-imgbadge {
+  padding: 2px 7px; border: 1px solid var(--border-hover); border-radius: 6px; background: var(--bg-card); color: var(--text-2);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+
+/* =============================================================================
+   6. Figures: width, caption, upload in place, external address
+   ============================================================================= */
+.nt-prose .nt-figure { max-width: 100%; }
+.nt-prose .nt-figure[data-w] { margin-inline: auto; }
+.nt-prose .nt-figure-canvas { cursor: pointer; }
+.nt-prose figcaption { min-height: 18px; outline: none; cursor: text; }
+.nt-prose figcaption[contenteditable="true"]:empty::before { content: attr(data-placeholder); color: var(--text-3); opacity: .7; }
+
+.n2-img.is-uploading .nt-figure-canvas { position: relative; cursor: default; }
+.n2-img.is-uploading .nt-diagram { opacity: .22; }
+.n2-up {
+  position: absolute; left: 50%; top: 50%; width: min(360px, calc(100% - 28px)); transform: translate(-50%, -50%);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 4px 10px; padding: 10px 10px 10px 12px;
+  border: 1px solid var(--border-hover); border-radius: var(--radius); background: var(--bg-card); box-shadow: var(--shadow);
+  font-size: 12px; line-height: 1.4; color: var(--text-2);
+}
+.n2-up > .icon { grid-row: 1 / 3; width: 18px; height: 18px; color: var(--k-note); }
+.n2-up-name { font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n2-up-pct { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.n2-up-meta { grid-column: 2 / 4; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n2-up-cancel { grid-row: 1 / 3; grid-column: 4; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.n2-up-cancel:hover { background: var(--bg-3); color: var(--text); }
+.n2-up-cancel .icon { width: 13px; height: 13px; }
+.n2-up-bar { grid-column: 1 / -1; height: 4px; margin-top: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
+.n2-up-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent-1); transform-origin: left center; transform: scaleX(var(--p, 0)); transition: transform 360ms var(--ease); }
+
+.n2-ext-box { border: 1px dashed var(--border-hover); border-radius: var(--radius); background: var(--bg-2); overflow: hidden; }
+.n2-ext-preview { padding: 14px; border-bottom: 1px dashed var(--border-hover); background-image: radial-gradient(var(--nt-line) 1px, transparent 1px); background-size: 16px 16px; }
+.n2-ext-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px; }
+.n2-ext-ico { width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; background: var(--bg-3); color: var(--text-3); }
+.n2-ext[data-state="loaded"] .n2-ext-ico { color: var(--success); }
+.n2-ext-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.n2-ext-text b { font-size: 13px; font-weight: 700; color: var(--text); }
+.n2-ext-url { font: 500 12px var(--nt-mono); color: var(--text-2); overflow-wrap: anywhere; }
+.n2-ext-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
+.n2-ext-acts .btn { white-space: nowrap; }
+
+/* a callout cycles its kind when its badge is clicked */
+.nt-prose[contenteditable="true"] .nt-callout::before { cursor: pointer; }
+.nt-callout-title:empty::before { content: 'Tytuł'; color: var(--text-3); }
+
+/* =============================================================================
+   7. Views: split source (markdown left, visual right) and reading
+   ============================================================================= */
+.nt-editor[data-view="source"] .nt-toolbar-row { opacity: 1; pointer-events: auto; }
+.nt-editor[data-view="source"][data-readonly] .nt-toolbar-row { opacity: .38; pointer-events: none; }
+.nt-editor[data-view="source"] .nt-doc {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); overflow: hidden;
+}
+.nt-editor[data-view="source"] .nt-doc > .nt-banner { grid-area: 1 / 1 / 2 / -1; }
+.nt-editor[data-view="source"] .nt-note-head { grid-area: 2 / 1 / 3 / -1; }
+.nt-editor[data-view="source"] .nt-toolbar { grid-area: 3 / 1 / 4 / -1; position: static; }
+.nt-editor[data-view="source"] .nt-source,
+.nt-editor[data-view="source"] .nt-prose {
+  display: block; grid-row: 4; width: auto; min-height: 0; margin: 0; padding: 0 28px 80px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+}
+.nt-editor[data-view="source"] .nt-source { grid-column: 1; position: relative; border-right: 1px solid var(--border); background: var(--bg-2); }
+.nt-editor[data-view="source"] .nt-prose { grid-column: 2; }
+.nt-editor[data-view="source"] .nt-source::before,
+.nt-editor[data-view="source"] .nt-prose::before {
+  position: sticky; top: 0; z-index: 2; display: block; margin: 0 -28px 12px; padding: 8px 28px 7px; border-bottom: 1px solid var(--nt-line);
+  font: 800 10px/1.4 'Manrope', system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); white-space: nowrap;
+}
+.nt-editor[data-view="source"] .nt-source::before { content: 'Źródło markdown'; background: var(--bg-2); }
+.nt-editor[data-view="source"] .nt-prose::before { content: 'Podgląd wizualny'; background: var(--bg); }
+.nt-source .n2-src { display: block; margin: 0 -12px; padding: 1px 10px; border-left: 2px solid transparent; border-radius: 0 5px 5px 0; cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.nt-source .n2-src:hover { background: var(--nt-hover); }
+.nt-source .n2-src.is-active { border-left-color: var(--accent-1); background: var(--nt-tint); color: var(--text); }
+
+@container ntwork (max-width: 719px) {
+  .nt-editor[data-view="source"] .nt-doc { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 2fr) minmax(0, 3fr); }
+  .nt-editor[data-view="source"] .nt-source { grid-row: 4; border-right: 0; border-bottom: 1px solid var(--border); }
+  .nt-editor[data-view="source"] .nt-prose { grid-column: 1; grid-row: 5; }
+  .nt-editor[data-view="source"] .nt-source, .nt-editor[data-view="source"] .nt-prose { padding: 0 16px 40px; }
+  .nt-editor[data-view="source"] .nt-source::before, .nt-editor[data-view="source"] .nt-prose::before { margin-inline: -16px; padding-inline: 16px; }
+  .nt-editor[data-view="source"] .nt-meta { display: none; }
+  .nt-editor[data-view="source"] .nt-note-head { padding-top: 12px; }
+  .n2-list, .n2-list.is-wide { width: 300px; }
+}
+
+.nt-editor[data-view="read"] .nt-prose { line-height: 1.9; }
+.nt-editor[data-view="read"] .nt-prose > * + * { margin-top: 16px; }
+.nt-editor[data-view="read"] .nt-prose h1 + *, .nt-editor[data-view="read"] .nt-prose h2 + *, .nt-editor[data-view="read"] .nt-prose h3 + * { margin-top: 10px; }
+.nt-editor[data-view="read"] .nt-prose .nt-figure-canvas, .nt-editor[data-view="read"] .nt-prose figcaption { cursor: default; }
+.nt-editor[data-view="read"] .n2-ov { display: none; }
+
+/* =============================================================================
+   8. Reduced motion
+   ============================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .n2-bubble, .n2-list, .n2-tbl, .n2-add { animation: none !important; }
+  .n2-up-bar i { transition: none; }
+}

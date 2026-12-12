@@ -2079,6 +2079,8 @@
     "registries": "Registros",
     "catalog": "Catálogo de servicios",
     "logout": "Cerrar sesión",
+    "sidebar_collapse": "Contraer barra lateral",
+    "sidebar_expand": "Expandir barra lateral",
     "addons": "Addons",
     "users": "Usuarios",
     "access_keys": "Acceso y claves API",
@@ -4271,6 +4273,7 @@
       "node_status_ready": "Nodos listos",
       "node_status_unsupported": "Nodos no compatibles",
       "node_status_init_error": "Nodos con error",
+      "node_status_wire_rev_refused": "Nodos que rechazan esta compilación del complemento",
       "node_status_unknown": "Nodos desconocidos",
       "instances_count": "{n} {n|instancia|instancias}"
     },
@@ -4456,7 +4459,13 @@
     "quick_added_toast": "«{host}» añadido a la lista de permitidos"
   },
   "addon": {
-    "disabled": "Desactivado"
+    "disabled": "Desactivado",
+    "action_not_sent": "El panel se está reconectando - la acción no se envió.",
+    "edit_held": "No guardado - se enviará cuando vuelva la conexión",
+    "edit_not_saved": "El último cambio no se guardó",
+    "action_failed": "La acción ha fallado. Inténtalo de nuevo.",
+    "action_time_limit": "La acción tardó demasiado y se detuvo (error {code}).",
+    "action_failed_code": "La acción ha fallado (error {code}). Inténtalo de nuevo."
   },
   "addon_toggle": {
     "enabling": "Activando…",
@@ -4464,6 +4473,10 @@
     "success_enabled": "Complemento activado",
     "success_disabled": "Complemento desactivado",
     "error": "No se pudo cambiar el estado del complemento"
+  },
+  "addon_wire_rev": {
+    "missing": "Este complemento se creó para una versión anterior de TentaFlow y no puede ejecutarse aquí: no declara su revisión de formato (se requiere {expected}). Instale una actualización del complemento.",
+    "mismatch": "Este complemento usa la revisión de formato {found}, pero este nodo requiere {expected}. No se iniciará; instale una versión del complemento creada para este nodo."
   },
   "addon_uninstall": {
     "confirm_title": "Desinstalar complemento",
@@ -13013,10 +13026,6 @@
         "diff_now_optional": "el campo «{field}» ya no es obligatorio",
         "diff_other": "Los cambios respecto a la versión {version} no afectan a la lista de campos ni a los obligatorios.",
         "same_as": "El texto es igual que la versión {version}.",
-        "impact_new": "se crea la versión {version}.",
-        "impact_check": "Primero el servidor comprueba la compatibilidad «{compat}» con la versión {version}; no añade una versión incompatible.",
-        "impact_topics": "{n|El topic|Los topics} {topics} {n|empieza|empiezan} a comprobar los mensajes con ella.",
-        "impact_no_topics": "Ningún topic usa todavía este patrón.",
         "button": "Añadir versión",
         "refused": "No se añadió la versión {version}.",
         "refused_withdrawn": "El patrón se retiró: no se le añaden versiones nuevas.",
@@ -19542,10 +19551,26 @@
     "bad_regex": "Expresión regular no válida",
     "folded_lines": "{n} {n|línea|líneas}"
   },
+  "palette": {
+    "label": "Paleta de comandos",
+    "placeholder": "Buscar pantallas, aplicaciones y comandos…",
+    "results_label": "Resultados",
+    "results_count": "{n} {n|resultado|resultados}",
+    "empty": "Sin resultados",
+    "loading": "Buscando…",
+    "error": "La búsqueda ha fallado",
+    "hint_move": "mover",
+    "hint_open": "abrir",
+    "hint_close": "cerrar",
+    "section_navigation": "Ir a",
+    "section_commands": "Comandos",
+    "section_panel_commands": "Comandos del panel",
+    "cmd_toggle_sidebar": "Contraer o expandir la barra lateral",
+    "cmd_language": "Idioma: {lang}"
+  },
   "components": {
     "filter_chips_clear": "Borrar filtros",
     "search_placeholder": "Buscar…",
-    "command_palette_empty": "Sin resultados",
     "addon_frame_title": "Interfaz del addon: {addon}",
     "addon_frame_loading": "Cargando addon…",
     "addon_frame_no_source": "Falta el origen del paquete de interfaz",
@@ -21032,5 +21057,18 @@
       "vis_sees_own": "regla propia, se define tras crearlo",
       "vis_title": "Cómo ve el puente los datos enviados al exterior"
     }
+  },
+  "addon_perf": {
+    "title": "Tiempos de acciones del complemento",
+    "subtitle": "Panel de desarrollo: ida y vuelta de la acción y primer renderizado",
+    "ack": "Ida y vuelta",
+    "render": "Hasta renderizar",
+    "ack_samples": "Muestras de ida y vuelta",
+    "render_samples": "Muestras de renderizado",
+    "pending": "Esperando renderizado",
+    "reset": "Restablecer",
+    "local": "Acción local",
+    "local_samples": "Muestras de acciones locales",
+    "first_interaction": "Primera interacción"
   }
 }

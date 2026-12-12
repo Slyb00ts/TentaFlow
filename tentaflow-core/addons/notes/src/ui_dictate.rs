@@ -2,7 +2,7 @@
 // File: addons/notes/src/ui_dictate.rs
 // Purpose: Dictation mode of the note editor (mockup n04). The toolbar mic
 //          enters the mode; a floating dock (AudioCapture in the docked
-//          variant + Stopwatch + recording chip + Pauza / "Zakończ i zapisz")
+//          variant + Stopwatch + recording chip + pause / finish buttons)
 //          drives the flow. Each VAD utterance is transcribed through the
 //          notes-stt alias; the newest segment stays as a state-bound partial
 //          line, the previous one is committed into the note content (origin
@@ -12,7 +12,7 @@
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::ui_v1::{
-    self as ui, backend, bound, lit, state_path, AudioCapture, AudioCaptureMode,
+    self as ui, bound, state_path, AudioCapture, AudioCaptureMode,
     AudioCaptureVariant, BindRef, BorderColor, BorderEdges, BorderSide, Button, ButtonSize,
     ButtonVariant, Chip, ChipVariant, Cluster, Component, CornerValues, Density, Divider,
     DividerOrientation, DividerVariant, DrawerSide, EventKind, FlexAlign, FlexDirection,
@@ -24,11 +24,10 @@ use tentaflow_addon_sdk::{
     SttTranscribeOptions,
 };
 
-use crate::analysis;
 use crate::db::{self, UserCtx};
 use crate::ui::{
-    backend_params, icon, load_session, send_state_patch, store_session, text_c,
-    with_visible_bound,
+    backend, backend_params, icon, load_session, send_state_patch, store_session, t, tested,
+    text_c, tr, with_visible_bound,
 };
 
 /// Alias the dictation STT calls resolve through (owned by this addon).
@@ -44,14 +43,19 @@ const SP_D_STATUS: &str = "dictation.status";
 const SP_D_STARTED_AT: &str = "dictation.started_at";
 const SP_D_CHIP: &str = "dictation.chip";
 const SP_D_PAUSE_LABEL: &str = "dictation.pause_label";
-/// Editor meta chip „dyktowana" (mockup n04) - bound so the first committed
+/// Editor meta chip "dictated" (mockup n04) - bound so the first committed
 /// segment can reveal it without re-rendering the editor slot.
 pub(crate) const SP_ORIGIN_DICTATED: &str = "note.origin_dictated";
 
-const CHIP_RECORDING: &str = "Nagrywanie";
-const CHIP_PAUSED: &str = "Pauza";
-const LABEL_PAUSE: &str = "Pauza";
-const LABEL_RESUME: &str = "Wznów";
+// Texts the dock reads from state, resolved in the tab's language.
+const CHIP_RECORDING: &str = "notes.dictation.recording";
+const CHIP_PAUSED: &str = "notes.dictation.paused";
+const LABEL_PAUSE: &str = "notes.dictation.pause";
+const LABEL_RESUME: &str = "notes.dictation.resume";
+
+fn text_value(key: &str) -> CborValue {
+    CborValue::Text(tr(key))
+}
 
 // =============================================================================
 // Alias readiness
@@ -153,14 +157,14 @@ pub(crate) fn command_separator(command: DictationCommand) -> &'static str {
 /// Toolbar mic (mockup n01): entry point of the dictation mode. Without a
 /// bound notes-stt alias the button is disabled and wrapped in a tooltip
 /// pointing the admin at the alias configuration.
-pub(crate) fn toolbar_mic(note_id: &str, gen: i64) -> Component {
+pub(crate) fn toolbar_mic(note_id: &str) -> Component {
     let ready = stt_ready();
     let mut btn = IconButton {
         icon: icon(IconName::Mic),
         variant: ButtonVariant::Ghost,
         tone: Tone::Neutral,
         size: ButtonSize::Md,
-        aria_label: "Dyktuj notatkę".into(),
+        aria_label: tr("notes.dictation.start"),
         disabled: if ready {
             None
         } else {
@@ -174,16 +178,13 @@ pub(crate) fn toolbar_mic(note_id: &str, gen: i64) -> Component {
         btn.handlers = Some(backend_params(
             EventKind::Click,
             "dictation_start",
-            vec![
-                ("note_id", CborValue::Text(note_id.to_string())),
-                ("egen", CborValue::Text(gen.to_string())),
-            ],
+            vec![("note_id", CborValue::Text(note_id.to_string()))],
         ));
-        return btn;
+        return tested(btn, "btn-dictate");
     }
     Tooltip {
         child: btn,
-        content: lit("Skonfiguruj alias notes-stt"),
+        content: t("notes.dictation.alias_missing"),
         side: DrawerSide::Top,
         max_width_px: 260,
     }
@@ -191,14 +192,14 @@ pub(crate) fn toolbar_mic(note_id: &str, gen: i64) -> Component {
     .expect("Tooltip encode")
 }
 
-/// Meta chip „dyktowana" (mockup n04) - visibility bound so the first commit
+/// Meta chip "dictated" (mockup n04) - visibility bound so the first commit
 /// reveals it live.
 pub(crate) fn dictated_chip() -> Component {
     with_visible_bound(
         Chip {
             variant: ChipVariant::Soft,
             tone: Tone::Primary,
-            label: lit("dyktowana"),
+            label: t("notes.dictation.dictated"),
             icon: Some(icon(IconName::Mic)),
             avatar: None,
             selected: None,
@@ -217,7 +218,7 @@ pub(crate) fn partial_line() -> Component {
     let tag = Chip {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
-        label: lit("partial"),
+        label: t("notes.dictation.partial"),
         icon: None,
         avatar: None,
         selected: None,
@@ -247,8 +248,8 @@ pub(crate) fn partial_line() -> Component {
 }
 
 /// The floating dictation dock (mockup n04): mic + waveform (AudioCapture in
-/// the docked variant), ticking timer, recording chip, Pauza and the primary
-/// "Zakończ i zapisz", with the voice-command hint and a status line below.
+/// the docked variant), ticking timer, recording chip, pause and the primary
+/// finish, with the voice-command hint and a status line below.
 pub(crate) fn dock_area() -> Component {
     let capture = AudioCapture {
         action_id: "dictation_utterance".into(),
@@ -260,6 +261,9 @@ pub(crate) fn dock_area() -> Component {
         disabled: None,
         active_path: Some(state_path(SP_D_ACTIVE)),
         variant: Some(AudioCaptureVariant::Docked),
+        // The component emits the action itself, so it declares the lane the
+        // addon's handlers would.
+        lane: Some(crate::ui::action_lane("dictation_utterance")),
     }
     .into_component("dict-capture")
     .expect("AudioCapture encode");
@@ -309,11 +313,12 @@ pub(crate) fn dock_area() -> Component {
     .into_component("dict-pause")
     .expect("Button encode");
     pause_btn.handlers = Some(backend(EventKind::Click, "dictation_pause"));
+    let pause_btn = tested(pause_btn, "dict-pause");
 
     let mut finish_btn = Button {
         variant: ButtonVariant::Primary,
         tone: Tone::Primary,
-        label: lit("Zakończ i zapisz"),
+        label: t("notes.dictation.finish"),
         icon_leading: Some(icon(IconName::Check)),
         icon_trailing: None,
         size: ButtonSize::Sm,
@@ -325,6 +330,7 @@ pub(crate) fn dock_area() -> Component {
     .into_component("dict-finish")
     .expect("Button encode");
     finish_btn.handlers = Some(backend(EventKind::Click, "dictation_finish"));
+    let finish_btn = tested(finish_btn, "dict-finish");
 
     let dock = ui::Flex {
         direction: FlexDirection::Row,
@@ -364,7 +370,7 @@ pub(crate) fn dock_area() -> Component {
 
     let hint = text_c(
         "dict-hint",
-        lit("Zrób pauzę i powiedz: «nowa linia», «nowy akapit» albo «zakończ dyktowanie»"),
+        t("notes.dictation.hint"),
         TextStyle::Caption,
         Some(Tone::Muted),
     );
@@ -410,8 +416,8 @@ pub(crate) fn initial_dictation_state() -> Vec<StateEntry> {
         set(SP_D_PARTIAL_VIS, CborValue::Bool(false)),
         set(SP_D_STATUS, CborValue::Text(String::new())),
         set(SP_D_STARTED_AT, CborValue::Null),
-        set(SP_D_CHIP, CborValue::Text(CHIP_RECORDING.into())),
-        set(SP_D_PAUSE_LABEL, CborValue::Text(LABEL_PAUSE.into())),
+        set(SP_D_CHIP, CborValue::Text(String::new())),
+        set(SP_D_PAUSE_LABEL, CborValue::Text(String::new())),
         set(SP_ORIGIN_DICTATED, CborValue::Bool(false)),
     ]
 }
@@ -481,16 +487,16 @@ fn sweep_own_capture_docs() {
 pub(crate) fn action_dictation_start(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let note_id = match params.get("note_id").and_then(|v| v.as_str()) {
         Some(id) if !id.is_empty() => id.to_string(),
-        _ => return json!({"ok": false, "error": "Brak note_id"}),
+        _ => return json!({"ok": false, "error": "missing note_id"}),
     };
     if resolve_stt_model().is_none() {
-        return json!({"ok": false, "error": "Skonfiguruj alias notes-stt"});
+        return crate::ui::fail_key("notes.dictation.alias_missing");
     }
     match db::get_note(ctx, &note_id) {
         Ok(Some(n)) if n.can_write => {}
-        Ok(Some(_)) => return json!({"ok": false, "error": "Brak uprawnień do edycji tej notatki."}),
-        Ok(None) => return json!({"ok": false, "error": "Notatka nie istnieje."}),
-        Err(e) => return json!({"ok": false, "error": e}),
+        Ok(Some(_)) => return crate::ui::fail_key("notes.errors.no_write"),
+        Ok(None) => return crate::ui::fail_key("notes.errors.not_found"),
+        Err(e) => return crate::ui::fail(&e),
     }
     let mut sess = load_session();
     if sess.dictating && sess.active == note_id {
@@ -515,13 +521,13 @@ pub(crate) fn action_dictation_start(ctx: &UserCtx, params: &JsonValue) -> JsonV
         set_op(SP_D_PARTIAL_VIS, CborValue::Bool(false)),
         set_op(SP_D_STATUS, CborValue::Text(String::new())),
         set_op(SP_D_STARTED_AT, CborValue::F64(started)),
-        set_op(SP_D_CHIP, CborValue::Text(CHIP_RECORDING.into())),
-        set_op(SP_D_PAUSE_LABEL, CborValue::Text(LABEL_PAUSE.into())),
+        set_op(SP_D_CHIP, text_value(CHIP_RECORDING)),
+        set_op(SP_D_PAUSE_LABEL, text_value(LABEL_PAUSE)),
     ]);
     json!({"ok": true})
 }
 
-/// Pauza / Wznów: flips the AudioCapture active_path and freezes/resumes the
+/// Pause / resume: flips the AudioCapture active_path and freezes/resumes the
 /// stopwatch by re-basing started_at on the accumulated elapsed time.
 pub(crate) fn action_dictation_pause(_ctx: &UserCtx) -> JsonValue {
     let mut sess = load_session();
@@ -535,8 +541,8 @@ pub(crate) fn action_dictation_pause(_ctx: &UserCtx) -> JsonValue {
         let rebased = (now_ms() as i64 - sess.d_elapsed_ms).max(0) as f64;
         send_state_patch(vec![
             set_op(SP_D_ACTIVE, CborValue::Bool(true)),
-            set_op(SP_D_CHIP, CborValue::Text(CHIP_RECORDING.into())),
-            set_op(SP_D_PAUSE_LABEL, CborValue::Text(LABEL_PAUSE.into())),
+            set_op(SP_D_CHIP, text_value(CHIP_RECORDING)),
+            set_op(SP_D_PAUSE_LABEL, text_value(LABEL_PAUSE)),
             set_op(SP_D_STARTED_AT, CborValue::F64(rebased)),
         ]);
     } else {
@@ -545,8 +551,8 @@ pub(crate) fn action_dictation_pause(_ctx: &UserCtx) -> JsonValue {
         store_session(&sess);
         send_state_patch(vec![
             set_op(SP_D_ACTIVE, CborValue::Bool(false)),
-            set_op(SP_D_CHIP, CborValue::Text(CHIP_PAUSED.into())),
-            set_op(SP_D_PAUSE_LABEL, CborValue::Text(LABEL_RESUME.into())),
+            set_op(SP_D_CHIP, text_value(CHIP_PAUSED)),
+            set_op(SP_D_PAUSE_LABEL, text_value(LABEL_RESUME)),
             set_op(SP_D_STARTED_AT, CborValue::Null),
         ]);
     }
@@ -588,13 +594,13 @@ pub(crate) fn action_dictation_utterance(ctx: &UserCtx, params: &JsonValue) -> J
         .map(|v| v as u32);
 
     let Some(model) = resolve_stt_model() else {
-        patch_status("Alias notes-stt jest odpięty - dyktowanie wstrzymane.");
+        patch_status(&tr("notes.dictation.alias_lost"));
         return json!({"ok": false, "error": "notes-stt unavailable"});
     };
     let (audio, doc_mime) = match document_get(&doc_ref) {
         Ok(v) => v,
         Err(e) => {
-            patch_status("Nie udało się odczytać nagrania - spróbuj ponownie.");
+            patch_status(&tr("notes.dictation.read_failed"));
             return json!({"ok": false, "error": format!("document_get: {e:?}")});
         }
     };
@@ -613,7 +619,7 @@ pub(crate) fn action_dictation_utterance(ctx: &UserCtx, params: &JsonValue) -> J
         Err(e) => {
             // The already-dictated partial stays intact on screen and in the
             // session - only this segment is lost.
-            patch_status("Błąd transkrypcji - powtórz ostatnie zdanie.");
+            patch_status(&tr("notes.dictation.stt_failed"));
             return json!({"ok": false, "error": format!("stt_transcribe: {e:?}")});
         }
     };
@@ -642,6 +648,7 @@ fn apply_segment(
     seq: Option<i64>,
 ) -> JsonValue {
     let mut sess = load_session();
+    let before = sess.clone();
     // Re-check after the (slow) STT call: a later utterance may have finished
     // first - committing this one now would interleave stale speech.
     if let Some(seq) = seq {
@@ -658,12 +665,13 @@ fn apply_segment(
     let note = match db::get_note(ctx, &note_id) {
         Ok(Some(n)) if n.can_write => n,
         Ok(_) => {
-            patch_status("Notatka nie jest już dostępna do edycji.");
+            patch_status(&tr("notes.errors.no_write"));
             return json!({"ok": false, "error": "note not writable"});
         }
         Err(e) => {
-            patch_status("Błąd odczytu notatki.");
-            return json!({"ok": false, "error": e});
+            crate::ui::log_error(&e);
+            patch_status(&crate::ui::error_text_plain(&e));
+            return json!({"ok": false, "error": e.key()});
         }
     };
 
@@ -689,33 +697,39 @@ fn apply_segment(
         }
     }
 
-    let mut ops: Vec<PatchOp> = Vec::new();
-    if content != note.content {
-        if let Err(e) = db::commit_dictated_content(ctx, &note_id, &content) {
-            patch_status(&e);
-            return json!({"ok": false, "error": e});
-        }
-        // Fresh committed text deserves fresh analysis; the 3 s debounce
-        // batches consecutive segments, so entities show up mid-dictation
-        // without a per-utterance embed+extract cost.
-        analysis::enqueue(&note_id);
-        ops.push(set_op(
-            crate::ui::SP_CONTENT,
-            CborValue::Text(content.clone()),
-        ));
-        ops.push(set_op(
-            crate::ui::SP_CHAR_COUNT,
-            CborValue::Text(db::counter_label(&content)),
-        ));
-        ops.push(set_op(SP_ORIGIN_DICTATED, CborValue::Bool(true)));
-    }
     sess.d_partial = partial.clone();
     let finishing = command == Some(DictationCommand::Finish);
     if finishing {
         sess.dictating = false;
         sess.d_paused = false;
     }
-    store_session(&sess);
+    // The session is claimed BEFORE the note is written. Navigation reaches
+    // this on a `latest` lane: a superseded call may still write the note but
+    // not the session, so committing first would leave the partial in the
+    // session for the newer call to append a second time.
+    if !store_session(&sess) {
+        return crate::ui::superseded();
+    }
+
+    let mut ops: Vec<PatchOp> = Vec::new();
+    if content != note.content {
+        if let Err(e) = db::commit_dictated_content(ctx, &note_id, &content) {
+            // The text never reached the note: give the partial back.
+            store_session(&before);
+            crate::ui::log_error(&e);
+            patch_status(&crate::ui::error_text_plain(&e));
+            return json!({"ok": false, "error": e.key()});
+        }
+        // Stamps (so the next editor save is no conflict), collection,
+        // context panel and analysis; the analysis debounce batches
+        // consecutive segments.
+        crate::ui_workspace::after_write(ctx, &note_id, true);
+        ops.push(set_op(
+            crate::ui_workspace::SP_ED_CONTENT,
+            CborValue::Text(content.clone()),
+        ));
+        ops.push(set_op(SP_ORIGIN_DICTATED, CborValue::Bool(true)));
+    }
 
     ops.push(set_op(SP_D_PARTIAL, CborValue::Text(partial.clone())));
     ops.push(set_op(SP_D_PARTIAL_VIS, CborValue::Bool(!partial.is_empty())));
@@ -726,21 +740,19 @@ fn apply_segment(
         ops.push(set_op(SP_D_STARTED_AT, CborValue::Null));
     }
     send_state_patch(ops);
-    if finishing {
-        // The list card preview/updated-at changed; the editor slot is left
-        // untouched so the committed text stays exactly where the user sees it.
-        crate::ui::send_list(ctx);
-    }
     json!({"ok": true})
 }
 
-/// "Zakończ i zapisz": commits the remaining partial and leaves the mode.
+/// Finish: commits the remaining partial and leaves the mode.
 pub(crate) fn action_dictation_finish(ctx: &UserCtx) -> JsonValue {
     let sess = load_session();
     if !sess.dictating {
         return json!({"ok": true});
     }
     let result = apply_segment(ctx, "", Some(DictationCommand::Finish), None);
+    if result.get("superseded").is_some() {
+        return result;
+    }
     if result.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         // The commit failed (e.g. write access revoked) - still leave the
         // mode instead of trapping the user in a broken dock.

@@ -1,7 +1,7 @@
 [addon]
 id = "translator"
 name = "Tłumacz"
-version = "1.0.0"
+version = "1.0.4"
 description = "Lokalny tłumacz: tryb tekstowy ze streamingiem tłumaczenia token-po-tokenie oraz tryb napisów na żywo (mowa → transkrypcja → tłumaczenie) czytanych na własnym ekranie. W pełni lokalny, zero danych na zewnątrz."
 category = "productivity"
 keywords = ["translator", "tłumacz", "translation", "subtitles", "napisy", "stt", "llm"]

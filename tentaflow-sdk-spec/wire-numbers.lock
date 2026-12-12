@@ -1,0 +1,1696 @@
+# =============================================================================
+# File: wire-numbers.lock - wire numbers of the addon protocol, append-only
+# Purpose: every line pins one number for good: `Type.Variant = n` for
+# `wire_enum!` variants and union discriminants (key 0), and
+# `Type.Variant.field = key` for union fields (keys from 1). Checked by
+# `wire_numbers_are_append_only` (src/protocol/ui/schema/wire_lock.rs). A new
+# variant or field takes the next free number and its line is appended; a
+# removed one keeps its line with ` reserved` appended. Never edit or reuse a
+# number.
+# =============================================================================
+
+ResumeMode.Replay = 0
+ResumeMode.Snapshot = 1
+
+SessionEndCode.UserInitiated = 0
+SessionEndCode.ServerShutdown = 1
+SessionEndCode.IdleTimeout = 2
+SessionEndCode.ProtocolError = 3
+SessionEndCode.AuthExpired = 4
+SessionEndCode.Replaced = 5
+
+GrantRationale.InitialAdvertise = 0
+GrantRationale.Refill = 1
+GrantRationale.Recovery = 2
+
+BackpressureSeverity.Warn = 0
+BackpressureSeverity.Critical = 1
+
+StreamKind.LlmTokenStream = 0
+StreamKind.FileUpload = 1
+StreamKind.FileDownload = 2
+StreamKind.VideoFramePreview = 3
+StreamKind.SearchResults = 4
+StreamKind.Custom = 5
+
+EventKind.Click = 0
+EventKind.DoubleClick = 1
+EventKind.LongPress = 2
+EventKind.ContextMenu = 3
+EventKind.Change = 4
+EventKind.Input = 5
+EventKind.Submit = 6
+EventKind.Reset = 7
+EventKind.Commit = 8
+EventKind.Focus = 9
+EventKind.Blur = 10
+EventKind.KeyDown = 11
+EventKind.KeyUp = 12
+EventKind.KeyPress = 13
+EventKind.SaveShortcut = 14
+EventKind.Open = 15
+EventKind.Close = 16
+EventKind.Select = 17
+EventKind.Deselect = 18
+EventKind.Dismiss = 19
+EventKind.Confirm = 20
+EventKind.Cancel = 21
+EventKind.DragStart = 22
+EventKind.DragEnd = 23
+EventKind.Drop = 24
+EventKind.Scroll = 25
+EventKind.ScrollEnd = 26
+EventKind.Resize = 27
+EventKind.Intersect = 28
+EventKind.PointerDown = 29
+EventKind.PointerUp = 30
+EventKind.PointerMove = 31
+EventKind.PointerCancel = 32
+EventKind.Wheel = 33
+EventKind.Play = 34
+EventKind.Pause = 35
+EventKind.Ended = 36
+EventKind.Loaded = 37
+EventKind.StreamError = 38
+EventKind.Fullscreen = 39
+EventKind.StreamChunk = 40
+EventKind.RowClick = 41
+EventKind.RowDoubleClick = 42
+EventKind.SelectionChange = 43
+EventKind.CellClick = 44
+EventKind.CellHover = 45
+EventKind.ItemClick = 46
+EventKind.MarkerClick = 47
+EventKind.NodeClick = 48
+EventKind.EdgeClick = 49
+EventKind.ZoomEnd = 50
+EventKind.PanEnd = 51
+EventKind.PointHover = 52
+EventKind.RangeSelect = 53
+EventKind.FilesSelected = 54
+EventKind.UploadProgress = 55
+EventKind.UploadComplete = 56
+EventKind.UploadError = 57
+EventKind.StepChange = 58
+EventKind.StepClick = 59
+EventKind.Expand = 60
+EventKind.Collapse = 61
+EventKind.Frame = 62
+EventKind.Remove = 63
+EventKind.ImageClick = 64
+EventKind.DayClick = 65
+EventKind.SlotClick = 66
+EventKind.EventClick = 67
+EventKind.EventDrop = 68
+EventKind.CellToggle = 69
+EventKind.CellChange = 70
+EventKind.BulkApply = 71
+EventKind.AddRule = 72
+EventKind.RemoveRule = 73
+EventKind.ApproveRule = 74
+EventKind.MarkRead = 75
+EventKind.FieldChange = 76
+EventKind.ScrollTop = 77
+EventKind.FilterChange = 78
+EventKind.Retry = 79
+
+ActionLane.Serial = 0
+ActionLane.Latest = 1
+ActionLane.Stream = 2
+
+IconName.Add = 0
+IconName.Alarms = 1
+IconName.Alert = 2
+IconName.Apps = 3
+IconName.Arrow = 4
+IconName.ArrowDown = 5
+IconName.ArrowLeft = 6
+IconName.ArrowOut = 7
+IconName.ArrowRight = 8
+IconName.ArrowUp = 9
+IconName.Audit = 10
+IconName.Ban = 11
+IconName.BarChart = 12
+IconName.Bell = 13
+IconName.Bolt = 14
+IconName.Brain = 15
+IconName.Branch = 16
+IconName.Cameras = 17
+IconName.Cancel = 18
+IconName.Catalog = 19
+IconName.ChartLine = 20
+IconName.Chat = 21
+IconName.Check = 22
+IconName.ChevronDown = 23
+IconName.ChevronLeft = 24
+IconName.ChevronRight = 25
+IconName.ChevronUp = 26
+IconName.Chip = 27
+IconName.Clock = 28
+IconName.ClockGlance = 29
+IconName.Close = 30
+IconName.Cloud = 31
+IconName.Cluster = 32
+IconName.Code = 33
+IconName.Collapse = 34
+IconName.Copy = 35
+IconName.Core = 36
+IconName.Cpu = 37
+IconName.Cylinder = 38
+IconName.Danger = 39
+IconName.Dashboard = 40
+IconName.Database = 41
+IconName.Delete = 42
+IconName.Desktop = 43
+IconName.Docker = 44
+IconName.Document = 45
+IconName.Download = 46
+IconName.Edit = 47
+IconName.Evidence = 48
+IconName.ExternalLink = 49
+IconName.Eye = 50
+IconName.EyeOff = 51
+IconName.Face = 52
+IconName.File = 53
+IconName.FileText = 54
+IconName.Filter = 55
+IconName.Flow = 56
+IconName.Folder = 57
+IconName.Globe = 58
+IconName.GlobeGrid = 59
+IconName.Gpu = 60
+IconName.GridRows = 61
+IconName.Grip = 62
+IconName.Help = 63
+IconName.Home = 64
+IconName.HomeSimple = 65
+IconName.Host = 66
+IconName.IfaceLan = 67
+IconName.IfaceLoop = 68
+IconName.IfaceTb = 69
+IconName.IfaceVirt = 70
+IconName.IfaceVpn = 71
+IconName.IfaceWifi = 72
+IconName.Image = 73
+IconName.Info = 74
+IconName.Key = 75
+IconName.LineChart = 76
+IconName.List = 77
+IconName.Lock = 78
+IconName.Locked = 79
+IconName.Logout = 80
+IconName.Management = 81
+IconName.Max = 82
+IconName.Meeting = 83
+IconName.Message = 84
+IconName.Mic = 85
+IconName.Min = 86
+IconName.Model = 87
+IconName.Models = 88
+IconName.More = 89
+IconName.Network = 90
+IconName.NetworkSvg = 91
+IconName.Os = 92
+IconName.Paperclip = 93
+IconName.Pause = 94
+IconName.Person = 95
+IconName.Pi = 96
+IconName.Pin = 97
+IconName.Play = 98
+IconName.Plus = 99
+IconName.Power = 100
+IconName.Profiles = 101
+IconName.Prompt = 102
+IconName.Puzzle = 103
+IconName.Question = 104
+IconName.RagDb = 105
+IconName.Ram = 106
+IconName.Record = 107
+IconName.RecordDot = 108
+IconName.Refresh = 109
+IconName.Registry = 110
+IconName.Rotate = 111
+IconName.Rules = 112
+IconName.Save = 113
+IconName.Search = 114
+IconName.Send = 115
+IconName.Services = 116
+IconName.Settings = 117
+IconName.Settings2 = 118
+IconName.Share = 119
+IconName.Shield = 120
+IconName.Sparkle = 121
+IconName.Speaker = 122
+IconName.SpeakerAlt = 123
+IconName.Star = 124
+IconName.Stop = 125
+IconName.Success = 126
+IconName.Transform = 127
+IconName.Trash = 128
+IconName.Trend = 129
+IconName.Unlock = 130
+IconName.Unlocked = 131
+IconName.User = 132
+IconName.Users = 133
+IconName.Vehicle = 134
+IconName.Video = 135
+IconName.Volume = 136
+IconName.Warning = 137
+IconName.WorkflowApp = 138
+IconName.X = 139
+IconName.Zap = 140
+IconName.Zones = 141
+
+TrendDirection.Up = 0
+TrendDirection.Down = 1
+TrendDirection.Flat = 2
+
+CloseReason.UserNavigated = 0
+CloseReason.ConnectionDropped = 1
+CloseReason.AddonUnloaded = 2
+CloseReason.ServerInitiated = 3
+
+SlotSemantics.MainContent = 0
+SlotSemantics.Modal = 1
+SlotSemantics.Drawer = 2
+SlotSemantics.Toast = 3
+SlotSemantics.SidePanel = 4
+SlotSemantics.TabPane = 5
+SlotSemantics.Popover = 6
+SlotSemantics.Custom = 7
+
+PatchRejectReason.RevisionMismatch = 0
+PatchRejectReason.PathOwnershipViolation = 1
+PatchRejectReason.PathOutOfNamespace = 2
+PatchRejectReason.TypeMismatch = 3
+PatchRejectReason.ArrayBounds = 4
+PatchRejectReason.DepthExceeded = 5
+PatchRejectReason.StructuralLimit = 6
+
+Tone.Neutral = 0
+Tone.Primary = 1
+Tone.Success = 2
+Tone.Warning = 3
+Tone.Critical = 4
+Tone.Info = 5
+Tone.Muted = 6
+
+ButtonVariant.Primary = 0
+ButtonVariant.Secondary = 1
+ButtonVariant.Tertiary = 2
+ButtonVariant.Ghost = 3
+ButtonVariant.Destructive = 4
+ButtonVariant.Link = 5
+
+BadgeVariant.Solid = 0
+BadgeVariant.Soft = 1
+BadgeVariant.Outline = 2
+BadgeVariant.Pulse = 3
+BadgeVariant.Dot = 4
+
+ChipVariant.Solid = 0
+ChipVariant.Soft = 1
+ChipVariant.Outline = 2
+ChipVariant.Removable = 3
+ChipVariant.Selectable = 4
+ChipVariant.Toggle = 5
+
+Density.Compact = 0
+Density.Default = 1
+Density.Comfortable = 2
+
+Spacing.Zero = 0
+Spacing.Xxs = 1
+Spacing.Xs = 2
+Spacing.Sm = 3
+Spacing.Md = 4
+Spacing.Lg = 5
+Spacing.Xl = 6
+Spacing.Xxl = 7
+
+TextStyle.Display = 0
+TextStyle.Title = 1
+TextStyle.H1 = 2
+TextStyle.H2 = 3
+TextStyle.H3 = 4
+TextStyle.H4 = 5
+TextStyle.BodyLg = 6
+TextStyle.Body = 7
+TextStyle.BodyStrong = 8
+TextStyle.Caption = 9
+TextStyle.CaptionStrong = 10
+TextStyle.Overline = 11
+TextStyle.Code = 12
+TextStyle.Mono = 13
+TextStyle.Quote = 14
+
+TextAlign.Start = 0
+TextAlign.Center = 1
+TextAlign.End = 2
+TextAlign.Justify = 3
+
+TextWrap.Wrap = 0
+TextWrap.Nowrap = 1
+TextWrap.Balance = 2
+TextWrap.Pretty = 3
+
+RadiusToken.None = 0
+RadiusToken.Xs = 1
+RadiusToken.Sm = 2
+RadiusToken.Md = 3
+RadiusToken.Lg = 4
+RadiusToken.Xl = 5
+RadiusToken.Pill = 6
+RadiusToken.Circle = 7
+
+ShadowToken.None = 0
+ShadowToken.Subtle = 1
+ShadowToken.Medium = 2
+ShadowToken.Elevated = 3
+ShadowToken.Floating = 4
+ShadowToken.AccentGlow = 5
+
+SplitDivider.Handle = 0
+SplitDivider.Line = 1
+SplitDivider.None = 2
+
+InputVariant.Outlined = 0
+InputVariant.Ghost = 1
+
+Breakpoint.Xs = 0
+Breakpoint.Sm = 1
+Breakpoint.Md = 2
+Breakpoint.Lg = 3
+Breakpoint.Xl = 4
+Breakpoint.Xxl = 5
+
+IconSize.Xs = 0
+IconSize.Sm = 1
+IconSize.Md = 2
+IconSize.Lg = 3
+IconSize.Xl = 4
+
+ScrollBehavior.Auto = 0
+ScrollBehavior.Smooth = 1
+ScrollBehavior.Instant = 2
+
+DrawerSide.Left = 0
+DrawerSide.Right = 1
+DrawerSide.Top = 2
+DrawerSide.Bottom = 3
+
+NavigateTarget.NewTab = 0
+NavigateTarget.SameTab = 1
+NavigateTarget.SystemBrowser = 2
+
+LiveRegion.Off = 0
+LiveRegion.Polite = 1
+LiveRegion.Assertive = 2
+
+CursorToken.Default = 0
+CursorToken.Pointer = 1
+CursorToken.Text = 2
+CursorToken.Move = 3
+CursorToken.Grab = 4
+CursorToken.Grabbing = 5
+CursorToken.NotAllowed = 6
+CursorToken.Crosshair = 7
+CursorToken.ColResize = 8
+CursorToken.RowResize = 9
+
+ColorToken.BackgroundDefault = 0
+ColorToken.BackgroundSubtle = 1
+ColorToken.BackgroundMuted = 2
+ColorToken.SurfaceDefault = 3
+ColorToken.SurfaceRaised = 4
+ColorToken.SurfaceOverlay = 5
+ColorToken.BorderDefault = 6
+ColorToken.BorderStrong = 7
+ColorToken.BorderSubtle = 8
+ColorToken.TextDefault = 9
+ColorToken.TextMuted = 10
+ColorToken.TextInverse = 11
+ColorToken.AccentPrimary = 12
+ColorToken.AccentSecondary = 13
+ColorToken.ToneNeutral = 14
+ColorToken.ToneSuccess = 15
+ColorToken.ToneWarning = 16
+ColorToken.ToneCritical = 17
+ColorToken.ToneInfo = 18
+
+BackgroundToken.None = 0
+BackgroundToken.Subtle = 1
+BackgroundToken.Muted = 2
+BackgroundToken.Accent = 3
+BackgroundToken.Inverse = 4
+
+FlexAlign.Start = 0
+FlexAlign.End = 1
+FlexAlign.Center = 2
+FlexAlign.Baseline = 3
+FlexAlign.Stretch = 4
+
+FlexJustify.Start = 0
+FlexJustify.End = 1
+FlexJustify.Center = 2
+FlexJustify.SpaceBetween = 3
+FlexJustify.SpaceAround = 4
+FlexJustify.SpaceEvenly = 5
+
+SortDirection.Asc = 0
+SortDirection.Desc = 1
+
+QueryOp.Eq = 0
+QueryOp.Ne = 1
+QueryOp.Lt = 2
+QueryOp.Lte = 3
+QueryOp.Gt = 4
+QueryOp.Gte = 5
+QueryOp.In = 6
+QueryOp.Contains = 7
+QueryOp.Prefix = 8
+
+FileUploadStatus.Queued = 0
+FileUploadStatus.Uploading = 1
+FileUploadStatus.Complete = 2
+FileUploadStatus.Error = 3
+
+StepStatus.Pending = 0
+StepStatus.Current = 1
+StepStatus.Complete = 2
+StepStatus.Error = 3
+StepStatus.Skipped = 4
+
+SheetDetent.Small = 0
+SheetDetent.Medium = 1
+SheetDetent.Large = 2
+SheetDetent.Full = 3
+
+ChartSeriesStyle.Solid = 0
+ChartSeriesStyle.Dashed = 1
+ChartSeriesStyle.Dotted = 2
+
+ChartAxisScale.Linear = 0
+ChartAxisScale.Log = 1
+ChartAxisScale.Time = 2
+ChartAxisScale.Category = 3
+
+ChartLegendPosition.Top = 0
+ChartLegendPosition.Bottom = 1
+ChartLegendPosition.Left = 2
+ChartLegendPosition.Right = 3
+ChartLegendPosition.None = 4
+
+ChartLegendAlign.Start = 0
+ChartLegendAlign.Center = 1
+ChartLegendAlign.End = 2
+
+ColumnRender.Text = 0
+ColumnRender.Number = 1
+ColumnRender.Currency = 2
+ColumnRender.Percent = 3
+ColumnRender.Bytes = 4
+ColumnRender.Date = 5
+ColumnRender.Time = 6
+ColumnRender.Datetime = 7
+ColumnRender.Relative = 8
+ColumnRender.Badge = 9
+ColumnRender.Chip = 10
+ColumnRender.Tag = 11
+ColumnRender.Avatar = 12
+ColumnRender.AvatarGroup = 13
+ColumnRender.Image = 14
+ColumnRender.Icon = 15
+ColumnRender.Stat = 16
+ColumnRender.Trend = 17
+ColumnRender.Progress = 18
+ColumnRender.Rating = 19
+ColumnRender.Actions = 20
+ColumnRender.Checkbox = 21
+ColumnRender.Boolean = 22
+ColumnRender.CustomTemplate = 23
+
+EmptyStateVariant.Default = 0
+EmptyStateVariant.Compact = 1
+EmptyStateVariant.Illustrated = 2
+
+FlexDirection.Row = 0
+FlexDirection.RowReverse = 1
+FlexDirection.Column = 2
+FlexDirection.ColumnReverse = 3
+
+FlexWrap.NoWrap = 0
+FlexWrap.Wrap = 1
+FlexWrap.WrapReverse = 2
+
+ListOrientation.Vertical = 0
+ListOrientation.Horizontal = 1
+
+SplitOrientation.Horizontal = 0
+SplitOrientation.Vertical = 1
+
+CardVariant.Filled = 0
+CardVariant.Outlined = 1
+CardVariant.Elevated = 2
+CardVariant.Ghost = 3
+
+DividerOrientation.Horizontal = 0
+DividerOrientation.Vertical = 1
+
+DividerVariant.Default = 0
+DividerVariant.Subtle = 1
+DividerVariant.Strong = 2
+DividerVariant.Dashed = 3
+
+SpacerAxis.X = 0
+SpacerAxis.Y = 1
+SpacerAxis.Both = 2
+
+TabsVariant.Default = 0
+TabsVariant.Pills = 1
+TabsVariant.Underlined = 2
+TabsVariant.Boxed = 3
+
+NavTabsVariant.Default = 0
+NavTabsVariant.Underlined = 1
+NavTabsVariant.Pills = 2
+
+AccordionMode.Single = 0
+AccordionMode.Multiple = 1
+
+BreadcrumbSeparator.Chevron = 0
+BreadcrumbSeparator.Slash = 1
+BreadcrumbSeparator.Dot = 2
+
+PaginationVariant.Compact = 0
+PaginationVariant.Full = 1
+PaginationVariant.Input = 2
+
+ScrollOrientation.Vertical = 0
+ScrollOrientation.Horizontal = 1
+ScrollOrientation.Both = 2
+
+MarkdownMark.Bold = 0
+MarkdownMark.Italic = 1
+MarkdownMark.Code = 2
+MarkdownMark.Link = 3
+
+MarkdownBlock.Heading = 0
+MarkdownBlock.List = 1
+MarkdownBlock.CodeBlock = 2
+MarkdownBlock.Blockquote = 3
+MarkdownBlock.Table = 4
+
+KvLayout.Stacked = 0
+KvLayout.Horizontal = 1
+KvLayout.Grid = 2
+
+StatSize.Sm = 0
+StatSize.Md = 1
+StatSize.Lg = 2
+
+TagSize.Xs = 0
+TagSize.Sm = 1
+TagSize.Md = 2
+
+AvatarSize.Xs = 0
+AvatarSize.Sm = 1
+AvatarSize.Md = 2
+AvatarSize.Lg = 3
+AvatarSize.Xl = 4
+
+AvatarShape.Circle = 0
+AvatarShape.Rounded = 1
+AvatarShape.Square = 2
+
+AvatarStatus.Online = 0
+AvatarStatus.Offline = 1
+AvatarStatus.Busy = 2
+AvatarStatus.Away = 3
+
+AvatarOverlap.Tight = 0
+AvatarOverlap.Default = 1
+AvatarOverlap.Loose = 2
+
+BulletListVariant.Bullet = 0
+BulletListVariant.Numbered = 1
+BulletListVariant.Check = 2
+BulletListVariant.Icon = 3
+
+TimelineOrientation.Vertical = 0
+TimelineOrientation.Horizontal = 1
+
+TableVariant.Default = 0
+TableVariant.Striped = 1
+TableVariant.Borderless = 2
+TableVariant.Compact = 3
+
+TableSelectMode.None = 0
+TableSelectMode.Single = 1
+TableSelectMode.Multi = 2
+
+TreeVariant.Default = 0
+TreeVariant.Compact = 1
+TreeVariant.WithIcons = 2
+
+EmptyCellVariant.Dash = 0
+EmptyCellVariant.EmDash = 1
+EmptyCellVariant.NA = 2
+EmptyCellVariant.None = 3
+EmptyCellVariant.Loading = 4
+
+SparklineVariant.Line = 0
+SparklineVariant.Area = 1
+SparklineVariant.Bar = 2
+
+ChartZoomMode.None = 0
+ChartZoomMode.X = 1
+ChartZoomMode.Y = 2
+ChartZoomMode.Both = 3
+
+ChartOrientation.Vertical = 0
+ChartOrientation.Horizontal = 1
+
+BarStacking.None = 0
+BarStacking.Stacked = 1
+BarStacking.Percent = 2
+
+AreaStacking.None = 0
+AreaStacking.Stacked = 1
+AreaStacking.Percent = 2
+
+PieVariant.Pie = 0
+PieVariant.Donut = 1
+
+HeatmapLegendPosition.TopRight = 0
+HeatmapLegendPosition.Bottom = 1
+HeatmapLegendPosition.None = 2
+
+GaugeVariant.Circular = 0
+GaugeVariant.Arc = 1
+GaugeVariant.Semi = 2
+
+ProgressVariant.Default = 0
+ProgressVariant.Striped = 1
+ProgressVariant.Indeterminate = 2
+
+ProgressSize.Xs = 0
+ProgressSize.Sm = 1
+ProgressSize.Md = 2
+ProgressSize.Lg = 3
+
+ProgressOrientation.Horizontal = 0
+ProgressOrientation.Vertical = 1
+
+RatingVariant.Stars = 0
+RatingVariant.Hearts = 1
+RatingVariant.Circles = 2
+RatingVariant.Numeric = 3
+
+RatingPrecision.Full = 0
+RatingPrecision.Half = 1
+RatingPrecision.Decimal = 2
+
+DiffVariant.Split = 0
+DiffVariant.Inline = 1
+DiffVariant.Unified = 2
+
+MarkdownFeature.Heading = 0
+MarkdownFeature.List = 1
+MarkdownFeature.CodeBlock = 2
+MarkdownFeature.Blockquote = 3
+MarkdownFeature.Table = 4
+MarkdownFeature.Link = 5
+MarkdownFeature.Image = 6
+MarkdownFeature.Emphasis = 7
+MarkdownFeature.Strong = 8
+MarkdownFeature.CodeInline = 9
+
+LinkTarget.SelfTarget = 0
+LinkTarget.BlankViaCommand = 1
+
+DlLayout.Stacked = 0
+DlLayout.TwoColumn = 1
+
+DayOfWeek.Sunday = 0
+DayOfWeek.Monday = 1
+
+ImageFit.Cover = 0
+ImageFit.Contain = 1
+ImageFit.Fill = 2
+ImageFit.None = 3
+
+InputType.Text = 0
+InputType.Email = 1
+InputType.Password = 2
+InputType.Url = 3
+InputType.Phone = 4
+InputType.Number = 5
+InputType.Search = 6
+
+AutocompleteHint.Off = 0
+AutocompleteHint.On = 1
+AutocompleteHint.Name = 2
+AutocompleteHint.Email = 3
+AutocompleteHint.Username = 4
+AutocompleteHint.CurrentPassword = 5
+AutocompleteHint.NewPassword = 6
+AutocompleteHint.OneTimeCode = 7
+AutocompleteHint.Tel = 8
+AutocompleteHint.Url = 9
+AutocompleteHint.StreetAddress = 10
+AutocompleteHint.PostalCode = 11
+
+InputMode.None = 0
+InputMode.Text = 1
+InputMode.Tel = 2
+InputMode.Url = 3
+InputMode.Email = 4
+InputMode.Numeric = 5
+InputMode.Decimal = 6
+InputMode.Search = 7
+
+InputSize.Sm = 0
+InputSize.Md = 1
+InputSize.Lg = 2
+
+SearchVariant.Default = 0
+SearchVariant.Subtle = 1
+SearchVariant.Prominent = 2
+
+ToggleSize.Sm = 0
+ToggleSize.Md = 1
+ToggleSize.Lg = 2
+
+TogglePosition.Leading = 0
+TogglePosition.Trailing = 1
+
+CheckboxSize.Sm = 0
+CheckboxSize.Md = 1
+CheckboxSize.Lg = 2
+
+RadioGroupOrientation.Horizontal = 0
+RadioGroupOrientation.Vertical = 1
+
+RadioCardVariant.Default = 0
+RadioCardVariant.Compact = 1
+RadioCardVariant.Feature = 2
+
+SliderRowLayout.Horizontal = 0
+SliderRowLayout.Compact = 1
+
+TimePrecision.Minute = 0
+TimePrecision.Second = 1
+
+FileCapture.User = 0
+FileCapture.Environment = 1
+
+ColorPickerVariant.Swatch = 0
+ColorPickerVariant.Wheel = 1
+ColorPickerVariant.Compact = 2
+ColorPickerVariant.TokensOnly = 3
+
+FormFieldLayout.Stacked = 0
+FormFieldLayout.Horizontal = 1
+
+FormLayout.Stacked = 0
+FormLayout.Horizontal = 1
+FormLayout.Compact = 2
+
+ButtonSize.Xs = 0
+ButtonSize.Sm = 1
+ButtonSize.Md = 2
+ButtonSize.Lg = 3
+
+ButtonGroupOrientation.Horizontal = 0
+ButtonGroupOrientation.Vertical = 1
+
+LinkUnderline.Always = 0
+LinkUnderline.Hover = 1
+LinkUnderline.Never = 2
+
+MenuPlacement.BottomStart = 0
+MenuPlacement.BottomEnd = 1
+MenuPlacement.TopStart = 2
+MenuPlacement.TopEnd = 3
+MenuPlacement.LeftStart = 4
+MenuPlacement.LeftEnd = 5
+MenuPlacement.RightStart = 6
+MenuPlacement.RightEnd = 7
+
+SegmentSize.Sm = 0
+SegmentSize.Md = 1
+SegmentSize.Lg = 2
+
+FilterChipsMode.Single = 0
+FilterChipsMode.Multi = 1
+
+FabSize.Sm = 0
+FabSize.Md = 1
+FabSize.Lg = 2
+
+FabPosition.BottomRight = 0
+FabPosition.BottomLeft = 1
+FabPosition.Inline = 2
+
+AlertVariant.Default = 0
+AlertVariant.Filled = 1
+AlertVariant.Outlined = 2
+AlertVariant.Soft = 3
+
+BannerPosition.Top = 0
+BannerPosition.Inline = 1
+
+SkeletonVariant.Text = 0
+SkeletonVariant.Circle = 1
+SkeletonVariant.Rectangle = 2
+SkeletonVariant.Card = 3
+SkeletonVariant.TableRow = 4
+
+SpinnerSize.Xs = 0
+SpinnerSize.Sm = 1
+SpinnerSize.Md = 2
+SpinnerSize.Lg = 3
+SpinnerSize.Xl = 4
+
+SpinnerVariant.Default = 0
+SpinnerVariant.Ring = 1
+SpinnerVariant.Dots = 2
+SpinnerVariant.Bars = 3
+
+ModalSize.Xs = 0
+ModalSize.Sm = 1
+ModalSize.Md = 2
+ModalSize.Lg = 3
+ModalSize.Xl = 4
+ModalSize.Fullscreen = 5
+
+DrawerSize.Xs = 0
+DrawerSize.Sm = 1
+DrawerSize.Md = 2
+DrawerSize.Lg = 3
+DrawerSize.Xl = 4
+
+PopoverPlacement.Top = 0
+PopoverPlacement.TopStart = 1
+PopoverPlacement.TopEnd = 2
+PopoverPlacement.Bottom = 3
+PopoverPlacement.BottomStart = 4
+PopoverPlacement.BottomEnd = 5
+PopoverPlacement.Left = 6
+PopoverPlacement.LeftStart = 7
+PopoverPlacement.LeftEnd = 8
+PopoverPlacement.Right = 9
+PopoverPlacement.RightStart = 10
+PopoverPlacement.RightEnd = 11
+
+GateVariant.AuthRequired = 0
+GateVariant.PermissionDenied = 1
+GateVariant.RateLimited = 2
+GateVariant.Maintenance = 3
+
+VideoControls.None = 0
+VideoControls.Minimal = 1
+VideoControls.Full = 2
+
+CameraStatus.Online = 0
+CameraStatus.Offline = 1
+CameraStatus.Buffering = 2
+CameraStatus.Error = 3
+
+TileProvider.Osm = 0
+TileProvider.Mapbox = 1
+TileProvider.TileServer = 2
+
+CodeEditorTheme.Auto = 0
+CodeEditorTheme.Light = 1
+CodeEditorTheme.Dark = 2
+
+TerminalTheme.Default = 0
+TerminalTheme.HighContrast = 1
+TerminalTheme.Dim = 2
+
+AudioControls.None = 0
+AudioControls.Minimal = 1
+AudioControls.Full = 2
+
+AudioVariant.Default = 0
+AudioVariant.Compact = 1
+AudioVariant.Waveform = 2
+
+AudioCaptureMode.PushToTalk = 0
+AudioCaptureMode.Vad = 1
+
+AudioCaptureVariant.Standalone = 0
+AudioCaptureVariant.Docked = 1
+
+FpsVariant.Minimal = 0
+FpsVariant.Detailed = 1
+
+StopwatchVariant.Seconds = 0
+StopwatchVariant.Minutes = 1
+StopwatchVariant.Hours = 2
+StopwatchVariant.Full = 3
+
+CarouselGestures.Swipe = 0
+CarouselGestures.ArrowsOnly = 1
+CarouselGestures.None = 2
+
+PdfZoomMode.FitWidth = 0
+PdfZoomMode.FitHeight = 1
+PdfZoomMode.Actual = 2
+PdfZoomMode.Custom = 3
+
+StepProgressVariant.Horizontal = 0
+StepProgressVariant.Vertical = 1
+StepProgressVariant.Compact = 2
+
+IFrameSandbox.AllowScripts = 0
+IFrameSandbox.AllowForms = 1
+IFrameSandbox.AllowPopups = 2
+IFrameSandbox.AllowModals = 3
+
+IFrameReferrerPolicy.NoReferrer = 0
+IFrameReferrerPolicy.NoReferrerWhenDowngrade = 1
+IFrameReferrerPolicy.Origin = 2
+IFrameReferrerPolicy.OriginWhenCrossOrigin = 3
+IFrameReferrerPolicy.SameOrigin = 4
+IFrameReferrerPolicy.StrictOrigin = 5
+IFrameReferrerPolicy.StrictOriginWhenCrossOrigin = 6
+IFrameReferrerPolicy.UnsafeUrl = 7
+
+BorderColor.Default = 0
+BorderColor.Hover = 1
+BorderColor.Accent = 2
+BorderColor.Success = 3
+BorderColor.Warning = 4
+BorderColor.Danger = 5
+BorderColor.Transparent = 6
+
+BorderLineStyle.Solid = 0
+BorderLineStyle.Dashed = 1
+BorderLineStyle.None = 2
+
+Overflow.Visible = 0
+Overflow.Hidden = 1
+Overflow.Auto = 2
+Overflow.Scroll = 3
+
+LogVariant.Compact = 0
+LogVariant.Default = 1
+LogVariant.Expanded = 2
+
+LogLevel.Trace = 0
+LogLevel.Debug = 1
+LogLevel.Info = 2
+LogLevel.Warn = 3
+LogLevel.Error = 4
+LogLevel.Fatal = 5
+
+GraphLayout.ForceDirected = 0
+GraphLayout.Hierarchical = 1
+GraphLayout.Radial = 2
+GraphLayout.Manual = 3
+
+BytesBase.Si = 0
+BytesBase.Binary = 1
+
+DurationStyle.Short = 0
+DurationStyle.Long = 1
+DurationStyle.Stopwatch = 2
+
+DateStyle.Short = 0
+DateStyle.Medium = 1
+DateStyle.Long = 2
+DateStyle.Full = 3
+
+TimeStyle.Short = 0
+TimeStyle.Medium = 1
+TimeStyle.Long = 2
+
+DateTimeStyle.Short = 0
+DateTimeStyle.Medium = 1
+DateTimeStyle.Long = 2
+DateTimeStyle.Full = 3
+
+# Tagged unions (`wire_union_meta!`). `PathSegment` has no numbers: a key
+# segment is a bare tstr and an index a bare uint.
+
+ResumeStatus.Fresh = 0
+ResumeStatus.Resumed = 1
+ResumeStatus.Resumed.mode = 1
+ResumeStatus.Resumed.next_msg_id = 2
+ResumeStatus.Rejected = 2
+ResumeStatus.Rejected.reason = 1
+
+RejectReason.VersionMismatch = 0
+RejectReason.VersionMismatch.supported = 1
+RejectReason.AuthRequired = 1
+RejectReason.AuthRequired.method = 1
+RejectReason.AuthInvalid = 2
+RejectReason.AuthExpired = 3
+RejectReason.OriginBlocked = 4
+RejectReason.CapabilityRequired = 5
+RejectReason.CapabilityRequired.capability = 1
+RejectReason.RateLimited = 6
+RejectReason.Maintenance = 7
+RejectReason.ServerOverloaded = 8
+
+RateLimitScope.Global = 0
+RateLimitScope.Channel = 1
+RateLimitScope.Channel.channel = 1
+RateLimitScope.Action = 2
+RateLimitScope.Action.action_id = 1
+
+ActionStatus.Ok = 0
+ActionStatus.Rejected = 1
+ActionStatus.Rejected.reason = 1
+ActionStatus.Rejected.error_code = 2
+ActionStatus.PermissionDenied = 2
+ActionStatus.PermissionDenied.required_permission = 1
+ActionStatus.RateLimited = 3
+ActionStatus.RateLimited.retry_after_ms = 1
+ActionStatus.ValidationFailed = 4
+ActionStatus.ValidationFailed.field_errors = 1
+ActionStatus.Error = 5
+ActionStatus.Error.error_code = 1
+ActionStatus.Error.message = 2
+ActionStatus.Redirected = 6
+ActionStatus.Redirected.to_action_id = 1
+ActionStatus.Redirected.params = 2
+
+BindRef.Literal = 0
+BindRef.Literal.value = 1
+BindRef.Bound = 1
+BindRef.Bound.path = 1
+BindRef.I18n = 2
+BindRef.I18n.key = 1
+BindRef.I18n.args = 2
+BindRef.CollectionCount = 3
+BindRef.CollectionCount.collection_id = 1
+BindRef.CollectionCount.conditions = 2
+BindRef.CollectionField = 4
+BindRef.CollectionField.collection_id = 1
+BindRef.CollectionField.id_path = 2
+BindRef.CollectionField.field = 3
+BindRef.Match = 5
+BindRef.Match.on = 1
+BindRef.Match.cases = 2
+BindRef.Match.otherwise = 3
+BindRef.Record = 6
+BindRef.Record.fields = 1
+
+BindSpec.Text = 0
+BindSpec.Text.path = 1
+BindSpec.Text.format = 2
+BindSpec.Attr = 1
+BindSpec.Attr.name = 1
+BindSpec.Attr.path = 2
+BindSpec.ClassToggle = 2
+BindSpec.ClassToggle.class_name = 1
+BindSpec.ClassToggle.path = 2
+BindSpec.ClassToggle.negate = 3
+BindSpec.Show = 3
+BindSpec.Show.path = 1
+BindSpec.Show.negate = 2
+BindSpec.List = 4
+BindSpec.List.path = 1
+BindSpec.List.item_template_id = 2
+BindSpec.List.key_field = 3
+BindSpec.TwoWay = 5
+BindSpec.TwoWay.path = 1
+
+FormValidator.AllRequired = 0
+FormValidator.AllRequired.field_ids = 1
+FormValidator.AnyRequired = 1
+FormValidator.AnyRequired.field_ids = 1
+FormValidator.AnyRequired.error_message = 2
+FormValidator.Match = 2
+FormValidator.Match.field_a = 1
+FormValidator.Match.field_b = 2
+FormValidator.Custom = 3
+FormValidator.Custom.id = 1
+FormValidator.Custom.params = 2
+
+FailurePolicy.Toast = 0
+FailurePolicy.RevertOptimistic = 1
+FailurePolicy.Custom = 2
+FailurePolicy.Custom.action = 1
+
+LocalAction.ShowModal = 0
+LocalAction.ShowModal.slot_id = 1
+LocalAction.HideModal = 1
+LocalAction.HideModal.slot_id = 1
+LocalAction.ToggleSlot = 2
+LocalAction.ToggleSlot.slot_id = 1
+LocalAction.SetState = 3
+LocalAction.SetState.path = 1
+LocalAction.SetState.value = 2
+LocalAction.DeleteState = 4
+LocalAction.DeleteState.path = 1
+LocalAction.Toggle = 5
+LocalAction.Toggle.path = 1
+LocalAction.Increment = 6
+LocalAction.Increment.path = 1
+LocalAction.Increment.delta = 2
+LocalAction.Navigate = 7
+LocalAction.Navigate.panel_id = 1
+LocalAction.Focus = 8
+LocalAction.Focus.component_id = 1
+LocalAction.Scroll = 9
+LocalAction.Scroll.component_id = 1
+LocalAction.Scroll.behavior = 2
+LocalAction.Copy = 10
+LocalAction.Copy.value = 1
+LocalAction.Confirm = 11
+LocalAction.Confirm.title = 1
+LocalAction.Confirm.message = 2
+LocalAction.Confirm.destructive = 3
+LocalAction.Confirm.then = 4
+LocalAction.Validate = 12
+LocalAction.Validate.field_component_id = 1
+LocalAction.Validate.rules = 2
+LocalAction.Validate.on_invalid = 3
+LocalAction.Debounce = 13
+LocalAction.Debounce.ms = 1
+LocalAction.Debounce.then = 2
+LocalAction.Sequence = 14
+LocalAction.Sequence.steps = 1
+LocalAction.Conditional = 15
+LocalAction.Conditional.when = 1
+LocalAction.Conditional.then = 2
+LocalAction.Conditional.else_branch = 3
+LocalAction.Noop = 16
+LocalAction.ListAdd = 17
+LocalAction.ListAdd.path = 1
+LocalAction.ListAdd.value = 2
+LocalAction.ListAdd.max_len = 3
+LocalAction.ListAdd.select_path = 4
+LocalAction.ListRemove = 18
+LocalAction.ListRemove.path = 1
+LocalAction.ListRemove.value = 2
+LocalAction.ListRemove.select_path = 3
+LocalAction.ListMove = 19
+LocalAction.ListMove.path = 1
+LocalAction.ListMove.value = 2
+LocalAction.ListMove.delta = 3
+LocalAction.FlushDebounce = 20
+
+Handler.Local = 0
+Handler.Local.action = 1
+Handler.Backend = 1
+Handler.Backend.action_id = 1
+Handler.Backend.params = 2
+Handler.Backend.optimistic = 3
+Handler.Backend.on_failure = 4
+Handler.Backend.lane = 5
+Handler.Backend.include_state = 6
+Handler.Both = 2
+Handler.Both.action_id = 1
+Handler.Both.params = 2
+Handler.Both.optimistic = 3
+Handler.Both.on_failure = 4
+Handler.Both.lane = 5
+Handler.Both.include_state = 6
+
+IconRef.Named = 0
+IconRef.Named.name = 1
+IconRef.Named.size = 2
+IconRef.Named.tone = 3
+IconRef.Asset = 1
+IconRef.Asset.ref_ = 1
+IconRef.Asset.size_px = 2
+IconRef.Asset.alt = 3
+
+AvatarRef.Image = 0
+AvatarRef.Image.ref_ = 1
+AvatarRef.Initials = 1
+AvatarRef.Initials.initials = 1
+AvatarRef.Icon = 2
+AvatarRef.Icon.icon = 1
+
+SelectValue.Text = 0
+SelectValue.Text.value = 1
+SelectValue.UInt = 1
+SelectValue.UInt.value = 1
+SelectValue.Int = 2
+SelectValue.Int.value = 1
+SelectValue.Bool = 3
+SelectValue.Bool.value = 1
+
+DimensionToken.Auto = 0
+DimensionToken.Full = 1
+DimensionToken.FitContent = 2
+DimensionToken.Px = 3
+DimensionToken.Px.value = 1
+DimensionToken.Vh = 4
+DimensionToken.Vh.value = 1
+DimensionToken.Vw = 5
+DimensionToken.Vw.value = 1
+DimensionToken.Fr = 6
+DimensionToken.Fr.value = 1
+DimensionToken.Percent = 7
+DimensionToken.Percent.value = 1
+DimensionToken.Spacing = 8
+DimensionToken.Spacing.value = 1
+
+AspectRatio.R1To1 = 0
+AspectRatio.R16To9 = 1
+AspectRatio.R4To3 = 2
+AspectRatio.R21To9 = 3
+AspectRatio.R3To2 = 4
+AspectRatio.R2To1 = 5
+AspectRatio.R9To16 = 6
+AspectRatio.R3To4 = 7
+AspectRatio.Custom = 8
+AspectRatio.Custom.ratio = 1
+
+TableColumnWidth.Auto = 0
+TableColumnWidth.MinContent = 1
+TableColumnWidth.MaxContent = 2
+TableColumnWidth.Px = 3
+TableColumnWidth.Px.value = 1
+TableColumnWidth.Fr = 4
+TableColumnWidth.Fr.value = 1
+
+HeatmapScale.Linear = 0
+HeatmapScale.Linear.min = 1
+HeatmapScale.Linear.max = 2
+HeatmapScale.Linear.color_from = 3
+HeatmapScale.Linear.color_to = 4
+HeatmapScale.Logarithmic = 1
+HeatmapScale.Logarithmic.min = 1
+HeatmapScale.Logarithmic.max = 2
+HeatmapScale.Logarithmic.base = 3
+HeatmapScale.Categorical = 2
+HeatmapScale.Categorical.buckets = 1
+
+DatePresetResolve.Today = 0
+DatePresetResolve.Yesterday = 1
+DatePresetResolve.Last7Days = 2
+DatePresetResolve.Last30Days = 3
+DatePresetResolve.ThisMonth = 4
+DatePresetResolve.LastMonth = 5
+DatePresetResolve.Custom = 6
+DatePresetResolve.Custom.offset_days = 1
+
+BorderToken.None = 0
+BorderToken.Hairline = 1
+BorderToken.Thin = 2
+BorderToken.Strong = 3
+BorderToken.Accent = 4
+BorderToken.Accent.tone = 1
+
+SpaceValue.Token = 0
+SpaceValue.Token.value = 1
+SpaceValue.Px = 1
+SpaceValue.Px.value = 1
+
+RadiusValue.Token = 0
+RadiusValue.Token.value = 1
+RadiusValue.Px = 1
+RadiusValue.Px.value = 1
+
+ContainerWidth.Token = 0
+ContainerWidth.Token.value = 1
+ContainerWidth.Px = 1
+ContainerWidth.Px.value = 1
+
+SplitSize.Auto = 0
+SplitSize.Px = 1
+SplitSize.Px.value = 1
+SplitSize.Percent = 2
+SplitSize.Percent.value = 1
+
+GridCol.Auto = 0
+GridCol.Fill = 1
+GridCol.MinContent = 2
+GridCol.MaxContent = 3
+GridCol.Fr = 4
+GridCol.Fr.value = 1
+GridCol.Px = 5
+GridCol.Px.value = 1
+
+GridTrack.Equal = 0
+GridTrack.Equal.count = 1
+GridTrack.Explicit = 1
+GridTrack.Explicit.cols = 1
+
+PatchOpKind.Set = 0
+PatchOpKind.Set.value = 1
+PatchOpKind.Delete = 1
+PatchOpKind.AppendArray = 2
+PatchOpKind.AppendArray.value = 1
+PatchOpKind.PrependArray = 3
+PatchOpKind.PrependArray.value = 1
+PatchOpKind.InsertArray = 4
+PatchOpKind.InsertArray.index = 1
+PatchOpKind.InsertArray.value = 2
+PatchOpKind.RemoveArray = 5
+PatchOpKind.RemoveArray.index = 1
+PatchOpKind.MergeMap = 6
+PatchOpKind.MergeMap.value = 1
+PatchOpKind.Increment = 7
+PatchOpKind.Increment.delta = 1
+
+ValidationRule.Required = 0
+ValidationRule.MinLength = 1
+ValidationRule.MinLength.value = 1
+ValidationRule.MaxLength = 2
+ValidationRule.MaxLength.value = 1
+ValidationRule.Min = 3
+ValidationRule.Min.value = 1
+ValidationRule.Max = 4
+ValidationRule.Max.value = 1
+ValidationRule.Pattern = 5
+ValidationRule.Pattern.regex = 1
+ValidationRule.Email = 6
+ValidationRule.Url = 7
+ValidationRule.Url.schemes = 1
+ValidationRule.Iban = 8
+ValidationRule.Phone = 9
+ValidationRule.Phone.region = 1
+ValidationRule.Uuid = 10
+ValidationRule.DateRange = 11
+ValidationRule.DateRange.min = 1
+ValidationRule.DateRange.max = 2
+ValidationRule.Custom = 12
+ValidationRule.Custom.id = 1
+ValidationRule.Custom.params = 2
+
+StateCondition.IsTruthy = 0
+StateCondition.IsTruthy.path = 1
+StateCondition.IsFalsy = 1
+StateCondition.IsFalsy.path = 1
+StateCondition.Equals = 2
+StateCondition.Equals.path = 1
+StateCondition.Equals.value = 2
+StateCondition.NotEquals = 3
+StateCondition.NotEquals.path = 1
+StateCondition.NotEquals.value = 2
+
+ValueFormat.Number = 0
+ValueFormat.Number.decimals = 1
+ValueFormat.Number.thousands_sep = 2
+ValueFormat.Currency = 1
+ValueFormat.Currency.code = 1
+ValueFormat.Percent = 2
+ValueFormat.Percent.decimals = 1
+ValueFormat.Bytes = 3
+ValueFormat.Bytes.base = 1
+ValueFormat.Duration = 4
+ValueFormat.Duration.style = 1
+ValueFormat.Date = 5
+ValueFormat.Date.style = 1
+ValueFormat.Time = 6
+ValueFormat.Time.style = 1
+ValueFormat.DateTime = 7
+ValueFormat.DateTime.style = 1
+ValueFormat.Relative = 8
+ValueFormat.Plain = 9
+
+Command.ShowModal = 0
+Command.ShowModal.slot_id = 1
+Command.HideModal = 1
+Command.HideModal.slot_id = 1
+Command.ShowDrawer = 2
+Command.ShowDrawer.slot_id = 1
+Command.ShowDrawer.side = 2
+Command.HideDrawer = 3
+Command.HideDrawer.slot_id = 1
+Command.Toast = 4
+Command.Toast.tone = 1
+Command.Toast.title = 2
+Command.Toast.body = 3
+Command.Toast.duration_ms = 4
+Command.Toast.action_label = 5
+Command.Toast.action_id = 6
+Command.Navigate = 5
+Command.Navigate.panel_id = 1
+Command.Navigate.deep_link = 2
+Command.NavigateAddon = 6
+Command.NavigateAddon.addon_id = 1
+Command.NavigateAddon.panel_id = 2
+Command.NavigateExternal = 7
+Command.NavigateExternal.url = 1
+Command.NavigateExternal.target = 2
+Command.Focus = 8
+Command.Focus.component_id = 1
+Command.Scroll = 9
+Command.Scroll.component_id = 1
+Command.Scroll.behavior = 2
+Command.Copy = 10
+Command.Copy.value = 1
+Command.Download = 11
+Command.Download.signed_url_ref = 1
+Command.Download.filename = 2
+Command.SetTitle = 12
+Command.SetTitle.value = 1
+Command.Confirm = 13
+Command.Confirm.title = 1
+Command.Confirm.message = 2
+Command.Confirm.confirm_label = 3
+Command.Confirm.cancel_label = 4
+Command.Confirm.destructive = 5
+Command.Confirm.on_confirm_action = 6
+Command.Confirm.on_confirm_params = 7
+Command.ResetForm = 14
+Command.ResetForm.component_id = 1
+Command.SetFormFieldValue = 15
+Command.SetFormFieldValue.component_id = 1
+Command.SetFormFieldValue.value = 2
+Command.DismissToasts = 16
+Command.DismissToasts.tag = 1
+
+TopicSegment.Literal = 0
+TopicSegment.Literal.value = 1
+TopicSegment.Id = 1
+TopicSegment.Id.value = 1
+
+SlotDefault.Empty = 0
+SlotDefault.Loading = 1
+SlotDefault.Static = 2
+SlotDefault.Static.fragment = 1
+
+CachePolicy.None = 0
+CachePolicy.OnNavigateBack = 1
+CachePolicy.TtlSeconds = 2
+CachePolicy.TtlSeconds.value = 1
+
+SlotVisibility.Always = 0
+SlotVisibility.Hidden = 1
+SlotVisibility.Conditional = 2
+SlotVisibility.Conditional.path = 1
+
+HttpMethod.Get = 0
+HttpMethod.Post = 1
+HttpMethod.Put = 2
+HttpMethod.Delete = 3
+HttpMethod.Patch = 4
+
+LlmTask.Chat = 0
+LlmTask.Embedding = 1
+
+LlmFinishReason.Stop = 0
+LlmFinishReason.Length = 1
+LlmFinishReason.ContentFilter = 2
+LlmFinishReason.ToolCalls = 3
+LlmFinishReason.Error = 4
+
+WebReadMode.Auto = 0
+WebReadMode.Static = 1
+WebReadMode.Browser = 2
+
+WebSearchProviderKind.Searxng = 0
+WebSearchProviderKind.Brave = 1
+WebSearchProviderKind.Tavily = 2
+WebSearchProviderKind.Duckduckgo = 3
+
+WebTimeRange.Day = 0
+WebTimeRange.Week = 1
+WebTimeRange.Month = 2
+WebTimeRange.Year = 3
+
+TavilySearchDepth.Basic = 0
+TavilySearchDepth.Advanced = 1
+
+WebSearchProvider.Searxng = 0
+WebSearchProvider.Searxng.base_url = 1
+WebSearchProvider.Brave = 1
+WebSearchProvider.Brave.endpoint = 1
+WebSearchProvider.Brave.api_key = 2
+WebSearchProvider.Tavily = 2
+WebSearchProvider.Tavily.endpoint = 1
+WebSearchProvider.Tavily.api_key = 2
+WebSearchProvider.Tavily.search_depth = 3
+WebSearchProvider.Duckduckgo = 3
+WebSearchProvider.Duckduckgo.endpoint = 1
+
+WebResearchInput.Search = 0
+WebResearchInput.Search.query = 1
+WebResearchInput.Search.limit = 2
+WebResearchInput.Search.provider = 3
+WebResearchInput.Search.language = 4
+WebResearchInput.Search.time_range = 5
+WebResearchInput.ReadUrl = 1
+WebResearchInput.ReadUrl.url = 1
+WebResearchInput.ReadUrl.max_chars = 2
+WebResearchInput.ReadUrl.mode = 3
+WebResearchInput.ReadSearchResults = 2
+WebResearchInput.ReadSearchResults.query = 1
+WebResearchInput.ReadSearchResults.search_limit = 2
+WebResearchInput.ReadSearchResults.read_limit = 3
+WebResearchInput.ReadSearchResults.max_chars_per_page = 4
+WebResearchInput.ReadSearchResults.provider = 5
+WebResearchInput.ReadSearchResults.mode = 6
+
+SyncVisibilityScope.Private = 0
+SyncVisibilityScope.Own = 1
+SyncVisibilityScope.Assigned = 2
+SyncVisibilityScope.Department = 3
+SyncVisibilityScope.ManagerSubtree = 4
+SyncVisibilityScope.ExplicitShare = 5
+SyncVisibilityScope.All = 6
+
+SyncShareSubject.User = 0
+SyncShareSubject.Node = 1
+
+SyncShareAction.Read = 0
+SyncShareAction.Write = 1
+SyncShareAction.SyncReceive = 2
+SyncShareAction.Admin = 3
+
+AliasStrategy.FirstAvailable = 0
+AliasStrategy.RoundRobin = 1
+
+AliasOwnerKind.Addon = 0
+AliasOwnerKind.Manual = 1
+
+AliasGrantStatus.Pending = 0
+AliasGrantStatus.Granted = 1
+AliasGrantStatus.AutoGranted = 2
+AliasGrantStatus.Denied = 3
+
+AliasVisibility.Private = 0
+AliasVisibility.Restricted = 1
+AliasVisibility.Public = 2
+
+BusConsumeNextKind.Batch = 0
+BusConsumeNextKind.Empty = 1
+
+CameraRunStatus.Offline = 0
+CameraRunStatus.Starting = 1
+CameraRunStatus.Online = 2
+CameraRunStatus.Error = 3
+CameraRunStatus.Stopping = 4
+
+CameraAccessLevel.Owner = 0
+CameraAccessLevel.Granted = 1
+
+FlowInvocationStatus.Running = 0
+FlowInvocationStatus.Completed = 1
+FlowInvocationStatus.Failed = 2
+FlowInvocationStatus.Cancelled = 3
+
+RobotActionKind.Move = 0
+RobotActionKind.Stop = 1
+RobotActionKind.Estop = 2
+RobotActionKind.ResetEstop = 3
+RobotActionKind.RecoveryStand = 4
+RobotActionKind.StandUp = 5
+RobotActionKind.StandDown = 6
+RobotActionKind.BalanceStand = 7
+RobotActionKind.Sit = 8
+RobotActionKind.Hello = 9
+RobotActionKind.Stretch = 10
+RobotActionKind.Euler = 11
+RobotActionKind.BodyHeight = 12
+RobotActionKind.FootRaiseHeight = 13
+RobotActionKind.SpeedLevel = 14
+RobotActionKind.Pose = 15
+RobotActionKind.WiggleHips = 16
+RobotActionKind.Heart = 17
+RobotActionKind.Dance1 = 18
+RobotActionKind.Dance2 = 19
+RobotActionKind.Scrape = 20
+RobotActionKind.FrontFlip = 21
+RobotActionKind.FrontJump = 22
+RobotActionKind.FrontPounce = 23
+RobotActionKind.Status = 24
+RobotActionKind.LidarOn = 25
+RobotActionKind.LidarOff = 26
+RobotActionKind.ObstacleAvoidOn = 27
+RobotActionKind.ObstacleAvoidOff = 28
+RobotActionKind.LidarFrame = 29
+RobotActionKind.GesturesOn = 30
+RobotActionKind.GesturesOff = 31
+
+RobotRejectReason.Expired = 0
+RobotRejectReason.FutureDated = 1
+RobotRejectReason.Malformed = 2
+RobotRejectReason.MoveDurationTooLong = 3
+RobotRejectReason.PermissionDenied = 4
+RobotRejectReason.EstopActive = 5
+RobotRejectReason.UntrustedPeer = 6
+RobotRejectReason.UnknownRobot = 7
+
+ServiceKind.Llm = 0
+ServiceKind.Stt = 1
+ServiceKind.Tts = 2
+ServiceKind.Embeddings = 3
+ServiceKind.Reranker = 4
+ServiceKind.Vision = 5
+ServiceKind.ImageGen = 6
+ServiceKind.VideoGen = 7
+ServiceKind.MusicGen = 8
+ServiceKind.Model3dGen = 9
+ServiceKind.Agents = 10
+ServiceKind.Tools = 11
+ServiceKind.Training = 12
+
+ServiceStatus.Deploying = 0
+ServiceStatus.Starting = 1
+ServiceStatus.Running = 2
+ServiceStatus.Degraded = 3
+ServiceStatus.Failed = 4
+ServiceStatus.Stopped = 5
+ServiceStatus.Interrupted = 6
+
+StreamNextKind.Frame = 0
+StreamNextKind.Drop = 1
+StreamNextKind.CameraOffline = 2
+StreamNextKind.Timeout = 3
+StreamNextKind.StreamClosed = 4
+
+WebRtcPeerState.New = 0
+WebRtcPeerState.Connecting = 1
+WebRtcPeerState.Connected = 2
+WebRtcPeerState.Disconnected = 3
+WebRtcPeerState.Failed = 4
+WebRtcPeerState.Closed = 5
+
+CameraVendor.FakeFile = 0
+CameraVendor.Rtsp = 1
+CameraVendor.Onvif = 2
+CameraVendor.LocalCamera = 3
+CameraVendor.V4l2 = 4
+CameraVendor.Webrtc = 5
+CameraVendor.Mjpeg = 6
+
+RetentionClass.A = 0
+RetentionClass.B = 1
+RetentionClass.C = 2
+RetentionClass.Unclassified = 3
+
+CameraGrantLevel.Read = 0
+
+PixelFormat.Rgb24 = 0
+PixelFormat.Nv12 = 1
+NotifyLevel.Info = 0
+NotifyLevel.Success = 1
+NotifyLevel.Warning = 2
+NotifyLevel.Error = 3
+ServiceRequestInput.Prompt = 0
+ServiceRequestInput.Prompt.text = 1
+ServiceRequestInput.Body = 1
+ServiceRequestInput.Body.body = 1

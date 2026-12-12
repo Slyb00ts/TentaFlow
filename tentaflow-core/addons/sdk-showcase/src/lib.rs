@@ -8,68 +8,62 @@
 // =============================================================================
 
 mod catalog;
+mod n2;
 
 use tentaflow_addon_sdk::prelude::*;
+use tentaflow_addon_sdk::ui_v1;
 
 use tentaflow_sdk_spec::protocol::control::CborMap;
 use tentaflow_sdk_spec::protocol::ui::a11y::EventKind;
 use tentaflow_sdk_spec::protocol::ui::actions::Button;
 use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
-use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap};
+use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap, TestId};
 use tentaflow_sdk_spec::protocol::ui::data::{Heading, Text};
-use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
-use tentaflow_sdk_spec::protocol::ui::inline::NavTab;
-use tentaflow_sdk_spec::protocol::ui::layout::{NavTabs, Stack};
-use tentaflow_sdk_spec::protocol::ui::molecules::Inspector;
-use tentaflow_sdk_spec::protocol::ui::panel::PanelShell;
+use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler, LocalAction};
+use tentaflow_sdk_spec::protocol::ui::inline::{BoxStyle, TabItem};
+use tentaflow_sdk_spec::protocol::ui::layout::{Stack, Tabs};
+use tentaflow_sdk_spec::protocol::ui::panel::{PanelShell, TemplateDecl, UiDecl};
 use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
 use tentaflow_sdk_spec::protocol::ui::slot::{
     CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
 };
-use tentaflow_sdk_spec::protocol::ui::slot_msg::SlotContent;
-use tentaflow_sdk_spec::protocol::ui::state::StatePatch;
 use tentaflow_sdk_spec::protocol::ui::tokens::{
-    ButtonSize, ButtonVariant, Density, FlexAlign, NavTabsVariant, Spacing, TextStyle, Tone,
+    ButtonSize, ButtonVariant, Density, FlexAlign, Overflow, Spacing, TabsVariant, TextStyle, Tone,
 };
 use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
 use tentaflow_sdk_spec::protocol::value::Value as CborValue;
 
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn ui_render_cbor(cbor_ptr: i32, cbor_len: i32) -> i32;
-}
-
 // =============================================================================
-// Constants & mutable state
+// Constants
 // =============================================================================
 
 const ADDON_ID: &str = "sdk-showcase";
 const PANEL_ID: &str = "main";
+/// Content slot the Tabs component names. Every tab shows a template, so
+/// nothing is ever pushed into it.
 const SLOT_ID: &str = "content";
 const DEFAULT_TAB: &str = "live";
 const VECTOR_NAMESPACE: &str = "showcase";
+/// Client-owned active tab: written by the browser on a tab click, kept per
+/// tab of the browser, never by the addon.
+const UI_TAB: &str = "__ui.tab";
 
-static mut COUNTER: u64 = 0;
-static mut STATE_REVISION: u64 = 0;
-static mut PANEL_EPOCH: u64 = 1;
-static mut ACTIVE_TAB: Option<String> = None;
+/// Tabs of the main panel: (id, label). Each shows the template `tab-<id>`.
+const TABS: [(&str, &str); 9] = [
+    ("live", "Live"),
+    ("molecules", "Molecules"),
+    ("layout", "Layout"),
+    ("data", "Data"),
+    ("form", "Form"),
+    ("action", "Action"),
+    ("feedback", "Feedback"),
+    ("specialized", "Specialized"),
+    ("storage", "SQL / KV / Vector"),
+];
 
-fn panel_epoch() -> u64 {
-    unsafe { PANEL_EPOCH }
-}
-
-fn active_tab() -> String {
-    unsafe {
-        #[allow(static_mut_refs)]
-        ACTIVE_TAB.clone().unwrap_or_else(|| DEFAULT_TAB.to_string())
-    }
-}
-
-fn set_active_tab(tab: &str) {
-    unsafe {
-        ACTIVE_TAB = Some(tab.to_string());
-    }
-}
+/// Epoch a background call (tick) puts on its messages. A tick answers no
+/// tab, so the host replaces it with the epoch each recipient tab has.
+const BACKGROUND_EPOCH: u64 = 0;
 
 // =============================================================================
 // Lifecycle exports
@@ -98,46 +92,66 @@ pub extern "C" fn on_stop() -> i32 {
     0
 }
 
-/// Panel reopen handler - the host assigns a fresh epoch and resets the
-/// expected state revision to 0 on every PanelOpen, so the addon must adopt
-/// the new epoch, restart its own revision counter and re-register the shell.
+/// Panel open handler - renders the shell under the epoch of the opening tab.
+/// The epoch is used for this call only: one pooled instance serves every
+/// tab, each with its own epoch, so the panel keeps no state in the addon:
+/// the active tab is the browser's `__ui` state and the counter lives in the
+/// panel state the shell seeds. `ctx` is the canonical CBOR of the
+/// browser's `PanelOpenContext` (`ctx_len` 0 when the open came from no
+/// browser); the "n2" panel reads its collection cursors from it.
 #[no_mangle]
-pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
+pub extern "C" fn on_panel_open(
+    panel_id_ptr: i32,
+    panel_id_len: i32,
+    epoch: i64,
+    ctx_ptr: i32,
+    ctx_len: i32,
+) -> i32 {
     let panel_id = read_string(panel_id_ptr, panel_id_len);
+    if panel_id == n2::PANEL_ID {
+        let ctx = ui_v1::panel_open_context(ctx_ptr, ctx_len);
+        n2::open(epoch as u64, ctx.as_ref());
+        return 0;
+    }
     if panel_id != PANEL_ID {
         log::warn(&format!("on_panel_open: unknown panel '{}'", panel_id));
         return 0;
     }
-    unsafe {
-        PANEL_EPOCH = epoch as u64;
-        STATE_REVISION = 0;
-        COUNTER = 0;
-        ACTIVE_TAB = None;
-    }
-    send_panel_shell();
-    send_tab_content(&active_tab());
+    send_panel_shell(epoch as u64);
     0
 }
 
 #[no_mangle]
 pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
-    let event_json = read_string(event_ptr, event_len);
-    log::info(&format!("sdk-showcase on_event: {}", event_json));
-    0
+    match read_event_delivery(event_ptr, event_len) {
+        Ok(event) => {
+            log::info(&format!("sdk-showcase on_event: {}", event.event_type));
+            0
+        }
+        Err(e) => {
+            log::error(&format!("sdk-showcase on_event: {e}"));
+            1
+        }
+    }
 }
 
 /// Background service tick - increments the persisted tick counter and pushes
-/// a StatePatch so the bound Text in the Live tab updates reactively.
+/// a StatePatch so the bound Text in the Live tab updates reactively. The host
+/// delivers it to every tab of the service instance's user that has the panel
+/// open, under each tab's own epoch.
 #[no_mangle]
 pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
     let counter = read_tick_counter() + 1;
     write_tick_counter(counter);
-    send_state_patch(vec![PatchOp {
-        path: state_path("tick_counter"),
-        op: PatchOpKind::Set {
-            value: CborValue::U64(counter),
-        },
-    }]);
+    send_state_patch(
+        BACKGROUND_EPOCH,
+        vec![PatchOp {
+            path: state_path("tick_counter"),
+            op: PatchOpKind::Set {
+                value: CborValue::U64(counter),
+            },
+        }],
+    );
     0
 }
 
@@ -146,7 +160,7 @@ pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
 // =============================================================================
 
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
-/// Input JSON: {"tool": "name", "params": {...}, "user_id": ...}
+/// Input: CBOR `ToolRequest` (tool, params, user_id).
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -155,22 +169,25 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("request parse error: {}", e)});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
 
     let result = if tool_name.starts_with("ui.") {
         let action_id = tool_name.rsplit('.').next().unwrap_or("");
-        handle_ui_action(action_id, &params)
+        // The host-validated epoch of the acting tab addresses this call's
+        // messages; a pooled instance serves every tab.
+        match params.get("__panel_epoch").and_then(Value::as_u64) {
+            Some(epoch) => handle_ui_action(action_id, epoch, &params),
+            None => json!({"ok": false, "error": "UI action without __panel_epoch"}),
+        }
     } else if let Some(block_type) = tool_name.strip_prefix("block.") {
         handle_flow_block(block_type, &params)
     } else {
@@ -201,7 +218,7 @@ pub extern "C" fn on_request(
         }
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -303,7 +320,9 @@ fn run_sql_suite() -> Value {
             SqlValue::I64(1715515200),
         ],
     ) {
-        Ok(res) => json!({"ok": true, "rows_affected": res.rows_affected, "last_insert_id": res.last_insert_id}),
+        Ok(res) => {
+            json!({"ok": true, "rows_affected": res.rows_affected, "last_insert_id": res.last_insert_id})
+        }
         Err(code) => return json!({"ok": false, "stage": "insert", "abi_error": code.as_i32()}),
     };
 
@@ -354,7 +373,9 @@ fn run_sql_suite() -> Value {
         stmts.iter().map(|(q, p)| (*q, p.as_slice())).collect();
     let transaction = match sql_transaction(&stmts_ref) {
         Ok(total) => json!({"ok": true, "rows_affected_total": total}),
-        Err(code) => return json!({"ok": false, "stage": "transaction", "abi_error": code.as_i32()}),
+        Err(code) => {
+            return json!({"ok": false, "stage": "transaction", "abi_error": code.as_i32()})
+        }
     };
 
     let ddl_block = match sql_exec("DROP TABLE items", &[]) {
@@ -363,9 +384,16 @@ fn run_sql_suite() -> Value {
         Err(code) => json!({"ok": false, "unexpected_abi_error": code.as_i32()}),
     };
 
-    let all_ok = [&cleanup, &insert, &query, &query_one, &transaction, &ddl_block]
-        .iter()
-        .all(|step| step["ok"] == true);
+    let all_ok = [
+        &cleanup,
+        &insert,
+        &query,
+        &query_one,
+        &transaction,
+        &ddl_block,
+    ]
+    .iter()
+    .all(|step| step["ok"] == true);
 
     json!({
         "ok": all_ok,
@@ -434,12 +462,12 @@ fn run_vector_suite() -> Value {
 fn camera_spec(display_name: &str, url: String) -> CameraAddSpec {
     CameraAddSpec {
         display_name: display_name.to_string(),
-        vendor: "fake_file".to_string(),
+        vendor: tentaflow_sdk_spec::CameraVendor::FakeFile,
         url,
         target_fps: 30,
         analysis_fps: 10,
         resolution: None,
-        retention_class: "C".to_string(),
+        retention_class: tentaflow_sdk_spec::RetentionClass::C,
         profile: "default".to_string(),
         credentials_b64: None,
         onvif_profile_token: None,
@@ -490,8 +518,8 @@ fn run_lifecycle(params: &Value) -> Value {
     json!({
         "ok": true,
         "camera_id": camera_id,
-        "status_after_add": added.status,
-        "health_status": health.status,
+        "status_after_add": added.status.as_str(),
+        "health_status": health.status.as_str(),
         "snapshot_ok": snap_ok,
         "snapshot_len": snap_len,
         "snapshot_width": snap_width,
@@ -635,8 +663,14 @@ fn run_bus_next(params: &Value) -> Value {
     let Some(consumer_id) = params.get("consumer_id").and_then(|v| v.as_str()) else {
         return json!({"ok": false, "error": "missing consumer_id"});
     };
-    let max_records = params.get("max_records").and_then(|v| v.as_u64()).unwrap_or(1000) as u32;
-    let timeout_ms = params.get("timeout_ms").and_then(|v| v.as_u64()).unwrap_or(1000) as u32;
+    let max_records = params
+        .get("max_records")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1000) as u32;
+    let timeout_ms = params
+        .get("timeout_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1000) as u32;
 
     match bus_consume_next(consumer_id, max_records, timeout_ms) {
         Ok(records) => {
@@ -755,7 +789,11 @@ fn run_recording_lifecycle(params: &Value) -> Value {
         }
     };
 
-    let snap = match recording_save_snapshot(&camera_id, &frame_ref, Some("C")) {
+    let snap = match recording_save_snapshot(
+        &camera_id,
+        &frame_ref,
+        Some(tentaflow_sdk_spec::RetentionClass::C),
+    ) {
         Ok(v) => v,
         Err(e) => {
             let _ = camera_remove(&camera_id);
@@ -807,7 +845,11 @@ fn run_recording_save_segment(params: &Value) -> Value {
     };
     let camera_id = added.camera_id.clone();
 
-    let seg = match recording_save_segment(&camera_id, 1, Some("C")) {
+    let seg = match recording_save_segment(
+        &camera_id,
+        1,
+        Some(tentaflow_sdk_spec::RetentionClass::C),
+    ) {
         Ok(v) => v,
         Err(e) => {
             let _ = camera_remove(&camera_id);
@@ -901,38 +943,34 @@ fn handle_flow_block(block_type: &str, params: &Value) -> Value {
 // UI actions
 // =============================================================================
 
-fn handle_ui_action(action_id: &str, params: &Value) -> Value {
+fn handle_ui_action(action_id: &str, epoch: u64, params: &Value) -> Value {
+    if action_id.starts_with("n2-") {
+        return n2::handle_action(action_id, epoch, params);
+    }
     match action_id {
         "increment" => {
-            let counter = unsafe {
-                COUNTER += 1;
-                COUNTER
-            };
-            send_state_patch(vec![PatchOp {
-                path: state_path("counter"),
-                op: PatchOpKind::Set {
-                    value: CborValue::U64(counter),
-                },
-            }]);
-            json!({"ok": true, "counter": counter})
-        }
-        "panel-navigate" => {
-            let tab = params
-                .get("item_id")
-                .or_else(|| params.get("panel_id"))
-                .or_else(|| params.get("id"))
-                .and_then(|v| v.as_str())
-                .unwrap_or(DEFAULT_TAB)
-                .to_string();
-            set_active_tab(&tab);
-            send_tab_content(&tab);
-            json!({"ok": true, "tab": tab})
+            // The panel holds the value (seeded by the shell, so a reopen
+            // starts at 0 again); every tab counts its own clicks.
+            send_state_patch(
+                epoch,
+                vec![PatchOp {
+                    path: state_path("counter"),
+                    op: PatchOpKind::Increment { delta: 1 },
+                }],
+            );
+            json!({"ok": true})
         }
         "refresh" => {
-            let tab = active_tab();
-            send_tab_content(&tab);
-            notify_with_level("SDK Showcase", "Panel refreshed", "info");
-            let _ = publish_event("showcase.refresh", json!({"addon": ADDON_ID, "tab": tab}));
+            // `include_state` delivers the browser's active tab by its dotted path.
+            let tab = params
+                .get(UI_TAB)
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_TAB)
+                .to_string();
+            let _ = notify_with_level("SDK Showcase", "Panel refreshed", NotifyLevel::Info);
+            if let Ok(payload) = json_to_value(&json!({"addon": ADDON_ID, "tab": tab})) {
+                let _ = publish_event("showcase.refresh", payload);
+            }
             json!({"ok": true})
         }
         "run-kv-demo" => {
@@ -949,7 +987,7 @@ fn handle_ui_action(action_id: &str, params: &Value) -> Value {
             } else {
                 format!("KV round-trip FAILED: {}", result["error"])
             };
-            patch_demo_result(&summary);
+            patch_demo_result(epoch, &summary);
             result
         }
         "run-sql-demo" => {
@@ -964,7 +1002,7 @@ fn handle_ui_action(action_id: &str, params: &Value) -> Value {
             } else {
                 format!("SQL suite FAILED: {}", result)
             };
-            patch_demo_result(&summary);
+            patch_demo_result(epoch, &summary);
             result
         }
         "run-vector-demo" => {
@@ -977,34 +1015,44 @@ fn handle_ui_action(action_id: &str, params: &Value) -> Value {
             } else {
                 format!("Vector suite FAILED: {}", result)
             };
-            patch_demo_result(&summary);
+            patch_demo_result(epoch, &summary);
             result
         }
         other => json!({"ok": true, "ignored": other}),
     }
 }
 
-fn patch_demo_result(text: &str) {
-    send_state_patch(vec![PatchOp {
-        path: state_path("demo_result"),
-        op: PatchOpKind::Set {
-            value: CborValue::Text(text.into()),
-        },
-    }]);
+fn patch_demo_result(epoch: u64, text: &str) {
+    send_state_patch(
+        epoch,
+        vec![PatchOp {
+            path: state_path("demo_result"),
+            op: PatchOpKind::Set {
+                value: CborValue::Text(text.into()),
+            },
+        }],
+    );
 }
 
 // =============================================================================
 // CBOR UI - panel shell, tabs, slot content
 // =============================================================================
 
-fn send_ui(payload: &UiPayload) -> i32 {
-    let mut buf = Vec::with_capacity(1024);
-    minicbor::encode(payload, &mut buf).expect("UiPayload encode");
-    unsafe { ui_render_cbor(buf.as_ptr() as i32, buf.len() as i32) }
+/// Sends one UI message; a refusal (tab closed meanwhile, call superseded by a
+/// newer one) leaves nothing to repaint, so it is logged and dropped.
+fn send_ui(payload: &UiPayload) {
+    if let Err(e) = ui_v1::render(payload) {
+        log::warn(&format!("ui message not delivered: {e}"));
+    }
 }
 
 fn state_path(key: &str) -> StatePath {
     StatePath::new(vec![PathSegment::Key(key.into())])
+}
+
+/// Path of a dotted name (`__ui.tab` = `["__ui", "tab"]`).
+fn state_path_dotted(dotted: &str) -> StatePath {
+    ui_v1::state_path(dotted)
 }
 
 fn lit(text: &str) -> BindRef {
@@ -1015,18 +1063,11 @@ fn bound(key: &str) -> BindRef {
     BindRef::Bound(state_path(key))
 }
 
-fn nav_tab(id: &str, label: &str) -> NavTab {
-    NavTab {
-        id: id.into(),
-        label: lit(label),
-        icon: None,
-        badge: None,
-        panel_id: None,
-        locked: false,
-    }
+fn tab_template_id(tab: &str) -> String {
+    format!("tab-{tab}")
 }
 
-fn backend_handler(event: EventKind, action_id: &str) -> (EventKind, Handler) {
+fn backend_handler(event: EventKind, action_id: &str, lane: ActionLane) -> (EventKind, Handler) {
     (
         event,
         Handler::Backend {
@@ -1034,117 +1075,112 @@ fn backend_handler(event: EventKind, action_id: &str) -> (EventKind, Handler) {
             params: CborMap(vec![]),
             optimistic: None,
             on_failure: FailurePolicy::Toast,
+            lane,
+            include_state: Vec::new(),
         },
     )
 }
 
-fn send_panel_shell() {
-    let mut nav = NavTabs {
-        items: vec![
-            nav_tab("live", "Live"),
-            nav_tab("molecules", "Molecules"),
-            nav_tab("layout", "Layout"),
-            nav_tab("data", "Data"),
-            nav_tab("form", "Form"),
-            nav_tab("action", "Action"),
-            nav_tab("feedback", "Feedback"),
-            nav_tab("specialized", "Specialized"),
-            nav_tab("storage", "SQL / KV / Vector"),
-        ],
-        active_id: bound("active_tab"),
-        variant: NavTabsVariant::Underlined,
-        scroll_overflow: true,
+fn send_panel_shell(epoch: u64) {
+    send_ui(&UiPayload::PanelShell(panel_shell(
+        epoch,
+        read_tick_counter(),
+    )));
+}
+
+/// The panel: a tab strip whose every tab shows a template rendered in the
+/// browser, so switching tabs is local and each browser tab keeps its own.
+fn panel_shell(epoch: u64, tick_counter: u64) -> PanelShell {
+    let tabs = Tabs {
+        variant: TabsVariant::Underlined,
+        items: TABS
+            .iter()
+            .map(|(id, label)| TabItem {
+                id: (*id).into(),
+                label: lit(label),
+                icon: None,
+                badge: None,
+                locked: false,
+                content_template_id: Some(tab_template_id(id)),
+            })
+            .collect(),
+        active_id: ui_v1::bound(UI_TAB),
+        content_slot: SLOT_ID.into(),
+        density: Density::Default,
     }
     .into_component("nav-tabs")
-    .expect("NavTabs encode");
-    nav.handlers = Some(HandlerMap(vec![backend_handler(
-        EventKind::Select,
-        "panel-navigate",
-    )]));
-
-    let body = Inspector {
-        title: lit("SDK Showcase"),
-        content_slot: SLOT_ID.into(),
-        actions: vec![],
-        tabs: None,
-        collapsible: false,
-    }
-    .into_component("content-host")
-    .expect("Inspector encode");
+    .expect("Tabs encode");
 
     let layout = Stack {
         gap: Spacing::Md,
         align: FlexAlign::Stretch,
-        children: vec![nav, body],
+        children: vec![tabs],
         padding: None,
         justify: None,
-        style: None,
+        // The application uses the workspace layout, which gives the panel a
+        // fixed height: the catalog scrolls inside it.
+        style: Some(BoxStyle {
+            overflow_y: Some(Overflow::Auto),
+            ..BoxStyle::default()
+        }),
         responsive: None,
     }
     .into_component("root")
     .expect("Stack encode");
 
-    let shell = PanelShell {
+    let mut templates = catalog::sample_templates();
+    templates.extend(TABS.iter().map(|(id, _)| TemplateDecl {
+        id: tab_template_id(id),
+        root: build_tab_content(id),
+    }));
+
+    let mut initial_state = vec![
+        StateEntry {
+            path: state_path("counter"),
+            value: CborValue::U64(0),
+        },
+        StateEntry {
+            path: state_path("tick_counter"),
+            value: CborValue::U64(tick_counter),
+        },
+        StateEntry {
+            path: state_path("demo_result"),
+            value: CborValue::Text("Run a demo to see results here.".into()),
+        },
+    ];
+    // The Data tab's chart samples read their points/slices/cells from
+    // `["charts", ...]`; the tab is rendered in the browser, so the data
+    // comes with the shell.
+    initial_state.extend(catalog::chart_state_entries());
+
+    PanelShell {
         addon_id: ADDON_ID.into(),
         panel_id: PANEL_ID.into(),
-        panel_epoch: panel_epoch(),
+        panel_epoch: epoch,
         layout,
         slots: vec![SlotDecl {
             id: SLOT_ID.into(),
             semantics: SlotSemantics::MainContent,
-            default_state: SlotDefault::Loading,
+            default_state: SlotDefault::Empty,
             cache_policy: CachePolicy::None,
             visibility: SlotVisibility::Always,
             max_payload_bytes: None,
         }],
-        initial_state: vec![
-            StateEntry {
-                path: state_path("counter"),
-                value: CborValue::U64(0),
-            },
-            StateEntry {
-                path: state_path("tick_counter"),
-                value: CborValue::U64(read_tick_counter()),
-            },
-            StateEntry {
-                path: state_path("active_tab"),
-                value: CborValue::Text(DEFAULT_TAB.into()),
-            },
-            StateEntry {
-                path: state_path("demo_result"),
-                value: CborValue::Text("Run a demo to see results here.".into()),
-            },
-        ],
+        initial_state,
         initial_commands: vec![],
-    };
-
-    send_ui(&UiPayload::PanelShell(shell));
-}
-
-fn send_tab_content(tab: &str) {
-    let fragment = build_tab_content(tab);
-
-    let mut state_overlay = vec![StateEntry {
-        path: state_path("active_tab"),
-        value: CborValue::Text(tab.into()),
-    }];
-    // The Data tab hosts the chart/data-viz catalog samples, which read their
-    // plotted points/slices/cells from `["charts", ...]` state paths. Seed that
-    // data alongside the fragment so the charts render real curves, not blanks.
-    if tab == "data" {
-        state_overlay.extend(catalog::chart_state_entries());
+        ui: Some(UiDecl {
+            defaults: vec![StateEntry {
+                path: state_path_dotted(UI_TAB),
+                value: CborValue::Text(DEFAULT_TAB.into()),
+            }],
+            persist: Vec::new(),
+        }),
+        templates,
+        collections: Vec::new(),
+        i18n: None,
+        shortcuts: Vec::new(),
+        palette: None,
     }
-
-    let slot_content = SlotContent {
-        addon_id: ADDON_ID.into(),
-        panel_id: PANEL_ID.into(),
-        panel_epoch: panel_epoch(),
-        slot_id: SLOT_ID.into(),
-        fragment,
-        state_overlay: Some(state_overlay),
-    };
-
-    send_ui(&UiPayload::SlotContent(slot_content));
 }
 
 fn build_tab_content(tab: &str) -> Component {
@@ -1198,12 +1234,68 @@ fn action_button(id: &str, label: &str, action_id: &str, variant: ButtonVariant)
     }
     .into_component(id)
     .expect("Button encode");
-    button.handlers = Some(HandlerMap(vec![backend_handler(EventKind::Click, action_id)]));
+    button.handlers = Some(HandlerMap(vec![backend_handler(
+        EventKind::Click,
+        action_id,
+        ActionLane::Serial,
+    )]));
     button
 }
 
-/// Live state demo - reactive counter (StatePatch on increment), background
-/// tick counter and refresh.
+/// "Refresh": notifies and publishes `showcase.refresh` naming the tab the
+/// browser shows, which only the browser knows.
+fn refresh_button() -> Component {
+    let mut button = action_button(
+        "btn-refresh",
+        "Refresh",
+        "refresh",
+        ButtonVariant::Secondary,
+    );
+    button.handlers = Some(HandlerMap(vec![(
+        EventKind::Click,
+        Handler::Backend {
+            action_id: "refresh".into(),
+            params: CborMap(vec![]),
+            optimistic: None,
+            on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: vec![state_path_dotted(UI_TAB)],
+        },
+    )]));
+    button
+}
+
+/// Opens the N2 workspace demo panel in the browser, without a round trip.
+fn open_n2_button() -> Component {
+    let mut button = Button {
+        variant: ButtonVariant::Secondary,
+        tone: Tone::Neutral,
+        label: BindRef::I18n {
+            key: "n2.open".into(),
+            args: Vec::new(),
+        },
+        icon_leading: None,
+        icon_trailing: None,
+        size: ButtonSize::Md,
+        full_width: false,
+        disabled: None,
+        loading: None,
+        density: Density::Default,
+    }
+    .into_component("btn-open-n2")
+    .expect("Button encode");
+    button.handlers = Some(HandlerMap(vec![(
+        EventKind::Click,
+        Handler::Local(LocalAction::Navigate {
+            panel_id: n2::PANEL_ID.into(),
+        }),
+    )]));
+    button.test_id = TestId::new("open-n2-demo").ok();
+    button
+}
+
+/// Live state demo - reactive counter (an Increment StatePatch per click),
+/// background tick counter and refresh.
 fn live_tab() -> Component {
     Stack {
         gap: Spacing::Md,
@@ -1217,7 +1309,8 @@ fn live_tab() -> Component {
             body_text("live-counter", bound("counter")),
             body_text("live-tick-counter", bound("tick_counter")),
             action_button("btn-increment", "Increment", "increment", ButtonVariant::Primary),
-            action_button("btn-refresh", "Refresh", "refresh", ButtonVariant::Secondary),
+            refresh_button(),
+            open_n2_button(),
         ],
         padding: Some(Spacing::Md),
         justify: None,
@@ -1237,8 +1330,18 @@ fn storage_tab() -> Component {
         children: vec![
             heading("storage-heading", "SQL / KV / Vector demos"),
             body_text("storage-result", bound("demo_result")),
-            action_button("btn-kv-demo", "Run KV round-trip", "run-kv-demo", ButtonVariant::Primary),
-            action_button("btn-sql-demo", "Run SQL suite", "run-sql-demo", ButtonVariant::Primary),
+            action_button(
+                "btn-kv-demo",
+                "Run KV round-trip",
+                "run-kv-demo",
+                ButtonVariant::Primary,
+            ),
+            action_button(
+                "btn-sql-demo",
+                "Run SQL suite",
+                "run-sql-demo",
+                ButtonVariant::Primary,
+            ),
             action_button(
                 "btn-vector-demo",
                 "Run vector suite",
@@ -1259,25 +1362,9 @@ fn storage_tab() -> Component {
 // State patches & persisted tick counter
 // =============================================================================
 
-fn send_state_patch(ops: Vec<PatchOp>) {
-    let base = unsafe { STATE_REVISION };
-    let new = base + 1;
-
-    let patch = StatePatch {
-        addon_id: ADDON_ID.into(),
-        panel_id: PANEL_ID.into(),
-        panel_epoch: panel_epoch(),
-        base_revision: base,
-        new_revision: new,
-        ops,
-    };
-
-    // The host advances its expected revision only when it accepts the patch;
-    // advancing locally on rejection would drift the counters apart forever.
-    if send_ui(&UiPayload::StatePatch(patch)) == 0 {
-        unsafe {
-            STATE_REVISION = new;
-        }
+fn send_state_patch(epoch: u64, ops: Vec<PatchOp>) {
+    if let Err(e) = ui_v1::render_state_patch(ADDON_ID, PANEL_ID, epoch, ops) {
+        log::warn(&format!("state patch not delivered: {e}"));
     }
 }
 
@@ -1293,25 +1380,57 @@ fn write_tick_counter(v: u64) {
     let _ = store_set("tick_counter", &v.to_string());
 }
 
-// =============================================================================
-// Response helper - writes the JSON response into the output buffer
-// =============================================================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tentaflow_sdk_spec::protocol::ui::walk::validate_shell;
 
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
+    /// Switching tabs needs no round trip: the strip writes the browser's
+    /// `__ui.tab`, every tab has a template, and the strip has no backend
+    /// handler that could make one tab's choice another tab's.
+    #[test]
+    fn tabs_switch_in_the_browser() {
+        let shell = panel_shell(7, 0);
+        validate_shell(&shell).expect("the shell passes Core's validation");
 
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("output buffer too small for response");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
+        let tabs =
+            Tabs::try_from_component(&layout_child(&shell, "nav-tabs")).expect("Tabs component");
+        assert_eq!(tabs.active_id, ui_v1::bound(UI_TAB));
+        assert_eq!(tabs.items.len(), TABS.len());
+        for item in &tabs.items {
+            let template = item
+                .content_template_id
+                .as_deref()
+                .expect("every tab shows a template");
+            assert!(
+                shell.templates.iter().any(|t| t.id == template),
+                "template {template} is declared"
+            );
+        }
+        assert!(layout_child(&shell, "nav-tabs").handlers.is_none());
+
+        let ui = shell.ui.as_ref().expect("__ui declaration");
+        assert_eq!(ui.defaults[0].path, state_path_dotted(UI_TAB));
+        assert_eq!(ui.defaults[0].value, CborValue::Text(DEFAULT_TAB.into()));
     }
 
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
+    /// The counter lives in the panel state: the shell seeds it and a click
+    /// increments that value, so the addon holds no count of its own.
+    #[test]
+    fn counter_starts_in_the_shell() {
+        let shell = panel_shell(1, 0);
+        assert!(shell
+            .initial_state
+            .iter()
+            .any(|e| e.path == state_path("counter") && e.value == CborValue::U64(0)));
+    }
 
-    0
+    fn layout_child(shell: &PanelShell, id: &str) -> Component {
+        Stack::try_from_component(&shell.layout)
+            .expect("Stack layout")
+            .children
+            .into_iter()
+            .find(|c| c.id == id)
+            .expect("layout child")
+    }
 }

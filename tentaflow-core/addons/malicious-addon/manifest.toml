@@ -1,7 +1,7 @@
 [addon]
 id = "malicious-addon"
 name = "Malicious Test Addon"
-version = "1.0.0"
+version = "1.0.1"
 description = "Addon that deliberately tries to break sandbox security guarantees."
 category = "test"
 keywords = ["test", "security", "sandbox", "malicious"]

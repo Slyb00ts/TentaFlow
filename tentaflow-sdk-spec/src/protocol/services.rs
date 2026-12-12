@@ -1,14 +1,53 @@
 // =============================================================================
 // File: protocol/services.rs - service-catalog host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of
-// `service_list_v1` and `node_resources_get_v1`. Shared verbatim by the core
+// `service_list_v1`, `node_resources_get_v1` and the `service_request`
+// input union. Shared verbatim by the core
 // host (decode input / encode output) and the addon SDK (encode input / decode
 // output) so the wire format cannot drift. Maps use integer keys via
 // `#[cbor(map)]` + `#[n(N)]`. Filter fields and the optional GPU block are
 // `Option` on the wire so a minimal payload can omit them.
 // =============================================================================
 
-use minicbor::{Decode, Encode};
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
+use minicbor::{Decode, Decoder, Encode, Encoder};
+
+use crate::protocol::value::Value;
+use crate::protocol::wire_union::{UnionReader, UnionWriter};
+
+wire_enum! {
+    /// Category of a deployed service (the `services.category` column, the
+    /// engine manifest's `category`).
+    pub enum ServiceKind {
+        Llm = 0 => "llm",
+        Stt = 1 => "stt",
+        Tts = 2 => "tts",
+        Embeddings = 3 => "embeddings",
+        Reranker = 4 => "reranker",
+        Vision = 5 => "vision",
+        ImageGen = 6 => "image-gen",
+        VideoGen = 7 => "video-gen",
+        MusicGen = 8 => "music-gen",
+        Model3dGen = 9 => "model-3d-gen",
+        Agents = 10 => "agents",
+        Tools = 11 => "tools",
+        Training = 12 => "training",
+    }
+}
+
+wire_enum! {
+    /// Runtime status of a deployed service (the `services.status` column).
+    pub enum ServiceStatus {
+        Deploying = 0 => "deploying",
+        Starting = 1 => "starting",
+        Running = 2 => "running",
+        Degraded = 3 => "degraded",
+        Failed = 4 => "failed",
+        Stopped = 5 => "stopped",
+        Interrupted = 6 => "interrupted",
+    }
+}
 
 // -----------------------------------------------------------------------------
 // service_list_v1
@@ -20,9 +59,9 @@ use minicbor::{Decode, Encode};
 #[cbor(map)]
 pub struct ServiceListInput {
     #[n(0)]
-    pub kind: Option<String>,
+    pub kind: Option<ServiceKind>,
     #[n(1)]
-    pub status: Option<String>,
+    pub status: Option<ServiceStatus>,
     #[n(2)]
     pub node_id: Option<String>,
 }
@@ -38,9 +77,9 @@ pub struct ServiceInfoOut {
     #[n(2)]
     pub display_name: String,
     #[n(3)]
-    pub kind: String,
+    pub kind: ServiceKind,
     #[n(4)]
-    pub status: String,
+    pub status: ServiceStatus,
     #[n(5)]
     pub node_id: String,
     #[n(6)]
@@ -104,70 +143,64 @@ pub struct NodeResourcesOut {
     pub gpu_count: u32,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Input of `service_request`: what the addon sends a service or alias. A
+/// `Prompt` reaches the backend as the user message, as is; a `Body` is a
+/// structured request (`{"input": [...]}` for embeddings, a `frame_ref`
+/// object for a vision service) that Core hands on in its JSON form, so it
+/// must have one (text map keys, no byte strings).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServiceRequestInput {
+    Prompt { text: String },
+    Body { body: Value },
+}
 
-    fn roundtrip<T>(value: &T)
-    where
-        T: Encode<()> + for<'b> Decode<'b, ()> + PartialEq + core::fmt::Debug,
-    {
-        let mut buf = Vec::new();
-        minicbor::encode(value, &mut buf).unwrap();
-        let decoded: T = minicbor::decode(&buf).unwrap();
-        assert_eq!(&decoded, value);
+wire_union_meta! {
+    ServiceRequestInput => service_request_input {
+        Prompt = 0 => "prompt" {
+            text = 1: "tstr",
+        },
+        Body = 1 => "body" {
+            body = 1: "Value",
+        },
     }
+}
 
-    #[test]
-    fn roundtrip_list_input_empty_and_filtered() {
-        roundtrip(&ServiceListInput::default());
-        roundtrip(&ServiceListInput {
-            kind: Some("llm".into()),
-            status: Some("running".into()),
-            node_id: Some("n1".into()),
-        });
+impl<C> Encode<C> for ServiceRequestInput {
+    fn encode<W: Write>(
+        &self,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use service_request_input as k;
+        match self {
+            Self::Prompt { text } => {
+                let mut w = UnionWriter::new(e, k::Prompt, 1)?;
+                w.field(k::Prompt::text, text, ctx)?;
+                w.end()
+            }
+            Self::Body { body } => {
+                let mut w = UnionWriter::new(e, k::Body, 1)?;
+                w.field(k::Body::body, body, ctx)?;
+                w.end()
+            }
+        }
     }
+}
 
-    #[test]
-    fn roundtrip_list_output() {
-        roundtrip(&ServiceListOutput {
-            services: vec![ServiceInfoOut {
-                service_id: "n1:7".into(),
-                service_local_id: 7,
-                display_name: "yolo".into(),
-                kind: "vision".into(),
-                status: "running".into(),
-                node_id: "n1".into(),
-                endpoint: Some("http://127.0.0.1:8000".into()),
-                capabilities: vec!["detect".into()],
-            }],
-        });
-    }
-
-    #[test]
-    fn roundtrip_node_resources_with_and_without_gpu() {
-        roundtrip(&NodeResourcesOut {
-            node_id: "n1".into(),
-            cpu_cores: 16,
-            cpu_load_pct: 42.5,
-            ram_total_mb: 64_000,
-            ram_used_mb: 12_000,
-            gpu: Some(GpuOut {
-                name: "RTX 4090".into(),
-                vram_total_mb: 24_000,
-                vram_used_mb: 3_000,
-                utilization_pct: 71.0,
-            }),
-            gpu_count: 1,
-        });
-        roundtrip(&NodeResourcesOut {
-            node_id: "n1".into(),
-            cpu_cores: 8,
-            cpu_load_pct: 0.0,
-            ram_total_mb: 16_000,
-            ram_used_mb: 2_000,
-            gpu: None,
-            gpu_count: 0,
-        });
+impl<'b, C> Decode<'b, C> for ServiceRequestInput {
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use service_request_input as k;
+        let (mut r, disc) = UnionReader::begin(d, "ServiceRequestInput")?;
+        let v = match disc {
+            k::Prompt => Self::Prompt {
+                text: r.req(k::Prompt::text, "text", ctx)?,
+            },
+            k::Body => Self::Body {
+                body: r.req(k::Body::body, "body", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }

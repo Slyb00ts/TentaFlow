@@ -90,7 +90,7 @@ pub extern "C" fn on_install() -> i32 {
 }
 
 /// Wywolywane przy uruchomieniu instancji addonu.
-/// Rejestruje narzedzia LLM i renderuje panel UI.
+/// Rejestruje narzedzia LLM.
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
     log::info("SharePoint RAG addon: uruchamianie");
@@ -223,42 +223,6 @@ pub extern "C" fn on_start() -> i32 {
         }),
     );
 
-    // -------------------------------------------------------------------------
-    // Panel UI - status addonu
-    // -------------------------------------------------------------------------
-
-    let panel = json!({
-        "type": "column",
-        "children": [
-            {
-                "type": "text",
-                "props": {
-                    "content": "SharePoint RAG",
-                    "variant": "heading",
-                    "size": "lg"
-                }
-            },
-            {
-                "type": "text",
-                "props": {
-                    "content": "Status: aktywny",
-                    "color": "green"
-                }
-            },
-            {
-                "type": "text",
-                "props": {
-                    "content": "Autoryzacja: Application permissions (client_credentials)",
-                    "color": "gray"
-                }
-            }
-        ]
-    });
-
-    if let Err(e) = render_panel("sharepoint_rag_main", panel) {
-        log::warn(&format!("Blad renderowania panelu UI: {}", e));
-    }
-
     log::info("SharePoint RAG addon: uruchomiony pomyslnie");
     0
 }
@@ -284,21 +248,16 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = tentaflow_addon_sdk::read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = make_error(&format!("Błąd parsowania requestu: {}", e));
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request
-        .get("tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
 
     // Dispatchuj po nazwie narzedzia
     let result = match tool_name {
@@ -312,7 +271,7 @@ pub extern "C" fn on_request(
         _ => make_error(&format!("Nieznane narzędzie: {}", tool_name)),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 /// Handler eventow - addon SharePoint RAG nie subskrybuje eventow,
@@ -394,21 +353,15 @@ fn get_app_token() -> Result<String, Value> {
         url_encode(&client_secret)
     );
 
-    let request = HttpRequest {
-        method: "POST".to_string(),
+    let request = HttpRequestInput {
+        method: HttpMethod::Post,
         url: token_url,
-        headers: {
-            let mut h = std::collections::HashMap::new();
-            h.insert(
-                "Content-Type".to_string(),
-                "application/x-www-form-urlencoded".to_string(),
-            );
-            h
-        },
-        body: Some(body),
+        headers: vec![header("Content-Type", "application/x-www-form-urlencoded")],
+        body: Some(body.into_bytes()),
+        timeout_ms: None,
     };
 
-    let response = match http_send(&request) {
+    let response = match send_text(&request) {
         Ok(r) => r,
         Err(e) => {
             return Err(make_error(&format!(
@@ -482,9 +435,33 @@ fn url_encode(input: &str) -> String {
 // Helpery - Microsoft Graph API
 // =============================================================================
 
+/// A reply whose body is read as text (token and Graph replies are JSON).
+struct TextReply {
+    status: u16,
+    body: String,
+}
+
+fn send_text(request: &HttpRequestInput) -> Result<TextReply, String> {
+    let response = http_send(request).map_err(|e| e.to_string())?;
+    if let Some(error) = response.error {
+        return Err(error);
+    }
+    Ok(TextReply {
+        status: response.status,
+        body: String::from_utf8_lossy(&response.body).into_owned(),
+    })
+}
+
+fn header(name: &str, value: impl Into<String>) -> HttpHeader {
+    HttpHeader {
+        name: name.to_string(),
+        value: value.into(),
+    }
+}
+
 /// Wykonuje request do Microsoft Graph API z autoryzacja app token.
 /// Automatycznie pobiera nowy token jesli poprzedni wygasl (401).
-fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Value, Value> {
+fn graph_request(method: HttpMethod, endpoint: &str, body: Option<&str>) -> Result<Value, Value> {
     let token = get_app_token()?;
     let result = graph_request_with_token(method, endpoint, body, &token);
 
@@ -506,28 +483,25 @@ fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Val
 
 /// Wykonuje request do Graph API z podanym tokenem.
 fn graph_request_with_token(
-    method: &str,
+    method: HttpMethod,
     endpoint: &str,
     body: Option<&str>,
     token: &str,
 ) -> Result<Value, Value> {
     let url = format!("{}{}", GRAPH_BASE, endpoint);
 
-    let mut headers = std::collections::HashMap::new();
-    headers.insert(
-        "Authorization".to_string(),
-        format!("Bearer {}", token),
-    );
-    headers.insert("Content-Type".to_string(), "application/json".to_string());
-
-    let request = HttpRequest {
-        method: method.to_string(),
+    let request = HttpRequestInput {
+        method,
         url,
-        headers,
-        body: body.map(|b| b.to_string()),
+        headers: vec![
+            header("Authorization", format!("Bearer {}", token)),
+            header("Content-Type", "application/json"),
+        ],
+        body: body.map(|b| b.as_bytes().to_vec()),
+        timeout_ms: None,
     };
 
-    let response = match http_send(&request) {
+    let response = match send_text(&request) {
         Ok(r) => r,
         Err(e) => {
             return Err(json!({
@@ -590,20 +564,15 @@ fn graph_download(endpoint: &str) -> Result<String, Value> {
     let token = get_app_token()?;
     let url = format!("{}{}", GRAPH_BASE, endpoint);
 
-    let mut headers = std::collections::HashMap::new();
-    headers.insert(
-        "Authorization".to_string(),
-        format!("Bearer {}", token),
-    );
-
-    let request = HttpRequest {
-        method: "GET".to_string(),
+    let request = HttpRequestInput {
+        method: HttpMethod::Get,
         url,
-        headers,
+        headers: vec![header("Authorization", format!("Bearer {}", token))],
         body: None,
+        timeout_ms: None,
     };
 
-    let response = match http_send(&request) {
+    let response = match send_text(&request) {
         Ok(r) => r,
         Err(e) => {
             return Err(make_error(&format!("Błąd HTTP przy pobieraniu pliku: {}", e)));
@@ -708,7 +677,7 @@ fn resolve_site_id(site_url: &str) -> Result<String, Value> {
         format!("/sites/{}:{}", hostname, path)
     };
 
-    let site_data = graph_request("GET", &endpoint, None)?;
+    let site_data = graph_request(HttpMethod::Get, &endpoint, None)?;
 
     let site_id = site_data
         .get("id")
@@ -793,7 +762,7 @@ fn tool_list_sites() -> Value {
 
         // Pobierz metadane witryny
         let endpoint = format!("/sites/{}", site_id);
-        match graph_request("GET", &endpoint, None) {
+        match graph_request(HttpMethod::Get, &endpoint, None) {
             Ok(data) => {
                 sites.push(json!({
                     "url": url,
@@ -897,7 +866,7 @@ fn tool_list_files(params: &Value) -> Value {
 
 /// Pobiera elementy z endpointu drive i mapuje do uproszczonego formatu.
 fn list_drive_items(endpoint: &str) -> Result<Vec<Value>, Value> {
-    let response = graph_request("GET", endpoint, None)?;
+    let response = graph_request(HttpMethod::Get, endpoint, None)?;
 
     let raw_items = response
         .get("value")
@@ -1034,7 +1003,7 @@ fn tool_search_files(params: &Value) -> Value {
     let body_str = serde_json::to_string(&search_request).unwrap_or_default();
 
     // Wykonaj wyszukiwanie
-    let response = match graph_request("POST", "/search/query", Some(&body_str)) {
+    let response = match graph_request(HttpMethod::Post, "/search/query", Some(&body_str)) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -1163,7 +1132,7 @@ fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
         drive_id, item_id
     );
 
-    let meta = match graph_request("GET", &meta_endpoint, None) {
+    let meta = match graph_request(HttpMethod::Get, &meta_endpoint, None) {
         Ok(m) => m,
         Err(e) => return e,
     };
@@ -1310,7 +1279,7 @@ fn get_file_metadata_response(drive_id: &str, item_id: &str) -> Value {
         drive_id, item_id
     );
 
-    match graph_request("GET", &endpoint, None) {
+    match graph_request(HttpMethod::Get, &endpoint, None) {
         Ok(data) => {
             let is_folder = data.get("folder").is_some();
 
@@ -1538,7 +1507,7 @@ fn tool_list_recent_changes(params: &Value) -> Value {
             }
         };
 
-        match graph_request("GET", &endpoint, None) {
+        match graph_request(HttpMethod::Get, &endpoint, None) {
             Ok(response) => {
                 // Zapisz nowy delta token do nastepnego wywolania
                 let new_delta_token = response
@@ -1607,7 +1576,7 @@ fn tool_list_recent_changes(params: &Value) -> Value {
                         .strip_prefix(GRAPH_BASE)
                         .unwrap_or(link);
 
-                    match graph_request("GET", endpoint_part, None) {
+                    match graph_request(HttpMethod::Get, endpoint_part, None) {
                         Ok(page_response) => {
                             let page_items = page_response
                                 .get("value")
@@ -1834,7 +1803,7 @@ fn tool_sync_index(params: &Value) -> Value {
 
         // Pobierz delta token na przyszlosc (inkrementalna sync)
         let delta_endpoint = format!("/sites/{}/drive/root/delta", site_id);
-        if let Ok(delta_response) = graph_request("GET", &delta_endpoint, None) {
+        if let Ok(delta_response) = graph_request(HttpMethod::Get, &delta_endpoint, None) {
             if let Some(delta_link) = delta_response
                 .get("@odata.deltaLink")
                 .and_then(|v| v.as_str())
@@ -1874,29 +1843,4 @@ fn tool_sync_index(params: &Value) -> Value {
         "total_errors": total_errors,
         "sites": site_results
     }))
-}
-
-// =============================================================================
-// Helpery - zapis odpowiedzi WASM
-// =============================================================================
-
-/// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-
-    let written = tentaflow_addon_sdk::write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz");
-        return tentaflow_addon_sdk::ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-
-    // Zapisz dlugosc odpowiedzi (4 bajty little-endian)
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-
-    0
 }

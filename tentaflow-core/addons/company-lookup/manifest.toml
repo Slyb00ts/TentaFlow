@@ -1,7 +1,7 @@
 [addon]
 id = "company-lookup"
 name = "Company Lookup PL"
-version = "1.0.0"
+version = "1.0.3"
 description = "Online lookup firm w oficjalnym API Wykazu podatników VAT MF po NIP albo REGON. Addon nie cache'uje danych."
 category = "business"
 keywords = ["firma", "nip", "regon", "vat", "adres", "mf", "biala-lista"]

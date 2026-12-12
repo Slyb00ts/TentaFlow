@@ -6,6 +6,7 @@
 // CBOR map<EventKind, Handler> in canonical bytewise key order.
 // =============================================================================
 
+use crate::protocol::wire_union::prealloc;
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use crate::protocol::value::Value;
@@ -13,6 +14,7 @@ use crate::protocol::value::Value;
 use super::a11y::{Accessibility, EventKind, Visibility};
 use super::bind::BindSpec;
 use super::handler::Handler;
+use super::typed_field::{encode_to_value, IntoComponentError};
 
 /// Maximum length of `Component.test_id` (catalog §1.6).
 pub const TEST_ID_MAX_LEN: usize = 64;
@@ -58,7 +60,7 @@ impl<'b, C> Decode<'b, C> for FieldMap {
         let len = d
             .map()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut entries = Vec::with_capacity(len as usize);
+        let mut entries = Vec::with_capacity(prealloc(len));
         for _ in 0..len {
             let k = d.u8()?;
             let v = Value::decode(d, ctx)?;
@@ -68,7 +70,8 @@ impl<'b, C> Decode<'b, C> for FieldMap {
     }
 }
 
-/// Ordered list of (EventKind, Handler) emitted on the wire as a tstr-keyed map.
+/// (EventKind, Handler) pairs, emitted as a map keyed by `EventKind` uint
+/// numbers in ascending order; duplicate keys are refused both ways.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HandlerMap(pub Vec<(EventKind, Handler)>);
 
@@ -78,30 +81,16 @@ impl<C> Encode<C> for HandlerMap {
         e: &mut Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical: sort by bytewise CBOR encoding of EventKind's tstr form.
-        let mut indexed: Vec<(Vec<u8>, &(EventKind, Handler))> = Vec::with_capacity(self.0.len());
-        for entry in &self.0 {
-            let mut k_bytes = Vec::new();
-            entry
-                .0
-                .encode(&mut Encoder::new(&mut k_bytes), ctx)
-                .expect("Vec writer infallible; EventKind::encode only fails on writer errors");
-            indexed.push((k_bytes, entry));
+        // Keys are uint event numbers, so canonical order is numeric order.
+        let mut sorted: Vec<&(EventKind, Handler)> = self.0.iter().collect();
+        sorted.sort_by_key(|(k, _)| k.number());
+        if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(minicbor::encode::Error::message(
+                "HandlerMap: duplicate EventKind key",
+            ));
         }
-        indexed.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut prev: Option<&Vec<u8>> = None;
-        for (b, _) in &indexed {
-            if let Some(p) = prev {
-                if p == b {
-                    return Err(minicbor::encode::Error::message(
-                        "HandlerMap: duplicate EventKind key",
-                    ));
-                }
-            }
-            prev = Some(b);
-        }
-        e.map(self.0.len() as u64)?;
-        for (_, (k, v)) in &indexed {
+        e.map(sorted.len() as u64)?;
+        for (k, v) in sorted {
             k.encode(e, ctx)?;
             v.encode(e, ctx)?;
         }
@@ -114,9 +103,17 @@ impl<'b, C> Decode<'b, C> for HandlerMap {
         let len = d
             .map()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut entries = Vec::with_capacity(len as usize);
+        let mut entries: Vec<(EventKind, Handler)> = Vec::with_capacity(prealloc(len));
         for _ in 0..len {
             let k = EventKind::decode(d, ctx)?;
+            if entries
+                .last()
+                .is_some_and(|(prev, _)| prev.number() >= k.number())
+            {
+                return Err(minicbor::decode::Error::message(
+                    "HandlerMap: event keys repeated or out of order",
+                ));
+            }
             let v = Handler::decode(d, ctx)?;
             entries.push((k, v));
         }
@@ -213,6 +210,57 @@ pub struct Component {
     /// Stable identifier for E2E / instrumentation. Validated `[a-z0-9_-]+`, ≤ 64.
     #[n(7)]
     pub test_id: Option<TestId>,
+}
+
+impl Component {
+    /// The `Value` this component decodes to, built from its fields, which
+    /// are `Value`s already. A container embeds its children through this, so
+    /// a deep tree is not encoded and decoded again at every nesting level.
+    /// Encodes to the same bytes as [`Component`]'s own `Encode` (`#[cbor(map)]`:
+    /// keys in index order, `None` fields absent).
+    pub fn to_value(&self) -> Result<Value, IntoComponentError> {
+        let key = |n: u64| Value::U64(n);
+        let mut entries = Vec::with_capacity(8);
+        entries.push((key(0), Value::U64(u64::from(self.tag))));
+        entries.push((key(1), Value::Text(self.id.clone())));
+        entries.push((key(2), self.fields.to_value()?));
+        if let Some(h) = &self.handlers {
+            entries.push((key(3), encode_to_value(h)?));
+        }
+        if let Some(b) = &self.bind {
+            entries.push((key(4), encode_to_value(b)?));
+        }
+        if let Some(a) = &self.a11y {
+            entries.push((key(5), encode_to_value(a)?));
+        }
+        if let Some(v) = &self.visibility {
+            entries.push((key(6), encode_to_value(v)?));
+        }
+        if let Some(t) = &self.test_id {
+            entries.push((key(7), Value::Text(t.0.clone())));
+        }
+        Ok(Value::Map(entries))
+    }
+}
+
+impl FieldMap {
+    /// [`Component::to_value`] of the fields, with the same duplicate-key
+    /// refusal as the encoder.
+    fn to_value(&self) -> Result<Value, IntoComponentError> {
+        let mut sorted: Vec<&(u8, Value)> = self.0.iter().collect();
+        sorted.sort_by_key(|(k, _)| *k);
+        if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(minicbor::encode::Error::message(
+                "FieldMap: duplicate u8 key",
+            ));
+        }
+        Ok(Value::Map(
+            sorted
+                .into_iter()
+                .map(|(k, v)| (Value::U64(u64::from(*k)), v.clone()))
+                .collect(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -314,5 +362,53 @@ mod tests {
         enc.str("Foo").unwrap();
         let res: Result<TestId, _> = minicbor::decode(&buf);
         assert!(res.is_err());
+    }
+
+    /// `to_value` is a wire shortcut: the component must encode to the
+    /// bytes of its own `Encode`, also with nested children, handlers and a
+    /// test id, and a duplicate field key must still be refused.
+    #[test]
+    fn to_value_encodes_like_the_component() {
+        let child = Component {
+            tag: 0x0401,
+            id: "child".into(),
+            fields: FieldMap(vec![(3, Value::Bool(true)), (0, Value::Text("Ok".into()))]),
+            handlers: Some(HandlerMap(vec![(
+                EventKind::Click,
+                Handler::Local(LocalAction::Noop),
+            )])),
+            bind: None,
+            a11y: None,
+            visibility: None,
+            test_id: Some(TestId::new("child-1").unwrap()),
+        };
+        let parent = Component {
+            tag: 0x0101,
+            id: "parent".into(),
+            fields: FieldMap(vec![
+                (
+                    5,
+                    encode_to_value(&vec![child.clone(), child.clone()]).unwrap(),
+                ),
+                (0, Value::Text("row".into())),
+            ]),
+            handlers: None,
+            bind: None,
+            a11y: None,
+            visibility: None,
+            test_id: None,
+        };
+        for c in [&child, &parent] {
+            let direct = minicbor::to_vec(c.to_value().unwrap()).unwrap();
+            assert_eq!(direct, minicbor::to_vec(c).unwrap());
+        }
+        let list = vec![parent.clone(), child.clone()];
+        assert_eq!(
+            minicbor::to_vec(encode_to_value(&list).unwrap()).unwrap(),
+            minicbor::to_vec(&list).unwrap()
+        );
+        let mut dup = child;
+        dup.fields.0.push((0, Value::Null));
+        assert!(dup.to_value().is_err());
     }
 }

@@ -35,8 +35,20 @@ const PATH = (...segs) => segs.map((s) =>
 const BUTTON_TAG = 0x0401;
 
 function makeStore() { return new StateStore({ addon_id: 'a', panel_id: 'p', panel_epoch: 1n }); }
-function makeEngine(store) {
-  return new ComponentRenderer({ store: store || makeStore(), eventDispatcher: { emit() {} }, locale: 'en-US' });
+const TEXT_TAG = 0x0201;
+/// Panel templates: `row_detail` shows the row's name through `__item`.
+const TEMPLATES = [{
+  id: 'row_detail',
+  root: {
+    tag: TEXT_TAG, id: 'detail', fields: [[0, { kind: 'bound', path: PATH('__item', 'name') }], [1, 'body']],
+    handlers: null, bind: null, a11y: null, visibility: null, test_id: null,
+  },
+}];
+function makeEngine(store, extra = {}) {
+  return new ComponentRenderer({
+    store: store || makeStore(), eventDispatcher: { emit() {} }, locale: 'en-US',
+    templates: TEMPLATES, ...extra,
+  });
 }
 function comp(tag, fields, extra = {}) {
   return {
@@ -992,6 +1004,39 @@ test('Table row_action klik niesie row_id i klucz wiersza do backend params', ()
   assertEq(captured[0].params, { mode: 'inline', row_id: 'cam-42', camera_id: 'cam-42' });
   // Event musi dotrzeć do <tf-menu>, żeby menu się zamknęło - dokładnie raz.
   assertEq(reachedMenu, 1, 'tf-menu-select musi bubblować do tf-menu (brak stopPropagation)');
+});
+
+test('Table row_action with a local handler reaches the dispatcher; a button without a handler is refused', () => {
+  setup();
+  const store = makeStore();
+  store.applySnapshot({
+    entries: [{ path: PATH('rows'), value: [{ camera_id: 'cam-7', name: 'A' }] }],
+    state_revision: 0, truncated: false,
+  });
+  const emitted = [];
+  const engine = new ComponentRenderer({ store, eventDispatcher: { emit: (evt) => emitted.push(evt) }, locale: 'en-US' });
+  const showDetail = { kind: 'local', action: { kind: 'show_modal', slot_id: 'detail' } };
+  const button = rowActionButton({ id: 'act-open', label: 'Open', actionId: 'unused' });
+  button.handlers = [['click', showDetail]];
+  const el = engine.render(comp(TABLE_TAG, tableFields({
+    columns: [col({ id: 'name' })],
+    rowKeyField: 'camera_id',
+    rowActions: [button],
+  })));
+  const tfTable = el.querySelector('tf-table');
+  const menuEl = tfTable.rowActions(tfTable.rows[0], 0);
+  menuEl.querySelector('tf-menu-item').dispatchEvent(new (globalThis.CustomEvent)('tf-menu-select', {
+    bubbles: true, detail: { action: 'act-open' },
+  }));
+  assertEq(emitted.length, 1);
+  assert(emitted[0].handler === showDetail, 'the local handler itself');
+  assertEq(emitted[0].dom_event.detail, { row_id: 'cam-7', camera_id: 'cam-7' });
+
+  const noHandler = rowActionButton({ id: 'act-none', label: 'None', actionId: 'x' });
+  noHandler.handlers = null;
+  assertThrows(() => engine.render(comp(TABLE_TAG, tableFields({
+    columns: [col({ id: 'name' })], rowKeyField: 'camera_id', rowActions: [noHandler],
+  }))));
 });
 
 test('Table bez row_actions nie ustawia buildera akcji', () => {

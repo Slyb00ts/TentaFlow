@@ -244,6 +244,24 @@ fn write_bundled_addon_files(addon_dir: &std::path::Path, addon: &BundledAddon) 
     }
     write_bundled_migrations(addon_dir, addon)?;
     write_bundled_flows(addon_dir, addon)?;
+    write_bundled_i18n(addon_dir, addon)?;
+    Ok(())
+}
+
+/// Materializes the translation tables, dropping a table the binary no
+/// longer ships so the loader cannot serve it.
+fn write_bundled_i18n(addon_dir: &std::path::Path, addon: &BundledAddon) -> Result<()> {
+    let i18n_dir = addon_dir.join(crate::addon::i18n_tables::I18N_DIR);
+    let _ = std::fs::remove_dir_all(&i18n_dir);
+    if addon.i18n.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&i18n_dir)
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu i18n addonu: {e}"))?;
+    for (name, content) in addon.i18n {
+        std::fs::write(i18n_dir.join(name), content)
+            .map_err(|e| anyhow::anyhow!("Nie udało się zapisać tłumaczeń addonu '{name}': {e}"))?;
+    }
     Ok(())
 }
 
@@ -308,6 +326,12 @@ fn compute_bundle_hash(addon: &BundledAddon) -> String {
     }
     for (name, content) in addon.flows {
         hash_chunk(&mut hasher, name.as_bytes(), content.as_bytes());
+    }
+    // Translations are part of what the operator approves: a changed text
+    // changes the hash and needs a new approval like any other file.
+    for (name, content) in addon.i18n {
+        let path = format!("{}/{name}", crate::addon::i18n_tables::I18N_DIR);
+        hash_chunk(&mut hasher, path.as_bytes(), content.as_bytes());
     }
     hex::encode(hasher.finalize())
 }
@@ -496,6 +520,7 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
         let addon_b = BundledAddon {
             name: "outlook",
@@ -506,6 +531,7 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
 
         assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
@@ -522,6 +548,7 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
         let addon_b = BundledAddon {
             name: "outlook",
@@ -532,6 +559,7 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[],
             flows: &[],
+            i18n: &[],
         };
 
         assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
@@ -548,6 +576,7 @@ display_name = "Old Addon"
             blocks_json: "",
             migrations: &[("001_init.sql", "CREATE TABLE eureka_entries (id INTEGER);")],
             flows: &[],
+            i18n: &[],
         };
         let addon_b = BundledAddon {
             name: "eureka",
@@ -561,9 +590,36 @@ display_name = "Old Addon"
                 "CREATE TABLE eureka_entries (id INTEGER PRIMARY KEY);",
             )],
             flows: &[],
+            i18n: &[],
         };
 
         assert_ne!(compute_bundle_hash(&addon_a), compute_bundle_hash(&addon_b));
+    }
+
+    #[test]
+    fn test_bundle_hash_changes_when_a_translation_changes() {
+        let addon = |i18n: &'static [(&'static str, &'static str)]| BundledAddon {
+            name: "notes",
+            wasm_bytes: &[1, 2, 3],
+            manifest_toml: "[addon]\nid=\"notes\"\nversion=\"1.0.0\"\n",
+            skill_md: "",
+            description_md: "",
+            blocks_json: "",
+            migrations: &[],
+            flows: &[],
+            i18n,
+        };
+        let without = compute_bundle_hash(&addon(&[]));
+        let en = compute_bundle_hash(&addon(&[("en.json", r#"{"a": "Notes"}"#)]));
+        let en_changed = compute_bundle_hash(&addon(&[("en.json", r#"{"a": "Notebook"}"#)]));
+        assert_ne!(without, en);
+        assert_ne!(en, en_changed, "an edited text needs a new approval");
+        // A table is told apart from a migration or flow of the same name.
+        let as_flow = BundledAddon {
+            flows: &[("en.json", r#"{"a": "Notes"}"#)],
+            ..addon(&[])
+        };
+        assert_ne!(compute_bundle_hash(&as_flow), en);
     }
 
     #[test]

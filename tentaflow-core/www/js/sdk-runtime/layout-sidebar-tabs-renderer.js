@@ -6,14 +6,21 @@
 // regions the SlotManager fills; items are SidebarItem nav rows (id, icon?,
 // label, badge?, active_path?, action_id|local_action, children? 1-level).
 // Active state follows each item's `active_path` (StatePath → bool). Selecting
-// a row dispatches the SDK `select` event with { item_id, action_id }.
+// a row runs its `local_action` on the client, if it has one, and dispatches
+// the SDK `select` event with { item_id, action_id }.
 //
 // Tabs: content-tab container. The tab strip is a <tf-tabs>/<tf-tab> web
 // component; below it a single `content_slot` data-slot-id region holds the
-// active tab's panel content (the SlotManager swaps it). Active tab follows the
-// `active_id` BindRef. Selecting a tab dispatches the SDK `select` event with
-// { item_id }. Distinct from NavTabs (0x010C): NavTabs is page-level routing,
-// Tabs swaps in-panel content via the content slot.
+// active tab's panel content (the SlotManager swaps it), or - for a tab with
+// `content_template_id` - an instance of that template rendered locally.
+// Active tab follows the `active_id` BindRef; when it is bound to a
+// client-owned path (`__ui`), selecting a tab writes it there with a local
+// SetState, so switching tabs needs no round trip. Selecting a tab also
+// dispatches the SDK `select` event with { item_id }. Distinct from NavTabs
+// (0x010C): NavTabs is page-level routing, Tabs swaps in-panel content.
+//
+// Both update in place on a re-pushed fragment: the slot regions (and the
+// content the SlotManager put in them) survive.
 //
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/nav.rs`.
 // =============================================================================
@@ -21,6 +28,12 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  createCleanupScope,
+  localBindPath,
+  localSetState,
+  jsonKey,
 } from './component-renderer.js';
 import {
   resolveBindRef,
@@ -146,9 +159,8 @@ const SIDEBAR_FIELD_KEYS = new Set([0, 1, 2, 3]);
 //              6=local_action, 7=children.
 const SIDEBAR_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
 
-function renderSidebar(component, ctx) {
+function parseSidebar(component, ctx) {
   assertOnlyKnownFields(component.fields, SIDEBAR_FIELD_KEYS, 'Sidebar');
-
   const headerSlotRaw = ctx.readField(component.fields, 0);
   const headerSlot = headerSlotRaw == null
     ? null : requireNonEmptyString(headerSlotRaw, 'Sidebar.header_slot');
@@ -158,44 +170,82 @@ function renderSidebar(component, ctx) {
   const footerSlot = footerSlotRaw == null
     ? null : requireNonEmptyString(footerSlotRaw, 'Sidebar.footer_slot');
   const collapsedBind = ctx.readField(component.fields, 3) ?? null;
+  return { headerSlot, items, footerSlot, collapsedBind };
+}
+
+// Sidebar / Tabs element -> controller ({ update(component) -> bool }).
+const CONTROLLERS = new WeakMap();
+
+function renderSidebar(component, ctx) {
+  let cfg = parseSidebar(component, ctx);
 
   const root = document.createElement('nav');
   root.classList.add('tf-sidebar');
 
-  if (headerSlot != null) {
+  if (cfg.headerSlot != null) {
     const header = document.createElement('div');
     header.classList.add('tf-sidebar__header');
-    header.setAttribute('data-slot-id', headerSlot);
+    header.setAttribute('data-slot-id', cfg.headerSlot);
     root.appendChild(header);
   }
 
   const list = document.createElement('ul');
   list.classList.add('tf-sidebar__nav');
-  const seenIds = new Set();
-  for (let i = 0; i < items.length; i++) {
-    list.appendChild(
-      renderSidebarItem(items[i], `Sidebar.items[${i}]`, ctx, seenIds, false, root)
-    );
-  }
   root.appendChild(list);
 
-  if (footerSlot != null) {
+  if (cfg.footerSlot != null) {
     const footer = document.createElement('div');
     footer.classList.add('tf-sidebar__footer');
-    footer.setAttribute('data-slot-id', footerSlot);
+    footer.setAttribute('data-slot-id', cfg.footerSlot);
     root.appendChild(footer);
   }
 
-  // collapsed BindRef → bool toggles the --collapsed modifier reactively.
-  if (collapsedBind != null) {
+  // Items and the collapsed binding are rebuilt on update; the slot regions
+  // are not, so their content survives.
+  const itemsScope = createCleanupScope();
+  const itemCtx = { ...ctx, registerCleanup: (fn) => itemsScope.add(fn) };
+  const buildItems = () => {
+    itemsScope.dispose();
+    const seenIds = new Set();
+    const rows = cfg.items.map((item, i) =>
+      renderSidebarItem(item, `Sidebar.items[${i}]`, itemCtx, seenIds, false, root));
+    list.replaceChildren(...rows);
+  };
+  const collapsedScope = createCleanupScope();
+  const bindCollapsed = () => {
+    collapsedScope.dispose();
+    if (cfg.collapsedBind == null) {
+      root.classList.remove('tf-sidebar--collapsed');
+      return;
+    }
+    // collapsed BindRef → bool toggles the --collapsed modifier reactively.
     const applyCollapsed = () => {
-      const v = resolveBindRef(collapsedBind, ctx.store);
+      const v = resolveBindRef(cfg.collapsedBind, ctx.store);
       root.classList.toggle('tf-sidebar--collapsed', v === true);
     };
     applyCollapsed();
-    ctx.registerCleanup(subscribeBindRef(collapsedBind, ctx.store, applyCollapsed));
-  }
+    collapsedScope.add(subscribeBindRef(cfg.collapsedBind, ctx.store, applyCollapsed));
+  };
+  buildItems();
+  bindCollapsed();
+  ctx.registerCleanup(() => {
+    itemsScope.dispose();
+    collapsedScope.dispose();
+  });
 
+  CONTROLLERS.set(root, {
+    update(next) {
+      const nextCfg = parseSidebar(next, ctx);
+      if (nextCfg.headerSlot !== cfg.headerSlot || nextCfg.footerSlot !== cfg.footerSlot) {
+        return false;
+      }
+      const prev = cfg;
+      cfg = nextCfg;
+      if (jsonKey(prev.items) !== jsonKey(cfg.items)) buildItems();
+      if (jsonKey(prev.collapsedBind) !== jsonKey(cfg.collapsedBind)) bindCollapsed();
+      return true;
+    },
+  });
   return root;
 }
 
@@ -294,6 +344,9 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
   const onClick = (e) => {
     if (e.__tfReemit) return;
     e.stopImmediatePropagation();
+    if (localAction != null) {
+      ctx.runLocal({ kind: 'local', action: localAction }, { item_id: id });
+    }
     const ce = new (globalThis.CustomEvent || globalThis.Event)('select', {
       bubbles: false,
       detail: { item_id: id, action_id: actionId },
@@ -329,14 +382,13 @@ const TABS_FIELD_KEYS = new Set([0, 1, 2, 3, 4]);
 // TabItem: 0=id, 1=label, 2=icon, 3=badge, 4=locked, 5=content_template_id.
 const TAB_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
-function renderTabs(component, ctx) {
+function parseTabs(component, ctx) {
   assertOnlyKnownFields(component.fields, TABS_FIELD_KEYS, 'Tabs');
-
   const variant = requireEnum(
     ctx.readField(component.fields, 0), TABS_VARIANTS, 'Tabs.variant'
   );
   const itemsRaw = ctx.readField(component.fields, 1);
-  const items = itemsRaw === undefined ? [] : requireArray(itemsRaw, 'Tabs.items');
+  const rawItems = itemsRaw === undefined ? [] : requireArray(itemsRaw, 'Tabs.items');
   const activeIdBind = ctx.readField(component.fields, 2);
   if (activeIdBind == null) {
     throw new TypeError('Tabs.active_id must be BindRef');
@@ -347,79 +399,150 @@ function renderTabs(component, ctx) {
   const density = requireEnum(
     ctx.readField(component.fields, 4), DENSITIES, 'Tabs.density'
   );
-
-  const root = document.createElement('div');
-  root.classList.add('tf-tabs-container');
-  root.classList.add(`tf-tabs-container--density-${density}`);
-
-  const tfTabs = document.createElement('tf-tabs');
-  tfTabs.setAttribute('variant', TABS_VARIANT_MAP[variant] || 'solid');
-
   const seenIds = new Set();
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+  const items = rawItems.map((item, i) => {
     if (!Array.isArray(item)) {
       throw new TypeError(`Tabs.items[${i}]: TabItem must be a FieldMap`);
     }
     assertOnlyKnownFields(item, TAB_ITEM_KEYS, `Tabs.items[${i}] (TabItem)`);
-    const itemId = requireNonEmptyString(ctx.readField(item, 0), `Tabs.items[${i}].id`);
-    if (seenIds.has(itemId)) {
-      throw new TypeError(`Tabs.items: duplicate id '${itemId}'`);
+    const id = requireNonEmptyString(ctx.readField(item, 0), `Tabs.items[${i}].id`);
+    if (seenIds.has(id)) {
+      throw new TypeError(`Tabs.items: duplicate id '${id}'`);
     }
-    seenIds.add(itemId);
+    seenIds.add(id);
     const labelBind = ctx.readField(item, 1);
     if (labelBind == null) {
       throw new TypeError(`Tabs.items[${i}].label must be BindRef`);
     }
-    const locked = requireBool(ctx.readField(item, 4) ?? false, `Tabs.items[${i}].locked`);
-    const iconName = iconRefName(ctx.readField(item, 2) ?? null);
-    const badgeSrc = badgeSource(ctx.readField(item, 3) ?? null);
     const templateId = ctx.readField(item, 5) ?? null;
-    if (templateId != null) requireString(templateId, `Tabs.items[${i}].content_template_id`);
-
-    const tfTab = document.createElement('tf-tab');
-    tfTab.id = itemId;
-    if (iconName) tfTab.setAttribute('icon', iconName);
-    if (locked) tfTab.setAttribute('disabled', '');
-    if (templateId != null) tfTab.setAttribute('data-content-template-id', templateId);
-
-    const applyLabel = () => {
-      const v = resolveBindRef(labelBind, ctx.store);
-      const text = v == null ? '' : String(v);
-      if (tfTab._btn) {
-        tfTab._btn._label = text;
-        tfTab._update();
-      } else {
-        tfTab.textContent = text;
-      }
-    };
-    applyLabel();
-    ctx.registerCleanup(subscribeBindRef(labelBind, ctx.store, applyLabel));
-
-    // InlineBadge count/label is a BindRef - subscribe so a store update to the
-    // bound value updates the tab's count attribute reactively.
-    if (badgeSrc != null) {
-      const applyBadge = () => {
-        const text = badgeDisplay(badgeSrc, ctx.store);
-        if (text == null) tfTab.removeAttribute('count');
-        else tfTab.setAttribute('count', text);
-      };
-      applyBadge();
-      if (badgeSrc.bind != null) {
-        ctx.registerCleanup(subscribeBindRef(badgeSrc.bind, ctx.store, applyBadge));
+    if (templateId != null) {
+      requireString(templateId, `Tabs.items[${i}].content_template_id`);
+      if (!ctx.templates.has(templateId)) {
+        throw new TypeError(`Tabs.items[${i}].content_template_id: unknown template '${templateId}'`);
       }
     }
+    return {
+      id,
+      index: i,
+      labelBind,
+      locked: requireBool(ctx.readField(item, 4) ?? false, `Tabs.items[${i}].locked`),
+      iconName: iconRefName(ctx.readField(item, 2) ?? null),
+      badgeSrc: badgeSource(ctx.readField(item, 3) ?? null),
+      templateId,
+    };
+  });
+  return { variant, rawItems, items, activeIdBind, contentSlot, density };
+}
 
-    tfTabs.appendChild(tfTab);
-  }
+function renderTabs(component, ctx) {
+  let cfg = parseTabs(component, ctx);
 
-  // active tab follows active_id reactively.
-  const applyActive = () => {
-    const activeId = resolveBindRef(activeIdBind, ctx.store);
-    if (activeId != null) tfTabs.value = String(activeId);
+  const root = document.createElement('div');
+  root.classList.add('tf-tabs-container');
+
+  const tfTabs = document.createElement('tf-tabs');
+  root.appendChild(tfTabs);
+
+  // A tab with `content_template_id` shows a template instance rendered on
+  // the client; one instance per tab is kept while the tab exists, so going
+  // back to a tab finds its scroll position and inputs as they were.
+  const templatePane = document.createElement('div');
+  templatePane.classList.add('tf-tabs-content', 'tf-tabs-content--template');
+  templatePane.hidden = true;
+  root.appendChild(templatePane);
+
+  // Every other tab's panel content lives in a single content slot the
+  // SlotManager fills/swaps as the addon pushes SlotContent for it.
+  const content = document.createElement('div');
+  content.classList.add('tf-tabs-content');
+  content.setAttribute('data-slot-id', cfg.contentSlot);
+  root.appendChild(content);
+
+  // tab id -> { templateId, instance }
+  const instances = new Map();
+  const dropInstance = (id) => {
+    const entry = instances.get(id);
+    if (!entry) return;
+    instances.delete(id);
+    entry.instance.destroy();
+    entry.instance.element.remove();
   };
-  applyActive();
-  ctx.registerCleanup(subscribeBindRef(activeIdBind, ctx.store, applyActive));
+
+  const showContentFor = (activeId) => {
+    const tab = cfg.items.find((t) => t.id === activeId) || null;
+    if (!tab || tab.templateId == null) {
+      for (const { instance } of instances.values()) instance.element.hidden = true;
+      templatePane.hidden = true;
+      content.hidden = false;
+      return;
+    }
+    let entry = instances.get(tab.id);
+    if (entry && entry.templateId !== tab.templateId) {
+      dropInstance(tab.id);
+      entry = null;
+    }
+    if (!entry) {
+      entry = {
+        templateId: tab.templateId,
+        instance: ctx.renderTemplate(tab.templateId, { id: tab.id, index: tab.index }),
+      };
+      instances.set(tab.id, entry);
+      templatePane.appendChild(entry.instance.element);
+    }
+    for (const [id, other] of instances) other.instance.element.hidden = id !== tab.id;
+    templatePane.hidden = false;
+    content.hidden = true;
+  };
+
+  const tabsScope = createCleanupScope();
+  const tabCtx = { ...ctx, registerCleanup: (fn) => tabsScope.add(fn) };
+  const buildTabs = () => {
+    tabsScope.dispose();
+    const tabs = cfg.items.map((item) => renderTab(item, tabCtx));
+    // Once connected, tf-tabs owns its children (viewport, scroller, chevrons):
+    // only the tf-tab elements are swapped, and a tab connected onto the host
+    // is adopted into the scroller in append order.
+    for (const old of tfTabs.querySelectorAll('tf-tab')) old.remove();
+    for (const tab of tabs) tfTabs.appendChild(tab);
+    const live = new Set(cfg.items.map((t) => t.id));
+    for (const id of [...instances.keys()]) if (!live.has(id)) dropInstance(id);
+  };
+
+  const activeScope = createCleanupScope();
+  // Client view state (`__ui`) starts out empty: until something is written
+  // there the first enabled tab is the active one, so the strip and the
+  // content never show "nothing selected".
+  const applyActive = () => {
+    const raw = resolveBindRef(cfg.activeIdBind, ctx.store);
+    let activeId = raw == null ? null : String(raw);
+    if (localBindPath(cfg.activeIdBind) && !cfg.items.some((t) => t.id === activeId)) {
+      const first = cfg.items.find((t) => !t.locked);
+      activeId = first ? first.id : null;
+    }
+    if (activeId != null) tfTabs.value = activeId;
+    showContentFor(activeId);
+  };
+  const bindActive = () => {
+    activeScope.dispose();
+    applyActive();
+    activeScope.add(subscribeBindRef(cfg.activeIdBind, ctx.store, applyActive));
+  };
+
+  const applyLook = () => {
+    tfTabs.setAttribute('variant', TABS_VARIANT_MAP[cfg.variant] || 'solid');
+    for (const d of DENSITIES) {
+      root.classList.toggle(`tf-tabs-container--density-${d}`, d === cfg.density);
+    }
+  };
+
+  applyLook();
+  buildTabs();
+  bindActive();
+  ctx.registerCleanup(() => {
+    tabsScope.dispose();
+    activeScope.dispose();
+    for (const id of [...instances.keys()]) dropInstance(id);
+  });
 
   // tf-tabs emits `change` { value } - convert to the SDK `select` { item_id }.
   // ComponentRenderer installs the addon's `select` handler on the renderer root
@@ -430,6 +553,14 @@ function renderTabs(component, ctx) {
     const selectedId = e.detail && e.detail.value;
     if (!selectedId) return;
     e.stopImmediatePropagation();
+    // View state on a client-owned path is written locally: the strip, the
+    // content and anything else bound to it switch without a round trip.
+    const localPath = localBindPath(cfg.activeIdBind);
+    if (localPath) {
+      ctx.runLocal(localSetState(localPath, selectedId), { item_id: selectedId });
+    } else {
+      showContentFor(selectedId);
+    }
     const ce = new (globalThis.CustomEvent || globalThis.Event)('select', {
       bubbles: false,
       detail: { item_id: selectedId },
@@ -440,16 +571,60 @@ function renderTabs(component, ctx) {
   tfTabs.addEventListener('change', onChange);
   ctx.registerCleanup(() => tfTabs.removeEventListener('change', onChange));
 
-  root.appendChild(tfTabs);
-
-  // The active tab's panel content lives in a single content slot the
-  // SlotManager fills/swaps as the addon pushes SlotContent for it.
-  const content = document.createElement('div');
-  content.classList.add('tf-tabs-content');
-  content.setAttribute('data-slot-id', contentSlot);
-  root.appendChild(content);
-
+  CONTROLLERS.set(root, {
+    update(next) {
+      const nextCfg = parseTabs(next, ctx);
+      if (nextCfg.contentSlot !== cfg.contentSlot) return false;
+      const prev = cfg;
+      cfg = nextCfg;
+      applyLook();
+      if (jsonKey(prev.rawItems) !== jsonKey(cfg.rawItems)) buildTabs();
+      bindActive();
+      return true;
+    },
+  });
   return root;
+}
+
+function renderTab(item, ctx) {
+  const tfTab = document.createElement('tf-tab');
+  tfTab.id = item.id;
+  if (item.iconName) tfTab.setAttribute('icon', item.iconName);
+  if (item.locked) tfTab.setAttribute('disabled', '');
+  if (item.templateId != null) tfTab.setAttribute('data-content-template-id', item.templateId);
+
+  const applyLabel = () => {
+    const v = resolveBindRef(item.labelBind, ctx.store);
+    const text = v == null ? '' : String(v);
+    if (tfTab._btn) {
+      tfTab._btn._label = text;
+      tfTab._update();
+    } else {
+      tfTab.textContent = text;
+    }
+  };
+  applyLabel();
+  ctx.registerCleanup(subscribeBindRef(item.labelBind, ctx.store, applyLabel));
+
+  // InlineBadge count/label is a BindRef - subscribe so a store update to the
+  // bound value updates the tab's count attribute reactively.
+  if (item.badgeSrc != null) {
+    const applyBadge = () => {
+      const text = badgeDisplay(item.badgeSrc, ctx.store);
+      if (text == null) tfTab.removeAttribute('count');
+      else tfTab.setAttribute('count', text);
+    };
+    applyBadge();
+    if (item.badgeSrc.bind != null) {
+      ctx.registerCleanup(subscribeBindRef(item.badgeSrc.bind, ctx.store, applyBadge));
+    }
+  }
+  return tfTab;
+}
+
+function updateController(_prev, next, el) {
+  const controller = CONTROLLERS.get(el);
+  return controller ? controller.update(next) : false;
 }
 
 // =============================================================================
@@ -463,4 +638,6 @@ export function registerLayoutSidebarTabsRenderers() {
   if (!lookupComponentRenderer(TABS_TAG)) {
     registerComponentRenderer(TABS_TAG, renderTabs);
   }
+  if (!lookupComponentUpdater(SIDEBAR_TAG)) registerComponentUpdater(SIDEBAR_TAG, updateController);
+  if (!lookupComponentUpdater(TABS_TAG)) registerComponentUpdater(TABS_TAG, updateController);
 }

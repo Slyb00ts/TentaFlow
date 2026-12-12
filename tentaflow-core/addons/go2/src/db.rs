@@ -12,21 +12,29 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicI64, Ordering};
 
-use serde_json::{self, json, Value as JsonValue};
+use tentaflow_sdk_spec::protocol::sql::{SqlExecOutput, SqlQueryOutput, SqlValue as WireValue};
 
 use crate::AbiError;
 
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
     fn sql_exec_v1(
-        query_ptr: i32, query_len: i32,
-        params_json_ptr: i32, params_json_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
+        query_ptr: i32,
+        query_len: i32,
+        params_ptr: i32,
+        params_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
     ) -> i32;
     fn sql_query_v1(
-        query_ptr: i32, query_len: i32,
-        params_json_ptr: i32, params_json_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
+        query_ptr: i32,
+        query_len: i32,
+        params_ptr: i32,
+        params_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
     ) -> i32;
 }
 
@@ -39,18 +47,18 @@ pub enum SqlValue {
 
 impl SqlValue {
     #[cfg_attr(test, allow(dead_code))]
-    fn to_json(&self) -> JsonValue {
+    fn to_wire(&self) -> WireValue {
         match self {
-            SqlValue::Null => JsonValue::Null,
-            SqlValue::I64(v) => json!(v),
-            SqlValue::Text(s) => JsonValue::String(s.clone()),
+            SqlValue::Null => WireValue::Null,
+            SqlValue::I64(v) => WireValue::I64(*v),
+            SqlValue::Text(s) => WireValue::String(s.clone()),
         }
     }
-    fn from_json(v: &JsonValue) -> SqlValue {
+    fn from_wire(v: WireValue) -> SqlValue {
         match v {
-            JsonValue::Number(n) => n.as_i64().map(SqlValue::I64).unwrap_or(SqlValue::Null),
-            JsonValue::String(s) => SqlValue::Text(s.clone()),
-            JsonValue::Bool(b) => SqlValue::I64(i64::from(*b)),
+            WireValue::I64(n) => SqlValue::I64(n),
+            WireValue::String(s) => SqlValue::Text(s),
+            WireValue::Bool(b) => SqlValue::I64(i64::from(b)),
             _ => SqlValue::Null,
         }
     }
@@ -73,9 +81,12 @@ pub type Row = Vec<SqlValue>;
 const SQL_BUF: usize = 16384;
 
 #[cfg_attr(test, allow(dead_code))]
-fn params_to_json(params: &[SqlValue]) -> String {
-    let arr: Vec<JsonValue> = params.iter().map(SqlValue::to_json).collect();
-    serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into())
+fn encode_params(params: &[SqlValue]) -> Vec<u8> {
+    if params.is_empty() {
+        return Vec::new();
+    }
+    let wire: Vec<WireValue> = params.iter().map(SqlValue::to_wire).collect();
+    minicbor::to_vec(&wire).unwrap_or_default()
 }
 
 // Single-threaded WASM: one reusable host-output buffer, never freed/zeroed
@@ -90,7 +101,7 @@ fn call_sql(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32) -> i32,
     query: &str,
     params: &[SqlValue],
-) -> Result<JsonValue, AbiError> {
+) -> Result<Vec<u8>, AbiError> {
     let is_query = host_fn as *const () as usize == sql_query_v1 as *const () as usize;
     test_backend::dispatch(is_query, query, params)
 }
@@ -100,10 +111,9 @@ fn call_sql(
     host_fn: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32) -> i32,
     query: &str,
     params: &[SqlValue],
-) -> Result<JsonValue, AbiError> {
-    let p = params_to_json(params);
+) -> Result<Vec<u8>, AbiError> {
+    let pb = encode_params(params);
     let q = query.as_bytes();
-    let pb = p.as_bytes();
     SQL_OUT.with(|cell| {
         let mut buf = cell.borrow_mut();
         let mut cap = buf.capacity().max(SQL_BUF);
@@ -112,13 +122,18 @@ fn call_sql(
             buf.reserve(cap);
             // SAFETY: capacity >= cap after reserve; host fills [..out_len] and
             // we only read that prefix, so the uninitialized tail is never observed.
-            unsafe { buf.set_len(cap); }
+            unsafe {
+                buf.set_len(cap);
+            }
             let mut out_len: i32 = 0;
             let ret = unsafe {
                 host_fn(
-                    q.as_ptr() as i32, q.len() as i32,
-                    pb.as_ptr() as i32, pb.len() as i32,
-                    buf.as_mut_ptr() as i32, cap as i32,
+                    q.as_ptr() as i32,
+                    q.len() as i32,
+                    pb.as_ptr() as i32,
+                    pb.len() as i32,
+                    buf.as_mut_ptr() as i32,
+                    cap as i32,
                     &mut out_len as *mut i32 as i32,
                 )
             };
@@ -134,26 +149,24 @@ fn call_sql(
                 return Err(AbiError::Operation);
             }
             let n = out_len as usize;
-            return serde_json::from_slice(&buf[..n]).map_err(|_| AbiError::Operation);
+            return Ok(buf[..n].to_vec());
         }
     })
 }
 
 pub fn exec(query: &str, params: &[SqlValue]) -> Result<u64, AbiError> {
-    let v = call_sql(sql_exec_v1, query, params)?;
-    Ok(v.get("rows_affected").and_then(JsonValue::as_u64).unwrap_or(0))
+    let bytes = call_sql(sql_exec_v1, query, params)?;
+    let out: SqlExecOutput = minicbor::decode(&bytes).map_err(|_| AbiError::Operation)?;
+    Ok(out.rows_affected)
 }
 
 pub fn query(query_str: &str, params: &[SqlValue]) -> Result<Vec<Row>, AbiError> {
-    let v = call_sql(sql_query_v1, query_str, params)?;
-    let rows = v.get("rows").and_then(JsonValue::as_array).cloned().unwrap_or_default();
-    Ok(rows
-        .iter()
-        .map(|row| {
-            row.as_array()
-                .map(|cols| cols.iter().map(SqlValue::from_json).collect())
-                .unwrap_or_default()
-        })
+    let bytes = call_sql(sql_query_v1, query_str, params)?;
+    let out: SqlQueryOutput = minicbor::decode(&bytes).map_err(|_| AbiError::Operation)?;
+    Ok(out
+        .rows
+        .into_iter()
+        .map(|row| row.into_iter().map(SqlValue::from_wire).collect())
         .collect())
 }
 
@@ -215,8 +228,7 @@ pub struct Robot {
 }
 
 // Full single-row SELECT as one const literal - no per-call format! alloc.
-const ROBOT_SELECT: &str =
-    "SELECT status, COALESCE(channel_id,''), COALESCE(camera_id,''), \
+const ROBOT_SELECT: &str = "SELECT status, COALESCE(channel_id,''), COALESCE(camera_id,''), \
      COALESCE(battery_pct,-1), COALESCE(rtt_ms,-1), estop_active, \
      COALESCE(last_update,0), COALESCE(last_telemetry,0) FROM robot WHERE id = ?1";
 
@@ -245,7 +257,11 @@ pub fn ensure_robot(ip: &str) -> Result<(), AbiError> {
     exec(
         "INSERT INTO robot (id, ip, status, last_update) VALUES (?1, ?2, 'offline', ?3) \
          ON CONFLICT(id) DO UPDATE SET ip = CASE WHEN ?2 <> '' THEN ?2 ELSE robot.ip END",
-        &[SqlValue::Text(ROBOT_ID.into()), SqlValue::Text(ip.into()), SqlValue::I64(now_secs())],
+        &[
+            SqlValue::Text(ROBOT_ID.into()),
+            SqlValue::Text(ip.into()),
+            SqlValue::I64(now_secs()),
+        ],
     )?;
     Ok(())
 }
@@ -267,7 +283,11 @@ pub fn set_channel(channel_id: &str) -> Result<bool, AbiError> {
     let n = exec(
         "UPDATE robot SET channel_id=?2, status='validating', last_update=?3 \
          WHERE id=?1 AND status='connecting'",
-        &[SqlValue::Text(ROBOT_ID.into()), SqlValue::Text(channel_id.into()), SqlValue::I64(now_secs())],
+        &[
+            SqlValue::Text(ROBOT_ID.into()),
+            SqlValue::Text(channel_id.into()),
+            SqlValue::I64(now_secs()),
+        ],
     )?;
     Ok(n == 1)
 }
@@ -297,7 +317,11 @@ pub fn record_lowstate(battery_pct: i64) -> Result<(), AbiError> {
     let now = now_secs();
     exec(
         "UPDATE robot SET battery_pct=?2, last_telemetry=?3, last_update=?3 WHERE id=?1",
-        &[SqlValue::Text(ROBOT_ID.into()), SqlValue::I64(battery_pct), SqlValue::I64(now)],
+        &[
+            SqlValue::Text(ROBOT_ID.into()),
+            SqlValue::I64(battery_pct),
+            SqlValue::I64(now),
+        ],
     )?;
     Ok(())
 }
@@ -307,7 +331,11 @@ pub fn record_lowstate(battery_pct: i64) -> Result<(), AbiError> {
 pub fn set_rtt(rtt_ms: i64) -> Result<(), AbiError> {
     exec(
         "UPDATE robot SET rtt_ms=?2, last_update=?3 WHERE id=?1",
-        &[SqlValue::Text(ROBOT_ID.into()), SqlValue::I64(rtt_ms), SqlValue::I64(now_secs())],
+        &[
+            SqlValue::Text(ROBOT_ID.into()),
+            SqlValue::I64(rtt_ms),
+            SqlValue::I64(now_secs()),
+        ],
     )?;
     Ok(())
 }
@@ -315,7 +343,11 @@ pub fn set_rtt(rtt_ms: i64) -> Result<(), AbiError> {
 pub fn set_estop(active: bool) -> Result<(), AbiError> {
     exec(
         "UPDATE robot SET estop_active=?2, last_update=?3 WHERE id=?1",
-        &[SqlValue::Text(ROBOT_ID.into()), SqlValue::I64(i64::from(active)), SqlValue::I64(now_secs())],
+        &[
+            SqlValue::Text(ROBOT_ID.into()),
+            SqlValue::I64(i64::from(active)),
+            SqlValue::I64(now_secs()),
+        ],
     )?;
     Ok(())
 }
@@ -339,21 +371,34 @@ pub fn set_offline(status: &str, msg: &str) -> Result<(), AbiError> {
 /// count from get_robot(), so no read-back SELECT).
 #[cfg(test)]
 mod test_backend {
-    use super::{SqlValue, AbiError};
-    use serde_json::{json, Value as JsonValue};
+    use super::{AbiError, SqlExecOutput, SqlQueryOutput, SqlValue, WireValue};
 
     /// The `robot` connection-state table uses an SQL CAS state machine that
     /// native tests do not exercise (the live-state tests target the shared store
     /// in `state.rs`). Every query is therefore an inert no-op: `unixepoch()`
     /// returns 0 (the tests seed the clock via `set_now_secs`), a SELECT returns
     /// no rows and an exec reports zero rows affected.
-    pub fn dispatch(is_query: bool, query: &str, _params: &[SqlValue]) -> Result<JsonValue, AbiError> {
-        if query.contains("unixepoch()") {
-            return Ok(json!({ "rows": [[0]] }));
-        }
-        if is_query {
-            return Ok(json!({ "rows": [] }));
-        }
-        Ok(json!({ "rows_affected": 0 }))
+    pub fn dispatch(
+        is_query: bool,
+        query: &str,
+        _params: &[SqlValue],
+    ) -> Result<Vec<u8>, AbiError> {
+        let rows = |rows| {
+            minicbor::to_vec(SqlQueryOutput {
+                columns: Vec::new(),
+                rows,
+            })
+        };
+        let bytes = if query.contains("unixepoch()") {
+            rows(vec![vec![WireValue::I64(0)]])
+        } else if is_query {
+            rows(Vec::new())
+        } else {
+            minicbor::to_vec(SqlExecOutput {
+                rows_affected: 0,
+                last_insert_id: 0,
+            })
+        };
+        bytes.map_err(|_| AbiError::Operation)
     }
 }

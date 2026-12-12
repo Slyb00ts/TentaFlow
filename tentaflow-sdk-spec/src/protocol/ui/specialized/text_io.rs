@@ -10,6 +10,7 @@ use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_tag, missing_field,
     unknown_field, IntoComponentError,
 };
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -45,13 +46,16 @@ pub struct CodeEditor {
     pub bracket_matching: bool,
     pub autocomplete: bool,
     pub linting_action_id: Option<String>,
+    /// Lane the host runs `linting_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl CodeEditor {
     pub const TAG: u16 = 0x0607;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(13);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(14);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.language)?));
         e.push((2, encode_to_value(&self.read_only)?));
@@ -68,6 +72,9 @@ impl CodeEditor {
         e.push((11, encode_to_value(&self.autocomplete)?));
         if let Some(v) = &self.linting_action_id {
             e.push((12, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.lane {
+            e.push((13, encode_to_value(v)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -88,6 +95,7 @@ impl CodeEditor {
         let mut bracket_matching = None;
         let mut autocomplete = None;
         let mut linting_action_id = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -103,6 +111,7 @@ impl CodeEditor {
                 10 => bracket_matching = Some(decode_from_value(v)?),
                 11 => autocomplete = Some(decode_from_value(v)?),
                 12 => linting_action_id = Some(decode_from_value(v)?),
+                13 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("CodeEditor", *other)),
             }
         }
@@ -126,6 +135,7 @@ impl CodeEditor {
             autocomplete: autocomplete
                 .ok_or_else(|| missing_field("CodeEditor", "autocomplete"))?,
             linting_action_id,
+            lane,
         })
     }
 }

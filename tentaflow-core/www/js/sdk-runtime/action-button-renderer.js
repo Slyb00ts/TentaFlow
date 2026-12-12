@@ -17,6 +17,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  rehostUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 
@@ -108,7 +111,7 @@ function renderButton(component, ctx) {
     'Button.density'
   );
 
-  const btn = document.createElement('tf-button');
+  const btn = ctx.host ?? document.createElement('tf-button');
   btn.setAttribute('variant', VARIANT_MAP[variant] || 'primary');
   // Tone is passed as an attribute; tf-button maps it onto the inner .tf-btn so
   // only the real button is painted (host stays layout-neutral).
@@ -182,4 +185,5 @@ export function registerActionButtonRenderer() {
   if (!lookupComponentRenderer(BUTTON_TAG)) {
     registerComponentRenderer(BUTTON_TAG, renderButton);
   }
+  if (!lookupComponentUpdater(BUTTON_TAG)) registerComponentUpdater(BUTTON_TAG, rehostUpdate);
 }

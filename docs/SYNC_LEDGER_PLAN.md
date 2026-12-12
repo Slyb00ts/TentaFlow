@@ -953,3 +953,133 @@ storage dla implementacji docelowej.
 | Niepotwierdzone nody moga blokowac kompaktowanie | Sredni | GUI pokazuje blokujace nody, admin moze zmienic wymagania ACK po polityce quorum |
 | Konflikty CRM moga wymagac domenowych reguly | Sredni | Per-resource merge strategies i `sync_conflicts` |
 | Policy quorum moze zablokowac organizacje po utracie adminow | Wysoki | Emergency recovery policy i jawnie skonfigurowane recovery keys |
+
+## 2026-12-10 - Retencja zapisow SQL addonow, tabele lokalne i oczekiwanie na schemat (N3 P2-sync)
+
+Zmiana zasady "domyslna retencja bez limitu" dla zapisow SQL addonow. Kod:
+`src/sync/runtime/retention.rs`, `src/addon/storage_sql_exec.rs`, `src/sync/ledger/fjall_store.rs`
+(keyspace `retention`). Przebieg uruchamia scheduler sync (`mesh/pipeline.rs`
+`spawn_sync_maintenance`) najwyzej raz na minute, na puli blokujacej, jeden naraz; kazdy krok
+dotyka najwyzej 512 wierszy na przebieg.
+
+**Co jest usuwane i kiedy.**
+
+| Dane | Warunek usuniecia |
+|------|-------------------|
+| Wiersz `__tentaflow_sync_captures` (zrodlo) | status `ledgered` od co najmniej 10 min; operacja niesie ten sam statement. Wiersz `ledgered` bez operacji w rejestrze jest tylko raportowany (ponowne dopisanie odtworzyloby stary zapis na nowszym stanie) |
+| Wpis inbox `applied` + znacznik `__tentaflow_sync_applied` (replika) | 1 h od zastosowania (`settled_at_ms`), wszystkie wpisy inbox tej operacji rozstrzygniete i brak snapshotu w rejestrze. Ponowne dostarczenie zatrzymuje front lancucha autora (`node_seq` ponizej frontu = `AlreadyKnown`) |
+| Wpis inbox z konfliktem terminalnym | 30 dni, brak otwartego konfliktu w tabeli addonu; wpisy `ordering_exhausted` i `schema_pending` nie sa usuwane |
+| Zamkniety konflikt (`resolved`/`ignored`/`superseded`) | 30 dni od `resolved_at_ms`; otwarte nigdy |
+| Operacja SQL addonu w `operations` | patrz kompaktowanie ponizej |
+
+**Kompaktowanie operacji (zastapienie, nie partycja).** Operacja jest kompaktowana tylko gdy
+wszystkie warunki sa spelnione:
+
+- to UPDATE z biezacej epoki (INSERT i DELETE nigdy: pozno dolaczajacy wezel odtwarzajacy
+  INSERT, (DELETE), INSERT trafilby w klucz);
+- statement wskazuje jeden wiersz pelnym kluczem glownym: zaczyna sie od czasownika (bez CTE),
+  bez `FROM` przed `WHERE`, `WHERE` to wylacznie `kolumna = ?` laczone `AND` obejmujace kazda
+  kolumne klucza (rowid dla tabel bez klucza), parametry numerowane (`?`/`?N`);
+- nastepny zapis tego samego autora w ten wiersz (UPDATE/DELETE po kluczu albo INSERT z lista
+  kolumn obejmujaca klucz) to ten sam statement (org, addon, tabela, tekst), a miedzy nimi autor
+  nie zapisal tej tabeli statementem, ktorego wierszy nie da sie odczytac z tekstu (predykat,
+  czesciowy klucz, `INSERT ... SELECT`); klucz wiersza zawsze z parametrow pelnego klucza w
+  statemencie, nigdy z `resource_id` (upsert na sciezce update niesie tam ostatni rowid
+  polaczenia);
+- od wybicia minely 24 h;
+- nie jest pierwsza zywa pozycja lancucha autora (podloga serwowania pull - jej przesuniecie
+  zmusiloby pytajacych ponizej do kotwiczenia);
+- backfill uprawnien organizacji jest aktualny (znacznik epoki = biezaca epoka uprawnien),
+  sprawdzany na nowo tuz przed kazda kompaktacja pod blokada backfillu; zmiana epoki w trakcie
+  przerywa partie;
+- kazdy wpis outbox tej operacji jest potwierdzony, a dla operacji lokalnej kazdy biezacy cel
+  zasobu ma potwierdzenie;
+- dla operacji obcej zaden wpis inbox nie czeka (nie zastosowany, odroczony, `schema_pending`).
+
+Skompaktowana operacja zostaje zastapiona podpisanym `RedactedRecord` (ta sama pozycja i podpis):
+`node_log` i `redacted_log` zostaja, wiec lancuch jest gesty dla kazdego pytajacego i
+ekwiwokacja na tej pozycji nadal jest wykrywana. Znikaja wiersze `operations`, `partition_index`,
+podsumowanie i wpisy outbox.
+
+Pelna kopia operacji, ktora wezel ma tylko jako zastepnik (skompaktowana u niego albo u peera,
+od ktorego pobral lancuch), nie jest stosowana, jesli to UPDATE/DELETE, a wezel ma juz pozniejszy
+zapis tego samego autora w ten sam wiersz (`overtaken_on_this_node`): pozycja zostaje
+zastepnikiem, ACK idzie jak dla znanej. Inne zastepniki (brak dostepu w chwili odbioru) nadal
+sa uzupelniane po nadaniu dostepu.
+
+**Gwarancje.** Zaden wezel z biezacym dostepem nie traci operacji, ktorej nie potwierdzil.
+Wezel, ktory dostanie dostep pozniej (backfill), dostaje najnowsza operacje kazdego klucza
+zastapienia, a dla zapisow nadpisujacych (konwencja R1/R3 Notatek: klucz w `WHERE`, LWW w
+`SET`) to ten sam stan. Nie sa chronione dla takich wezlow: statementy akumulujace
+(`x = x + ?`), straznik LWW, gdy wlasne zapisy autora nie rosna w jego kolumnie (zegar cofniety),
+zmiany klucza glownego wiersza miedzy dwiema operacjami tego samego klucza oraz zapis innego
+autora czytajacy kolumne nadpisana miedzy dwiema operacjami - addon, ktory ich uzywa po kluczu,
+nie powinien polegac na pozniejszym dolaczeniu wezlow.
+Kompaktowanie dziala tylko z wlaczonym mesh (scheduler); snapshoty nadal nie sa produkowane,
+a dopoki w rejestrze jest snapshot, znaczniki `applied` zostaja.
+
+**Pomiar** (test `n3_autosave_retention_trims_source_and_replica`, 1000 autozapisow notatki
+5 041 B przez prawdziwe sciezki przechwycenia, push i ACK, wiek retencji 0; bajty logiczne:
+klucz + wartosc w keyspace'ach Fjall, `dbstat` payload w SQLite):
+
+| Wezel | Obszar | Przed | Po |
+|-------|--------|------:|---:|
+| zrodlo | wiersze przechwycen (1000) | 5 498 650 B | 0 B |
+| zrodlo | operacje (+ `partition_index`) | 6 790 152 B | 13 519 B (2 pelne) |
+| zrodlo | zastepniki `redacted_log` | 0 B | 481 730 B |
+| zrodlo | indeks lancucha `node_log` | 105 000 B | 105 000 B |
+| zrodlo | outbox | 277 945 B | 556 B |
+| zrodlo | razem | 12 671 747 B (12,7 KB/zapis) | 600 805 B (0,6 KB/zapis) |
+| replika | znaczniki `applied` | 74 000 B | 0 B |
+| replika | operacje | 6 790 152 B | 13 519 B |
+| replika | inbox | 6 980 152 B | 0 B |
+| replika | zastepniki + indeks lancucha | 105 000 B | 586 730 B |
+| replika | razem | 13 949 304 B (13,9 KB/zapis) | 600 249 B (0,6 KB/zapis) |
+
+Zostaja: pierwsza zywa pozycja lancucha i najnowszy zapis w pelni oraz ok. 587 B na operacje
+(podpisany zastepnik + wpis `node_log`), bo gestosc lancucha autora jest kontraktem pull/repair.
+Pliki LSM Fjall zwalniaja miejsce dopiero przy wlasnym kompaktowaniu tabel.
+
+**Tabele lokalne (`[[local_table]]`).** Deklaracja w manifescie, zapisana w bazie addonu
+(`__tentaflow_local_tables`) przed migracjami (migracje commituja per plik; zapis miedzy
+utworzeniem tabeli a deklaracja bylby przechwycony). Statement jest klasyfikowany autoryzatorem SQLite
+(wszystkie czytane i pisane tabele, takze przez podzapytania, widoki i triggery): tylko tabele
+lokalne - wykonany, bez przechwycenia; lokalne + replikowane - odrzucony
+(`mixed_local_replicated`); zapis lokalny, ktorego trigger pisze tabele replikowana - odrzucony.
+Replikowany zapis trafiajacy w tabele lokalna - odrzucony na replice (`local_table_refused`),
+oznaczony jako konflikt terminalny w inbox, zalogowany, bez wpisu w tabeli konfliktow addonu i
+bez ponawiania.
+
+**Brakujaca tabela lub kolumna na replice.** "no such table/column" (dla INSERT: "has no column
+named") przy zapisie replikowanym to `schema_pending`, nie konflikt: wpis inbox wychodzi z kolejki
+drenowania i czeka per addon. Pozniejsze zapisy tego samego autora w tym addonie czekaja razem z
+nim (inaczej wyprzedzilyby go po migracji). Zapis innego autora odroczony brakiem wiersza nie
+zuzywa budzetu odroczen, dopoki addon ma czekajace zapisy. Po migracji wracaja do kolejki w
+kolejnosci autorow (HLC, autor, `node_seq`).
+Wraca do kolejki po kazdej migracji tego addonu (`apply_addon_sql_migrations` ->
+`sync::runtime::addon_schema_changed`), takze gdy instalacje wywolala sama replikacja, oraz przy
+starcie wezla. Kolejka ma limit 10 000 wpisow na addon; nadmiar staje sie zwyklym konfliktem.
+Log: jedno ostrzezenie na addon na drenowanie, bez tekstu schematu.
+
+**Kolejnosc stosowania na replice.** Partycja SQL to skrot statementu i parametrow, wiec dwa
+zapisy jednego wiersza leza w roznych partycjach. Drenaz stosuje wpisy core/KV/blob jak dotad
+(priorytet, partycja, HLC), a zapisy SQL addonu per addon: zapisy jednego autora w kolejnosci
+`node_seq`, autorzy przeplatani wg HLC. Zapis odroczony brakiem wiersza nie wstrzymuje autora
+(wiersz pochodzi od innego autora, a osierocony zapis zatrzymalby wszystkie nastepne); zapis
+czekajacy na schemat wstrzymuje (patrz nizej). Drenaz jest jednoczesnie jeden (`drain_lock`); wywolanie, ktore go zastanie,
+zostawia prosbe o kolejna runde, wiec wpis nie jest stosowany ani liczony podwojnie.
+
+**Tabele wewnetrzne i nazwa tabeli przechwycenia.** Nazwe tabeli przechwycenia podaje
+autoryzator (tabela, ktora statement sam zapisuje), nie pierwsze slowo po czasowniku. Zapis do
+`__tentaflow_*` (takze przez trigger) i wlasny zapis do `sqlite_*` jest odrzucany na kazdej
+sciezce (exec, transakcja, zastosowanie repliki). Zbior tabel cieni i triggerow jest trzymany w
+pulach per wersja schematu, statement jest kompilowany raz.
+
+**`accept_remote` na kluczu zlozonym.** Usuniecie wiersza zastepowanego przez INSERT wiaze kazda
+kolumne klucza z wartoscia z jej pozycji w INSERT; INSERT bez pelnego klucza w liscie kolumn
+(albo z wyrazeniem w `VALUES`) jest odrzucany zamiast usuwac po pierwszej kolumnie.
+
+**`capture_id`.** Losowy UUID v7 zamiast skrotu statementu: dwa identyczne statementy w tej samej
+milisekundzie nie koliduja juz na kluczu glownym. Deduplikacja odtworzen nadal idzie po `op_id`,
+froncie lancucha i znaczniku `applied`; drenaz bierze id z wiersza i zachowuje kolejnosc
+(`created_at_ms, rowid`).

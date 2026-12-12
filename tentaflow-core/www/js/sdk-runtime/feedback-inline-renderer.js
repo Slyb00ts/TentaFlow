@@ -17,6 +17,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  childrenUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, assertBindRef } from './bind-resolver.js';
 import {
@@ -226,13 +229,19 @@ function renderCallout(component, ctx) {
   return wrapper;
 }
 
+// Tone, icon and title are the shell; the content is reconciled in place.
+const updateCallout = childrenUpdate(
+  3,
+  (el) => el.querySelector(':scope > .tf-callout__body > .tf-callout__content'),
+);
+
 // =============================================================================
 // Toast (0x0504) - uses <tf-toast> web component (declarative, persistent:
 // lifecycle is driven by addon state render, not by the auto-dismiss timer)
 // =============================================================================
 
 export const TOAST_TAG = 0x0504;
-const TOAST_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
+const TOAST_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
 
 function renderToast(component, ctx) {
   assertOnlyKnownFields(component.fields, TOAST_FIELD_KEYS, 'Toast');
@@ -420,6 +429,7 @@ export function registerFeedbackInlineRenderers() {
   if (!lookupComponentRenderer(ALERT_TAG)) registerComponentRenderer(ALERT_TAG, renderAlert);
   if (!lookupComponentRenderer(BANNER_TAG)) registerComponentRenderer(BANNER_TAG, renderBanner);
   if (!lookupComponentRenderer(CALLOUT_TAG)) registerComponentRenderer(CALLOUT_TAG, renderCallout);
+  if (!lookupComponentUpdater(CALLOUT_TAG)) registerComponentUpdater(CALLOUT_TAG, updateCallout);
   if (!lookupComponentRenderer(TOAST_TAG)) registerComponentRenderer(TOAST_TAG, renderToast);
   if (!lookupComponentRenderer(HINT_TAG)) registerComponentRenderer(HINT_TAG, renderHint);
   if (!lookupComponentRenderer(OFFLINE_BANNER_TAG)) registerComponentRenderer(OFFLINE_BANNER_TAG, renderOfflineBanner);

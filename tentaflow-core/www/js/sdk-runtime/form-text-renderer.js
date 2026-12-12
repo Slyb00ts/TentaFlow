@@ -9,6 +9,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  rehostUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 
@@ -135,21 +138,34 @@ function applyBoolAttrReactive(el, bindRef, ctx, attrName) {
   return () => active;
 }
 
+// Element -> the store value its field last showed. Kept per element, not
+// per renderer pass, so an in-place update compares against what the field
+// really shows: a re-sent value leaves the user's typing alone, a changed one
+// (another note's text) always replaces it.
+const LAST_APPLIED = new WeakMap();
+
 function applyValueReactive(el, bindPath, ctx) {
   // While the field has focus, a notification that brings the same store
   // value as last applied (a snapshot re-sending unrelated state) must not
   // wipe what the user is typing; a real change of the value (the addon
   // clearing the field after submit) still goes through.
-  let lastApplied;
   const apply = () => {
     let v;
     try { v = ctx.store.read(bindPath); } catch { v = undefined; }
     const next = v == null ? '' : String(v);
     const focused = el.contains(document.activeElement) || document.activeElement === el;
-    if (focused && next === lastApplied) return;
-    lastApplied = next;
+    if (focused && next === LAST_APPLIED.get(el)) return;
+    LAST_APPLIED.set(el, next);
     if (el.value !== next) el.value = next;
   };
+  // An in-place update re-runs this on the live element. When the value is
+  // already shown, `apply` writes nothing, and the update would then drop
+  // `value` as an attribute this renderer no longer sets - which makes the
+  // component clear its field. Re-asserting it unchanged keeps it ours.
+  if (ctx.host === el) {
+    const current = el.getAttribute('value');
+    if (current != null) el.setAttribute('value', current);
+  }
   apply();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, apply));
 }
@@ -239,7 +255,9 @@ function renderInput(component, ctx) {
   const inputMode = inputModeRaw == null
     ? null : requireEnum(inputModeRaw, INPUT_MODES, 'Input.input_mode');
 
-  const el = document.createElement('tf-input');
+  // On an in-place update the same tf-input is reused, keeping its inner
+  // input (focus, caret, selection).
+  const el = ctx.host ?? document.createElement('tf-input');
   el.classList.add(`tf-input--size-${size}`);
   el.classList.add(`tf-input--type-${type}`);
   el.classList.add(`tf-input--variant-${variant}`);
@@ -424,7 +442,7 @@ function renderTextarea(component, ctx) {
   const maxLength = maxLengthRaw == null ? null : requireU16(maxLengthRaw, 'Textarea.max_length');
   const minLength = minLengthRaw == null ? null : requireU16(minLengthRaw, 'Textarea.min_length');
 
-  const el = document.createElement('tf-textarea');
+  const el = ctx.host ?? document.createElement('tf-textarea');
   el.classList.add(`tf-textarea--size-${size}`);
   el.classList.add(`tf-textarea--variant-${variant}`);
   if (monospace) el.classList.add('tf-textarea--monospace');
@@ -534,4 +552,6 @@ export function registerFormTextRenderers() {
   if (!lookupComponentRenderer(TEXTAREA_TAG)) {
     registerComponentRenderer(TEXTAREA_TAG, renderTextarea);
   }
+  if (!lookupComponentUpdater(INPUT_TAG)) registerComponentUpdater(INPUT_TAG, rehostUpdate);
+  if (!lookupComponentUpdater(TEXTAREA_TAG)) registerComponentUpdater(TEXTAREA_TAG, rehostUpdate);
 }

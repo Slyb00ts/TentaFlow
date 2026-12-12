@@ -8,6 +8,12 @@
 //
 // One run per (addon, tool) at a time: a tick that asks again while the previous
 // run is still going gets `AlreadyRunning`, so a stuck tool cannot pile up runs.
+//
+// That run is a SYSTEM call, right for a service's own housekeeping. Work a
+// user asked for from a panel goes through [`jobs`] instead, which keeps that
+// user's identity and permissions.
+
+pub mod jobs;
 
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock, Weak};
@@ -30,6 +36,11 @@ pub fn set_manager(manager: &Arc<AddonManager>) {
     let _ = MANAGER.set(Arc::downgrade(manager));
 }
 
+/// The manager registered by [`set_manager`], while it is alive.
+fn manager() -> Option<Arc<AddonManager>> {
+    MANAGER.get().and_then(Weak::upgrade)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spawn {
     Started,
@@ -50,7 +61,7 @@ impl Drop for RunMark {
 
 /// Runs `tool` of `addon_id` as a system call on a blocking-pool thread.
 pub fn run_own_tool(addon_id: &str, tool: &str, params: serde_json::Value) -> Spawn {
-    let Some(manager) = MANAGER.get().and_then(Weak::upgrade) else {
+    let Some(manager) = manager() else {
         return Spawn::Unavailable;
     };
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {

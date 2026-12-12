@@ -69,7 +69,7 @@ pub mod subscription;
 pub mod system_event_broadcast;
 pub mod tentaquant;
 pub mod token_usage;
-pub mod ui_cbor_broadcast;
+pub mod ui_lanes;
 pub mod ui_channel;
 pub mod vision_import;
 
@@ -1684,6 +1684,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::AddonReloadRequestBody(_) => "AddonReloadRequest",
         MessageBody::AddonReloadResponseBody(_) => "AddonReloadResponse",
         MessageBody::UiChannelCbor(_) => "UiChannelCbor",
+        MessageBody::UiChannelEnvelope(_) => "UiChannelEnvelope",
         MessageBody::RoleCatalogBody(p) => match p {
             tentaflow_protocol::RoleCatalogPayload::ListRequest(_) => "RoleCatalogListRequest",
             tentaflow_protocol::RoleCatalogPayload::ListResponse { .. } => {

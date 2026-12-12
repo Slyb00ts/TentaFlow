@@ -464,26 +464,20 @@ pub async fn handle_ws_connection<S>(
         });
     }
 
-    // Spawnuj task pushujacy UI CBOR messages (addon→frontend) jako unsolicited
-    // UiChannelCbor frames. Filtr: source_user musi odpowiadac user_id polaczenia.
-    if let Some(uid) = user_id.clone() {
+    // UI session of an authenticated connection: every addon UI message for
+    // this socket goes through its ordered outbox, drained here as unsolicited
+    // `UiChannelEnvelope` frames (correlation 0 - the envelope carries its own).
+    let ui_user = user_id.clone().filter(|_| is_authenticated);
+    if let Some(uid) = ui_user.as_deref() {
+        let outbox = app_state.ui_sessions.register(connection_id, uid, is_admin);
         let tx_ui = control_tx.clone();
-        let mut ui_rx = crate::dispatch::ui_cbor_broadcast::subscribe();
         tokio::spawn(async move {
-            loop {
-                let push = match ui_rx.recv().await {
-                    Ok(p) => p,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                };
-                if push.user_id != uid {
-                    continue;
-                }
+            while let Some(bytes) = outbox.next_encoded().await {
                 if send_body(
                     &tx_ui,
                     0,
                     tentaflow_protocol::envelope::message_kind::META_HEARTBEAT,
-                    &Mb::UiChannelCbor(push.cbor.to_vec()),
+                    &Mb::UiChannelEnvelope(bytes),
                     EnvelopeFlags::empty(),
                 )
                 .await
@@ -752,6 +746,44 @@ pub async fn handle_ws_connection<S>(
                         "too many login attempts",
                     )
                     .await;
+                    continue;
+                }
+
+                // Addon UI frames bypass the generic dispatcher: they take no
+                // dispatch slot (a panel's work queues in its own lane) and get
+                // no transport response - every answer goes through the UI
+                // outbox, after the messages of the call it answers.
+                if let MessageBody::UiChannelCbor(cbor) = &body {
+                    let result = match ui_user.as_deref() {
+                        Some(uid) => dispatch::ui_channel::handle_ui_frame(
+                            &app_state,
+                            dispatch::ui_lanes::global(),
+                            &dispatch::ui_channel::UiCaller {
+                                connection_id,
+                                user_id: uid.to_owned(),
+                                org_id: ctx.org_context.as_ref().map(|o| o.org_id.clone()),
+                                is_admin: matches!(
+                                    &ctx.session,
+                                    SessionAuth::UserSession { role: Some(r), .. } if r == "admin"
+                                ),
+                            },
+                            envelope.correlation_id,
+                            cbor,
+                        ),
+                        None => Err(tentaflow_protocol::ProtocolError::new(
+                            ProtocolErrorCode::AuthRequired,
+                            "UI channel requires a user session",
+                        )),
+                    };
+                    if let Err(error) = result {
+                        let _ = send_protocol_error(
+                            &control_tx,
+                            envelope.correlation_id,
+                            error.code,
+                            &error.message,
+                        )
+                        .await;
+                    }
                     continue;
                 }
 
@@ -1053,6 +1085,9 @@ pub async fn handle_ws_connection<S>(
     media_queue.close();
     let _ = shutdown_tx.send(());
 
+    // Queued UI work of this socket is dropped unanswered and its running
+    // calls told to stop before the session (and its outbox) goes away.
+    dispatch::ui_lanes::global().drop_connection(connection_id);
     app_state.ui_sessions.remove(connection_id);
 
     debug!("binary-WS: polaczenie zamkniete");
