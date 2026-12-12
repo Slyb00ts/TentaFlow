@@ -36,15 +36,19 @@ const flat = (draft) => {
 /** The result of a test as markup: one row per step with the verdict, the time and what to do about it. */
 export function renderTestResult(result, routes = [], kind = '') {
   const rows = M.testRows(result?.steps, (ms) => fmtDayTime(ms), routes, kind);
-  const summary = M.testSummary(result);
+  const summary = M.testSummary(result, kind);
   const where = result?.nodeLabel ? TB('test.where', { node: result.nodeLabel }) : '';
-  const head = summary.step
-    ? `<tf-alert tone="danger" title="${escapeAttr(TB('test.failed_title'))}" message="${escapeAttr(TB('test.failed_text', { step: TB(`test.step.${M.TEST_STEPS.includes(summary.step) ? summary.step : 'other'}`) }))}"></tf-alert>`
-    : `<tf-alert tone="${summary.ok ? 'success' : 'warning'}" title="${escapeAttr(TB(summary.ok ? 'test.ok_title' : 'test.none_title'))}" message="${escapeAttr(where)}"></tf-alert>`;
+  const failedText = TB('test.failed_text', { step: TB(`test.step.${M.TEST_STEPS.includes(summary.step) ? summary.step : 'other'}`) });
+  // Kafka answered and a topic of a route is wrong: the connection works, the route will report an error (mockup x02-krok3-brak-celu).
+  const head = summary.places
+    ? `<tf-alert tone="warning" title="${escapeAttr(TB(summary.missing ? 'test.places_title_missing' : 'test.places_title', { count: summary.places, n: summary.places }))}" message="${escapeAttr(TB('test.places_text'))}"></tf-alert>`
+    : summary.step
+      ? `<tf-alert tone="danger" title="${escapeAttr(TB('test.failed_title'))}" message="${escapeAttr(failedText)}"></tf-alert>`
+      : `<tf-alert tone="${summary.ok ? 'success' : 'warning'}" title="${escapeAttr(TB(summary.ok ? 'test.ok_title' : 'test.none_title'))}" message="${escapeAttr(where)}"></tf-alert>`;
   const chip = (r) => `<span class="tf-chip tf-chip--outline ${r === 'ok' ? 'ok' : r === 'err' ? 'err' : 'neutral'}">${escapeHtml(TB(`test.result_${r}`))}</span>`;
   return `${head}
     <table class="tb-test-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('test.col_step'))}</th><th>${escapeHtml(TB('test.col_result'))}</th><th>${escapeHtml(TB('test.col_time'))}</th><th>${escapeHtml(TB('test.col_detail'))}</th></tr></thead>
-    <tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td>${chip(r.result)}</td><td>${r.result === 'skip' ? '-' : escapeHtml(TB('test.ms', { ms: r.ms }))}</td><td>${escapeHtml(r.text)}${r.hint ? `<div class="muted">${escapeHtml(r.hint)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+    <tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td>${chip(r.result)}</td><td>${r.result === 'skip' || r.ms == null ? '-' : escapeHtml(TB('test.ms', { ms: r.ms }))}</td><td>${escapeHtml(r.text)}${r.hint ? `<div class="muted">${escapeHtml(r.hint)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 
 /** "Sprawdź połączenie" of a stored bridge: runs on open and again on request. Only this node tests. */
@@ -391,26 +395,43 @@ export const cursorWhen = (ms) => (Number(ms) > 0 ? fmtDayTime(Number(ms)) : '-'
 /**
  * "Przesuń miejsce czytania": all partitions of one in route at once, to the end, to the beginning or to a time. `route` = the
  * stored route, `figure` = its figures (`routeFigures`: the positions and what is waiting), `state` = the state of the bridge:
- * a bridge whose login Kafka refuses cannot move anything (the window says so and holds the button). The server asks Kafka
- * first and writes nothing when it cannot be reached.
+ * a bridge whose login Kafka refuses cannot move anything (the window says so and holds the button). The numbers come from a
+ * dry run on the server (`preview`: Kafka is asked, nothing is written), not from the card, which may be a stopped route's
+ * old figures. The server asks Kafka first and writes nothing when it cannot be reached.
  */
 export function openCursorMoveWindow({ api, detail, route, figure = null, state = '', describeError, onDone }) {
   const view = M.cursorFigures(figure);
-  const blocked = state === 'access_refused';
+  const blocked = state === 'access_refused' || view.state === 'access_refused';
   const draft = { to: 'end', at: '' };
   const place = M.routePlace(route);
   const partitions = view.positions.length;
-  const card = ([value, , icon]) => `<tf-choice-card value="${value}" icon="${icon}" heading="${escapeAttr(TB(`cursor.to_${value}`))}" description="${escapeAttr(TB(`cursor.to_${value}_desc`, { count: view.waiting == null ? '-' : fmtCount(view.waiting), partitions }))}"></tf-choice-card>`;
+  // The dry run of the target the fields hold now: `{ key, status: 'loading' | 'ok' | 'error', figures, error }`.
+  const dry = { key: '', status: 'idle', figures: null, error: null };
+  const count = (n) => fmtCount(n);
+  const endText = () => (dry.key.startsWith('latest') && dry.status === 'ok' && dry.figures.known
+    ? TB('cursor.to_end_desc', { count: count(dry.figures.skipped), partitions: dry.figures.partitions })
+    : TB('cursor.to_end_desc_plain'));
+  const card = ([value, , icon]) => `<tf-choice-card value="${value}" icon="${icon}" heading="${escapeAttr(TB(`cursor.to_${value}`))}" description="${escapeAttr(value === 'end' ? endText() : TB(`cursor.to_${value}_desc`))}"></tf-choice-card>`;
   const nowLine = view.positions.length
-    ? `${escapeHtml(TB('cursor.col_at'))}: <b>${escapeHtml(cursorWhen(view.lastTsMs))}</b> · ${escapeHtml(TB('cursor.col_waiting'))}: <b>${escapeHtml(fmtCount(view.waiting))}</b><div class="tb-vr-hint">${escapeHtml(M.positionsText(view.positions, fmtCount))}</div>`
+    ? `${escapeHtml(TB('cursor.col_at'))}: <b>${escapeHtml(M.cursorNowLine(view, cursorWhen))}</b>${view.waiting == null ? '' : ` · ${escapeHtml(TB('cursor.col_waiting'))}: <b>${escapeHtml(fmtCount(view.waiting))}</b>${view.live ? '' : ` (${escapeHtml(TB('cursor.waiting_then'))})`}`}<div class="tb-vr-hint">${escapeHtml(M.positionsText(view.positions, fmtCount))}</div>`
     : '';
+  const blockedText = () => TB('cursor.blocked_text', { since: figure?.sinceMs > 0 ? fmtDayTime(Number(figure.sinceMs)) : '-' });
+  const counted = () => {
+    if (dry.status === 'loading') return TB('cursor.preview_loading');
+    if (dry.status !== 'ok') return '';
+    const f = dry.figures;
+    if (!f.known) return TB('cursor.preview_unknown', { partitions: f.partitions });
+    if (!f.skipped && !f.again) return TB('cursor.preview_none');
+    return [f.skipped ? TB('cursor.preview_skip', { count: count(f.skipped), n: f.skipped, partitions: f.partitions }) : '', f.again ? TB('cursor.preview_again', { count: count(f.again), n: f.again, partitions: f.partitions }) : ''].filter(Boolean).join(' ');
+  };
   return openChangeWindow({
     title: TB('cursor.window_title', { name: detail.config.name }),
     icon: 'layers',
     width: 680,
     cls: 'tb-change-window tb-bridge-window',
+    keepImpact: true,
     fields: () => `
-      ${blocked ? `<tf-alert tone="danger" title="${escapeAttr(TB('cursor.blocked_title'))}" message="${escapeAttr(TB('cursor.blocked_text'))}"></tf-alert>` : ''}
+      ${blocked ? `<tf-alert tone="danger" title="${escapeAttr(TB('cursor.blocked_title'))}" message="${escapeAttr(blockedText())}"></tf-alert>` : ''}
       <div class="muted">${escapeHtml(M.routeLine(route))}</div>
       ${nowLine ? `<div class="tb-will-happen" data-role="now">${sprite('info')}<div>${nowLine}</div></div>` : ''}
       <div class="wizard-section-sub">${escapeHtml(TB('cursor.to'))}</div>
@@ -419,18 +440,50 @@ export function openCursorMoveWindow({ api, detail, route, figure = null, state 
       <tf-alert tone="warning" title="${escapeAttr(TB('cursor.warn_title'))}" message="${escapeAttr(TB('cursor.warn_text', { topic: route.topic }))}"></tf-alert>`,
     wire: (win, sync) => {
       const at = win.querySelector('[data-role="at"]');
-      win.querySelector('[data-role="to"]').addEventListener('change', (e) => { draft.to = e.detail.value; at.hidden = draft.to !== 'date'; sync(); });
-      const read = () => { draft.at = (at.value ?? '').trim(); sync(); };
+      const endCard = win.querySelector('tf-choice-card[value="end"]');
+      const target = () => CURSOR_TARGETS.find(([value]) => value === draft.to);
+      const ask = () => {
+        const atMs = draft.to === 'date' && !M.startTimeProblem(draft.at) ? M.parseLocalDateTime(draft.at) : null;
+        const valid = !blocked && (draft.to !== 'date' || atMs != null);
+        const key = `${target()[1]}:${atMs ?? ''}`;
+        if (!valid) { dry.key = key; dry.status = 'idle'; sync(); return; }
+        dry.key = key;
+        dry.status = 'loading';
+        sync();
+        api.cursorReset(detail.bridgeId, route.routeId, target()[1], atMs, true).then((answer) => {
+          if (dry.key !== key) return;
+          dry.status = 'ok';
+          dry.figures = M.cursorPreview(answer);
+        }, (err) => {
+          if (dry.key !== key) return;
+          dry.status = 'error';
+          dry.error = err;
+        }).finally(() => { if (dry.key === key) { endCard?.setAttribute('description', endText()); sync(); } });
+      };
+      win.querySelector('[data-role="to"]').addEventListener('change', (e) => { draft.to = e.detail.value; at.hidden = draft.to !== 'date'; ask(); });
+      const read = () => {
+        const next = (at.value ?? '').trim();
+        if (next === draft.at) return;
+        draft.at = next;
+        ask();
+      };
       at.addEventListener('input', read);
       at.addEventListener('change', read);
+      ask();
     },
     draft: () => ({ ...draft }),
     current: { to: '', at: '' },
     problem: (d) => {
       if (blocked) return TB('cursor.blocked_note');
-      return d.to === 'date' && M.startTimeProblem(d.at) ? TB('route.err.start_at_invalid') : null;
+      if (d.to === 'date' && M.startTimeProblem(d.at)) return TB(`route.err.${M.startTimeProblem(d.at) === 'future' ? 'start_at_future' : 'start_at_invalid'}`);
+      return dry.status === 'error' ? TB('cursor.preview_failed', { why: describeError(dry.error) }) : null;
     },
-    impact: () => [TB('cursor.will', { route: place })],
+    impact: () => {
+      const will = TB(view.live ? 'cursor.will' : 'cursor.will_stopped', { route: place });
+      const first = counted();
+      // The counted sentence comes first, so the one about the stop starts a sentence of its own.
+      return first ? [first, will.charAt(0).toUpperCase() + will.slice(1)] : [will];
+    },
     saveLabel: TB('cursor.save'),
     saveIcon: 'layers',
     save: async (d) => {

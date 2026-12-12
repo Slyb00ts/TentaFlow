@@ -321,6 +321,12 @@ fn parse_bootstrap(endpoint: &Map<String, Value>) -> Result<Vec<(String, u16)>, 
         }
     }
     let hosts = parse_hosts(endpoint).or_else(|e| bad("endpoint.hosts", e))?;
+    if let Some(at) = hosts.iter().position(|(_, port)| *port == 0) {
+        return bad(
+            "endpoint.hosts",
+            format!("host {} has an invalid port (1 to 65535)", at + 1),
+        );
+    }
     if hosts.iter().any(|(host, _)| host.is_empty()) {
         return bad(
             "endpoint.hosts",

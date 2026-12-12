@@ -226,7 +226,7 @@ function paintState(root, view) {
     const f = figures.get(r.routeId);
     const st = d.enabled && r.enabled !== false ? (f?.state || 'idle') : 'bridge_disabled';
     setCell(tr.querySelector('[data-cell="state"]'), chip(M.stateTone(st), M.stateLabel(st)));
-    setCell(tr.querySelector('[data-cell="msgs"]'), f ? escapeHtml(fmtCount(f.msgs)) : '-');
+    setCell(tr.querySelector('[data-cell="msgs"]'), routeCountsHtml(f));
     setCell(tr.querySelector('[data-cell="lag"]'), f ? escapeHtml(fmtCount(f.lag)) : '-');
     setCell(tr.querySelector('[data-cell="error"]'), routeProblemHtml(f));
   }
@@ -247,10 +247,16 @@ function routeProblemHtml(f) {
   if (f.lastError) parts.push(`<span class="tb-warn-text">${escapeHtml(M.errorText(f.lastError.code))}</span>`);
   if (f.detail) parts.push(`<div class="muted">${escapeHtml(f.detail)}</div>`);
   if (f.rejected > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_rejected', { count: fmtCount(f.rejected), n: f.rejected }))}</div>`);
-  // What an in route acknowledged without writing: a replay the topic already held, a message of a position that was moved.
-  if (f.direction === 'in' || f.deduplicated > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_deduplicated', { count: fmtCount(f.deduplicated) }))}</div>`);
-  if (f.direction === 'in' || f.fenced > 0) parts.push(`<div class="muted">${escapeHtml(TB('state.routes_fenced', { count: fmtCount(f.fenced) }))}</div>`);
   return parts.length ? parts.join('') : '<span class="muted">-</span>';
+}
+
+// The count of messages a route carried, and under it what an in route acknowledged without writing: a replay the topic already held, a message of a position that was moved.
+function routeCountsHtml(f) {
+  if (!f) return '-';
+  const lines = [];
+  if (f.direction === 'in' || f.deduplicated > 0) lines.push(TB('state.routes_deduplicated', { count: fmtCount(f.deduplicated) }));
+  if (f.direction === 'in' || f.fenced > 0) lines.push(TB('state.routes_fenced', { count: fmtCount(f.fenced) }));
+  return `${escapeHtml(fmtCount(f.msgs))}${lines.map((line) => `<div class="muted">${escapeHtml(line)}</div>`).join('')}`;
 }
 
 const narrowScreen = () => typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(max-width: 767px)').matches;
@@ -325,7 +331,9 @@ function paintConnection(root, view) {
     c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
     c.security !== 'off' && c.pin ? vrow(TB('form.pin'), `<span class="mono">${escapeHtml(c.pin)}</span>`) : '',
     c.security !== 'off' && c.minVersion ? vrow(TB('form.min_version'), escapeHtml(TB(`form.min_version_opt.${c.minVersion.replace('.', '_')}`))) : '',
-    vrow(TB('connection.row_advanced'), escapeHtml(advancedText(c))),
+    // One row per advanced setting that is not the default, so each can be read on its own.
+    ...advancedPairs(c).map(([label, value]) => vrow(label, escapeHtml(value))),
+    advancedPairs(c).length ? '' : vrow(TB('connection.row_advanced'), escapeHtml(TB('connection.advanced_default'))),
   ].join('');
   const secretRows = [
     M.loginHasPassword(c.login) ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
@@ -340,14 +348,20 @@ function paintConnection(root, view) {
 
 /** The advanced settings a connection sets ("Sprawdzanie połączenia (s): 60 · ..."), or that it keeps the defaults. */
 export function advancedText(c) {
+  const pairs = advancedPairs(c);
+  return pairs.length ? pairs.map(([label, value]) => `${label}: ${value}`).join(' · ') : TB('connection.advanced_default');
+}
+
+/** The advanced settings a connection sets, as [label, value] pairs (none for a connection that keeps the defaults). */
+export function advancedPairs(c) {
   const set = [...M.advancedEndpoint(c.kind), ...M.LIMIT_KEYS].map((a) => a[1]).filter((field) => String(c[field] ?? '').trim() !== '');
-  const lines = set.map((field) => `${TB(`form.adv.${field}`)}: ${String(c[field]).trim()}`);
+  const pairs = set.map((field) => [TB(`form.adv.${field}`), String(c[field]).trim()]);
   if (c.kind === 'kafka') {
     // The two Kafka settings that are not numbers: the name the cluster sees and the compression of what is sent.
-    if (String(c.clientId || '').trim()) lines.unshift(`${TB('form.client_id')}: ${String(c.clientId).trim()}`);
-    if (c.compression && c.compression !== M.DEFAULT_COMPRESSION) lines.unshift(`${TB('form.compression')}: ${TB(`form.compression_opt.${c.compression}`)}`);
+    if (String(c.clientId || '').trim()) pairs.unshift([TB('form.client_id'), String(c.clientId).trim()]);
+    if (c.compression && c.compression !== M.DEFAULT_COMPRESSION) pairs.unshift([TB('form.compression'), TB(`form.compression_opt.${c.compression}`)]);
   }
-  return lines.length ? lines.join(' · ') : TB('connection.advanced_default');
+  return pairs;
 }
 
 function paintRoutes(root, view) {
@@ -474,10 +488,11 @@ function paintCursor(host, view) {
     const figure = M.cursorFigures(figures.get(tr.dataset.cursorRoute));
     const moved = figure.reset ? `<div class="muted">${escapeHtml(TB('cursor.moved_by', { when: fmtDayTime(figure.reset.atMs, view.nowMs), user: figure.reset.userLabel || '-' }))}</div>` : '';
     const at = figure.positions.length
-      ? `<div>${escapeHtml(figure.lastTsMs > 0 ? fmtDayTime(figure.lastTsMs, view.nowMs) : '-')}</div><div class="muted mono">${escapeHtml(M.positionsText(figure.positions, fmtCount))}</div>${moved}`
+      ? `<div>${escapeHtml(M.cursorNowLine(figure, (ms) => fmtDayTime(ms, view.nowMs)))}</div><div class="muted mono">${escapeHtml(M.positionsText(figure.positions, fmtCount))}</div>${moved}`
       : `<span class="muted">-</span>${moved}`;
     setCell(tr.querySelector('[data-cell="at"]'), at);
-    setCell(tr.querySelector('[data-cell="waiting"]'), figure.waiting == null ? '-' : escapeHtml(fmtCount(figure.waiting)));
+    const waiting = figure.waiting == null ? '-' : `${escapeHtml(fmtCount(figure.waiting))}${figure.live ? '' : `<div class="muted">${escapeHtml(TB('cursor.waiting_then'))}</div>`}`;
+    setCell(tr.querySelector('[data-cell="waiting"]'), waiting);
   }
 }
 

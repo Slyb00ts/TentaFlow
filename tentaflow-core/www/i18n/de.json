@@ -19993,7 +19993,7 @@
       "warn_text": "Verschieben an den Anfang wiederholt Nachrichten im Topic {topic}, ans Ende überspringt sie. Das lässt sich nicht rückgängig machen.",
       "will": "die Brücke hält Route {route} kurz an, setzt die neue Position und liest weiter. Das Verschieben wird mit alter und neuer Position im Audit-Protokoll vermerkt.",
       "blocked_title": "Die Leseposition lässt sich jetzt nicht verschieben",
-      "blocked_text": "Die Brücke ist nicht mit Kafka verbunden. Ohne Verbindung kann sie die Position in den Partitionen nicht setzen. Verbindung reparieren und dann hierher zurückkehren.",
+      "blocked_text": "Die Brücke ist nicht mit Kafka verbunden: Seit {since} lehnt Kafka die Anmeldung ab. Ohne Verbindung kann die Brücke die Position in den Partitionen nicht setzen. Korrigieren Sie das Passwort im Abschnitt „Verbindung“ und kehren Sie nach der Wiederherstellung hierher zurück.",
       "blocked_note": "Verschieben ist gesperrt, bis die Verbindung wieder steht",
       "save": "Verschieben",
       "done": "Die Leseposition der Route {route} wurde verschoben.",
@@ -20004,7 +20004,29 @@
         "conflict": "Jemand hat diese Position im selben Moment verschoben. Neue Position prüfen und erneut versuchen.",
         "access_refused": "Kafka verweigert der Brücke die Anmeldung, daher wurde die Leseposition nicht verschoben. Das Passwort im Bereich Verbindung korrigieren."
       },
-      "none_routes": "Diese Brücke hat keine eingehenden Routen, daher gibt es nichts zu verschieben."
+      "none_routes": "Diese Brücke hat keine eingehenden Routen, daher gibt es nichts zu verschieben.",
+      "to_end_desc_plain": "Die in Kafka wartenden Nachrichten überspringen. Die Brücke beginnt in allen Partitionen der Route mit neuen.",
+      "waiting_then": "Stand vor dem Anhalten der Route",
+      "stopped": {
+        "access_refused": "dann wurde die Anmeldung abgelehnt",
+        "paused_by_admin": "dann wurde die Route angehalten",
+        "bridge_disabled": "dann wurde die Brücke ausgeschaltet",
+        "reconnecting": "dann ging die Verbindung verloren",
+        "key_disabled": "dann wurde der Schlüssel der Brücke ausgeschaltet",
+        "key_missing": "dann fehlte der Schlüssel der Brücke",
+        "other": "dann hörte die Route auf zu lesen"
+      },
+      "at_latest": "Ende der Partitionen (verschoben)",
+      "at_earliest": "Anfang der Partitionen (verschoben)",
+      "at_timestamp": "das gewählte Datum (verschoben)",
+      "at_unknown": "-",
+      "preview_loading": "Es wird gezählt, wie viele Nachrichten betroffen sind…",
+      "preview_skip": "Sie überspringen {count} {n|Nachricht|Nachrichten} in allen {partitions} Partitionen.",
+      "preview_again": "Sie lesen {count} {n|Nachricht|Nachrichten} erneut: Sie gelangen ein zweites Mal ins Topic.",
+      "preview_none": "Die Brücke steht schon an dieser Position: nichts wird übersprungen oder wiederholt.",
+      "preview_unknown": "Die Brücke hat noch keine gespeicherte Leseposition, daher lässt sich die Zahl der betroffenen Nachrichten nicht zählen. Sie setzt sie in {partitions} Partitionen.",
+      "preview_failed": "Die Wirkung des Verschiebens lässt sich jetzt nicht berechnen, daher ist es gesperrt. {why}",
+      "will_stopped": "die Brücke setzt die neue Position der Route {route}. Die Route liest gerade nicht und beginnt erst nach dem Fortsetzen an der neuen Position. Das Verschieben wird mit alter und neuer Position im Audit-Protokoll vermerkt."
     },
     "delete": {
       "confirm": "Brücke {name} löschen",
@@ -20144,7 +20166,7 @@
     "form": {
       "adv": {
         "connectTimeoutMs": "Zeit für den Verbindungsaufbau (ms)",
-        "connectTimeoutMs_hint": "Von 1000 bis 120000.",
+        "connectTimeoutMs_hint": "Von 1000 bis 120000. Leer: 10000.",
         "keepaliveS": "Verbindungsprüfung (s)",
         "keepaliveS_hint": "Alle wie viele Sekunden (5 bis 1200).",
         "maxInflight": "Nachrichten in Übertragung",
@@ -20156,7 +20178,7 @@
         "maxMsgBytes": "Größte Nachricht (Bytes)",
         "maxMsgBytes_hint": "1 bis 67108864 (64 MB). Eine größere Nachricht von außen landet sofort in Unverarbeitet oder wird verworfen, wenn die Route es vorgibt; eine nach außen gesendete landet dort nach Ausschöpfen der Zustellversuche. Leer: 8388608 (8 MB).",
         "requestTimeoutMs": "Zeit für die Antwort (ms)",
-        "requestTimeoutMs_hint": "Von 1000 bis 300000.",
+        "requestTimeoutMs_hint": "Von 1000 bis 300000. Leer: 30000.",
         "sessionExpiryS": "Speicherdauer der Sitzung (s)",
         "sessionExpiryS_hint": "Von 60 bis 604800 Sekunden.",
         "batchBytes": "Größtes Paket an eine Partition (Byte)",
@@ -20188,7 +20210,9 @@
         "vhost_invalid": "1 bis 255 Byte, keine Steuerzeichen.",
         "host_invalid_kafka": "Nur die Adresse eingeben, ohne kafka://, Anmeldung und Pfad.",
         "extra_host_invalid_kafka": "Nur die Adresse eingeben, ohne kafka://, Anmeldung und Pfad.",
-        "client_id_invalid": "1 bis 255 Zeichen: Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich."
+        "client_id_invalid": "1 bis 255 Zeichen: Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich.",
+        "host_port_range": "Der Port in der Adresse ist eine Zahl von 1 bis 65535.",
+        "extra_host_port_range": "Der Port in der Adresse ist eine Zahl von 1 bis 65535."
       },
       "external_note": "Der Server erkennt die Brücke anhand des Clientzertifikats aus der Sicherheitseinstellung.",
       "extra_host": "Ersatzserver {n}",
@@ -20375,7 +20399,9 @@
       "secret": "Geheimnis {value}",
       "tls_changed": "Verschlüsselung geändert: {value}",
       "to": "zu {value}",
-      "topic": "Topic {value}"
+      "topic": "Topic {value}",
+      "old": "alte Position: {value}",
+      "new": "neue Position: {value}"
     },
     "journal_reason": {
       "hosts_changed": "Adresse geändert"
@@ -20543,7 +20569,8 @@
       "route_changed": "Route gespeichert",
       "route_changed_text": "Die Änderung wirkt sofort.",
       "route_removed": "Route entfernt",
-      "route_removed_text": "Nachrichten dieser Route werden nicht mehr übertragen."
+      "route_removed_text": "Nachrichten dieser Route werden nicht mehr übertragen.",
+      "deleted_cursor": "Die gespeicherte Leseposition in Kafka wurde ebenfalls entfernt."
     },
     "partial": {
       "what": {
@@ -20622,7 +20649,9 @@
         "start_at_invalid": "Datum und Uhrzeit als JJJJ-MM-TT HH:MM angeben.",
         "kafka_topic_invalid": "Bis 249 Zeichen: Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich, nicht mit „__“ am Anfang.",
         "kafka_topics_count": "1 bis 16 verschiedene Topics.",
-        "max_partitions_range": "Eine Zahl von 1 bis 256."
+        "max_partitions_range": "Eine Zahl von 1 bis 256.",
+        "start_at_future": "Das Datum darf höchstens einen Tag in der Zukunft liegen.",
+        "kafka_topics_duplicate": "Dasselbe Topic ist zweimal eingetragen."
       },
       "exchange": "Exchange",
       "exchange_hint": "Der RabbitMQ-Exchange, an den die Brücke sendet. Leer: der Standard-Exchange, der an die Queue mit dem Namen des Routing-Keys leitet.",
@@ -20760,7 +20789,7 @@
       "partitioner": "Aufteilung auf Kafka-Partitionen",
       "partitioner_opt": {
         "key": "Nach Nachrichtenschlüssel (gleicher Schlüssel landet immer am gleichen Ort)",
-        "round": "Gleichmäßig, unabhängig vom Schlüssel",
+        "round": "Der Reihe nach: ein ganzes Paket in eine Partition, das nächste in die nächste",
         "fixed": "Immer dieselbe Partition"
       },
       "partitioner_hint": "Nachrichten ohne Schlüssel gehen in die Partition mit derselben Nummer wie in TentaBus und behalten so ihre Reihenfolge.",
@@ -20782,7 +20811,22 @@
       "key_hint_kafka": "Der Schlüssel bestimmt die Partition und erhält die Reihenfolge. Standardmäßig übernimmt die Brücke den Nachrichtenschlüssel aus Kafka.",
       "destination_hint_kafka": "Optional. Ein CEL-Ausdruck, der das Kafka-Topic jeder Nachricht liefert, z. B. 'ergebnisse.' + payload.station. Er hat Vorrang vor dem Topic oben; ist er leer, gilt das Topic oben.",
       "start_at_hint": "Lokale Zeit des Browsers, Zeitzone {zone}. Höchstens einen Tag in der Zukunft.",
-      "extra_headers_hint_kafka": "Optional. Einer pro Zeile: Name = CEL-Ausdruck, z. B. quelle = 'tentaflow'. Die Namen tf.*, tf-msg-id, tf-bridge-origin und tf-hops sind reserviert. Sie werden zu Headern der Nachricht in Kafka."
+      "extra_headers_hint_kafka": "Optional. Einer pro Zeile: Name = CEL-Ausdruck, z. B. quelle = 'tentaflow'. Die Namen tf.*, tf-msg-id, tf-bridge-origin und tf-hops sind reserviert. Sie werden zu Headern der Nachricht in Kafka.",
+      "loop_text_kafka": "Eine nach außen gesendete Nachricht käme auf demselben Weg zum Topic zurück. Ändern Sie das Kafka-Topic oder das TentaFlow-Topic oder lassen Sie Echo in den erweiterten Einstellungen zu.",
+      "loop_cross_text_kafka": "Diese Route würde zusammen mit einer anderen Route dieser Brücke Nachrichten im Kreis schicken: Was die eine sendet, empfängt die andere. Ändern Sie das Kafka-Topic oder das TentaFlow-Topic.",
+      "extra_kafka_in": "Liest ab: {start}",
+      "extra_start": {
+        "latest": "neuen Nachrichten",
+        "earliest": "dem Anfang des Topics",
+        "timestamp": "dem Datum {when}"
+      },
+      "extra_max_partitions": "Höchstens {count} {n|Partition|Partitionen}",
+      "extra_kafka_out": "Partition: {how}",
+      "extra_partitioner": {
+        "key": "nach Nachrichtenschlüssel",
+        "round": "der Reihe nach, Paket für Paket",
+        "fixed": "immer Partition {partition}"
+      }
     },
     "routes": {
       "add": "Route hinzufügen",
@@ -20915,7 +20959,11 @@
         "check_vhost": "Prüfen Sie, ob der virtuelle Host existiert und ob das Login in RabbitMQ Rechte darauf hat.",
         "check_rights": "Prüfen Sie in RabbitMQ, ob das Login das Recht hat, in den Exchange zu schreiben oder die Queue zu lesen (Berechtigungen des virtuellen Hosts).",
         "check_places_kafka": "Fehlendes Topic in Kafka anlegen oder die Route korrigieren.",
-        "check_rights_kafka": "In Kafka prüfen, ob die Anmeldung in das Topic schreiben oder daraus lesen darf (ACL-Berechtigungen)."
+        "check_rights_kafka": "In Kafka prüfen, ob die Anmeldung in das Topic schreiben oder daraus lesen darf (ACL-Berechtigungen).",
+        "check_partition_kafka": "Ändern Sie die Partitionsnummer in der Route oder fügen Sie auf der Kafka-Seite Partitionen hinzu.",
+        "check_max_partitions_kafka": "Erhöhen Sie „Höchstzahl der von der Route gelesenen Partitionen“ in den erweiterten Einstellungen der Route.",
+        "check_listener_kafka": "Prüfen Sie, ob dieser Port dieselbe Verschlüsselung und Anmeldung hat wie hier gewählt (ein anderer Kafka-Port verlangt evtl. TLS oder ein Login) und ob Kafka eine Adresse ankündigt, die dieser Node erreichen kann.",
+        "check_listener": "Prüfen Sie, ob Port und Verschlüsselung zu diesem Server passen."
       },
       "lead": "Wir testen von diesem Node aus, Schritt für Schritt. Wir ändern nichts und senden keine Nachricht.",
       "loopback_dev_only": "Loopback- und localhost-Adressen sind nur in der Umgebung Dev erlaubt.",
@@ -20947,7 +20995,11 @@
         "places_none": "Es gibt keine Ziele zu prüfen.",
         "tls": "Die Zertifikate sind in Ordnung.",
         "places_unverified": "Die Topics existieren. Die Rechte des Brückenkontos prüft erst die erste Nachricht.",
-        "connect_brokers": "Verbunden und angemeldet. Auch die Server des Clusters, die Kafka genannt hat, wurden geprüft: {count}."
+        "connect_brokers": "Verbunden und angemeldet. Auch die Server des Clusters, die Kafka genannt hat, wurden geprüft: {count}.",
+        "place_exists": "Es existiert.",
+        "places_more": "Die übrigen Ziele ({count}) existieren.",
+        "connect_nologin": "Verbunden (ohne Anmeldung).",
+        "connect_brokers_nologin": "Verbunden (ohne Anmeldung). Auch die Server des Clusters, die Kafka genannt hat, wurden geprüft: {count}."
       },
       "ok_address": "{addresses} {a|Adresse|Adressen} für {hosts} {h|Server|Server} gefunden.",
       "ok_driver": "Die Art {kind} wird unterstützt.",
@@ -20972,7 +21024,27 @@
       "timeout": "Zeitüberschreitung.",
       "title": "Verbindung von {name} testen",
       "where": "Getestet vom Node {node}.",
-      "broker_named": "Betrifft den Server {broker}."
+      "broker_named": "Betrifft den Server {broker}.",
+      "places_title_missing": "Ein Ziel existiert nicht",
+      "places_title": "{count} {n|Ziel muss korrigiert werden|Ziele müssen korrigiert werden}",
+      "places_text": "Die Verbindung zu Kafka funktioniert, aber eine Route mit einem solchen Ziel funktioniert erst nach der Korrektur. Die Route lässt sich speichern, meldet aber einen Fehler.",
+      "place_topic": "Kafka-Topic {topic}",
+      "place_unnamed": "ohne Namen",
+      "place": {
+        "topic_not_found": "Ein solches Topic existiert in Kafka nicht, und das Konto der Brücke darf es nicht anlegen.",
+        "partition_not_found": "Das Topic {topic} hat {count} {n|Partition|Partitionen}, die Route möchte aber Partition Nummer {partition}.",
+        "too_many_partitions": "{topic}: insgesamt {count} {n|Partition|Partitionen}, die Route liest aber höchstens {max}.",
+        "topic_not_authorized": "Das Konto der Brücke hat kein Recht auf dieses Topic."
+      },
+      "config_field": "Betrifft: {field}.",
+      "field": {
+        "endpoint_hosts": "die Serveradressen",
+        "endpoint_port": "den Port",
+        "endpoint": "die Adresse und Verbindungsoptionen",
+        "auth": "die Anmeldung",
+        "limits": "die Limits",
+        "other": "die Brückeneinstellungen"
+      }
     },
     "topic_block": {
       "hint": "Entfernen Sie diese Routen oder richten Sie sie auf ein anderes Topic, und kehren Sie dann zum Löschen zurück. Die Nachrichten im Topic wurden nicht angetastet.",
@@ -21030,7 +21102,9 @@
         "own_desc": "Nach dem Erstellen der Brücke zeigen wir den Editor „Daten ausblenden“ mit dem Brückenschlüssel als Subjekt. Bis dahin ist die Brücke pausiert, es geht also nichts nach außen."
       },
       "vis_sees_own": "eigene Regel, nach dem Erstellen festzulegen",
-      "vis_title": "Wie die Brücke nach außen gesendete Daten sieht"
+      "vis_title": "Wie die Brücke nach außen gesendete Daten sieht",
+      "test_incomplete_cert": "Wählen Sie zuerst das Clientzertifikat und seinen Schlüssel.",
+      "test_incomplete_all": "Füllen Sie zuerst Adresse, Anmeldung sowie Clientzertifikat und Schlüssel aus."
     }
   }
 }

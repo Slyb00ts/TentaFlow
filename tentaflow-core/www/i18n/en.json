@@ -19993,7 +19993,7 @@
       "warn_text": "Moving to the beginning repeats messages in topic {topic}; moving to the end skips them. This cannot be undone.",
       "will": "the bridge briefly stops route {route}, sets the new position and resumes reading. The move is recorded in the audit log with the old and new position.",
       "blocked_title": "The read position cannot be moved now",
-      "blocked_text": "The bridge is not connected to Kafka. Without a connection it cannot set the position in the partitions. Fix the connection, then come back here.",
+      "blocked_text": "The bridge is not connected to Kafka: since {since} it has refused the login. Without a connection the bridge cannot set the position in the partitions. Fix the password in the “Connection” section, then come back here once the connection is restored.",
       "blocked_note": "Moving is blocked until the connection is back",
       "save": "Move",
       "done": "The read position of route {route} was moved.",
@@ -20004,7 +20004,29 @@
         "conflict": "Someone moved this position at the same moment. Check the new position and try again.",
         "access_refused": "Kafka refuses the bridge’s login, so the read position was not moved. Fix the password in the Connection section."
       },
-      "none_routes": "This bridge has no inbound routes, so there is nothing to move."
+      "none_routes": "This bridge has no inbound routes, so there is nothing to move.",
+      "to_end_desc_plain": "Skip the messages waiting in Kafka. The bridge starts with new ones in all partitions of the route.",
+      "waiting_then": "as before the route stopped",
+      "stopped": {
+        "access_refused": "then the login was refused",
+        "paused_by_admin": "then the route was paused",
+        "bridge_disabled": "then the bridge was switched off",
+        "reconnecting": "then the connection was lost",
+        "key_disabled": "then the bridge key was switched off",
+        "key_missing": "then the bridge key went missing",
+        "other": "then the route stopped reading"
+      },
+      "at_latest": "end of the partitions (moved)",
+      "at_earliest": "start of the partitions (moved)",
+      "at_timestamp": "the chosen date (moved)",
+      "at_unknown": "-",
+      "preview_loading": "Counting how many messages this affects…",
+      "preview_skip": "You will skip {count} {n|message|messages} in all {partitions} partitions.",
+      "preview_again": "You will read {count} {n|message|messages} again: they will enter the topic a second time.",
+      "preview_none": "The bridge is already at this position: nothing will be skipped or repeated.",
+      "preview_unknown": "The bridge has no saved read position yet, so the number of affected messages cannot be counted. It will set it in {partitions} partitions.",
+      "preview_failed": "The effect of the move cannot be counted now, so the move is blocked. {why}",
+      "will_stopped": "the bridge sets the new position of route {route}. The route is not reading now, so it starts from the new position only once resumed. The move is recorded in the audit log with the old and new position."
     },
     "delete": {
       "confirm": "Delete bridge {name}",
@@ -20144,7 +20166,7 @@
     "form": {
       "adv": {
         "connectTimeoutMs": "Time to connect (ms)",
-        "connectTimeoutMs_hint": "From 1000 to 120000.",
+        "connectTimeoutMs_hint": "From 1000 to 120000. Empty: 10000.",
         "keepaliveS": "Connection check (s)",
         "keepaliveS_hint": "Every how many seconds (5 to 1200).",
         "maxInflight": "Messages in flight",
@@ -20156,7 +20178,7 @@
         "maxMsgBytes": "Largest message (bytes)",
         "maxMsgBytes_hint": "1 to 67108864 (64 MB). A larger message from outside goes straight to Unprocessed, or is dropped if the route says so; one sent out goes there after the delivery attempts run out. Empty: 8388608 (8 MB).",
         "requestTimeoutMs": "Time to answer (ms)",
-        "requestTimeoutMs_hint": "From 1000 to 300000.",
+        "requestTimeoutMs_hint": "From 1000 to 300000. Empty: 30000.",
         "sessionExpiryS": "Session memory time (s)",
         "sessionExpiryS_hint": "From 60 to 604800 seconds.",
         "batchBytes": "Largest batch to one partition (bytes)",
@@ -20188,7 +20210,9 @@
         "vhost_invalid": "1 to 255 bytes, no control characters.",
         "host_invalid_kafka": "Enter only the address, without kafka://, a login or a path.",
         "extra_host_invalid_kafka": "Enter only the address, without kafka://, a login or a path.",
-        "client_id_invalid": "1 to 255 characters: letters, digits, dot, underscore and hyphen."
+        "client_id_invalid": "1 to 255 characters: letters, digits, dot, underscore and hyphen.",
+        "host_port_range": "The port in the address is a number from 1 to 65535.",
+        "extra_host_port_range": "The port in the address is a number from 1 to 65535."
       },
       "external_note": "The server will recognize the bridge by the client certificate from the security setting.",
       "extra_host": "Backup server {n}",
@@ -20375,7 +20399,9 @@
       "secret": "secret {value}",
       "tls_changed": "encryption changed: {value}",
       "to": "to {value}",
-      "topic": "topic {value}"
+      "topic": "topic {value}",
+      "old": "old position: {value}",
+      "new": "new position: {value}"
     },
     "journal_reason": {
       "hosts_changed": "address changed"
@@ -20543,7 +20569,8 @@
       "route_changed": "Route saved",
       "route_changed_text": "The change works immediately.",
       "route_removed": "Route removed",
-      "route_removed_text": "Messages of this route are no longer carried."
+      "route_removed_text": "Messages of this route are no longer carried.",
+      "deleted_cursor": "The saved read position in Kafka was removed too."
     },
     "partial": {
       "what": {
@@ -20622,7 +20649,9 @@
         "start_at_invalid": "Enter a date and time as YYYY-MM-DD HH:MM.",
         "kafka_topic_invalid": "Up to 249 characters: letters, digits, dot, underscore and hyphen, not starting with “__”.",
         "kafka_topics_count": "1 to 16 different topics.",
-        "max_partitions_range": "A number from 1 to 256."
+        "max_partitions_range": "A number from 1 to 256.",
+        "start_at_future": "The date can be at most a day ahead.",
+        "kafka_topics_duplicate": "The same topic is entered twice."
       },
       "exchange": "Exchange",
       "exchange_hint": "The RabbitMQ exchange the bridge sends to. Empty: the default exchange, which routes to the queue named by the routing key.",
@@ -20760,7 +20789,7 @@
       "partitioner": "Kafka partitioning",
       "partitioner_opt": {
         "key": "By message key (the same key always lands in the same place)",
-        "round": "Evenly, regardless of the key",
+        "round": "In turn: a whole batch goes to one partition, the next batch to the next",
         "fixed": "Always the same partition"
       },
       "partitioner_hint": "Messages without a key go to the partition with the same number as in TentaBus, so they keep their order.",
@@ -20782,7 +20811,22 @@
       "key_hint_kafka": "The key decides the partition and keeps the order. By default the bridge takes the message key from Kafka.",
       "destination_hint_kafka": "Optional. A CEL expression that gives the Kafka topic of each message, e.g. 'results.' + payload.ward. It takes precedence over the topic above; when empty, the topic above is used.",
       "start_at_hint": "Your browser’s local time, zone {zone}. At most a day ahead.",
-      "extra_headers_hint_kafka": "Optional. One per line: name = CEL expression, e.g. source = 'tentaflow'. The names tf.*, tf-msg-id, tf-bridge-origin and tf-hops are reserved. They become headers of the message in Kafka."
+      "extra_headers_hint_kafka": "Optional. One per line: name = CEL expression, e.g. source = 'tentaflow'. The names tf.*, tf-msg-id, tf-bridge-origin and tf-hops are reserved. They become headers of the message in Kafka.",
+      "loop_text_kafka": "A message sent out would come back to the topic the same way. Change the Kafka topic or the TentaFlow topic, or allow echo in the advanced settings.",
+      "loop_cross_text_kafka": "This route together with another route of this bridge would loop messages: what one sends, the other receives. Change the Kafka topic or the TentaFlow topic.",
+      "extra_kafka_in": "Reads from: {start}",
+      "extra_start": {
+        "latest": "new messages",
+        "earliest": "the start of the topic",
+        "timestamp": "the date {when}"
+      },
+      "extra_max_partitions": "At most {count} {n|partition|partitions}",
+      "extra_kafka_out": "Partition: {how}",
+      "extra_partitioner": {
+        "key": "by the message key",
+        "round": "in turn, batch by batch",
+        "fixed": "always partition {partition}"
+      }
     },
     "routes": {
       "add": "Add route",
@@ -20915,7 +20959,11 @@
         "check_vhost": "Check that the virtual host exists and that the login has rights to it in RabbitMQ.",
         "check_rights": "Check that the login has the right in RabbitMQ to write to the exchange or read the queue (the virtual host permissions).",
         "check_places_kafka": "Create the missing topic in Kafka or fix the route.",
-        "check_rights_kafka": "Check in Kafka that the login may write to the topic or read from it (ACL permissions)."
+        "check_rights_kafka": "Check in Kafka that the login may write to the topic or read from it (ACL permissions).",
+        "check_partition_kafka": "Change the partition number in the route or add partitions on the Kafka side.",
+        "check_max_partitions_kafka": "Raise “Most partitions the route reads” in the advanced settings of the route.",
+        "check_listener_kafka": "Check that this port uses the same encryption and login as chosen here (another Kafka port may need TLS or a login), and that Kafka advertises an address this node can reach.",
+        "check_listener": "Check that the port and the encryption fit this server."
       },
       "lead": "We test from this node, step by step. We change nothing and send no message.",
       "loopback_dev_only": "Loopback and localhost addresses are allowed only in the Dev environment.",
@@ -20947,7 +20995,11 @@
         "places_none": "There are no places to check.",
         "tls": "Certificates are fine.",
         "places_unverified": "The topics exist. The bridge account’s rights are checked only by the first message.",
-        "connect_brokers": "Connected and logged in. The servers of the cluster that Kafka named were checked too: {count}."
+        "connect_brokers": "Connected and logged in. The servers of the cluster that Kafka named were checked too: {count}.",
+        "place_exists": "It exists.",
+        "places_more": "The other destinations ({count}) exist.",
+        "connect_nologin": "Connected (no login).",
+        "connect_brokers_nologin": "Connected (no login). The servers of the cluster that Kafka named were checked too: {count}."
       },
       "ok_address": "Found {addresses} {a|address|addresses} for {hosts} {h|server|servers}.",
       "ok_driver": "Kind {kind} is supported.",
@@ -20972,7 +21024,27 @@
       "timeout": "Timed out.",
       "title": "Test the connection of {name}",
       "where": "Tested from node {node}.",
-      "broker_named": "This concerns the server {broker}."
+      "broker_named": "This concerns the server {broker}.",
+      "places_title_missing": "One destination does not exist",
+      "places_title": "{count} {n|destination needs fixing|destinations need fixing}",
+      "places_text": "The connection to Kafka works, but a route with such a destination will not work until you fix it. The route can be saved, but it will report an error.",
+      "place_topic": "Kafka topic {topic}",
+      "place_unnamed": "without a name",
+      "place": {
+        "topic_not_found": "No such topic exists in Kafka, and the bridge account may not create it.",
+        "partition_not_found": "Topic {topic} has {count} {n|partition|partitions}, but the route wants partition number {partition}.",
+        "too_many_partitions": "{topic}: {count} {n|partition|partitions} in total, but the route reads at most {max}.",
+        "topic_not_authorized": "The bridge account has no right to this topic."
+      },
+      "config_field": "Concerns: {field}.",
+      "field": {
+        "endpoint_hosts": "the server addresses",
+        "endpoint_port": "the port",
+        "endpoint": "the address and connection options",
+        "auth": "the login",
+        "limits": "the limits",
+        "other": "the bridge settings"
+      }
     },
     "topic_block": {
       "hint": "Remove these routes or point them at another topic, then come back to deleting. The messages in the topic were not touched.",
@@ -21030,7 +21102,9 @@
         "own_desc": "After the bridge is created we show the \"Data hiding\" editor with the bridge key as the subject. Until then the bridge is paused, so nothing goes out."
       },
       "vis_sees_own": "its own rule, set after creating",
-      "vis_title": "How the bridge sees data sent outside"
+      "vis_title": "How the bridge sees data sent outside",
+      "test_incomplete_cert": "Choose the client certificate and its key first.",
+      "test_incomplete_all": "Fill in the address, the login, and the client certificate and its key first."
     }
   }
 }

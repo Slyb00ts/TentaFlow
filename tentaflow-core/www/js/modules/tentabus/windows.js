@@ -57,14 +57,15 @@ export function partialSave(result, saved, notSaved, cause) {
  * the save unlocks only once the draft differs from it. `problem(draft)`, when
  * given, names what the draft still lacks (nobody picked, no right set): the
  * sentence stands in for the impact and the save stays locked. "Popraw zaznaczone
- * pole" is said only once a field is actually marked. The close button, Escape
+ * pole" is said only once a field is actually marked. `keepImpact`: the refusal does not replace the "Co się stanie"
+ * sentence (a refusal that leaves the draft as it was, so the save stays open for another try). The close button, Escape
  * and "Anuluj" all ask once before dropping a changed draft.
  */
 export function openChangeWindow({
   title, icon, width = 620, cls = 'tb-change-window', fields, wire, draft, current, impact,
   save, describeError, errorHtml = null, onSaved, problem = null,
   saveLabel = T('settings.save'), saveIcon = 'check', willHappen = T('settings.will_happen'),
-  discardText = T('settings.discard_confirm'),
+  discardText = T('settings.discard_confirm'), keepImpact = false,
 }) {
   const win = windowEl({ title, icon, width, cls });
   win.innerHTML = `
@@ -107,9 +108,9 @@ export function openChangeWindow({
       errEl.hidden = true;
     }
     // While a refusal stands, the sentence about what adding would do is not the news.
-    impactEl.hidden = (d == null && !marked) || !errEl.hidden;
+    impactEl.hidden = (d == null && !marked) || (!errEl.hidden && !keepImpact);
     discardEl.hidden = true;
-    saveBtn.toggleAttribute('disabled', busy || !changed(d) || lacking != null || refusedSig != null);
+    saveBtn.toggleAttribute('disabled', busy || !changed(d) || lacking != null || (refusedSig != null && !keepImpact));
     cancelBtn.toggleAttribute('disabled', busy);
   };
   wire(win, sync);
@@ -161,7 +162,7 @@ export function openChangeWindow({
       errEl.hidden = false;
       // A long form pushes the refusal below the fold of the window.
       errEl.scrollIntoView?.({ block: 'nearest' });
-      refusedSig = sigOf(d);
+      refusedSig = keepImpact ? null : sigOf(d);
       sync();
       return;
     }

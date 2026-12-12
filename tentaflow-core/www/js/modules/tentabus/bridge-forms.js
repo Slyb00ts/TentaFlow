@@ -10,7 +10,7 @@
 // other than the input's own value.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
-import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
+import { TB, kindLabel, keyModes, MQTT_VERSIONS, TLS_MIN_VERSIONS, COMPRESSIONS, PARTITIONERS, KAFKA_START, loginHasPassword, timeZoneName, MAX_HOSTS, extraHostProblems, SECURITY_MODES, CONFIRM_OUT, CONFIRM_IN, RETAIN_MODES, RETAINED_MODES, HEADER_MODES, REJECT_MODES, QUEUE_TYPES, connectionProblems, routeProblems, routeFieldNames, routeErrorKey, draftLoop, keyFileProblem, certFileProblem, ADVANCED_ENDPOINT, DEFAULT_COMPRESSION, HOPS_DEFAULT, LIMIT_KEYS, loginModes, advancedEndpoint, portAfterSecurity, topicEnvironmentClash, envWord, stateLabel } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-select.js';
@@ -44,6 +44,19 @@ export function kindCardsHtml(draftKind, availableKinds) {
 // ---------------------------------------------------------------------------
 // Connection
 // ---------------------------------------------------------------------------
+
+/** Whether a route draft holds an advanced value that is not the default: the fold opens by itself, so it is not hidden. */
+const routeAdvancedSet = (draft, hasOut) => Boolean(
+  (hasOut && (draft.destination || draft.extraHeaders || draft.includeProvenance || (draft.contentType && draft.contentType !== 'topic')))
+  || draft.allowEcho || String(draft.maxPartitions ?? '').trim() !== ''
+  || (draft.hopsMax != null && String(draft.hopsMax) !== String(HOPS_DEFAULT)),
+);
+
+const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(String(text || ''))?.[0] || '';
+
+/** Whether a connection draft holds an advanced value that is not the default: the fold opens by itself, so it is not hidden. */
+const advancedSet = (draft) => [...advancedEndpoint(draft.kind).map((a) => a[1]), ...LIMIT_KEYS.map((a) => a[1]), 'serverName', 'pin', 'minVersion', 'clientId']
+  .some((name) => String(draft[name] ?? '').trim() !== '') || Boolean(draft.compression && draft.compression !== DEFAULT_COMPRESSION);
 
 /**
  * The connection fields. `opts`: `secretsSet` (names the server holds), `secrets`
@@ -148,10 +161,26 @@ export function wireConnectionFields(root, draft, ctx = {}) {
       if (!el) continue;
       const code = p[name];
       const key = RANGE_FIELDS.has(name) ? 'range' : name === 'clientId' ? `client_id_${code}` : name === 'host' && draft.kind !== 'mqtt' && code === 'invalid' ? `host_invalid_${draft.kind}` : `${name}_${code}`;
-      if (code && touched.has(name)) el.setAttribute('error', TB(`form.err.${key}`));
+      // A refusal does not take the range away: the hint's first sentence ("Od 1000 do 120000.") stays under the field.
+      const range = key === 'range' ? firstSentence(TB(`form.adv.${name}_hint`)) : '';
+      if (code && touched.has(name)) el.setAttribute('error', [TB(`form.err.${key}`), range].filter(Boolean).join(' '));
       else el.removeAttribute('error');
     }
+    openAdvancedOnProblem();
   };
+  // A problem in a field that sits behind the fold opens the fold, so Next never refuses without showing why.
+  const advancedEl = q(root, 'advanced');
+  const openAdvancedOnProblem = () => {
+    if (!advancedEl || advancedEl.open) return;
+    if (root.querySelector('[data-role="advanced"] [error]')) advancedEl.open = true;
+  };
+  // The fold stays open while a field in it is wrong: Next is held for it, and a closed fold would hide the reason.
+  advancedEl?.addEventListener('toggle', () => {
+    if (advancedEl.open) return;
+    const p = problemsNow();
+    if (['clientId', 'pin', ...advancedFields].some((name) => p[name])) advancedEl.open = true;
+  });
+  if (advancedEl && advancedSet(draft)) advancedEl.open = true;
   // The servers after the first: a row each, drawn again when one is added or removed (typing in a row does not redraw it).
   const hostRows = q(root, 'host-rows');
   const hostAdd = q(root, 'host-add');
@@ -287,7 +316,7 @@ export function wireConnectionFields(root, draft, ctx = {}) {
     if (ext) ext.hidden = draft.security !== 'mutual';
   }
   show();
-  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'username', 'password']) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
+  return { problems: problemsNow, show, touch: () => { for (const n of ['host', 'port', 'vhost', 'username', 'password', 'pin', 'clientId', ...advancedFields]) touched.add(n); (draft.extraHosts || []).forEach((_, i) => touchedHosts.add(i)); mark(); markHosts(); } };
 }
 
 
@@ -314,7 +343,7 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
   const lock = (text) => `<div class="tb-vr-lock">${sprite('lock')}<span>${escapeHtml(text)}</span></div>`;
   const outPart = kafka ? `
       <tf-input data-field="place" label="${escapeAttr(TB('route.kafka_topic'))}" placeholder="finanse.faktury" hint="${escapeAttr(TB('route.kafka_topic_hint'))}" value="${escapeAttr(draft.place)}" autocomplete="off" spellcheck="false"></tf-input>
-      <tf-select data-role="partitioner" label="${escapeAttr(TB('route.partitioner'))}" hint="${escapeAttr(TB('route.partitioner_hint'))}"></tf-select>
+      <tf-select data-role="partitioner" label="${escapeAttr(TB('route.partitioner'))}"></tf-select>
       <tf-input data-field="partition" label="${escapeAttr(TB('route.partition'))}" inputmode="numeric" value="${escapeAttr(draft.partition)}"></tf-input>
       <div class="wizard-section-sub">${escapeHtml(TB('route.confirm_out_title'))}</div>
       ${lock(TB('route.confirm_out_kafka'))}` : amqp ? `
@@ -357,7 +386,7 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
     <tf-choice-group data-role="direction" value="${escapeAttr(draft.direction)}" columns="${directions.length}" aria-label="${escapeAttr(TB('route.direction'))}">
       ${directions.map((d) => `<tf-choice-card value="${d}" icon="${dirIcon[d]}" heading="${escapeAttr(TB(`route.dir_${d}`))}" description="${escapeAttr(TB(`route.dir_${d}_desc`))}"></tf-choice-card>`).join('')}
     </tf-choice-group>
-    <div data-role="loop-alert" hidden><tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_text'))}"></tf-alert></div>
+    <div data-role="loop-alert" hidden><tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB(kafka ? 'route.loop_text_kafka' : 'route.loop_text'))}"></tf-alert></div>
     <tf-select data-role="topic" label="${escapeAttr(TB('route.topic'))}" hint="${escapeAttr(TB('route.topic_hint'))}" searchable></tf-select>
     <div data-role="topic-env" hidden></div>
     ${hasOut ? `<div data-role="out-part" class="stack">${outPart}
@@ -366,7 +395,7 @@ export function routeFieldsHtml(draft, { directions = ['out', 'in', 'both'], swi
     </div>` : ''}
     <tf-select data-role="headers" label="${escapeAttr(TB('route.headers'))}" hint="${escapeAttr(TB('route.headers_hint'))}"></tf-select>
     <tf-textarea data-field="headerList" data-role="header-list" label="${escapeAttr(TB('route.header_list'))}" rows="2" hint="${escapeAttr(TB('route.header_list_hint'))}" value="${escapeAttr(draft.headerList)}"></tf-textarea>
-    <tf-disclosure data-role="route-advanced" label="${escapeAttr(TB('route.advanced'))}" ${hasOut && (draft.destination || draft.extraHeaders || draft.includeProvenance) ? 'open' : ''}>
+    <tf-disclosure data-role="route-advanced" label="${escapeAttr(TB('route.advanced'))}" ${routeAdvancedSet(draft, hasOut) ? 'open' : ''}>
       ${hasOut ? `<div data-role="out-advanced" class="stack">
         <tf-input data-field="destination" label="${escapeAttr(TB('route.destination'))}" placeholder="'results/' + payload.ward" hint="${escapeAttr(TB(`route.destination_hint_${draft.kind}`))}" value="${escapeAttr(draft.destination)}" autocomplete="off" spellcheck="false"></tf-input>
         <tf-textarea data-field="extraHeaders" label="${escapeAttr(TB('route.extra_headers'))}" rows="2" placeholder="source = 'tentaflow'" hint="${escapeAttr(TB(`route.extra_headers_hint_${draft.kind}`))}" spellcheck="false" value="${escapeAttr(draft.extraHeaders)}"></tf-textarea>
@@ -455,6 +484,9 @@ export function wireRouteFields(root, draft, ctx = {}) {
     };
     apply(topicSel, 'topic');
     for (const name of fieldNames) if (field(name)) apply(field(name), name);
+    // A problem in a field behind the fold opens the fold, so the route is never refused without showing why.
+    const fold = q(root, 'route-advanced');
+    if (fold && !fold.open && fold.querySelector('[error]')) fold.open = true;
   }
   function show() {
     const outPart = q(root, 'out-part');
@@ -468,6 +500,12 @@ export function wireRouteFields(root, draft, ctx = {}) {
     // Kafka: the partition number only for "zawsze ta sama partycja", the date only for "od wybranej daty", and the limit of partitions belongs to an in route.
     const partition = field('partition');
     if (partition) partition.hidden = draft.partitioner !== 'fixed';
+    // The sentence about keys is true of "według klucza" only; the other two choices say what they do in their own label.
+    const partitioner = q(root, 'partitioner');
+    if (partitioner) {
+      const hint = draft.partitioner === 'key' ? TB('route.partitioner_hint') : '';
+      if ((partitioner.getAttribute('hint') || '') !== hint) { if (hint) partitioner.setAttribute('hint', hint); else partitioner.removeAttribute('hint'); }
+    }
     const startAt = field('startAt');
     if (startAt) startAt.hidden = draft.start !== 'timestamp';
     const maxPartitions = q(root, 'max-partitions');

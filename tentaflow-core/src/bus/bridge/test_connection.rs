@@ -398,11 +398,20 @@ async fn run_within(
             let reached = tokio::time::timeout(budget(), driver.check_endpoints()).await;
             match reached {
                 Ok(Ok(count)) => {
-                    let detail = if count > 0 {
-                        format!("brokers={count}")
-                    } else {
-                        String::new()
-                    };
+                    let mut facts = Vec::new();
+                    if count > 0 {
+                        facts.push(format!("brokers={count}"));
+                    }
+                    // A connection with no login was not "logged in": the screen words it so.
+                    let no_login = config
+                        .auth
+                        .get("mechanism")
+                        .and_then(|m| m.as_str())
+                        .map_or(true, |m| m == "none");
+                    if no_login {
+                        facts.push("login=none".to_string());
+                    }
+                    let detail = facts.join(" ");
                     steps.push(TestStep::ok(STEP_CONNECT, started, detail));
                     let started = Instant::now();
                     let routes = probe_routes(config);
@@ -469,6 +478,10 @@ fn connect_failure(
     // name, so only MQTT can be missing it.
     if e.code == "tls_handshake" && kind == BridgeKind::Mqtt {
         detail.push("sni=none".to_string());
+    } else if e.code == "protocol" {
+        // An answer the bridge cannot read: usually the port of another
+        // listener (login or TLS expected, or not).
+        detail.push("code=protocol".to_string());
     } else if e.class == ErrorClass::Config && !e.code.starts_with("tls_") {
         // A refused setting is named by its fixed code (a virtual host the
         // login cannot open, an address the rules refuse), never by what the
@@ -510,9 +523,12 @@ fn probe_routes(config: &BridgeConfig) -> Vec<DriverRoute> {
         .collect()
 }
 
-/// The `places` step from what the driver's `probe` found. The first route
-/// that cannot be used names the failure (`route=<id>`); a driver with no
-/// places to check (MQTT) answers with an empty list: ok, detail `none`.
+/// The `places` step from what the driver's `probe` found. The first place
+/// that cannot be used names the failure (`route=<id>`); every one that cannot
+/// is listed as a `place=<route>:<code>:<topic>:<a>:<b>` fact (`-` for what
+/// the place does not have), and `ok=<n>` counts the answers that were fine,
+/// so the screen shows each topic on its own. A driver with no places to
+/// check (MQTT) answers with an empty list: ok, detail `none`.
 fn places_step(
     probed: Result<Vec<(String, Result<PlaceState, DriverError>)>, tokio::time::error::Elapsed>,
     started: Instant,
@@ -531,11 +547,20 @@ fn places_step(
     }
     let mut will_create = false;
     let mut unverified = false;
+    let mut fine = 0usize;
+    let mut first: Option<(&'static str, &'static str, &str)> = None;
+    let mut places = Vec::new();
     for (route_id, state) in &found {
         match state {
-            Ok(PlaceState::Exists) => {}
-            Ok(PlaceState::WillCreate) => will_create = true,
-            Ok(PlaceState::ExistsRightsUnverified) => unverified = true,
+            Ok(PlaceState::Exists) => fine += 1,
+            Ok(PlaceState::WillCreate) => {
+                will_create = true;
+                fine += 1;
+            }
+            Ok(PlaceState::ExistsRightsUnverified) => {
+                unverified = true;
+                fine += 1;
+            }
             Err(e) => {
                 let (code, hint) = match e.code.as_str() {
                     "exchange_not_found"
@@ -549,15 +574,20 @@ fn places_step(
                     }
                     _ => ("connect_failed", "check_server"),
                 };
-                return TestStep::failed(
-                    STEP_PLACES,
-                    started,
-                    code,
-                    hint,
-                    format!("route={route_id}"),
-                );
+                first.get_or_insert((code, hint, route_id));
+                if let Some(place) = place_fact(route_id, e) {
+                    places.push(place);
+                }
             }
         }
+    }
+    if let Some((code, hint, route_id)) = first {
+        let mut detail = format!("route={route_id} ok={fine}");
+        for place in places {
+            detail.push_str(" place=");
+            detail.push_str(&place);
+        }
+        return TestStep::failed(STEP_PLACES, started, code, hint, detail);
     }
     let mut detail = if will_create {
         "create".to_string()
@@ -568,6 +598,55 @@ fn places_step(
         detail.push_str(" rights=unverified");
     }
     TestStep::ok(STEP_PLACES, started, detail)
+}
+
+/// `<route>:<code>:<topic>:<a>:<b>` for a place the screen can name: the
+/// topic and the two numbers a driver put in the error as `topic=`,
+/// `partition=`/`partitions=` and `partitions=`/`max=` (a partition that does
+/// not exist: the one asked for and how many there are; too many partitions:
+/// how many and the most allowed). Only plain words and numbers pass, never a
+/// server's text. `None` for a failure that is no place problem (a request
+/// that got no answer).
+fn place_fact(route_id: &str, e: &DriverError) -> Option<String> {
+    const KNOWN: [&str; 9] = [
+        "exchange_not_found",
+        "queue_not_found",
+        "topic_not_found",
+        "partition_not_found",
+        "topic_not_authorized",
+        "queue_locked",
+        "route_invalid",
+        "config_invalid",
+        "too_many_partitions",
+    ];
+    if !KNOWN.contains(&e.code.as_str()) {
+        return None;
+    }
+    let plain = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 249
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    let fact = |key: &str| {
+        e.message
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix(key)?.strip_prefix('='))
+            .filter(|value| plain(value))
+    };
+    let (a, b) = match e.code.as_str() {
+        "partition_not_found" => (fact("partition"), fact("partitions")),
+        "too_many_partitions" => (fact("partitions"), fact("max")),
+        _ => (None, None),
+    };
+    Some(format!(
+        "{route_id}:{}:{}:{}:{}",
+        e.code,
+        fact("topic").unwrap_or("-"),
+        a.unwrap_or("-"),
+        b.unwrap_or("-")
+    ))
 }
 
 #[cfg(test)]
@@ -716,5 +795,33 @@ mod tests {
         let address = steps.iter().find(|s| s.step == "address").unwrap();
         assert_eq!(address.message_code, "address_not_allowed");
         assert!(factory.saw_password.lock().is_none());
+    }
+    #[test]
+    fn the_places_step_lists_every_bad_place_and_counts_the_good_ones() {
+        let found: Probed = vec![
+            (
+                "r1".to_string(),
+                Err(DriverError::config(
+                    "topic_not_found",
+                    "topic=finanse.faktury",
+                )),
+            ),
+            ("r2".to_string(), Ok(PlaceState::Exists)),
+            (
+                "r3".to_string(),
+                Err(DriverError::config(
+                    "partition_not_found",
+                    "topic=his.zlecenia partition=9 partitions=6",
+                )),
+            ),
+        ];
+        let step = places_step(Ok(found), Instant::now());
+        assert!(!step.ok);
+        assert_eq!(step.message_code, "place_missing");
+        assert_eq!(
+            step.detail,
+            "route=r1 ok=1 place=r1:topic_not_found:finanse.faktury:-:- \
+             place=r3:partition_not_found:his.zlecenia:9:6"
+        );
     }
 }

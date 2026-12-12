@@ -171,16 +171,21 @@ test('the answers decode to the objects the dashboard reads, camelCase', { skip 
 test('the read-position move names the route and its target, and a time only with "timestamp"', { skip }, () => {
   assert.deepEqual(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'earliest' }).payload,
-    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'earliest', at_ms: null } },
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'earliest', at_ms: null, preview: false } },
   );
   assert.deepEqual(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1700000000000 }).payload,
-    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'timestamp', at_ms: 1700000000000 } },
+    { BridgeCursorResetRequest: { bridge_id: 'b1', route_id: 'r1', to: 'timestamp', at_ms: 1700000000000, preview: false } },
   );
   // A time that does not belong to the target is not sent.
   assert.equal(
     sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'latest', atMs: 5 }).payload.BridgeCursorResetRequest.at_ms,
     null,
+  );
+  // A dry run is a flag of the same request.
+  assert.equal(
+    sent('busBridgeCursorResetRequest', { instanceId: INSTANCE, bridgeId: 'b1', routeId: 'r1', to: 'latest', preview: true }).payload.BridgeCursorResetRequest.preview,
+    true,
   );
   const send = (payload) => () => codec.encode.busBridgeCursorResetRequest(1, { instanceId: INSTANCE, ...payload });
   assert.throws(send({ routeId: 'r1', to: 'latest' }), /bridgeId/);
@@ -194,11 +199,13 @@ test('the read-position answer and the status positions decode to camelCase', { 
   const moved = decode({
     BridgeCursorResetResponse: {
       route_id: 'r1', epoch: 3, positions: [{ topic: 'orders', partition: 2, next_offset: 40, high_watermark: 90, last_ts_ms: 7 }],
+      previous: [{ topic: 'orders', partition: 2, next_offset: 10, high_watermark: 90, last_ts_ms: 3 }],
     },
   }).BridgeCursorResetResponse;
   assert.equal(moved.routeId, 'r1');
   assert.equal(moved.epoch, 3);
   assert.deepEqual(moved.positions[0], { topic: 'orders', partition: 2, nextOffset: 40, highWatermark: 90, lastTsMs: 7 });
+  assert.equal(moved.previous[0].nextOffset, 10);
 
   const route = {
     route_id: 'r1', direction: 'in', topic: 't', state: 'running', since_ms: 1, lag: 50, msgs: 0, bytes: 0, errors: 0, rejected: 0,

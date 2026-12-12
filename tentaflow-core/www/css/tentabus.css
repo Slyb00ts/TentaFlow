@@ -623,3 +623,7 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 .tb-window .tb-host-row tf-input { flex: 1 1 auto; min-width: 0; }
 .tb-window .tb-host-row tf-button { flex: none; margin-top: 22px; }
 .tb-window .tb-host-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* The wizard's forms: every field keeps a gap from the hint of the one above, and the added routes fill the width of the step. */
+.tb-creator .stack { display: flex; flex-direction: column; gap: 14px; }
+.tb-creator table.tb-rights { display: table; width: 100%; }

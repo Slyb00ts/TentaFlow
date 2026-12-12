@@ -124,15 +124,45 @@ pub(super) fn check_topic(
     }
 }
 
-fn place_state(plan: &Plan, found: &BTreeMap<&str, &TopicView>) -> Result<PlaceState, DriverError> {
-    let verified = match plan {
+/// A place error that says which place: the fixed words of `facts` (`key=value`
+/// of names and numbers, never a server's text) replace the message, and the
+/// connection test passes them on to the screen.
+fn at_place(error: DriverError, facts: String) -> DriverError {
+    DriverError {
+        message: facts,
+        ..error
+    }
+}
+
+/// What the metadata says of the places of one route: one answer for a route
+/// whose places are all fine (or that cannot be told, a request that got no
+/// answer), and one per place that is not, so a check names every topic that
+/// is missing, not only the first.
+fn place_states(
+    plan: &Plan,
+    found: &BTreeMap<&str, &TopicView>,
+) -> Vec<Result<PlaceState, DriverError>> {
+    let verdict = |verified: bool| {
+        Ok(if verified {
+            PlaceState::Exists
+        } else {
+            PlaceState::ExistsRightsUnverified
+        })
+    };
+    match plan {
         Plan::Out { topic, partition } => {
             let (partitions, verified) =
-                check_topic(found.get(topic.as_str()).copied(), Right::Write)?;
-            if partition.is_some_and(|p| usize::try_from(p).map_or(true, |p| p >= partitions)) {
-                return Err(FaultKind::PartitionNotFound.into_error());
+                match check_topic(found.get(topic.as_str()).copied(), Right::Write) {
+                    Ok(checked) => checked,
+                    Err(e) => return vec![Err(at_place(e, format!("topic={topic}")))],
+                };
+            match partition.filter(|p| usize::try_from(*p).map_or(true, |p| p >= partitions)) {
+                Some(wanted) => vec![Err(at_place(
+                    FaultKind::PartitionNotFound.into_error(),
+                    format!("topic={topic} partition={wanted} partitions={partitions}"),
+                ))],
+                None => vec![verdict(verified)],
             }
-            verified
         }
         Plan::In {
             topics,
@@ -140,23 +170,28 @@ fn place_state(plan: &Plan, found: &BTreeMap<&str, &TopicView>) -> Result<PlaceS
         } => {
             let mut total = 0usize;
             let mut verified = true;
+            let mut refused = Vec::new();
             for topic in topics {
-                let (partitions, topic_verified) =
-                    check_topic(found.get(topic.as_str()).copied(), Right::Read)?;
-                total += partitions;
-                verified &= topic_verified;
+                match check_topic(found.get(topic.as_str()).copied(), Right::Read) {
+                    Ok((partitions, topic_verified)) => {
+                        total += partitions;
+                        verified &= topic_verified;
+                    }
+                    Err(e) => refused.push(Err(at_place(e, format!("topic={topic}")))),
+                }
+            }
+            if !refused.is_empty() {
+                return refused;
             }
             if total > *max_partitions as usize {
-                return Err(FaultKind::TooManyPartitions.into_error());
+                return vec![Err(at_place(
+                    FaultKind::TooManyPartitions.into_error(),
+                    format!("partitions={total} max={max_partitions}"),
+                ))];
             }
-            verified
+            vec![verdict(verified)]
         }
-    };
-    Ok(if verified {
-        PlaceState::Exists
-    } else {
-        PlaceState::ExistsRightsUnverified
-    })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -283,13 +318,16 @@ impl BridgeDriver for KafkaDriver {
         };
         planned
             .into_iter()
-            .filter_map(|(route_id, plan)| {
-                let state = match (plan?, &asked) {
-                    (Err(e), _) => Err(e),
-                    (Ok(_), Err(failure)) => Err(driver_error(failure, true)),
-                    (Ok(plan), Ok(_)) => place_state(&plan, &views),
+            .flat_map(|(route_id, plan)| {
+                let states = match (plan, &asked) {
+                    (None, _) => Vec::new(),
+                    (Some(Err(e)), _) => vec![Err(e)],
+                    (Some(Ok(_)), Err(failure)) => vec![Err(driver_error(failure, true))],
+                    (Some(Ok(plan)), Ok(_)) => place_states(&plan, &views),
                 };
-                Some((route_id, state))
+                states
+                    .into_iter()
+                    .map(move |state| (route_id.clone(), state))
             })
             .collect()
     }
@@ -369,9 +407,15 @@ impl DriverFactory for KafkaDriverFactory {
         let settings = KafkaSettings::parse(&spec.endpoint, &spec.auth)
             .map_err(|e| DriverError::config("config_invalid", e.to_string()))?;
         let bridge = (spec.instance_id.clone(), spec.bridge_id.clone());
-        let after_connect = self.connected.lock().contains(&bridge);
+        // The connection test has no instance (and a draft has no bridge): it
+        // asks about the settings it is given, so every call of it is a first
+        // connection, whatever an earlier test of the same name reached.
+        let remembered = !spec.instance_id.is_empty();
+        let after_connect = remembered && self.connected.lock().contains(&bridge);
         let connection = Connection::open(spec, &settings, after_connect).await?;
-        self.connected.lock().insert(bridge);
+        if remembered {
+            self.connected.lock().insert(bridge);
+        }
         let host = settings.hosts.first().map_or("", |(host, _)| host.as_str());
         Ok(Arc::new(KafkaDriver {
             connection: Arc::new(connection),

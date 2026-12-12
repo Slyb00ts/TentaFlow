@@ -78,10 +78,13 @@ pub struct MoveRequest<'a> {
 /// What a move did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
-    /// The epoch the new positions were written under.
+    /// The epoch the new positions were written under (0 for a preview).
     pub epoch: u32,
     /// The new positions, with the end of each partition.
     pub positions: Vec<SourcePosition>,
+    /// Where the route read from before: the saved cursor, with the end of
+    /// each partition the new positions name. Empty when none was saved.
+    pub previous: Vec<SourcePosition>,
 }
 
 /// Why a move did not happen. The cursor is as it was before the call.
@@ -109,14 +112,25 @@ pub enum MoveError {
     Internal(String),
 }
 
-/// Moves the read position of the in route `route_id` of a Kafka bridge to
-/// `to` in every partition at once. See the head of this file.
-pub async fn move_read_position(
+/// The bridge and the route a move or a preview is about, with what the
+/// connection to its source is built from.
+struct Prepared {
+    row: crate::db::repository::bus_bridges::DbBusBridge,
+    config: BridgeConfig,
+    secrets: BTreeMap<String, BridgeSecret>,
+    route: DriverRoute,
+    /// The TentaBus topic the route writes to.
+    topic: String,
+    created_at_ms: i64,
+}
+
+/// Finds the bridge (it must be a Kafka bridge) and the route (it must be an
+/// in route) and reads the secrets of the connection.
+async fn prepare(
     svc: &Arc<BusService>,
     cipher: &Arc<SettingsCipher>,
-    factory: Arc<dyn DriverFactory>,
-    request: MoveRequest<'_>,
-) -> Result<Moved, MoveError> {
+    request: &MoveRequest<'_>,
+) -> Result<Prepared, MoveError> {
     let instance_id = svc.instance_id().to_string();
     let (db, org, bridge_id) = (
         svc.db().clone(),
@@ -166,32 +180,114 @@ pub async fn move_read_position(
             return Err(MoveError::Invalid("the time is before 1970".to_string()));
         }
     }
-
-    // The cluster first: when it cannot be asked, nothing is written.
     let driver_route = DriverRoute {
         route_id: route.route_id.clone(),
         external: route.external.clone(),
     };
+    let (topic, created_at_ms) = (
+        route.topic.clone(),
+        route.created_at_ms.unwrap_or(row.created_at_ms),
+    );
+    Ok(Prepared {
+        route: driver_route,
+        topic,
+        created_at_ms,
+        row,
+        secrets,
+        config,
+    })
+}
+
+/// Moves the read position of the in route `route_id` of a Kafka bridge to
+/// `to` in every partition at once. See the head of this file.
+pub async fn move_read_position(
+    svc: &Arc<BusService>,
+    cipher: &Arc<SettingsCipher>,
+    factory: Arc<dyn DriverFactory>,
+    request: MoveRequest<'_>,
+) -> Result<Moved, MoveError> {
+    let prepared = prepare(svc, cipher, &request).await?;
+    // The cluster first: when it cannot be asked, nothing is written.
     let planned = plan(
         svc,
         factory,
-        &config,
-        &row.instance_id,
-        &row.bridge_id,
-        secrets,
-        &driver_route,
+        &prepared.config,
+        &prepared.row.instance_id,
+        &prepared.row.bridge_id,
+        prepared.secrets,
+        &prepared.route,
         request.to,
     )
     .await?;
-
     commit(
         svc,
         &request,
-        &route.topic,
-        route.created_at_ms.unwrap_or(row.created_at_ms),
+        &prepared.topic,
+        prepared.created_at_ms,
         planned,
     )
     .await
+}
+
+/// What `move_read_position` would do, without writing anything: where the
+/// source puts the position (`positions`) and where the route reads from now
+/// (`previous`). The cluster is asked the same way, so a cluster that cannot
+/// be reached says so here too.
+pub async fn preview_read_position(
+    svc: &Arc<BusService>,
+    cipher: &Arc<SettingsCipher>,
+    factory: Arc<dyn DriverFactory>,
+    request: MoveRequest<'_>,
+) -> Result<Moved, MoveError> {
+    let prepared = prepare(svc, cipher, &request).await?;
+    let planned = plan(
+        svc,
+        factory,
+        &prepared.config,
+        &prepared.row.instance_id,
+        &prepared.row.bridge_id,
+        prepared.secrets,
+        &prepared.route,
+        request.to,
+    )
+    .await?;
+    let store = BusCursorStore::new(
+        svc.clone(),
+        request.org_id.to_string(),
+        request.bridge_id.to_string(),
+        HashMap::from([(request.route_id.to_string(), prepared.created_at_ms)]),
+    );
+    let held = match store.load(request.route_id).await {
+        Ok(Loaded::Saved(record)) => record.positions,
+        // Nothing saved, or lost: there is no place to compare with.
+        Ok(Loaded::Fresh) | Err(CursorStoreError::Lost) => Vec::new(),
+        Err(CursorStoreError::Unavailable(m)) => return Err(MoveError::CursorUnavailable(m)),
+    };
+    Ok(Moved {
+        epoch: 0,
+        previous: previous_positions(&held, &planned),
+        positions: planned,
+    })
+}
+
+/// The positions the route held, each with the end of its partition as the
+/// plan found it (the end is not part of the saved cursor).
+fn previous_positions(held: &[CursorPosition], planned: &[SourcePosition]) -> Vec<SourcePosition> {
+    held.iter()
+        .map(|p| {
+            let end = planned
+                .iter()
+                .find(|n| n.topic == p.topic && n.partition == p.partition)
+                .map_or(p.next_offset, |n| n.high_watermark);
+            SourcePosition {
+                topic: p.topic.clone(),
+                partition: p.partition,
+                next_offset: p.next_offset,
+                high_watermark: end.max(p.next_offset),
+                last_ts_ms: p.last_ts_ms,
+            }
+        })
+        .collect()
 }
 
 /// Moves in flight, one lock per route: a move holds its lock from the first
@@ -431,6 +527,7 @@ async fn commit(
     }
     Ok(Moved {
         epoch,
+        previous: previous_positions(&old_positions, &planned),
         positions: planned,
     })
 }
@@ -678,6 +775,15 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(moved.epoch, 6, "above the marks (5) and the cursor (2)");
+        assert_eq!(
+            moved
+                .previous
+                .iter()
+                .map(|p| (p.partition, p.next_offset))
+                .collect::<Vec<_>>(),
+            vec![(0, 77)],
+            "the answer carries where the route read from before the move"
+        );
         assert_eq!(moved.positions.len(), 2);
 
         // What a route reads now: the new epoch, the new positions, who moved.

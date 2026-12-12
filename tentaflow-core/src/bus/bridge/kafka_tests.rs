@@ -310,6 +310,8 @@ fn the_hosts_are_bootstrap_addresses_that_hold_no_login_scheme_or_path() {
         json!({"hosts": ["h:9092/x"]}),
         json!({"hosts": ["::1"]}),
         json!({"hosts": ["h:notaport"]}),
+        json!({"hosts": ["h:0"]}),
+        json!({"hosts": ["h:65536"]}),
         json!({"hosts": [":9092"]}),
         json!({"hosts": ["[]:9092"]}),
         json!({"hosts": (0..17).map(|n| format!("h{n}:9092")).collect::<Vec<_>>()}),
@@ -2602,7 +2604,7 @@ mod connection {
         ];
         let steps = run_test(&test_config(broker.port, routes)).await;
         assert!(steps.iter().all(|s| s.ok), "{steps:?}");
-        assert_eq!(step(&steps, "connect").detail, "brokers=2");
+        assert_eq!(step(&steps, "connect").detail, "brokers=2 login=none");
         assert_eq!(step(&steps, "places").detail, "places=2 rights=unverified");
     }
 

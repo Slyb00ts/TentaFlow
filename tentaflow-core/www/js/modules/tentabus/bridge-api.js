@@ -28,8 +28,8 @@ export function bridgeApi({ call, instanceId }) {
     setEnabled: (bridgeId, enabled) => call('busBridgeSetEnabledRequest', { instanceId: id(), bridgeId, enabled }).then((r) => r.bridge),
     /** `active` false switches the bridge's own key off (the bridge then reports `key_disabled`), true on again. Answers the detail. */
     keySetActive: (bridgeId, active) => call('busBridgeKeySetActiveRequest', { instanceId: id(), bridgeId, active }).then((r) => r.bridge),
-    /** Moves the read position of an in route of a Kafka bridge: `to` is 'earliest', 'latest' or 'timestamp' (then `atMs`). Answers `{ routeId, epoch, positions }`. */
-    cursorReset: (bridgeId, routeId, to, atMs = null) => call('busBridgeCursorResetRequest', { instanceId: id(), bridgeId, routeId, to, atMs }),
+    /** Moves the read position of an in route of a Kafka bridge: `to` is 'earliest', 'latest' or 'timestamp' (then `atMs`). Answers `{ routeId, epoch, positions, previous }`; `preview` asks Kafka and the saved position and writes nothing (epoch 0). */
+    cursorReset: (bridgeId, routeId, to, atMs = null, preview = false) => call('busBridgeCursorResetRequest', { instanceId: id(), bridgeId, routeId, to, atMs, preview }),
     secretSet: (bridgeId, name, value) => call('busBridgeSecretSetRequest', { instanceId: id(), bridgeId, name, value }).then((r) => r.secrets),
     secretClear: (bridgeId, name) => call('busBridgeSecretClearRequest', { instanceId: id(), bridgeId, name }).then((r) => r.secrets),
     routeSet: (detail, route) => call('busBridgeRouteSetRequest', {

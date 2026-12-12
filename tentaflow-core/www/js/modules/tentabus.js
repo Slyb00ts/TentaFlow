@@ -3224,7 +3224,7 @@ const bridgeContext = {
         onDone: (removal) => {
           const name = detail.config.name;
           setTab('bridges');
-          state.bridges.notice = { tone: 'success', title: I18n.t('tentabus_bridges.notice.deleted', { name }), text: [I18n.t('tentabus_bridges.notice.deleted_text', { rights: removal?.rightsRemoved ?? 0, r: removal?.rightsRemoved ?? 0, policies: removal?.policiesRemoved ?? 0, p: removal?.policiesRemoved ?? 0 }), Bridge.consumersRemovedText(removal?.consumersRemoved)].filter(Boolean).join(' ') };
+          state.bridges.notice = { tone: 'success', title: I18n.t('tentabus_bridges.notice.deleted', { name }), text: [I18n.t('tentabus_bridges.notice.deleted_text', { rights: removal?.rightsRemoved ?? 0, r: removal?.rightsRemoved ?? 0, policies: removal?.policiesRemoved ?? 0, p: removal?.policiesRemoved ?? 0 }), Bridge.consumersRemovedText(removal?.consumersRemoved), removal?.cursorRemoved ? I18n.t('tentabus_bridges.notice.deleted_cursor') : ''].filter(Boolean).join(' ') };
           loadBridges();
         },
       });

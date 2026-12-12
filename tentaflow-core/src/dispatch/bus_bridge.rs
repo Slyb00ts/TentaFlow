@@ -36,6 +36,7 @@ use super::{
     SubjectLabels,
 };
 use crate::bus::bridge::cursor_reset::{self, MoveError, MoveRequest};
+use crate::bus::bridge::cursor_store::{BusCursorStore, CursorStore, Loaded};
 use crate::bus::bridge::driver::{ResetTo, SourcePosition};
 use crate::bus::bridge::model::{
     self, BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
@@ -597,7 +598,8 @@ fn move_refusal(e: MoveError) -> ProtocolError {
 }
 
 /// Moves the read position of an in route of a Kafka bridge (all of its
-/// partitions) and audits it as `bus.bridge.cursor_reset`. The running route
+/// partitions) and audits it as `bus.bridge.cursor_reset`; with `preview` it
+/// only asks the source where the position would go and writes nothing. The running route
 /// takes the new position up within a few seconds, on whichever node it runs.
 pub(super) async fn bridge_cursor_reset_v1(
     ctx: &HandlerContext,
@@ -606,6 +608,7 @@ pub(super) async fn bridge_cursor_reset_v1(
     route_id: String,
     to: String,
     at_ms: Option<i64>,
+    preview: bool,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
     let target = match to.as_str() {
@@ -641,26 +644,27 @@ pub(super) async fn bridge_cursor_reset_v1(
             "bus.bridge_cursor_access_refused",
         ));
     }
-    let moved = cursor_reset::move_read_position(
-        &g.svc,
-        &ctx.state.settings_cipher,
-        supervisor::driver_factory(),
-        MoveRequest {
-            org_id: &g.org_id,
-            bridge_id: &bridge_id,
-            route_id: &route_id,
-            to: target,
-            user_id: &g.user_id,
-            node_id: &ctx.state.local_node_id,
-            epoch_floor,
-        },
-    )
-    .await
+    let request = MoveRequest {
+        org_id: &g.org_id,
+        bridge_id: &bridge_id,
+        route_id: &route_id,
+        to: target,
+        user_id: &g.user_id,
+        node_id: &ctx.state.local_node_id,
+        epoch_floor,
+    };
+    let (cipher, factory) = (&ctx.state.settings_cipher, supervisor::driver_factory());
+    let moved = if preview {
+        cursor_reset::preview_read_position(&g.svc, cipher, factory, request).await
+    } else {
+        cursor_reset::move_read_position(&g.svc, cipher, factory, request).await
+    }
     .map_err(move_refusal)?;
     Ok(BusPayload::BridgeCursorResetResponse {
         route_id,
         epoch: moved.epoch,
         positions: moved.positions.iter().map(source_position_wire).collect(),
+        previous: moved.previous.iter().map(source_position_wire).collect(),
     })
 }
 
@@ -1033,12 +1037,127 @@ async fn detail_response(
     g: &Gate,
     bridge_id: String,
 ) -> Result<BusBridgeDetailWire, ProtocolError> {
-    let (ctx2, g2) = (ctx.clone(), g.clone());
-    run_blocking(move || {
-        let row = load_row(&ctx2, &g2, &bridge_id)?;
+    let (ctx2, g2, bridge2) = (ctx.clone(), g.clone(), bridge_id.clone());
+    let mut detail = run_blocking(move || {
+        let row = load_row(&ctx2, &g2, &bridge2)?;
         detail_of(&ctx2, &g2, &row)
     })
+    .await?;
+    saved_positions(ctx, g, &bridge_id, &mut detail.status).await;
+    Ok(detail)
+}
+
+/// A Kafka in route with no live session on any node (the bridge is paused,
+/// its login was refused, the broker is down, the node just started) has no
+/// positions of its own to report, or only the ones from before it stopped.
+/// What the cursor topic holds is where the route really stands, and it is
+/// what a move leaves behind, so the status shows that: the partitions and
+/// the time of the last message read, with the end of each partition unknown
+/// (`high_watermark` -1), and who moved it last. The stale positions of the
+/// pump are kept when they still name the same places as the cursor, since
+/// they know the end of each partition as it was last seen. Best effort: a
+/// cursor that cannot be read leaves the status as it was.
+async fn saved_positions(
+    ctx: &HandlerContext,
+    g: &Gate,
+    bridge_id: &str,
+    status: &mut [BusBridgeNodeStatusWire],
+) {
+    let (ctx2, g2, bridge2) = (ctx.clone(), g.clone(), bridge_id.to_string());
+    let Ok(Some((created_at, routes))) = run_blocking(move || {
+        let row = load_row(&ctx2, &g2, &bridge2)?;
+        let config = config_of_row(&row)?;
+        if config.kind != BridgeKind::Kafka {
+            return Ok(None);
+        }
+        let created: HashMap<String, i64> = config
+            .routes
+            .iter()
+            .filter(|r| r.direction == RouteDirection::In)
+            .map(|r| {
+                (
+                    r.route_id.clone(),
+                    r.created_at_ms.unwrap_or(row.created_at_ms),
+                )
+            })
+            .collect();
+        let routes: Vec<String> = created.keys().cloned().collect();
+        Ok(Some((created, routes)))
+    })
     .await
+    else {
+        return;
+    };
+    let live = |route_id: &str| {
+        status
+            .iter()
+            .flat_map(|n| n.routes.iter())
+            .any(|r| r.route_id == route_id && r.state == "running")
+    };
+    let idle: Vec<String> = routes.into_iter().filter(|id| !live(id)).collect();
+    if idle.is_empty() {
+        return;
+    }
+    let cursors = BusCursorStore::new(
+        g.svc.clone(),
+        g.org_id.clone(),
+        bridge_id.to_string(),
+        created_at,
+    );
+    for route_id in idle {
+        let Ok(Loaded::Saved(record)) = cursors.load(&route_id).await else {
+            continue;
+        };
+        let moved_by = record.reset.as_ref().map(|reset| reset.user_id.clone());
+        let (ctx2, g2) = (ctx.clone(), g.clone());
+        let label = match moved_by {
+            Some(user) => run_blocking(move || {
+                SubjectLabels::resolve(&ctx2.state.db, &g2.org_id, &[], &[user.clone()])
+                    .map(|labels| labels.actor(&user).unwrap_or_default())
+            })
+            .await
+            .unwrap_or_default(),
+            None => String::new(),
+        };
+        for node in status.iter_mut() {
+            for route in node.routes.iter_mut().filter(|r| r.route_id == route_id) {
+                let same = route.source_positions.len() == record.positions.len()
+                    && record.positions.iter().all(|saved| {
+                        route.source_positions.iter().any(|shown| {
+                            shown.topic == saved.topic
+                                && shown.partition == saved.partition
+                                && shown.next_offset == saved.next_offset
+                        })
+                    });
+                if !same {
+                    route.source_positions = record
+                        .positions
+                        .iter()
+                        .map(|p| BusBridgeSourcePositionWire {
+                            topic: p.topic.clone(),
+                            partition: p.partition,
+                            next_offset: p.next_offset,
+                            high_watermark: -1,
+                            last_ts_ms: p.last_ts_ms,
+                        })
+                        .collect();
+                }
+                if let Some(reset) = &record.reset {
+                    if route
+                        .cursor_reset
+                        .as_ref()
+                        .is_none_or(|shown| shown.at_ms < reset.at_ms)
+                    {
+                        route.cursor_reset = Some(BusBridgeCursorResetWire {
+                            at_ms: reset.at_ms,
+                            user_label: label.clone(),
+                            to: reset.to.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1690,6 +1809,8 @@ const JOURNAL_FACT_KEYS: &[&str] = &[
     "ok",
     "code",
     "last",
+    "old",
+    "new",
 ];
 
 /// A fact value is one short token: clipped, control characters dropped.
@@ -1739,7 +1860,7 @@ pub(super) async fn bridge_status_v1(
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
     let (ctx2, g2) = (ctx.clone(), g.clone());
-    run_blocking(move || {
+    let mut response = run_blocking(move || {
         let row = load_row(&ctx2, &g2, &bridge_id)?;
         let read = read_status(&g2.svc, &g2.org_id, expected_reporters(&ctx2, &g2));
         let now = bus::now_ms();
@@ -1767,7 +1888,14 @@ pub(super) async fn bridge_status_v1(
             journal,
         })
     })
-    .await
+    .await?;
+    if let BusPayload::BridgeStatusResponse {
+        bridge_id, status, ..
+    } = &mut response
+    {
+        saved_positions(ctx, &g, bridge_id, status).await;
+    }
+    Ok(response)
 }
 
 // -----------------------------------------------------------------------------

@@ -1959,12 +1959,21 @@ pub enum BusPayload {
         to: String,
         #[serde(default)]
         at_ms: Option<i64>,
+        /// A dry run: asks the source where the position would go and writes
+        /// nothing (the answer has epoch 0).
+        #[serde(default)]
+        preview: bool,
     },
     BridgeCursorResetResponse {
         route_id: String,
-        /// The epoch the new positions were written under.
+        /// The epoch the new positions were written under (0 for a preview).
         epoch: u32,
+        /// Where the route reads from now on, with the end of each partition.
         positions: Vec<BusBridgeSourcePositionWire>,
+        /// Where the route read from before the move (the saved cursor; the
+        /// ends are the ones of `positions`). Empty when none was saved.
+        #[serde(default)]
+        previous: Vec<BusBridgeSourcePositionWire>,
     },
 }
 
@@ -2116,7 +2125,8 @@ pub struct BusBridgeSourcePositionWire {
     /// TentaBus.
     pub next_offset: i64,
     /// The end of the partition at the source, as last seen (never below
-    /// `next_offset`).
+    /// `next_offset`); -1 when it is not known (a route with no live session
+    /// shows the saved cursor, which does not keep the end).
     pub high_watermark: i64,
     /// The source's timestamp (ms) of the last record behind `next_offset`.
     pub last_ts_ms: i64,
@@ -2445,17 +2455,20 @@ mod tests {
             route_id: "r".to_string(),
             to: "timestamp".to_string(),
             at_ms: Some(1_700_000_000_000),
+            preview: true,
         });
         round_trip(BusPayload::BridgeCursorResetRequest {
             bridge_id: "b".to_string(),
             route_id: "r".to_string(),
             to: "latest".to_string(),
             at_ms: None,
+            preview: false,
         });
         round_trip(BusPayload::BridgeCursorResetResponse {
             route_id: "r".to_string(),
             epoch: 4,
             positions: vec![sample_source_position()],
+            previous: vec![sample_source_position()],
         });
         let mut status = sample_route_status();
         status.direction = "in".to_string();
@@ -2572,6 +2585,7 @@ mod tests {
                 route_id: "r".to_string(),
                 to: "earliest".to_string(),
                 at_ms: None,
+                preview: false,
             }
         );
     }

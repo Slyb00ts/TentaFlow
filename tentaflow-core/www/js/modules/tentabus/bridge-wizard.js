@@ -112,7 +112,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   const stepRoutes = () => `
     ${title('routes')}
     <div data-role="route-list">${routeListHtml()}</div>
-    <div data-role="loop-error">${loop() ? `<tf-alert tone="danger" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_text'))}"></tf-alert>` : ''}</div>
+    <div data-role="loop-error">${loop() ? `<tf-alert tone="danger" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB(draft.kind === 'kafka' ? 'route.loop_text_kafka' : 'route.loop_text'))}"></tf-alert>` : ''}</div>
     <div class="section-card"><div class="section-card-head"><div class="title">${escapeHtml(TB(st.editing ? 'wizard.route_change_title' : 'wizard.route_add_title'))}</div></div>
       <div class="stack" data-role="route-form">${routeFieldsHtml(draft.routeDraft)}</div>
       <div data-role="route-lack" aria-live="polite"></div>
@@ -272,7 +272,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
       const paintLack = () => {
         const why = lack();
         const html = !why ? '' : why.kind === 'loop'
-          ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_cross_text'))}"></tf-alert>`
+          ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB(draft.kind === 'kafka' ? 'route.loop_cross_text_kafka' : 'route.loop_cross_text'))}"></tf-alert>`
           : `<div class="muted">${sprite('info')} ${escapeHtml(M.routeLackText(draft.routeDraft, why.name, why.code))}</div>`;
         if (lackEl.__html !== html) { lackEl.__html = html; lackEl.innerHTML = html; }
       };
@@ -362,7 +362,13 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   const runTest = async () => {
     const out = win.querySelector('[data-role="test-result"]');
     const c = draft.connection;
-    if (hasProblems()) { out.textContent = TB('wizard.test_incomplete'); return; }
+    const lacking = Object.keys(connProblems());
+    if (lacking.length) {
+      // Say what is missing: a client certificate is not an address or a login.
+      const cert = lacking.filter((k) => k === 'cert' || k === 'clientKey').length;
+      out.textContent = TB(cert === 0 ? 'wizard.test_incomplete' : cert === lacking.length ? 'wizard.test_incomplete_cert' : 'wizard.test_incomplete_all');
+      return;
+    }
     out.textContent = TB('wizard.testing');
     const mine = ++st.testTurn;
     const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: [] });

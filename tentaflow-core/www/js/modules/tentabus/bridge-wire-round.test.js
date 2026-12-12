@@ -18,7 +18,7 @@ test('the read-position move is one call that names the route, the target and th
   await api.cursorReset('b1', 'r1', 'earliest');
   assert.equal(answer.epoch, 2);
   assert.deepEqual(sent, [
-    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1_700_000_000_000 }],
-    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'earliest', atMs: null }],
+    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'timestamp', atMs: 1_700_000_000_000, preview: false }],
+    ['busBridgeCursorResetRequest', { instanceId: 'inst', bridgeId: 'b1', routeId: 'r1', to: 'earliest', atMs: null, preview: false }],
   ]);
 });

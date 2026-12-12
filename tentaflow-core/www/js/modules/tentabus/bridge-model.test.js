@@ -78,3 +78,46 @@ test('route figures add up the counters of an in route over the nodes, deduplica
   const f = M.routeFigures([node(1, 3, 1), node(2, 4, 0), { tsMs: 3, routes: [{ routeId: 'r1', direction: 'in', topic: 't', state: 'running' }] }]).get('r1');
   assert.deepEqual([f.deduplicated, f.fenced], [7, 1]);
 });
+
+test('a read position from the saved cursor has no end to count from, and a dry run is summed per direction', () => {
+  const saved = { state: 'paused_by_admin', positions: [{ topic: 'a', partition: 0, nextOffset: 10, highWatermark: -1, lastTsMs: 0 }] };
+  const f = M.cursorFigures(saved);
+  assert.equal(f.waiting, null, 'an end of -1 is unknown, never a count');
+  assert.equal(f.live, false);
+  const preview = M.cursorPreview({
+    previous: [{ topic: 'a', partition: 0, nextOffset: 10 }, { topic: 'a', partition: 1, nextOffset: 7 }],
+    positions: [{ topic: 'a', partition: 0, nextOffset: 15 }, { topic: 'a', partition: 1, nextOffset: 2 }],
+  });
+  assert.deepEqual(preview, { skipped: 5, again: 5, partitions: 2, known: true });
+  assert.equal(M.cursorPreview({ previous: [], positions: [{ topic: 'a', partition: 0, nextOffset: 3 }] }).known, false);
+});
+
+test('the Kafka places check names every bad topic, keeps the good ones and is a warning, not a failed connection', () => {
+  const steps = [
+    { step: 'connect', ok: true, ms: 5, messageCode: 'ok', hintCode: '', detail: 'login=none' },
+    { step: 'places', ok: false, ms: 9, messageCode: 'place_missing', hintCode: 'check_places', detail: 'route=r1 ok=1 place=r1:topic_not_found:finanse.faktury:-:- place=r3:partition_not_found:his.zlecenia:9:6' },
+  ];
+  const routes = [
+    { routeId: 'r1', direction: 'out', topic: 't1', externalJson: '{"topic":"finanse.faktury","partitioner":"key"}' },
+    { routeId: 'r2', direction: 'out', topic: 't2', externalJson: '{"topic":"his.przyjecia","partitioner":"key"}' },
+    { routeId: 'r3', direction: 'out', topic: 't3', externalJson: '{"topic":"his.zlecenia","partitioner":"fixed","partition":9}' },
+  ];
+  const rows = M.testRows(steps, String, routes, 'kafka');
+  assert.deepEqual(rows.map((r) => r.result), ['ok', 'err', 'err', 'ok']);
+  assert.match(rows[1].label, /finanse\.faktury/);
+  assert.match(rows[2].text, /ma 6 partycji.*partycji numer 9/);
+  assert.match(rows[3].label, /his\.przyjecia/);
+  assert.equal(M.testSummary({ steps }, 'kafka').tone, 'warning');
+  assert.equal(M.testSummary({ steps }, '').tone, 'danger');
+  assert.match(rows[0].text, /bez logowania/);
+});
+
+test('a port typed into a host is checked, a date more than a day ahead is its own problem and a duplicate topic too', () => {
+  assert.equal(M.hostProblem('k1:99999', 'kafka'), 'port_range');
+  assert.equal(M.hostProblem('[::1]:0', 'kafka'), 'port_range');
+  assert.equal(M.hostProblem('k1:9092', 'kafka'), null);
+  assert.equal(M.startTimeProblem('2099-01-01 10:00', Date.UTC(2026, 0, 1)), 'future');
+  assert.equal(M.startTimeProblem('jutro', Date.UTC(2026, 0, 1)), 'invalid');
+  const draft = { ...M.newRouteDraft('in', 'kafka'), topic: 't', filters: 'a, a' };
+  assert.equal(M.routeProblems(draft, { topics: ['t'] }).filters, 'duplicate');
+});

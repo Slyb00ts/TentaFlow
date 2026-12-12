@@ -1830,6 +1830,7 @@ pub async fn bus_dispatch(
             route_id,
             to,
             at_ms,
+            preview,
         } => {
             bridge::bridge_cursor_reset_v1(
                 ctx,
@@ -1838,6 +1839,7 @@ pub async fn bus_dispatch(
                 route_id.clone(),
                 to.clone(),
                 *at_ms,
+                *preview,
             )
             .await?
         }
@@ -7484,6 +7486,7 @@ mod tests {
                 route.clone(),
                 "earliest".to_string(),
                 None,
+                false,
             )
             .await,
         );
@@ -7513,6 +7516,7 @@ mod tests {
                 out_route.clone(),
                 "latest".to_string(),
                 None,
+                false,
             )
             .await,
         );
@@ -7527,6 +7531,7 @@ mod tests {
                 "no-such-route".to_string(),
                 "latest".to_string(),
                 None,
+                false,
             )
             .await,
         );
@@ -7542,6 +7547,7 @@ mod tests {
                 out_route.clone(),
                 "latest".to_string(),
                 None,
+                false,
             )
             .await,
         );
@@ -7559,6 +7565,7 @@ mod tests {
                     out_route.clone(),
                     to.to_string(),
                     at,
+                    false,
                 )
                 .await,
             );
