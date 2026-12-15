@@ -20081,7 +20081,9 @@
       "bridge_environment_mismatch": "El puente es del entorno «{bridge}», y este node funciona en el entorno «{node}».",
       "other": "El puente informó de un estado que esta versión de la aplicación no sabe describir.",
       "secret_missing": "Falta el secreto «{secret}», sin el cual el puente no puede conectarse.",
-      "topic_environment_mismatch": "El tópico es del entorno «{topic}», y este node funciona en el entorno «{node}»."
+      "topic_environment_mismatch": "El tópico es del entorno «{topic}», y este node funciona en el entorno «{node}».",
+      "journal_content_needs_rule": "La ruta guarda contenido, pero la clave del puente no tiene regla de lectura en el topic {topic}. Añada una regla o confirme guardar el contenido completo.",
+      "journal_rule_conceals_nothing": "La regla de lectura en el topic {topic} ya no oculta nada. Añada una máscara u ocultación, o confirme guardar el contenido completo."
     },
     "direction": {
       "both": "En ambos sentidos",
@@ -20162,7 +20164,16 @@
         "route_id_required": "La ruta no tiene identificador. Actualice la página."
       },
       "server_says": "El servidor indica: {detail}",
-      "topic_used_by_bridge": "El tema {topic} no se puede eliminar: tiene una ruta en el puente {bridge}. Elimine primero la ruta."
+      "topic_used_by_bridge": "El tema {topic} no se puede eliminar: tiene una ruta en el puente {bridge}. Elimine primero la ruta.",
+      "bridge_content_needs_rule": "La ruta guarda el contenido de los mensajes, pero la clave del puente no tiene una regla de lectura que oculte, enmascare o aplique hash a algo. Añada esa regla o confirme «Guardar el contenido completo».",
+      "bridge_content_conceals_nothing": "La regla de lectura de la clave del puente no oculta nada, así que el diario recibiría todo el contenido. Oculte, enmascare o aplique hash al menos a un campo, o confirme «Guardar el contenido completo».",
+      "log_secret_unavailable": "Ningún nodo tiene la contraseña de la base del diario, por lo que no se puede consultar. Defina la contraseña del puente en uno de los nodos.",
+      "log_timeout": "La base del diario no respondió en 5 segundos. Reduzca el intervalo de tiempo o los filtros.",
+      "log_backend_error": "No se pudo leer el diario. Compruebe la conexión del puente con la base.",
+      "log_not_a_journal": "Este puente no es un diario de mensajes.",
+      "log_invalid_query": "Los filtros del diario no son válidos. Compruebe el intervalo de tiempo y los valores.",
+      "log_journal_config": "La configuración del diario del puente no es válida.",
+      "log_node_timeout": "El nodo no respondió a tiempo."
     },
     "form": {
       "adv": {
@@ -20374,7 +20385,10 @@
       "test": "Conexión probada",
       "unencrypted_confirmed": "Conexión sin cifrado confirmada",
       "update": "Ajustes cambiados",
-      "cursor_reset": "Posición de lectura movida"
+      "cursor_reset": "Posición de lectura movida",
+      "content_mode": "Modo de contenido del diario modificado",
+      "full_content_confirmed": "Guardado del contenido completo en el diario confirmado",
+      "full_content_withdrawn": "Guardado del contenido completo en el diario retirado"
     },
     "journal_key": {
       "attempted": "intento: {value}",

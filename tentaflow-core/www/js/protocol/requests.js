@@ -1277,6 +1277,8 @@ export const requests = {
   encodeBusBridgeTestRequest: (instanceId, bridgeId, draft, secrets) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeTestRequest: { bridge_id: bridgeId ?? null, draft: draft == null ? null : bridgeConfig(draft), secrets: (secrets ?? []).map((s) => ({ name: need(s.name, 'secret name'), value: { value: need(s.value, 'secret value') } })) } } }),
   encodeBusBridgeKeySetActiveRequest: (instanceId, bridgeId, active) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeKeySetActiveRequest: { bridge_id: bridgeId, active: Boolean(active) } } }),
   encodeBusBridgeCursorResetRequest: (instanceId, bridgeId, routeId, to, atMs, preview) => encode('', 'BusBody', { instance_id: instanceId, payload: { BridgeCursorResetRequest: { bridge_id: bridgeId, route_id: routeId, to, at_ms: atMs ?? null, preview: Boolean(preview) } } }),
+  encodeBusLogQueryRequest: (instanceId, q) => encode('', 'BusBody', { instance_id: instanceId, payload: { LogQueryRequest: { bridge_id: need(q.bridgeId, 'bridgeId'), topic: q.topic ?? null, from_ms: q.fromMs ?? null, to_ms: q.toMs ?? null, partition: q.partition ?? null, offset: q.offset ?? null, correlation_id: q.correlationId ?? null, key: q.key ? { value: q.key } : null, payload_state: q.payloadState ?? null, limit: q.limit ?? 0, direction: q.direction ?? 'older', cursor: q.cursor ? busLogCursor(q.cursor) : null, include_content: Boolean(q.includeContent) } } }),
+  encodeBusLogExternalScriptRequest: (instanceId, schema, table, role) => encode('', 'BusBody', { instance_id: instanceId, payload: { LogExternalScriptRequest: { schema: schema ?? '', table: table ?? '', role: need(role, 'role') } } }),
 };
 
 // ----- TentaBus bridges (M5-0e) -------------------------------------------------
@@ -1286,6 +1288,15 @@ const need = (value, label) => {
   if (value == null || value === '') throw new Error(`bus bridge request requires a non-empty ${label}`);
   return value;
 };
+// A cursor of the journal browser as the server gave it (camelCase) or as it travels (snake_case).
+const busLogCursor = (c) => ({
+  published_at_ms: c.publishedAtMs ?? c.published_at_ms,
+  topic: c.topic,
+  generation: c.generation,
+  partition: c.partition,
+  offset: c.offset,
+  source_id: c.sourceId ?? c.source_id,
+});
 const jsonText = (value) => (value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value));
 const bridgeRoute = (route) => ({
   route_id: route.routeId ?? route.route_id ?? '',

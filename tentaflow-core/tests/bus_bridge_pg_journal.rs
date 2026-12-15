@@ -20,7 +20,9 @@ mod pg;
 
 use chrono::{Duration as Days, NaiveDate, Utc};
 use tentaflow_core::bus::bridge::driver::{BridgeDriver, DriverSpec, PlaceState, SendOutcome};
+use tentaflow_core::bus::bridge::journal::browse::{self, PgBrowser, Query};
 use tentaflow_core::bus::bridge::journal::postgres::{external_script, PostgresDriver};
+use tentaflow_core::bus::bridge::model::{BridgeConfig, BridgeKind, BridgeSecret};
 
 const TABLE: &str = "message_log";
 
@@ -464,4 +466,148 @@ async fn a_maintenance_that_fails_raises_an_alarm_until_a_run_goes_through() {
     driver.close().await;
     drop_schema(&schema).await;
     pg::exec(&admin, &format!("DROP ROLE IF EXISTS \"{role}\"")).await;
+}
+
+/// The bridge as the browser of the journal reads it (TB-05 D3).
+fn browse_config(schema: &str) -> BridgeConfig {
+    let mut endpoint = pg::endpoint(schema, TABLE, 30, "managed");
+    endpoint.insert(
+        "hosts".to_string(),
+        serde_json::json!([format!("{}:{}", pg::host_name(), pg::server_addr().port())]),
+    );
+    BridgeConfig {
+        name: "journal".to_string(),
+        kind: BridgeKind::MessageLog,
+        environment: "dev".to_string(),
+        endpoint,
+        tls: serde_json::json!({"mode": "server", "ca_pem": pg::ca_pem()})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        auth: pg::auth(&pg::user()),
+        limits: None,
+        routes: Vec::new(),
+    }
+}
+
+fn browse_query(limit: usize) -> Query {
+    Query {
+        source_id: "inst-pg-test".to_string(),
+        org_id: "org-default".to_string(),
+        topic: None,
+        from_ms: 0,
+        to_ms: pg::now_ms() + 3_600_000,
+        partition: None,
+        offset: None,
+        correlation_id: None,
+        key_hash: None,
+        payload_state: None,
+        limit,
+        newer: false,
+        cursor: None,
+        with_payload: false,
+    }
+}
+
+/// TB-05 D3 on a real server: the keyset pages walk the table without a gap or
+/// a repeat in both directions, the filters of the statement are accepted by
+/// PostgreSQL (typed parameters, the row-value comparison), and a statement
+/// that runs longer than the limit of the session is stopped by the server.
+#[tokio::test]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn the_browser_pages_by_keyset_filters_and_stops_a_statement_that_takes_too_long() {
+    let schema = pg::unique_schema();
+    let driver = open(&schema, 30).await;
+    let now = pg::now_ms();
+    let batch: Vec<_> = (0..30u64)
+        .map(|n| pg::message(n, now - 1_000 + n as i64, br#"{"id":1}"#))
+        .collect();
+    driver.send(&pg::route(), batch).await.expect("send");
+
+    let mut secrets = std::collections::BTreeMap::new();
+    secrets.insert("password".to_string(), BridgeSecret::new(pg::password()));
+    let env = tentaflow_protocol::environment::NodeEnvironment::Dev;
+    let browser = PgBrowser::connect(
+        &browse_config(&schema),
+        &secrets,
+        env,
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("connect the browser: {e:?}"));
+    let offsets = |page: &browse::Page| page.rows.iter().map(|f| f.row.offset).collect::<Vec<_>>();
+
+    // Older pages of ten, each from the cursor of the last row of the one before.
+    let mut q = browse_query(10);
+    let first = browser.query(&q).await.expect("first page");
+    assert_eq!(offsets(&first), (20..30).rev().collect::<Vec<_>>());
+    assert!(first.more);
+    q.cursor = Some(browse::cursor_of(&first.rows[9].row));
+    let second = browser.query(&q).await.expect("second page");
+    assert_eq!(offsets(&second), (10..20).rev().collect::<Vec<_>>());
+    assert!(second.more);
+    q.cursor = Some(browse::cursor_of(&second.rows[9].row));
+    let third = browser.query(&q).await.expect("third page");
+    assert_eq!(offsets(&third), (0..10).rev().collect::<Vec<_>>());
+    assert!(!third.more, "the last page says so");
+
+    // Newer from the row of offset 15: the ten just after it, newest first.
+    let newer = Query {
+        newer: true,
+        cursor: Some(browse::cursor_of(&second.rows[4].row)),
+        ..browse_query(10)
+    };
+    let back = browser.query(&newer).await.expect("newer page");
+    assert_eq!(offsets(&back), (16..26).rev().collect::<Vec<_>>());
+    assert!(back.more);
+
+    // Filters.
+    let by_offset = Query {
+        offset: Some(7),
+        topic: Some("orders".to_string()),
+        partition: Some(0),
+        ..browse_query(25)
+    };
+    assert_eq!(offsets(&browser.query(&by_offset).await.unwrap()), vec![7]);
+    let nothing = Query {
+        key_hash: Some(vec![9u8; 32]),
+        ..browse_query(25)
+    };
+    assert!(browser.query(&nothing).await.unwrap().rows.is_empty());
+    let other_org = Query {
+        org_id: "another-org".to_string(),
+        ..browse_query(25)
+    };
+    assert!(browser.query(&other_org).await.unwrap().rows.is_empty());
+    drop(browser);
+
+    // The session of the browser carries its own `statement_timeout`.
+    let quick = PgBrowser::connect(
+        &browse_config(&schema),
+        &secrets,
+        env,
+        std::time::Duration::from_millis(300),
+    )
+    .await
+    .expect("connect the second browser");
+    let started = std::time::Instant::now();
+    let slow = quick
+        .connection()
+        .timed(
+            quick
+                .connection()
+                .client()
+                .batch_execute("SELECT pg_sleep(5)"),
+        )
+        .await
+        .expect_err("the server stops the statement");
+    assert_eq!(slow.code, "timeout", "{slow:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "stopped by the limit, not after the sleep: {:?}",
+        started.elapsed()
+    );
+    drop(quick);
+    driver.close().await;
+    drop_schema(&schema).await;
 }

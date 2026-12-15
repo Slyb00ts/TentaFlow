@@ -140,6 +140,12 @@ impl Running {
 }
 
 fn start(fx: &Fixture, dir: &Path, content: ContentMode) -> Running {
+    start_with(fx, dir, content, false)
+}
+
+/// `full_content`: the route is confirmed to store content that its read rule
+/// hides nothing of (decision 12).
+fn start_with(fx: &Fixture, dir: &Path, content: ContentMode, full_content: bool) -> Running {
     let spec = DriverSpec {
         kind: crate::bus::bridge::model::BridgeKind::MessageLog,
         instance_id: INSTANCE.to_string(),
@@ -163,6 +169,7 @@ fn start(fx: &Fixture, dir: &Path, content: ContentMode) -> Running {
     let mut env = fx.pump_env(0, conn);
     env.route.journal = Some(JournalRoute {
         content,
+        full_content,
         max_payload_bytes: 4096,
     });
     env.limits = super::pump_limits(None);
@@ -474,6 +481,138 @@ async fn a_rule_removed_while_the_route_runs_stops_the_content() {
         1,
         "the record read without a rule is not journaled"
     );
+}
+
+/// Makes `orders` a topic checked with a JSON Schema that declares `id` and
+/// `name` and nothing else (the one kind of topic whose rule can be shown to
+/// hide nothing).
+fn closed_schema_on_orders(fx: &Fixture) {
+    crate::bus::schema_registry::registry::register(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "orders-v",
+        crate::bus::schema_registry::SchemaType::JsonSchema,
+        r#"{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}},"additionalProperties":false}"#,
+        None,
+        None,
+    )
+    .expect("schema");
+    fx.db
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE bus_topics SET schema_id = 'orders-v' WHERE org_id = ?1 AND name = 'orders'",
+            [ORG],
+        )
+        .unwrap();
+    fx.svc.invalidate_topic_config_cache(ORG, "orders");
+}
+
+/// Decision 12: a rule that shows every field as it is lets the whole content
+/// into the journal, so the route says so (`store_full_content`) or it is
+/// refused with a code the screen words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rule_that_conceals_nothing_needs_the_confirmation_of_the_route() {
+    let fx = journal_fixture();
+    closed_schema_on_orders(&fx);
+    field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "orders",
+        "api_key",
+        fx.key_uid(),
+        Direction::Read,
+        &set(&["id", "name"]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        BusFieldPolicyExpect::Any,
+    )
+    .expect("rule");
+    fx.publish("orders", Some(0), &[r#"{"id":"1","name":"Jan"}"#]);
+
+    let refused_dir = tempfile::tempdir().unwrap();
+    let refused = start(&fx, refused_dir.path(), ContentMode::ContentMasked);
+    assert!(
+        eventually(WAIT, || refused.stats.state().0
+            == BridgeState::ConfigInvalid)
+        .await,
+        "a rule that hides nothing must be refused without the confirmation"
+    );
+    assert!(
+        refused
+            .stats
+            .detail()
+            .unwrap_or_default()
+            .contains("journal_rule_conceals_nothing"),
+        "the detail names the cause: {:?}",
+        refused.stats.detail()
+    );
+    refused.stop().await;
+    assert_eq!(rows(refused_dir.path(), &fx.row.bridge_id), 0);
+
+    let confirmed_dir = tempfile::tempdir().unwrap();
+    let confirmed = start_with(&fx, confirmed_dir.path(), ContentMode::ContentMasked, true);
+    assert!(eventually(WAIT, || rows(confirmed_dir.path(), &fx.row.bridge_id) == 1).await);
+    confirmed.stop().await;
+    let payload: Option<Vec<u8>> =
+        Connection::open(file_path(confirmed_dir.path(), &fx.row.bridge_id))
+            .unwrap()
+            .query_row("SELECT payload FROM message_log", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(
+        payload.as_deref(),
+        Some(br#"{"id":"1","name":"Jan"}"#.as_slice()),
+        "the confirmed route stores the full content"
+    );
+}
+
+/// Decision 13: a topic of binary messages keeps no content in the journal
+/// whatever the rule says (masking has no text to work on): the row carries the
+/// metadata and the size, and says why the payload is missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_binary_topic_in_the_content_mode_is_journaled_as_metadata_and_size_only() {
+    let fx = journal_fixture();
+    fx.db
+        .write()
+        .unwrap()
+        .execute(
+            "UPDATE bus_topics SET content_type = 'application/avro' WHERE org_id = ?1 AND name = 'orders'",
+            [ORG],
+        )
+        .unwrap();
+    fx.svc.invalidate_topic_config_cache(ORG, "orders");
+    fx.publish_records(
+        "orders",
+        Some(0),
+        vec![PublishRecord {
+            key: None,
+            headers: Vec::new(),
+            payload: Bytes::from_static(&[0, 1, 2, 255, 254, 3]),
+            timestamp_ms: crate::bus::now_ms(),
+            schema_id: 0,
+            seq: None,
+        }],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let pump = start(&fx, dir.path(), ContentMode::ContentMasked);
+
+    assert!(eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 1).await);
+    pump.stop().await;
+    let (payload, state, size): (Option<Vec<u8>>, String, i64) =
+        Connection::open(file_path(dir.path(), &fx.row.bridge_id))
+            .unwrap()
+            .query_row(
+                "SELECT payload, payload_state, size_bytes FROM message_log",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+    assert_eq!(payload, None, "no binary content after the projection");
+    assert_eq!(state, "omitted_binary");
+    assert_eq!(size, 6);
 }
 
 #[cfg(unix)]

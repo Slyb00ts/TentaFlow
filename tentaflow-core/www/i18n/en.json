@@ -20081,7 +20081,9 @@
       "bridge_environment_mismatch": "The bridge is from the environment \"{bridge}\", and this node runs in the environment \"{node}\".",
       "other": "The bridge reported a state this version of the app cannot describe.",
       "secret_missing": "The secret \"{secret}\" is missing, and the bridge cannot connect without it.",
-      "topic_environment_mismatch": "The topic is from the environment \"{topic}\", and this node runs in the environment \"{node}\"."
+      "topic_environment_mismatch": "The topic is from the environment \"{topic}\", and this node runs in the environment \"{node}\".",
+      "journal_content_needs_rule": "The route stores content, but the bridge key has no read rule on topic {topic}. Add a rule or confirm storing the full content.",
+      "journal_rule_conceals_nothing": "The read rule on topic {topic} no longer hides anything. Add a mask or a hide, or confirm storing the full content."
     },
     "direction": {
       "both": "Both ways",
@@ -20162,7 +20164,16 @@
         "route_id_required": "The route has no identifier. Refresh the page."
       },
       "server_says": "The server says: {detail}",
-      "topic_used_by_bridge": "Topic {topic} cannot be deleted: it has a route in bridge {bridge}. Remove the route first."
+      "topic_used_by_bridge": "Topic {topic} cannot be deleted: it has a route in bridge {bridge}. Remove the route first.",
+      "bridge_content_needs_rule": "The route stores message content, but the bridge key has no read rule that hides, masks or hashes anything. Add such a rule or confirm \"Store the full content\".",
+      "bridge_content_conceals_nothing": "The read rule of the bridge key hides nothing, so the journal would get the whole content. Hide, mask or hash at least one field, or confirm \"Store the full content\".",
+      "log_secret_unavailable": "No node has the password of the journal database, so it cannot be queried. Set the bridge password on one of the nodes.",
+      "log_timeout": "The journal database did not answer within 5 seconds. Narrow the time range or the filters.",
+      "log_backend_error": "The journal could not be read. Check the connection of the bridge to the database.",
+      "log_not_a_journal": "This bridge is not a message journal.",
+      "log_invalid_query": "The journal filters are not valid. Check the time range and the values.",
+      "log_journal_config": "The journal settings of the bridge are not valid.",
+      "log_node_timeout": "The node did not answer in time."
     },
     "form": {
       "adv": {
@@ -20374,7 +20385,10 @@
       "test": "Connection tested",
       "unencrypted_confirmed": "Connection without encryption confirmed",
       "update": "Settings changed",
-      "cursor_reset": "Read position moved"
+      "cursor_reset": "Read position moved",
+      "content_mode": "Journal content mode changed",
+      "full_content_confirmed": "Storing the full content in the journal confirmed",
+      "full_content_withdrawn": "Storing the full content in the journal withdrawn"
     },
     "journal_key": {
       "attempted": "attempted: {value}",

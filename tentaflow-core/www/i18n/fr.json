@@ -20081,7 +20081,9 @@
       "bridge_environment_mismatch": "Le pont vient de l'environnement « {bridge} », et ce node fonctionne dans l'environnement « {node} ».",
       "other": "Le pont a signalé un état que cette version de l'application ne sait pas décrire.",
       "secret_missing": "Le secret « {secret} » manque, et le pont ne peut pas se connecter sans lui.",
-      "topic_environment_mismatch": "Le topic vient de l'environnement « {topic} », et ce node fonctionne dans l'environnement « {node} »."
+      "topic_environment_mismatch": "Le topic vient de l'environnement « {topic} », et ce node fonctionne dans l'environnement « {node} ».",
+      "journal_content_needs_rule": "La route enregistre le contenu, mais la clé du pont n’a pas de règle de lecture sur le topic {topic}. Ajoutez une règle ou confirmez l’enregistrement du contenu complet.",
+      "journal_rule_conceals_nothing": "La règle de lecture sur le topic {topic} ne cache plus rien. Ajoutez un masque ou un masquage, ou confirmez l’enregistrement du contenu complet."
     },
     "direction": {
       "both": "Dans les deux sens",
@@ -20162,7 +20164,16 @@
         "route_id_required": "La route n'a pas d'identifiant. Actualisez la page."
       },
       "server_says": "Le serveur indique : {detail}",
-      "topic_used_by_bridge": "Le sujet {topic} ne peut pas être supprimé : il a une route dans le pont {bridge}. Supprimez d'abord la route."
+      "topic_used_by_bridge": "Le sujet {topic} ne peut pas être supprimé : il a une route dans le pont {bridge}. Supprimez d'abord la route.",
+      "bridge_content_needs_rule": "La route enregistre le contenu des messages, mais la clé du pont n’a aucune règle de lecture qui masque, cache ou hache quoi que ce soit. Ajoutez une telle règle ou confirmez « Enregistrer le contenu complet ».",
+      "bridge_content_conceals_nothing": "La règle de lecture de la clé du pont ne cache rien : le journal recevrait tout le contenu. Cachez, masquez ou hachez au moins un champ, ou confirmez « Enregistrer le contenu complet ».",
+      "log_secret_unavailable": "Aucun nœud n’a le mot de passe de la base du journal, elle ne peut donc pas être interrogée. Définissez le mot de passe du pont sur l’un des nœuds.",
+      "log_timeout": "La base du journal n’a pas répondu en 5 secondes. Réduisez la plage de temps ou les filtres.",
+      "log_backend_error": "Le journal n’a pas pu être lu. Vérifiez la connexion du pont à la base.",
+      "log_not_a_journal": "Ce pont n’est pas un journal de messages.",
+      "log_invalid_query": "Les filtres du journal ne sont pas valides. Vérifiez la plage de temps et les valeurs.",
+      "log_journal_config": "Les réglages du journal du pont ne sont pas valides.",
+      "log_node_timeout": "Le nœud n’a pas répondu à temps."
     },
     "form": {
       "adv": {
@@ -20374,7 +20385,10 @@
       "test": "Connexion testée",
       "unencrypted_confirmed": "Connexion sans chiffrement confirmée",
       "update": "Paramètres modifiés",
-      "cursor_reset": "Position de lecture déplacée"
+      "cursor_reset": "Position de lecture déplacée",
+      "content_mode": "Mode de contenu du journal modifié",
+      "full_content_confirmed": "Enregistrement du contenu complet dans le journal confirmé",
+      "full_content_withdrawn": "Enregistrement du contenu complet dans le journal retiré"
     },
     "journal_key": {
       "attempted": "tentative : {value}",

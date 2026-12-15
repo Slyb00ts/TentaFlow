@@ -13339,6 +13339,43 @@ export const encode = {
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+
+  /**
+   * BusPayload::LogQueryRequest (bus.log in the instance matrix; an org Admin does not get it for free) - one page of the message journal of a bridge. payload: { instanceId, bridgeId, topic, fromMs, toMs, partition, offset, correlationId, key, payloadState, limit, direction: 'older' | 'newer', cursor, includeContent } - no range = the last hour; limit 0 = 25, at most 100; `key` is the key in clear (the server hashes it, nothing of it is stored or audited); `cursor` is the older/newer cursor of the previous answer (required for 'newer'); payloadState one of none, masked, truncated, omitted_binary, omitted_error. Answers { rows: [{ publishedAtMs, topic, generation, partition, offset, sourceId, loggedBy, nodeLabel, keyHash (hex), sizeBytes, contentType, schemaId, correlationId, traceId, producer, headers (JSON text), payloadState, content, contentHidden, contentCut }], older, newer (cursors; null = no further page that way), backend: 'postgres' | 'sqlite', nodesAnswered, nodesMissing: [{ nodeId, nodeLabel }] (SQLite: a non-empty list means a partial answer), duplicatesRemoved, fromMs, toMs }. Refused with bus.log_secret_unavailable (no node can open the password of the database), bus.log_timeout, bus.log_not_a_journal, bus.log_invalid_query.
+   */
+  busLogQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogQueryRequest(encode._busInstanceId(payload), {
+      bridgeId: encode._busBridgeRequired(payload, 'bridgeId'),
+      topic: payload.topic,
+      fromMs: payload.fromMs ?? payload.from_ms,
+      toMs: payload.toMs ?? payload.to_ms,
+      partition: payload.partition,
+      offset: payload.offset,
+      correlationId: payload.correlationId ?? payload.correlation_id,
+      key: payload.key,
+      payloadState: payload.payloadState ?? payload.payload_state,
+      limit: payload.limit,
+      direction: payload.direction,
+      cursor: payload.cursor,
+      includeContent: payload.includeContent ?? payload.include_content,
+    });
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogExternalScriptRequest (bus.bridge + org Admin) - the SQL script a database administrator runs for a journal in `external` schema mode. payload: { instanceId, schema ('' = tentabus), table ('' = message_log), role }. Answers { script }. Changes nothing; works for a draft that is not saved yet.
+   */
+  busLogExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      payload.table,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
 };
 
 // =============================================================================

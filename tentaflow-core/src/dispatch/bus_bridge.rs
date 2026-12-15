@@ -492,11 +492,43 @@ fn content_mode_changes<'a>(
         .collect()
 }
 
+/// Whether `route` of a bridge of `kind` says it stores the full content
+/// (`external.store_full_content`, decision 12); only a journal route has it.
+fn full_content(kind: BridgeKind, route: &BridgeRoute) -> bool {
+    kind == BridgeKind::MessageLog && journal::store_full_content(&route.external)
+}
+
+/// The routes whose confirmation "store the full content" `new` sets to
+/// something other than what `old` had (a route `old` does not have was not
+/// confirmed): `(route, from, to)`.
+fn full_content_changes<'a>(
+    old: &[BridgeRoute],
+    new: &'a BridgeConfig,
+) -> Vec<(&'a BridgeRoute, bool, bool)> {
+    new.routes
+        .iter()
+        .filter_map(|route| {
+            let from = old
+                .iter()
+                .find(|r| r.route_id == route.route_id)
+                .is_some_and(|r| full_content(new.kind, r));
+            let to = full_content(new.kind, route);
+            (from != to).then_some((route, from, to))
+        })
+        .collect()
+}
+
 /// The content of a topic goes into a journal only through a read rule for the
-/// key of the bridge (hide, mask or hash): every route that turns the mode
-/// `content_masked` on is refused when its key has none on the topic (or, for a
-/// bridge that has no key yet, no topic-wide rule). The bus enforces the same
-/// at every read (`JournalRead::Content`); this is the clear error at the save.
+/// key of the bridge that hides, masks or hashes at least one field (decision
+/// 12): every route that turns the mode `content_masked` on, or takes its
+/// confirmation "store the full content" away, is refused when the key has no
+/// rule on the topic (or, for a bridge that has no key yet, no topic-wide
+/// rule), or when the rule it has conceals nothing. With the confirmation the
+/// rule may conceal nothing (and a topic with no rule at all is written as it
+/// is); a key that is refused for the topic stays refused. A topic of binary
+/// messages needs neither: its content is never written (decision 13). The bus
+/// enforces the same at every read (`JournalRead`); this is the clear error at
+/// the save.
 async fn require_content_rules(
     ctx: &HandlerContext,
     g: &Gate,
@@ -504,12 +536,24 @@ async fn require_content_rules(
     old: &[BridgeRoute],
     new: &BridgeConfig,
 ) -> Result<(), ProtocolError> {
-    let topics: Vec<String> = content_mode_changes(old, new)
-        .into_iter()
-        .filter(|(_, _, to)| *to == journal::ContentMode::ContentMasked)
-        .map(|(route, _, _)| route.topic.clone())
+    let checks: Vec<(String, bool)> = new
+        .routes
+        .iter()
+        .filter(|route| content_mode(new.kind, route) == journal::ContentMode::ContentMasked)
+        .filter(|route| {
+            let before = old
+                .iter()
+                .find(|r| r.route_id == route.route_id)
+                .map(|r| (content_mode(new.kind, r), full_content(new.kind, r)));
+            before
+                != Some((
+                    journal::ContentMode::ContentMasked,
+                    full_content(new.kind, route),
+                ))
+        })
+        .map(|route| (route.topic.clone(), full_content(new.kind, route)))
         .collect();
-    if topics.is_empty() {
+    if checks.is_empty() {
         return Ok(());
     }
     let (db, instance, org, key) = (
@@ -519,13 +563,39 @@ async fn require_content_rules(
         key_uid.map(str::to_string),
     );
     run_blocking(move || {
-        for topic in topics {
+        for (topic, confirmed) in checks {
+            let (content_type, schema_id) =
+                match bus::topics::get_topic(&db, &instance, &org, &topic) {
+                    Ok(Some(cfg)) => (cfg.content_type, cfg.schema_id),
+                    Ok(None) => (String::new(), None),
+                    Err(e) => return Err(super::map_bus_error(e)),
+                };
+            match bus::field_policies::topic_kind(
+                &db,
+                &instance,
+                &org,
+                &content_type,
+                schema_id.as_deref(),
+            ) {
+                Ok(
+                    bus::field_policies::TopicKind::Binary { .. }
+                    | bus::field_policies::TopicKind::BinaryUnbound,
+                ) => continue,
+                Ok(bus::field_policies::TopicKind::Text(_)) => {}
+                Err(e) => return Err(super::map_bus_error(e)),
+            }
             let subject = match key.as_deref() {
                 Some(key) => bus::field_policies::PolicySubject::Actor(
                     crate::auth::actor::ActorKind::ApiKey,
                     key,
                 ),
                 None => bus::field_policies::PolicySubject::Any,
+            };
+            let needs_rule = || {
+                ProtocolError::bad_request(format!(
+                    "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
+                     (hide, mask or hash) for the key of this bridge"
+                ))
             };
             match bus::field_policies::resolve(
                 &db,
@@ -535,12 +605,28 @@ async fn require_content_rules(
                 subject,
                 bus::field_policies::Direction::Read,
             ) {
-                Ok(Some(_)) => {}
+                Ok(Some(policy)) => {
+                    if !confirmed
+                        && !bus::field_policies::conceals_anything(
+                            &db,
+                            &instance,
+                            &org,
+                            &content_type,
+                            schema_id.as_deref(),
+                            &policy,
+                        )
+                        .map_err(super::map_bus_error)?
+                    {
+                        return Err(ProtocolError::bad_request(format!(
+                            "bus.bridge_content_conceals_nothing: the read rule of the key of \
+                             this bridge on topic '{topic}' hides, masks and hashes nothing; \
+                             confirm that the route stores the full content"
+                        )));
+                    }
+                }
+                Ok(None) if confirmed => {}
                 Ok(None) | Err(bus::BusServiceError::KeyNeedsTopicWideRule { .. }) => {
-                    return Err(ProtocolError::bad_request(format!(
-                        "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
-                         (hide, mask or hash) for the key of this bridge"
-                    )));
+                    return Err(needs_rule());
                 }
                 Err(e) => return Err(super::map_bus_error(e)),
             }
@@ -560,30 +646,52 @@ async fn audit_content_modes(
     old: &[BridgeRoute],
     new: &BridgeConfig,
 ) {
-    let changes: Vec<String> = content_mode_changes(old, new)
+    let mut changes: Vec<(&'static str, String)> = content_mode_changes(old, new)
         .into_iter()
         .map(|(route, from, to)| {
-            format!(
-                "bridge={} route={} topic={} from={} to={}",
-                new.name,
-                route.route_id,
-                route.topic,
-                from.as_str(),
-                to.as_str()
+            (
+                "bus.bridge.content_mode",
+                format!(
+                    "bridge={} route={} topic={} from={} to={}",
+                    new.name,
+                    route.route_id,
+                    route.topic,
+                    from.as_str(),
+                    to.as_str()
+                ),
             )
         })
         .collect();
+    // "Store the full content" (decision 12): who confirmed that a route writes
+    // content that nothing of is hidden, masked or hashed, and who took it back.
+    changes.extend(
+        full_content_changes(old, new)
+            .into_iter()
+            .map(|(route, _, to)| {
+                (
+                    if to {
+                        "bus.bridge.full_content_confirmed"
+                    } else {
+                        "bus.bridge.full_content_withdrawn"
+                    },
+                    format!(
+                        "bridge={} route={} topic={}",
+                        new.name, route.route_id, route.topic
+                    ),
+                )
+            }),
+    );
     if changes.is_empty() {
         return;
     }
     let (ctx2, user, bridge_id) = (ctx.clone(), g.user_id.clone(), bridge_id.to_string());
     let _ = run_blocking(move || {
-        for details in changes {
+        for (action, details) in changes {
             let _ = repository::log_audit(
                 &ctx2.state.db,
                 Some(&user),
                 None,
-                "bus.bridge.content_mode",
+                action,
                 Some(&format!("bridge:{bridge_id}")),
                 Some(&details),
                 None,

@@ -2566,6 +2566,10 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Bp::BridgeKeySetActiveResponse { .. } => "BusBridgeKeySetActiveResponse",
                 Bp::BridgeCursorResetRequest { .. } => "BusBridgeCursorResetRequest",
                 Bp::BridgeCursorResetResponse { .. } => "BusBridgeCursorResetResponse",
+                Bp::LogQueryRequest { .. } => "BusLogQueryRequest",
+                Bp::LogQueryResponse { .. } => "BusLogQueryResponse",
+                Bp::LogExternalScriptRequest { .. } => "BusLogExternalScriptRequest",
+                Bp::LogExternalScriptResponse { .. } => "BusLogExternalScriptResponse",
             }
         }
         MessageBody::TentaNasBody(p) => {

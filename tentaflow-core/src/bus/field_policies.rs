@@ -515,6 +515,73 @@ pub fn project_read(
     }
 }
 
+/// Whether reading a topic through `policy` hides, masks or hashes anything -
+/// the question behind "store the content of a topic in a message journal"
+/// (TB-05 decision 12): a rule that shows every field as it is would let the
+/// whole content through.
+///
+/// A mask or a hash is a certain yes. A rule is otherwise the list of fields
+/// that are shown, and what it does not name is dropped, so it hides whatever
+/// the records carry beyond that list; only a topic whose fields are all known
+/// can show that nothing is dropped. That is a topic checked with a JSON Schema
+/// that declares its properties and forbids any other
+/// (`additionalProperties: false`); the rule then conceals nothing exactly when
+/// it names every declared property. For any other topic (no pattern, XML,
+/// HL7, a pattern that allows more) the answer is yes: the rule restricts, and
+/// nothing proves it does not. A topic of binary messages has no text to
+/// conceal and is left out of the journal anyway.
+pub fn conceals_anything(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    content_type: &str,
+    schema_id: Option<&str>,
+    policy: &FieldPolicy,
+) -> Result<bool, BusServiceError> {
+    if !policy.masked_fields.is_empty() || !policy.hashed_fields.is_empty() {
+        return Ok(true);
+    }
+    let Some(subject) = schema_id.filter(|s| !s.is_empty()) else {
+        return Ok(true);
+    };
+    if !matches!(
+        topic_kind(pool, instance_id, org_id, content_type, Some(subject))?,
+        TopicKind::Text(_)
+    ) {
+        return Ok(true);
+    }
+    let Some(effective) =
+        super::schema_registry::registry::resolve_effective(pool, instance_id, org_id, subject)?
+    else {
+        return Ok(true);
+    };
+    if effective.schema_type != super::schema_registry::SchemaType::JsonSchema {
+        return Ok(true);
+    }
+    Ok(match closed_json_schema_fields(&effective.schema_text) {
+        Some(declared) => !declared.is_subset(&policy.fields),
+        None => true,
+    })
+}
+
+/// The top-level properties of a JSON Schema that allows no other
+/// (`additionalProperties: false`); `None` for any other schema.
+fn closed_json_schema_fields(schema_text: &str) -> Option<BTreeSet<String>> {
+    let schema: serde_json::Value = serde_json::from_str(schema_text).ok()?;
+    let object = schema.as_object()?;
+    if object.get("additionalProperties") != Some(&serde_json::Value::Bool(false)) {
+        return None;
+    }
+    Some(
+        object
+            .get("properties")?
+            .as_object()?
+            .keys()
+            .cloned()
+            .collect(),
+    )
+}
+
 /// What a rule that masks or hashes is refused with on a topic of binary
 /// messages: those two actions replace text, and a binary record has none
 /// (DECYZJE-2026-09-22, 23.09). The dashboard recognizes the sentence.

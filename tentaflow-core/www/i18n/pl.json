@@ -20081,7 +20081,9 @@
       "bridge_environment_mismatch": "Mostek jest ze środowiska „{bridge}”, a ten node działa w środowisku „{node}”.",
       "other": "Mostek zgłosił stan, który ta wersja aplikacji nie umie opisać.",
       "secret_missing": "Brakuje sekretu „{secret}”, bez którego mostek się nie połączy.",
-      "topic_environment_mismatch": "Topik jest ze środowiska „{topic}”, a ten node działa w środowisku „{node}”."
+      "topic_environment_mismatch": "Topik jest ze środowiska „{topic}”, a ten node działa w środowisku „{node}”.",
+      "journal_content_needs_rule": "Trasa zapisuje treść, a klucz mostka nie ma reguły odczytu na topiku {topic}. Dodaj regułę albo potwierdź zapis pełnej treści.",
+      "journal_rule_conceals_nothing": "Reguła odczytu na topiku {topic} przestała cokolwiek ukrywać. Dodaj maskę lub ukrycie albo potwierdź zapis pełnej treści."
     },
     "direction": {
       "both": "W obie strony",
@@ -20162,7 +20164,16 @@
         "route_id_required": "Trasa nie ma identyfikatora. Odśwież stronę."
       },
       "server_says": "Serwer pisze: {detail}",
-      "topic_used_by_bridge": "Topiku {topic} nie można usunąć: ma trasę w mostku {bridge}. Usuń najpierw trasę."
+      "topic_used_by_bridge": "Topiku {topic} nie można usunąć: ma trasę w mostku {bridge}. Usuń najpierw trasę.",
+      "bridge_content_needs_rule": "Trasa zapisuje treść wiadomości, a klucz mostka nie ma reguły odczytu, która coś ukrywa, maskuje lub haszuje. Dodaj taką regułę albo potwierdź „Zapisuj pełną treść”.",
+      "bridge_content_conceals_nothing": "Reguła odczytu klucza mostka niczego nie ukrywa, więc dziennik dostałby całą treść. Ukryj, zamaskuj lub zahaszuj przynajmniej jedno pole albo potwierdź „Zapisuj pełną treść”.",
+      "log_secret_unavailable": "Żaden node nie ma hasła do bazy dziennika, więc nie można jej odpytać. Ustaw hasło mostka na jednym z nodów.",
+      "log_timeout": "Baza dziennika nie odpowiedziała w ciągu 5 sekund. Zawęź zakres czasu albo filtry.",
+      "log_backend_error": "Nie udało się odczytać dziennika. Sprawdź połączenie mostka z bazą.",
+      "log_not_a_journal": "Ten mostek nie jest dziennikiem komunikatów.",
+      "log_invalid_query": "Filtry dziennika są niepoprawne. Sprawdź zakres czasu i wartości.",
+      "log_journal_config": "Ustawienia dziennika w mostku są niepoprawne.",
+      "log_node_timeout": "Node nie odpowiedział na czas."
     },
     "form": {
       "adv": {
@@ -20374,7 +20385,10 @@
       "test": "Sprawdzono połączenie",
       "unencrypted_confirmed": "Potwierdzono połączenie bez szyfrowania",
       "update": "Zmieniono ustawienia",
-      "cursor_reset": "Przesunięto miejsce czytania"
+      "cursor_reset": "Przesunięto miejsce czytania",
+      "content_mode": "Zmieniono tryb treści w dzienniku",
+      "full_content_confirmed": "Potwierdzono zapis pełnej treści w dzienniku",
+      "full_content_withdrawn": "Cofnięto zapis pełnej treści w dzienniku"
     },
     "journal_key": {
       "attempted": "próba: {value}",

@@ -1975,6 +1975,85 @@ pub enum BusPayload {
         #[serde(default)]
         previous: Vec<BusBridgeSourcePositionWire>,
     },
+    /// TB-05 D3: one page of the message journal of a bridge (`bus.log`; the
+    /// content of a row only for a topic the caller may read). `key` is the
+    /// key of the message as the caller knows it: the server hashes it with
+    /// the organization's key and only the hash is looked up. A journal in
+    /// SQLite files is spread over the nodes: the answer merges them and says
+    /// which did not answer (`nodes_missing`).
+    LogQueryRequest {
+        bridge_id: String,
+        #[serde(default)]
+        topic: Option<String>,
+        /// The time range (Unix ms, `to` exclusive); both absent: the last hour.
+        #[serde(default)]
+        from_ms: Option<i64>,
+        #[serde(default)]
+        to_ms: Option<i64>,
+        #[serde(default)]
+        partition: Option<u32>,
+        #[serde(default)]
+        offset: Option<u64>,
+        #[serde(default)]
+        correlation_id: Option<String>,
+        /// The key in clear; never printed, never in SQL, never audited.
+        #[serde(default)]
+        key: Option<BusBridgeSecretValue>,
+        /// `none`, `masked`, `truncated`, `omitted_binary` or `omitted_error`.
+        #[serde(default)]
+        payload_state: Option<String>,
+        /// Rows per page: 1 to 100 (25 when 0).
+        #[serde(default)]
+        limit: u32,
+        /// `older` (default, from the newest) or `newer` from `cursor`.
+        #[serde(default)]
+        direction: String,
+        #[serde(default)]
+        cursor: Option<BusLogCursorWire>,
+        /// Send the content of the rows (masked as the journal holds it).
+        #[serde(default)]
+        include_content: bool,
+    },
+    LogQueryResponse {
+        rows: Vec<BusLogRowWire>,
+        /// The cursor of the next older page (`None`: this is the last).
+        #[serde(default)]
+        older: Option<BusLogCursorWire>,
+        /// The cursor of the next newer page (`None`: this is the first).
+        #[serde(default)]
+        newer: Option<BusLogCursorWire>,
+        /// `postgres` or `sqlite`.
+        #[serde(default)]
+        backend: String,
+        #[serde(default)]
+        nodes_answered: Vec<BusLogNodeWire>,
+        #[serde(default)]
+        nodes_missing: Vec<BusLogNodeWire>,
+        /// Rows seen twice (the same record in the files of two nodes).
+        #[serde(default)]
+        duplicates_removed: u32,
+        /// The time range that was applied.
+        #[serde(default)]
+        from_ms: i64,
+        #[serde(default)]
+        to_ms: i64,
+    },
+    /// TB-05 D3: the SQL script a database administrator runs for a journal
+    /// in `external` schema mode ("Pokaz skrypt SQL"). `bus.bridge` + org
+    /// Admin; changes nothing, works for a draft that is not saved yet.
+    LogExternalScriptRequest {
+        /// Default `tentabus`.
+        #[serde(default)]
+        schema: String,
+        /// Default `message_log`.
+        #[serde(default)]
+        table: String,
+        /// The role the bridge logs in as.
+        role: String,
+    },
+    LogExternalScriptResponse {
+        script: String,
+    },
 }
 
 // =============================================================================
@@ -2355,6 +2434,72 @@ pub struct BusBridgeTestStepWire {
     pub detail: String,
 }
 
+/// A place in the listing of the journal: the sort key of a row (newest
+/// first: time, topic, generation, partition, offset, source). A page is
+/// asked for with the cursor the previous answer gave.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusLogCursorWire {
+    pub published_at_ms: i64,
+    pub topic: String,
+    pub generation: i64,
+    pub partition: i32,
+    pub offset: i64,
+    pub source_id: String,
+}
+
+/// A node of the cluster that took part in a journal query.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusLogNodeWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+}
+
+/// One row of the journal as the console shows it.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusLogRowWire {
+    pub published_at_ms: i64,
+    pub topic: String,
+    pub generation: i64,
+    pub partition: i32,
+    pub offset: i64,
+    pub source_id: String,
+    /// The node that wrote the row.
+    #[serde(default)]
+    pub logged_by: String,
+    #[serde(default)]
+    pub node_label: String,
+    /// The keyed hash of the key of the message, in hex ("" when it has none).
+    #[serde(default)]
+    pub key_hash: String,
+    pub size_bytes: i32,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub schema_id: Option<i32>,
+    #[serde(default)]
+    pub correlation_id: Option<String>,
+    #[serde(default)]
+    pub trace_id: Option<String>,
+    /// The uid of the API key or flow that published it.
+    #[serde(default)]
+    pub producer: Option<String>,
+    /// The `tf.*` headers as JSON text.
+    #[serde(default)]
+    pub headers: Option<String>,
+    pub payload_state: String,
+    /// The content as the journal holds it (masked); only when it was asked
+    /// for and the caller may read the topic.
+    #[serde(default)]
+    pub content: Option<String>,
+    /// The row has content the caller may not see (no right to read the topic).
+    #[serde(default)]
+    pub content_hidden: bool,
+    /// `content` is cut to what a page may carry (64 KiB per row).
+    #[serde(default)]
+    pub content_cut: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2611,6 +2756,112 @@ mod tests {
         assert!(!format!("{test:?}").contains("hunter2"));
     }
 
+    /// TB-05 D3: the journal query round-trips, a request that names only
+    /// the bridge decodes with every filter off (the shape a first client
+    /// sends), and the key in clear never shows in `Debug`.
+    #[test]
+    fn journal_query_wire_round_trips_and_defaults() {
+        let cursor = BusLogCursorWire {
+            published_at_ms: 1_700_000_000_123,
+            topic: "e-recepty".to_string(),
+            generation: 2,
+            partition: 1,
+            offset: 2_418_288,
+            source_id: "tentabus-00000001".to_string(),
+        };
+        let request = BusPayload::LogQueryRequest {
+            bridge_id: "b".to_string(),
+            topic: Some("e-recepty".to_string()),
+            from_ms: Some(1_700_000_000_000),
+            to_ms: Some(1_700_003_600_000),
+            partition: Some(1),
+            offset: Some(7),
+            correlation_id: Some("c-7f31a0".to_string()),
+            key: Some(BusBridgeSecretValue::new("RCP-48100")),
+            payload_state: Some("masked".to_string()),
+            limit: 50,
+            direction: "newer".to_string(),
+            cursor: Some(cursor.clone()),
+            include_content: true,
+        };
+        assert!(!format!("{request:?}").contains("RCP-48100"));
+        round_trip(request);
+        round_trip(BusPayload::LogQueryResponse {
+            rows: vec![BusLogRowWire {
+                published_at_ms: 1_700_000_000_123,
+                topic: "e-recepty".to_string(),
+                generation: 2,
+                partition: 1,
+                offset: 2_418_288,
+                source_id: "tentabus-00000001".to_string(),
+                logged_by: "node-a".to_string(),
+                node_label: "Serwer A".to_string(),
+                key_hash: "ab12".to_string(),
+                size_bytes: 3_100,
+                content_type: Some("application/json".to_string()),
+                schema_id: None,
+                correlation_id: Some("c-7f40e4".to_string()),
+                trace_id: None,
+                producer: Some("a14c9e07".to_string()),
+                headers: Some("{\"tf.actor\":\"a14c9e07\"}".to_string()),
+                payload_state: "masked".to_string(),
+                content: Some("{\"pesel\":\"********123\"}".to_string()),
+                content_hidden: false,
+                content_cut: false,
+            }],
+            older: Some(cursor),
+            newer: None,
+            backend: "sqlite".to_string(),
+            nodes_answered: vec![BusLogNodeWire {
+                node_id: "node-a".to_string(),
+                node_label: "Serwer A".to_string(),
+            }],
+            nodes_missing: vec![BusLogNodeWire {
+                node_id: "node-b".to_string(),
+                node_label: "Serwer B".to_string(),
+            }],
+            duplicates_removed: 2,
+            from_ms: 1_700_000_000_000,
+            to_ms: 1_700_003_600_000,
+        });
+        round_trip(BusPayload::LogExternalScriptRequest {
+            schema: "tentabus".to_string(),
+            table: "message_log".to_string(),
+            role: "tentabus_log".to_string(),
+        });
+        round_trip(BusPayload::LogExternalScriptResponse {
+            script: "CREATE SCHEMA".to_string(),
+        });
+
+        // The shape a first client sends: only the bridge is named.
+        #[derive(SerdeSerialize)]
+        enum Minimal {
+            LogQueryRequest { bridge_id: String },
+        }
+        let bytes = crate::cbor::encode(&Minimal::LogQueryRequest {
+            bridge_id: "b".to_string(),
+        })
+        .expect("encode");
+        assert_eq!(
+            crate::cbor::decode::<BusPayload>(&bytes).expect("decode"),
+            BusPayload::LogQueryRequest {
+                bridge_id: "b".to_string(),
+                topic: None,
+                from_ms: None,
+                to_ms: None,
+                partition: None,
+                offset: None,
+                correlation_id: None,
+                key: None,
+                payload_state: None,
+                limit: 0,
+                direction: String::new(),
+                cursor: None,
+                include_content: false,
+            }
+        );
+    }
+
     /// ciborium tags `BusPayload` by variant NAME, so a rename breaks every
     /// deployed dashboard while each round trip above stays green (it
     /// re-encodes with the new name). The full list, in declaration order,
@@ -2755,6 +3006,10 @@ mod tests {
             "BridgeKeySetActiveResponse",
             "BridgeCursorResetRequest",
             "BridgeCursorResetResponse",
+            "LogQueryRequest",
+            "LogQueryResponse",
+            "LogExternalScriptRequest",
+            "LogExternalScriptResponse",
         ];
         assert_eq!(
             live, pinned,

@@ -89,6 +89,17 @@ pub fn file_path(data_dir: &Path, bridge_id: &str) -> PathBuf {
     data_dir.join("bus-log").join(format!("{bridge_id}.db"))
 }
 
+/// The journal file of `bridge_id` when this node has one (it led a partition
+/// of a route of the bridge at some time): never made here, and `None` for an id
+/// that is no file name.
+pub fn existing_file(data_dir: &Path, bridge_id: &str) -> Option<PathBuf> {
+    if !valid_file_id(bridge_id) {
+        return None;
+    }
+    let path = file_path(data_dir, bridge_id);
+    path.is_file().then_some(path)
+}
+
 /// An id that is safe as a part of a file name: letters, digits, `-` and `_`.
 /// The id of a bridge is a UUID, but a row also arrives from the replication.
 fn valid_file_id(id: &str) -> bool {

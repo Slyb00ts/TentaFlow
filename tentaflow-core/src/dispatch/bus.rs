@@ -210,6 +210,10 @@ fn gate_admin(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolE
 #[path = "bus_bridge.rs"]
 mod bridge;
 
+/// TB-05 D3: browsing the message journal (`bus.log`).
+#[path = "bus_log.rs"]
+mod log;
+
 /// `bus.bridge` in the instance matrix AND the caller's org Admin role (P5):
 /// the owner of a bridge decides where bus data goes, which administering the
 /// topics does not include.
@@ -549,6 +553,10 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         BusServiceError::KeyNeedsTopicWideRule { topic, direction } => ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             format!("bus.key_needs_topic_wide_rule: topic '{topic}' direction={direction}"),
+        ),
+        BusServiceError::JournalRuleConcealsNothing { topic } => ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            format!("bus.journal_rule_conceals_nothing: topic '{topic}'"),
         ),
         BusServiceError::FieldHashKeyNotFound { org_id } => {
             ProtocolError::not_found(format!("bus.field_hash_key_not_found: organization '{org_id}'"))
@@ -1843,6 +1851,14 @@ pub async fn bus_dispatch(
             )
             .await?
         }
+        BusPayload::LogQueryRequest { .. } => {
+            log::log_query_v1(ctx, instance_id, &envelope.payload).await?
+        }
+        BusPayload::LogExternalScriptRequest {
+            schema,
+            table,
+            role,
+        } => log::log_external_script_v1(ctx, instance_id, schema, table, role).await?,
         BusPayload::BridgeSecretSetRequest {
             bridge_id,
             name,
@@ -1997,7 +2013,9 @@ pub async fn bus_dispatch(
         | BusPayload::BridgeStatusResponse { .. }
         | BusPayload::BridgeTestResponse { .. }
         | BusPayload::BridgeKeySetActiveResponse { .. }
-        | BusPayload::BridgeCursorResetResponse { .. } => {
+        | BusPayload::BridgeCursorResetResponse { .. }
+        | BusPayload::LogQueryResponse { .. }
+        | BusPayload::LogExternalScriptResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "variant is not routed through bus_dispatch (UserSession tier)",
             ))
@@ -2196,6 +2214,11 @@ register_bus_variant!(
 register_bus_variant!(
     "BusBridgeCursorResetRequest",
     "tentaflow_ws_handler_bus_bridge_cursor_reset"
+);
+register_bus_variant!("BusLogQueryRequest", "tentaflow_ws_handler_bus_log_query");
+register_bus_variant!(
+    "BusLogExternalScriptRequest",
+    "tentaflow_ws_handler_bus_log_external_script"
 );
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
@@ -7009,14 +7032,25 @@ mod tests {
         let mut ungated_handlers = Vec::new();
         let mut pos: usize;
         let mut total = 0u32;
-        // The bridge handlers live in `bus_bridge.rs`, behind `gate_bridge`.
-        for handlers in [source, include_str!("bus_bridge.rs")] {
+        // The bridge handlers live in `bus_bridge.rs`, behind `gate_bridge`;
+        // the journal browser in `bus_log.rs`, behind `gate_log`.
+        for handlers in [
+            source,
+            include_str!("bus_bridge.rs"),
+            include_str!("bus_log.rs"),
+        ] {
             pos = 0;
             while let Some((name, body, end)) = scan_next_v1_handler(handlers, pos) {
                 total += 1;
-                if ["gate_read(", "gate_write(", "gate_admin(", "gate_bridge("]
-                    .iter()
-                    .any(|g| body.contains(g))
+                if [
+                    "gate_read(",
+                    "gate_write(",
+                    "gate_admin(",
+                    "gate_bridge(",
+                    "gate_log(",
+                ]
+                .iter()
+                .any(|g| body.contains(g))
                 {
                     gated_handlers.insert(name.to_string());
                 } else {
@@ -7620,6 +7654,183 @@ mod tests {
                 .expect("delete");
             assert_eq!(cursor_removed(gone), has_cursor, "{suffix}");
         }
+    }
+
+    /// TB-05 D3: the journal browser is `bus.log` and nothing else (a bridge
+    /// owner and org Admin does not get it), finds a message by the keyed hash
+    /// of its key, and writes one audit row per browse that carries the filters
+    /// and never the key.
+    #[tokio::test]
+    async fn the_journal_browser_needs_bus_log_searches_by_hash_and_audits_without_the_key() {
+        use crate::bus::bridge::journal::browse_tests::{seed_file, Seed};
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let svc = bus::instance(&inst).expect("engine");
+        let inst = inst.as_str();
+        let (admin, org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let mut wire = bridge_wire(&format!("log-{}", &tag[..8]), &topic);
+        wire.kind = "message_log".to_string();
+        wire.endpoint_json = r#"{"backend":"sqlite"}"#.to_string();
+        wire.auth_json = String::new();
+        wire.routes[0].external_json = "{}".to_string();
+        let bridge_id = detail_of_response(
+            bridge::bridge_create_v1(&admin, inst, wire, false)
+                .await
+                .expect("create the journal"),
+        )
+        .bridge_id;
+        let request = |key: Option<&str>| BusPayload::LogQueryRequest {
+            bridge_id: bridge_id.clone(),
+            topic: None,
+            from_ms: None,
+            to_ms: None,
+            partition: None,
+            offset: None,
+            correlation_id: None,
+            key: key.map(|k| BusBridgeSecretValue::new(k.to_string())),
+            payload_state: None,
+            limit: 0,
+            direction: String::new(),
+            cursor: None,
+            include_content: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+
+        // The Admin of the bridge has no `bus.log`: refused, and nothing audited.
+        let denied = log::gate_log(&admin, inst)
+            .map(|_| ())
+            .expect_err("bus.log is its own permission");
+        assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
+        let resource = format!("bridge:{bridge_id}");
+        assert!(audit_rows(&db, "bus.log.browse", &resource).is_empty());
+
+        let reader_id = format!("u-log-{}", uuid::Uuid::new_v4());
+        seed_bus_permissions(&db, &reader_id, &["bus.log"]);
+        let reader = handler_ctx(db.clone(), org_context(&org, &reader_id, &[]));
+        let hash_key = svc.field_hash_keys().get_or_create(&org).expect("hash key");
+        let now = bus::now_ms();
+        let at = |offset: i64, key: Option<&[u8]>| Seed {
+            key_hash: key.map(|k| hash_key.hash_bytes(k).to_vec()),
+            org: org.clone(),
+            ..Seed::new("orders", 0, offset, now - 1_000 + offset)
+        };
+        seed_file(
+            dir.path(),
+            &bridge_id,
+            vec![
+                at(1, Some(b"RCP-48100")),
+                at(2, Some(b"RCP-48101")),
+                at(3, None),
+            ],
+        )
+        .await;
+        let browse = |key: Option<&str>| {
+            let (reader, request, path) = (&reader, request(key), dir.path().to_path_buf());
+            async move {
+                let gate = log::gate_log(reader, inst).expect("bus.log holder passes");
+                match log::log_query_at(reader, &gate, inst, &request, &path)
+                    .await
+                    .expect("browse")
+                {
+                    BusPayload::LogQueryResponse {
+                        rows,
+                        backend,
+                        nodes_answered,
+                        nodes_missing,
+                        ..
+                    } => (rows, backend, nodes_answered, nodes_missing),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        };
+
+        let (all, backend, answered, missing) = browse(None).await;
+        assert_eq!(all.len(), 3);
+        assert_eq!(backend, "sqlite");
+        assert_eq!((answered.len(), missing.len()), (1, 0));
+        let (by_key, ..) = browse(Some("RCP-48100")).await;
+        assert_eq!(by_key.iter().map(|r| r.offset).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(
+            by_key[0].key_hash,
+            hex::encode(hash_key.hash_bytes(b"RCP-48100")),
+            "the row shows the hash, never the key"
+        );
+        let (none, ..) = browse(Some("RCP-00000")).await;
+        assert!(none.is_empty());
+
+        let audit = audit_rows(&db, "bus.log.browse", &resource);
+        assert_eq!(audit.len(), 3, "one row per browse");
+        let audit: Vec<String> = audit.into_iter().map(Option::unwrap_or_default).collect();
+        assert!(audit[0].contains("key_given=false"), "{}", audit[0]);
+        assert!(audit[1].contains("key_given=true"), "{}", audit[1]);
+        assert!(
+            audit.iter().all(|d| !d.contains("RCP-")),
+            "the key is in no audit row: {audit:?}"
+        );
+    }
+
+    /// Decision 12 at the save: a journal route that stores content needs a
+    /// read rule that hides something, or the confirmation "store the full
+    /// content", which is audited.
+    #[tokio::test]
+    async fn a_journal_route_that_stores_content_needs_a_rule_or_the_confirmation() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (ctx, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&ctx, &topic).await;
+        let wire = |name: &str, external: &str| {
+            let mut wire = bridge_wire(name, &topic);
+            wire.kind = "message_log".to_string();
+            wire.endpoint_json = r#"{"backend":"sqlite"}"#.to_string();
+            wire.auth_json = String::new();
+            wire.routes[0].external_json = external.to_string();
+            wire
+        };
+
+        let refused = bridge::bridge_create_v1(
+            &ctx,
+            inst,
+            wire(
+                &format!("jr-{}", &tag[..8]),
+                r#"{"content_mode":"content_masked"}"#,
+            ),
+            false,
+        )
+        .await
+        .expect_err("no rule and no confirmation");
+        assert!(
+            refused.message.starts_with("bus.bridge_content_needs_rule"),
+            "{}",
+            refused.message
+        );
+
+        let name = format!("jc-{}", &tag[..8]);
+        let created = detail_of_response(
+            bridge::bridge_create_v1(
+                &ctx,
+                inst,
+                wire(
+                    &name,
+                    r#"{"content_mode":"content_masked","store_full_content":true}"#,
+                ),
+                false,
+            )
+            .await
+            .expect("the confirmation lets the route save"),
+        );
+        let audit = audit_rows(
+            &db,
+            "bus.bridge.full_content_confirmed",
+            &format!("bridge:{}", created.bridge_id),
+        );
+        assert_eq!(audit.len(), 1, "the confirmation is audited");
+        assert!(audit[0].as_deref().unwrap_or_default().contains(&topic));
     }
 
     #[tokio::test]

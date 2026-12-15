@@ -325,6 +325,9 @@ pub async fn run(env: PumpEnv) {
                         Some(&only),
                         match journal.content {
                             ContentMode::Metadata => JournalRead::Metadata,
+                            ContentMode::ContentMasked if journal.full_content => {
+                                JournalRead::ContentFull
+                            }
                             ContentMode::ContentMasked => JournalRead::Content,
                         },
                     ),
@@ -459,6 +462,30 @@ pub async fn run(env: PumpEnv) {
                     BridgeState::ConfigInvalid,
                     Some(&status::coded_detail(
                         "journal_content_needs_rule",
+                        &format!("topic={topic}"),
+                    )),
+                );
+                if env.sleep(env.timings.idle).await {
+                    break;
+                }
+                continue;
+            }
+            Some(Err(BusServiceError::JournalRuleConcealsNothing { topic }))
+                if env.route.journal.is_some() =>
+            {
+                // The read rule of the bridge key was changed to show
+                // everything, and the route does not say it stores the full
+                // content (decision 12): nothing of the content is journaled.
+                open = None;
+                env.stats.record_error(
+                    "rule_conceals_nothing",
+                    &format!("the read rule of the bridge key on '{topic}' conceals nothing"),
+                    env.now_ms(),
+                );
+                env.set_state(
+                    BridgeState::ConfigInvalid,
+                    Some(&status::coded_detail(
+                        "journal_rule_conceals_nothing",
                         &format!("topic={topic}"),
                     )),
                 );

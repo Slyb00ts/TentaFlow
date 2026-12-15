@@ -20081,7 +20081,9 @@
       "bridge_environment_mismatch": "Die Brücke stammt aus der Umgebung „{bridge}“, und dieser Node läuft in der Umgebung „{node}“.",
       "other": "Die Brücke meldete einen Zustand, den diese Version der App nicht beschreiben kann.",
       "secret_missing": "Das Geheimnis „{secret}“ fehlt, ohne das sich die Brücke nicht verbinden kann.",
-      "topic_environment_mismatch": "Das Topic stammt aus der Umgebung „{topic}“, und dieser Node läuft in der Umgebung „{node}“."
+      "topic_environment_mismatch": "Das Topic stammt aus der Umgebung „{topic}“, und dieser Node läuft in der Umgebung „{node}“.",
+      "journal_content_needs_rule": "Die Route speichert Inhalt, aber der Brückenschlüssel hat auf dem Topic {topic} keine Leseregel. Fügen Sie eine Regel hinzu oder bestätigen Sie das Speichern des vollständigen Inhalts.",
+      "journal_rule_conceals_nothing": "Die Leseregel auf dem Topic {topic} verbirgt nichts mehr. Fügen Sie eine Maske oder Ausblendung hinzu oder bestätigen Sie das Speichern des vollständigen Inhalts."
     },
     "direction": {
       "both": "In beide Richtungen",
@@ -20162,7 +20164,16 @@
         "route_id_required": "Die Route hat keine Kennung. Aktualisieren Sie die Seite."
       },
       "server_says": "Der Server meldet: {detail}",
-      "topic_used_by_bridge": "Das Thema {topic} kann nicht gelöscht werden: Es hat eine Route in der Brücke {bridge}. Entfernen Sie zuerst die Route."
+      "topic_used_by_bridge": "Das Thema {topic} kann nicht gelöscht werden: Es hat eine Route in der Brücke {bridge}. Entfernen Sie zuerst die Route.",
+      "bridge_content_needs_rule": "Die Route speichert den Nachrichteninhalt, aber der Brückenschlüssel hat keine Leseregel, die etwas ausblendet, maskiert oder hasht. Fügen Sie eine solche Regel hinzu oder bestätigen Sie „Vollständigen Inhalt speichern“.",
+      "bridge_content_conceals_nothing": "Die Leseregel des Brückenschlüssels verbirgt nichts, das Journal würde also den ganzen Inhalt erhalten. Blenden Sie mindestens ein Feld aus, maskieren oder hashen Sie es, oder bestätigen Sie „Vollständigen Inhalt speichern“.",
+      "log_secret_unavailable": "Kein Knoten hat das Passwort der Journal-Datenbank, daher kann sie nicht abgefragt werden. Setzen Sie das Brückenpasswort auf einem der Knoten.",
+      "log_timeout": "Die Journal-Datenbank hat nicht innerhalb von 5 Sekunden geantwortet. Grenzen Sie den Zeitraum oder die Filter ein.",
+      "log_backend_error": "Das Journal konnte nicht gelesen werden. Prüfen Sie die Verbindung der Brücke zur Datenbank.",
+      "log_not_a_journal": "Diese Brücke ist kein Nachrichtenjournal.",
+      "log_invalid_query": "Die Journal-Filter sind ungültig. Prüfen Sie Zeitraum und Werte.",
+      "log_journal_config": "Die Journal-Einstellungen der Brücke sind ungültig.",
+      "log_node_timeout": "Der Knoten hat nicht rechtzeitig geantwortet."
     },
     "form": {
       "adv": {
@@ -20374,7 +20385,10 @@
       "test": "Verbindung getestet",
       "unencrypted_confirmed": "Verbindung ohne Verschlüsselung bestätigt",
       "update": "Einstellungen geändert",
-      "cursor_reset": "Leseposition verschoben"
+      "cursor_reset": "Leseposition verschoben",
+      "content_mode": "Inhaltsmodus des Journals geändert",
+      "full_content_confirmed": "Speichern des vollständigen Inhalts im Journal bestätigt",
+      "full_content_withdrawn": "Speichern des vollständigen Inhalts im Journal zurückgenommen"
     },
     "journal_key": {
       "attempted": "Versuch: {value}",

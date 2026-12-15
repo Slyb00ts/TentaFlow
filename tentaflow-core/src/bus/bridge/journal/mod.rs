@@ -29,8 +29,13 @@
 //   postgres.rs   `PostgresDriver`: UNNEST batches, daily partitions,
 //                 retention by DROP, maintenance under an advisory lock
 //   sqlite.rs     `SqliteDriver`: `<data dir>/bus-log/<bridge_id>.db`
+//   browse.rs     reading it back (D3): keyset pages from either backend, and
+//                 the merge of the pages of several nodes
 // =============================================================================
 
+pub mod browse;
+#[cfg(test)]
+pub(crate) mod browse_tests;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod postgres;
 pub mod sqlite;
@@ -118,10 +123,22 @@ impl ContentMode {
     }
 }
 
+/// Whether a route says it stores the full content (`store_full_content`).
+pub fn store_full_content(external: &Value) -> bool {
+    external
+        .get("store_full_content")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// The settings of a route the pump needs (the rest is the driver's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JournalRoute {
     pub content: ContentMode,
+    /// `external.store_full_content`: the administrator confirmed that the
+    /// route writes content whose read rule hides nothing (decision 12), or
+    /// that has no rule at all.
+    pub full_content: bool,
     pub max_payload_bytes: usize,
 }
 
@@ -129,6 +146,7 @@ impl JournalRoute {
     pub fn of_route(external: &Value) -> Self {
         Self {
             content: ContentMode::of_route(external),
+            full_content: store_full_content(external),
             max_payload_bytes: external
                 .get("max_payload_bytes")
                 .and_then(Value::as_u64)
@@ -583,6 +601,16 @@ pub fn validate_config(config: &BridgeConfig) -> Result<(), JournalConfigError> 
                     "'metadata' or 'content_masked'",
                 ));
             }
+        }
+        if external
+            .get("store_full_content")
+            .is_some_and(|v| !v.is_boolean() && !v.is_null())
+        {
+            return Err(fault(
+                "routes.external.store_full_content",
+                "setting_invalid",
+                "true or false",
+            ));
         }
         number_setting(external, "max_payload_bytes", 1..=MAX_PAYLOAD_BYTES as u64)
             .map_err(|e| fault("routes.external.max_payload_bytes", e.code, e.message))?;

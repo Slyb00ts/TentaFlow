@@ -1142,6 +1142,12 @@ pub enum BusServiceError {
         topic: String,
         direction: &'static str,
     },
+    /// TB-05 decision 12: a message journal route writes content through the
+    /// read rule of the bridge key, and that rule hides, masks and hashes
+    /// nothing on `topic` - the content would go in whole. Needs the route's
+    /// explicit "store the full content" (`store_full_content`).
+    #[error("the read rule of the bridge key on topic '{topic}' hides, masks and hashes nothing; confirm 'store the full content' on the route")]
+    JournalRuleConcealsNothing { topic: String },
     /// F4 B7: the organization has no hash key yet - no rule of it ever
     /// hashed a field, so there is nothing to rotate.
     #[error("organization '{org_id}' has no field hash key")]
@@ -1647,6 +1653,21 @@ impl ReadProjection {
             }
         }
         self.hide_error_text(rec);
+    }
+
+    /// The rule applied to one payload alone (a row of a message journal shown
+    /// to a reader). A topic of binary messages has no text a rule could
+    /// project: `None`.
+    fn project_bytes(&self, payload: &Bytes) -> Option<Bytes> {
+        match &self.codec {
+            ReadCodec::Text(format) => Some(field_policies::project_read(
+                &self.policy,
+                *format,
+                payload,
+                self.hash_key.as_deref(),
+            )),
+            ReadCodec::Binary(_) => None,
+        }
     }
 
     /// What the rule does to a record whose payload is not kept: its headers,
@@ -2463,8 +2484,18 @@ pub enum JournalRead {
     /// hashed fields). The read is refused when the key has no rule on the
     /// topic: content is never journaled unprojected. The headers that are not
     /// `tf.*` are cut off as in the metadata mode (a rule covers the payload
-    /// only).
+    /// only). The rule must also hide, mask or hash at least one field
+    /// (`field_policies::conceals_anything`): a rule that shows everything lets
+    /// the full content through, which only `ContentFull` may do. A topic of
+    /// binary messages has no readable content here: the payload is left out
+    /// (`omitted_binary`) and only its size stays.
     Content,
+    /// The administrator confirmed "store the full content" for the route
+    /// (decision 12): the rule of the key, when there is one, still applies and
+    /// still needs no concealing field; a topic without any rule is read as it
+    /// is. A key that is refused for the topic (`KeyNeedsTopicWideRule`) stays
+    /// refused, and binary topics are left out as in `Content`.
+    ContentFull,
 }
 
 /// Where `BusService::read_bridge_cursor` starts reading.
@@ -9680,6 +9711,45 @@ impl BusService {
         Ok(handle)
     }
 
+    /// TB-05 D3: the keyed hash a journal row of `org_id` carries for the key
+    /// `key` (what `fetch_up_to` made of the key when the row was written), so
+    /// the browser can look a message up by the key a person types without the
+    /// key ever reaching a query. `None` while the organization has no hash
+    /// key: no row has a key hash then.
+    pub fn journal_key_hash(&self, org_id: &str, key: &[u8]) -> Option<[u8; 32]> {
+        self.field_hash_keys
+            .for_read(org_id)
+            .map(|hash_key| hash_key.hash_bytes(key))
+    }
+
+    /// TB-05 D3: what the caller may read of the content of a journal row of
+    /// `topic`: `None` when the caller has no right to read the topic (the
+    /// check of a consumer, without the audit row of a denial) or the topic is
+    /// gone or binary; otherwise the payload as the journal holds it, passed
+    /// once more through the caller's OWN read rule (a rule of the caller that
+    /// hides more than the rule of the bridge key hides it here too).
+    pub fn journal_content_view(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        payload: &[u8],
+    ) -> Option<Bytes> {
+        if self.check_instance(ctx).is_err() {
+            return None;
+        }
+        self.authorizer
+            .authorize(ctx, BusAction::Consume, topic)
+            .ok()?;
+        let cfg = self.topic_config(&ctx.org_id, topic).ok()?;
+        let payload = Bytes::copy_from_slice(payload);
+        match self.read_projection(ctx, topic, &cfg) {
+            Ok(Some(projection)) => projection.project_bytes(&payload),
+            Ok(None) => Some(payload),
+            // A rule that cannot be read hides the content.
+            Err(_) => None,
+        }
+    }
+
     // ---- Peek: stateless UI preview read (PLAN §6.2) ----------------------
 
     /// Stateless, one-shot read of up to `max_records`/`max_bytes` (each
@@ -12696,11 +12766,63 @@ impl ConsumerHandle {
                     }
                     let mut projections: std::collections::HashMap<String, Option<ReadProjection>> =
                         std::collections::HashMap::new();
+                    // What a topic is as far as its read rule goes. Looked up
+                    // for a journal in a content mode only, once per topic.
+                    let topic_info = |named: &str| -> Result<ReadTopicInfo, BusServiceError> {
+                        Ok(
+                            topics::get_topic(&self.db, &self.instance_id, &self.org_id, named)?
+                                .map(|cfg| ReadTopicInfo::from(&cfg))
+                                .unwrap_or(ReadTopicInfo {
+                                    content_type: String::new(),
+                                    schema_id: None,
+                                }),
+                        )
+                    };
+                    let content_mode = matches!(
+                        journal,
+                        Some(JournalRead::Content | JournalRead::ContentFull)
+                    );
+                    let mut binary_topics: std::collections::HashMap<String, bool> =
+                        std::collections::HashMap::new();
                     for rec in &mut records {
                         if journal == Some(JournalRead::Metadata) {
                             rec.payload = Bytes::new();
                             rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
                             continue;
+                        }
+                        if content_mode {
+                            let binary = match binary_topics.get(&rec.topic) {
+                                Some(binary) => *binary,
+                                None => {
+                                    let source = rec
+                                        .topic
+                                        .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                        .unwrap_or(&rec.topic);
+                                    let info = topic_info(source)?;
+                                    let binary = matches!(
+                                        field_policies::topic_kind(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                        )?,
+                                        field_policies::TopicKind::Binary { .. }
+                                            | field_policies::TopicKind::BinaryUnbound
+                                    );
+                                    binary_topics.insert(rec.topic.clone(), binary);
+                                    binary
+                                }
+                            };
+                            if binary {
+                                // Decision 13 (PLAN 3.13): a rule cannot mask
+                                // or hash what has no text, so a binary record
+                                // leaves only its metadata and its size
+                                // (`omitted_binary`), never its payload.
+                                rec.payload = Bytes::new();
+                                rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                                continue;
+                            }
                         }
                         if !projections.contains_key(&rec.topic) {
                             let resolved = ReadProjection::resolve(
@@ -12712,27 +12834,39 @@ impl ConsumerHandle {
                                 self.ctx.actor_kind,
                                 self.ctx.actor.as_deref().unwrap_or(""),
                                 &rec.topic,
-                                |named| {
-                                    Ok(topics::get_topic(
-                                        &self.db,
-                                        &self.instance_id,
-                                        &self.org_id,
-                                        named,
-                                    )?
-                                    .map(|cfg| ReadTopicInfo::from(&cfg))
-                                    .unwrap_or(
-                                        ReadTopicInfo {
-                                            content_type: String::new(),
-                                            schema_id: None,
-                                        },
-                                    ))
-                                },
+                                topic_info,
                             )?;
+                            if let (Some(projection), Some(JournalRead::Content)) =
+                                (&resolved, journal)
+                            {
+                                // Decision 12: the rule must hide, mask or hash
+                                // something, or the route says it stores the
+                                // full content (a rule that is changed to
+                                // show everything stops the pump).
+                                let source = rec
+                                    .topic
+                                    .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                    .unwrap_or(&rec.topic);
+                                let info = topic_info(source)?;
+                                if !field_policies::conceals_anything(
+                                    &self.db,
+                                    &self.instance_id,
+                                    &self.org_id,
+                                    &info.content_type,
+                                    info.schema_id.as_deref(),
+                                    &projection.policy,
+                                )? {
+                                    return Err(BusServiceError::JournalRuleConcealsNothing {
+                                        topic: rec.topic.clone(),
+                                    });
+                                }
+                            }
                             projections.insert(rec.topic.clone(), resolved);
                         }
                         match projections.get(&rec.topic).unwrap() {
                             Some(projection) => projection.apply(rec),
-                            // Content into a journal is never unprojected.
+                            // Content into a journal is never unprojected,
+                            // unless the route says it stores the full content.
                             None if journal == Some(JournalRead::Content) => {
                                 return Err(BusServiceError::KeyNeedsTopicWideRule {
                                     topic: rec.topic.clone(),
@@ -12741,7 +12875,7 @@ impl ConsumerHandle {
                             }
                             None => {}
                         }
-                        if journal == Some(JournalRead::Content) {
+                        if content_mode {
                             // The rule projects the payload only: the headers
                             // of the user are never journaled, as in the
                             // metadata mode (only `tf.*` leaves the bus).

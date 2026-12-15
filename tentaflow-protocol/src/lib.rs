@@ -77,7 +77,8 @@ pub use bus::{
     BusBridgeErrorWire, BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
     BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
     BusBridgeSecretInputWire, BusBridgeSecretValue, BusBridgeSecretWire,
-    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
+    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire, BusLogCursorWire,
+    BusLogNodeWire, BusLogRowWire,
 };
 pub use camera::{
     CameraAddOnvifRequest, CameraAddOnvifResponse, CameraAdminPayload, CameraDetectionsFrame,

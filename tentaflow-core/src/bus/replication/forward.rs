@@ -464,6 +464,11 @@ pub(crate) fn error_to_wire(err: &BusServiceError) -> ForwardError {
             vec![topic.clone(), direction.to_string()],
             vec![],
         ),
+        E::JournalRuleConcealsNothing { topic } => with(
+            "bus.journal_rule_conceals_nothing",
+            vec![topic.clone()],
+            vec![],
+        ),
         E::SchemaViolation {
             topic,
             subject,
@@ -611,6 +616,7 @@ pub(crate) fn error_from_wire(e: ForwardError) -> BusServiceError {
             topic: text(&e, 0),
             direction: static_str(&text(&e, 1)),
         },
+        "bus.journal_rule_conceals_nothing" => E::JournalRuleConcealsNothing { topic: text(&e, 0) },
         "bus.schema_violation" => E::SchemaViolation {
             topic: text(&e, 0),
             subject: text(&e, 1),
@@ -1557,6 +1563,9 @@ mod tests {
             BusServiceError::KeyNeedsTopicWideRule {
                 topic: "orders".into(),
                 direction: "write",
+            },
+            BusServiceError::JournalRuleConcealsNothing {
+                topic: "orders".into(),
             },
             BusServiceError::SchemaViolation {
                 topic: "orders".into(),

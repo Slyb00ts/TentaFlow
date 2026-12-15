@@ -1746,7 +1746,7 @@ export function journalWhen(entry, fmtWhen) {
 // Coded details ("topic=prod node=dev")
 // ---------------------------------------------------------------------------
 
-export const DETAIL_CODES = new Set(['topic_environment_mismatch', 'bridge_environment_mismatch', 'secret_missing']);
+export const DETAIL_CODES = new Set(['topic_environment_mismatch', 'bridge_environment_mismatch', 'secret_missing', 'journal_content_needs_rule', 'journal_rule_conceals_nothing']);
 
 export const envWord = (v) => {
   const key = `settings_environment.badge_${String(v || '').toLowerCase()}`;

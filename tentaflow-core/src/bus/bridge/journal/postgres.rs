@@ -74,7 +74,7 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// partition of their own.
 const MAX_MOVED_DAYS: i64 = 64;
 
-fn quoted(schema: &str, table: &str) -> String {
+pub(super) fn quoted(schema: &str, table: &str) -> String {
     format!("\"{schema}\".\"{table}\"")
 }
 
