@@ -9,7 +9,7 @@
 // zero (the per-minute dump of the statistics store). A counter written between
 // two swaps of one cell lands in the next minute, which is accepted.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use dashmap::DashMap;
@@ -38,7 +38,10 @@ pub fn set_enabled(on: bool) {
 
 /// What a key counts. The names are the values of the `kind` column of the
 /// statistics store.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum TrafficKind {
     /// A publish accepted on this node; subject is the topic.
     Publish,
@@ -62,6 +65,20 @@ impl TrafficKind {
             TrafficKind::Publish => PUBLISH_STRIPES,
             _ => 1,
         }
+    }
+
+    /// The kind named by a `kind` column value.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "publish" => TrafficKind::Publish,
+            "consume" => TrafficKind::Consume,
+            "fetch" => TrafficKind::Fetch,
+            "flow" => TrafficKind::Flow,
+            "step" => TrafficKind::Step,
+            "bridge_out" => TrafficKind::BridgeOut,
+            "bridge_in" => TrafficKind::BridgeIn,
+            _ => return None,
+        })
     }
 
     pub fn as_str(self) -> &'static str {
@@ -105,8 +122,8 @@ struct Stripe {
     size_max: AtomicU64,
     dur_sum_us: AtomicU64,
     dur_max_us: AtomicU64,
-    dur_hist: [AtomicU32; DUR_BUCKETS],
-    size_hist: [AtomicU32; SIZE_BUCKETS],
+    dur_hist: [AtomicU64; DUR_BUCKETS],
+    size_hist: [AtomicU64; SIZE_BUCKETS],
 }
 
 impl Stripe {
@@ -119,8 +136,8 @@ impl Stripe {
             size_max: AtomicU64::new(0),
             dur_sum_us: AtomicU64::new(0),
             dur_max_us: AtomicU64::new(0),
-            dur_hist: std::array::from_fn(|_| AtomicU32::new(0)),
-            size_hist: std::array::from_fn(|_| AtomicU32::new(0)),
+            dur_hist: std::array::from_fn(|_| AtomicU64::new(0)),
+            size_hist: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 }
@@ -166,7 +183,16 @@ pub struct CellSample {
 
 impl CellSample {
     fn is_empty(&self) -> bool {
-        self.calls == 0 && self.errors == 0 && self.records == 0
+        // The histograms count too: a drain between `record_size` and the
+        // `record_call` of a publish that waits for acks sees sizes only, and
+        // must not throw them away.
+        self.calls == 0
+            && self.errors == 0
+            && self.records == 0
+            && self.bytes == 0
+            && self.dur_sum_us == 0
+            && self.size_hist.total() == 0
+            && self.dur_hist.total() == 0
     }
 }
 
@@ -247,13 +273,7 @@ impl StatsCell {
                 c.load(Ordering::Relaxed)
             }
         };
-        let narrow = |c: &AtomicU32| {
-            u64::from(if reset {
-                c.swap(0, Ordering::Relaxed)
-            } else {
-                c.load(Ordering::Relaxed)
-            })
-        };
+        let narrow = wide;
         let mut sample = CellSample {
             calls: 0,
             records: 0,
@@ -319,6 +339,16 @@ pub fn recorder() -> &'static TrafficRecorder {
 }
 
 impl TrafficRecorder {
+    /// A recorder of its own, so a test is not disturbed by (and does not
+    /// disturb) whatever else records into the process-wide one.
+    #[cfg(test)]
+    pub(super) fn standalone() -> Self {
+        Self {
+            cells: DashMap::new(),
+            overflowed: AtomicU64::new(0),
+        }
+    }
+
     /// The cell of a key, created on first use. Past [`MAX_KEYS`] a new key gets
     /// the shared `__other` cell of its kind instead, so a flood of distinct
     /// subjects cannot grow the node without bound.

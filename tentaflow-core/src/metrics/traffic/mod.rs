@@ -3,12 +3,46 @@
 // What the TentaBus statistics screen shows: how many calls, how many bytes and
 // how long, per topic, subscription, flow, flow step and bridge route. Hot paths
 // record into lock-free cells (`recorder`); the histograms (`hist`) are what makes
-// a percentile of several nodes and several minutes computable.
+// a percentile of several nodes and several minutes computable. `service` dumps
+// the counters once a minute into the node's own file (`store`), `query` answers
+// from it, and `settings` says where the history goes and how long it is kept.
 
 pub mod hist;
+pub mod query;
 pub mod recorder;
+pub mod service;
+pub mod settings;
+pub mod store;
 
+pub use query::{
+    Totals, TrafficFilter, TrafficPoint, TrafficQuery, TrafficResult, TrafficRow, TrafficSource,
+};
 pub use recorder::{enabled, recorder, set_enabled, StatsCell, TrafficKind};
+pub use settings::{StatsStorage, TrafficSettings};
+pub use store::StatsStore;
+
+/// Separates the parts of a statistics subject (`topic`, `group`; `flow_id`,
+/// `node_id`; `bridge_id`, `route_id`). A unit separator cannot occur in an id,
+/// unlike `/`, so a subject always splits back into the parts it was built from.
+pub const SUBJECT_SEP: char = '\u{1f}';
+
+/// Builds a subject from its parts. A separator inside a part is replaced, so
+/// the result cannot be misread.
+pub fn subject(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push(SUBJECT_SEP);
+        }
+        out.extend(part.chars().map(|c| if c == SUBJECT_SEP { '?' } else { c }));
+    }
+    out
+}
+
+/// The parts of a subject built by [`subject`].
+pub fn split_subject(subject: &str) -> Vec<String> {
+    subject.split(SUBJECT_SEP).map(str::to_string).collect()
+}
 
 /// Microseconds since `since`, saturating.
 #[inline]
@@ -36,7 +70,7 @@ pub fn record_pull(
         TrafficKind::Fetch,
         instance_id,
         org_id,
-        &format!("{topic}/{group}"),
+        &subject(&[topic, group]),
     );
     let dur_us = (!long_poll).then(|| elapsed_us(started));
     match payload_sizes {

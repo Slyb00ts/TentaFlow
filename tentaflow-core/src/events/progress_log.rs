@@ -422,7 +422,7 @@ impl ScopeState {
                 .org_id
                 .as_deref()
                 .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
-            &format!("{flow_id}/{node_id}"),
+            &traffic::subject(&[flow_id, node_id]),
         );
         let reported = self.pending_io.get(node_id).map(|(input, output)| {
             let side = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
@@ -970,15 +970,15 @@ mod tests {
             .filter(|(key, _)| {
                 key.kind == TrafficKind::Step
                     && key.org_id == "org-3"
-                    && key.subject.starts_with("flow-42/step-")
+                    && key.subject.starts_with("flow-42\u{1f}step-")
             })
             .collect();
         steps.sort_by(|a, b| a.0.subject.cmp(&b.0.subject));
         assert_eq!(steps.len(), 2);
         let (a, b) = (&steps[0].1, &steps[1].1);
-        assert_eq!(steps[0].0.subject, "flow-42/step-a");
+        assert_eq!(steps[0].0.subject, "flow-42\u{1f}step-a");
         assert_eq!((a.calls, a.errors, a.bytes, a.size_hist.total()), (1, 0, 8, 1));
-        assert_eq!(steps[1].0.subject, "flow-42/step-b");
+        assert_eq!(steps[1].0.subject, "flow-42\u{1f}step-b");
         assert_eq!((b.calls, b.errors, b.bytes, b.size_hist.total()), (1, 1, 0, 0));
         assert_eq!((a.dur_hist.total(), b.dur_hist.total()), (1, 1));
     }

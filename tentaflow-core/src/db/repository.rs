@@ -1019,6 +1019,13 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     // TentaNas: the platform admin's list of internal alert collectors every
     // node's forwarding may reach (`tentanas::forward::ALLOWLIST_SETTING`).
     "tentanas.forward_allowlist",
+    // TentaBus traffic statistics (`metrics::traffic::settings`): the recording
+    // switch, where the history goes and how long it is kept. One edit rules
+    // every node.
+    "stats.enabled",
+    "stats.storage",
+    "stats.retention_minute_hours",
+    "stats.retention_hour_days",
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
