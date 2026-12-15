@@ -79,6 +79,10 @@ pub struct DbS3Bucket {
     pub replica_node: Option<String>,
     pub generation: i64,
     pub updated_at: i64,
+    /// Plan decision P4: may hold COMPLIANCE retention (an archive without
+    /// personal data). Absent in rows from nodes before v224.
+    #[serde(default)]
+    pub compliance_archive: bool,
 }
 
 impl DbS3Bucket {
@@ -91,7 +95,7 @@ impl DbS3Bucket {
 const BUCKET_COLUMNS: &str = "instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, \
      project_id, created_at, versioning, object_lock_enabled, default_retention_json, \
      lifecycle_json, policy_json, cors_json, sse_default, quota_bytes, quota_objects, tags_json, \
-     home_node, replica_node, generation, updated_at";
+     home_node, replica_node, generation, updated_at, compliance_archive";
 
 fn map_bucket_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3Bucket> {
     Ok(DbS3Bucket {
@@ -117,6 +121,7 @@ fn map_bucket_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbS3Bucket> {
         replica_node: r.get(19)?,
         generation: r.get(20)?,
         updated_at: r.get(21)?,
+        compliance_archive: r.get::<_, i64>(22)? != 0,
     })
 }
 
@@ -128,7 +133,7 @@ pub(crate) fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket
     tx.execute(
         &format!(
             "INSERT INTO s3_buckets ({BUCKET_COLUMNS}) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23) \
              ON CONFLICT(instance_id, bucket) DO UPDATE SET \
              versioning = excluded.versioning, object_lock_enabled = excluded.object_lock_enabled, \
              default_retention_json = excluded.default_retention_json, \
@@ -137,7 +142,7 @@ pub(crate) fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket
              quota_bytes = excluded.quota_bytes, quota_objects = excluded.quota_objects, \
              tags_json = excluded.tags_json, home_node = excluded.home_node, \
              replica_node = excluded.replica_node, generation = excluded.generation, \
-             updated_at = excluded.updated_at \
+             updated_at = excluded.updated_at, compliance_archive = excluded.compliance_archive \
              WHERE s3_buckets.bucket_id = excluded.bucket_id"
         ),
         rusqlite::params![
@@ -163,6 +168,7 @@ pub(crate) fn s3_bucket_upsert_tx(tx: &rusqlite::Transaction<'_>, b: &DbS3Bucket
             b.replica_node,
             b.generation,
             b.updated_at,
+            b.compliance_archive as i64,
         ],
     )?;
     Ok(())
@@ -559,6 +565,156 @@ pub fn s3_bucket_delete(
         Ok(Some(row))
     })?;
     if out.is_some() {
+        bump_s3_generation();
+    }
+    Ok(out)
+}
+
+/// Bucket settings the engine keeps in the bucket database, mirrored here
+/// for the console and the other nodes of the instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BucketSettings {
+    /// `off` | `enabled` | `suspended`.
+    pub versioning: String,
+    pub object_lock_enabled: bool,
+    pub default_retention_json: Option<String>,
+    pub tags_json: Option<String>,
+}
+
+/// Mirrors changed bucket settings with audit `s3.bucket.update`. `None`
+/// when there is no such bucket.
+pub fn s3_bucket_update_settings(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket: &str,
+    settings: &BucketSettings,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<Option<DbS3Bucket>> {
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut row) = tx
+            .query_row(
+                &format!(
+                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
+                ),
+                rusqlite::params![instance_id, bucket],
+                map_bucket_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let before = (
+            row.versioning.clone(),
+            row.object_lock_enabled,
+            row.default_retention_json.clone(),
+            row.tags_json.clone(),
+        );
+        row.versioning = settings.versioning.clone();
+        row.object_lock_enabled = settings.object_lock_enabled;
+        row.default_retention_json = settings.default_retention_json.clone();
+        row.tags_json = settings.tags_json.clone();
+        if before
+            == (
+                row.versioning.clone(),
+                row.object_lock_enabled,
+                row.default_retention_json.clone(),
+                row.tags_json.clone(),
+            )
+        {
+            return Ok(Some(row));
+        }
+        row.generation += 1;
+        row.updated_at = now_ms();
+        s3_bucket_upsert_tx(tx, &row)?;
+        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        log_audit_tx(
+            tx,
+            actor_user_id,
+            Some(instance_id),
+            "s3.bucket.update",
+            Some(&format!("s3_bucket:{bucket}")),
+            Some(
+                &serde_json::json!({
+                    "versioning": row.versioning,
+                    "object_lock": row.object_lock_enabled,
+                    "default_retention": row.default_retention_json,
+                    "tags": row.tags_json,
+                })
+                .to_string(),
+            ),
+            None,
+            node_id,
+        )?;
+        Ok(Some(row))
+    })?;
+    if out.is_some() {
+        bump_s3_generation();
+    }
+    Ok(out)
+}
+
+/// Outcome of marking a bucket as a COMPLIANCE archive (plan decision P4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchiveSet {
+    Done(DbS3Bucket),
+    NoSuchBucket,
+    /// Clearing the mark while the default retention is COMPLIANCE.
+    DefaultIsCompliance,
+}
+
+/// Sets or clears `compliance_archive`, with audit `s3.bucket.archive`.
+/// Versions already under COMPLIANCE keep it; only new ones are refused.
+pub fn s3_bucket_set_archive(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket: &str,
+    archive: bool,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<ArchiveSet> {
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut row) = tx
+            .query_row(
+                &format!(
+                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
+                ),
+                rusqlite::params![instance_id, bucket],
+                map_bucket_row,
+            )
+            .optional()?
+        else {
+            return Ok(ArchiveSet::NoSuchBucket);
+        };
+        if row.compliance_archive == archive {
+            return Ok(ArchiveSet::Done(row));
+        }
+        let default_compliance = row
+            .default_retention_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            .is_some_and(|v| v.get("mode").and_then(|m| m.as_str()) == Some("COMPLIANCE"));
+        if !archive && default_compliance {
+            return Ok(ArchiveSet::DefaultIsCompliance);
+        }
+        row.compliance_archive = archive;
+        row.generation += 1;
+        row.updated_at = now_ms();
+        s3_bucket_upsert_tx(tx, &row)?;
+        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        log_audit_tx(
+            tx,
+            actor_user_id,
+            Some(instance_id),
+            "s3.bucket.archive",
+            Some(&format!("s3_bucket:{bucket}")),
+            Some(&format!("compliance_archive={archive}")),
+            None,
+            node_id,
+        )?;
+        Ok(ArchiveSet::Done(row))
+    })?;
+    if matches!(out, ArchiveSet::Done(_)) {
         bump_s3_generation();
     }
     Ok(out)

@@ -31,6 +31,14 @@ pub struct S3NodeSettings {
     pub durability: String,
     /// Days the node keeps the access log (plan §7.8, default 30).
     pub access_log_retention_days: u32,
+    /// COMPLIANCE retention, in days, of each day of the access log in the
+    /// WORM archive bucket (S3-4, default 365). Absent in older settings.
+    #[serde(default = "default_archive_days")]
+    pub access_log_archive_days: u32,
+}
+
+fn default_archive_days() -> u32 {
+    365
 }
 
 /// Scope of one access key (plan §7.3 step 2). Empty lists mean no limit on
@@ -92,6 +100,10 @@ pub struct S3BucketInfo {
     /// Filled when the instance runs on the answering node.
     pub objects: Option<u64>,
     pub bytes: Option<u64>,
+    /// Plan decision P4: the bucket may hold COMPLIANCE retention (an
+    /// archive without personal data).
+    #[serde(default)]
+    pub compliance_archive: bool,
 }
 
 /// An access key's secret in transit, shown once. Redacted `Debug`, so a
@@ -261,5 +273,19 @@ pub enum S3Payload {
     },
     AclClearResponse {
         instance_id: String,
+    },
+
+    // ---- bucket settings ----
+    /// Marks a bucket as an archive without personal data, the only kind
+    /// that may hold COMPLIANCE retention (plan decision P4). Clearing is
+    /// refused while the bucket's default retention is COMPLIANCE.
+    BucketSetArchiveRequest {
+        instance_id: String,
+        bucket: String,
+        archive: bool,
+    },
+    BucketSetArchiveResponse {
+        instance_id: String,
+        bucket: S3BucketInfo,
     },
 }

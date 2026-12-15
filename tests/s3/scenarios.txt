@@ -18,9 +18,9 @@ g2.awscli.cp-when-required
 g2.awscli.cp-http
 g2.awscli.sync
 g2.awscli.presign
-g2.awscli.s3api-versioning   BLOCKED S3-4 bucket versioning
-g2.awscli.s3api-retention    BLOCKED S3-4 Object Lock retention
-g2.awscli.s3api-legal-hold   BLOCKED S3-4 legal hold
+g2.awscli.s3api-versioning
+g2.awscli.s3api-retention
+g2.awscli.s3api-legal-hold
 g2.rclone.copy
 g2.rclone.sync
 g2.rclone.check-download
@@ -32,10 +32,10 @@ g2.mc.cp
 g2.mc.mirror
 g2.mc.ls
 g2.mc.share-download
-g2.mc.ls-versions            BLOCKED S3-4 versioning
-g2.mc.version-enable         BLOCKED S3-4 versioning
-g2.mc.retention              BLOCKED S3-4 Object Lock retention
-g2.mc.legalhold              BLOCKED S3-4 legal hold
+g2.mc.ls-versions
+g2.mc.version-enable
+g2.mc.retention
+g2.mc.legalhold
 
 # ---- G5 negative
 g5.bad-secret
@@ -49,7 +49,7 @@ g5.foreign-bucket            ONLY tentaflow bucket ACL of the core (StaticPlatfo
 g5.disabled-key              ONLY tentaflow key lifecycle of the core
 g5.policy-deny               BLOCKED S3-6 bucket policies
 g5.quota                     BLOCKED S3-5 quotas
-g5.object-lock               BLOCKED S3-4 Object Lock
+g5.object-lock
 
 # ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
 g3.lakekeeper-warehouse

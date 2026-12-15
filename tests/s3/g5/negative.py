@@ -130,3 +130,37 @@ if os.environ.get("S3_SERVER_KIND") == "tentaflow":
 
 s3.delete_object(Bucket=bucket, Key="o.txt")
 s3.delete_bucket(Bucket=bucket)
+
+# Object Lock (S3-4): a version under GOVERNANCE retention and one under legal
+# hold refuse every deletion path without the bypass; the hold also with it.
+lb = f"g5-lock-{uuid.uuid4().hex[:8]}"
+s3.create_bucket(Bucket=lb, ObjectLockEnabledForBucket=True)
+until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+g = s3.put_object(Bucket=lb, Key="g", Body=b"g", ObjectLockMode="GOVERNANCE",
+                  ObjectLockRetainUntilDate=until)["VersionId"]
+h = s3.put_object(Bucket=lb, Key="h", Body=b"h", ObjectLockLegalHoldStatus="ON")["VersionId"]
+failures = []
+for key, vid, bypass in (("g", g, False), ("h", h, False), ("h", h, True)):
+    try:
+        s3.delete_object(Bucket=lb, Key=key, VersionId=vid, BypassGovernanceRetention=bypass)
+        failures.append(f"DELETE {key} bypass={bypass} succeeded")
+    except s3.exceptions.ClientError as e:
+        if e.response["Error"]["Code"] != "AccessDenied":
+            failures.append(f"DELETE {key} bypass={bypass}: {e.response['Error']['Code']}")
+res = s3.delete_objects(Bucket=lb, Delete={"Objects": [{"Key": "g", "VersionId": g}, {"Key": "h", "VersionId": h}]})
+if res.get("Deleted") or len(res.get("Errors", [])) != 2:
+    failures.append(f"DeleteObjects: {res.get('Deleted')} {res.get('Errors')}")
+try:
+    s3.delete_bucket(Bucket=lb)
+    failures.append("DeleteBucket succeeded")
+except s3.exceptions.ClientError as e:
+    if e.response["Error"]["Code"] != "BucketNotEmpty":
+        failures.append(f"DeleteBucket: {e.response['Error']['Code']}")
+if failures:
+    print(f"RESULT g5.object-lock FAIL {'; '.join(failures)[:300]}")
+else:
+    print("RESULT g5.object-lock PASS DELETE, DeleteObjects and DeleteBucket refused (403/409)")
+s3.put_object_legal_hold(Bucket=lb, Key="h", VersionId=h, LegalHold={"Status": "OFF"})
+for key, vid in (("g", g), ("h", h)):
+    s3.delete_object(Bucket=lb, Key=key, VersionId=vid, BypassGovernanceRetention=True)
+s3.delete_bucket(Bucket=lb)

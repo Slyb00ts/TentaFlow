@@ -3165,6 +3165,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::AclSetResponse { .. } => "S3AclSetResponse",
                 S::AclClearRequest { .. } => "S3AclClearRequest",
                 S::AclClearResponse { .. } => "S3AclClearResponse",
+                S::BucketSetArchiveRequest { .. } => "S3BucketSetArchiveRequest",
+                S::BucketSetArchiveResponse { .. } => "S3BucketSetArchiveResponse",
             }
         }
     }

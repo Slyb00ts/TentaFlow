@@ -1394,6 +1394,14 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
         ),
         (223, "s3_storage", MigrationStep::Sql(S3_STORAGE)),
+        // The number is provisional: it is fixed when the branch is merged,
+        // since TB-05 may take 224 first (then this rung moves to the next
+        // free number and the test below follows it).
+        (
+            224,
+            "s3_bucket_compliance_archive",
+            MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
+        ),
     ]
 }
 
@@ -2387,6 +2395,15 @@ CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
     encrypted_secret TEXT NOT NULL,
     set_at_ms        INTEGER NOT NULL
 );
+"#;
+
+/// v224 - plan decision P4 (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): a
+/// bucket may hold COMPLIANCE retention only when an administrator marked it
+/// as an archive without personal data, since COMPLIANCE cannot be shortened
+/// and would block erasure under GDPR art. 17. Replicated with the row.
+const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
+ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
+    CHECK(compliance_archive IN (0,1));
 "#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -15661,7 +15678,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 223);
+        assert_eq!(head, 224);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15682,7 +15699,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 44);
+        assert_eq!(applied_after_179.len(), 45);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15715,6 +15732,7 @@ mod tests {
         assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
         assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
         assert_eq!(applied_after_179[43], "s3_storage");
+        assert_eq!(applied_after_179[44], "s3_bucket_compliance_archive");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

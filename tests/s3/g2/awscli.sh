@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# G2 AWS CLI v2: cp of a large file (multipart), sync, presign.
+# G2 AWS CLI v2: cp of a large file (multipart), sync, presign; s3api
+# versioning, Object Lock retention and legal hold (S3-4).
 set -u
 export AWS_ACCESS_KEY_ID="$S3_MAIN_AK" AWS_SECRET_ACCESS_KEY="$S3_MAIN_SK" AWS_DEFAULT_REGION="$S3_REGION"
 aws configure set default.s3.addressing_style path
@@ -65,4 +66,73 @@ else
 fi
 
 a s3 rb --force "s3://$B" >/dev/null || echo "NOTE awscli: rb --force failed"
+
+# ---- S3-4: versioning, retention, legal hold (s3api) ----
+q() { a s3api "$@" --output text 2>"$W/err.txt"; }
+# Removes every version and delete marker (locked ones with the bypass), then the bucket.
+purge() {
+    local b="$1" k v
+    a s3api list-object-versions --bucket "$b" --output text \
+        --query '[Versions[].[Key,VersionId], DeleteMarkers[].[Key,VersionId]][]' 2>/dev/null |
+        while read -r k v; do
+            [[ -z "$k" || "$k" == "None" ]] && continue
+            a s3api put-object-legal-hold --bucket "$b" --key "$k" --version-id "$v" \
+                --legal-hold Status=OFF >/dev/null 2>&1 || true
+            a s3api delete-object --bucket "$b" --key "$k" --version-id "$v" \
+                --bypass-governance-retention >/dev/null 2>&1 || echo "NOTE awscli: $b/$k $v stays"
+        done
+    a s3api delete-bucket --bucket "$b" >/dev/null 2>&1 || echo "NOTE awscli: bucket $b stays"
+}
+echo v1 >"$W/v1.txt"; echo v2 >"$W/v2.txt"
+
+VB="$B-ver"
+if a s3api create-bucket --bucket "$VB" >/dev/null \
+    && a s3api put-bucket-versioning --bucket "$VB" --versioning-configuration Status=Enabled; then
+    v1="$(q put-object --bucket "$VB" --key k --body "$W/v1.txt" --query VersionId)"
+    q put-object --bucket "$VB" --key k --body "$W/v2.txt" --query VersionId >/dev/null
+    marker="$(q delete-object --bucket "$VB" --key k --query VersionId)"
+    nv="$(q list-object-versions --bucket "$VB" --query 'length(Versions)')"
+    nm="$(q list-object-versions --bucket "$VB" --query 'length(DeleteMarkers)')"
+    st="$(q get-bucket-versioning --bucket "$VB" --query Status)"
+    a s3api get-object --bucket "$VB" --key k --version-id "$v1" "$W/v1.back" >/dev/null 2>&1
+    if [[ "$st" == Enabled && "$nv" == 2 && "$nm" == 1 && -n "$marker" ]] && cmp -s "$W/v1.txt" "$W/v1.back" \
+        && ! a s3api head-object --bucket "$VB" --key k >/dev/null 2>&1; then
+        ok g2.awscli.s3api-versioning "2 versions, 1 delete marker, old version readable by id"
+    else
+        bad g2.awscli.s3api-versioning "status=$st versions=$nv markers=$nm marker=$marker"
+    fi
+else
+    bad g2.awscli.s3api-versioning "create bucket or enable versioning: $(head -c 200 "$W/err.txt")"
+fi
+purge "$VB"
+
+LB="$B-lock"
+until="$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)"
+if a s3api create-bucket --bucket "$LB" --object-lock-enabled-for-bucket >/dev/null; then
+    gv="$(q put-object --bucket "$LB" --key g --body "$W/v1.txt" --object-lock-mode GOVERNANCE \
+        --object-lock-retain-until-date "$until" --query VersionId)"
+    mode="$(q get-object-retention --bucket "$LB" --key g --version-id "$gv" --query Retention.Mode)"
+    if [[ "$mode" == GOVERNANCE ]] \
+        && ! a s3api delete-object --bucket "$LB" --key g --version-id "$gv" >/dev/null 2>&1 \
+        && a s3api delete-object --bucket "$LB" --key g --version-id "$gv" --bypass-governance-retention >/dev/null; then
+        ok g2.awscli.s3api-retention "GOVERNANCE refuses the delete, the bypass removes the version"
+    else
+        bad g2.awscli.s3api-retention "mode=$mode version=$gv"
+    fi
+    hv="$(q put-object --bucket "$LB" --key h --body "$W/v2.txt" --query VersionId)"
+    a s3api put-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --legal-hold Status=ON
+    hold="$(q get-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --query LegalHold.Status)"
+    if [[ "$hold" == ON ]] \
+        && ! a s3api delete-object --bucket "$LB" --key h --version-id "$hv" --bypass-governance-retention >/dev/null 2>&1 \
+        && a s3api put-object-legal-hold --bucket "$LB" --key h --version-id "$hv" --legal-hold Status=OFF \
+        && a s3api delete-object --bucket "$LB" --key h --version-id "$hv" >/dev/null; then
+        ok g2.awscli.s3api-legal-hold "hold refuses the delete (also with bypass), released it goes"
+    else
+        bad g2.awscli.s3api-legal-hold "hold=$hold version=$hv"
+    fi
+else
+    bad g2.awscli.s3api-retention "create bucket with Object Lock: $(head -c 200 "$W/err.txt")"
+    bad g2.awscli.s3api-legal-hold "create bucket with Object Lock"
+fi
+purge "$LB"
 rm -rf "$W"

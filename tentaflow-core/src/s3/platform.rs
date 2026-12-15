@@ -24,7 +24,10 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3KeyScope;
-use tentaflow_s3::{AccessRecord, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal};
+use tentaflow_s3::store::lock::BucketConfig;
+use tentaflow_s3::{
+    AccessRecord, AuditEvent, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal,
+};
 
 use crate::addon::permissions::{PermissionChecker, PermissionResult};
 use crate::auth::actor::ActorKind;
@@ -468,7 +471,33 @@ impl CorePlatform {
             name: b.bucket,
             bucket_id: b.bucket_id,
             created_ms: b.created_at,
+            compliance_archive: b.compliance_archive,
         }
+    }
+}
+
+/// The user behind a principal, for `audit_log.user_id` (service keys have
+/// none; their identity goes into the details).
+fn principal_user(p: Option<&Principal>) -> Option<&str> {
+    p.and_then(|p| p.owner_id.strip_prefix("user:"))
+}
+
+/// Bucket settings as mirrored in `s3_buckets`.
+pub fn bucket_settings(cfg: &BucketConfig) -> repo::BucketSettings {
+    repo::BucketSettings {
+        versioning: cfg.versioning.as_str().to_string(),
+        object_lock_enabled: cfg.object_lock,
+        default_retention_json: cfg
+            .default_retention
+            .and_then(|d| serde_json::to_string(&d).ok()),
+        tags_json: cfg.tags.as_ref().map(|t| {
+            serde_json::Value::Array(
+                t.iter()
+                    .map(|(k, v)| serde_json::json!({ "key": k, "value": v }))
+                    .collect(),
+            )
+            .to_string()
+        }),
     }
 }
 
@@ -538,6 +567,12 @@ impl Platform for CorePlatform {
     }
 
     async fn create_bucket(&self, record: BucketRecord) -> tentaflow_s3::Result<()> {
+        // The access log archive's name stays free for its archiver.
+        if record.name == super::archive::archive_bucket(&self.instance_id)
+            && record.owner_id != super::archive::SYSTEM_OWNER
+        {
+            return Err(tentaflow_s3::Error::BucketAlreadyExists);
+        }
         let (owner_kind, owner_id) = record
             .owner_id
             .split_once(':')
@@ -566,6 +601,7 @@ impl Platform for CorePlatform {
             replica_node: None,
             generation: 1,
             updated_at: now,
+            compliance_archive: false,
         };
         let actor = (owner_kind == "user").then_some(owner_id);
         match blocking(|| repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id)))
@@ -618,6 +654,57 @@ impl Platform for CorePlatform {
 
     fn max_requests_per_key(&self) -> usize {
         MAX_REQUESTS_PER_KEY
+    }
+
+    /// The main audit log (`audit_log`, hash-chained), not the access log:
+    /// GOVERNANCE bypass, retention and legal hold changes. The write is
+    /// synchronous, so a bypass is never done unrecorded.
+    async fn audit(&self, ev: AuditEvent) -> tentaflow_s3::Result<()> {
+        let resource = match &ev.key {
+            Some(k) => format!("s3_object:{}/{k}", ev.bucket),
+            None => format!("s3_bucket:{}", ev.bucket),
+        };
+        let details = serde_json::json!({
+            "principal": ev.principal.as_ref().map(|p| p.owner_id.as_str()),
+            "access_key": ev.principal.as_ref().map(|p| p.access_key.as_str()),
+            "version_id": ev.version_id,
+            "details": ev.details,
+        })
+        .to_string();
+        blocking(|| {
+            repository::log_audit(
+                &self.db,
+                principal_user(ev.principal.as_ref()),
+                Some(&self.instance_id),
+                ev.action,
+                Some(&resource),
+                Some(&details),
+                None,
+                Some(&self.node_id),
+            )
+        })
+        .map_err(internal)
+    }
+
+    async fn bucket_updated(
+        &self,
+        bucket: &str,
+        config: &BucketConfig,
+        principal: Option<&Principal>,
+    ) -> tentaflow_s3::Result<()> {
+        let settings = bucket_settings(config);
+        blocking(|| {
+            repo::s3_bucket_update_settings(
+                &self.db,
+                &self.instance_id,
+                bucket,
+                &settings,
+                principal_user(principal),
+                Some(&self.node_id),
+            )
+        })
+        .map_err(internal)?;
+        Ok(())
     }
 }
 
@@ -698,6 +785,7 @@ mod tests {
             replica_node: None,
             generation: 1,
             updated_at: 1,
+            compliance_archive: false,
         };
         assert_eq!(
             repo::s3_bucket_insert(db, &row, None, None).unwrap(),

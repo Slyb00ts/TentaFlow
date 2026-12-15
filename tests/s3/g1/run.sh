@@ -88,6 +88,13 @@ done
 
 SELECT=()
 [[ -n "${S3_G1_SELECT:-}" ]] && SELECT=(-k "$S3_G1_SELECT")
+# Plan decision P4: COMPLIANCE needs an archive bucket in the TentaFlow core;
+# those tests are judged on devserver only (s3tests-p4-deselect.txt).
+if [[ "${S3_SERVER_KIND:-devserver}" == "tentaflow" ]]; then
+    while read -r id; do
+        SELECT+=(--deselect "$id")
+    done < <(grep -E '^s3tests/' /gates/s3tests-p4-deselect.txt)
+fi
 rm -f "$OUT/junit.xml"   # never judge a report of an earlier run
 timeout 3600 pytest -p no:cacheprovider -q -rN -m "$MARKEXPR" "${SELECT[@]}" \
     --junitxml="$OUT/junit.xml" $FILES >"$OUT/pytest.log" 2>&1

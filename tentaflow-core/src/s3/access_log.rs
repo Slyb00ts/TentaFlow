@@ -13,6 +13,10 @@
 //       The log never drops a record: `admit` refuses new requests (the
 //       listener answers 503 SlowDown) while too many records wait for the
 //       writer, instead of serving requests nobody could account for later.
+//
+//       Each complete UTC day is also exported (`export_day`, NDJSON with the
+//       batch hashes) to a WORM bucket by `s3/archive.rs`; retention never
+//       deletes a batch that is not archived yet (`archive_state`).
 // =============================================================================
 
 use std::path::{Path, PathBuf};
@@ -77,10 +81,22 @@ CREATE TABLE IF NOT EXISTS anchor (
     batch_id INTEGER NOT NULL,
     hash     BLOB NOT NULL
 );
+-- S3-4: batches exported to the WORM archive bucket, one row per file (a
+-- day normally has one; batches stamped into an archived day after a clock
+-- step get a file of their own).
+CREATE TABLE IF NOT EXISTS archive_state (
+    first_batch INTEGER PRIMARY KEY,
+    day         TEXT NOT NULL,
+    last_batch  INTEGER NOT NULL,
+    records     INTEGER NOT NULL,
+    object_key  TEXT NOT NULL,
+    version_id  TEXT,
+    archived_ms INTEGER NOT NULL
+);
 ";
 
 /// One stored record, as the chain hashes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredRecord {
     pub time_ms: i64,
     pub node_id: String,
@@ -100,7 +116,7 @@ pub struct StoredRecord {
 }
 
 impl StoredRecord {
-    fn from_access(node_id: &str, r: AccessRecord) -> Self {
+    pub(super) fn from_access(node_id: &str, r: AccessRecord) -> Self {
         Self {
             time_ms: r.time_ms,
             node_id: node_id.to_string(),
@@ -262,7 +278,8 @@ pub fn open_db(path: &Path) -> Result<Connection> {
     }
     let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; \
+         PRAGMA busy_timeout = 5000;",
     )?;
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
@@ -324,7 +341,7 @@ fn writer(
             if last_retention.elapsed() >= RETENTION_EVERY {
                 last_retention = Instant::now();
                 let cutoff = now_ms() - i64::from(retention_days) * 86_400_000;
-                if let Err(e) = apply_retention(&mut conn, cutoff) {
+                if let Err(e) = apply_retention(&mut conn, cutoff, true) {
                     tracing::warn!("s3 access log: retention failed: {e:#}");
                 }
             }
@@ -359,7 +376,7 @@ fn head_hash(tx: &rusqlite::Transaction<'_>) -> Result<Vec<u8>> {
     Ok(anchor.unwrap_or_else(|| vec![0u8; 32]))
 }
 
-fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> Result<()> {
+pub(super) fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> Result<()> {
     let tx = conn.transaction()?;
     let prev = head_hash(&tx)?;
     let hash = batch_hash(&prev, records);
@@ -405,14 +422,21 @@ fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> Result<()> {
 }
 
 /// Deletes batches created before `cutoff_ms`; the newest deleted batch's
-/// hash becomes the anchor.
-pub fn apply_retention(conn: &mut Connection, cutoff_ms: i64) -> Result<u64> {
+/// hash becomes the anchor. `keep_unarchived`: batches not yet in the WORM
+/// archive stay, however old (an archive that cannot be written keeps the
+/// log growing rather than losing it).
+pub fn apply_retention(
+    conn: &mut Connection,
+    cutoff_ms: i64,
+    keep_unarchived: bool,
+) -> Result<u64> {
     let tx = conn.transaction()?;
     let newest_old: Option<(i64, Vec<u8>)> = tx
         .query_row(
             "SELECT batch_id, hash FROM batches WHERE created_ms < ?1 \
+             AND (?2 = 0 OR batch_id <= (SELECT COALESCE(MAX(last_batch), 0) FROM archive_state)) \
              ORDER BY batch_id DESC LIMIT 1",
-            [cutoff_ms],
+            params![cutoff_ms, keep_unarchived as i64],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -464,25 +488,7 @@ pub fn verify(conn: &Connection) -> Result<(u64, Option<ChainBreak>)> {
             return Ok((checked, Some(ChainBreak::Link { batch_id: id })));
         }
         let records: Vec<StoredRecord> = rows
-            .query_map([id], |r| {
-                Ok(StoredRecord {
-                    time_ms: r.get(0)?,
-                    node_id: r.get(1)?,
-                    request_id: r.get(2)?,
-                    access_key: r.get(3)?,
-                    principal: r.get(4)?,
-                    operation: r.get(5)?,
-                    bucket: r.get(6)?,
-                    object_key: r.get(7)?,
-                    status: r.get(8)?,
-                    error_code: r.get(9)?,
-                    bytes_in: r.get::<_, i64>(10)? as u64,
-                    bytes_out: r.get::<_, i64>(11)? as u64,
-                    duration_us: r.get::<_, i64>(12)? as u64,
-                    remote_ip: r.get(13)?,
-                    user_agent: r.get(14)?,
-                })
-            })?
+            .query_map([id], record_from_row)?
             .collect::<rusqlite::Result<_>>()?;
         if records.len() as i64 != count || batch_hash(&prev_hash, &records) != hash {
             return Ok((checked, Some(ChainBreak::Content { batch_id: id })));
@@ -492,6 +498,235 @@ pub fn verify(conn: &Connection) -> Result<(u64, Option<ChainBreak>)> {
         checked += 1;
     }
     Ok((checked, None))
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// `YYYY-MM-DD` (UTC) of a time in milliseconds.
+pub fn utc_day(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms.div_euclid(DAY_MS) * DAY_MS)
+        .map(|t| t.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "1970-01-01".into())
+}
+
+/// One day of the log as exported to the WORM archive.
+#[derive(Debug, Clone)]
+pub struct DayExport {
+    pub day: String,
+    pub first_batch: i64,
+    pub last_batch: i64,
+    pub records: u64,
+    /// NDJSON: a header line, then per batch a `batch` line (with its
+    /// `prev_hash` and `hash`, hex) followed by its `record` lines. The
+    /// chain can be checked from the file alone (`verify_export`).
+    pub ndjson: Vec<u8>,
+}
+
+/// The last batch already archived (0 = none).
+pub fn archived_upto(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(last_batch), 0) FROM archive_state",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// The next unarchived day that ended before `before_ms`: the batches after
+/// the archived ones, in order, as long as they belong to the day of the
+/// first one (a batch from a clock that went back stays with it). `None`
+/// when there is nothing complete to archive.
+pub fn export_day(
+    conn: &Connection,
+    node_id: &str,
+    instance_id: &str,
+    before_ms: i64,
+) -> Result<Option<DayExport>> {
+    let after = archived_upto(conn)?;
+    let mut st = conn.prepare(
+        "SELECT batch_id, created_ms, first_ms, last_ms, records, prev_hash, hash FROM batches \
+         WHERE batch_id > ?1 ORDER BY batch_id",
+    )?;
+    type Batch = (i64, i64, i64, i64, i64, Vec<u8>, Vec<u8>);
+    let mut rows = st.query([after])?;
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut day_end = None;
+    while let Some(r) = rows.next()? {
+        let b: Batch = (
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+        );
+        let end = *day_end.get_or_insert((b.1.div_euclid(DAY_MS) + 1) * DAY_MS);
+        if end > before_ms || b.1 >= end {
+            break;
+        }
+        batches.push(b);
+    }
+    let Some(first) = batches.first() else {
+        return Ok(None);
+    };
+    let day = utc_day(first.1);
+    let mut out = Vec::new();
+    let header = serde_json::json!({
+        "type": "header",
+        "format": 1,
+        "instance": instance_id,
+        "node": node_id,
+        "day": day,
+        "first_batch": first.0,
+        "last_batch": batches.last().map(|b| b.0),
+    });
+    out.extend_from_slice(header.to_string().as_bytes());
+    out.push(b'\n');
+    let mut rec_st = conn.prepare(
+        "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
+         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent \
+         FROM records WHERE batch_id = ?1 ORDER BY seq",
+    )?;
+    let mut total = 0u64;
+    for (id, created, first_ms, last_ms, count, prev, hash) in &batches {
+        let line = serde_json::json!({
+            "type": "batch",
+            "batch_id": id,
+            "created_ms": created,
+            "first_ms": first_ms,
+            "last_ms": last_ms,
+            "records": count,
+            "prev_hash": hex::encode(prev),
+            "hash": hex::encode(hash),
+        });
+        out.extend_from_slice(line.to_string().as_bytes());
+        out.push(b'\n');
+        let recs = rec_st
+            .query_map([id], record_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for r in recs {
+            let mut v = serde_json::to_value(&r)?;
+            v["type"] = "record".into();
+            v["batch_id"] = (*id).into();
+            out.extend_from_slice(v.to_string().as_bytes());
+            out.push(b'\n');
+            total += 1;
+        }
+    }
+    Ok(Some(DayExport {
+        day,
+        first_batch: first.0,
+        last_batch: batches.last().map(|b| b.0).unwrap_or(first.0),
+        records: total,
+        ndjson: out,
+    }))
+}
+
+/// Records that the exported batches are in the archive; retention may then
+/// delete them.
+pub fn mark_archived(
+    conn: &Connection,
+    e: &DayExport,
+    object_key: &str,
+    version_id: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO archive_state (day, first_batch, last_batch, records, object_key, version_id, archived_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+         ON CONFLICT(first_batch) DO NOTHING",
+        params![
+            e.day,
+            e.first_batch,
+            e.last_batch,
+            e.records as i64,
+            object_key,
+            version_id,
+            now_ms()
+        ],
+    )?;
+    Ok(())
+}
+
+/// Recomputes the chain of an exported day from the file alone; returns the
+/// batch count and the hash of the last batch (the next day's first
+/// `prev_hash`).
+pub fn verify_export(ndjson: &[u8]) -> Result<(u64, Vec<u8>)> {
+    struct Open {
+        id: i64,
+        count: u64,
+        prev: Vec<u8>,
+        hash: Vec<u8>,
+        records: Vec<StoredRecord>,
+    }
+    fn close(b: Open) -> Result<Vec<u8>> {
+        if b.records.len() as u64 != b.count || batch_hash(&b.prev, &b.records) != b.hash {
+            return Err(anyhow!("archived batch {} does not match its hash", b.id));
+        }
+        Ok(b.hash)
+    }
+    let mut open: Option<Open> = None;
+    let mut last: Option<Vec<u8>> = None;
+    let mut n = 0u64;
+    for line in ndjson.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let v: serde_json::Value = serde_json::from_slice(line)?;
+        match v["type"].as_str() {
+            Some("header") => {}
+            Some("batch") => {
+                if let Some(b) = open.take() {
+                    last = Some(close(b)?);
+                    n += 1;
+                }
+                let hexf = |k: &str| -> Result<Vec<u8>> {
+                    Ok(hex::decode(
+                        v[k].as_str().ok_or_else(|| anyhow!("{k} missing"))?,
+                    )?)
+                };
+                let prev = hexf("prev_hash")?;
+                if last.as_ref().is_some_and(|l| *l != prev) {
+                    return Err(anyhow!("archived batch {} does not link", v["batch_id"]));
+                }
+                open = Some(Open {
+                    id: v["batch_id"].as_i64().unwrap_or_default(),
+                    count: v["records"].as_u64().unwrap_or_default(),
+                    prev,
+                    hash: hexf("hash")?,
+                    records: Vec::new(),
+                });
+            }
+            Some("record") => {
+                let b = open
+                    .as_mut()
+                    .ok_or_else(|| anyhow!("record before its batch"))?;
+                b.records.push(serde_json::from_value(v)?);
+            }
+            _ => return Err(anyhow!("unknown archive line")),
+        }
+    }
+    if let Some(b) = open.take() {
+        last = Some(close(b)?);
+        n += 1;
+    }
+    Ok((n, last.unwrap_or_default()))
+}
+
+fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRecord> {
+    Ok(StoredRecord {
+        time_ms: r.get(0)?,
+        node_id: r.get(1)?,
+        request_id: r.get(2)?,
+        access_key: r.get(3)?,
+        principal: r.get(4)?,
+        operation: r.get(5)?,
+        bucket: r.get(6)?,
+        object_key: r.get(7)?,
+        status: r.get(8)?,
+        error_code: r.get(9)?,
+        bytes_in: r.get::<_, i64>(10)? as u64,
+        bytes_out: r.get::<_, i64>(11)? as u64,
+        duration_us: r.get::<_, i64>(12)? as u64,
+        remote_ip: r.get(13)?,
+        user_agent: r.get(14)?,
+    })
 }
 
 /// Read-only check of an instance's log file (for the handler).
@@ -543,7 +778,7 @@ mod tests {
         // Retention moves the anchor; the rest of the chain stays valid.
         conn.execute("UPDATE batches SET created_ms = 0 WHERE batch_id = 1", [])
             .unwrap();
-        assert_eq!(apply_retention(&mut conn, 1).unwrap(), 1);
+        assert_eq!(apply_retention(&mut conn, 1, false).unwrap(), 1);
         assert_eq!(verify(&conn).unwrap(), (3, None));
 
         conn.execute(
@@ -568,5 +803,62 @@ mod tests {
             verify(&conn).unwrap().1,
             Some(ChainBreak::Link { batch_id: 4 })
         );
+    }
+
+    /// The WORM export of a day carries its batch chain (a changed record
+    /// fails the check from the file alone), and retention keeps every batch
+    /// until its day is archived.
+    #[test]
+    fn day_export_verifies_and_retention_waits_for_the_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = open_db(&dir.path().join("access_log.db")).unwrap();
+        for b in 0..3u64 {
+            let records: Vec<_> = (0..2)
+                .map(|i| StoredRecord::from_access("n1", rec(b * 10 + i)))
+                .collect();
+            append_batch(&mut conn, &records).unwrap();
+        }
+        // Batches 1-2 on day 0 (1970-01-01), batch 3 on day 1.
+        conn.execute_batch(
+            "UPDATE batches SET created_ms = 1000 WHERE batch_id IN (1, 2);
+             UPDATE batches SET created_ms = 86400000 + 5 WHERE batch_id = 3;",
+        )
+        .unwrap();
+        assert_eq!(apply_retention(&mut conn, i64::MAX, true).unwrap(), 0);
+
+        // Day 1 is not over yet: only day 0 is exported.
+        let e = export_day(&conn, "n1", "s3-x", 2 * 86_400_000 - 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (e.day.as_str(), e.first_batch, e.last_batch, e.records),
+            ("1970-01-01", 1, 2, 4)
+        );
+        let (n, last) = verify_export(&e.ndjson).unwrap();
+        let head: Vec<u8> = conn
+            .query_row("SELECT hash FROM batches WHERE batch_id = 2", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!((n, last), (2, head));
+        let tampered = String::from_utf8(e.ndjson.clone()).unwrap().replacen(
+            "\"bytes_out\":1",
+            "\"bytes_out\":7",
+            1,
+        );
+        assert!(verify_export(tampered.as_bytes()).is_err());
+
+        mark_archived(
+            &conn,
+            &e,
+            "access-log/n1/1970-01-01/batches-1-2.ndjson.zst",
+            None,
+        )
+        .unwrap();
+        assert_eq!(apply_retention(&mut conn, i64::MAX, true).unwrap(), 2);
+        assert!(export_day(&conn, "n1", "s3-x", 2 * 86_400_000 - 1)
+            .unwrap()
+            .is_none());
+        assert_eq!(verify(&conn).unwrap(), (1, None));
     }
 }
