@@ -2,6 +2,8 @@
 # A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
 # a listed id without a RESULT line is a FAIL (did not run).
 # `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
+# `<id> ONLY <server>[,<server>] <reason>` = judged only for those S3_SERVER
+# modes; for the others it is reported as BLOCKED with the mode and not run.
 
 # ---- G1 ceph/s3-tests (ratchet: s3tests-pass.txt, exclusions: s3tests-excluded.txt)
 g1.ratchet
@@ -43,8 +45,8 @@ g5.expired-presign
 g5.anonymous-get
 g5.anonymous-put
 g5.double-authorization
-g5.foreign-bucket            BLOCKED S3-2 bucket ACL (StaticPlatform allows every signed key)
-g5.disabled-key              BLOCKED S3-2 key lifecycle in the core
+g5.foreign-bucket            ONLY tentaflow bucket ACL of the core (StaticPlatform allows every signed key)
+g5.disabled-key              ONLY tentaflow key lifecycle of the core
 g5.policy-deny               BLOCKED S3-6 bucket policies
 g5.quota                     BLOCKED S3-5 quotas
 g5.object-lock               BLOCKED S3-4 Object Lock

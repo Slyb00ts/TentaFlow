@@ -26,13 +26,15 @@
 #            S3_SERVER=devserver  (default) tentaflow-s3 `examples/devserver`:
 #                                 the engine with StaticPlatform, TLS and a
 #                                 second plain-HTTP listener on the same engine.
-#            S3_SERVER=tentaflow  after S3-2: the TentaFlow binary with an S3
-#                                 instance (native app, keys from the core).
-#                                 Planned switch: start `tentaflow` with a
-#                                 scratch data dir, create the instance, the
-#                                 buckets and the service keys through the API,
-#                                 export the same S3_* variables. Until S3-2
-#                                 this mode reports BLOCKED (S3-2).
+#            S3_SERVER=tentaflow  the TentaFlow binary (S3-2): a scratch home under
+#                                 LOG_DIR, the API on S3_TF_API_PORT, then
+#                                 tests/s3/tentaflow_provision.py creates the S3
+#                                 instance (native app), node settings, service
+#                                 keys, buckets and ACL grants through the
+#                                 node's binary API and exports the same S3_*
+#                                 variables. Scenarios marked `ONLY tentaflow`
+#                                 in scenarios.txt (core authorization) run only
+#                                 here.
 #            S3_SERVER=external   any endpoint (K3.5: SeaweedFS 4.58); needs
 #                                 S3_ENDPOINT, S3_ENDPOINT_PLAIN (may be empty),
 #                                 S3_CA_FILE and an env file S3_KEYS_FILE with
@@ -49,8 +51,10 @@
 #   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
 #   S3_STAGES                default "g1 g2 g5"; "all" = "g1 g2 g3 g5"
 #   S3_SERVER                devserver (default) | tentaflow | external
-#   S3_SERVER_BIN            prebuilt devserver binary (skips cargo build)
-#   S3_GATES_PROFILE         cargo profile of the devserver build (default release-fast)
+#   S3_SERVER_BIN            prebuilt devserver or tentaflow binary (skips cargo build)
+#   S3_GATES_PROFILE         cargo profile of the server build (default release-fast)
+#   S3_GATES_JOBS            cargo -j of the tentaflow build (default 4)
+#   S3_TF_API_PORT           API port of the scratch tentaflow node (default 19310)
 #   S3_HOST                  address the server listens on and the clients use
 #                            (default: gateway of the docker bridge network)
 #   S3_PORT / S3_PLAIN_PORT  TLS and plain-HTTP ports (default 19300 / 19301)
@@ -69,7 +73,7 @@
 #
 # Exit code: 0 no FAIL (BLOCKED scenarios of later waves are allowed),
 # 1 at least one FAIL, 3 blocked (no docker, other run holds the lock,
-# server mode not available yet, stage BLOCKED as a whole).
+# stage BLOCKED as a whole).
 # =============================================================================
 set -uo pipefail
 
@@ -96,6 +100,7 @@ S3_SERVER="${S3_SERVER:-devserver}"
 S3_GATES_PROFILE="${S3_GATES_PROFILE:-release-fast}"
 S3_PORT="${S3_PORT:-19300}"
 S3_PLAIN_PORT="${S3_PLAIN_PORT:-19301}"
+S3_TF_API_PORT="${S3_TF_API_PORT:-19310}"
 S3_DURABILITY="${S3_DURABILITY:-strict}"
 S3_KEEP_STACK="${S3_KEEP_STACK:-0}"
 export S3_G2_BIG_MB="${S3_G2_BIG_MB:-1024}"
@@ -143,9 +148,12 @@ cleanup() {
     if [[ -d "$TFS3_WORK/data" ]] && command -v docker >/dev/null 2>&1; then
         docker run --rm -v "$TFS3_WORK/data:/d" python:3.13.18-slim sh -c 'rm -rf /d/* /d/.[!.]* 2>/dev/null' >/dev/null 2>&1 || true
     fi
-    if [[ "$S3_SERVER" == "devserver" && -z "${S3_VOLUME_GIVEN:-}" ]]; then
+    if [[ "$S3_SERVER" != "external" && -z "${S3_VOLUME_GIVEN:-}" ]]; then
         rm -rf "$LOG_DIR/vol"
     fi
+    # The scratch node's home holds its master key and the env file holds the
+    # key secrets: neither outlives the run.
+    rm -rf "$LOG_DIR/tf-home" "$LOG_DIR/keys.env"
 }
 trap cleanup EXIT
 
@@ -239,7 +247,7 @@ start_devserver() {
     [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
     rm -rf "$vol" && mkdir -p "$vol"
     log "starting devserver on $S3_HOST:$S3_PORT (TLS) and :$S3_PLAIN_PORT (HTTP), volume $vol, $S3_DURABILITY"
-    RUST_LOG="${RUST_LOG:-info}" "$bin" --mode engine --volume "$vol" \
+    RUST_LOG="${RUST_LOG:-info}" "$bin" --volume "$vol" \
         --bind "$S3_HOST:$S3_PORT" --plain-bind "$S3_HOST:$S3_PLAIN_PORT" \
         --tls-cert "$TFS3_WORK/certs/server.pem" --tls-key "$TFS3_WORK/certs/server.key" \
         --durability "$S3_DURABILITY" "${keys[@]}" >"$LOG_DIR/server.log" 2>&1 &
@@ -253,17 +261,57 @@ start_devserver() {
     fi
 }
 
+# The TentaFlow binary with a scratch home (own database, master key,
+# certificates; HOME points there too, so nothing of a real node is touched),
+# provisioned through the node's binary API (tests/s3/tentaflow_provision.py).
+start_tentaflow() {
+    local bin="${S3_SERVER_BIN:-}"
+    if [[ -z "$bin" ]]; then
+        log "building tentaflow (profile $S3_GATES_PROFILE)"
+        if ! cargo build -p tentaflow --profile "$S3_GATES_PROFILE" -j "${S3_GATES_JOBS:-4}" \
+            >"$LOG_DIR/build.log" 2>&1; then
+            record "s3: build tentaflow" FAIL
+            tail -n 30 "$LOG_DIR/build.log"
+            return 1
+        fi
+        local target="${CARGO_TARGET_DIR:-$ROOT/target}"
+        bin="$target/$S3_GATES_PROFILE/tentaflow"
+    fi
+    make_certs || { record "s3: certificates" FAIL; return 1; }
+    local home="$LOG_DIR/tf-home" vol="${S3_VOLUME:-$LOG_DIR/vol}"
+    [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
+    rm -rf "$home" "$vol" && mkdir -p "$home" "$vol"
+    log "starting tentaflow (home $home, API port $S3_TF_API_PORT)"
+    (cd "$home" && HOME="$home" RUST_LOG="${RUST_LOG:-info}" exec "$bin" --home "$home" \
+        --config "$home/config.toml" --port "$S3_TF_API_PORT" --no-mesh) >"$LOG_DIR/server.log" 2>&1 &
+    SERVER_PID=$!
+    if ! python3 "$GATES/tentaflow_provision.py" --api "127.0.0.1:$S3_TF_API_PORT" \
+        --env-out "$LOG_DIR/keys.env" --volume "$vol" --bind "$S3_HOST:$S3_PORT" \
+        --plain-bind "$S3_HOST:$S3_PLAIN_PORT" --cert "$TFS3_WORK/certs/server.pem" \
+        --key "$TFS3_WORK/certs/server.key" --durability "$S3_DURABILITY" --region "$S3_REGION" \
+        >"$LOG_DIR/provision.log" 2>&1; then
+        record "s3: tentaflow instance, buckets and keys through the API" FAIL
+        tail -n 30 "$LOG_DIR/provision.log"
+        tail -n 30 "$LOG_DIR/server.log"
+        return 1
+    fi
+    set -a
+    # shellcheck disable=SC1091
+    source "$LOG_DIR/keys.env"
+    set +a
+    export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"
+    export S3_ENDPOINT_PLAIN="http://$S3_HOST:$S3_PLAIN_PORT"
+    if ! wait_port "$S3_ENDPOINT" || ! wait_port "$S3_ENDPOINT_PLAIN"; then
+        record "s3: tentaflow S3 listeners" FAIL
+        tail -n 30 "$LOG_DIR/server.log"
+        return 1
+    fi
+}
+
 start_server() {
     case "$S3_SERVER" in
         devserver) start_devserver ;;
-        tentaflow)
-            # After S3-2: build `tentaflow`, start it with a scratch data dir,
-            # create the S3 instance on S3_HOST:S3_PORT, buckets and service
-            # keys through the API, export the same S3_* variables.
-            record "s3: server mode tentaflow (needs the core integration)" "BLOCKED S3-2"
-            HARD_BLOCKED=1
-            return 1
-            ;;
+        tentaflow) start_tentaflow ;;
         external)
             : "${S3_ENDPOINT:?S3_SERVER=external needs S3_ENDPOINT}"
             : "${S3_KEYS_FILE:?S3_SERVER=external needs S3_KEYS_FILE}"
@@ -311,6 +359,14 @@ judge_stage() {
             record "$sid ($rest)" "BLOCKED ${rest%% *}"
             blocked=$((blocked + 1))
             continue
+        fi
+        if [[ "$sstatus" == "ONLY" ]]; then
+            local servers="${rest%% *}"
+            if [[ ",$servers," != *",$S3_SERVER,"* ]]; then
+                record "$sid (S3_SERVER=$servers only: ${rest#* })" "BLOCKED $S3_SERVER"
+                blocked=$((blocked + 1))
+                continue
+            fi
         fi
         got="$(grep -E "^RESULT $sid( |$)" "$LOG_DIR/results.txt" 2>/dev/null | tail -n 1)"
         if [[ -z "$got" ]]; then
