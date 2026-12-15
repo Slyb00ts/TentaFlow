@@ -185,7 +185,7 @@ export function uncheckedBlockers(blockers) {
   return (blockers || []).filter((b) => b.reason === 'unchecked');
 }
 
-const BLOCKER_REASONS = new Set(['lacks_bridge_support', 'not_answering', 'unchecked', 'membership_unknown']);
+const BLOCKER_REASONS = new Set(['lacks_bridge_support', 'lacks_message_log_support', 'not_answering', 'unchecked', 'membership_unknown']);
 
 /** One line for a blocker: "Serwer B ma starszą wersję…"; `nodeName(id)` names a node the server only gave an id. */
 export function blockerLine(blocker, nodeName = (id) => id) {
@@ -1546,7 +1546,7 @@ export const newerPoints = (points, lastX) => points.filter((p) => p.x > lastX);
 // ---------------------------------------------------------------------------
 
 export const TEST_STEPS = ['config', 'driver', 'address', 'tls', 'connect', 'places'];
-const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'queue_locked']);
+const TEST_CODES = new Set(['ok', 'skipped', 'config_invalid', 'driver_unavailable', 'address_unresolved', 'address_not_allowed', 'tls_invalid', 'auth_refused', 'connect_failed', 'place_missing', 'place_refused', 'place_maintenance_refused', 'queue_locked']);
 const TEST_HINTS = new Set(['fix_configuration', 'driver_unavailable', 'fix_hosts', 'check_address', 'check_certificates', 'check_login', 'check_server', 'check_places', 'check_rights']);
 
 /** Splits a step's `key=value` facts. */

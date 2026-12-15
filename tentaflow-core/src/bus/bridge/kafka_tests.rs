@@ -2711,6 +2711,7 @@ mod connection {
             correlation_id: None,
             msg_id: "n/t/0/1".to_string(),
             prebuilt: None,
+            record: None,
         }
     }
 
@@ -3177,6 +3178,7 @@ mod out_routes {
             correlation_id: None,
             msg_id: format!("n/t/0/{value}"),
             prebuilt: None,
+            record: None,
         }
     }
 

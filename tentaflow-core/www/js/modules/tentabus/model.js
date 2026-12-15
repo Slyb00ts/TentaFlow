@@ -124,7 +124,7 @@ export function busHealth(nodes, replicaLags) {
  * The partitions a node's load is counted over, from the per-topic replica
  * snapshots (`[{ topic, partitions, dlqPartitions? }]`): the reader's topics
  * and the `__dlq.` topic that goes with each, the planner's own rule. The
- * broker's other `__*` topics (`__bus.metrics`) are never part of it.
+ * broker's other `__*` topics (`__bus.*`) are never part of it.
  */
 export function loadPartitions(perTopic) {
   return (perTopic || [])

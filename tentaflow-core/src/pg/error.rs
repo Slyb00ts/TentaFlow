@@ -13,7 +13,9 @@
 //              missing database, table or privilege, a bad statement, a row
 //              the server cannot take (class 22, 23, 54000: route scope)
 //   Transient  network, timeout, server shutdown or overload, a read-only
-//              server (25006, a failover that has not finished)
+//              server (25006, a failover that has not finished), a lock that
+//              was not got in time (55P03), a row of a day without a
+//              partition (23514 with no constraint: `partition_missing`)
 // =============================================================================
 
 use std::error::Error as _;
@@ -26,6 +28,12 @@ use crate::bus::bridge::net::{classify_io, classify_rustls, NetFault};
 /// The failure of a connection or of a statement.
 pub fn map_error(error: &tokio_postgres::Error) -> DriverError {
     if let Some(db) = error.as_db_error() {
+        // A row of a day no partition covers is a CHECK violation of the table
+        // itself: it names no constraint (a CHECK of the table does), and it
+        // is the table that is not ready, not the row that is bad.
+        if db.code() == &SqlState::CHECK_VIOLATION && db.constraint().is_none() {
+            return partition_missing();
+        }
         return map_sqlstate(db.code());
     }
     let text = chain_text(error);
@@ -71,6 +79,13 @@ pub fn map_sqlstate(state: &SqlState) -> DriverError {
     }
     if state == &SqlState::QUERY_CANCELED {
         return map_fault(NetFault::Timeout);
+    }
+    if state == &SqlState::LOCK_NOT_AVAILABLE {
+        return DriverError::transient(
+            "lock_timeout",
+            "a statement waited too long for a lock (SQLSTATE 55P03)",
+        )
+        .for_route();
     }
     if state == &SqlState::INVALID_CATALOG_NAME {
         return DriverError::config("database_missing", "the database does not exist");
@@ -121,6 +136,17 @@ pub fn map_sqlstate(state: &SqlState) -> DriverError {
             format!("the server reported an error (SQLSTATE {code})"),
         ),
     }
+}
+
+/// No partition covers a row (SQLSTATE 23514 without a constraint name): the
+/// table waits for a partition of that day, so the batch is neither split nor
+/// refused; it is tried again (and the maintenance makes the partition).
+fn partition_missing() -> DriverError {
+    DriverError::transient(
+        "partition_missing",
+        "no partition of the table covers the day of a row (SQLSTATE 23514)",
+    )
+    .for_route()
 }
 
 fn read_only() -> DriverError {

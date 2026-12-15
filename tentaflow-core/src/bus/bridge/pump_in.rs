@@ -527,9 +527,16 @@ pub async fn run(env: PumpEnv) {
         }
         drop(route_guard);
         if let Some((started, msgs, bytes)) = metered {
-            for message in &batch.messages {
-                traffic_cell.record_size(message.payload.len() as u64);
+            // What the topic took (the messages written, resolved in this
+            // pass), and a call that left messages unresolved or could not
+            // acknowledge them is a failed one.
+            let mut sizes = traffic::SizeTally::new();
+            for (message, taken) in batch.messages[..resolved_count].iter().zip(&walk.taken) {
+                if *taken {
+                    sizes.add(message.payload.len() as u64);
+                }
             }
+            traffic_cell.record_sizes(&sizes);
             traffic_cell.record_call(
                 env.stats.msgs.load(Ordering::Relaxed).saturating_sub(msgs),
                 env.stats
@@ -537,7 +544,7 @@ pub async fn run(env: PumpEnv) {
                     .load(Ordering::Relaxed)
                     .saturating_sub(bytes),
                 Some(traffic::elapsed_us(started)),
-                ack_failed,
+                ack_failed || resolved_count < batch.messages.len(),
             );
         }
         env.stats
@@ -598,6 +605,9 @@ fn runs(resolved: &[Resolved], messages: &[InMessage]) -> Vec<(Resolved, Vec<Ack
 /// never resolved.
 struct Walk {
     resolved: Vec<Resolved>,
+    /// Per resolved message: whether the topic took it in this pass (a loop, a
+    /// drop and a dead letter are resolved without being taken).
+    taken: Vec<bool>,
 }
 
 enum Planned {
@@ -628,12 +638,14 @@ async fn resolve_in_order(
         RejectChoice::Drop => RejectMode::Drop,
     };
     let mut resolved: Vec<Resolved> = Vec::with_capacity(plan.len());
+    let mut taken: Vec<bool> = Vec::with_capacity(plan.len());
     let mut i = 0;
     while i < plan.len() {
         match &plan[i] {
             Planned::Loop => {
                 env.stats.loop_dropped.fetch_add(1, Ordering::Relaxed);
                 resolved.push(Resolved::Ack);
+                taken.push(false);
                 i += 1;
             }
             // Written by a run that has ended the walk of the batch already.
@@ -644,6 +656,7 @@ async fn resolve_in_order(
                     env.stats
                         .record_error("payload_too_large", reason, env.now_ms());
                     resolved.push(Resolved::Ack);
+                    taken.push(false);
                     i += 1;
                     continue;
                 }
@@ -653,6 +666,7 @@ async fn resolve_in_order(
                         env.stats
                             .record_error("payload_too_large", reason, env.now_ms());
                         resolved.push(Resolved::Reject);
+                        taken.push(false);
                         i += 1;
                     }
                     _ => {
@@ -667,6 +681,7 @@ async fn resolve_in_order(
                     Some(Ok(())) => {
                         env.stats.note_rejection("mapping", reason, env.now_ms());
                         resolved.push(Resolved::Reject);
+                        taken.push(false);
                         i += 1;
                     }
                     _ => {
@@ -681,7 +696,7 @@ async fn resolve_in_order(
                     .iter()
                     .position(|p| !matches!(p, Planned::Publish(_)))
                     .map_or(plan.len(), |n| i + n);
-                let (prefix, stopped) = write_run(
+                let (prefix, prefix_taken, stopped) = write_run(
                     env,
                     driver,
                     route,
@@ -693,6 +708,7 @@ async fn resolve_in_order(
                 )
                 .await;
                 resolved.extend(prefix);
+                taken.extend(prefix_taken);
                 if stopped {
                     break;
                 }
@@ -700,7 +716,7 @@ async fn resolve_in_order(
             }
         }
     }
-    Walk { resolved }
+    Walk { resolved, taken }
 }
 
 /// The messages of `range` as lanes: one lane per producer of the source
@@ -775,7 +791,7 @@ async fn write_run(
     written: &mut [bool],
     range: std::ops::Range<usize>,
     mode: RejectMode,
-) -> (Vec<Resolved>, bool) {
+) -> (Vec<Resolved>, Vec<bool>, bool) {
     let topic = env.route.topic.as_str();
     let (start, end) = (range.start, range.end);
     let sizes: Vec<u64> = range
@@ -949,7 +965,8 @@ async fn write_run(
         env.stats.clear_error_if(ErrorScope::Route);
     }
     late.show(env);
-    (prefix, stopped)
+    let taken = accepted_at[..prefix.len()].to_vec();
+    (prefix, taken, stopped)
 }
 
 /// Faults found while a range was settled, shown once it is: a run that was

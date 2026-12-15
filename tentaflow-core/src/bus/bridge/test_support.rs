@@ -469,6 +469,7 @@ impl Fixture {
                 external: route.external.clone(),
                 mapping: RouteMapping::parse(&route.mapping, &route.loop_guard, &route.on_reject)
                     .expect("mapping"),
+                journal: None,
             },
             limits: PumpLimits::default(),
         }
@@ -514,6 +515,28 @@ impl Fixture {
                 seq: None,
             })
             .collect();
+        sync(|| {
+            self.svc
+                .publish(
+                    &admin_ctx(),
+                    topic,
+                    PublishBatch {
+                        partition,
+                        producer: None,
+                        records,
+                    },
+                )
+                .expect("publish")
+        });
+    }
+
+    /// `publish` of records the test built itself (a key, headers).
+    pub fn publish_records(
+        &self,
+        topic: &str,
+        partition: Option<u32>,
+        records: Vec<PublishRecord>,
+    ) {
         sync(|| {
             self.svc
                 .publish(

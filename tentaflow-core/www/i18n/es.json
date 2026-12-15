@@ -19894,6 +19894,7 @@
     },
     "blocker": {
       "lacks_bridge_support": "{node} ejecuta una versión anterior sin compatibilidad con puentes.",
+      "lacks_message_log_support": "{node} ejecuta una versión anterior sin compatibilidad con el diario de mensajes.",
       "membership_unknown": "Aún no se sabe qué nodos pertenecen a esta instancia.",
       "not_answering": "{node} no responde.",
       "unchecked": "{node} aún no se ha comprobado.",
@@ -20977,6 +20978,7 @@
         "connect_failed": "No se pudo conectar.",
         "driver_unavailable": "Este nodo no admite este tipo de puente.",
         "ok": "OK.",
+        "place_maintenance_refused": "El rol de la base de datos no puede mantener las particiones del diario: necesita CREATE en el esquema y ser propietario de la tabla.",
         "place_missing": "Falta un destino de ruta en el otro sistema.",
         "place_refused": "El servidor no permite un destino de ruta.",
         "queue_locked": "Otra conexión tiene la cola en exclusiva.",

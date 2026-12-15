@@ -126,11 +126,13 @@ impl<S: Scale> Histogram<S> {
     }
 
     pub fn add(&mut self, value: u64) {
-        self.counts[S::bucket(value)] += 1;
+        let slot = &mut self.counts[S::bucket(value)];
+        *slot = slot.saturating_add(1);
     }
 
     pub(super) fn add_count(&mut self, bucket: usize, count: u64) {
-        self.counts[bucket] += count;
+        let slot = &mut self.counts[bucket];
+        *slot = slot.saturating_add(count);
     }
 
     pub fn count_in(&self, bucket: usize) -> u64 {
@@ -138,12 +140,12 @@ impl<S: Scale> Histogram<S> {
     }
 
     pub fn total(&self) -> u64 {
-        self.counts.iter().sum()
+        self.counts.iter().fold(0, |sum, n| sum.saturating_add(*n))
     }
 
     pub fn merge(&mut self, other: &Self) {
         for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
-            *mine += theirs;
+            *mine = mine.saturating_add(*theirs);
         }
     }
 
@@ -158,7 +160,7 @@ impl<S: Scale> Histogram<S> {
         let rank = ((q.clamp(0.0, 1.0) * total as f64).ceil() as u64).max(1);
         let mut seen = 0u64;
         for (index, count) in self.counts.iter().enumerate() {
-            seen += count;
+            seen = seen.saturating_add(*count);
             if seen >= rank {
                 return S::representative(index);
             }
@@ -197,8 +199,10 @@ impl<S: Scale> Histogram<S> {
             }
             pairs.push((index as usize, count));
         }
+        // A damaged blob may name a bucket twice or carry huge counts: sums
+        // saturate, so reading one can neither panic nor wrap.
         for (index, count) in pairs {
-            self.counts[index] += count;
+            self.add_count(index, count);
         }
         Ok(())
     }
@@ -306,5 +310,28 @@ mod tests {
             sizes.encode(),
             vec![0x00, 0x01, 0x01, 0x01, 0x02, 0x01, 0x15, 0x01, 0x20, 0x01]
         );
+    }
+
+    /// A blob read from a file or a peer may be damaged: it must be refused or
+    /// saturate, never panic (debug) or wrap (release).
+    #[test]
+    fn damaged_blob_neither_panics_nor_wraps() {
+        let mut max = Vec::new();
+        put_varint(&mut max, 5);
+        put_varint(&mut max, u64::MAX);
+        let mut doubled = max.clone();
+        doubled.extend_from_slice(&max);
+        let hist = DurHist::decode(&doubled).unwrap();
+        assert_eq!(hist.count_in(5), u64::MAX);
+        assert_eq!(hist.total(), u64::MAX);
+
+        let mut kept = DurHist::new();
+        kept.add(5);
+        assert_eq!(
+            kept.merge_blob(&[0x05, 0x80]),
+            Err(BlobError::Truncated),
+            "a blob that ends inside a varint is refused"
+        );
+        assert_eq!(kept.total(), 1, "and adds nothing");
     }
 }

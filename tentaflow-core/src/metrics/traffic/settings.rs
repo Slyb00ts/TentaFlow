@@ -3,10 +3,14 @@
 // Three rows of the `settings` table, all on the fleet-wide allowlist
 // (`repository::SHARED_SETTING_KEYS`), so one edit reaches every node through the
 // Sync Ledger and each node's dump loop re-reads them every round. `stats.enabled`
-// (the recording switch, read by the bus ticker) is on the same allowlist.
+// (the recording switch) is on the same allowlist and is applied by the same loop
+// (`service`), so it works on a node that runs no TentaBus instance too.
 
 use crate::db::{repository, DbPool};
 
+/// The recording switch: `on`/`off`, `1`/`0`, `true`/`false`. Absent or
+/// unreadable means on: it only ever turns recording off on purpose.
+pub const ENABLED_KEY: &str = "stats.enabled";
 /// `sqlite` (default) or `postgres`.
 pub const STORAGE_KEY: &str = "stats.storage";
 /// Hours the per-minute rows are kept.
@@ -94,6 +98,24 @@ impl TrafficSettings {
                 defaults.minute_retention_hours,
             ),
             hour_retention_days: number(hour, &HOUR_RETENTION_DAYS, defaults.hour_retention_days),
+        }
+    }
+
+    /// The recording switch as stored: `None` when the row is absent or not a
+    /// switch, which leaves recording on.
+    pub fn enabled_from_raw(raw: Option<&str>) -> Option<bool> {
+        match raw?.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" => Some(true),
+            "0" | "false" | "off" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Reads the recording switch. An unreadable table keeps what is set.
+    pub fn load_enabled(pool: &DbPool) -> Option<bool> {
+        match repository::get_setting(pool, ENABLED_KEY) {
+            Ok(raw) => Some(Self::enabled_from_raw(raw.as_deref()).unwrap_or(true)),
+            Err(_) => None,
         }
     }
 

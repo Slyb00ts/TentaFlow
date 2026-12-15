@@ -2195,7 +2195,16 @@ impl FlowDispatcher {
             meta.org_id
                 .as_deref()
                 .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
-            &format!("{flow_id}/{}", meta.origin.as_str()),
+            &traffic::subject(&[
+                flow_id,
+                // A run started from a node of another run is not the
+                // parent's trigger's run: the parent is counted on its own.
+                if meta.nested_in_run {
+                    "nested"
+                } else {
+                    meta.origin.as_str()
+                },
+            ]),
         );
         let started = std::time::Instant::now();
         match self.grant(flow_id, meta, origin, may_wait).await {

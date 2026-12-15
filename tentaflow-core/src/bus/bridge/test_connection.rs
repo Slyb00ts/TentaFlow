@@ -86,6 +86,13 @@ fn check_driver(config: &BridgeConfig) -> Result<(), ConfigFault> {
                 message: e.message,
             })
         }
+        super::model::BridgeKind::MessageLog => {
+            super::journal::validate_config(config).map_err(|e| ConfigFault::Driver {
+                field: e.field,
+                code: e.code,
+                message: e.message,
+            })
+        }
         #[cfg(any(target_os = "ios", target_os = "android"))]
         _ => Ok(()),
     }
@@ -258,124 +265,133 @@ async fn run_within(
         return steps;
     }
 
-    let started = Instant::now();
-    let hosts = match parse_hosts(&config.endpoint) {
-        Ok(hosts) => hosts,
-        Err(_) => {
-            steps.push(TestStep::failed(
-                STEP_ADDRESS,
-                started,
-                "config_invalid",
-                "fix_hosts",
-                String::new(),
-            ));
-            steps.extend(skipped_after(&steps));
-            return steps;
-        }
-    };
-    let mut resolved = Vec::with_capacity(hosts.len());
-    let mut address_count = 0usize;
-    for (host, port) in &hosts {
-        let lookup =
-            tokio::time::timeout(budget(), addr_guard::resolve_checked(host, *port, env)).await;
-        match lookup {
-            Ok(Ok(addrs)) => {
-                address_count += addrs.len();
-                resolved.push(ResolvedHost {
-                    host: host.clone(),
-                    addrs,
-                });
-            }
-            Ok(Err(addr_guard::AddrError::Unresolved)) => {
-                steps.push(TestStep::failed(
-                    STEP_ADDRESS,
-                    started,
-                    "address_unresolved",
-                    "check_address",
-                    format!("hosts={}", hosts.len()),
-                ));
-                steps.extend(skipped_after(&steps));
-                return steps;
-            }
-            Ok(Err(refused)) => {
-                // Loopback (an address or `localhost`) is the one refusal that
-                // is only about the environment: the screen says "Dev only".
-                let loopback = match &refused {
-                    addr_guard::AddrError::Forbidden(ip) => ip.is_loopback(),
-                    addr_guard::AddrError::ForbiddenName => true,
-                    addr_guard::AddrError::Unresolved => false,
-                };
-                let detail = if loopback && env != NodeEnvironment::Dev {
-                    format!("hosts={} reason=loopback_dev_only", hosts.len())
-                } else {
-                    format!("hosts={}", hosts.len())
-                };
-                steps.push(TestStep::failed(
-                    STEP_ADDRESS,
-                    started,
-                    "address_not_allowed",
-                    "check_address",
-                    detail,
-                ));
-                steps.extend(skipped_after(&steps));
-                return steps;
-            }
+    // A journal in a local file has no host to resolve and no TLS to build.
+    let (resolved, built) = if super::supervisor::journal_is_local(config) {
+        let started = Instant::now();
+        steps.push(TestStep::ok(STEP_ADDRESS, started, "local=1".to_string()));
+        steps.push(TestStep::ok(STEP_TLS, started, "mode=off".to_string()));
+        (Vec::new(), None)
+    } else {
+        let started = Instant::now();
+        let hosts = match parse_hosts(&config.endpoint) {
+            Ok(hosts) => hosts,
             Err(_) => {
                 steps.push(TestStep::failed(
                     STEP_ADDRESS,
                     started,
-                    "address_unresolved",
-                    "check_address",
-                    format!("hosts={} timeout=1", hosts.len()),
+                    "config_invalid",
+                    "fix_hosts",
+                    String::new(),
                 ));
                 steps.extend(skipped_after(&steps));
                 return steps;
             }
+        };
+        let mut resolved = Vec::with_capacity(hosts.len());
+        let mut address_count = 0usize;
+        for (host, port) in &hosts {
+            let lookup =
+                tokio::time::timeout(budget(), addr_guard::resolve_checked(host, *port, env)).await;
+            match lookup {
+                Ok(Ok(addrs)) => {
+                    address_count += addrs.len();
+                    resolved.push(ResolvedHost {
+                        host: host.clone(),
+                        addrs,
+                    });
+                }
+                Ok(Err(addr_guard::AddrError::Unresolved)) => {
+                    steps.push(TestStep::failed(
+                        STEP_ADDRESS,
+                        started,
+                        "address_unresolved",
+                        "check_address",
+                        format!("hosts={}", hosts.len()),
+                    ));
+                    steps.extend(skipped_after(&steps));
+                    return steps;
+                }
+                Ok(Err(refused)) => {
+                    // Loopback (an address or `localhost`) is the one refusal that
+                    // is only about the environment: the screen says "Dev only".
+                    let loopback = match &refused {
+                        addr_guard::AddrError::Forbidden(ip) => ip.is_loopback(),
+                        addr_guard::AddrError::ForbiddenName => true,
+                        addr_guard::AddrError::Unresolved => false,
+                    };
+                    let detail = if loopback && env != NodeEnvironment::Dev {
+                        format!("hosts={} reason=loopback_dev_only", hosts.len())
+                    } else {
+                        format!("hosts={}", hosts.len())
+                    };
+                    steps.push(TestStep::failed(
+                        STEP_ADDRESS,
+                        started,
+                        "address_not_allowed",
+                        "check_address",
+                        detail,
+                    ));
+                    steps.extend(skipped_after(&steps));
+                    return steps;
+                }
+                Err(_) => {
+                    steps.push(TestStep::failed(
+                        STEP_ADDRESS,
+                        started,
+                        "address_unresolved",
+                        "check_address",
+                        format!("hosts={} timeout=1", hosts.len()),
+                    ));
+                    steps.extend(skipped_after(&steps));
+                    return steps;
+                }
+            }
         }
-    }
-    steps.push(TestStep::ok(
-        STEP_ADDRESS,
-        started,
-        format!("hosts={} addresses={address_count}", hosts.len()),
-    ));
+        steps.push(TestStep::ok(
+            STEP_ADDRESS,
+            started,
+            format!("hosts={} addresses={address_count}", hosts.len()),
+        ));
 
-    let started = Instant::now();
-    // Reading the system trust store can take a while: not on a worker.
-    let tls_json = config.tls.clone();
-    let client_key = secrets
-        .get("client_key_pem")
-        .map(|key| BridgeSecret::new(key.expose().to_string()));
-    let built = tokio::task::spawn_blocking(move || {
-        TlsSettings::from_json(&tls_json)
-            .and_then(|settings| tls::build_client_config(&settings, client_key.as_ref()))
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Err(tls::TlsError::Invalid(
-            "the TLS setup did not finish".to_string(),
-        ))
-    });
-    let built = match built {
-        Ok(built) => built,
-        Err(_) => {
-            steps.push(TestStep::failed(
-                STEP_TLS,
-                started,
-                "tls_invalid",
-                "check_certificates",
-                String::new(),
-            ));
-            steps.extend(skipped_after(&steps));
-            return steps;
-        }
+        let started = Instant::now();
+        // Reading the system trust store can take a while: not on a worker.
+        let tls_json = config.tls.clone();
+        let client_key = secrets
+            .get("client_key_pem")
+            .map(|key| BridgeSecret::new(key.expose().to_string()));
+        let built = tokio::task::spawn_blocking(move || {
+            TlsSettings::from_json(&tls_json)
+                .and_then(|settings| tls::build_client_config(&settings, client_key.as_ref()))
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(tls::TlsError::Invalid(
+                "the TLS setup did not finish".to_string(),
+            ))
+        });
+        let built = match built {
+            Ok(built) => built,
+            Err(_) => {
+                steps.push(TestStep::failed(
+                    STEP_TLS,
+                    started,
+                    "tls_invalid",
+                    "check_certificates",
+                    String::new(),
+                ));
+                steps.extend(skipped_after(&steps));
+                return steps;
+            }
+        };
+        let detail = match &built {
+            None => "mode=off".to_string(),
+            Some(b) => b
+                .earliest_not_after_ms
+                .map_or_else(String::new, |ms| format!("not_after_ms={ms}")),
+        };
+        steps.push(TestStep::ok(STEP_TLS, started, detail));
+        (resolved, built)
     };
-    let detail = match &built {
-        None => "mode=off".to_string(),
-        Some(b) => b
-            .earliest_not_after_ms
-            .map_or_else(String::new, |ms| format!("not_after_ms={ms}")),
-    };
-    steps.push(TestStep::ok(STEP_TLS, started, detail));
 
     let started = Instant::now();
     let spec = DriverSpec {
@@ -566,8 +582,16 @@ fn places_step(
                     "exchange_not_found"
                     | "queue_not_found"
                     | "topic_not_found"
-                    | "partition_not_found" => ("place_missing", "check_places"),
-                    "topic_not_authorized" => ("place_refused", "check_rights"),
+                    | "partition_not_found"
+                    | "table_missing" => ("place_missing", "check_places"),
+                    "topic_not_authorized" | "permission_denied" => {
+                        ("place_refused", "check_rights")
+                    }
+                    // A journal whose login may write but not keep the
+                    // partitions (and so the retention) of its table.
+                    "maintenance_permission_denied" => {
+                        ("place_maintenance_refused", "check_rights")
+                    }
                     "queue_locked" => ("queue_locked", "check_places"),
                     "route_invalid" | "config_invalid" | "too_many_partitions" => {
                         ("config_invalid", "fix_configuration")

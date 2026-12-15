@@ -412,10 +412,13 @@ kafka_env() {
     export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
 }
 
-# PostgreSQL: the client tests of the journal (tests/bus_bridge_pg.rs). Only
-# the `tests` stage exists; chaos and perf come with the journal bridge (D2).
+# PostgreSQL: the client tests of the journal (tests/bus_bridge_pg.rs) and the
+# journal itself (tests/bus_bridge_pg_journal.rs); `chaos` cuts the server off
+# for 30 seconds (tests/bus_bridge_pg_chaos.rs). There is no `perf` stage yet.
 stage_postgres() {
     export TENTAFLOW_BRIDGE_TEST_PG_ADDR="127.0.0.1:${BRIDGE_PORT_PG:-19432}"
+    export TENTAFLOW_BRIDGE_TEST_PG_PROXY_ADDR="127.0.0.1:${BRIDGE_PORT_PG_PROXY:-19433}"
+    export TENTAFLOW_BRIDGE_TEST_TOXIPROXY_API="http://127.0.0.1:${BRIDGE_PORT_TOXIPROXY_API:-18474}"
     export TENTAFLOW_BRIDGE_TEST_PG_HOST="localhost"
     export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
     for stage in $BRIDGE_STAGES; do
@@ -427,9 +430,23 @@ stage_postgres() {
                 check_scenarios "bridge: postgres integration" \
                     "$LOG_DIR/bridge__postgres_integration__bus_bridge_pg_.log" \
                     "$ROOT/tentaflow-core/tests/bus_bridge_pg.rs" 0
+                run_stage "bridge: postgres journal (bus_bridge_pg_journal)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg_journal \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: postgres journal" \
+                    "$LOG_DIR/bridge__postgres_journal__bus_bridge_pg_journal_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg_journal.rs" 0
                 ;;
-            chaos | perf)
-                record "bridge: postgres $stage (not written yet: D2)" BLOCKED
+            chaos)
+                run_stage "bridge: postgres chaos (bus_bridge_pg_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres chaos" \
+                    "$LOG_DIR/bridge__postgres_chaos__bus_bridge_pg_chaos_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg_chaos.rs" 0
+                ;;
+            perf)
+                record "bridge: postgres $stage (not written yet)" BLOCKED
                 ;;
             *)
                 record "bridge: unknown stage '$stage'" FAIL

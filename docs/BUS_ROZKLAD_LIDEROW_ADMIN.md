@@ -392,7 +392,8 @@ Wszystkie wartości są odświeżane na miejscu co 10 s (odpytanie listy replik)
 - **Zapis wielopartycyjny** do kilku liderów może się udać częściowo (`PartialPublish`); „wszystko albo nic” między nodami nie jest wspierane.
 - **Opóźnienie zapisu spoza lidera** to dodatkowe przejście przez sieć; pomiaru nie wykonano (plan TB-04, ryzyko 4).
 - Znacznik rozkładu po aktualizacji jest lokalny dla noda (patrz wyżej).
-- Statystyki tempa (`msgs_in_per_sec`) liczy node, który przyjmuje zapis; po przekazywaniu tempo widać tylko na liderze (z planu; nie sprawdzono, czy UI sumuje je z kilku nodów).
+- Tempo (`msgs_in_per_sec`, `bytes_in_per_sec`) na kafelkach Przeglądu liczy lider partycji w chwili dopisania rekordu: tylko rekordy faktycznie zapisane (bez duplikatów i kwarantanny), niezależnie od tego, który node przyjął żądanie, i niezależnie od ustawienia `stats.enabled`. Node pokazuje więc tempo tematów, które prowadzi; UI nie sumuje tempa z kilku nodów (to zadanie statystyk klastra, TB-05 S3). Statystyki ruchu z konsoli (liczba wywołań, rozmiary, czasy) liczy natomiast node, który przyjął żądanie, i są one osobnym mechanizmem.
+- Dawny temat wewnętrzny `__bus.metrics` (zapis co sekundę, nikt go nie czytał) nie jest od TB-05 zapisywany. W klastrze, który działał wcześniej, może po nim zostać pusty temat; nie jest usuwany automatycznie, a operator może go usunąć jak każdy temat (prawo administratora tematu).
 - Dostarczenie wyłącznika `bus.leader_return:<instancja>` na drugi node nie zostało sprawdzone end-to-end.
 
 ## Uwagi o komunikatach błędów

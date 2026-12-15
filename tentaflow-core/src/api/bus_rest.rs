@@ -1504,28 +1504,27 @@ fn serve_consume<B>(
     // route, so a lost reply just means the same records come back
     // (at-least-once). A caller that needs exactly-once should consume through
     // the mesh/addon path instead.
-    let pull_started = std::time::Instant::now();
-    let consumed = tokio::task::block_in_place(|| {
-        svc.consume_once_with(
-            &ctx,
-            &group,
-            topic,
-            max_bytes,
-            max_records as usize,
-            max_wait_ms,
-            commit,
-        )
+    let (consumed, work_us) = tokio::task::block_in_place(|| {
+        crate::metrics::traffic::measure_pull(|| {
+            svc.consume_once_with(
+                &ctx,
+                &group,
+                topic,
+                max_bytes,
+                max_records as usize,
+                max_wait_ms,
+                commit,
+            )
+        })
     });
     crate::metrics::traffic::record_pull(
         ctx.instance_id.as_str(),
         &ctx.org_id,
-        topic,
+        Some(topic),
         &group,
-        pull_started,
-        max_wait_ms > 0,
+        work_us,
         consumed
             .as_ref()
-            .ok()
             .map(|records| records.iter().map(|r| r.payload.len() as u64)),
     );
     let records = match consumed {

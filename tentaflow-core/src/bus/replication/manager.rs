@@ -6253,6 +6253,15 @@ impl ReplicationCoordinator for ReplicationManager {
     }
 
     fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
+        self.node_feature_support(nodes, probe_within, frames::BUS_FEATURE_BRIDGES)
+    }
+
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
         // The probe is the forwarding one: its answer carries every feature
         // bit and is remembered in `peer_features`, which is what is read here.
         let answers = self.node_forwarding(nodes, probe_within);
@@ -6267,7 +6276,7 @@ impl ReplicationCoordinator for ReplicationManager {
                     } else if self
                         .peer_features
                         .get(node)
-                        .is_some_and(|features| *features & frames::BUS_FEATURE_BRIDGES != 0)
+                        .is_some_and(|features| *features & feature != 0)
                     {
                         NodeForwarding::Capable
                     } else {

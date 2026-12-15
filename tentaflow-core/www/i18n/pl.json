@@ -19894,6 +19894,7 @@
     },
     "blocker": {
       "lacks_bridge_support": "{node} ma starszą wersję aplikacji bez obsługi mostków.",
+      "lacks_message_log_support": "{node} ma starszą wersję aplikacji bez obsługi dziennika komunikatów.",
       "membership_unknown": "Nie wiadomo jeszcze, które nody należą do tej instancji.",
       "not_answering": "{node} nie odpowiada.",
       "unchecked": "{node} nie został jeszcze sprawdzony.",
@@ -20977,6 +20978,7 @@
         "connect_failed": "Nie udało się połączyć.",
         "driver_unavailable": "Ten node nie obsługuje tego rodzaju mostka.",
         "ok": "W porządku.",
+        "place_maintenance_refused": "Rola bazy nie może utrzymywać partycji dziennika: potrzebuje prawa CREATE na schemacie i własności tabeli.",
         "place_missing": "Brakuje miejsca trasy w drugim systemie.",
         "place_refused": "Serwer nie pozwala na miejsce trasy.",
         "queue_locked": "Kolejkę trzyma na wyłączność inne połączenie.",

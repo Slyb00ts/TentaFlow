@@ -422,6 +422,63 @@ fn map_consume_error(e: &BusServiceError) -> AbiError {
     }
 }
 
+/// Counts one fetch of an addon's consumer, split by the topic of each record:
+/// a consumer may follow several topics, and a statistics key names one. A
+/// fetch that returned nothing, or failed, is counted under the topic when the
+/// consumer follows just one, and under `__other` when it follows several.
+fn record_pull_by_topic(
+    instance_id: &str,
+    org_id: &str,
+    group: &str,
+    topics: &[String],
+    work_us: Option<u64>,
+    fetched: &Result<crate::bus::FetchedBatch, crate::bus::BusServiceError>,
+) {
+    use crate::metrics::traffic::record_pull;
+    let only = match topics {
+        [only] => Some(only.as_str()),
+        _ => None,
+    };
+    match fetched {
+        Ok(batch) if !batch.records.is_empty() => {
+            let mut sizes: Vec<(&str, Vec<u64>)> = Vec::new();
+            for record in &batch.records {
+                let len = record.payload.len() as u64;
+                match sizes.iter_mut().find(|(topic, _)| *topic == record.topic) {
+                    Some((_, lens)) => lens.push(len),
+                    None => sizes.push((record.topic.as_str(), vec![len])),
+                }
+            }
+            for (topic, lens) in sizes {
+                record_pull(
+                    instance_id,
+                    org_id,
+                    Some(topic),
+                    group,
+                    work_us,
+                    Ok::<_, &crate::bus::BusServiceError>(lens.into_iter()),
+                );
+            }
+        }
+        Ok(_) => record_pull(
+            instance_id,
+            org_id,
+            only,
+            group,
+            work_us,
+            Ok::<_, &crate::bus::BusServiceError>(std::iter::empty()),
+        ),
+        Err(e) => record_pull(
+            instance_id,
+            org_id,
+            only,
+            group,
+            work_us,
+            Err::<std::iter::Empty<u64>, _>(e),
+        ),
+    }
+}
+
 fn consumer_id_valid(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("busc_") {
         rest.len() == 36
@@ -851,21 +908,17 @@ pub fn bus_consume_next_v1(
         .saturating_mul(CONSUME_RECORD_BYTE_ESTIMATE)
         .min(PayloadKind::BusBatch.max_bytes());
 
-    let pull_started = Instant::now();
     let fetched = tokio::task::block_in_place(|| {
         let guard = handle_arc.blocking_lock();
-        let fetched = guard.fetch(max_bytes, max_wait_ms);
-        crate::metrics::traffic::record_pull(
+        let (fetched, work_us) =
+            crate::metrics::traffic::measure_pull(|| guard.fetch(max_bytes, max_wait_ms));
+        record_pull_by_topic(
             &instance_id,
             &guard.org_id,
-            &topics.join(","),
             &guard.group,
-            pull_started,
-            max_wait_ms > 0,
-            fetched
-                .as_ref()
-                .ok()
-                .map(|batch| batch.records.iter().map(|r| r.payload.len() as u64)),
+            &topics,
+            work_us,
+            &fetched,
         );
         fetched
     });

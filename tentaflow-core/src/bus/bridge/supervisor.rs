@@ -247,6 +247,17 @@ fn login_needs_password(auth: &serde_json::Map<String, serde_json::Value>) -> bo
     }
 }
 
+/// Whether `cfg` is a message journal that writes to a file of this node (no
+/// host to connect to).
+pub(crate) fn journal_is_local(cfg: &BridgeConfig) -> bool {
+    cfg.kind == BridgeKind::MessageLog
+        && cfg
+            .endpoint
+            .get("backend")
+            .and_then(serde_json::Value::as_str)
+            == Some(super::journal::BACKEND_SQLITE)
+}
+
 /// Every out pump's group starts with this (`pump::out_group`).
 pub(crate) const OUT_GROUP_PREFIX: &str = "k:";
 
@@ -1025,7 +1036,12 @@ impl BridgeSupervisor {
         row: &DbBusBridge,
         cfg: &BridgeConfig,
     ) -> Result<(Arc<SharedConnection>, Option<i64>), String> {
-        let hosts = parse_hosts(&cfg.endpoint)?;
+        // A journal that writes to a file of this node connects to no host.
+        let hosts = if journal_is_local(cfg) {
+            Vec::new()
+        } else {
+            parse_hosts(&cfg.endpoint)?
+        };
         let mut secrets: BTreeMap<String, BridgeSecret> = BTreeMap::new();
         if let Some(cipher) = &self.cipher {
             for name in SECRET_NAMES {
@@ -1222,7 +1238,11 @@ impl BridgeSupervisor {
         else {
             return;
         };
-        let limits = PumpLimits::from_json(cfg.limits.as_ref());
+        let limits = if cfg.kind == BridgeKind::MessageLog {
+            super::journal::pump_limits(cfg.limits.as_ref())
+        } else {
+            PumpLimits::from_json(cfg.limits.as_ref())
+        };
         let identity = WireIdentity::new(&row.instance_id, &row.bridge_id);
         let Ok(instance_id) = BusInstanceId::parse(&row.instance_id) else {
             return;
@@ -1322,6 +1342,8 @@ impl BridgeSupervisor {
                             // the creation of its bridge, not at the end of
                             // a topic that may hold what it was retrying.
                             created_at_ms: route.created_at_ms.or(Some(row.created_at_ms)),
+                            journal: (cfg.kind == BridgeKind::MessageLog)
+                                .then(|| super::journal::JournalRoute::of_route(&route.external)),
                         },
                         direction: route.direction,
                     },
