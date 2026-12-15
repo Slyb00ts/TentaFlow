@@ -51,6 +51,21 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Error::IncompleteBody => (C::IncompleteBody, None),
         Error::ConditionalRequestConflict(m) => (C::ConditionalRequestConflict, Some(m)),
         Error::AccessDenied(m) => (C::AccessDenied, Some(m)),
+        Error::NoSuchVersion => (C::NoSuchVersion, None),
+        Error::DeleteMarker {
+            version_id,
+            by_version,
+        } => return delete_marker(&version_id, by_version),
+        Error::InvalidBucketState(m) => (C::InvalidBucketState, Some(m)),
+        Error::NoSuchObjectLockConfiguration(m) => (C::NoSuchObjectLockConfiguration, Some(m)),
+        Error::InvalidRetentionPeriod(m) => {
+            let mut e = S3Error::with_message(C::Custom("InvalidRetentionPeriod".into()), m);
+            e.set_status_code(http::StatusCode::BAD_REQUEST);
+            return e;
+        }
+        Error::MalformedXml(m) => (C::MalformedXML, Some(m)),
+        Error::InvalidTag(m) => (C::InvalidTag, Some(m)),
+        Error::NoSuchTagSet => (C::NoSuchTagSet, Some("The TagSet does not exist".into())),
         Error::NotImplemented(m) => (C::NotImplemented, Some(m)),
         Error::BodyStream(src) => return body_error(src),
         Error::Stopped => (C::ServiceUnavailable, None),
@@ -63,6 +78,31 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Some(m) => S3Error::with_message(code, m),
         None => S3Error::new(code),
     }
+}
+
+/// A delete marker answers 404 NoSuchKey, or 405 MethodNotAllowed when the
+/// request named it, with `x-amz-delete-marker` and its version id (as AWS).
+fn delete_marker(version_id: &str, by_version: bool) -> S3Error {
+    let mut e = if by_version {
+        let mut e = S3Error::with_message(
+            S3ErrorCode::MethodNotAllowed,
+            "The specified method is not allowed against this resource.",
+        );
+        e.set_status_code(http::StatusCode::METHOD_NOT_ALLOWED);
+        e
+    } else {
+        S3Error::new(S3ErrorCode::NoSuchKey)
+    };
+    let mut h = http::HeaderMap::new();
+    h.insert(
+        "x-amz-delete-marker",
+        http::HeaderValue::from_static("true"),
+    );
+    if let Ok(v) = http::HeaderValue::from_str(version_id) {
+        h.insert("x-amz-version-id", v);
+    }
+    e.set_headers(h);
+    e
 }
 
 /// 304 must still carry the validators (RFC 9110 15.4.5).

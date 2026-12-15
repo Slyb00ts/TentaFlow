@@ -19,7 +19,8 @@
 // Secrets leave only in `KeyCreateResponse` and `KeyRotateResponse`, both
 // marked sensitive in `dispatch/mod.rs` so frame tracing never prints them.
 // Audit: `s3.instance.settings`, `s3.bucket.create/delete`, `s3.key.create/
-// rotate/disable/enable/delete`, `s3.acl.set/clear`.
+// rotate/disable/enable/delete`, `s3.acl.set/clear`, `s3.bucket.archive`
+// (bucket archive mark: `s3.admin`).
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{S3AclGrant, S3BucketInfo, S3Payload};
@@ -105,6 +106,7 @@ fn bucket_info(b: &repo::DbS3Bucket, stats: Option<(u64, u64)>) -> S3BucketInfo 
         created_at_ms: b.created_at,
         objects: stats.map(|s| s.0),
         bytes: stats.map(|s| s.1),
+        compliance_archive: b.compliance_archive,
     }
 }
 
@@ -264,7 +266,8 @@ fn bucket_create(
         owner_id,
         display_name: String::new(),
     };
-    let record = block_on(run.engine.create_bucket(name, &principal))?.map_err(engine_err)?;
+    let record =
+        block_on(run.engine.create_bucket(name, &principal, false))?.map_err(engine_err)?;
     let row = repo::s3_bucket_get(&ctx.state.db, instance_id, &record.name)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::internal("bucket row missing after create"))?;
@@ -594,6 +597,61 @@ fn acl_clear(
     })
 }
 
+/// Plan decision P4: only an administrator of the instance marks a bucket as
+/// an archive without personal data (COMPLIANCE allowed). The engine asks the
+/// registry on every COMPLIANCE request, so the mark acts at once on every
+/// node that has the row.
+fn bucket_set_archive(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    archive: bool,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    // The bucket database is authoritative for the default retention; the
+    // core row only mirrors it (a failed mirror update must not let the mark
+    // go while a COMPLIANCE default stays).
+    if !archive {
+        if let Some(run) = app::running(instance_id) {
+            match block_on(run.engine.bucket_config(bucket))? {
+                Ok(cfg)
+                    if cfg.default_retention.is_some_and(|d| {
+                        d.mode == tentaflow_s3::store::lock::LockMode::Compliance
+                    }) =>
+                {
+                    return Err(default_is_compliance());
+                }
+                Ok(_) | Err(tentaflow_s3::Error::NoSuchBucket) => {}
+                Err(e) => return Err(engine_err(e)),
+            }
+        }
+    }
+    let out = repo::s3_bucket_set_archive(
+        &ctx.state.db,
+        instance_id,
+        bucket,
+        archive,
+        Some(user_id(ctx)?),
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
+    match out {
+        repo::ArchiveSet::Done(row) => Ok(S3Payload::BucketSetArchiveResponse {
+            instance_id: instance_id.to_string(),
+            bucket: bucket_info(&row, None),
+        }),
+        repo::ArchiveSet::NoSuchBucket => Err(ProtocolError::not_found("no such bucket")),
+        repo::ArchiveSet::DefaultIsCompliance => Err(default_is_compliance()),
+    }
+}
+
+fn default_is_compliance() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::Conflict,
+        "the bucket's default retention is COMPLIANCE; change it before clearing the archive mark",
+    )
+}
+
 #[handler(variant = "S3Body", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -649,6 +707,11 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             subject_id,
             action,
         } => acl_clear(ctx, instance_id, bucket, subject_type, subject_id, action)?,
+        P::BucketSetArchiveRequest {
+            instance_id,
+            bucket,
+            archive,
+        } => bucket_set_archive(ctx, instance_id, bucket, *archive)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -662,7 +725,8 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::KeyDeleteResponse { .. }
         | P::AclListResponse { .. }
         | P::AclSetResponse { .. }
-        | P::AclClearResponse { .. } => {
+        | P::AclClearResponse { .. }
+        | P::BucketSetArchiveResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -718,3 +782,7 @@ s3_handler_entry!("S3KeyDeleteRequest", "tentaflow_ws_handler_s3_key_delete");
 s3_handler_entry!("S3AclListRequest", "tentaflow_ws_handler_s3_acl_list");
 s3_handler_entry!("S3AclSetRequest", "tentaflow_ws_handler_s3_acl_set");
 s3_handler_entry!("S3AclClearRequest", "tentaflow_ws_handler_s3_acl_clear");
+s3_handler_entry!(
+    "S3BucketSetArchiveRequest",
+    "tentaflow_ws_handler_s3_bucket_set_archive"
+);

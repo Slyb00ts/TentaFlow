@@ -32,6 +32,9 @@ def read_list(path):
         return set()
 
 ratchet = read_list("/gates/s3tests-pass.txt")
+# Deselected on the TentaFlow binary by plan decision P4 (run on devserver).
+if os.environ.get("S3_SERVER_KIND") == "tentaflow":
+    ratchet -= read_list("/gates/s3tests-p4-deselect.txt")
 passed = {t for t, s in status.items() if s == "pass"}
 failed = sorted(t for t, s in status.items() if s == "fail")
 skipped = sum(1 for s in status.values() if s == "skip")

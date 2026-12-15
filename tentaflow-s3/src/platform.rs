@@ -13,6 +13,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::store::lock::BucketConfig;
 
 /// Who signed a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +59,25 @@ pub struct BucketRecord {
     pub bucket_id: String,
     pub owner_id: String,
     pub created_ms: i64,
+    /// Plan decision P4: only a bucket the host marked as an archive without
+    /// personal data may hold COMPLIANCE retention (it cannot be shortened,
+    /// so it would block erasure under GDPR art. 17).
+    #[serde(default)]
+    pub compliance_archive: bool,
+}
+
+/// A security-relevant change for the host's main audit log (not the access
+/// log): GOVERNANCE bypass, retention and legal hold changes.
+#[derive(Debug, Clone)]
+pub struct AuditEvent {
+    /// E.g. `s3.lock.bypass`, `s3.retention.change`, `s3.legal_hold.set`.
+    pub action: &'static str,
+    pub principal: Option<Principal>,
+    pub bucket: String,
+    pub key: Option<String>,
+    pub version_id: Option<String>,
+    /// Action-specific details (old and new retention, reason).
+    pub details: serde_json::Value,
 }
 
 /// One served request, for the host's access log (plan §7.8). Recorded after
@@ -113,6 +133,34 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Concurrent requests one access key may have in flight; 0 = no limit.
     fn max_requests_per_key(&self) -> usize;
+
+    /// Writes an entry to the host's main audit log. An error fails the
+    /// operation that needed the entry (a GOVERNANCE bypass is never done
+    /// unrecorded).
+    async fn audit(&self, ev: AuditEvent) -> Result<()> {
+        tracing::info!(
+            action = ev.action,
+            bucket = %ev.bucket,
+            key = ev.key.as_deref().unwrap_or("-"),
+            version_id = ev.version_id.as_deref().unwrap_or("-"),
+            principal = ev.principal.as_ref().map(|p| p.owner_id.as_str()).unwrap_or("-"),
+            details = %ev.details,
+            "s3 audit"
+        );
+        Ok(())
+    }
+
+    /// The bucket settings changed (versioning, Object Lock, tags); the
+    /// bucket database is authoritative, the host keeps a copy for its
+    /// console and replication. Called after the change committed.
+    async fn bucket_updated(
+        &self,
+        _bucket: &str,
+        _config: &BucketConfig,
+        _principal: Option<&Principal>,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Configuration-backed platform: fixed keys, every signed request allowed,
@@ -122,6 +170,7 @@ pub struct StaticPlatform {
     registry_path: Option<PathBuf>,
     buckets: RwLock<HashMap<String, BucketRecord>>,
     token_key: [u8; 32],
+    compliance_archives: bool,
 }
 
 impl StaticPlatform {
@@ -164,7 +213,17 @@ impl StaticPlatform {
             registry_path,
             buckets: RwLock::new(buckets),
             token_key,
+            compliance_archives: true,
         })
+    }
+
+    /// Whether new buckets may hold COMPLIANCE retention (plan decision P4).
+    /// On by default: the development server and the conformance suites
+    /// hold no personal data; the host (`tentaflow-core`) marks buckets one
+    /// by one instead.
+    pub fn with_compliance_archives(mut self, on: bool) -> Self {
+        self.compliance_archives = on;
+        self
     }
 
     fn persist(&self, buckets: &HashMap<String, BucketRecord>) -> Result<()> {
@@ -217,7 +276,8 @@ impl Platform for StaticPlatform {
         Ok(self.buckets.read().get(name).cloned())
     }
 
-    async fn create_bucket(&self, record: BucketRecord) -> Result<()> {
+    async fn create_bucket(&self, mut record: BucketRecord) -> Result<()> {
+        record.compliance_archive = self.compliance_archives;
         let mut g = self.buckets.write();
         if let Some(existing) = g.get(&record.name) {
             return Err(if existing.owner_id == record.owner_id {

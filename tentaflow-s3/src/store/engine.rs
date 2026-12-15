@@ -10,14 +10,17 @@ use parking_lot::Mutex;
 
 use super::checksum::{self, ChecksumAlgorithm, ChecksumType};
 use super::io::{write_body, BodyStream, ReadStream, Segment, WriteOutcome};
-use super::list::{list_current, ListPage, ListParams};
+use super::list::{list_current, list_versions, ListPage, ListParams, VersionPage, VersionParams};
+use super::lock::{
+    BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
+};
 use super::meta::{
-    BucketStats, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult, StoredChecksum,
-    UploadRecord, WriteCond,
+    BucketStats, ConfigChange, DataRef, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult,
+    StoredChecksum, UploadRecord, WriteCond,
 };
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
-use crate::platform::{BucketRecord, Platform, Principal};
+use crate::platform::{AuditEvent, BucketRecord, Platform, Principal};
 
 pub const MAX_PARTS: u32 = 10_000;
 
@@ -69,6 +72,10 @@ pub struct PutParams {
     pub checksum: ChecksumRequest,
     pub meta: ObjectMeta,
     pub cond: WriteCond,
+    /// `x-amz-object-lock-*` headers.
+    pub lock: LockRequest,
+    /// `x-amz-tagging` (validated).
+    pub tags: Tags,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +84,18 @@ pub struct PutOutcome {
     pub size: u64,
     pub checksum: Option<StoredChecksum>,
     pub last_modified_ms: i64,
+    /// `x-amz-version-id` of the new version; `None` in a bucket that never
+    /// had versioning (no header, as in S3).
+    pub version_id: Option<String>,
+}
+
+/// Result of a delete as S3 reports it.
+#[derive(Debug, Clone, Default)]
+pub struct DeleteOutcome {
+    /// `x-amz-version-id`: the version removed or the delete marker created.
+    pub version_id: Option<String>,
+    /// `x-amz-delete-marker`.
+    pub delete_marker: bool,
 }
 
 /// HTTP conditional request headers of GET/HEAD (ETags unquoted, `*` = any).
@@ -97,6 +116,8 @@ pub enum ByteRange {
 
 #[derive(Debug, Clone, Default)]
 pub struct GetParams {
+    /// `versionId`: that version instead of the current one.
+    pub version_id: Option<String>,
     pub cond: ReadConditions,
     pub range: Option<ByteRange>,
     pub part_number: Option<u32>,
@@ -161,6 +182,12 @@ pub struct CopyParams {
     pub replace_meta: Option<ObjectMeta>,
     pub checksum_algorithm: Option<ChecksumAlgorithm>,
     pub dest_cond: WriteCond,
+    /// `versionId` of the copy source.
+    pub src_version_id: Option<String>,
+    /// `Some` = `x-amz-tagging-directive: REPLACE` with these tags; `None`
+    /// copies the source's tags.
+    pub replace_tags: Option<Tags>,
+    pub lock: LockRequest,
 }
 
 pub type CopySourceConditions = ReadConditions;
@@ -283,12 +310,20 @@ impl Engine {
         Ok(h)
     }
 
-    pub async fn create_bucket(&self, name: &str, owner: &Principal) -> Result<BucketRecord> {
+    /// Creates a bucket; `object_lock` (`x-amz-bucket-object-lock-enabled`)
+    /// also enables versioning, for good.
+    pub async fn create_bucket(
+        &self,
+        name: &str,
+        owner: &Principal,
+        object_lock: bool,
+    ) -> Result<BucketRecord> {
         let record = BucketRecord {
             name: name.to_string(),
             bucket_id: random_hex(16),
             owner_id: owner.owner_id.clone(),
             created_ms: now_ms(),
+            compliance_archive: false,
         };
         // Database first: a registered bucket always has its database.
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
@@ -297,10 +332,24 @@ impl Engine {
         let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
+        let mut lock_config = None;
+        if object_lock {
+            match db.set_config(ConfigChange::CreatedWithLock).await {
+                Ok(c) => lock_config = Some(c),
+                Err(e) => {
+                    db.close();
+                    remove_db_files(&path);
+                    return Err(e);
+                }
+            }
+        }
         if let Err(e) = self.platform.create_bucket(record.clone()).await {
             db.close();
             remove_db_files(&path);
             return Err(e);
+        }
+        if let Some(c) = &lock_config {
+            self.platform.bucket_updated(name, c, Some(owner)).await?;
         }
         self.buckets.lock().insert(
             name.to_string(),
@@ -422,6 +471,9 @@ impl Engine {
     ) -> Result<PutOutcome> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
+        if p.lock.wants_compliance() {
+            self.require_compliance_archive(bucket).await?;
+        }
         let (tmp, file) = self.vol.create_tmp()?;
         let out = self
             .receive(
@@ -457,8 +509,13 @@ impl Engine {
                 checksum_type: ChecksumType::FullObject.as_str().into(),
                 value: checksum::b64(raw),
             }),
+            is_latest: true,
+            is_delete_marker: false,
+            retention: None,
+            legal_hold: false,
+            tags: p.tags,
         };
-        self.commit(&h, rec, p.cond, Some(dest)).await
+        self.commit(&h, rec, p.cond, p.lock, Some(dest)).await
     }
 
     /// Commits a version whose data is already placed; on refusal the placed
@@ -468,13 +525,15 @@ impl Engine {
         h: &BucketHandle,
         rec: ObjectRecord,
         cond: WriteCond,
+        lock: LockRequest,
         placed: Option<PathBuf>,
     ) -> Result<PutOutcome> {
-        let outcome = PutOutcome {
+        let mut outcome = PutOutcome {
             etag: rec.etag.clone(),
             size: rec.size,
             checksum: rec.checksum.clone(),
             last_modified_ms: rec.last_modified_ms,
+            version_id: None,
         };
         #[cfg(test)]
         if failpoints::crash_before_commit() {
@@ -482,15 +541,12 @@ impl Engine {
                 "failpoint: crash before metadata commit".into(),
             ));
         }
-        match h.db.put(rec, cond).await {
-            Ok(PutResult { replaced, .. }) => {
-                if let Some(old) = replaced {
-                    self.vol.remove_later(self.vol.data_path(
-                        &h.record.bucket_id,
-                        &old.data_id,
-                        old.multipart,
-                    ));
+        match h.db.put(rec, cond, lock).await {
+            Ok(r) => {
+                if let Some(old) = &r.replaced {
+                    self.remove_data(h, old);
                 }
+                outcome.version_id = reported_version(&r);
                 Ok(outcome)
             }
             Err(e) => {
@@ -500,6 +556,33 @@ impl Engine {
                 Err(e)
             }
         }
+    }
+
+    fn remove_data(&self, h: &BucketHandle, old: &DataRef) {
+        self.vol.remove_later(
+            self.vol
+                .data_path(&h.record.bucket_id, &old.data_id, old.multipart),
+        );
+    }
+
+    /// Plan decision P4: COMPLIANCE retention only in a bucket the host marked
+    /// as an archive without personal data. Asked fresh from the platform, not
+    /// from the cached handle, so a cleared mark takes effect at once.
+    async fn require_compliance_archive(&self, bucket: &str) -> Result<()> {
+        let rec = self
+            .platform
+            .get_bucket(bucket)
+            .await?
+            .ok_or(Error::NoSuchBucket)?;
+        if rec.compliance_archive {
+            return Ok(());
+        }
+        Err(Error::InvalidRequest(
+            "COMPLIANCE retention is allowed only in a bucket marked as an archive without \
+             personal data (it cannot be shortened, so it would block erasure requests). Use \
+             GOVERNANCE, or ask an administrator to mark the bucket as such an archive."
+                .into(),
+        ))
     }
 
     /// Read stream over `start..end` of a version; its data is not unlinked
@@ -555,7 +638,7 @@ impl Engine {
         with_body: bool,
     ) -> Result<GetOutcome> {
         let h = self.bucket(bucket).await?;
-        let rec = h.db.get(key.to_string()).await?.ok_or(Error::NoSuchKey)?;
+        let rec = self.read_version(&h, key, p.version_id.clone()).await?;
         evaluate_read_conditions(&p.cond, &rec.etag, rec.last_modified_ms, false)?;
         let size = rec.size;
         let parts_count = rec.segments.as_ref().map(|s| s.len() as u32);
@@ -600,49 +683,376 @@ impl Engine {
         })
     }
 
-    /// Deletes the current object; deleting a missing key succeeds (S3).
-    pub async fn delete_object(&self, bucket: &str, key: &str) -> Result<()> {
-        let h = self.bucket(bucket).await?;
-        if let Some(old) = h.db.delete(key.to_string()).await? {
-            self.vol.remove_later(self.vol.data_path(
-                &h.record.bucket_id,
-                &old.data_id,
-                old.multipart,
-            ));
+    /// A version by id, or the current object. A delete marker in its place
+    /// is `Error::DeleteMarker` (S3 answers with its id).
+    async fn read_version(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: &str,
+        version_id: Option<String>,
+    ) -> Result<ObjectRecord> {
+        match version_id {
+            Some(v) => {
+                let rec =
+                    h.db.get_version(key.to_string(), v.clone())
+                        .await?
+                        .ok_or(Error::NoSuchVersion)?;
+                if rec.is_delete_marker {
+                    return Err(Error::DeleteMarker {
+                        version_id: v,
+                        by_version: true,
+                    });
+                }
+                Ok(rec)
+            }
+            None => {
+                if let Some(rec) = h.db.get(key.to_string()).await? {
+                    return Ok(rec);
+                }
+                match h.db.get_latest(key.to_string()).await? {
+                    Some(m) if m.is_delete_marker => Err(Error::DeleteMarker {
+                        version_id: m.version_id,
+                        by_version: false,
+                    }),
+                    _ => Err(Error::NoSuchKey),
+                }
+            }
         }
-        Ok(())
     }
 
+    /// Deletes the current object (a delete marker under versioning) or, with
+    /// a version id, that version for good. Deleting a missing key succeeds
+    /// (S3). `bypass`: the caller checked `s3:BypassGovernanceRetention`.
+    pub async fn delete_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+        bypass: bool,
+        principal: Option<&Principal>,
+    ) -> Result<DeleteOutcome> {
+        let h = self.bucket(bucket).await?;
+        self.delete_one(&h, key.to_string(), version_id, bypass, principal)
+            .await
+    }
+
+    /// Lifecycle expiration (S3-5): the same delete as a client's, through the
+    /// same lock check, never bypassing a retention.
+    pub async fn lifecycle_delete(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+    ) -> Result<DeleteOutcome> {
+        let h = self.bucket(bucket).await?;
+        self.delete_one(&h, key.to_string(), version_id, false, None)
+            .await
+    }
+
+    async fn delete_one(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: String,
+        version_id: Option<String>,
+        bypass: bool,
+        principal: Option<&Principal>,
+    ) -> Result<DeleteOutcome> {
+        // The writer may bypass only what was audited first: a lock set
+        // after the pre-read refuses the delete, and the client's retry sees
+        // it and audits it.
+        let audited = if bypass {
+            self.audit_bypass(h, &key, version_id.as_deref(), principal, "delete")
+                .await?
+        } else {
+            false
+        };
+        let r = h.db.delete(key.clone(), version_id, audited).await?;
+        if let Some(old) = &r.removed {
+            self.remove_data(h, old);
+        }
+        Ok(DeleteOutcome {
+            version_id: r.version_id,
+            delete_marker: r.delete_marker,
+        })
+    }
+
+    /// Before a request with `x-amz-bypass-governance-retention` removes or
+    /// weakens a version under active GOVERNANCE retention, the bypass goes
+    /// to the main audit log; no entry, no bypass. Returns whether an entry
+    /// was written, which is the bypass the writer may then use.
+    async fn audit_bypass(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: &str,
+        version_id: Option<&str>,
+        principal: Option<&Principal>,
+        what: &str,
+    ) -> Result<bool> {
+        let target = match version_id {
+            Some(v) => h.db.get_version(key.to_string(), v.to_string()).await,
+            None => {
+                let cfg = h.db.config().await?;
+                match cfg.versioning {
+                    // A plain delete only adds a marker: nothing is bypassed.
+                    Versioning::Enabled if what == "delete" => Ok(None),
+                    Versioning::Enabled => h.db.get_latest(key.to_string()).await,
+                    _ if what == "delete" => h.db.get_version(key.to_string(), "null".into()).await,
+                    _ => h.db.get_latest(key.to_string()).await,
+                }
+            }
+        };
+        // An unreadable lock refuses in the writer anyway; nothing to record.
+        let Ok(Some(rec)) = target else {
+            return Ok(false);
+        };
+        let governed = rec
+            .retention
+            .is_some_and(|r| r.mode == LockMode::Governance && r.active(now_ms()));
+        if !governed {
+            return Ok(false);
+        }
+        let ev = bypass_event(h, key, Some(&rec.version_id), principal, what);
+        self.platform.audit(ev).await?;
+        Ok(true)
+    }
+
+    /// DeleteObjects: `(key, version id)` pairs, each its own result.
     pub async fn delete_objects(
         &self,
         bucket: &str,
-        keys: Vec<String>,
-    ) -> Result<Vec<(String, Result<()>)>> {
+        items: Vec<(String, Option<String>)>,
+        bypass: bool,
+        principal: Option<&Principal>,
+    ) -> Result<Vec<(String, Option<String>, Result<DeleteOutcome>)>> {
         let h = self.bucket(bucket).await?;
         // All deletes are queued at once, so the writer commits them in a few batches.
-        let futs = keys.into_iter().map(|k| {
-            let db = h.db.clone();
+        let futs = items.into_iter().map(|(k, v)| {
+            let h = h.clone();
             async move {
-                let r = db.delete(k.clone()).await;
-                (k, r)
+                let r = self
+                    .delete_one(&h, k.clone(), v.clone(), bypass, principal)
+                    .await;
+                (k, v, r)
             }
         });
-        let results = futures::future::join_all(futs).await;
-        Ok(results
-            .into_iter()
-            .map(|(k, r)| {
-                let r = r.map(|old| {
-                    if let Some(old) = old {
-                        self.vol.remove_later(self.vol.data_path(
-                            &h.record.bucket_id,
-                            &old.data_id,
-                            old.multipart,
-                        ));
-                    }
-                });
-                (k, r)
+        Ok(futures::future::join_all(futs).await)
+    }
+
+    /// ListObjectVersions; `version_id_marker` resumes inside `key_marker`.
+    pub async fn list_object_versions(
+        &self,
+        bucket: &str,
+        mut params: VersionParams,
+        version_id_marker: Option<String>,
+    ) -> Result<(BucketRecord, VersionPage)> {
+        let h = self.bucket(bucket).await?;
+        let page =
+            h.db.read(move |c| {
+                if let (Some(v), Some(k)) = (&version_id_marker, &params.key_marker) {
+                    params.after_seq = Some(marker_seq(c, k, v)?);
+                }
+                list_versions(c, &params)
             })
-            .collect())
+            .await?;
+        Ok((h.record.clone(), page))
+    }
+
+    // ------------------------------------------------- bucket settings, locks
+
+    pub async fn bucket_config(&self, bucket: &str) -> Result<BucketConfig> {
+        self.bucket(bucket).await?.db.config().await
+    }
+
+    async fn change_config(
+        &self,
+        bucket: &str,
+        change: ConfigChange,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let h = self.bucket(bucket).await?;
+        let cfg = h.db.set_config(change).await?;
+        self.platform
+            .bucket_updated(bucket, &cfg, principal)
+            .await?;
+        Ok(cfg)
+    }
+
+    pub async fn put_bucket_versioning(
+        &self,
+        bucket: &str,
+        state: Versioning,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        self.change_config(bucket, ConfigChange::Versioning(state), principal)
+            .await
+    }
+
+    pub async fn put_object_lock_config(
+        &self,
+        bucket: &str,
+        default: Option<DefaultRetention>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        if default.is_some_and(|d| d.mode == LockMode::Compliance) {
+            self.require_compliance_archive(bucket).await?;
+        }
+        self.change_config(bucket, ConfigChange::ObjectLock(default), principal)
+            .await
+    }
+
+    pub async fn put_bucket_tags(
+        &self,
+        bucket: &str,
+        tags: Option<Tags>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        self.change_config(bucket, ConfigChange::Tags(tags), principal)
+            .await
+    }
+
+    /// The version a lock or tag request is about: by id, else the latest.
+    async fn lock_target(
+        &self,
+        h: &Arc<BucketHandle>,
+        key: &str,
+        version_id: Option<String>,
+        lock_only: bool,
+    ) -> Result<ObjectRecord> {
+        if lock_only && !h.db.config().await?.object_lock {
+            return Err(Error::InvalidRequest(
+                "Bucket is missing Object Lock Configuration".into(),
+            ));
+        }
+        match version_id {
+            Some(v) => self.read_version(h, key, Some(v)).await,
+            None => match h.db.get_latest(key.to_string()).await? {
+                Some(m) if m.is_delete_marker => Err(Error::DeleteMarker {
+                    version_id: m.version_id,
+                    by_version: false,
+                }),
+                Some(r) => Ok(r),
+                None => Err(Error::NoSuchKey),
+            },
+        }
+    }
+
+    pub async fn get_object_retention(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+    ) -> Result<Retention> {
+        let h = self.bucket(bucket).await?;
+        let rec = self.lock_target(&h, key, version_id, true).await?;
+        rec.retention.ok_or_else(|| {
+            Error::NoSuchObjectLockConfiguration(
+                "The specified object does not have a ObjectLock configuration".into(),
+            )
+        })
+    }
+
+    /// PutObjectRetention; `None` removes the retention (GOVERNANCE with
+    /// bypass only). Returns the version id.
+    pub async fn put_object_retention(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+        retention: Option<Retention>,
+        bypass: bool,
+        principal: Option<&Principal>,
+    ) -> Result<String> {
+        let h = self.bucket(bucket).await?;
+        if retention.is_some_and(|r| r.mode == LockMode::Compliance) {
+            self.require_compliance_archive(bucket).await?;
+        }
+        // As in `delete_one`: only an audited bypass reaches the writer.
+        let audited = if bypass {
+            self.audit_bypass(&h, key, version_id.as_deref(), principal, "retention")
+                .await?
+        } else {
+            false
+        };
+        let ch =
+            h.db.set_retention(key.to_string(), version_id, retention, audited)
+                .await?;
+        let ev = AuditEvent {
+            action: "s3.retention.change",
+            principal: principal.cloned(),
+            bucket: h.record.name.clone(),
+            key: Some(key.to_string()),
+            version_id: Some(ch.version_id.clone()),
+            details: serde_json::json!({
+                "old": ch.old.map(retention_json),
+                "new": ch.new.map(retention_json),
+                "bypass_governance": ch.bypassed,
+            }),
+        };
+        self.platform.audit(ev).await?;
+        Ok(ch.version_id)
+    }
+
+    pub async fn get_object_legal_hold(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+    ) -> Result<bool> {
+        let h = self.bucket(bucket).await?;
+        Ok(self
+            .lock_target(&h, key, version_id, true)
+            .await?
+            .legal_hold)
+    }
+
+    pub async fn put_object_legal_hold(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+        on: bool,
+        principal: Option<&Principal>,
+    ) -> Result<String> {
+        let h = self.bucket(bucket).await?;
+        let vid = h.db.set_legal_hold(key.to_string(), version_id, on).await?;
+        let ev = AuditEvent {
+            action: if on {
+                "s3.legal_hold.set"
+            } else {
+                "s3.legal_hold.clear"
+            },
+            principal: principal.cloned(),
+            bucket: h.record.name.clone(),
+            key: Some(key.to_string()),
+            version_id: Some(vid.clone()),
+            details: serde_json::Value::Null,
+        };
+        self.platform.audit(ev).await?;
+        Ok(vid)
+    }
+
+    /// Tags of a version: (version id, tags).
+    pub async fn get_object_tags(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+    ) -> Result<(String, Tags)> {
+        let h = self.bucket(bucket).await?;
+        let rec = self.lock_target(&h, key, version_id, false).await?;
+        Ok((rec.version_id, rec.tags))
+    }
+
+    /// Replaces the tags of a version (empty = DeleteObjectTagging).
+    pub async fn put_object_tags(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+        tags: Tags,
+    ) -> Result<String> {
+        let h = self.bucket(bucket).await?;
+        h.db.set_tags(key.to_string(), version_id, tags).await
     }
 
     pub async fn list_objects(
@@ -671,6 +1081,7 @@ impl Engine {
 
     // -------------------------------------------------------------- multipart
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_multipart(
         &self,
         bucket: &str,
@@ -678,9 +1089,19 @@ impl Engine {
         meta: ObjectMeta,
         algorithm: Option<ChecksumAlgorithm>,
         checksum_type: Option<ChecksumType>,
+        lock: LockRequest,
+        tags: Tags,
     ) -> Result<String> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
+        if lock.wants_compliance() {
+            self.require_compliance_archive(bucket).await?;
+        }
+        if !lock.is_empty() && !h.db.config().await?.object_lock {
+            return Err(Error::InvalidRequest(
+                "Bucket is missing Object Lock Configuration".into(),
+            ));
+        }
         // Without an algorithm, AWS applies CRC64NVME as a full-object checksum
         // and still accepts parts sent with any other checksum. Such an upload
         // stores no algorithm (see `upload_checksum`).
@@ -704,6 +1125,8 @@ impl Engine {
             meta,
             checksum_alg: algorithm.map(|a| a.as_str().into()),
             checksum_type: algorithm.map(|_| ty.as_str().into()),
+            lock,
+            tags,
         })
         .await?;
         Ok(upload_id)
@@ -851,6 +1274,12 @@ impl Engine {
         checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
+        // P4 again at Complete: the archive mark may be gone since Create.
+        if let Some((up, _)) = h.db.get_upload(upload_id.to_string()).await? {
+            if up.lock.wants_compliance() {
+                self.require_compliance_archive(bucket).await?;
+            }
+        }
         // A Complete retried while the first one still runs (the SDK timed
         // out, or the first response was lost) waits for it and then sees
         // its stored result, or runs itself if the first one failed. SDKs do
@@ -981,15 +1410,26 @@ impl Engine {
         &self,
         src_bucket: &str,
         src_key: &str,
+        src_version_id: Option<String>,
         cond: &CopySourceConditions,
         range: Option<ByteRange>,
     ) -> Result<(ObjectRecord, BodyStream, u64)> {
         let sh = self.bucket(src_bucket).await?;
-        let src = sh
-            .db
-            .get(src_key.to_string())
-            .await?
-            .ok_or(Error::NoSuchKey)?;
+        let src = match self.read_version(&sh, src_key, src_version_id).await {
+            // A delete marker as copy source is "no such key/version" (400 in S3
+            // for a version id naming a marker; RGW answers 404).
+            Err(Error::DeleteMarker { by_version, .. }) => {
+                return Err(if by_version {
+                    Error::InvalidRequest(
+                        "The source of a copy request may not specifically refer to a delete marker by version id."
+                            .into(),
+                    )
+                } else {
+                    Error::NoSuchKey
+                })
+            }
+            r => r?,
+        };
         evaluate_read_conditions(cond, &src.etag, src.last_modified_ms, true)?;
         let (start, end) = match range {
             // A copy range must lie inside the source (no clamping as in GET).
@@ -1006,6 +1446,7 @@ impl Engine {
         Ok((src, body, end - start))
     }
 
+    /// CopyObject; returns the outcome and the source's version id.
     pub async fn copy_object(
         &self,
         src_bucket: &str,
@@ -1013,11 +1454,13 @@ impl Engine {
         dst_bucket: &str,
         dst_key: &str,
         p: CopyParams,
-    ) -> Result<PutOutcome> {
+    ) -> Result<(PutOutcome, String)> {
         validate_key(dst_key)?;
         if src_bucket == dst_bucket
             && src_key == dst_key
+            && p.src_version_id.is_none()
             && p.replace_meta.is_none()
+            && p.replace_tags.is_none()
             && p.checksum_algorithm.is_none()
         {
             return Err(Error::InvalidRequest(
@@ -1027,8 +1470,11 @@ impl Engine {
             ));
         }
         let dh = self.bucket(dst_bucket).await?;
+        if p.lock.wants_compliance() {
+            self.require_compliance_archive(dst_bucket).await?;
+        }
         let (src, body, len) = self
-            .open_copy_source(src_bucket, src_key, &p.cond, None)
+            .open_copy_source(src_bucket, src_key, p.src_version_id, &p.cond, None)
             .await?;
         let alg = p
             .checksum_algorithm
@@ -1068,8 +1514,17 @@ impl Engine {
                 checksum_type: ChecksumType::FullObject.as_str().into(),
                 value: checksum::b64(raw),
             }),
+            is_latest: true,
+            is_delete_marker: false,
+            // The lock is not copied (S3): the request's, or the default.
+            retention: None,
+            legal_hold: false,
+            tags: p.replace_tags.unwrap_or(src.tags),
         };
-        self.commit(&dh, rec, p.dest_cond, Some(dest)).await
+        let out = self
+            .commit(&dh, rec, p.dest_cond, p.lock, Some(dest))
+            .await?;
+        Ok((out, src.version_id))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1077,6 +1532,7 @@ impl Engine {
         &self,
         src_bucket: &str,
         src_key: &str,
+        src_version_id: Option<String>,
         range: Option<ByteRange>,
         cond: CopySourceConditions,
         bucket: &str,
@@ -1092,7 +1548,7 @@ impl Engine {
         let h = self.bucket(bucket).await?;
         let up = self.upload_for(&h, key, upload_id).await?;
         let (_, body, len) = self
-            .open_copy_source(src_bucket, src_key, &cond, range)
+            .open_copy_source(src_bucket, src_key, src_version_id, &cond, range)
             .await?;
         let (up_alg, _, _) = upload_checksum(&up);
         let ck = ChecksumRequest {
@@ -1107,6 +1563,53 @@ impl Engine {
             .await?;
         self.record_part(&h, upload_id, part_number, path, out, up_alg)
             .await
+    }
+}
+
+/// Sequence number behind a `version-id-marker`: the hex prefix of our
+/// version ids, or the `null` version's row.
+fn marker_seq(c: &rusqlite::Connection, key: &str, marker: &str) -> Result<i64> {
+    use rusqlite::OptionalExtension;
+    let bad = || Error::InvalidArgument("Invalid version id specified".into());
+    if marker == "null" {
+        let seq: Option<i64> = c
+            .query_row(
+                "SELECT seq FROM versions WHERE key = ?1 AND version_id = 'null'",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // The null version is gone: resume after the whole key.
+        return Ok(seq.unwrap_or(0));
+    }
+    let hex = marker.get(..16).ok_or_else(bad)?;
+    i64::from_str_radix(hex, 16).map_err(|_| bad())
+}
+
+/// `x-amz-version-id` of a write: none in a bucket that never had
+/// versioning, `null` while suspended.
+fn reported_version(r: &PutResult) -> Option<String> {
+    (r.versioning != Versioning::Off).then(|| r.version_id.clone())
+}
+
+fn retention_json(r: Retention) -> serde_json::Value {
+    serde_json::json!({ "mode": r.mode.as_str(), "until_ms": r.until_ms })
+}
+
+fn bypass_event(
+    h: &BucketHandle,
+    key: &str,
+    version_id: Option<&str>,
+    principal: Option<&Principal>,
+    what: &str,
+) -> AuditEvent {
+    AuditEvent {
+        action: "s3.lock.bypass",
+        principal: principal.cloned(),
+        bucket: h.record.name.clone(),
+        key: Some(key.to_string()),
+        version_id: version_id.map(str::to_string),
+        details: serde_json::json!({ "operation": what, "mode": "GOVERNANCE" }),
     }
 }
 
@@ -1366,6 +1869,11 @@ pub(crate) fn assemble(
         part_checksums: chosen.iter().map(|p| p.checksum_value.clone()).collect(),
         meta: up.meta.clone(),
         checksum: stored_checksum,
+        is_latest: true,
+        is_delete_marker: false,
+        retention: None,
+        legal_hold: false,
+        tags: up.tags.clone(),
     };
     Ok((chosen, rec))
 }
@@ -1381,10 +1889,10 @@ fn list_uploads_sql(
     // Upload counts per bucket are small (in-progress multipart uploads), so a
     // straightforward ordered scan over the prefix range is enough here.
     let upper = super::list::successor(prefix);
-    let mut st = c.prepare_cached(
-        "SELECT upload_id, key, initiated_ms, meta, checksum_alg, checksum_type FROM uploads \
-         WHERE key >= ?1 AND (?2 IS NULL OR key < ?2) ORDER BY key, upload_id",
-    )?;
+    let mut st = c.prepare_cached(&format!(
+        "SELECT {} FROM uploads WHERE key >= ?1 AND (?2 IS NULL OR key < ?2) ORDER BY key, upload_id",
+        super::meta::UPLOAD_COLS
+    ))?;
     let rows = st
         .query_map(
             rusqlite::params![prefix, upper],
@@ -1477,6 +1985,7 @@ async fn complete_locked(
                             .is_some_and(|d| d.starts_with(&mpu_data_prefix(&upload_id))) =>
                 {
                     Ok(PutOutcome {
+                        version_id: (rec.version_id != "null").then(|| rec.version_id.clone()),
                         etag: rec.etag,
                         size: rec.size,
                         checksum: rec.checksum,
@@ -1514,17 +2023,24 @@ async fn complete_locked(
     }
     rec.data_id = Some(data_id);
     rec.key = key;
-    let outcome = PutOutcome {
+    let mut outcome = PutOutcome {
         etag: rec.etag.clone(),
         size: rec.size,
         checksum: rec.checksum.clone(),
         last_modified_ms: rec.last_modified_ms,
+        version_id: None,
     };
-    match h.db.finish_complete(upload_id.clone(), rec, cond).await {
+    let lock = up.lock;
+    match h
+        .db
+        .finish_complete(upload_id.clone(), rec, cond, lock)
+        .await
+    {
         Ok(r) => {
-            if let Some(old) = r.replaced {
+            if let Some(old) = &r.replaced {
                 vol.remove_later(vol.data_path(&h.record.bucket_id, &old.data_id, old.multipart));
             }
+            outcome.version_id = reported_version(&r);
             // Parts uploaded but not listed in the request.
             vol.remove_later(vol.upload_dir(&h.record.bucket_id, &upload_id));
             Ok(outcome)

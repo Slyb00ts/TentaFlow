@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# G2 mc (pgsty/mc fork; minio/mc is archived): cp, mirror, ls, share download.
+# G2 mc (pgsty/mc fork; minio/mc is archived): cp, mirror, ls, share download;
+# versioning, retention and legal hold (S3-4).
 set -u
 mkdir -p "$HOME/.mc/certs/CAs" 2>/dev/null || true
 cp /certs/ca.pem "$HOME/.mc/certs/CAs/tfs3.crt"
@@ -38,4 +39,43 @@ else
     echo "RESULT g2.mc.share-download FAIL url=${url:-none}"
 fi
 mc rb --force "tf/$B" >/dev/null 2>&1 || echo "NOTE mc rb failed"
+
+# ---- S3-4 ----
+VB="$B-ver"
+mc mb "tf/$VB" >/dev/null
+if mc version enable "tf/$VB" >/dev/null && mc version info "tf/$VB" | grep -qi enabled; then
+    echo "RESULT g2.mc.version-enable PASS"
+else
+    echo "RESULT g2.mc.version-enable FAIL $(mc version info "tf/$VB" 2>&1 | head -c 200)"
+fi
+echo one >"$W/k.txt"; mc cp "$W/k.txt" "tf/$VB/k.txt" >/dev/null
+echo two >"$W/k.txt"; mc cp "$W/k.txt" "tf/$VB/k.txt" >/dev/null
+mc rm "tf/$VB/k.txt" >/dev/null
+n="$(mc ls --versions "tf/$VB/k.txt" | wc -l)"
+if [ "$n" -eq 3 ]; then
+    echo "RESULT g2.mc.ls-versions PASS 2 versions and a delete marker"
+else
+    echo "RESULT g2.mc.ls-versions FAIL $n entries, want 3"
+fi
+mc rm --recursive --force --versions "tf/$VB" >/dev/null 2>&1
+mc rb --force "tf/$VB" >/dev/null 2>&1 || echo "NOTE mc rb $VB failed"
+
+LB="$B-lock"
+mc mb --with-lock "tf/$LB" >/dev/null
+echo locked >"$W/l.txt"; mc cp "$W/l.txt" "tf/$LB/l.txt" >/dev/null
+if mc retention set GOVERNANCE 1d "tf/$LB/l.txt" >/dev/null \
+    && mc retention info "tf/$LB/l.txt" | grep -q GOVERNANCE \
+    && ! mc rm --versions --force "tf/$LB/l.txt" >/dev/null 2>&1; then
+    echo "RESULT g2.mc.retention PASS GOVERNANCE set and enforced"
+else
+    echo "RESULT g2.mc.retention FAIL $(mc retention info "tf/$LB/l.txt" 2>&1 | head -c 200)"
+fi
+if mc legalhold set "tf/$LB/l.txt" >/dev/null && mc legalhold info "tf/$LB/l.txt" | grep -q ON \
+    && mc legalhold clear "tf/$LB/l.txt" >/dev/null && mc legalhold info "tf/$LB/l.txt" | grep -q OFF; then
+    echo "RESULT g2.mc.legalhold PASS set and cleared"
+else
+    echo "RESULT g2.mc.legalhold FAIL $(mc legalhold info "tf/$LB/l.txt" 2>&1 | head -c 200)"
+fi
+mc rm --recursive --force --versions --bypass "tf/$LB" >/dev/null 2>&1
+mc rb --force "tf/$LB" >/dev/null 2>&1 || echo "NOTE mc rb $LB failed"
 rm -rf "$W"

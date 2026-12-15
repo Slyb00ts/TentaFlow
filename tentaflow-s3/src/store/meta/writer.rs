@@ -6,20 +6,59 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use tokio::sync::oneshot;
 
 use super::{
-    cbor_ser, part_from_row, upload_from_row, DataRef, ObjectRecord, PartRecord, PutResult,
-    UploadRecord, WriteCond,
+    cbor_ser, load_config, part_from_row, upload_from_row, DataRef, DeleteResult, ObjectRecord,
+    PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
+use crate::store::lock::{
+    lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
+    Versioning,
+};
+use crate::store::volume::{now_ms, random_hex};
 
 const MAX_BATCH: usize = 256;
+
+/// A change of the bucket settings in `bucket_config`.
+#[derive(Debug, Clone)]
+pub enum ConfigChange {
+    /// PutBucketVersioning (`Enabled` or `Suspended`).
+    Versioning(Versioning),
+    /// A bucket created with Object Lock: versioning on, lock on, no default.
+    CreatedWithLock,
+    /// PutObjectLockConfiguration: turns the lock on (versioning must be
+    /// enabled) and sets or clears the default retention.
+    ObjectLock(Option<DefaultRetention>),
+    /// PutBucketTagging / DeleteBucketTagging.
+    Tags(Option<Tags>),
+}
 
 pub(super) enum Op {
     Put {
         rec: ObjectRecord,
         cond: WriteCond,
+        lock: LockRequest,
     },
     Delete {
         key: String,
+        version_id: Option<String>,
+        bypass_governance: bool,
+    },
+    SetConfig(ConfigChange),
+    SetRetention {
+        key: String,
+        version_id: Option<String>,
+        retention: Option<Retention>,
+        bypass_governance: bool,
+    },
+    SetLegalHold {
+        key: String,
+        version_id: Option<String>,
+        on: bool,
+    },
+    SetTags {
+        key: String,
+        version_id: Option<String>,
+        tags: Tags,
     },
     CreateUpload(UploadRecord),
     PutPart {
@@ -34,6 +73,7 @@ pub(super) enum Op {
         upload_id: String,
         rec: ObjectRecord,
         cond: WriteCond,
+        lock: LockRequest,
     },
     CancelComplete {
         upload_id: String,
@@ -41,8 +81,8 @@ pub(super) enum Op {
     Abort {
         upload_id: String,
     },
-    /// Refuses with `BucketNotEmpty` while the bucket has objects or an upload
-    /// is being completed; otherwise every later operation fails with
+    /// Refuses with `BucketNotEmpty` while the bucket has any version (delete
+    /// markers and locked versions included) or an upload is being completed; otherwise every later operation fails with
     /// `NoSuchBucket`. Open multipart uploads do not keep the bucket (as in
     /// AWS and Ceph RGW): they go away with it. Checked inside the writer, so
     /// no write can slip in between.
@@ -55,7 +95,11 @@ pub(super) enum Op {
 #[allow(clippy::large_enum_variant)]
 pub(super) enum OpResult {
     Put(PutResult),
-    Removed(Option<DataRef>),
+    Deleted(DeleteResult),
+    Config(BucketConfig),
+    Retention(RetentionChange),
+    /// Version id of the version a metadata change applied to.
+    Version(String),
     Path(Option<String>),
     Upload(UploadRecord, Vec<PartRecord>),
     Parts(Vec<PartRecord>),
@@ -130,13 +174,13 @@ fn apply_batch(
             }
             _ if *closed => Err(Error::NoSuchBucket),
             Op::CloseIfEmpty => {
-                let objects: i64 =
-                    tx.query_row("SELECT objects FROM stats WHERE id = 1", [], |r| r.get(0))?;
+                let versions: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM versions)", [], |r| r.get(0))?;
                 let completing: i64 =
                     tx.query_row("SELECT count(*) FROM uploads WHERE state <> 0", [], |r| {
                         r.get(0)
                     })?;
-                if objects > 0 || completing > 0 {
+                if versions || completing > 0 {
                     Err(Error::BucketNotEmpty)
                 } else {
                     *closed = true;
@@ -159,15 +203,64 @@ fn apply_batch(
 }
 
 fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
+    let now = now_ms();
     match op {
-        Op::Put { rec, cond } => put(tx, rec, &cond, seq).map(OpResult::Put),
-        Op::Delete { key } => delete(tx, &key).map(OpResult::Removed),
+        Op::Put { rec, cond, lock } => put(tx, rec, &cond, &lock, seq, now).map(OpResult::Put),
+        Op::Delete {
+            key,
+            version_id,
+            bypass_governance,
+        } => delete(tx, &key, version_id, bypass_governance, seq, now).map(OpResult::Deleted),
+        Op::SetConfig(change) => set_config(tx, change).map(OpResult::Config),
+        Op::SetRetention {
+            key,
+            version_id,
+            retention,
+            bypass_governance,
+        } => set_retention(
+            tx,
+            &key,
+            version_id.as_deref(),
+            retention,
+            bypass_governance,
+            now,
+        )
+        .map(OpResult::Retention),
+        Op::SetLegalHold {
+            key,
+            version_id,
+            on,
+        } => {
+            require_lock_bucket(tx)?;
+            let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            read_lock(tx, &key, s)?;
+            tx.execute(
+                "UPDATE versions SET legal_hold = ?3 WHERE key = ?1 AND seq = ?2",
+                params![key, s, on as i64],
+            )?;
+            Ok(OpResult::Version(vid))
+        }
+        Op::SetTags {
+            key,
+            version_id,
+            tags,
+        } => {
+            let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            let blob = (!tags.is_empty()).then(|| cbor_ser(&tags));
+            tx.execute(
+                "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
+                params![key, s, blob],
+            )?;
+            Ok(OpResult::Version(vid))
+        }
         Op::CloseIfEmpty | Op::Reopen => unreachable!("handled by apply_batch"),
         Op::CreateUpload(up) => {
+            let lock = (!up.lock.is_empty()).then(|| cbor_ser(&up.lock));
+            let tags = (!up.tags.is_empty()).then(|| cbor_ser(&up.tags));
             tx.execute(
-                "INSERT INTO uploads (upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, state) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
-                params![up.upload_id, up.key, up.initiated_ms, cbor_ser(&up.meta), up.checksum_alg, up.checksum_type],
+                "INSERT INTO uploads (upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, state) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
+                params![up.upload_id, up.key, up.initiated_ms, cbor_ser(&up.meta), up.checksum_alg, up.checksum_type, lock, tags],
             )?;
             Ok(OpResult::Done)
         }
@@ -203,9 +296,9 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
         Op::BeginComplete { upload_id, key } => {
             let up = tx
                 .query_row(
-                    "SELECT upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, state FROM uploads WHERE upload_id = ?1",
+                    &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
                     [&upload_id],
-                    |r| Ok((upload_from_row(r)?, r.get::<_, i64>(6)?)),
+                    |r| Ok((upload_from_row(r)?, r.get::<_, i64>(8)?)),
                 )
                 .optional()?;
             let (up, state) = up.ok_or(Error::NoSuchUpload)?;
@@ -228,9 +321,10 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             upload_id,
             rec,
             cond,
+            lock,
         } => {
             upload_state(tx, &upload_id, 1)?;
-            let r = put(tx, rec, &cond, seq)?;
+            let r = put(tx, rec, &cond, &lock, seq, now)?;
             remove_upload(tx, &upload_id)?;
             Ok(OpResult::Put(r))
         }
@@ -313,29 +407,222 @@ fn check_cond(tx: &Transaction<'_>, key: &str, cond: &WriteCond) -> Result<()> {
     }
 }
 
-/// Replaces the `null` version of `rec.key` (bucket without versioning).
-fn put(
-    tx: &Transaction<'_>,
-    mut rec: ObjectRecord,
-    cond: &WriteCond,
-    seq: &mut i64,
-) -> Result<PutResult> {
-    check_cond(tx, &rec.key, cond)?;
-    let old: Option<(Option<String>, bool, i64)> = tx
-        .query_row(
-            "SELECT data_id, segments IS NOT NULL, size FROM versions WHERE key = ?1 AND version_id = 'null'",
-            [&rec.key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+// ------------------------------------------------------------ Object Lock
+
+/// The lock of one version. Columns that do not form a valid lock refuse
+/// every caller: a version is never treated as unlocked because its lock
+/// could not be read (plan §6.5, RS7; RustFS CVE-2026-73288).
+fn read_lock(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<Retention>, bool)> {
+    let refused = |what: String| {
+        tracing::error!(
+            key,
+            seq,
+            "s3: Object Lock metadata unreadable ({what}); refused"
+        );
+        Error::AccessDenied(
+            "The Object Lock metadata of this object version cannot be read; the version is kept."
+                .into(),
         )
-        .optional()?;
-    if old.is_some() {
-        tx.execute(
-            "DELETE FROM versions WHERE key = ?1 AND version_id = 'null'",
-            [&rec.key],
-        )?;
+    };
+    let cols = tx.query_row(
+        "SELECT lock_mode, lock_until_ms, legal_hold FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        },
+    );
+    let (mode, until, hold) = cols.map_err(|e| refused(e.to_string()))?;
+    lock_from_columns(mode, until, hold).map_err(refused)
+}
+
+/// The single check every removal and replacement of a version goes
+/// through, inside the transaction that removes it: DELETE of a version,
+/// DeleteObjects, an overwrite or delete of the `null` version, and the
+/// lifecycle (S3-5) through `Engine::delete_version`. A bucket is removed
+/// only when it holds no version at all (`CloseIfEmpty`).
+///
+/// Legal hold and an active COMPLIANCE retention always refuse; an active
+/// GOVERNANCE retention refuses unless `bypass` (the caller checked the
+/// permission and wrote the audit entry). Returns whether it was bypassed.
+fn ensure_removable(
+    tx: &Transaction<'_>,
+    key: &str,
+    seq: i64,
+    bypass: bool,
+    now: i64,
+) -> Result<bool> {
+    let (retention, hold) = read_lock(tx, key, seq)?;
+    if hold {
+        return Err(Error::AccessDenied(
+            "The object version is under legal hold.".into(),
+        ));
     }
-    *seq += 1;
-    rec.seq = *seq;
+    match retention.filter(|r| r.active(now)) {
+        None => Ok(false),
+        Some(r) if r.mode == LockMode::Compliance => Err(Error::AccessDenied(
+            "The object version is under COMPLIANCE retention.".into(),
+        )),
+        Some(_) if !bypass => Err(Error::AccessDenied(
+            "The object version is under GOVERNANCE retention.".into(),
+        )),
+        Some(_) => Ok(true),
+    }
+}
+
+fn require_lock_bucket(tx: &Transaction<'_>) -> Result<BucketConfig> {
+    let cfg = load_config(tx)?;
+    if !cfg.object_lock {
+        return Err(Error::InvalidRequest(
+            "Bucket is missing Object Lock Configuration".into(),
+        ));
+    }
+    Ok(cfg)
+}
+
+/// Retention and legal hold of a new version: the request, else the
+/// bucket's default retention.
+fn resolve_lock(
+    cfg: &BucketConfig,
+    lock: &LockRequest,
+    now: i64,
+) -> Result<(Option<Retention>, bool)> {
+    if !cfg.object_lock {
+        if !lock.is_empty() {
+            return Err(Error::InvalidRequest(
+                "Bucket is missing Object Lock Configuration".into(),
+            ));
+        }
+        return Ok((None, false));
+    }
+    let retention = match lock.retention {
+        Some(r) if !r.active(now) => {
+            return Err(Error::InvalidArgument(
+                "The retain until date must be in the future!".into(),
+            ))
+        }
+        Some(r) => Some(r),
+        None => cfg.default_retention.map(|d| d.retention_from(now)),
+    };
+    Ok((retention, lock.legal_hold.unwrap_or(false)))
+}
+
+fn set_retention(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<&str>,
+    new: Option<Retention>,
+    bypass: bool,
+    now: i64,
+) -> Result<RetentionChange> {
+    require_lock_bucket(tx)?;
+    let (s, vid) = target_version(tx, key, version_id)?;
+    let (old, _) = read_lock(tx, key, s)?;
+    if new.is_some_and(|n| !n.active(now)) {
+        return Err(Error::InvalidArgument(
+            "The retain until date must be in the future!".into(),
+        ));
+    }
+    let mut bypassed = false;
+    if let Some(o) = old.filter(|o| o.active(now)) {
+        // Only the same mode with the same or a later date keeps the lock.
+        let extends = new.is_some_and(|n| n.mode == o.mode && n.until_ms >= o.until_ms);
+        if !extends {
+            match o.mode {
+                LockMode::Compliance => {
+                    return Err(Error::AccessDenied(
+                        "A COMPLIANCE retention can only be extended.".into(),
+                    ))
+                }
+                LockMode::Governance if !bypass => {
+                    return Err(Error::AccessDenied(
+                        "Shortening, removing or changing a GOVERNANCE retention needs x-amz-bypass-governance-retention.".into(),
+                    ))
+                }
+                LockMode::Governance => bypassed = true,
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE versions SET lock_mode = ?3, lock_until_ms = ?4 WHERE key = ?1 AND seq = ?2",
+        params![
+            key,
+            s,
+            new.map(|n| n.mode.as_str()),
+            new.map(|n| n.until_ms)
+        ],
+    )?;
+    Ok(RetentionChange {
+        version_id: vid,
+        old,
+        new,
+        bypassed,
+    })
+}
+
+// ------------------------------------------------------------- versions
+
+/// Version ids carry their sequence number first (16 hex digits), so a
+/// `version-id-marker` resumes a listing without a lookup; the random rest
+/// keeps them unguessable.
+pub(crate) fn new_version_id(seq: i64) -> String {
+    format!("{seq:016x}{}", random_hex(8))
+}
+
+/// The version a request names, or the latest one: (seq, version id).
+fn target_version(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<&str>,
+) -> Result<(i64, String)> {
+    match version_id {
+        Some(v) => {
+            let row: Option<(i64, bool)> = tx
+                .query_row(
+                    "SELECT seq, is_delete_marker FROM versions WHERE key = ?1 AND version_id = ?2",
+                    params![key, v],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match row {
+                None => Err(Error::NoSuchVersion),
+                Some((_, true)) => Err(Error::DeleteMarker {
+                    version_id: v.to_string(),
+                    by_version: true,
+                }),
+                Some((s, false)) => Ok((s, v.to_string())),
+            }
+        }
+        None => {
+            let row: Option<(i64, String, bool)> = tx
+                .query_row(
+                    "SELECT seq, version_id, is_delete_marker FROM versions WHERE key = ?1 \
+                     ORDER BY seq DESC LIMIT 1",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            match row {
+                None => Err(Error::NoSuchKey),
+                Some((_, v, true)) => Err(Error::DeleteMarker {
+                    version_id: v,
+                    by_version: false,
+                }),
+                Some((s, v, false)) => Ok((s, v)),
+            }
+        }
+    }
+}
+
+fn insert_version(
+    tx: &Transaction<'_>,
+    rec: &ObjectRecord,
+    retention: Option<Retention>,
+    legal_hold: bool,
+) -> Result<()> {
     let m = &rec.meta;
     let (calg, cty, cval) = match &rec.checksum {
         Some(c) => (
@@ -348,15 +635,18 @@ fn put(
     tx.prepare_cached(
         "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, etag, last_modified_ms, \
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
-         expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums) \
-         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+         expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
+         lock_mode, lock_until_ms, legal_hold, tags) \
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
+         ?21, ?22, ?23, ?24, ?25)",
     )?
     .execute(params![
         rec.key,
         rec.seq,
         rec.version_id,
+        rec.is_delete_marker as i64,
         rec.size as i64,
-        rec.etag,
+        (!rec.is_delete_marker).then_some(rec.etag.as_str()),
         rec.last_modified_ms,
         rec.data_id,
         rec.segments.as_ref().map(cbor_ser),
@@ -372,62 +662,289 @@ fn put(
         cty,
         cval,
         rec.part_checksums.as_ref().map(cbor_ser),
+        retention.map(|r| r.mode.as_str()),
+        retention.map(|r| r.until_ms),
+        legal_hold as i64,
+        (!rec.tags.is_empty()).then(|| cbor_ser(&rec.tags)),
     ])?;
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO current (key, seq, size, etag, last_modified_ms, storage_class) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
     )?
-    .execute(params![
-        rec.key,
-        rec.seq,
-        rec.size as i64,
-        rec.etag,
-        rec.last_modified_ms,
-        m.storage_class
-    ])?;
-    let (new_obj, old_size) = match &old {
-        Some((_, _, s)) => (0i64, *s),
-        None => (1i64, 0),
-    };
-    tx.prepare_cached(
-        "UPDATE stats SET objects = objects + ?1, versions = versions + ?1, bytes = bytes + ?2, \
-         version_bytes = version_bytes + ?2 WHERE id = 1",
-    )?
-    .execute(params![new_obj, rec.size as i64 - old_size])?;
-    Ok(PutResult {
-        seq: rec.seq,
-        replaced: old.and_then(|(d, mp, _)| {
-            d.map(|data_id| DataRef {
-                data_id,
-                multipart: mp,
-            })
-        }),
-    })
+    .execute([rec.size as i64])?;
+    Ok(())
 }
 
-fn delete(tx: &Transaction<'_>, key: &str) -> Result<Option<DataRef>> {
-    let old: Option<(Option<String>, bool, i64)> = tx
-        .query_row(
-            "SELECT data_id, segments IS NOT NULL, size FROM versions WHERE key = ?1 AND version_id = 'null'",
-            [key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    let Some((data_id, mp, size)) = old else {
-        return Ok(None);
-    };
-    tx.execute(
-        "DELETE FROM versions WHERE key = ?1 AND version_id = 'null'",
-        [key],
+/// Deletes one version row (the caller ran `ensure_removable`); returns
+/// its data, if any.
+fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<Option<DataRef>> {
+    let (data_id, mp, size): (Option<String>, bool, i64) = tx.query_row(
+        "SELECT data_id, segments IS NOT NULL, size FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    tx.execute("DELETE FROM current WHERE key = ?1", [key])?;
     tx.execute(
-        "UPDATE stats SET objects = objects - 1, versions = versions - 1, bytes = bytes - ?1, \
-         version_bytes = version_bytes - ?1 WHERE id = 1",
-        [size],
+        "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
+        params![key, seq],
     )?;
+    tx.prepare_cached(
+        "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
+    )?
+    .execute([size])?;
     Ok(data_id.map(|data_id| DataRef {
         data_id,
         multipart: mp,
     }))
+}
+
+/// Removes the `null` version of `key`, if any, through the lock check.
+fn remove_null(
+    tx: &Transaction<'_>,
+    key: &str,
+    bypass: bool,
+    now: i64,
+) -> Result<(Option<DataRef>, bool)> {
+    let seq: Option<i64> = tx
+        .query_row(
+            "SELECT seq FROM versions WHERE key = ?1 AND version_id = 'null'",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(seq) = seq else {
+        return Ok((None, false));
+    };
+    let bypassed = ensure_removable(tx, key, seq, bypass, now)?;
+    Ok((remove_version(tx, key, seq)?, bypassed))
+}
+
+/// Makes the newest version of `key` the latest one and `current` follow it
+/// (no row when it is a delete marker or there is no version left), with the
+/// object counters.
+fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
+    type Top = (i64, bool, i64, Option<String>, i64, Option<String>);
+    let top: Option<Top> = tx
+        .prepare_cached(
+            "SELECT seq, is_delete_marker, size, etag, last_modified_ms, storage_class \
+             FROM versions WHERE key = ?1 ORDER BY seq DESC LIMIT 1",
+        )?
+        .query_row([key], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .optional()?;
+    let top_seq = top.as_ref().map(|t| t.0).unwrap_or(-1);
+    tx.prepare_cached(
+        "UPDATE versions SET is_latest = 0, noncurrent_since_ms = COALESCE(noncurrent_since_ms, ?2) \
+         WHERE key = ?1 AND is_latest = 1 AND seq <> ?3",
+    )?
+    .execute(params![key, now, top_seq])?;
+    if top.is_some() {
+        tx.prepare_cached(
+            "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL WHERE key = ?1 AND seq = ?2",
+        )?
+        .execute(params![key, top_seq])?;
+    }
+    let old: Option<i64> = tx
+        .prepare_cached("SELECT size FROM current WHERE key = ?1")?
+        .query_row([key], |r| r.get(0))
+        .optional()?;
+    let new = match top {
+        Some((seq, false, size, etag, lm, sc)) => {
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO current (key, seq, size, etag, last_modified_ms, storage_class) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![key, seq, size, etag, lm, sc])?;
+            Some(size)
+        }
+        _ => {
+            if old.is_some() {
+                tx.execute("DELETE FROM current WHERE key = ?1", [key])?;
+            }
+            None
+        }
+    };
+    let d_obj = new.is_some() as i64 - old.is_some() as i64;
+    let d_bytes = new.unwrap_or(0) - old.unwrap_or(0);
+    if d_obj != 0 || d_bytes != 0 {
+        tx.prepare_cached(
+            "UPDATE stats SET objects = objects + ?1, bytes = bytes + ?2 WHERE id = 1",
+        )?
+        .execute(params![d_obj, d_bytes])?;
+    }
+    Ok(())
+}
+
+/// A new version of `rec.key`. Without versioning (and when suspended) it
+/// replaces the `null` version, which must pass the lock check.
+fn put(
+    tx: &Transaction<'_>,
+    mut rec: ObjectRecord,
+    cond: &WriteCond,
+    lock: &LockRequest,
+    seq: &mut i64,
+    now: i64,
+) -> Result<PutResult> {
+    let cfg = load_config(tx)?;
+    check_cond(tx, &rec.key, cond)?;
+    let (retention, hold) = resolve_lock(&cfg, lock, now)?;
+    let replaced = match cfg.versioning {
+        Versioning::Enabled => None,
+        Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.0,
+    };
+    *seq += 1;
+    rec.seq = *seq;
+    rec.version_id = match cfg.versioning {
+        Versioning::Enabled => new_version_id(*seq),
+        _ => "null".into(),
+    };
+    rec.is_delete_marker = false;
+    insert_version(tx, &rec, retention, hold)?;
+    refresh_latest(tx, &rec.key, now)?;
+    Ok(PutResult {
+        seq: rec.seq,
+        version_id: rec.version_id,
+        versioning: cfg.versioning,
+        replaced,
+    })
+}
+
+fn delete(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: Option<String>,
+    bypass: bool,
+    seq: &mut i64,
+    now: i64,
+) -> Result<DeleteResult> {
+    if let Some(vid) = version_id {
+        let row: Option<(i64, bool)> = tx
+            .query_row(
+                "SELECT seq, is_delete_marker FROM versions WHERE key = ?1 AND version_id = ?2",
+                params![key, vid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        // Deleting a version that does not exist succeeds (S3).
+        let Some((s, marker)) = row else {
+            return Ok(DeleteResult {
+                version_id: Some(vid),
+                ..Default::default()
+            });
+        };
+        let bypassed = ensure_removable(tx, key, s, bypass, now)?;
+        let removed = remove_version(tx, key, s)?;
+        refresh_latest(tx, key, now)?;
+        return Ok(DeleteResult {
+            version_id: Some(vid),
+            delete_marker: marker,
+            removed,
+            bypassed,
+        });
+    }
+    let cfg = load_config(tx)?;
+    let (removed, bypassed) = match cfg.versioning {
+        Versioning::Enabled => (None, false),
+        Versioning::Off | Versioning::Suspended => remove_null(tx, key, bypass, now)?,
+    };
+    if cfg.versioning == Versioning::Off {
+        refresh_latest(tx, key, now)?;
+        return Ok(DeleteResult {
+            removed,
+            bypassed,
+            ..Default::default()
+        });
+    }
+    *seq += 1;
+    let marker = ObjectRecord {
+        key: key.to_string(),
+        seq: *seq,
+        version_id: match cfg.versioning {
+            Versioning::Enabled => new_version_id(*seq),
+            _ => "null".into(),
+        },
+        size: 0,
+        etag: String::new(),
+        last_modified_ms: now,
+        data_id: None,
+        segments: None,
+        meta: Default::default(),
+        checksum: None,
+        part_checksums: None,
+        is_latest: true,
+        is_delete_marker: true,
+        retention: None,
+        legal_hold: false,
+        tags: Vec::new(),
+    };
+    insert_version(tx, &marker, None, false)?;
+    refresh_latest(tx, key, now)?;
+    Ok(DeleteResult {
+        version_id: Some(marker.version_id),
+        delete_marker: true,
+        removed,
+        bypassed,
+    })
+}
+
+fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
+    let default = cfg
+        .default_retention
+        .map(|d| serde_json::to_string(&d))
+        .transpose()
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    tx.execute(
+        "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4 \
+         WHERE id = 1",
+        params![
+            cfg.versioning.as_str(),
+            cfg.object_lock as i64,
+            default,
+            cfg.tags.as_ref().map(cbor_ser)
+        ],
+    )?;
+    Ok(())
+}
+
+fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig> {
+    let mut cfg = load_config(tx)?;
+    match change {
+        ConfigChange::Versioning(v) => {
+            if v == Versioning::Off {
+                return Err(Error::MalformedXml(
+                    "Versioning can only be Enabled or Suspended".into(),
+                ));
+            }
+            if cfg.object_lock && v != Versioning::Enabled {
+                return Err(Error::InvalidBucketState(
+                    "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed."
+                        .into(),
+                ));
+            }
+            cfg.versioning = v;
+        }
+        ConfigChange::CreatedWithLock => {
+            cfg.versioning = Versioning::Enabled;
+            cfg.object_lock = true;
+        }
+        ConfigChange::ObjectLock(default) => {
+            if !cfg.object_lock && cfg.versioning != Versioning::Enabled {
+                return Err(Error::InvalidBucketState(
+                    "Versioning must be 'Enabled' on the bucket to apply a Object Lock configuration"
+                        .into(),
+                ));
+            }
+            cfg.object_lock = true;
+            cfg.default_retention = default;
+        }
+        ConfigChange::Tags(t) => cfg.tags = t,
+    }
+    store_config(tx, &cfg)?;
+    Ok(cfg)
 }

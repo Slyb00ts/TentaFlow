@@ -217,6 +217,13 @@ wait_port() {
     return 1
 }
 
+# Where cargo puts the build: CARGO_TARGET_DIR or the `target-dir` of
+# .cargo/config.toml (target_shared), not always $ROOT/target.
+cargo_target_dir() {
+    (cd "$ROOT" && cargo metadata --format-version 1 --no-deps) |
+        python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
+}
+
 start_devserver() {
     local bin="${S3_SERVER_BIN:-}"
     if [[ -z "$bin" ]]; then
@@ -227,7 +234,8 @@ start_devserver() {
             tail -n 30 "$LOG_DIR/build.log"
             return 1
         fi
-        local target="${CARGO_TARGET_DIR:-$ROOT/target}"
+        local target
+        target="$(cargo_target_dir)" || return 1
         bin="$target/$S3_GATES_PROFILE/examples/devserver"
     fi
     make_certs || { record "s3: certificates" FAIL; return 1; }
@@ -274,7 +282,8 @@ start_tentaflow() {
             tail -n 30 "$LOG_DIR/build.log"
             return 1
         fi
-        local target="${CARGO_TARGET_DIR:-$ROOT/target}"
+        local target
+        target="$(cargo_target_dir)" || return 1
         bin="$target/$S3_GATES_PROFILE/tentaflow"
     fi
     make_certs || { record "s3: certificates" FAIL; return 1; }

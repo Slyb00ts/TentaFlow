@@ -14,16 +14,24 @@ use super::engine::{
     PutParams,
 };
 use super::io::BodyStream;
+use super::list::{VersionEntry, VersionParams};
+use super::lock::{DefaultRetention, LockMode, LockRequest, Retention, Versioning, DAY_MS};
 use super::meta::{ObjectMeta, WriteCond};
+use super::volume::now_ms;
 use crate::error::Error;
 use crate::platform::{Principal, StaticPlatform};
 
 fn open(dir: &Path, min_part_size: u64) -> Arc<Engine> {
+    open_with(dir, min_part_size, true)
+}
+
+fn open_with(dir: &Path, min_part_size: u64, compliance_archives: bool) -> Arc<Engine> {
     let platform = StaticPlatform::new(
         [("ak".to_string(), "sk".to_string())],
         Some(dir.join("registry.json")),
     )
-    .unwrap();
+    .unwrap()
+    .with_compliance_archives(compliance_archives);
     let mut cfg = EngineConfig::new(dir.join("vol"));
     cfg.min_part_size = min_part_size;
     Engine::open(cfg, Arc::new(platform)).unwrap()
@@ -53,6 +61,8 @@ fn put(data: &[u8]) -> PutParams {
         checksum: ChecksumRequest::default(),
         meta: ObjectMeta::default(),
         cond: WriteCond::None,
+        lock: Default::default(),
+        tags: Vec::new(),
     }
 }
 
@@ -103,7 +113,7 @@ fn pattern(len: usize, seed: u8) -> Vec<u8> {
 async fn crash_between_rename_and_commit_leaves_only_sweepable_orphans() {
     let dir = tempfile::tempdir().unwrap();
     let e = open(dir.path(), 5 << 20);
-    e.create_bucket("b", &owner()).await.unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
     let old = pattern(10_000, 1);
     e.put_object("b", "k", body(&old), put(&old)).await.unwrap();
 
@@ -136,7 +146,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
     let dir = tempfile::tempdir().unwrap();
     let min = 64 << 10;
     let e = open(dir.path(), min);
-    e.create_bucket("b", &owner()).await.unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
     let p1 = pattern(min as usize, 3);
     let p2 = pattern(1000, 4);
     let whole: Vec<u8> = [p1.as_slice(), p2.as_slice()].concat();
@@ -148,7 +158,15 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
     // Upload without an algorithm (the boto3 default): parts arrive with a
     // CRC32 that is verified, the object gets a full-object CRC64NVME.
     let id = e
-        .create_multipart("b", "full", ObjectMeta::default(), None, None)
+        .create_multipart(
+            "b",
+            "full",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     let crc32 = |d: &[u8]| ChecksumRequest {
@@ -225,7 +243,15 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
         .await;
     assert!(r.is_ok(), "a single small last part is allowed: {r:?}");
     let id = e
-        .create_multipart("b", "full", ObjectMeta::default(), None, None)
+        .create_multipart(
+            "b",
+            "full",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     let r2 = e
@@ -272,7 +298,15 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
         checksum::b64(&sum(ChecksumAlgorithm::Crc64Nvme, b"x")),
     );
     let id = e
-        .create_multipart("b", "full", ObjectMeta::default(), None, None)
+        .create_multipart(
+            "b",
+            "full",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     let r1 = e
@@ -396,6 +430,8 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             ObjectMeta::default(),
             Some(ChecksumAlgorithm::Sha256),
             None,
+            Default::default(),
+            Vec::new(),
         )
         .await
         .unwrap();
@@ -512,7 +548,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
 async fn checksum_mismatch_stores_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let e = open(dir.path(), 5 << 20);
-    e.create_bucket("b", &owner()).await.unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
     // Larger than one write batch, so the pipelined path runs too.
     for len in [3000usize, 3 << 20] {
         let data = pattern(len, 7);
@@ -560,10 +596,18 @@ async fn checksum_mismatch_stores_nothing() {
 async fn complete_interrupted_by_a_crash_can_be_retried_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let e = open(dir.path(), 1);
-    e.create_bucket("b", &owner()).await.unwrap();
+    e.create_bucket("b", &owner(), false).await.unwrap();
     let data = pattern(50_000, 9);
     let id = e
-        .create_multipart("b", "k", ObjectMeta::default(), None, None)
+        .create_multipart(
+            "b",
+            "k",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
         .await
         .unwrap();
     let p = e
@@ -614,5 +658,291 @@ async fn complete_interrupted_by_a_crash_can_be_retried_after_restart() {
     assert_eq!(report.data_files, 1, "the orphaned segment directory");
     assert!(e.scan_consistency().await.unwrap().is_empty());
     assert_eq!(read_all(&e, "b", "k").await, data);
+    e.close();
+}
+
+fn locked(data: &[u8], mode: Option<LockMode>, legal_hold: bool) -> PutParams {
+    PutParams {
+        lock: LockRequest {
+            retention: mode.map(|mode| Retention {
+                mode,
+                until_ms: now_ms() + DAY_MS,
+            }),
+            legal_hold: legal_hold.then_some(true),
+        },
+        ..put(data)
+    }
+}
+
+fn denied<T>(r: &crate::error::Result<T>) -> bool {
+    matches!(r, Err(Error::AccessDenied(_)))
+}
+
+async fn read_version(e: &Engine, key: &str, version_id: &str) -> crate::error::Result<Vec<u8>> {
+    use futures::StreamExt;
+    let p = GetParams {
+        version_id: Some(version_id.to_string()),
+        ..Default::default()
+    };
+    let mut o = e.get_object("b", key, p).await?;
+    let mut out = Vec::new();
+    if let Some(mut s) = o.body.take() {
+        while let Some(c) = s.next().await {
+            out.extend_from_slice(&c.unwrap());
+        }
+    }
+    Ok(out)
+}
+
+async fn list_all_versions(e: &Engine) -> Vec<(String, String, bool)> {
+    let p = VersionParams {
+        max_keys: 1000,
+        ..Default::default()
+    };
+    let (_, page) = e.list_object_versions("b", p, None).await.unwrap();
+    page.entries
+        .into_iter()
+        .filter_map(|v| match v {
+            VersionEntry::Version(v) => Some((v.key, v.version_id, v.is_delete_marker)),
+            VersionEntry::CommonPrefix(_) => None,
+        })
+        .collect()
+}
+
+/// Versioning states: versions and delete markers pile up while enabled,
+/// a delete marker hides the key and removing it brings the object back,
+/// a suspended bucket writes the `null` version in place.
+#[tokio::test]
+async fn versioning_keeps_versions_and_delete_markers() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let out = e
+        .put_object("b", "k", body(b"v0"), put(b"v0"))
+        .await
+        .unwrap();
+    assert_eq!(out.version_id, None, "no version header before versioning");
+
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    let v1 = e
+        .put_object("b", "k", body(b"v1"), put(b"v1"))
+        .await
+        .unwrap();
+    let v2 = e
+        .put_object("b", "k", body(b"v2"), put(b"v2"))
+        .await
+        .unwrap();
+    let (v1, v2) = (v1.version_id.unwrap(), v2.version_id.unwrap());
+    let del = e.delete_object("b", "k", None, false, None).await.unwrap();
+    assert!(del.delete_marker);
+    let marker = del.version_id.unwrap();
+    assert!(matches!(
+        e.get_object("b", "k", GetParams::default()).await,
+        Err(Error::DeleteMarker {
+            by_version: false,
+            ..
+        })
+    ));
+    assert_eq!(read_version(&e, "k", &v1).await.unwrap(), b"v1");
+    assert_eq!(read_version(&e, "k", "null").await.unwrap(), b"v0");
+    let listed = list_all_versions(&e).await;
+    let ids: Vec<&str> = listed.iter().map(|v| v.1.as_str()).collect();
+    assert_eq!(ids, [marker.as_str(), &v2, &v1, "null"], "newest first");
+    assert!(listed[0].2 && !listed[1].2);
+
+    // Removing the marker by its id brings the newest version back.
+    e.delete_object("b", "k", Some(marker), false, None)
+        .await
+        .unwrap();
+    assert_eq!(read_all(&e, "b", "k").await, b"v2");
+
+    // Suspended: the write replaces the null version, older ids stay.
+    e.put_bucket_versioning("b", Versioning::Suspended, None)
+        .await
+        .unwrap();
+    let v3 = e
+        .put_object("b", "k", body(b"v3"), put(b"v3"))
+        .await
+        .unwrap();
+    assert_eq!(v3.version_id.as_deref(), Some("null"));
+    let ids: Vec<String> = list_all_versions(&e)
+        .await
+        .into_iter()
+        .map(|v| v.1)
+        .collect();
+    assert_eq!(ids, ["null".to_string(), v2, v1]);
+    assert_eq!(read_all(&e, "b", "k").await, b"v3");
+    let st = e.bucket_stats("b").await.unwrap();
+    assert_eq!((st.objects, st.versions), (1, 3));
+    e.close();
+}
+
+/// Every way a version can go away passes the one lock check: DELETE of a
+/// version, DeleteObjects, lifecycle, overwrite and a plain delete (which
+/// only stack a new version or marker on top), bucket deletion. Legal hold
+/// and COMPLIANCE hold against the bypass, GOVERNANCE yields to it.
+#[tokio::test]
+async fn object_lock_guards_every_removal_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let vid = |o: super::engine::PutOutcome| o.version_id.unwrap();
+    let g = vid(e
+        .put_object(
+            "b",
+            "g",
+            body(b"g"),
+            locked(b"g", Some(LockMode::Governance), false),
+        )
+        .await
+        .unwrap());
+    let c = vid(e
+        .put_object(
+            "b",
+            "c",
+            body(b"c"),
+            locked(b"c", Some(LockMode::Compliance), false),
+        )
+        .await
+        .unwrap());
+    let h = vid(e
+        .put_object("b", "h", body(b"h"), locked(b"h", None, true))
+        .await
+        .unwrap());
+
+    assert!(denied(
+        &e.delete_object("b", "g", Some(g.clone()), false, None)
+            .await
+    ));
+    assert!(denied(
+        &e.delete_object("b", "c", Some(c.clone()), true, None).await
+    ));
+    assert!(denied(
+        &e.delete_object("b", "h", Some(h.clone()), true, None).await
+    ));
+    let batch = vec![
+        ("g".to_string(), Some(g.clone())),
+        ("c".to_string(), Some(c.clone())),
+        ("h".to_string(), Some(h.clone())),
+    ];
+    let res = e.delete_objects("b", batch, false, None).await.unwrap();
+    assert!(res.iter().all(|(_, _, r)| denied(r)), "DeleteObjects");
+    assert!(denied(&e.lifecycle_delete("b", "g", Some(g.clone())).await));
+    // A COMPLIANCE retention is never shortened or removed.
+    assert!(denied(
+        &e.put_object_retention("b", "c", Some(c.clone()), None, true, None)
+            .await
+    ));
+
+    // Overwrite and plain delete leave the locked version in place.
+    e.put_object("b", "g", body(b"g2"), put(b"g2"))
+        .await
+        .unwrap();
+    assert!(
+        e.delete_object("b", "g", None, false, None)
+            .await
+            .unwrap()
+            .delete_marker
+    );
+    assert_eq!(read_version(&e, "g", &g).await.unwrap(), b"g");
+    assert!(matches!(
+        e.delete_bucket("b").await,
+        Err(Error::BucketNotEmpty)
+    ));
+
+    // GOVERNANCE yields to the bypass; the legal hold to its removal.
+    e.delete_object("b", "g", Some(g.clone()), true, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        read_version(&e, "g", &g).await,
+        Err(Error::NoSuchVersion)
+    ));
+    e.put_object_legal_hold("b", "h", Some(h.clone()), false, None)
+        .await
+        .unwrap();
+    e.delete_object("b", "h", Some(h), false, None)
+        .await
+        .unwrap();
+    e.close();
+}
+
+/// Lock columns that do not form a valid lock refuse removal on every
+/// path, bypass or not: an unknown mode with a past date must not read as
+/// "unlocked" (plan section 6.5, RustFS CVE-2026-73288).
+#[tokio::test]
+async fn unreadable_lock_metadata_refuses_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let b = e.create_bucket("b", &owner(), true).await.unwrap();
+    let v = e
+        .put_object("b", "k", body(b"k"), put(b"k"))
+        .await
+        .unwrap()
+        .version_id
+        .unwrap();
+    let db = e.volume().meta_dir().join(format!("{}.db", b.bucket_id));
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    conn.execute(
+        "UPDATE versions SET lock_mode = 'governance', lock_until_ms = 1 WHERE key = 'k'",
+        [],
+    )
+    .unwrap();
+
+    for bypass in [false, true] {
+        assert!(denied(
+            &e.delete_object("b", "k", Some(v.clone()), bypass, None)
+                .await
+        ));
+        let batch = vec![("k".to_string(), Some(v.clone()))];
+        let res = e.delete_objects("b", batch, bypass, None).await.unwrap();
+        assert!(denied(&res[0].2));
+    }
+    assert!(denied(&e.lifecycle_delete("b", "k", Some(v)).await));
+    assert!(matches!(
+        e.delete_bucket("b").await,
+        Err(Error::BucketNotEmpty)
+    ));
+    let left: i64 = conn
+        .query_row("SELECT count(*) FROM versions WHERE key = 'k'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 1);
+    e.close();
+}
+
+/// Plan decision P4: outside a bucket marked as an archive without personal
+/// data, COMPLIANCE is refused for objects and as a default retention.
+#[tokio::test]
+async fn compliance_retention_needs_an_archive_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open_with(dir.path(), 5 << 20, false);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let r = e
+        .put_object(
+            "b",
+            "k",
+            body(b"k"),
+            locked(b"k", Some(LockMode::Compliance), false),
+        )
+        .await;
+    assert!(matches!(r, Err(Error::InvalidRequest(m)) if m.contains("archive")));
+    let d = DefaultRetention::new(LockMode::Compliance, Some(1), None).unwrap();
+    assert!(matches!(
+        e.put_object_lock_config("b", Some(d), None).await,
+        Err(Error::InvalidRequest(_))
+    ));
+    e.put_object(
+        "b",
+        "k",
+        body(b"k"),
+        locked(b"k", Some(LockMode::Governance), false),
+    )
+    .await
+    .unwrap();
     e.close();
 }

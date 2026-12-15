@@ -6,12 +6,13 @@
 //       (`addon_config` key `__s3_node/<node id>`: volume, listeners, region,
 //       TLS, durability). On such a node, enabling the instance opens the
 //       engine on the volume, starts the TLS listener (and the optional plain
-//       HTTP one), the orphan sweeper and the access log writer; disabling it
-//       stops them. Buckets and keys live in `tentaflow.db`
+//       HTTP one), the orphan sweeper, the access log writer and its WORM
+//       archiver (`archive.rs`); disabling it stops them. Buckets and keys live in `tentaflow.db`
 //       (`db/repository/s3.rs`).
 // =============================================================================
 
 pub mod access_log;
+pub mod archive;
 pub mod keys;
 pub mod native;
 pub mod platform;
@@ -58,6 +59,7 @@ pub fn default_settings(volume_path: String) -> S3NodeSettings {
         tls_key_path: None,
         durability: "strict".into(),
         access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
+        access_log_archive_days: archive::DEFAULT_ARCHIVE_DAYS,
     }
 }
 
@@ -94,6 +96,9 @@ pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
     }
     if !(1..=3650).contains(&s.access_log_retention_days) {
         bail!("access_log_retention_days must be 1-3650");
+    }
+    if !(1..=36500).contains(&s.access_log_archive_days) {
+        bail!("access_log_archive_days must be 1-36500");
     }
     Ok(())
 }
@@ -310,8 +315,9 @@ fn start_locked(
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
     let token_key = token_key(data_dir)?;
+    let log_path = data_dir.join("access_log.db");
     let log = access_log::AccessLog::open(
-        &data_dir.join("access_log.db"),
+        &log_path,
         node_id.to_string(),
         settings.access_log_retention_days,
     )?;
@@ -387,6 +393,14 @@ fn start_locked(
     {
         let _enter = handle.enter();
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
+        tasks.push(archive::spawn(
+            engine.clone(),
+            db.clone(),
+            instance_id.to_string(),
+            node_id.to_string(),
+            log_path,
+            settings.access_log_archive_days,
+        ));
     }
     Ok(Running {
         settings,

@@ -17,10 +17,6 @@ marker lifecycle_transition    plan section 16 (transitions)
 marker encryption              S3-6 (SSE-C)
 marker sse_s3                  S3-6
 marker bucket_encryption       S3-6
-marker versioning              S3-4
-marker delete_marker           S3-4
-marker object_lock             S3-4
-marker tagging                 S3-4
 marker bucket_policy           S3-6
 marker user_policy             IAM users, not in scope (keys come from TentaFlow)
 marker role_policy             S3-6 (STS)
