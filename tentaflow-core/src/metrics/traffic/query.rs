@@ -340,6 +340,49 @@ impl Collector {
     }
 }
 
+/// How a query is answered, worked out from the query alone, so every node and
+/// the shared database cut a range into the same buckets.
+pub(super) struct Plan {
+    pub source: TrafficSource,
+    /// The width of one stored row of `source`.
+    /// `from_ms` aligned down to `step`.
+    pub from: i64,
+    /// Where the buckets end: `to_ms`, or the end of the current minute when the
+    /// answer includes the minute still being counted.
+    pub to: i64,
+    /// The width of a chart bucket.
+    pub width: i64,
+    pub with_live: bool,
+    pub current_minute: i64,
+}
+
+/// Minute rows answer a range up to [`MINUTE_RANGE_MS`] that is also within the
+/// minute retention, hour rows a longer one.
+pub(super) fn plan(query: &TrafficQuery, minute_retention_hours: u32, now_ms: i64) -> Plan {
+    let minute_limit = MINUTE_RANGE_MS.min(i64::from(minute_retention_hours) * HOUR_MS);
+    let (source, step) = if query.to_ms - query.from_ms <= minute_limit {
+        (TrafficSource::Minutes, MINUTE_MS)
+    } else {
+        (TrafficSource::Hours, HOUR_MS)
+    };
+    let from = query.from_ms.div_euclid(step) * step;
+    let current_minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
+    let with_live = query.to_ms >= now_ms - MINUTE_MS && current_minute >= from;
+    let to = if with_live {
+        query.to_ms.max(current_minute + MINUTE_MS)
+    } else {
+        query.to_ms
+    };
+    Plan {
+        source,
+        from,
+        to,
+        width: series_width(from, to, step, query.resolution_ms),
+        with_live,
+        current_minute,
+    }
+}
+
 /// The chart bucket for a range: at least `wanted` and one `step`, a whole
 /// number of steps, and wide enough that the range fits in [`MAX_POINTS`]
 /// buckets.

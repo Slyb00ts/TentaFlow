@@ -6,19 +6,28 @@
 // a percentile of several nodes and several minutes computable. `service` dumps
 // the counters once a minute into the node's own file (`store`), `query` answers
 // from it, and `settings` says where the history goes and how long it is kept.
+// With the history in PostgreSQL `ship` moves the file's rows to the shared
+// tables of `pg`, and `status` says how that goes.
 
+pub mod cluster;
 pub mod hist;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod pg;
 pub mod query;
 pub mod recorder;
 pub mod service;
 pub mod settings;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod ship;
+pub mod status;
 pub mod store;
 
 pub use query::{
     Totals, TrafficFilter, TrafficPoint, TrafficQuery, TrafficResult, TrafficRow, TrafficSource,
 };
 pub use recorder::{enabled, recorder, set_enabled, SizeTally, StatsCell, TrafficKind};
-pub use settings::{StatsStorage, TrafficSettings};
+pub use settings::{PgBridgeRef, StatsStorage, TrafficSettings};
+pub use status::{ShipAlarm, ShipState, ShipStatus};
 pub use store::StatsStore;
 
 /// Separates the parts of a statistics subject (`topic`, `group`; `flow_id`,

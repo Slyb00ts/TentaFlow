@@ -913,7 +913,7 @@ pub(super) async fn bridge_cursor_reset_v1(
     let (ctx2, g2, bridge2, route2) = (ctx.clone(), g.clone(), bridge_id.clone(), route_id.clone());
     let (epoch_floor, refused) = run_blocking(move || {
         let reporters = expected_reporters(&ctx2, &g2);
-        let read = read_status(&g2.svc, &g2.org_id, reporters);
+        let read = read_status(&ctx2.state.db, &g2.svc, &g2.org_id, reporters);
         let mut floor = 0;
         let mut refused = false;
         for snapshot in read.snapshots.iter().filter(|s| s.bridge_id == bridge2) {
@@ -978,7 +978,12 @@ fn expected_reporters(ctx: &HandlerContext, g: &Gate) -> usize {
 /// `__bus.bridge-status` as this node holds them, with the live snapshot of
 /// this node's own supervisor in place of the record it published a few
 /// seconds ago.
-fn read_status(svc: &Arc<BusService>, org_id: &str, reporters: usize) -> StatusRead {
+fn read_status(
+    db: &crate::db::DbPool,
+    svc: &Arc<BusService>,
+    org_id: &str,
+    reporters: usize,
+) -> StatusRead {
     let mut newest: HashMap<(String, String), BridgeSnapshot> = HashMap::new();
     let mut complete = true;
     match svc.read_bridge_status(org_id, reporters) {
@@ -1000,6 +1005,15 @@ fn read_status(svc: &Arc<BusService>, org_id: &str, reporters: usize) -> StatusR
             tracing::debug!(error = %e, "bridge status topic not read");
             complete = false;
         }
+    }
+    // What each node says of its own bridges now. The topic holds a record per
+    // node only while the node that leads it is up, so a snapshot a node gives
+    // here replaces the record; a node that does not answer keeps its last one.
+    for snapshot in svc.peer_bridge_snapshots(db, org_id) {
+        newest.insert(
+            (snapshot.bridge_id.clone(), snapshot.node_id.clone()),
+            snapshot,
+        );
     }
     for (org, snapshot) in supervisor::local_snapshots(svc.instance_id()) {
         if org == org_id {
@@ -1284,7 +1298,7 @@ fn detail_of(
     let key_active = repository::get_api_key_by_uid(&ctx.state.db, &row.key_uid)
         .map_err(|e| db_err("get_api_key_by_uid", e))?
         .is_some_and(|k| k.is_active);
-    let read = read_status(&g.svc, &g.org_id, expected_reporters(ctx, g));
+    let read = read_status(&ctx.state.db, &g.svc, &g.org_id, expected_reporters(ctx, g));
     let now = bus::now_ms();
     let own = || {
         read.snapshots
@@ -1461,6 +1475,7 @@ pub(super) async fn bridge_list_v1(
         let rows = store::list(&ctx2.state.db, g2.instance.as_str(), &g2.org_id)
             .map_err(map_store_error)?;
         let read = read_status(
+            &ctx2.state.db,
             &g2.svc,
             &g2.org_id,
             rows.len()
@@ -2167,7 +2182,12 @@ pub(super) async fn bridge_status_v1(
     let (ctx2, g2) = (ctx.clone(), g.clone());
     let mut response = run_blocking(move || {
         let row = load_row(&ctx2, &g2, &bridge_id)?;
-        let read = read_status(&g2.svc, &g2.org_id, expected_reporters(&ctx2, &g2));
+        let read = read_status(
+            &ctx2.state.db,
+            &g2.svc,
+            &g2.org_id,
+            expected_reporters(&ctx2, &g2),
+        );
         let now = bus::now_ms();
         let own = || read.snapshots.iter().filter(|s| s.bridge_id == bridge_id);
         let reset_names = reset_labels(&ctx2, &g2, own())?;

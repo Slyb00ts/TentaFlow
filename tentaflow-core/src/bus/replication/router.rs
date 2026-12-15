@@ -38,7 +38,7 @@ use crate::bus::replication::frames::{
 };
 use crate::bus::replication::leader::frame_kind_name;
 use crate::bus::replication::manager::{BusRecv, BusSend, ReplicationManager};
-use crate::bus::replication::{commit_forward, consume_forward, forward};
+use crate::bus::replication::{commit_forward, consume_forward, forward, stats_forward};
 use crate::mesh::iroh_manager::{BusAcceptHandler, IrohMeshManager};
 
 /// Every instance currently running replication on this node, keyed by its
@@ -479,6 +479,25 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 }
             }
         }
+        Ok(ReplFrame::StatsQuery(request)) => {
+            let target = BusInstanceId::parse(&request.instance_id)
+                .ok()
+                .and_then(|id| managers().get(&id).map(|e| e.value().clone()));
+            match target {
+                Some(mgr) => mgr.accept_stats_query(&remote_hex, request, send).await,
+                None => {
+                    tracing::warn!(
+                        peer = %remote_hex,
+                        instance_id = %truncate_for_log(&request.instance_id),
+                        "replication::router: StatsQuery named an unregistered/unparseable \
+                         instance - refusing it"
+                    );
+                    let reply =
+                        ReplFrame::StatsQueryReply(stats_forward::refusal("unknown_instance"));
+                    let _ = frames::write_frame(&mut send, &reply).await;
+                }
+            }
+        }
         Ok(ReplFrame::TransferForward(request)) => {
             let target = BusInstanceId::parse(&request.instance_id)
                 .ok()
@@ -522,7 +541,8 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                 peer = %remote_hex,
                 frame_kind = frame_kind_name(&other),
                 "replication::router: dropped a stream whose first frame is neither \
-                 Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward nor TransferForward"
+                 Hello, LeoQuery, ProduceForward, ConsumeForward, CommitForward, StatsQuery nor \
+                 TransferForward"
             );
         }
         Err(e) => {

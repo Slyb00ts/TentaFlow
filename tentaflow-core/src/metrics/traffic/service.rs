@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use tokio::sync::Notify;
+
 use anyhow::{anyhow, Result};
 use tracing::warn;
 
@@ -19,6 +21,9 @@ use crate::db::DbPool;
 use super::query::{TrafficQuery, TrafficResult, MINUTE_MS};
 use super::recorder::{recorder, set_enabled, CellSample, StatsKey};
 use super::settings::TrafficSettings;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use super::ship::{BridgeSource, Shipper, TargetSource};
+use super::status::{self, ShipState};
 use super::store::{now_ms, StatsStore, FILE_NAME};
 
 /// How long shutdown waits for the final dump.
@@ -29,6 +34,16 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const MAX_PENDING_MINUTES: usize = 5;
 
 static STORE: OnceLock<Arc<StatsStore>> = OnceLock::new();
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+static HISTORY: OnceLock<Arc<dyn super::cluster::History>> = OnceLock::new();
+
+/// The shared history of this process, once [`spawn`] has run with a connection
+/// source; the cluster query reads it while `stats.storage = postgres`.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn history() -> Option<Arc<dyn super::cluster::History>> {
+    HISTORY.get().cloned()
+}
 
 /// The store of this process, once [`spawn`] has run.
 pub fn store() -> Option<&'static Arc<StatsStore>> {
@@ -43,10 +58,17 @@ pub fn local_query(query: &TrafficQuery) -> Result<TrafficResult> {
         .query(query)
 }
 
+/// What the console shows of the shared PostgreSQL history of this node.
+pub fn ship_state() -> ShipState {
+    status::status().snapshot()
+}
+
 struct Dumper {
     store: Arc<StatsStore>,
     pool: DbPool,
     pending: Vec<(i64, Vec<(StatsKey, CellSample)>)>,
+    /// Woken after a dump, so the shipper sends the minute that just ended.
+    wake: Arc<Notify>,
 }
 
 impl Dumper {
@@ -72,8 +94,12 @@ impl Dumper {
             }
             self.pending.remove(0);
         }
-        if let Err(e) = self.store.maintain(now_ms) {
-            warn!(error = %e, "traffic statistics: maintenance failed");
+        self.wake.notify_one();
+        match self.store.maintain(now_ms) {
+            Ok(report) => {
+                status::status().note_rows_lost(report.unshipped_minute_rows_dropped as u64, now_ms)
+            }
+            Err(e) => warn!(error = %e, "traffic statistics: maintenance failed"),
         }
     }
 }
@@ -93,34 +119,77 @@ fn apply_enabled(pool: &DbPool) {
 /// handle and awaits it (bounded by [`SHUTDOWN_GRACE`]) before the process ends.
 /// The statistics file is `<data dir>/traffic-stats.db`, created by the first
 /// dump.
+///
+/// `cipher` opens the password of the journal bridge whose connection carries
+/// the shared history (`stats.pg_bridge`); without it a history in PostgreSQL
+/// that needs a password raises `pg_secret_unreadable`.
 pub fn spawn(
     pool: DbPool,
     node_id: String,
+    cipher: Option<Arc<crate::crypto::SettingsCipher>>,
     shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let source: Option<Arc<dyn TargetSource>> = Some(Arc::new(BridgeSource {
+        pool: pool.clone(),
+        cipher,
+    }));
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let source: Option<()> = {
+        let _ = cipher;
+        None
+    };
     spawn_at(
         crate::paths::data_dir().join(FILE_NAME),
         pool,
         node_id,
+        source,
         shutdown,
     )
 }
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+type ShipSource = Option<Arc<dyn TargetSource>>;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+type ShipSource = Option<()>;
 
 fn spawn_at(
     path: PathBuf,
     pool: DbPool,
     node_id: String,
+    source: ShipSource,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     // The switch is in force from the start, not from the first minute boundary.
     apply_enabled(&pool);
     let store = Arc::new(StatsStore::new(path, node_id));
     let _ = STORE.set(store.clone());
+    let wake = Arc::new(Notify::new());
     let dumper = Arc::new(parking_lot::Mutex::new(Dumper {
-        store,
+        store: store.clone(),
         pool,
         pending: Vec::new(),
+        wake: wake.clone(),
     }));
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if let Some(source) = &source {
+        let _ = HISTORY.set(Arc::new(super::ship::SharedHistory::new(
+            store.clone(),
+            source.clone(),
+        )));
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let shipper = source.map(|source| {
+        tokio::spawn(
+            Shipper::new(store.clone(), source, status::status().clone())
+                .run(shutdown.clone(), wake.clone()),
+        )
+    });
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let shipper: Option<tokio::task::JoinHandle<()>> = {
+        let _ = (source, &store);
+        None
+    };
     tokio::spawn(async move {
         loop {
             let now = now_ms();
@@ -146,6 +215,10 @@ fn spawn_at(
         // the same minute adds to that row.
         let now = now_ms();
         run_round(&dumper, now.div_euclid(MINUTE_MS) * MINUTE_MS, now).await;
+        if let Some(shipper) = shipper {
+            // It stops with the same signal; the final minute is in the file.
+            let _ = shipper.await;
+        }
     })
 }
 

@@ -1,0 +1,342 @@
+// =============================================================================
+// File: bus/replication/stats_forward.rs - the statistics of a node, asked for
+//       over the mesh (TB-05 S3)
+// =============================================================================
+//
+// A console node that shows the statistics of an instance asks every node of it
+// (`metrics::traffic::cluster`). The question travels as one `StatsQuery` frame
+// on a fresh stream, the answer as one `StatsQueryReply`, over the same pooled
+// connections and the same `bus_features` gating as the other forwarded
+// requests (`BUS_FEATURE_STATS_QUERY`). The frame carries the CBOR of the
+// statistics' own request and reply, which this layer does not read.
+//
+// The question only reads: nothing of it is written, replicated or audited as a
+// change, and a node that gets it never forwards it further. Who may ask is the
+// console's own permission check; the mesh itself only lets trusted nodes open a
+// stream. A node without the bit is not asked (it is named in `nodes_missing`
+// with the reason `unsupported`, the same way an old build is for any other
+// forwarded request), and a node that is not a member of the instance is left
+// out altogether.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::bus::bridge::status::BridgeSnapshot;
+use crate::bus::replication::forward::{ForwardUnavailable, CODE_FORWARD_REFUSED};
+use crate::bus::replication::frames::{
+    ForwardError, StatsQueryForward, StatsQueryReply, BUS_FEATURE_STATS_QUERY,
+};
+use crate::bus::{BusService, NodeForwarding, ReplicationCoordinator};
+use crate::metrics::traffic::cluster::{self, LocalStats, PeerFailure, PeerLink, PeerTarget};
+use crate::metrics::traffic::status::ShipState;
+use crate::metrics::traffic::{
+    service as traffic_service, StatsStorage, TrafficQuery, TrafficResult,
+};
+
+/// A refusal made by the forwarding layer (`CODE_FORWARD_REFUSED`).
+pub(crate) fn refusal(reason: &str) -> StatsQueryReply {
+    StatsQueryReply {
+        reply: None,
+        error: Some(ForwardError {
+            code: CODE_FORWARD_REFUSED.to_string(),
+            message: format!("forward refused: {reason}"),
+            texts: vec![reason.to_string()],
+            ..ForwardError::default()
+        }),
+    }
+}
+
+/// How long a node that has not been heard from is given to say what it accepts
+/// when the peers of a query are chosen.
+const PROBE_WITHIN: Duration = Duration::from_secs(1);
+
+/// How long the bridge status waits for a node's live snapshots.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// This node's statistics, as the cluster query sees them: the file and the
+/// recorder of the process, the rates of the instance, the bridges its
+/// supervisor runs.
+pub struct ProcessStats {
+    instance_id: String,
+    node_id: String,
+}
+
+impl ProcessStats {
+    pub fn new(instance_id: &str, node_id: &str) -> Self {
+        Self {
+            instance_id: instance_id.to_string(),
+            node_id: node_id.to_string(),
+        }
+    }
+}
+
+impl LocalStats for ProcessStats {
+    fn node_id(&self) -> String {
+        self.node_id.clone()
+    }
+
+    fn settings(&self) -> (StatsStorage, u32) {
+        traffic_service::store().map_or((StatsStorage::Sqlite, 48), |store| {
+            let settings = store.settings();
+            (settings.storage, settings.minute_retention_hours)
+        })
+    }
+
+    fn traffic(&self, query: &TrafficQuery, unshipped: bool) -> Result<TrafficResult, String> {
+        let store = traffic_service::store().ok_or_else(|| "stats_not_running".to_string())?;
+        let result = if unshipped {
+            store.query_unshipped(query)
+        } else {
+            store.query(query)
+        };
+        result.map_err(|e| {
+            tracing::warn!(error = %e, "traffic statistics: the node file could not be read");
+            "query_failed".to_string()
+        })
+    }
+
+    fn publish_rates(&self, org_id: &str, topic: &str) -> (u64, u64) {
+        crate::metrics::traffic::recorder().publish_rates(
+            &self.instance_id,
+            org_id,
+            topic,
+            crate::bus::now_ms(),
+        )
+    }
+
+    fn bridges(&self, org_id: &str) -> Vec<BridgeSnapshot> {
+        crate::bus::bridge::supervisor::local_snapshots(&self.instance_id)
+            .into_iter()
+            .filter(|(org, _)| org == org_id)
+            .map(|(_, snapshot)| snapshot)
+            .collect()
+    }
+
+    fn ship_state(&self) -> ShipState {
+        traffic_service::ship_state()
+    }
+}
+
+/// Reaches the nodes of an instance through the replication coordinator.
+struct MeshLink {
+    coordinator: Arc<dyn ReplicationCoordinator>,
+    instance_id: String,
+    environment: tentaflow_protocol::environment::NodeEnvironment,
+}
+
+impl PeerLink for MeshLink {
+    fn ask(&self, node: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, PeerFailure> {
+        let frame = StatsQueryForward {
+            instance_id: self.instance_id.clone(),
+            environment: self.environment.clone(),
+            request: serde_bytes::ByteBuf::from(request.to_vec()),
+        };
+        let still_valid = || self.coordinator.node_reachable(node);
+        match self
+            .coordinator
+            .forward_stats_query(node, frame, timeout, &still_valid)
+        {
+            Ok(StatsQueryReply {
+                reply: Some(reply), ..
+            }) => Ok(reply.into_vec()),
+            Ok(StatsQueryReply { error, .. }) => Err(PeerFailure::Refused(
+                error
+                    .and_then(|e| e.texts.into_iter().next())
+                    .unwrap_or_else(|| "refused".to_string()),
+            )),
+            Err(ForwardUnavailable::Unsupported | ForwardUnavailable::PeerCannotForward(_)) => {
+                Err(PeerFailure::Unsupported)
+            }
+            Err(ForwardUnavailable::NotSent { reason, .. }) => {
+                Err(PeerFailure::Unreachable(reason))
+            }
+            Err(ForwardUnavailable::OutcomeUnknown { reason, .. }) => {
+                Err(PeerFailure::NoAnswer(reason))
+            }
+        }
+    }
+}
+
+/// The link of a node with no mesh: it has no peers to ask.
+struct NoMesh;
+
+impl PeerLink for NoMesh {
+    fn ask(
+        &self,
+        _node: &str,
+        _request: &[u8],
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, PeerFailure> {
+        Err(PeerFailure::Unsupported)
+    }
+}
+
+impl BusService {
+    /// The peer's half of a statistics query: answers from this node's own data.
+    pub(in crate::bus) fn run_forwarded_stats_query(
+        &self,
+        from: &str,
+        request: StatsQueryForward,
+    ) -> StatsQueryReply {
+        if request.instance_id != self.instance_id() {
+            return refusal("unknown_instance");
+        }
+        let node_id = self
+            .replication()
+            .map(|c| c.local_node_id())
+            .unwrap_or_default();
+        let local = ProcessStats::new(self.instance_id(), &node_id);
+        match cluster::answer(&local, &request.request) {
+            Ok(reply) => StatsQueryReply {
+                reply: Some(serde_bytes::ByteBuf::from(reply)),
+                error: None,
+            },
+            Err(reason) => {
+                tracing::debug!(
+                    asked_by = from,
+                    reason,
+                    "traffic statistics: a peer's question was refused"
+                );
+                refusal(reason)
+            }
+        }
+    }
+
+    /// What the other nodes of the instance say about their bridges now, asked
+    /// of each node instead of read from `__bus.bridge-status` (a topic with
+    /// replication factor 1, gone with the node that leads it). Nodes that did
+    /// not answer are left out; the caller keeps what the topic last held for
+    /// them. Blocking.
+    pub fn peer_bridge_snapshots(
+        &self,
+        db: &crate::db::DbPool,
+        org_id: &str,
+    ) -> Vec<BridgeSnapshot> {
+        let Some(link) = self.stats_link() else {
+            return Vec::new();
+        };
+        let Ok(peers) = self.stats_peers(db, org_id) else {
+            return Vec::new();
+        };
+        if peers.is_empty() {
+            return Vec::new();
+        }
+        let local = ProcessStats::new(self.instance_id(), "");
+        let (snapshots, missing) =
+            cluster::bridges_blocking(&local, &link, &peers, org_id, STATUS_TIMEOUT);
+        for node in &missing {
+            tracing::debug!(node = %node.node_id, reason = %node.reason, "bridge status: a node gave no live snapshot");
+        }
+        // The local snapshots were asked of `local` only to fill the round; this
+        // node's own are read by the caller from its supervisor.
+        snapshots
+            .into_iter()
+            .filter(|s| peers.iter().any(|p| p.node_id == s.node_id))
+            .collect()
+    }
+
+    /// Asks the nodes of this instance for their statistics and merges the
+    /// answers (`metrics::traffic::cluster::run`): the one entry point of the
+    /// console's statistics query. `Err` when the membership of the instance
+    /// cannot be read.
+    pub async fn stats_cluster_query(
+        self: &Arc<Self>,
+        db: crate::db::DbPool,
+        query: cluster::ClusterQuery,
+    ) -> Result<cluster::ClusterAnswer, &'static str> {
+        let svc = Arc::clone(self);
+        let org_id = query.org_id.clone();
+        let peers = tokio::task::spawn_blocking(move || svc.stats_peers(&db, &org_id))
+            .await
+            .map_err(|_| "membership_unknown")??;
+        let link: Arc<dyn PeerLink> = self.stats_link().unwrap_or_else(|| Arc::new(NoMesh));
+        Ok(cluster::run(
+            self.stats_local(),
+            link,
+            peers,
+            traffic_service::history(),
+            query,
+            crate::bus::now_ms(),
+        )
+        .await)
+    }
+
+    /// This node's statistics for a cluster query.
+    pub fn stats_local(&self) -> Arc<dyn LocalStats> {
+        let node_id = self
+            .replication()
+            .map(|c| c.local_node_id())
+            .unwrap_or_default();
+        Arc::new(ProcessStats::new(self.instance_id(), &node_id))
+    }
+
+    /// The way to the other nodes; `None` on a node with no mesh.
+    pub fn stats_link(&self) -> Option<Arc<dyn PeerLink>> {
+        let coordinator = self.replication()?;
+        Some(Arc::new(MeshLink {
+            coordinator,
+            instance_id: self.instance_id().to_string(),
+            environment: self.cached_environment(),
+        }))
+    }
+
+    /// The other nodes of this instance, ready to be asked: trusted nodes,
+    /// nodes of the replication snapshot and nodes named by an assignment, less
+    /// this one and those that are no member. A node whose build lacks the
+    /// question, or that did not answer a probe, is listed with the reason.
+    /// Blocking (it probes). `Err` when the membership cannot be read, which a
+    /// caller reports as "nodes unknown" rather than as an empty cluster.
+    pub fn stats_peers(
+        &self,
+        db: &crate::db::DbPool,
+        org_id: &str,
+    ) -> Result<Vec<PeerTarget>, &'static str> {
+        let Some(coordinator) = self.replication() else {
+            return Ok(Vec::new());
+        };
+        let mut nodes: BTreeMap<String, ()> = BTreeMap::new();
+        for node in crate::db::repository::list_trusted_nodes(db).map_err(|e| {
+            tracing::warn!(error = %e, "traffic statistics: the trusted nodes cannot be listed");
+            "membership_unknown"
+        })? {
+            nodes.insert(node.node_id, ());
+        }
+        for node in coordinator.snapshot(org_id, None).nodes {
+            nodes.insert(node.node_id, ());
+        }
+        for assignment in coordinator.instance_assignments().map_err(|e| {
+            tracing::warn!(error = %e, "traffic statistics: the instance assignments cannot be read");
+            "membership_unknown"
+        })? {
+            for id in assignment
+                .replicas
+                .into_iter()
+                .chain([assignment.leader_node_id])
+            {
+                nodes.insert(id, ());
+            }
+        }
+        let local = coordinator.local_node_id();
+        nodes.remove("");
+        nodes.remove(&local);
+        let ids: Vec<String> = nodes.into_keys().collect();
+        let answers = coordinator.node_feature_support(&ids, PROBE_WITHIN, BUS_FEATURE_STATS_QUERY);
+        Ok(ids
+            .into_iter()
+            .zip(answers)
+            .filter_map(|(node_id, answer)| {
+                let unavailable = match answer {
+                    NodeForwarding::NotAMember => return None,
+                    NodeForwarding::Capable => None,
+                    NodeForwarding::Lacking => Some("unsupported".to_string()),
+                    NodeForwarding::Unknown => Some("no_answer".to_string()),
+                };
+                Some(PeerTarget {
+                    node_id,
+                    unavailable,
+                })
+            })
+            .collect())
+    }
+}

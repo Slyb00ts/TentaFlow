@@ -22,11 +22,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::addon::app_db;
 
 use super::query::{
-    matches_key, series_width, Acc, Collector, TrafficQuery, TrafficResult, TrafficSource, HOUR_MS,
-    MINUTE_MS, MINUTE_RANGE_MS,
+    matches_key, plan, Acc, Collector, Plan, TrafficQuery, TrafficResult, TrafficSource, HOUR_MS,
+    MINUTE_MS,
 };
 use super::recorder::{CellSample, StatsKey, TrafficKind};
-use super::settings::TrafficSettings;
+use super::settings::{StatsStorage, TrafficSettings};
 
 pub const FILE_NAME: &str = "traffic-stats.db";
 const SCHEMA_APP: &str = "traffic-stats";
@@ -41,6 +41,11 @@ const ROW_COLUMNS: &str = "calls INTEGER NOT NULL, records INTEGER NOT NULL, \
 /// Step 1: one row per (org, instance, kind, subject, node, minute) and the same
 /// per hour. `instance_id` is empty for what does not belong to a bus instance
 /// (flows). The histograms are the sparse blobs of `hist` (`hist_version` 1).
+///
+/// Step 2: the progress of the shipper (`ship`) that moves the rows to the shared
+/// PostgreSQL history: per table the highest `bucket_ms` that is in the database.
+/// The rows of a table are shipped in the order of their bucket, whole buckets at
+/// a time, so "everything up to the mark" is exactly what the database holds.
 const STEPS: &[(i64, &str)] = &[(
     1,
     "CREATE TABLE IF NOT EXISTS traffic_stats_minute (
@@ -65,10 +70,18 @@ const STEPS: &[(i64, &str)] = &[(
         PRIMARY KEY (org_id, instance_id, kind, subject, node_id, bucket_ms)
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS traffic_stats_hour_time ON traffic_stats_hour(bucket_ms);",
+),
+(
+    2,
+    "CREATE TABLE IF NOT EXISTS traffic_stats_ship (
+        tbl TEXT NOT NULL PRIMARY KEY CHECK (tbl IN ('minute','hour')),
+        shipped_through_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    ) WITHOUT ROWID;",
 )];
 
 /// The version a fresh file ends at.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Brings a statistics file up to date. Idempotent.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -237,6 +250,9 @@ pub struct Maintenance {
     pub hours_rolled: usize,
     pub minute_rows_deleted: usize,
     pub hour_rows_deleted: usize,
+    /// Minute rows the retention removed before they were shipped to PostgreSQL
+    /// (the database was away longer than the buffer of the file).
+    pub unshipped_minute_rows_dropped: usize,
 }
 
 pub struct StatsStore {
@@ -273,7 +289,7 @@ impl StatsStore {
     }
 
     pub fn settings(&self) -> TrafficSettings {
-        *self.settings.lock()
+        self.settings.lock().clone()
     }
 
     /// Runs `f` on the connection. `create` opens (and so creates) the file;
@@ -337,8 +353,19 @@ impl StatsStore {
         let done = self.with_conn(false, |conn| {
             let mut report = Maintenance::default();
             report.hours_rolled = roll_up_hours(conn, floor(now_ms, MINUTE_MS))?;
-            let minute_cutoff = now_ms - i64::from(settings.minute_retention_hours) * HOUR_MS;
+            let minute_cutoff =
+                now_ms - i64::from(settings.file_minute_retention_hours()) * HOUR_MS;
             let hour_cutoff = now_ms - i64::from(settings.hour_retention_days) * 24 * HOUR_MS;
+            if settings.storage == StatsStorage::Postgres {
+                // The buffer is shorter than the time the database was away: what
+                // goes now was never shipped, and the alarm says so.
+                let marker = ship_marker(conn, ShipTable::Minute)?.unwrap_or(-1);
+                report.unshipped_minute_rows_dropped = conn.query_row(
+                    "SELECT COUNT(*) FROM traffic_stats_minute WHERE bucket_ms > ?1 AND bucket_ms < ?2",
+                    params![marker, minute_cutoff],
+                    |r| r.get::<_, i64>(0),
+                )? as usize;
+            }
             report.minute_rows_deleted =
                 delete_before(conn, "traffic_stats_minute", minute_cutoff)?;
             report.hour_rows_deleted = delete_before(conn, "traffic_stats_hour", hour_cutoff)?;
@@ -363,48 +390,90 @@ impl StatsStore {
         now_ms: i64,
         live: &[(StatsKey, CellSample)],
     ) -> Result<TrafficResult> {
+        self.query_scoped(query, now_ms, live, Scope::All)
+    }
+
+    /// What the shared PostgreSQL history does not have yet: the rows of the file
+    /// the shipper has not moved, and the minute in memory. The other half of an
+    /// answer while the history is in PostgreSQL (`cluster`): the database holds
+    /// everything up to the mark of each node, so adding this to it counts every
+    /// row once.
+    pub fn query_unshipped(&self, query: &TrafficQuery) -> Result<TrafficResult> {
+        self.query_unshipped_at(query, now_ms(), &super::recorder::recorder().snapshot())
+    }
+
+    pub fn query_unshipped_at(
+        &self,
+        query: &TrafficQuery,
+        now_ms: i64,
+        live: &[(StatsKey, CellSample)],
+    ) -> Result<TrafficResult> {
+        self.query_scoped(query, now_ms, live, Scope::Unshipped)
+    }
+
+    fn query_scoped(
+        &self,
+        query: &TrafficQuery,
+        now_ms: i64,
+        live: &[(StatsKey, CellSample)],
+        scope: Scope,
+    ) -> Result<TrafficResult> {
         if query.to_ms <= query.from_ms {
             bail!("statistics query: `to` must be after `from`");
         }
         let settings = self.settings();
-        let minute_limit =
-            MINUTE_RANGE_MS.min(i64::from(settings.minute_retention_hours) * HOUR_MS);
-        let (source, step) = if query.to_ms - query.from_ms <= minute_limit {
-            (TrafficSource::Minutes, MINUTE_MS)
-        } else {
-            (TrafficSource::Hours, HOUR_MS)
-        };
-        let from = floor(query.from_ms, step);
-        let current_minute = floor(now_ms, MINUTE_MS);
-        let with_live = query.to_ms >= now_ms - MINUTE_MS && current_minute >= from;
-        let to = if with_live {
-            query.to_ms.max(current_minute + MINUTE_MS)
-        } else {
-            query.to_ms
-        };
-        let width = series_width(from, to, step, query.resolution_ms);
+        let Plan {
+            source,
+            from,
+            to,
+            width,
+            with_live,
+            current_minute,
+            ..
+        } = plan(query, settings.minute_retention_hours, now_ms);
         let mut collector = Collector::new(query.per_node, width);
 
         self.with_conn(false, |conn| {
+            // Where the database stops having rows: nothing at or before these
+            // is read in the unshipped scope.
+            let (minute_from, hour_from) = match scope {
+                Scope::All => (i64::MIN, i64::MIN),
+                Scope::Unshipped => (
+                    ship_marker(conn, ShipTable::Minute)?.map_or(i64::MIN, |m| m + 1),
+                    ship_marker(conn, ShipTable::Hour)?.map_or(i64::MIN, |m| m + 1),
+                ),
+            };
             match source {
                 TrafficSource::Minutes => {
                     read_rows(
                         conn,
                         "traffic_stats_minute",
                         query,
-                        from,
+                        from.max(minute_from),
                         to,
                         &mut collector,
                     )?;
                 }
                 TrafficSource::Hours => {
-                    read_rows(conn, "traffic_stats_hour", query, from, to, &mut collector)?;
+                    read_rows(
+                        conn,
+                        "traffic_stats_hour",
+                        query,
+                        from.max(hour_from),
+                        to,
+                        &mut collector,
+                    )?;
                     // Hours that are over but not folded yet exist only as minutes.
                     let last_hour: Option<i64> =
                         conn.query_row("SELECT MAX(bucket_ms) FROM traffic_stats_hour", [], |r| {
                             r.get(0)
                         })?;
-                    let tail_from = last_hour.map_or(from, |h| from.max(h + HOUR_MS));
+                    let mut tail_from = last_hour.map_or(from, |h| from.max(h + HOUR_MS));
+                    if scope == Scope::Unshipped && hour_from != i64::MIN {
+                        // The database has the hours up to its mark; the minutes
+                        // after the last of them are not in its hour table.
+                        tail_from = tail_from.max(hour_from - 1 + HOUR_MS);
+                    }
                     read_rows(
                         conn,
                         "traffic_stats_minute",
@@ -431,6 +500,201 @@ impl StatsStore {
         }
         Ok(collector.finish(query.from_ms, query.to_ms, source, &self.node_id))
     }
+
+    // -- shipping to the shared history ---------------------------------------
+
+    /// The highest `bucket_ms` of `table` that is in the database, `None` when
+    /// nothing was shipped (or the file does not exist yet).
+    pub fn ship_mark(&self, table: ShipTable) -> Result<Option<i64>> {
+        Ok(self
+            .with_conn(false, |conn| ship_marker(conn, table))?
+            .flatten())
+    }
+
+    /// The next whole buckets of `table` that were not shipped and ended before
+    /// `before_ms`, up to about `max_rows` rows (always at least one bucket).
+    /// `None` when there is nothing to ship.
+    pub fn next_ship_batch(
+        &self,
+        table: ShipTable,
+        before_ms: i64,
+        max_rows: usize,
+    ) -> Result<Option<ShipBatch>> {
+        let batch = self.with_conn(false, |conn| {
+            let mut after = ship_marker(conn, table)?.unwrap_or(-1);
+            let mut rows: Vec<ShipRow> = Vec::new();
+            let mut through = None;
+            while rows.len() < max_rows {
+                let next: Option<i64> = conn.query_row(
+                    &format!(
+                        "SELECT MIN(bucket_ms) FROM {} WHERE bucket_ms > ?1 AND bucket_ms < ?2",
+                        table.table()
+                    ),
+                    params![after, before_ms],
+                    |r| r.get(0),
+                )?;
+                let Some(bucket) = next else { break };
+                read_bucket(conn, table, bucket, &mut rows)?;
+                through = Some(bucket);
+                after = bucket;
+            }
+            Ok(through.map(|through_ms| ShipBatch {
+                table,
+                rows,
+                through_ms,
+            }))
+        })?;
+        Ok(batch.flatten())
+    }
+
+    /// Records that every row of `table` up to `through_ms` is in the database.
+    pub fn mark_shipped(&self, table: ShipTable, through_ms: i64) -> Result<()> {
+        self.with_conn(false, |conn| {
+            conn.execute(
+                "INSERT INTO traffic_stats_ship (tbl, shipped_through_ms, updated_at_ms) \
+                 VALUES (?1, ?2, ?3) ON CONFLICT(tbl) DO UPDATE SET \
+                 shipped_through_ms = MAX(shipped_through_ms, excluded.shipped_through_ms), \
+                 updated_at_ms = excluded.updated_at_ms",
+                params![table.as_str(), through_ms, now_ms()],
+            )?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// How many rows of `table` ended before `before_ms` and are not in the
+    /// database yet: the backlog the status shows.
+    pub fn ship_backlog(&self, table: ShipTable, before_ms: i64) -> Result<u64> {
+        Ok(self
+            .with_conn(false, |conn| {
+                let marker = ship_marker(conn, table)?.unwrap_or(-1);
+                let count: i64 = conn.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {} WHERE bucket_ms > ?1 AND bucket_ms < ?2",
+                        table.table()
+                    ),
+                    params![marker, before_ms],
+                    |r| r.get(0),
+                )?;
+                Ok(to_u64(count))
+            })?
+            .unwrap_or(0))
+    }
+}
+
+/// Which rows a local answer is made of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// The file and the minute in memory.
+    All,
+    /// Only what the shared history does not hold yet.
+    Unshipped,
+}
+
+/// The two tables the shipper moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShipTable {
+    Minute,
+    Hour,
+}
+
+impl ShipTable {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShipTable::Minute => "minute",
+            ShipTable::Hour => "hour",
+        }
+    }
+
+    /// The step of the table's `bucket_ms`.
+    pub fn step_ms(self) -> i64 {
+        match self {
+            ShipTable::Minute => MINUTE_MS,
+            ShipTable::Hour => HOUR_MS,
+        }
+    }
+
+    fn table(self) -> &'static str {
+        match self {
+            ShipTable::Minute => "traffic_stats_minute",
+            ShipTable::Hour => "traffic_stats_hour",
+        }
+    }
+}
+
+/// One stored row, as the shipper hands it to the database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShipRow {
+    pub org_id: String,
+    pub instance_id: String,
+    pub kind: String,
+    pub subject: String,
+    pub node_id: String,
+    pub bucket_ms: i64,
+    pub calls: i64,
+    pub records: i64,
+    pub errors: i64,
+    pub bytes: i64,
+    pub size_max: i64,
+    pub dur_sum_us: i64,
+    pub dur_max_us: i64,
+    pub size_hist: Vec<u8>,
+    pub dur_hist: Vec<u8>,
+    pub hist_version: i64,
+}
+
+/// Whole buckets of one table; `through_ms` is the last of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShipBatch {
+    pub table: ShipTable,
+    pub rows: Vec<ShipRow>,
+    pub through_ms: i64,
+}
+
+fn ship_marker(conn: &Connection, table: ShipTable) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT shipped_through_ms FROM traffic_stats_ship WHERE tbl = ?1",
+            params![table.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn read_bucket(
+    conn: &Connection,
+    table: ShipTable,
+    bucket_ms: i64,
+    out: &mut Vec<ShipRow>,
+) -> Result<()> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT org_id, instance_id, kind, subject, node_id, {SELECT_VALUES} FROM {} \
+         WHERE bucket_ms = ?1",
+        table.table()
+    ))?;
+    let mut rows = stmt.query(params![bucket_ms])?;
+    while let Some(row) = rows.next()? {
+        let stored = StoredRow::read(row, 5)?;
+        out.push(ShipRow {
+            org_id: row.get(0)?,
+            instance_id: row.get(1)?,
+            kind: row.get(2)?,
+            subject: row.get(3)?,
+            node_id: row.get(4)?,
+            bucket_ms,
+            calls: stored.calls,
+            records: stored.records,
+            errors: stored.errors,
+            bytes: stored.bytes,
+            size_max: stored.size_max,
+            dur_sum_us: stored.dur_sum_us,
+            dur_max_us: stored.dur_max_us,
+            size_hist: stored.size_hist,
+            dur_hist: stored.dur_hist,
+            hist_version: stored.hist_version,
+        });
+    }
+    Ok(())
 }
 
 fn read_rows(

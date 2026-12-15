@@ -58,6 +58,8 @@ const KIND_TRANSFER_FORWARD: u8 = 13;
 const KIND_TRANSFER_FORWARD_REPLY: u8 = 14;
 const KIND_COMMIT_FORWARD: u8 = 15;
 const KIND_COMMIT_FORWARD_REPLY: u8 = 16;
+const KIND_STATS_QUERY: u8 = 17;
+const KIND_STATS_QUERY_REPLY: u8 = 18;
 
 /// `ReplHello::bus_features` / `ReplHelloAck::bus_features` bit: this node
 /// accepts `ReplFrame::ProduceForward` on a fresh stream and answers with
@@ -110,6 +112,13 @@ pub const BUS_FEATURE_STREAM_SEQ: u32 = 1 << 5;
 /// advertises it (`ReplicationCoordinator::node_feature_support`).
 pub const BUS_FEATURE_MESSAGE_LOG: u32 = 1 << 6;
 
+/// `bus_features` bit: this node accepts `ReplFrame::StatsQuery` on a fresh
+/// stream and answers with `StatsQueryReply` (TB-05 S3: the traffic statistics,
+/// topic rates and bridge status of this node, for a console that asks every
+/// node of the instance). Nothing is written by it; a node without the bit is
+/// reported as missing from the answer, not as a failure.
+pub const BUS_FEATURE_STATS_QUERY: u32 = 1 << 7;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -145,7 +154,8 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_COMMIT_FORWARD
     | BUS_FEATURE_BRIDGES
     | BUS_FEATURE_STREAM_SEQ
-    | BUS_FEATURE_MESSAGE_LOG;
+    | BUS_FEATURE_MESSAGE_LOG
+    | BUS_FEATURE_STATS_QUERY;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -960,6 +970,28 @@ pub struct CommitForwardReply {
     pub error: Option<ForwardError>,
 }
 
+/// The question of a console to one node about its statistics, the first frame
+/// of a fresh stream. `request` is the CBOR of `metrics::traffic::cluster::
+/// PeerRequest`: the replication layer does not read it, so the statistics can
+/// change their question without a new frame kind. Read-only; the answering
+/// node never forwards it further.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsQueryForward {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub request: serde_bytes::ByteBuf,
+}
+
+/// The answer to `StatsQueryForward`: exactly one of the two is set. `reply` is
+/// the CBOR of `metrics::traffic::cluster::PeerReply`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsQueryReply {
+    pub reply: Option<serde_bytes::ByteBuf>,
+    pub error: Option<ForwardError>,
+}
+
 /// A leadership transfer one node asks of the node that leads the partition,
 /// the first frame of a fresh stream. The leader runs it (and decides whether
 /// it may), so the target is checked against the LIVE ISR and the catch-up of
@@ -1034,6 +1066,8 @@ pub enum ReplFrame {
     TransferForwardReply(TransferForwardReply),
     CommitForward(CommitForward),
     CommitForwardReply(CommitForwardReply),
+    StatsQuery(StatsQueryForward),
+    StatsQueryReply(StatsQueryReply),
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
@@ -1088,6 +1122,8 @@ fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecErro
         }
         ReplFrame::CommitForward(v) => (KIND_COMMIT_FORWARD, encode_cbor(v)?, &[][..]),
         ReplFrame::CommitForwardReply(v) => (KIND_COMMIT_FORWARD_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::StatsQuery(v) => (KIND_STATS_QUERY, encode_cbor(v)?, &[][..]),
+        ReplFrame::StatsQueryReply(v) => (KIND_STATS_QUERY_REPLY, encode_cbor(v)?, &[][..]),
     })
 }
 
@@ -1159,6 +1195,8 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
         KIND_TRANSFER_FORWARD_REPLY => ReplFrame::TransferForwardReply(decode_cbor(cbor)?),
         KIND_COMMIT_FORWARD => ReplFrame::CommitForward(decode_cbor(cbor)?),
         KIND_COMMIT_FORWARD_REPLY => ReplFrame::CommitForwardReply(decode_cbor(cbor)?),
+        KIND_STATS_QUERY => ReplFrame::StatsQuery(decode_cbor(cbor)?),
+        KIND_STATS_QUERY_REPLY => ReplFrame::StatsQueryReply(decode_cbor(cbor)?),
         other => return Err(ReplCodecError::UnknownKind(other)),
     })
 }
@@ -1581,9 +1619,11 @@ mod tests {
         assert_eq!(KIND_TRANSFER_FORWARD_REPLY, 14);
         assert_eq!(KIND_COMMIT_FORWARD, 15);
         assert_eq!(KIND_COMMIT_FORWARD_REPLY, 16);
+        assert_eq!(KIND_STATS_QUERY, 17);
+        assert_eq!(KIND_STATS_QUERY_REPLY, 18);
         assert!(matches!(
-            decode_frame(17, &[], Bytes::new()),
-            Err(ReplCodecError::UnknownKind(17))
+            decode_frame(19, &[], Bytes::new()),
+            Err(ReplCodecError::UnknownKind(19))
         ));
     }
 
@@ -1755,6 +1795,18 @@ mod tests {
             groups_gen: 0,
         });
         assert_eq!(roundtrip(off.clone()).await, off);
+
+        let sq = ReplFrame::StatsQuery(StatsQueryForward {
+            instance_id: "tentabus-00000001".into(),
+            environment: NodeEnvironment::Prod,
+            request: serde_bytes::ByteBuf::from(vec![0u8, 255, 7]),
+        });
+        assert_eq!(roundtrip(sq.clone()).await, sq);
+        let sr = ReplFrame::StatsQueryReply(StatsQueryReply {
+            reply: Some(serde_bytes::ByteBuf::from(vec![1u8, 2, 3])),
+            error: None,
+        });
+        assert_eq!(roundtrip(sr.clone()).await, sr);
     }
 
     async fn encode(frame: &ReplFrame) -> Vec<u8> {

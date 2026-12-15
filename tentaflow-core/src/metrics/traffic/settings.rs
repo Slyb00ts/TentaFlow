@@ -1,6 +1,6 @@
 // ===== File: metrics/traffic/settings.rs - where traffic statistics are kept, and for how long =====
 //
-// Three rows of the `settings` table, all on the fleet-wide allowlist
+// Four rows of the `settings` table, all on the fleet-wide allowlist
 // (`repository::SHARED_SETTING_KEYS`), so one edit reaches every node through the
 // Sync Ledger and each node's dump loop re-reads them every round. `stats.enabled`
 // (the recording switch) is on the same allowlist and is applied by the same loop
@@ -13,6 +13,12 @@ use crate::db::{repository, DbPool};
 pub const ENABLED_KEY: &str = "stats.enabled";
 /// `sqlite` (default) or `postgres`.
 pub const STORAGE_KEY: &str = "stats.storage";
+/// The PostgreSQL connection of the shared history (`stats.storage` =
+/// `postgres`): a reference to a message journal bridge, as JSON
+/// (`PgBridgeRef`). The connection itself (hosts, database, role, TLS, the
+/// sealed password) is that bridge's: the statistics add no connection settings
+/// and no secret of their own.
+pub const PG_BRIDGE_KEY: &str = "stats.pg_bridge";
 /// Hours the per-minute rows are kept.
 pub const MINUTE_RETENTION_KEY: &str = "stats.retention_minute_hours";
 /// Days the per-hour rows are kept.
@@ -21,12 +27,16 @@ pub const HOUR_RETENTION_KEY: &str = "stats.retention_hour_days";
 pub const MINUTE_RETENTION_HOURS: std::ops::RangeInclusive<u32> = 6..=168;
 pub const HOUR_RETENTION_DAYS: std::ops::RangeInclusive<u32> = 7..=400;
 pub const DEFAULT_MINUTE_RETENTION_HOURS: u32 = 48;
+/// How long the node's file keeps its minute rows while the history goes to
+/// PostgreSQL: a buffer for the time the database is away, not the history
+/// (that is `stats.retention_minute_hours` in the database).
+pub const PG_BUFFER_HOURS: u32 = 48;
 pub const DEFAULT_HOUR_RETENTION_DAYS: u32 = 90;
 
 /// Where the history of the statistics lives. Every node writes its own local
-/// file either way; `Postgres` only adds the shipper (phase S2p) that moves the
-/// rows to the shared database, so the value is stored and validated here and
-/// nothing more.
+/// file either way; `Postgres` adds the shipper (`ship`) that moves the rows to
+/// the shared database, and from then on the file is only a buffer
+/// ([`PG_BUFFER_HOURS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StatsStorage {
@@ -51,21 +61,50 @@ impl StatsStorage {
     }
 }
 
+/// The journal bridge whose PostgreSQL connection carries the shared history.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PgBridgeRef {
+    pub instance_id: String,
+    pub org_id: String,
+    pub bridge_id: String,
+}
+
+impl PgBridgeRef {
+    /// `None` for an empty or unreadable row: no bridge chosen.
+    pub fn parse(raw: &str) -> Option<Self> {
+        serde_json::from_str::<Self>(raw.trim()).ok().filter(|r| {
+            !r.instance_id.is_empty() && !r.org_id.is_empty() && !r.bridge_id.is_empty()
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     #[error("minute retention must be {}-{} hours", MINUTE_RETENTION_HOURS.start(), MINUTE_RETENTION_HOURS.end())]
     MinuteRetention,
     #[error("hour retention must be {}-{} days", HOUR_RETENTION_DAYS.start(), HOUR_RETENTION_DAYS.end())]
     HourRetention,
+    #[error(
+        "the shared PostgreSQL history needs a message journal bridge to take the connection from"
+    )]
+    PgBridgeMissing,
     #[error(transparent)]
     Store(#[from] anyhow::Error),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrafficSettings {
     pub storage: StatsStorage,
     pub minute_retention_hours: u32,
     pub hour_retention_days: u32,
+    /// The connection of the shared history; read only while `storage` is
+    /// `postgres`.
+    #[serde(default)]
+    pub pg_bridge: Option<PgBridgeRef>,
 }
 
 impl Default for TrafficSettings {
@@ -74,6 +113,7 @@ impl Default for TrafficSettings {
             storage: StatsStorage::Sqlite,
             minute_retention_hours: DEFAULT_MINUTE_RETENTION_HOURS,
             hour_retention_days: DEFAULT_HOUR_RETENTION_DAYS,
+            pg_bridge: None,
         }
     }
 }
@@ -82,7 +122,12 @@ impl TrafficSettings {
     /// Reads the stored rows. A missing or unreadable row means its default and
     /// an out-of-range number is clamped: a value that arrived by replication
     /// from another build must never stop the dump loop.
-    pub fn from_raw(storage: Option<&str>, minute: Option<&str>, hour: Option<&str>) -> Self {
+    pub fn from_raw(
+        storage: Option<&str>,
+        minute: Option<&str>,
+        hour: Option<&str>,
+        pg_bridge: Option<&str>,
+    ) -> Self {
         let defaults = Self::default();
         let number = |raw: Option<&str>, range: &std::ops::RangeInclusive<u32>, default: u32| {
             raw.and_then(|v| v.trim().parse::<u32>().ok())
@@ -98,6 +143,17 @@ impl TrafficSettings {
                 defaults.minute_retention_hours,
             ),
             hour_retention_days: number(hour, &HOUR_RETENTION_DAYS, defaults.hour_retention_days),
+            pg_bridge: pg_bridge.and_then(PgBridgeRef::parse),
+        }
+    }
+
+    /// The minute retention of the node's file: what the setting says, or, while
+    /// the history goes to PostgreSQL, the fixed buffer (the setting then rules
+    /// the database).
+    pub fn file_minute_retention_hours(&self) -> u32 {
+        match self.storage {
+            StatsStorage::Sqlite => self.minute_retention_hours,
+            StatsStorage::Postgres => PG_BUFFER_HOURS,
         }
     }
 
@@ -125,6 +181,7 @@ impl TrafficSettings {
             read(STORAGE_KEY).as_deref(),
             read(MINUTE_RETENTION_KEY).as_deref(),
             read(HOUR_RETENTION_KEY).as_deref(),
+            read(PG_BRIDGE_KEY).as_deref(),
         )
     }
 
@@ -136,10 +193,13 @@ impl TrafficSettings {
         if !HOUR_RETENTION_DAYS.contains(&self.hour_retention_days) {
             return Err(SettingsError::HourRetention);
         }
+        if self.storage == StatsStorage::Postgres && self.pg_bridge.is_none() {
+            return Err(SettingsError::PgBridgeMissing);
+        }
         Ok(())
     }
 
-    /// Validates and writes the three rows; they replicate to the other nodes.
+    /// Validates and writes the four rows; they replicate to the other nodes.
     pub fn save(&self, pool: &DbPool) -> Result<(), SettingsError> {
         self.validate()?;
         repository::set_setting(pool, STORAGE_KEY, self.storage.as_str())?;
@@ -152,6 +212,15 @@ impl TrafficSettings {
             pool,
             HOUR_RETENTION_KEY,
             &self.hour_retention_days.to_string(),
+        )?;
+        repository::set_setting(
+            pool,
+            PG_BRIDGE_KEY,
+            &self
+                .pg_bridge
+                .as_ref()
+                .map(PgBridgeRef::to_json)
+                .unwrap_or_default(),
         )?;
         Ok(())
     }

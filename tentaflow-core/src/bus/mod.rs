@@ -133,7 +133,7 @@ use instance::BusInstanceId;
 use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
 use replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
-    ProduceForwardReply,
+    ProduceForwardReply, StatsQueryForward, StatsQueryReply,
 };
 
 /// plan-app-platform §7 W4 finding 3: `bus::init`/`bus::global` are a
@@ -3078,6 +3078,19 @@ pub trait ReplicationCoordinator: Send + Sync {
         timeout: Duration,
         still_valid: &dyn Fn() -> bool,
     ) -> Result<CommitForwardReply, ForwardUnavailable> {
+        let _ = (target, request, timeout, still_valid);
+        Err(ForwardUnavailable::Unsupported)
+    }
+    /// Hands a statistics question to `target` and waits up to `timeout` for
+    /// its answer (TB-05 S3). Read-only, so a caller may repeat it. Same
+    /// contract as `forward_commit`.
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
         let _ = (target, request, timeout, still_valid);
         Err(ForwardUnavailable::Unsupported)
     }

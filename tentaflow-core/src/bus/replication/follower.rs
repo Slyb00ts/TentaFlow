@@ -457,6 +457,8 @@ fn frame_kind_name(frame: &ReplFrame) -> &'static str {
         ReplFrame::TransferForwardReply(_) => "TransferForwardReply",
         ReplFrame::CommitForward(_) => "CommitForward",
         ReplFrame::CommitForwardReply(_) => "CommitForwardReply",
+        ReplFrame::StatsQuery(_) => "StatsQuery",
+        ReplFrame::StatsQueryReply(_) => "StatsQueryReply",
     }
 }
 

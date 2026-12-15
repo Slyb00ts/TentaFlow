@@ -1024,6 +1024,7 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     // every node.
     "stats.enabled",
     "stats.storage",
+    "stats.pg_bridge",
     "stats.retention_minute_hours",
     "stats.retention_hour_days",
 ];

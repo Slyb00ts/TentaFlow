@@ -414,7 +414,10 @@ kafka_env() {
 
 # PostgreSQL: the client tests of the journal (tests/bus_bridge_pg.rs) and the
 # journal itself (tests/bus_bridge_pg_journal.rs); `chaos` cuts the server off
-# for 30 seconds (tests/bus_bridge_pg_chaos.rs). There is no `perf` stage yet.
+# for 30 seconds (tests/bus_bridge_pg_chaos.rs). The shared history of the traffic
+# statistics (TB-05 S2p) has its own two: tests/traffic_stats_pg.rs (`tests`) and
+# the server away for two minutes, tests/traffic_stats_pg_chaos.rs (`chaos`).
+# There is no `perf` stage yet.
 stage_postgres() {
     export TENTAFLOW_BRIDGE_TEST_PG_ADDR="127.0.0.1:${BRIDGE_PORT_PG:-19432}"
     export TENTAFLOW_BRIDGE_TEST_PG_PROXY_ADDR="127.0.0.1:${BRIDGE_PORT_PG_PROXY:-19433}"
@@ -436,6 +439,12 @@ stage_postgres() {
                 check_scenarios "bridge: postgres journal" \
                     "$LOG_DIR/bridge__postgres_journal__bus_bridge_pg_journal_.log" \
                     "$ROOT/tentaflow-core/tests/bus_bridge_pg_journal.rs" 0
+                run_stage "bridge: postgres traffic statistics (traffic_stats_pg)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test traffic_stats_pg \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres traffic statistics" \
+                    "$LOG_DIR/bridge__postgres_traffic_statistics__traffic_stats_pg_.log" \
+                    "$ROOT/tentaflow-core/tests/traffic_stats_pg.rs" 0
                 ;;
             chaos)
                 run_stage "bridge: postgres chaos (bus_bridge_pg_chaos)" 1 \
@@ -444,6 +453,12 @@ stage_postgres() {
                 check_scenarios "bridge: postgres chaos" \
                     "$LOG_DIR/bridge__postgres_chaos__bus_bridge_pg_chaos_.log" \
                     "$ROOT/tentaflow-core/tests/bus_bridge_pg_chaos.rs" 0
+                run_stage "bridge: postgres traffic statistics chaos (traffic_stats_pg_chaos)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test traffic_stats_pg_chaos \
+                    -- --ignored --test-threads=1 --nocapture
+                check_scenarios "bridge: postgres traffic statistics chaos" \
+                    "$LOG_DIR/bridge__postgres_traffic_statistics_chaos__traffic_stats_pg_chaos_.log" \
+                    "$ROOT/tentaflow-core/tests/traffic_stats_pg_chaos.rs" 0
                 ;;
             perf)
                 record "bridge: postgres $stage (not written yet)" BLOCKED

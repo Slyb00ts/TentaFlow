@@ -1,0 +1,905 @@
+// ===== File: metrics/traffic/pg.rs - the shared PostgreSQL history of the traffic statistics =====
+//
+// PLAN-TB05-STATYSTYKI-DZIENNIK section 3.18. With `stats.storage = postgres`
+// every node still writes its own file first; the shipper (`ship`) moves what the
+// file holds into the two tables below, and a query for history reads them
+// instead of asking every node (`cluster`).
+//
+//   Tables      `<schema>.traffic_stats_minute` and `.traffic_stats_hour`, the
+//               columns of the file plus `node_id` in the key, partitioned by day
+//               on `bucket_ms` (a bigint of milliseconds, so the key is the same
+//               in the file and here) with a DEFAULT partition.
+//   Writing     `INSERT ... SELECT FROM unnest(...) ON CONFLICT DO NOTHING`: a
+//               row that is sent again changes nothing. The shipper only sends a
+//               minute once it is over for good, so a row is final by then and
+//               the role needs INSERT and SELECT only (no UPDATE).
+//   Schema      `managed`: made here, with `schema_version`, only when something
+//               is missing (the statements take locks even where the object is,
+//               and `CREATE SCHEMA IF NOT EXISTS` wants the right to create in
+//               the database before it looks); the partitions of the days a batch
+//               holds are made before it is written. `external`: the
+//               administrator runs `external_script`; nothing is changed here and
+//               the maintenance only looks (and raises `partition_missing`).
+//   Maintenance every hour, under `pg_try_advisory_lock`, so of several nodes one
+//               works: partitions for today and the next days, `DROP` of the ones
+//               past the retention (the minute and hour settings of the fleet),
+//               the DEFAULT partition cleaned. Every step is its own and a failed
+//               one does not stop the rest. `lock_timeout` 5 s on the session, so a
+//               write never waits long for the maintenance and the other way round.
+//   Version     the version of this layout is kept in `<schema>.schema_version`,
+//               the table the message journal keeps its version in, as the NEGATIVE
+//               of the version (`-1`): the journal reads `max(version)` and so
+//               never sees it, and this layout reads `min(version)`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{Datelike, NaiveDate};
+use parking_lot::Mutex;
+use serde_bytes::ByteBuf;
+use tentaflow_protocol::environment::NodeEnvironment;
+use tokio_postgres::types::ToSql;
+
+use crate::bus::bridge::driver::{DriverError, ResolvedHost};
+use crate::bus::bridge::model::BridgeSecret;
+use crate::bus::bridge::tls::TlsBuilt;
+use crate::pg::{connect, PgConnectOptions, PgConnection};
+
+use super::hist::HIST_VERSION;
+use super::query::{plan, Collector, Totals, TrafficQuery, TrafficResult, TrafficSource};
+use super::store::{ShipBatch, ShipTable};
+use super::{TrafficKind, SUBJECT_SEP};
+
+/// The layout this build writes; kept as `-STATS_SCHEMA_VERSION` in `schema_version`.
+pub const STATS_SCHEMA_VERSION: i32 = 1;
+/// PostgreSQL 13 or newer.
+const MIN_SERVER_VERSION_NUM: i32 = 130_000;
+/// Partitions are kept ready for today and this many days ahead.
+const DAYS_AHEAD: i64 = 3;
+/// How long a statement waits for a lock, on the session of the history.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most rows one statement carries.
+const MAX_ROWS_PER_STATEMENT: usize = 5_000;
+/// How often the maintenance runs.
+pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(3600);
+const DAY_MS: i64 = 86_400_000;
+
+pub const MINUTE_TABLE: &str = "traffic_stats_minute";
+pub const HOUR_TABLE: &str = "traffic_stats_hour";
+
+fn table_name(table: ShipTable) -> &'static str {
+    match table {
+        ShipTable::Minute => MINUTE_TABLE,
+        ShipTable::Hour => HOUR_TABLE,
+    }
+}
+
+fn quoted(schema: &str, table: &str) -> String {
+    format!("\"{schema}\".\"{table}\"")
+}
+
+/// Where and how to reach the database: what the shipper needs, wherever it was
+/// taken from (the journal bridge of `stats.pg_bridge`, a test).
+pub struct PgTarget {
+    pub hosts: Vec<ResolvedHost>,
+    pub database: String,
+    pub user: String,
+    /// `None` for a login with a client certificate.
+    pub password: Option<BridgeSecret>,
+    pub tls: Option<TlsBuilt>,
+    pub env: NodeEnvironment,
+    pub schema: String,
+    /// The history makes and maintains its schema (`schema_mode = managed`);
+    /// otherwise the administrator runs `external_script` and the history only
+    /// checks.
+    pub managed: bool,
+}
+
+impl PgTarget {
+    fn options(&self) -> PgConnectOptions {
+        let mut options = PgConnectOptions::new(
+            self.hosts.clone(),
+            self.database.clone(),
+            self.user.clone(),
+            self.env,
+        );
+        options.password = self
+            .password
+            .as_ref()
+            .map(|secret| BridgeSecret::new(secret.expose().to_string()));
+        options.tls = self.tls.clone();
+        options.lock_timeout = Some(LOCK_TIMEOUT);
+        // A prod bridge without TLS was confirmed by the administrator when it
+        // was saved (`dispatch/bus_bridge.rs`), and audited.
+        options.allow_unencrypted = true;
+        options.application_name = "tentaflow-traffic-stats".to_string();
+        options.require_read_write = true;
+        options
+    }
+
+    fn table(&self, table: &str) -> String {
+        quoted(&self.schema, table)
+    }
+
+    fn lock_name(&self) -> String {
+        format!("{}.traffic_stats", self.schema)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Names and SQL
+// ---------------------------------------------------------------------------
+
+fn epoch() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1970, 1, 1).expect("the epoch is a date")
+}
+
+fn date_of(day: i64) -> NaiveDate {
+    epoch() + chrono::Duration::days(day)
+}
+
+fn day_of_ms(ms: i64) -> i64 {
+    ms.div_euclid(DAY_MS)
+}
+
+fn partition_name(table: &str, day: i64) -> String {
+    let date = date_of(day);
+    format!(
+        "{table}_p{:04}{:02}{:02}",
+        date.year(),
+        date.month(),
+        date.day()
+    )
+}
+
+/// The day (since the epoch) a partition name stands for.
+fn partition_day(table: &str, name: &str) -> Option<i64> {
+    let digits = name.strip_prefix(table)?.strip_prefix("_p")?;
+    if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let date = NaiveDate::from_ymd_opt(
+        digits[..4].parse().ok()?,
+        digits[4..6].parse().ok()?,
+        digits[6..].parse().ok()?,
+    )?;
+    Some((date - epoch()).num_days())
+}
+
+fn bounds(day: i64) -> (i64, i64) {
+    (day * DAY_MS, (day + 1) * DAY_MS)
+}
+
+fn table_ddl(schema: &str, table: &str) -> String {
+    let full = quoted(schema, table);
+    let default = quoted(schema, &format!("{table}_default"));
+    format!(
+        r#"CREATE TABLE IF NOT EXISTS {full} (
+  org_id      text     NOT NULL,
+  instance_id text     NOT NULL,
+  kind        text     NOT NULL,
+  subject     text     NOT NULL,
+  node_id     text     NOT NULL,
+  bucket_ms   bigint   NOT NULL,
+  calls       bigint   NOT NULL,
+  records     bigint   NOT NULL,
+  errors      bigint   NOT NULL,
+  bytes       bigint   NOT NULL,
+  size_max    bigint   NOT NULL,
+  dur_sum_us  bigint   NOT NULL,
+  dur_max_us  bigint   NOT NULL,
+  size_hist   bytea    NOT NULL,
+  dur_hist    bytea    NOT NULL,
+  hist_version smallint NOT NULL DEFAULT 1,
+  shipped_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, instance_id, kind, subject, node_id, bucket_ms)
+) PARTITION BY RANGE (bucket_ms);
+CREATE INDEX IF NOT EXISTS "{table}_time" ON {full} (bucket_ms);
+CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
+"#
+    )
+}
+
+/// The statements of the managed schema, all `IF NOT EXISTS`.
+fn schema_ddl(schema: &str, with_schema: bool) -> String {
+    let mut ddl = String::new();
+    if with_schema {
+        ddl.push_str(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n"));
+    }
+    ddl.push_str(&table_ddl(schema, MINUTE_TABLE));
+    ddl.push_str(&table_ddl(schema, HOUR_TABLE));
+    let versions = quoted(schema, "schema_version");
+    ddl.push_str(&format!(
+        "CREATE TABLE IF NOT EXISTS {versions} (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());\n\
+         INSERT INTO {versions} (version) VALUES (-{STATS_SCHEMA_VERSION}) ON CONFLICT DO NOTHING;\n"
+    ));
+    ddl
+}
+
+/// What the administrator runs for a history in `external` mode ("Pokaz skrypt
+/// SQL"): the schema, the two tables with their DEFAULT partitions, the
+/// partitions of the first days and the rights of the role the bridge logs in as
+/// (`INSERT` and `SELECT` only). A partition per day is then the job of the
+/// administrator (a cron job or pg_partman); the node raises an alarm when
+/// tomorrow's is missing.
+///
+/// The schema and the role end up in statements the administrator runs with
+/// higher rights, so both must be plain identifiers (`[a-z_][a-z0-9_]*`).
+pub fn external_script(schema: &str, role: &str, today_ms: i64) -> Result<String, String> {
+    plain_identifier("schema", schema, 40)?;
+    plain_identifier("role", role, 63)?;
+    let mut script = String::from(
+        "-- TentaBus traffic statistics: schema for a database the node does not manage.\n\
+         -- Run it as a role that may create objects in the database.\n",
+    );
+    script.push_str(&schema_ddl(schema, true));
+    let today = day_of_ms(today_ms);
+    for table in [MINUTE_TABLE, HOUR_TABLE] {
+        for day in today..=today + DAYS_AHEAD {
+            let (from, to) = bounds(day);
+            script.push_str(&format!(
+                "CREATE TABLE IF NOT EXISTS {} PARTITION OF {} FOR VALUES FROM ({from}) TO ({to});\n",
+                quoted(schema, &partition_name(table, day)),
+                quoted(schema, table),
+            ));
+        }
+    }
+    script.push_str(&format!(
+        "-- Partitions: one per UTC day named <table>_pYYYYMMDD (bucket_ms in milliseconds), from today\n\
+         -- to three days ahead, and drop the ones past the retention of the statistics.\n\
+         GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role}\";\n\
+         GRANT INSERT, SELECT ON {}, {} TO \"{role}\";\n",
+        quoted(schema, MINUTE_TABLE),
+        quoted(schema, HOUR_TABLE),
+    ));
+    Ok(script)
+}
+
+fn plain_identifier(field: &str, value: &str, longest: usize) -> Result<(), String> {
+    let ok = !value.is_empty()
+        && value.len() <= longest
+        && value
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{field} must be 1-{longest} characters of a-z, 0-9 and '_', not starting with a digit"
+        ))
+    }
+}
+
+fn insert_sql(schema: &str, table: &str) -> String {
+    format!(
+        "INSERT INTO {} (org_id, instance_id, kind, subject, node_id, bucket_ms, calls, records, \
+         errors, bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, hist_version) \
+         SELECT org_id, instance_id, kind, subject, node_id, bucket_ms, calls, records, errors, \
+         bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, hist_version \
+         FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], \
+         $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::bigint[], \
+         $13::bigint[], $14::bytea[], $15::bytea[], $16::smallint[]) \
+         AS u(org_id, instance_id, kind, subject, node_id, bucket_ms, calls, records, errors, \
+         bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, hist_version) \
+         ON CONFLICT DO NOTHING",
+        quoted(schema, table)
+    )
+}
+
+/// A text for a `text` column: PostgreSQL has no NUL there.
+fn clean(text: &str) -> String {
+    if text.contains('\0') {
+        text.replace('\0', "\u{FFFD}")
+    } else {
+        text.to_string()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The connection
+// ---------------------------------------------------------------------------
+
+/// What one run of the maintenance did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaintenanceReport {
+    /// Another node held the lock and did the work.
+    pub skipped: bool,
+    pub created: Vec<String>,
+    pub dropped: Vec<String>,
+    /// The steps that failed, `(step, code)`. A failed step does not stop the
+    /// others.
+    pub failed: Vec<(&'static str, String)>,
+}
+
+impl MaintenanceReport {
+    fn fail(&mut self, step: &'static str, error: &DriverError) {
+        tracing::warn!(step, code = %error.code, "traffic statistics: a step of the maintenance failed");
+        self.failed.push((step, error.code.clone()));
+    }
+}
+
+/// What a shipped batch did in the database.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShipResult {
+    pub sent: u64,
+    /// Rows that were not there yet.
+    pub inserted: u64,
+}
+
+/// One connection to the shared history.
+pub struct PgHistory {
+    target: Arc<PgTarget>,
+    conn: PgConnection,
+    /// The days that are known to have a partition, per table.
+    known: Mutex<BTreeMap<&'static str, BTreeSet<i64>>>,
+}
+
+impl PgHistory {
+    /// Connects and makes sure the schema is there (`managed`) or checks it
+    /// (`external`: a missing table is a configuration error, a missing partition
+    /// of tomorrow is not, the maintenance reports it).
+    pub async fn open(target: Arc<PgTarget>) -> Result<Self, DriverError> {
+        let conn = connect(&target.options()).await?;
+        let version: String = conn
+            .timed(conn.client().query_one("SHOW server_version_num", &[]))
+            .await?
+            .get(0);
+        if version.parse::<i32>().unwrap_or(0) < MIN_SERVER_VERSION_NUM {
+            return Err(DriverError::config(
+                "pg_version_unsupported",
+                "the statistics need PostgreSQL 13 or newer",
+            ));
+        }
+        let history = Self {
+            target,
+            conn,
+            known: Mutex::new(BTreeMap::new()),
+        };
+        if history.target.managed {
+            history.ensure_schema().await?;
+        } else {
+            history.check_tables().await?;
+        }
+        Ok(history)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.conn.is_closed()
+    }
+
+    pub fn target(&self) -> &PgTarget {
+        &self.target
+    }
+
+    async fn ensure_schema(&self) -> Result<(), DriverError> {
+        let schema = &self.target.schema;
+        let names = [
+            self.target.table(MINUTE_TABLE),
+            self.target.table(&format!("{MINUTE_TABLE}_default")),
+            self.target.table(HOUR_TABLE),
+            self.target.table(&format!("{HOUR_TABLE}_default")),
+            self.target.table("schema_version"),
+        ];
+        let row = self
+            .conn
+            .timed(self.conn.client().query_one(
+                "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1::text), \
+                 to_regclass($2::text) IS NOT NULL, to_regclass($3::text) IS NOT NULL, \
+                 to_regclass($4::text) IS NOT NULL, to_regclass($5::text) IS NOT NULL, \
+                 to_regclass($6::text) IS NOT NULL",
+                &[
+                    schema, &names[0], &names[1], &names[2], &names[3], &names[4],
+                ],
+            ))
+            .await?;
+        let schema_exists: bool = row.get(0);
+        let all_there = (1..=5).all(|i| row.get::<_, bool>(i));
+        let mut upgrade = false;
+        if all_there {
+            // The layout of this module is kept as a negative number (see the
+            // head of the file).
+            let oldest: Option<i32> = self
+                .conn
+                .timed(self.conn.client().query_one(
+                    &format!("SELECT min(version) FROM {} WHERE version < 0", names[4]),
+                    &[],
+                ))
+                .await?
+                .get(0);
+            let current = oldest.map(|v| -v);
+            if current.is_some_and(|v| v > STATS_SCHEMA_VERSION) {
+                return Err(DriverError::config(
+                    "stats_schema_newer",
+                    "the schema of the statistics was made by a newer version",
+                ));
+            }
+            upgrade = current.is_none_or(|v| v < STATS_SCHEMA_VERSION);
+        }
+        if !all_there || upgrade {
+            self.conn
+                .timed(
+                    self.conn
+                        .client()
+                        .batch_execute(&schema_ddl(schema, !schema_exists)),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// `external`: both tables must exist.
+    async fn check_tables(&self) -> Result<(), DriverError> {
+        let row = self
+            .conn
+            .timed(self.conn.client().query_one(
+                "SELECT to_regclass($1::text) IS NOT NULL AND to_regclass($2::text) IS NOT NULL",
+                &[
+                    &self.target.table(MINUTE_TABLE),
+                    &self.target.table(HOUR_TABLE),
+                ],
+            ))
+            .await?;
+        if row.get::<_, bool>(0) {
+            Ok(())
+        } else {
+            Err(DriverError::config(
+                "table_missing",
+                "the tables of the statistics do not exist: run the script of the schema",
+            ))
+        }
+    }
+
+    // -- partitions ---------------------------------------------------------
+
+    /// The days that have a partition of `table`.
+    async fn partition_days(&self, table: &str) -> Result<Vec<(String, i64)>, DriverError> {
+        let rows = self
+            .conn
+            .timed(self.conn.client().query(
+                "SELECT c.relname FROM pg_inherits i \
+                 JOIN pg_class c ON c.oid = i.inhrelid \
+                 JOIN pg_class p ON p.oid = i.inhparent \
+                 JOIN pg_namespace n ON n.oid = p.relnamespace \
+                 WHERE n.nspname = $1 AND p.relname = $2",
+                &[&self.target.schema, &table],
+            ))
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let name: String = row.get(0);
+                partition_day(table, &name).map(|day| (name, day))
+            })
+            .collect())
+    }
+
+    /// Makes the partitions of `days` that are missing (`managed` only): the
+    /// batch that follows then never lands in the DEFAULT partition, which could
+    /// not be partitioned later without moving its rows.
+    async fn ensure_partitions(
+        &self,
+        table: &'static str,
+        days: &BTreeSet<i64>,
+    ) -> Result<Vec<String>, DriverError> {
+        let missing = |known: &BTreeSet<i64>| -> Vec<i64> {
+            days.iter()
+                .copied()
+                .filter(|d| !known.contains(d))
+                .collect()
+        };
+        let mut need = missing(self.known.lock().entry(table).or_default());
+        if need.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Another node may have made them, or the cache is cold: look.
+        let have: BTreeSet<i64> = self
+            .partition_days(table)
+            .await?
+            .into_iter()
+            .map(|(_, day)| day)
+            .collect();
+        self.known.lock().insert(table, have.clone());
+        need = missing(&have);
+        let mut created = Vec::new();
+        for day in need {
+            if self.create_partition(table, day).await? {
+                created.push(partition_name(table, day));
+            }
+            self.known.lock().entry(table).or_default().insert(day);
+        }
+        Ok(created)
+    }
+
+    /// Makes the partition of `day`, under the advisory lock of the statistics
+    /// (two nodes making the same partition is a race that ends in an error), and
+    /// moves into it the rows of that day the DEFAULT partition holds (PostgreSQL
+    /// refuses a partition whose range the DEFAULT one has rows in). `false`:
+    /// somebody made it first.
+    async fn create_partition(&self, table: &str, day: i64) -> Result<bool, DriverError> {
+        let name = partition_name(table, day);
+        let part = quoted(&self.target.schema, &name);
+        let parent = self.target.table(table);
+        let default = self.target.table(&format!("{table}_default"));
+        let (from, to) = bounds(day);
+        let client = self.conn.client();
+        let run = async {
+            self.conn.timed(client.batch_execute("BEGIN")).await?;
+            self.conn
+                .timed(client.query_one(
+                    "SELECT pg_advisory_xact_lock(hashtext($1))",
+                    &[&self.target.lock_name()],
+                ))
+                .await?;
+            let exists: bool = self
+                .conn
+                .timed(client.query_one("SELECT to_regclass($1::text) IS NOT NULL", &[&part]))
+                .await?
+                .get(0);
+            if exists {
+                self.conn.timed(client.batch_execute("COMMIT")).await?;
+                return Ok(false);
+            }
+            self.conn
+                .timed(client.batch_execute(&format!(
+                    "CREATE TABLE {part} (LIKE {parent} INCLUDING DEFAULTS)"
+                )))
+                .await?;
+            self.conn
+                .timed(client.query_one(
+                    &format!(
+                        "WITH moved AS (DELETE FROM {default} WHERE bucket_ms >= {from} \
+                         AND bucket_ms < {to} RETURNING *), \
+                         inserted AS (INSERT INTO {part} SELECT * FROM moved RETURNING 1) \
+                         SELECT count(*) FROM inserted"
+                    ),
+                    &[],
+                ))
+                .await?;
+            self.conn
+                .timed(client.batch_execute(&format!(
+                    "ALTER TABLE {parent} ATTACH PARTITION {part} FOR VALUES FROM ({from}) TO ({to})"
+                )))
+                .await?;
+            self.conn.timed(client.batch_execute("COMMIT")).await?;
+            Ok(true)
+        };
+        let result: Result<bool, DriverError> = run.await;
+        if result.is_err() {
+            let _ = client.batch_execute("ROLLBACK").await;
+        }
+        result
+    }
+
+    // -- writing ------------------------------------------------------------
+
+    /// Writes a batch. Rows that are already there are left as they are, so a
+    /// batch can be sent again (after an answer that was lost, by another run of
+    /// the shipper, after a restart) and the database holds each row once.
+    pub async fn ship(&self, batch: &ShipBatch) -> Result<ShipResult, DriverError> {
+        let table = table_name(batch.table);
+        if self.target.managed {
+            let days: BTreeSet<i64> = batch
+                .rows
+                .iter()
+                .map(|row| day_of_ms(row.bucket_ms))
+                .collect();
+            self.ensure_partitions(table, &days).await?;
+        }
+        let sql = insert_sql(&self.target.schema, table);
+        let statement = self.conn.timed(self.conn.client().prepare(&sql)).await?;
+        let mut result = ShipResult::default();
+        for chunk in batch.rows.chunks(MAX_ROWS_PER_STATEMENT) {
+            let org: Vec<String> = chunk.iter().map(|r| clean(&r.org_id)).collect();
+            let instance: Vec<String> = chunk.iter().map(|r| clean(&r.instance_id)).collect();
+            let kind: Vec<&str> = chunk.iter().map(|r| r.kind.as_str()).collect();
+            let subject: Vec<String> = chunk.iter().map(|r| clean(&r.subject)).collect();
+            let node: Vec<String> = chunk.iter().map(|r| clean(&r.node_id)).collect();
+            let col = |f: fn(&super::store::ShipRow) -> i64| -> Vec<i64> {
+                chunk.iter().map(f).collect()
+            };
+            let bucket = col(|r| r.bucket_ms);
+            let calls = col(|r| r.calls);
+            let records = col(|r| r.records);
+            let errors = col(|r| r.errors);
+            let bytes = col(|r| r.bytes);
+            let size_max = col(|r| r.size_max);
+            let dur_sum = col(|r| r.dur_sum_us);
+            let dur_max = col(|r| r.dur_max_us);
+            let size_hist: Vec<&[u8]> = chunk.iter().map(|r| r.size_hist.as_slice()).collect();
+            let dur_hist: Vec<&[u8]> = chunk.iter().map(|r| r.dur_hist.as_slice()).collect();
+            let hist_version: Vec<i16> = chunk
+                .iter()
+                .map(|r| i16::try_from(r.hist_version).unwrap_or(0))
+                .collect();
+            let params: [&(dyn ToSql + Sync); 16] = [
+                &org,
+                &instance,
+                &kind,
+                &subject,
+                &node,
+                &bucket,
+                &calls,
+                &records,
+                &errors,
+                &bytes,
+                &size_max,
+                &dur_sum,
+                &dur_max,
+                &size_hist,
+                &dur_hist,
+                &hist_version,
+            ];
+            let written = self
+                .conn
+                .timed(self.conn.client().execute(&statement, &params))
+                .await?;
+            result.sent += chunk.len() as u64;
+            result.inserted += written;
+        }
+        Ok(result)
+    }
+
+    // -- reading ------------------------------------------------------------
+
+    /// The history of the whole cluster for `query`, as the nodes would answer it
+    /// together, without the minute still being counted and without what the
+    /// shippers have not moved yet (`StatsStore::query_unshipped` is that part).
+    /// `minute_retention_hours` is the setting of the fleet: it decides, as on a
+    /// node, whether a range is answered from minute or hour rows.
+    pub async fn query(
+        &self,
+        query: &TrafficQuery,
+        minute_retention_hours: u32,
+        now_ms: i64,
+    ) -> Result<TrafficResult, DriverError> {
+        if query.to_ms <= query.from_ms {
+            return Err(DriverError::config(
+                "query_invalid",
+                "`to` must be after `from`",
+            ));
+        }
+        let plan = plan(query, minute_retention_hours, now_ms);
+        let table = match plan.source {
+            TrafficSource::Minutes => ShipTable::Minute,
+            TrafficSource::Hours => ShipTable::Hour,
+        };
+        let mut sql = format!(
+            "SELECT instance_id, kind, subject, node_id, bucket_ms, calls, records, errors, \
+             bytes, size_max, dur_sum_us, dur_max_us, size_hist, dur_hist, hist_version \
+             FROM {} WHERE org_id = $1 AND bucket_ms >= $2 AND bucket_ms < $3",
+            self.target.table(table_name(table))
+        );
+        let kinds: Vec<String> = query
+            .filter
+            .kinds
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect();
+        let subject = query
+            .filter
+            .subject
+            .as_ref()
+            .filter(|parts| !parts.is_empty())
+            .map(|parts| parts.join(&SUBJECT_SEP.to_string()));
+        let subject_prefix = subject.as_ref().map(|s| format!("{s}{SUBJECT_SEP}"));
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&query.org_id, &plan.from, &plan.to];
+        if !kinds.is_empty() {
+            params.push(&kinds);
+            sql.push_str(&format!(" AND kind = ANY(${})", params.len()));
+        }
+        if let Some(instance) = &query.filter.instance_id {
+            params.push(instance);
+            sql.push_str(&format!(" AND instance_id = ${}", params.len()));
+        }
+        if let (Some(whole), Some(prefix)) = (&subject, &subject_prefix) {
+            params.push(whole);
+            let whole_at = params.len();
+            params.push(prefix);
+            sql.push_str(&format!(
+                " AND (subject = ${whole_at} OR starts_with(subject, ${}))",
+                params.len()
+            ));
+        }
+        let rows = self
+            .conn
+            .timed(self.conn.client().query(&sql, &params))
+            .await?;
+        let mut collector = Collector::new(query.per_node, plan.width);
+        let mut nodes: BTreeSet<String> = BTreeSet::new();
+        for row in rows {
+            let instance_id: String = row.get(0);
+            let kind: String = row.get(1);
+            let subject: String = row.get(2);
+            let node_id: String = row.get(3);
+            let bucket_ms: i64 = row.get(4);
+            let Some(kind) = TrafficKind::parse(&kind) else {
+                continue;
+            };
+            if !query.filter.matches(kind, &instance_id, &subject) {
+                continue;
+            }
+            let count = |i: usize| u64::try_from(row.get::<_, i64>(i)).unwrap_or(0);
+            let version: i16 = row.get(14);
+            let known_hist = i32::from(version) == i32::from(HIST_VERSION);
+            let hist = |i: usize| {
+                if known_hist {
+                    ByteBuf::from(row.get::<_, Vec<u8>>(i))
+                } else {
+                    ByteBuf::new()
+                }
+            };
+            let totals = Totals {
+                calls: count(5),
+                records: count(6),
+                errors: count(7),
+                bytes: count(8),
+                size_max: count(9),
+                dur_sum_us: count(10),
+                dur_max_us: count(11),
+                size_hist: hist(12),
+                dur_hist: hist(13),
+            };
+            let (acc_row, acc_point) = collector.slots(kind, &subject, &node_id, bucket_ms);
+            acc_row.add_totals(&totals);
+            acc_point.add_totals(&totals);
+            nodes.insert(node_id);
+        }
+        let mut result = collector.finish(query.from_ms, query.to_ms, plan.source, "");
+        result.nodes = nodes.into_iter().collect();
+        Ok(result)
+    }
+
+    // -- maintenance --------------------------------------------------------
+
+    /// One run of the maintenance. `managed`: partitions for today and the days
+    /// ahead, the partitions past the retention dropped, under the advisory lock
+    /// (`skipped` when another node holds it). `external`: only looks, and says
+    /// what is missing in `failed` (`table_missing`, `partition_missing`).
+    pub async fn maintain(
+        &self,
+        now_ms: i64,
+        minute_retention_hours: u32,
+        hour_retention_days: u32,
+    ) -> MaintenanceReport {
+        let mut report = MaintenanceReport::default();
+        if !self.target.managed {
+            if let Err(e) = self.check_tables().await {
+                report.fail("tables", &e);
+                return report;
+            }
+            let tomorrow = day_of_ms(now_ms) + 1;
+            for table in [MINUTE_TABLE, HOUR_TABLE] {
+                match self.partition_days(table).await {
+                    Ok(days) => {
+                        if !days.iter().any(|(_, day)| *day == tomorrow) {
+                            report
+                                .failed
+                                .push(("partition", "partition_missing".to_string()));
+                        }
+                    }
+                    Err(e) => report.fail("list_partitions", &e),
+                }
+            }
+            return report;
+        }
+        let lock_name = self.target.lock_name();
+        let locked = self
+            .conn
+            .timed(
+                self.conn
+                    .client()
+                    .query_one("SELECT pg_try_advisory_lock(hashtext($1))", &[&lock_name]),
+            )
+            .await;
+        match locked {
+            Ok(row) if row.get::<_, bool>(0) => {}
+            Ok(_) => {
+                report.skipped = true;
+                return report;
+            }
+            Err(e) => {
+                report.fail("lock", &e);
+                return report;
+            }
+        }
+        self.maintain_locked(
+            now_ms,
+            minute_retention_hours,
+            hour_retention_days,
+            &mut report,
+        )
+        .await;
+        let _ = self
+            .conn
+            .timed(
+                self.conn
+                    .client()
+                    .query_one("SELECT pg_advisory_unlock(hashtext($1))", &[&lock_name]),
+            )
+            .await;
+        report
+    }
+
+    async fn maintain_locked(
+        &self,
+        now_ms: i64,
+        minute_retention_hours: u32,
+        hour_retention_days: u32,
+        report: &mut MaintenanceReport,
+    ) {
+        if let Err(e) = self.ensure_schema().await {
+            report.fail("schema", &e);
+            return;
+        }
+        let today = day_of_ms(now_ms);
+        for (table, cutoff_ms) in [
+            (
+                MINUTE_TABLE,
+                now_ms - i64::from(minute_retention_hours) * 3_600_000,
+            ),
+            (HOUR_TABLE, now_ms - i64::from(hour_retention_days) * DAY_MS),
+        ] {
+            let existing = match self.partition_days(table).await {
+                Ok(existing) => existing,
+                Err(e) => {
+                    report.fail("list_partitions", &e);
+                    continue;
+                }
+            };
+            self.known
+                .lock()
+                .insert(table, existing.iter().map(|(_, day)| *day).collect());
+            let have: BTreeSet<i64> = existing.iter().map(|(_, day)| *day).collect();
+            for day in today..=today + DAYS_AHEAD {
+                if have.contains(&day) {
+                    continue;
+                }
+                match self.create_partition(table, day).await {
+                    Ok(_) => {
+                        self.known.lock().entry(table).or_default().insert(day);
+                        report.created.push(partition_name(table, day));
+                    }
+                    Err(e) => report.fail("create_partition", &e),
+                }
+            }
+            // Whole days only: a partition goes when its last millisecond is
+            // past the cutoff.
+            for (name, day) in &existing {
+                if bounds(*day).1 <= cutoff_ms {
+                    let dropped = self
+                        .conn
+                        .timed(self.conn.client().batch_execute(&format!(
+                            "DROP TABLE IF EXISTS {}",
+                            quoted(&self.target.schema, name)
+                        )))
+                        .await;
+                    match dropped {
+                        Ok(()) => {
+                            self.known.lock().entry(table).or_default().remove(day);
+                            report.dropped.push(name.clone());
+                        }
+                        Err(e) => report.fail("drop_partition", &e),
+                    }
+                }
+            }
+            let cleaned = self
+                .conn
+                .timed(self.conn.client().execute(
+                    &format!(
+                        "DELETE FROM {} WHERE bucket_ms < {cutoff_ms}",
+                        self.target.table(&format!("{table}_default"))
+                    ),
+                    &[],
+                ))
+                .await;
+            if let Err(e) = cleaned {
+                report.fail("clean_default", &e);
+            }
+        }
+    }
+}

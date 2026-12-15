@@ -882,6 +882,7 @@ impl CoreNode {
         self.traffic_stats = Some(crate::metrics::traffic::service::spawn(
             self.db.clone(),
             self.local_node_id.clone(),
+            Some(self.settings_cipher.clone()),
             self.router.service_manager().shutdown_rx.clone(),
         ));
 
