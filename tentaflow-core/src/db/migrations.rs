@@ -15537,7 +15537,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 220);
+        assert_eq!(head, 221);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15558,7 +15558,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 41);
+        assert_eq!(applied_after_179.len(), 42);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15588,6 +15588,7 @@ mod tests {
         assert_eq!(applied_after_179[38], "knowledge_tool_names");
         assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
         assert_eq!(applied_after_179[40], "drop_graph_collections");
+        assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
