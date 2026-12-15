@@ -1394,9 +1394,6 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
         ),
         (223, "s3_storage", MigrationStep::Sql(S3_STORAGE)),
-        // The number is provisional: it is fixed when the branch is merged,
-        // since TB-05 may take 224 first (then this rung moves to the next
-        // free number and the test below follows it).
         (
             224,
             "s3_bucket_compliance_archive",

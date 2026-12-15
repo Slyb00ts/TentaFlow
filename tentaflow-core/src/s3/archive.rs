@@ -6,15 +6,15 @@
 //       the batch hashes (`access_log::export_day`) compressed with zstd, to
 //       `access-log/<node>/<YYYY-MM-DD>/batches-<first>-<last>.ndjson.zst`
 //       in the instance's system bucket `tentaflow-audit-<instance>`. The
-//       bucket has Object Lock and each file gets COMPLIANCE retention (the
-//       S3-4 brief), so not even an administrator can remove it before the
-//       retention ends. Plan decision P4 allows COMPLIANCE only in a bucket
-//       marked as an archive without personal data, so the archiver sets
-//       that mark on its own bucket. The log holds no object content, but it
-//       does hold principals and client addresses: whether that fits P4 is
-//       an open question for the owner (recorded in the plan). The bucket
-//       belongs to `key:tentaflow-system`; people read it through a bucket
-//       ACL grant, and the platform keeps the name reserved for it.
+//       bucket has Object Lock and each file gets GOVERNANCE retention: the
+//       log holds principals and client addresses, which are personal data,
+//       and plan decision P4 keeps COMPLIANCE for archives without them
+//       (owner, 15.12.2026). Before the retention ends a file goes only
+//       through the audited GOVERNANCE bypass, and a legal hold, set through
+//       the ordinary S3 call when an incident needs it, stops even that. The
+//       bucket is not marked as a COMPLIANCE archive. It belongs to
+//       `key:tentaflow-system`; people read it through a bucket ACL grant,
+//       and the platform keeps the name reserved for it.
 //
 //       Until a day is archived the access log's retention keeps it, so a
 //       failing archive makes the log grow instead of losing records.
@@ -37,7 +37,7 @@ use crate::db::DbPool;
 
 /// Owner of the system buckets: no access key acts as it.
 pub const SYSTEM_OWNER: &str = "key:tentaflow-system";
-/// Default COMPLIANCE retention of a day file.
+/// Default GOVERNANCE retention of a day file.
 pub const DEFAULT_ARCHIVE_DAYS: u32 = 365;
 const ARCHIVE_EVERY: Duration = Duration::from_secs(3600);
 /// A day is archived once it ended this long ago (the log closes a batch
@@ -70,8 +70,8 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// Creates the system bucket on first use (Object Lock on, archive mark
-/// set) and checks it on every run.
+/// Creates the system bucket on first use (Object Lock on) and checks it on
+/// every run.
 async fn ensure_bucket(
     engine: &Engine,
     db: &DbPool,
@@ -101,9 +101,6 @@ async fn ensure_bucket(
         .ok_or_else(|| anyhow!("archive bucket {name} is not registered"))?;
     if row.owner_subject() != SYSTEM_OWNER {
         bail!("bucket {name} exists but is not the system archive bucket");
-    }
-    if !row.compliance_archive {
-        repo::s3_bucket_set_archive(db, instance_id, &name, true, None, Some(node_id))?;
     }
     Ok(name)
 }
@@ -184,7 +181,7 @@ async fn put_day(
         cond: WriteCond::None,
         lock: LockRequest {
             retention: Some(Retention {
-                mode: LockMode::Compliance,
+                mode: LockMode::Governance,
                 until_ms: now_ms() + i64::from(archive_days) * DAY_MS,
             }),
             legal_hold: None,
@@ -231,11 +228,11 @@ mod tests {
     const INSTANCE: &str = "s3-aaaaaaaa";
 
     /// A past day of the access log lands in the system bucket under
-    /// COMPLIANCE (allowed there by the archive mark, P4), nothing removes
-    /// it, not even with the GOVERNANCE bypass, and a second run has nothing
-    /// left to do.
+    /// GOVERNANCE (personal data, so no COMPLIANCE under P4): a delete
+    /// without the bypass is refused, and a second run has nothing left to
+    /// do.
     #[tokio::test]
-    async fn past_day_is_archived_under_compliance_once() {
+    async fn past_day_is_archived_under_governance_once() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
@@ -288,12 +285,12 @@ mod tests {
         let row = repo::s3_bucket_get(&db, INSTANCE, &bucket)
             .unwrap()
             .unwrap();
-        assert!(row.compliance_archive && row.object_lock_enabled);
+        assert!(row.object_lock_enabled && !row.compliance_archive);
         let ret = engine
             .get_object_retention(&bucket, &key, None)
             .await
             .unwrap();
-        assert_eq!(ret.mode, LockMode::Compliance);
+        assert_eq!(ret.mode, LockMode::Governance);
         assert!(ret.until_ms > now_ms() + 29 * DAY_MS);
 
         let removed = engine
@@ -301,7 +298,7 @@ mod tests {
                 &bucket,
                 &key,
                 Some(head_version(&engine, &bucket, &key).await),
-                true,
+                false,
                 None,
             )
             .await;
