@@ -268,7 +268,26 @@ async fn a_row_the_database_refuses_is_kept_as_metadata_and_the_json_view_still_
     .await;
     let now = pg::now_ms();
     let big = format!(r#"{{"blob":"{}"}}"#, "x".repeat(150));
+    // A schema of version 1, whose view knows no row of the state `full`: the
+    // maintenance brings it up to date.
+    pg::exec(
+        &admin,
+        &format!(
+            "CREATE OR REPLACE VIEW \"{schema}\".\"{TABLE}_json\" AS SELECT *, \
+             CASE WHEN payload_state = 'masked' AND payload IS NOT NULL \
+             THEN convert_from(payload, 'UTF8')::jsonb END AS payload_json \
+             FROM \"{schema}\".\"{TABLE}\" WHERE content_type LIKE '%json%'; \
+             DELETE FROM \"{schema}\".schema_version; \
+             INSERT INTO \"{schema}\".schema_version (version) VALUES (1)"
+        ),
+    )
+    .await;
+    driver.maintain_now().await.expect("maintenance");
+    // A record a confirmed route stores as it is (`full`).
+    let mut full = pg::json_message(4, now + 3, br#"{"id":4}"#, 1 << 20);
+    full.record.as_mut().expect("a journal record").unconcealed = true;
     let batch = vec![
+        full,
         pg::json_message(1, now, br#"{"id":1}"#, 1 << 20),
         pg::json_message(2, now + 1, big.as_bytes(), 1 << 20),
         // Cut at 5 bytes: `{"id"` is no JSON.
@@ -305,12 +324,16 @@ async fn a_row_the_database_refuses_is_kept_as_metadata_and_the_json_view_still_
     let view = format!("\"{schema}\".\"{TABLE}_json\"");
     assert_eq!(
         pg::scalar(&admin, &format!("SELECT count(*) FROM {view}")).await,
-        3
+        4
     );
     assert_eq!(
         pg::scalar(&admin, &format!("SELECT count(payload_json) FROM {view}")).await,
-        1,
-        "only the masked row has a JSON document"
+        2,
+        "the masked and the full row have a JSON document"
+    );
+    assert_eq!(
+        pg::scalar(&admin, &rows("msg_offset = 4 AND payload_state = 'full'")).await,
+        1
     );
     driver.close().await;
     drop_schema(&schema).await;
@@ -494,6 +517,7 @@ fn browse_query(limit: usize) -> Query {
     Query {
         source_id: "inst-pg-test".to_string(),
         org_id: "org-default".to_string(),
+        topics: vec!["orders".to_string()],
         topic: None,
         from_ms: 0,
         to_ms: pg::now_ms() + 3_600_000,
@@ -579,6 +603,11 @@ async fn the_browser_pages_by_keyset_filters_and_stops_a_statement_that_takes_to
         ..browse_query(25)
     };
     assert!(browser.query(&other_org).await.unwrap().rows.is_empty());
+    let unlisted = Query {
+        topics: vec!["invoices".to_string()],
+        ..browse_query(25)
+    };
+    assert!(browser.query(&unlisted).await.unwrap().rows.is_empty());
     drop(browser);
 
     // The session of the browser carries its own `statement_timeout`.
@@ -590,6 +619,18 @@ async fn the_browser_pages_by_keyset_filters_and_stops_a_statement_that_takes_to
     )
     .await
     .expect("connect the second browser");
+    for (setting, wanted) in [
+        ("statement_timeout", "300ms"),
+        ("default_transaction_read_only", "on"),
+    ] {
+        let row = quick
+            .connection()
+            .client()
+            .query_one(&format!("SHOW {setting}"), &[])
+            .await
+            .expect("show");
+        assert_eq!(row.get::<_, String>(0), wanted, "{setting}");
+    }
     let started = std::time::Instant::now();
     let slow = quick
         .connection()
@@ -603,8 +644,8 @@ async fn the_browser_pages_by_keyset_filters_and_stops_a_statement_that_takes_to
         .expect_err("the server stops the statement");
     assert_eq!(slow.code, "timeout", "{slow:?}");
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "stopped by the limit, not after the sleep: {:?}",
+        started.elapsed() < std::time::Duration::from_millis(1_500),
+        "stopped by the server's limit, before the client's own guard: {:?}",
         started.elapsed()
     );
     drop(quick);

@@ -15,7 +15,9 @@
 //              record that comes again (a new leader, a retry after a lost
 //              answer) is the very same row and the insert ignores it.
 //   content    `payload_state`: none (metadata only) | masked (the payload as
-//              the read rule of the bridge key shows it) | truncated |
+//              the read rule of the bridge key shows it) | full (a route
+//              confirmed to store the full content, and nothing was hidden,
+//              masked or hashed) | truncated |
 //              omitted_binary (the rule could not read the payload) |
 //              omitted_error (the database refused the row with its content).
 //              The headers of the row are `tf.*` only, in both modes: a rule of
@@ -65,7 +67,8 @@ pub const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 /// otherwise (PLAN 3.11).
 pub const DEFAULT_BATCH_ROWS: usize = 500;
 /// The version of the table layout this build writes (`schema_version`).
-pub const SCHEMA_VERSION: i32 = 1;
+/// 2: the `_json` view shows rows of the state `full` too.
+pub const SCHEMA_VERSION: i32 = 2;
 /// SQLite file limit when the bridge sets none (MiB).
 pub const DEFAULT_MAX_FILE_MB: u64 = 1024;
 
@@ -123,30 +126,33 @@ impl ContentMode {
     }
 }
 
-/// Whether a route says it stores the full content (`store_full_content`).
-pub fn store_full_content(external: &Value) -> bool {
+/// Whether a route on `topic` says it stores the full content
+/// (`store_full_content_topic`). The confirmation names the topic it was given
+/// for: a route moved to another topic is not confirmed until the
+/// administrator names the new one.
+pub fn store_full_content(external: &Value, topic: &str) -> bool {
     external
-        .get("store_full_content")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+        .get("store_full_content_topic")
+        .and_then(Value::as_str)
+        == Some(topic)
 }
 
 /// The settings of a route the pump needs (the rest is the driver's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JournalRoute {
     pub content: ContentMode,
-    /// `external.store_full_content`: the administrator confirmed that the
-    /// route writes content whose read rule hides nothing (decision 12), or
-    /// that has no rule at all.
+    /// `external.store_full_content_topic` names the topic of the route: the
+    /// administrator confirmed that it writes content whose read rule hides
+    /// nothing (decision 12), or that has no rule at all.
     pub full_content: bool,
     pub max_payload_bytes: usize,
 }
 
 impl JournalRoute {
-    pub fn of_route(external: &Value) -> Self {
+    pub fn of_route(external: &Value, topic: &str) -> Self {
         Self {
             content: ContentMode::of_route(external),
-            full_content: store_full_content(external),
+            full_content: store_full_content(external, topic),
             max_payload_bytes: external
                 .get("max_payload_bytes")
                 .and_then(Value::as_u64)
@@ -183,6 +189,9 @@ pub struct RecordMeta {
     /// modes; `Row::of_message` keeps only those whatever it is handed).
     pub headers: Vec<(Bytes, Bytes)>,
     pub content: ContentMode,
+    /// Nothing of the payload was hidden, masked or hashed on its way out of
+    /// the bus (a confirmed route only).
+    pub unconcealed: bool,
     pub max_payload_bytes: usize,
 }
 
@@ -191,6 +200,7 @@ pub struct RecordMeta {
 pub enum PayloadState {
     None,
     Masked,
+    Full,
     Truncated,
     OmittedBinary,
     OmittedError,
@@ -201,6 +211,7 @@ impl PayloadState {
         match self {
             Self::None => "none",
             Self::Masked => "masked",
+            Self::Full => "full",
             Self::Truncated => "truncated",
             Self::OmittedBinary => "omitted_binary",
             Self::OmittedError => "omitted_error",
@@ -282,7 +293,12 @@ impl Row {
                         PayloadState::Truncated,
                     )
                 } else {
-                    (Some(message.payload.to_vec()), PayloadState::Masked)
+                    let state = if record.unconcealed {
+                        PayloadState::Full
+                    } else {
+                        PayloadState::Masked
+                    };
+                    (Some(message.payload.to_vec()), state)
                 }
             }
         };
@@ -337,10 +353,12 @@ impl Row {
 /// loop guard (a journal logs what crossed the bus, whoever brought it) and no
 /// size limit (a payload that is too long is cut when the row is made). `size`
 /// is the payload size as written (`FetchedBatch::payload_sizes`); the key of
-/// the record is already its hash.
+/// the record is already its hash. `unconcealed`: nothing of the payload was
+/// hidden, masked or hashed (`FetchedBatch::unconcealed_topics`).
 pub fn out_message(
     record: &FetchedRecordMeta,
     size: u32,
+    unconcealed: bool,
     route: &JournalRoute,
     origin: &Arc<JournalOrigin>,
     generation: u64,
@@ -370,6 +388,7 @@ pub fn out_message(
             schema_id: record.schema_id,
             headers: record.headers.clone(),
             content: route.content,
+            unconcealed,
             max_payload_bytes: route.max_payload_bytes,
         }),
     }
@@ -603,13 +622,13 @@ pub fn validate_config(config: &BridgeConfig) -> Result<(), JournalConfigError> 
             }
         }
         if external
-            .get("store_full_content")
-            .is_some_and(|v| !v.is_boolean() && !v.is_null())
+            .get("store_full_content_topic")
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(route.topic.as_str()))
         {
             return Err(fault(
-                "routes.external.store_full_content",
-                "setting_invalid",
-                "true or false",
+                "routes.external.store_full_content_topic",
+                "full_content_topic_mismatch",
+                "the confirmation to store the full content names the topic of the route",
             ));
         }
         number_setting(external, "max_payload_bytes", 1..=MAX_PAYLOAD_BYTES as u64)

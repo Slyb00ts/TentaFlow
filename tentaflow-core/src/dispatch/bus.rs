@@ -7656,12 +7656,13 @@ mod tests {
         }
     }
 
-    /// TB-05 D3: the journal browser is `bus.log` and nothing else (a bridge
-    /// owner and org Admin does not get it), finds a message by the keyed hash
-    /// of its key, and writes one audit row per browse that carries the filters
-    /// and never the key.
+    /// TB-05 D3: the journal browser is `bus.log` (a bridge owner and org Admin
+    /// does not get it) plus the right to read each topic, shows the content
+    /// through the caller's own read rule, finds a message by the keyed hash of
+    /// its key, and writes one audit row per browse, relayed ones included,
+    /// that carries the filters and never the key.
     #[tokio::test]
-    async fn the_journal_browser_needs_bus_log_searches_by_hash_and_audits_without_the_key() {
+    async fn the_journal_browser_needs_bus_log_and_the_topic_and_audits_without_the_key() {
         use crate::bus::bridge::journal::browse_tests::{seed_file, Seed};
         let (_guard, db) = bus_fixture();
         let inst = fixture_instance_id();
@@ -7682,9 +7683,9 @@ mod tests {
                 .expect("create the journal"),
         )
         .bridge_id;
-        let request = |key: Option<&str>| BusPayload::LogQueryRequest {
+        let request = |key: Option<&str>, named: Option<&str>| BusPayload::LogQueryRequest {
             bridge_id: bridge_id.clone(),
-            topic: None,
+            topic: named.map(str::to_string),
             from_ms: None,
             to_ms: None,
             partition: None,
@@ -7695,7 +7696,7 @@ mod tests {
             limit: 0,
             direction: String::new(),
             cursor: None,
-            include_content: false,
+            include_content: true,
         };
         let dir = tempfile::tempdir().unwrap();
 
@@ -7708,57 +7709,94 @@ mod tests {
         assert!(audit_rows(&db, "bus.log.browse", &resource).is_empty());
 
         let reader_id = format!("u-log-{}", uuid::Uuid::new_v4());
-        seed_bus_permissions(&db, &reader_id, &["bus.log"]);
+        seed_bus_permissions(&db, &reader_id, &["bus.log", "bus.read"]);
         let reader = handler_ctx(db.clone(), org_context(&org, &reader_id, &[]));
+        // `bus.log` without the right to read the topic.
+        let blind_id = format!("u-blind-{}", uuid::Uuid::new_v4());
+        seed_bus_permissions(&db, &blind_id, &["bus.log"]);
+        let blind = handler_ctx(db.clone(), org_context(&org, &blind_id, &[]));
+        // The reader's own rule hides `secret` from them.
+        crate::bus::field_policies::set_policy(
+            &db,
+            inst,
+            &org,
+            &topic,
+            "user",
+            &reader_id,
+            crate::bus::field_policies::Direction::Read,
+            &std::collections::BTreeSet::from(["id".to_string()]),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            repository::BusFieldPolicyExpect::Any,
+        )
+        .expect("the reader's rule");
         let hash_key = svc.field_hash_keys().get_or_create(&org).expect("hash key");
         let now = bus::now_ms();
-        let at = |offset: i64, key: Option<&[u8]>| Seed {
+        let at = |offset: i64, key: Option<&[u8]>, payload: Option<&'static [u8]>, state| Seed {
             key_hash: key.map(|k| hash_key.hash_bytes(k).to_vec()),
             org: org.clone(),
-            ..Seed::new("orders", 0, offset, now - 1_000 + offset)
+            payload,
+            state,
+            ..Seed::new(&topic, 0, offset, now - 1_000 + offset)
         };
+        let content: &[u8] = br#"{"id":1,"secret":"s1"}"#;
         seed_file(
             dir.path(),
             &bridge_id,
             vec![
-                at(1, Some(b"RCP-48100")),
-                at(2, Some(b"RCP-48101")),
-                at(3, None),
+                at(1, Some(b"RCP-48100"), Some(content), "masked"),
+                at(2, Some(b"RCP-48101"), None, "none"),
+                at(3, None, Some(&content[..12]), "truncated"),
             ],
         )
         .await;
-        let browse = |key: Option<&str>| {
-            let (reader, request, path) = (&reader, request(key), dir.path().to_path_buf());
+        let browse = |who: &HandlerContext, request: BusPayload| {
+            let (who, path) = (who.clone(), dir.path().to_path_buf());
             async move {
-                let gate = log::gate_log(reader, inst).expect("bus.log holder passes");
-                match log::log_query_at(reader, &gate, inst, &request, &path)
+                let gate = log::gate_log(&who, inst).expect("bus.log holder passes");
+                log::log_query_at(&who, &gate, inst, &request, &path)
                     .await
-                    .expect("browse")
-                {
-                    BusPayload::LogQueryResponse {
-                        rows,
-                        backend,
-                        nodes_answered,
-                        nodes_missing,
-                        ..
-                    } => (rows, backend, nodes_answered, nodes_missing),
-                    other => panic!("unexpected {other:?}"),
-                }
+                    .map(|answer| match answer {
+                        BusPayload::LogQueryResponse {
+                            rows,
+                            backend,
+                            nodes_answered,
+                            nodes_missing,
+                            ..
+                        } => (rows, backend, nodes_answered, nodes_missing),
+                        other => panic!("unexpected {other:?}"),
+                    })
             }
         };
 
-        let (all, backend, answered, missing) = browse(None).await;
+        let (all, backend, answered, missing) =
+            browse(&reader, request(None, None)).await.expect("browse");
         assert_eq!(all.len(), 3);
         assert_eq!(backend, "sqlite");
         assert_eq!((answered.len(), missing.len()), (1, 0));
-        let (by_key, ..) = browse(Some("RCP-48100")).await;
+        // Newest first: the cut payload cannot be read through the rule, the
+        // row without one has nothing to show, the masked one is projected.
+        let shown: Vec<(Option<&str>, bool)> = all
+            .iter()
+            .map(|r| (r.content.as_deref(), r.content_hidden))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![(None, true), (None, false), (Some(r#"{"id":1}"#), false)]
+        );
+        let (by_key, ..) = browse(&reader, request(Some("RCP-48100"), None))
+            .await
+            .expect("browse");
         assert_eq!(by_key.iter().map(|r| r.offset).collect::<Vec<_>>(), vec![1]);
         assert_eq!(
             by_key[0].key_hash,
             hex::encode(hash_key.hash_bytes(b"RCP-48100")),
             "the row shows the hash, never the key"
         );
-        let (none, ..) = browse(Some("RCP-00000")).await;
+        let (none, ..) = browse(&reader, request(Some("RCP-00000"), None))
+            .await
+            .expect("browse");
         assert!(none.is_empty());
 
         let audit = audit_rows(&db, "bus.log.browse", &resource);
@@ -7767,9 +7805,37 @@ mod tests {
         assert!(audit[0].contains("key_given=false"), "{}", audit[0]);
         assert!(audit[1].contains("key_given=true"), "{}", audit[1]);
         assert!(
-            audit.iter().all(|d| !d.contains("RCP-")),
-            "the key is in no audit row: {audit:?}"
+            audit
+                .iter()
+                .all(|d| !d.contains("RCP-") && !d.contains("via=")),
+            "no key, and no relay on a request of this node: {audit:?}"
         );
+
+        // Not a row of a topic the caller may not read, and no asking for one.
+        let (unseen, ..) = browse(&blind, request(None, None)).await.expect("browse");
+        assert!(unseen.is_empty());
+        let denied = browse(&blind, request(None, Some(&topic)))
+            .await
+            .expect_err("the topic is not theirs to read");
+        assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
+        assert!(denied.message.starts_with("bus.log_topic_denied"));
+
+        // Relayed by another node (a client's `Routing::Forward`): audited too.
+        let mut relayed = reader.clone();
+        relayed.origin = crate::dispatch::RequestOrigin::Forwarded {
+            origin_node_id: "node-x".to_string(),
+        };
+        let before = audit_rows(&db, "bus.log.browse", &resource).len();
+        crate::code_studio::remote_proxy::with_remote_origin(
+            "verified-test-assertion".to_string(),
+            browse(&relayed, request(None, None)),
+        )
+        .await
+        .expect("relayed browse");
+        let audit = audit_rows(&db, "bus.log.browse", &resource);
+        assert_eq!(audit.len(), before + 1);
+        let last = audit.last().cloned().flatten().unwrap_or_default();
+        assert!(last.contains("via=node-x"), "{last}");
     }
 
     /// Decision 12 at the save: a journal route that stores content needs a
@@ -7792,6 +7858,9 @@ mod tests {
             wire.routes[0].external_json = external.to_string();
             wire
         };
+        let confirmed = |on: &str| {
+            format!(r#"{{"content_mode":"content_masked","store_full_content_topic":"{on}"}}"#)
+        };
 
         let refused = bridge::bridge_create_v1(
             &ctx,
@@ -7812,25 +7881,57 @@ mod tests {
 
         let name = format!("jc-{}", &tag[..8]);
         let created = detail_of_response(
-            bridge::bridge_create_v1(
-                &ctx,
-                inst,
-                wire(
-                    &name,
-                    r#"{"content_mode":"content_masked","store_full_content":true}"#,
-                ),
-                false,
-            )
-            .await
-            .expect("the confirmation lets the route save"),
+            bridge::bridge_create_v1(&ctx, inst, wire(&name, &confirmed(&topic)), false)
+                .await
+                .expect("the confirmation lets the route save"),
         );
-        let audit = audit_rows(
-            &db,
-            "bus.bridge.full_content_confirmed",
-            &format!("bridge:{}", created.bridge_id),
-        );
+        let resource = format!("bridge:{}", created.bridge_id);
+        let audit = audit_rows(&db, "bus.bridge.full_content_confirmed", &resource);
         assert_eq!(audit.len(), 1, "the confirmation is audited");
         assert!(audit[0].as_deref().unwrap_or_default().contains(&topic));
+
+        // The confirmation is for one topic: a route moved to another keeps none
+        // until the other is named, and that is audited.
+        let moved_to = format!("m.{tag}");
+        make_topic(&ctx, &moved_to).await;
+        let mut route = created.config.routes[0].clone();
+        route.topic = moved_to.clone();
+        let refused = bridge::bridge_route_set_v1(
+            &ctx,
+            inst,
+            created.bridge_id.clone(),
+            route.clone(),
+            created.updated_at_ms,
+        )
+        .await
+        .expect_err("the confirmation names the old topic");
+        assert!(
+            refused.message.contains("full_content_topic_mismatch"),
+            "{}",
+            refused.message
+        );
+        route.external_json = confirmed(&moved_to);
+        bridge::bridge_route_set_v1(
+            &ctx,
+            inst,
+            created.bridge_id.clone(),
+            route,
+            created.updated_at_ms,
+        )
+        .await
+        .expect("confirmed for the new topic");
+        for action in [
+            "bus.bridge.full_content_confirmed",
+            "bus.bridge.content_mode",
+        ] {
+            let audit = audit_rows(&db, action, &resource);
+            assert_eq!(audit.len(), 2, "{action}");
+            let last = audit[1].clone().unwrap_or_default();
+            assert!(
+                last.contains(&format!("topic={moved_to} previous_topic={topic}")),
+                "{action}: {last}"
+            );
+        }
     }
 
     #[tokio::test]

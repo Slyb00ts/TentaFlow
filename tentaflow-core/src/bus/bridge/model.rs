@@ -139,6 +139,23 @@ pub struct BridgeConfig {
     pub routes: Vec<BridgeRoute>,
 }
 
+impl BridgeConfig {
+    /// Whether the connection is without TLS (`tls.mode` absent or `off`).
+    pub fn tls_off(&self) -> bool {
+        self.tls
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_none_or(|mode| mode == "off")
+    }
+
+    /// Whether the administrator confirmed a connection without TLS: saving an
+    /// unencrypted bridge of the `prod` environment is refused without the
+    /// confirmation (`dispatch/bus_bridge.rs`), so a stored one carries it.
+    pub fn confirmed_unencrypted(&self) -> bool {
+        self.environment == "prod" && self.tls_off()
+    }
+}
+
 /// `[a-z0-9-]{1,48}`, neither starting nor ending with `-`.
 pub fn validate_name(name: &str) -> Result<(), BridgeModelError> {
     let ok = !name.is_empty()

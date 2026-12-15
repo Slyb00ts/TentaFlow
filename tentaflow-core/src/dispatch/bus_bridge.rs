@@ -269,11 +269,7 @@ fn is_unencrypted(config: &BridgeConfig) -> bool {
     if supervisor::journal_is_local(config) {
         return false;
     }
-    config
-        .tls
-        .get("mode")
-        .and_then(Value::as_str)
-        .is_none_or(|mode| mode == "off")
+    config.tls_off()
 }
 
 /// Refuses an unencrypted connection of a `prod` bridge the administrator has
@@ -471,51 +467,39 @@ fn content_mode(kind: BridgeKind, route: &BridgeRoute) -> journal::ContentMode {
     }
 }
 
-/// The routes whose content mode `new` sets to something other than what `old`
-/// had (a route `old` does not have was `metadata`): `(route, from, to)`.
-fn content_mode_changes<'a>(
-    old: &[BridgeRoute],
-    new: &'a BridgeConfig,
-) -> Vec<(&'a BridgeRoute, journal::ContentMode, journal::ContentMode)> {
-    new.routes
-        .iter()
-        .filter_map(|route| {
-            let from = old
-                .iter()
-                .find(|r| r.route_id == route.route_id)
-                .map_or(journal::ContentMode::Metadata, |r| {
-                    content_mode(new.kind, r)
-                });
-            let to = content_mode(new.kind, route);
-            (from != to).then_some((route, from, to))
-        })
-        .collect()
+/// What a journal route writes, and from where: the topic it reads, the content
+/// mode, and whether it is confirmed to store the full content of that topic
+/// (decision 12). A change of any of the three is a new decision about the
+/// content of a topic.
+#[derive(Clone, Copy, PartialEq)]
+struct RouteContent<'a> {
+    topic: &'a str,
+    mode: journal::ContentMode,
+    full: bool,
 }
 
-/// Whether `route` of a bridge of `kind` says it stores the full content
-/// (`external.store_full_content`, decision 12); only a journal route has it.
-fn full_content(kind: BridgeKind, route: &BridgeRoute) -> bool {
-    kind == BridgeKind::MessageLog && journal::store_full_content(&route.external)
+fn route_content(kind: BridgeKind, route: &BridgeRoute) -> RouteContent<'_> {
+    RouteContent {
+        topic: &route.topic,
+        mode: content_mode(kind, route),
+        full: kind == BridgeKind::MessageLog
+            && journal::store_full_content(&route.external, &route.topic),
+    }
 }
 
-/// The routes whose confirmation "store the full content" `new` sets to
-/// something other than what `old` had (a route `old` does not have was not
-/// confirmed): `(route, from, to)`.
-fn full_content_changes<'a>(
-    old: &[BridgeRoute],
+/// The routes of `new` with what each had under the same id in `old` (`None`:
+/// the route is new).
+fn route_changes<'a>(
+    old: &'a [BridgeRoute],
     new: &'a BridgeConfig,
-) -> Vec<(&'a BridgeRoute, bool, bool)> {
-    new.routes
-        .iter()
-        .filter_map(|route| {
-            let from = old
-                .iter()
-                .find(|r| r.route_id == route.route_id)
-                .is_some_and(|r| full_content(new.kind, r));
-            let to = full_content(new.kind, route);
-            (from != to).then_some((route, from, to))
-        })
-        .collect()
+) -> impl Iterator<Item = (&'a BridgeRoute, Option<RouteContent<'a>>, RouteContent<'a>)> {
+    new.routes.iter().map(|route| {
+        let before = old
+            .iter()
+            .find(|r| r.route_id == route.route_id)
+            .map(|r| route_content(new.kind, r));
+        (route, before, route_content(new.kind, route))
+    })
 }
 
 /// The content of a topic goes into a journal only through a read rule for the
@@ -536,22 +520,11 @@ async fn require_content_rules(
     old: &[BridgeRoute],
     new: &BridgeConfig,
 ) -> Result<(), ProtocolError> {
-    let checks: Vec<(String, bool)> = new
-        .routes
-        .iter()
-        .filter(|route| content_mode(new.kind, route) == journal::ContentMode::ContentMasked)
-        .filter(|route| {
-            let before = old
-                .iter()
-                .find(|r| r.route_id == route.route_id)
-                .map(|r| (content_mode(new.kind, r), full_content(new.kind, r)));
-            before
-                != Some((
-                    journal::ContentMode::ContentMasked,
-                    full_content(new.kind, route),
-                ))
+    let checks: Vec<(String, bool)> = route_changes(old, new)
+        .filter(|(_, before, after)| {
+            after.mode == journal::ContentMode::ContentMasked && *before != Some(*after)
         })
-        .map(|route| (route.topic.clone(), full_content(new.kind, route)))
+        .map(|(_, _, after)| (after.topic.to_string(), after.full))
         .collect();
     if checks.is_empty() {
         return Ok(());
@@ -636,9 +609,12 @@ async fn require_content_rules(
     .await
 }
 
-/// Audits every change of the content mode of a route (`bus.bridge.content_mode`,
-/// the old and the new mode), after it was stored. Best effort: the change is
-/// already made.
+/// Audits every change of what a journal route writes, after it was stored:
+/// `bus.bridge.content_mode` when the mode changes or a route in the content
+/// mode is moved to another topic, and `bus.bridge.full_content_confirmed` /
+/// `_withdrawn` for the confirmation "store the full content" (decision 12),
+/// which is for one topic. A move adds `previous_topic`. Best effort: the change
+/// is already made.
 async fn audit_content_modes(
     ctx: &HandlerContext,
     g: &Gate,
@@ -646,41 +622,43 @@ async fn audit_content_modes(
     old: &[BridgeRoute],
     new: &BridgeConfig,
 ) {
-    let mut changes: Vec<(&'static str, String)> = content_mode_changes(old, new)
-        .into_iter()
-        .map(|(route, from, to)| {
-            (
+    let mut changes: Vec<(&'static str, String)> = Vec::new();
+    for (route, before, after) in route_changes(old, new) {
+        let before = before.unwrap_or(RouteContent {
+            topic: after.topic,
+            mode: journal::ContentMode::Metadata,
+            full: false,
+        });
+        let moved = before.topic != after.topic;
+        let facts = |topic: &str| {
+            let previous = if moved {
+                format!(" previous_topic={}", before.topic)
+            } else {
+                String::new()
+            };
+            format!(
+                "bridge={} route={} topic={topic}{previous}",
+                new.name, route.route_id
+            )
+        };
+        if before.mode != after.mode || (moved && after.mode == journal::ContentMode::ContentMasked)
+        {
+            changes.push((
                 "bus.bridge.content_mode",
                 format!(
-                    "bridge={} route={} topic={} from={} to={}",
-                    new.name,
-                    route.route_id,
-                    route.topic,
-                    from.as_str(),
-                    to.as_str()
+                    "{} from={} to={}",
+                    facts(after.topic),
+                    before.mode.as_str(),
+                    after.mode.as_str()
                 ),
-            )
-        })
-        .collect();
-    // "Store the full content" (decision 12): who confirmed that a route writes
-    // content that nothing of is hidden, masked or hashed, and who took it back.
-    changes.extend(
-        full_content_changes(old, new)
-            .into_iter()
-            .map(|(route, _, to)| {
-                (
-                    if to {
-                        "bus.bridge.full_content_confirmed"
-                    } else {
-                        "bus.bridge.full_content_withdrawn"
-                    },
-                    format!(
-                        "bridge={} route={} topic={}",
-                        new.name, route.route_id, route.topic
-                    ),
-                )
-            }),
-    );
+            ));
+        }
+        if after.full && (!before.full || moved) {
+            changes.push(("bus.bridge.full_content_confirmed", facts(after.topic)));
+        } else if before.full && !after.full {
+            changes.push(("bus.bridge.full_content_withdrawn", facts(before.topic)));
+        }
+    }
     if changes.is_empty() {
         return;
     }
@@ -2110,6 +2088,7 @@ const JOURNAL_FACT_KEYS: &[&str] = &[
     "name",
     "enabled",
     "topic",
+    "previous_topic",
     "direction",
     "hosts_changed",
     "options_changed",

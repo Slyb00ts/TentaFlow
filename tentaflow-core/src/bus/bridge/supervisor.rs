@@ -1342,8 +1342,12 @@ impl BridgeSupervisor {
                             // the creation of its bridge, not at the end of
                             // a topic that may hold what it was retrying.
                             created_at_ms: route.created_at_ms.or(Some(row.created_at_ms)),
-                            journal: (cfg.kind == BridgeKind::MessageLog)
-                                .then(|| super::journal::JournalRoute::of_route(&route.external)),
+                            journal: (cfg.kind == BridgeKind::MessageLog).then(|| {
+                                super::journal::JournalRoute::of_route(
+                                    &route.external,
+                                    &route.topic,
+                                )
+                            }),
                         },
                         direction: route.direction,
                     },

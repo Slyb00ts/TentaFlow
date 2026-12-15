@@ -1145,7 +1145,7 @@ pub enum BusServiceError {
     /// TB-05 decision 12: a message journal route writes content through the
     /// read rule of the bridge key, and that rule hides, masks and hashes
     /// nothing on `topic` - the content would go in whole. Needs the route's
-    /// explicit "store the full content" (`store_full_content`).
+    /// explicit "store the full content" (`store_full_content_topic`).
     #[error("the read rule of the bridge key on topic '{topic}' hides, masks and hashes nothing; confirm 'store the full content' on the route")]
     JournalRuleConcealsNothing { topic: String },
     /// F4 B7: the organization has no hash key yet - no rule of it ever
@@ -2467,6 +2467,9 @@ pub struct FetchedBatch {
     /// payload as it was written, in the order of `records`, also when the
     /// payload itself was left out or projected. Empty for any other read.
     pub payload_sizes: Vec<u32>,
+    /// Only for `JournalRead::ContentFull`: the topics of this batch whose
+    /// payload left the bus with nothing hidden, masked or hashed.
+    pub unconcealed_topics: HashSet<String>,
 }
 
 /// How a message journal reads a topic (PLAN-TB05-STATYSTYKI-DZIENNIK 3.9 and
@@ -9735,17 +9738,48 @@ impl BusService {
             .map(|hash_key| hash_key.hash_bytes(key))
     }
 
+    /// TB-05 D3: the topics whose journal rows the caller may see: every topic
+    /// of the organisation the caller may consume (the check of a consumer,
+    /// without the audit row of a denial), and its DLQ. A topic that is gone is
+    /// not one of them: with its rights removed, nothing says who may read it.
+    pub fn journal_readable_topics(
+        &self,
+        ctx: &BusCallContext,
+    ) -> Result<Vec<String>, BusServiceError> {
+        self.check_instance(ctx)?;
+        let mut readable = Vec::new();
+        for cfg in topics::list_topics(&self.db, &self.instance_id, &ctx.org_id)? {
+            if cfg.name.starts_with(topics::RESERVED_PREFIX) {
+                continue;
+            }
+            match self
+                .authorizer
+                .authorize(ctx, BusAction::Consume, &cfg.name)
+            {
+                Ok(()) => {
+                    readable.push(dlq::dlq_topic_name(&cfg.name));
+                    readable.push(cfg.name);
+                }
+                Err(BusServiceError::PermissionDenied { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(readable)
+    }
+
     /// TB-05 D3: what the caller may read of the content of a journal row of
-    /// `topic`: `None` when the caller has no right to read the topic (the
-    /// check of a consumer, without the audit row of a denial) or the topic is
-    /// gone or binary; otherwise the payload as the journal holds it, passed
-    /// once more through the caller's OWN read rule (a rule of the caller that
-    /// hides more than the rule of the bridge key hides it here too).
+    /// `topic`: `None` when the caller has no right to read the topic or the
+    /// topic is gone or binary; otherwise the payload as the journal holds it,
+    /// passed once more through the caller's OWN read rule (a rule of the caller
+    /// that hides more than the rule of the bridge key hides it here too). A
+    /// payload the journal `cut` cannot be read through a rule, so a caller with
+    /// a rule gets none of it.
     pub fn journal_content_view(
         &self,
         ctx: &BusCallContext,
         topic: &str,
         payload: &[u8],
+        cut: bool,
     ) -> Option<Bytes> {
         if self.check_instance(ctx).is_err() {
             return None;
@@ -9756,6 +9790,7 @@ impl BusService {
         let cfg = self.topic_config(&ctx.org_id, topic).ok()?;
         let payload = Bytes::copy_from_slice(payload);
         match self.read_projection(ctx, topic, &cfg) {
+            Ok(Some(_)) if cut => None,
             Ok(Some(projection)) => projection.project_bytes(&payload),
             Ok(None) => Some(payload),
             // A rule that cannot be read hides the content.
@@ -12657,6 +12692,7 @@ impl ConsumerHandle {
         loop {
             let mut records = Vec::new();
             let mut payload_sizes: Vec<u32> = Vec::new();
+            let mut unconcealed_topics: HashSet<String> = HashSet::new();
             let mut consumed = 0usize;
             for offset in 0..self.partitions.len() {
                 let cp = &self.partitions[(start + offset) % partition_count];
@@ -12849,29 +12885,37 @@ impl ConsumerHandle {
                                 &rec.topic,
                                 topic_info,
                             )?;
-                            if let (Some(projection), Some(JournalRead::Content)) =
-                                (&resolved, journal)
-                            {
+                            if content_mode {
                                 // Decision 12: the rule must hide, mask or hash
                                 // something, or the route says it stores the
                                 // full content (a rule that is changed to
                                 // show everything stops the pump).
-                                let source = rec
-                                    .topic
-                                    .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
-                                    .unwrap_or(&rec.topic);
-                                let info = topic_info(source)?;
-                                if !field_policies::conceals_anything(
-                                    &self.db,
-                                    &self.instance_id,
-                                    &self.org_id,
-                                    &info.content_type,
-                                    info.schema_id.as_deref(),
-                                    &projection.policy,
-                                )? {
-                                    return Err(BusServiceError::JournalRuleConcealsNothing {
-                                        topic: rec.topic.clone(),
-                                    });
+                                let conceals = match &resolved {
+                                    Some(projection) => {
+                                        let source = rec
+                                            .topic
+                                            .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                            .unwrap_or(&rec.topic);
+                                        let info = topic_info(source)?;
+                                        field_policies::conceals_anything(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                            &projection.policy,
+                                        )?
+                                    }
+                                    None => false,
+                                };
+                                if !conceals {
+                                    if journal == Some(JournalRead::ContentFull) {
+                                        unconcealed_topics.insert(rec.topic.clone());
+                                    } else if resolved.is_some() {
+                                        return Err(BusServiceError::JournalRuleConcealsNothing {
+                                            topic: rec.topic.clone(),
+                                        });
+                                    }
                                 }
                             }
                             projections.insert(rec.topic.clone(), resolved);
@@ -12912,6 +12956,7 @@ impl ConsumerHandle {
                 return Ok(FetchedBatch {
                     records,
                     payload_sizes,
+                    unconcealed_topics,
                 });
             }
             // no notification hook exists on `PartitionReader`/

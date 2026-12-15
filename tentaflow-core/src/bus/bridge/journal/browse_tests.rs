@@ -19,25 +19,30 @@ pub(crate) const ORG: &str = "org-1";
 
 /// One row to put in a journal file.
 pub(crate) struct Seed {
-    pub topic: &'static str,
+    pub topic: String,
     pub partition: i32,
     pub offset: i64,
     pub at_ms: i64,
     pub key_hash: Option<Vec<u8>>,
     pub org: String,
     pub node: &'static str,
+    /// The content and `payload_state` of the row (none by default).
+    pub payload: Option<&'static [u8]>,
+    pub state: &'static str,
 }
 
 impl Seed {
-    pub fn new(topic: &'static str, partition: i32, offset: i64, at_ms: i64) -> Self {
+    pub fn new(topic: &str, partition: i32, offset: i64, at_ms: i64) -> Self {
         Self {
-            topic,
+            topic: topic.to_string(),
             partition,
             offset,
             at_ms,
             key_hash: None,
             org: ORG.to_string(),
             node: "node-a",
+            payload: None,
+            state: "none",
         }
     }
 }
@@ -50,7 +55,8 @@ pub(crate) async fn seed_file(dir: &Path, bridge_id: &str, rows: Vec<Seed>) {
         conn.execute(
             "INSERT INTO message_log (source_id, org_id, topic, topic_generation, \
              topic_partition, msg_offset, published_at, logged_at, logged_by, key_hash, \
-             size_bytes, payload_state) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?6, ?7, ?8, 10, 'none')",
+             size_bytes, payload, payload_state) \
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?6, ?7, ?8, 10, ?9, ?10)",
             params![
                 SOURCE,
                 r.org,
@@ -59,7 +65,9 @@ pub(crate) async fn seed_file(dir: &Path, bridge_id: &str, rows: Vec<Seed>) {
                 r.offset,
                 r.at_ms,
                 r.node,
-                r.key_hash
+                r.key_hash,
+                r.payload,
+                r.state
             ],
         )
         .expect("insert");
@@ -71,6 +79,7 @@ pub(crate) fn query(limit: usize) -> Query {
     Query {
         source_id: SOURCE.to_string(),
         org_id: ORG.to_string(),
+        topics: vec!["orders".to_string(), "other".to_string()],
         topic: None,
         from_ms: 0,
         to_ms: i64::MAX / 4,
@@ -100,6 +109,8 @@ async fn keyset_pages_walk_the_file_without_gaps_and_the_filters_cut_the_rows() 
         .collect();
     rows[3].key_hash = Some(hash.clone());
     rows.push(Seed::new("orders", 1, 100, now - 500));
+    // The very moment of offset 3 of partition 0, in another partition.
+    rows.push(Seed::new("orders", 1, 200, now - 1_000 + 30));
     rows.push(Seed::new("other", 0, 0, now - 400));
     // Another organization's row in the same file is never part of the answer.
     rows.push(Seed {
@@ -135,6 +146,38 @@ async fn keyset_pages_walk_the_file_without_gaps_and_the_filters_cut_the_rows() 
     assert_eq!(offsets(&back), vec![5, 4, 3]);
     assert!(back.more);
 
+    // Two partitions share a moment: a page that ends between them loses
+    // neither and repeats neither, in both directions.
+    let at = |page: &browse::Page| (page.rows[0].row.partition, page.rows[0].row.offset);
+    let mut one = Query {
+        topic: Some("orders".to_string()),
+        cursor: Some(browse::cursor_of(&first.rows[2].row)),
+        ..query(1)
+    };
+    let mut walked = Vec::new();
+    for _ in 0..3 {
+        let page = run(&one);
+        walked.push(at(&page));
+        one.cursor = Some(browse::cursor_of(&page.rows[0].row));
+    }
+    assert_eq!(walked, vec![(1, 200), (0, 3), (0, 2)]);
+    one.newer = true;
+    let mut back = Vec::new();
+    for _ in 0..3 {
+        let page = run(&one);
+        back.push(at(&page));
+        one.cursor = Some(browse::cursor_of(&page.rows[0].row));
+    }
+    assert_eq!(back, vec![(0, 3), (1, 200), (0, 4)]);
+
+    // A topic the caller may not read is not in the statement's list.
+    let unlisted = Query {
+        topics: vec!["orders".to_string()],
+        topic: Some("other".to_string()),
+        ..query(25)
+    };
+    assert!(run(&unlisted).rows.is_empty());
+
     // The key is looked up by its hash, and only inside the organization.
     let by_key = Query {
         key_hash: Some(hash),
@@ -146,11 +189,4 @@ async fn keyset_pages_walk_the_file_without_gaps_and_the_filters_cut_the_rows() 
         ..query(25)
     };
     assert!(run(&by_offset).rows.is_empty(), "org-2 stays invisible");
-    let missing = browse::query_file(
-        &file_path(dir.path(), "never-written"),
-        &query(25),
-        Duration::from_secs(1),
-    )
-    .expect("a file that is not there is an empty page");
-    assert!(missing.rows.is_empty() && !missing.more);
 }

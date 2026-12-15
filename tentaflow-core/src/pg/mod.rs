@@ -66,6 +66,9 @@ pub struct PgConnectOptions {
     /// How long a statement waits for a lock (set on the session as
     /// `lock_timeout`); `None` leaves the server's setting (no limit).
     pub lock_timeout: Option<Duration>,
+    /// Start every transaction of the session read-only
+    /// (`default_transaction_read_only`), for a connection that only reads.
+    pub read_only: bool,
     /// Refuse a server that is read-only (a standby): the journal must write.
     pub require_read_write: bool,
     /// Refuse a login without SCRAM-SHA-256-PLUS.
@@ -91,6 +94,7 @@ impl PgConnectOptions {
             connect_timeout: Duration::from_secs(10),
             query_timeout: Duration::from_secs(30),
             lock_timeout: None,
+            read_only: false,
             require_read_write: false,
             require_channel_binding: false,
         }
@@ -261,6 +265,9 @@ fn session_options(options: &PgConnectOptions) -> String {
     let mut text = format!("-c statement_timeout={}", options.query_timeout.as_millis());
     if let Some(limit) = options.lock_timeout {
         text.push_str(&format!(" -c lock_timeout={}", limit.as_millis()));
+    }
+    if options.read_only {
+        text.push_str(" -c default_transaction_read_only=on");
     }
     text
 }

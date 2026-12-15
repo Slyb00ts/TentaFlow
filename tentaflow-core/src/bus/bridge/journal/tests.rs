@@ -63,6 +63,7 @@ fn message(offset: u64, timestamp_ms: i64) -> OutMessage {
             schema_id: 0,
             headers: vec![(Bytes::from_static(b"tf.actor"), Bytes::from_static(b"k1"))],
             content: ContentMode::Metadata,
+            unconcealed: false,
             max_payload_bytes: 1024,
         }),
     }
@@ -328,6 +329,16 @@ async fn metadata_work_when_the_key_needs_a_topic_wide_rule_and_content_is_refus
     );
     content.stop().await;
     assert_eq!(rows(content_dir.path(), &fx.row.bridge_id), 0);
+
+    // "Store the full content" does not get the key past the refusal either.
+    let full_dir = tempfile::tempdir().unwrap();
+    let full = start_with(&fx, full_dir.path(), ContentMode::ContentMasked, true);
+    assert!(
+        eventually(WAIT, || full.stats.state().0 == BridgeState::ConfigInvalid).await,
+        "a confirmed route is refused too"
+    );
+    full.stop().await;
+    assert_eq!(rows(full_dir.path(), &fx.row.bridge_id), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -484,8 +495,7 @@ async fn a_rule_removed_while_the_route_runs_stops_the_content() {
 }
 
 /// Makes `orders` a topic checked with a JSON Schema that declares `id` and
-/// `name` and nothing else (the one kind of topic whose rule can be shown to
-/// hide nothing).
+/// `name` and nothing else.
 fn closed_schema_on_orders(fx: &Fixture) {
     crate::bus::schema_registry::registry::register(
         &fx.db,
@@ -510,62 +520,94 @@ fn closed_schema_on_orders(fx: &Fixture) {
 }
 
 /// Decision 12: a rule that shows every field as it is lets the whole content
-/// into the journal, so the route says so (`store_full_content`) or it is
-/// refused with a code the screen words.
+/// into the journal. A rule changed that way while the route runs stops it,
+/// the restored rule lets it go on with the record it refused, and only a route
+/// confirmed to store the full content writes it, as `full`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_rule_that_conceals_nothing_needs_the_confirmation_of_the_route() {
+async fn a_rule_changed_to_conceal_nothing_stops_the_route_unless_it_is_confirmed() {
     let fx = journal_fixture();
     closed_schema_on_orders(&fx);
-    field_policies::set_policy(
-        &fx.db,
-        INSTANCE,
-        ORG,
-        "orders",
-        "api_key",
-        fx.key_uid(),
-        Direction::Read,
-        &set(&["id", "name"]),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
-        &BTreeSet::new(),
-        BusFieldPolicyExpect::Any,
-    )
-    .expect("rule");
+    let rule = |masked: &[&str]| {
+        field_policies::set_policy(
+            &fx.db,
+            INSTANCE,
+            ORG,
+            "orders",
+            "api_key",
+            fx.key_uid(),
+            Direction::Read,
+            &set(&["id", "name"]),
+            &BTreeSet::new(),
+            &set(masked),
+            &BTreeSet::new(),
+            BusFieldPolicyExpect::Any,
+        )
+        .expect("rule");
+    };
+    let stored = |dir: &Path| -> Vec<(i64, String, String)> {
+        let conn = Connection::open(file_path(dir, &fx.row.bridge_id)).unwrap();
+        let mut statement = conn
+            .prepare(
+                "SELECT msg_offset, payload_state, CAST(payload AS TEXT) FROM message_log \
+                 ORDER BY msg_offset",
+            )
+            .unwrap();
+        let rows = statement
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    rule(&["name"]);
     fx.publish("orders", Some(0), &[r#"{"id":"1","name":"Jan"}"#]);
+    let dir = tempfile::tempdir().unwrap();
+    let pump = start(&fx, dir.path(), ContentMode::ContentMasked);
+    assert!(eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 1).await);
 
-    let refused_dir = tempfile::tempdir().unwrap();
-    let refused = start(&fx, refused_dir.path(), ContentMode::ContentMasked);
+    rule(&[]);
+    fx.publish("orders", Some(0), &[r#"{"id":"2","name":"Ewa"}"#]);
     assert!(
-        eventually(WAIT, || refused.stats.state().0
-            == BridgeState::ConfigInvalid)
-        .await,
-        "a rule that hides nothing must be refused without the confirmation"
+        eventually(WAIT, || pump.stats.state().0 == BridgeState::ConfigInvalid).await,
+        "a rule that now hides nothing must stop the route"
     );
     assert!(
-        refused
-            .stats
+        pump.stats
             .detail()
             .unwrap_or_default()
             .contains("journal_rule_conceals_nothing"),
         "the detail names the cause: {:?}",
-        refused.stats.detail()
+        pump.stats.detail()
     );
-    refused.stop().await;
-    assert_eq!(rows(refused_dir.path(), &fx.row.bridge_id), 0);
+    assert_eq!(rows(dir.path(), &fx.row.bridge_id), 1);
 
+    rule(&["name"]);
+    assert!(
+        eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 2).await,
+        "the refused record is read again, not skipped"
+    );
+    pump.stop().await;
+    let written = stored(dir.path());
+    assert_eq!(
+        written
+            .iter()
+            .map(|(offset, state, _)| (*offset, state.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(0, "masked"), (1, "masked")]
+    );
+    assert!(!written[1].2.contains("Ewa"), "{}", written[1].2);
+
+    rule(&[]);
+    fx.publish("orders", Some(0), &[r#"{"id":"3","name":"Ola"}"#]);
     let confirmed_dir = tempfile::tempdir().unwrap();
     let confirmed = start_with(&fx, confirmed_dir.path(), ContentMode::ContentMasked, true);
     assert!(eventually(WAIT, || rows(confirmed_dir.path(), &fx.row.bridge_id) == 1).await);
     confirmed.stop().await;
-    let payload: Option<Vec<u8>> =
-        Connection::open(file_path(confirmed_dir.path(), &fx.row.bridge_id))
-            .unwrap()
-            .query_row("SELECT payload FROM message_log", [], |r| r.get(0))
-            .unwrap();
     assert_eq!(
-        payload.as_deref(),
-        Some(br#"{"id":"1","name":"Jan"}"#.as_slice()),
-        "the confirmed route stores the full content"
+        stored(confirmed_dir.path()),
+        vec![(
+            2,
+            "full".to_string(),
+            r#"{"id":"3","name":"Ola"}"#.to_string()
+        )]
     );
 }
 

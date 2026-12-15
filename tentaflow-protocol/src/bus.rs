@@ -1999,7 +1999,10 @@ pub enum BusPayload {
         /// The key in clear; never printed, never in SQL, never audited.
         #[serde(default)]
         key: Option<BusBridgeSecretValue>,
-        /// `none`, `masked`, `truncated`, `omitted_binary` or `omitted_error`.
+        /// `none`, `masked`, `full` (content the route stores with nothing
+        /// hidden, masked or hashed), `truncated`, `omitted_binary` or
+        /// `omitted_error`. A key is searched among the rows written since the
+        /// last rotation of the organisation's hash key.
         #[serde(default)]
         payload_state: Option<String>,
         /// Rows per page: 1 to 100 (25 when 0).
@@ -2453,6 +2456,11 @@ pub struct BusLogNodeWire {
     pub node_id: String,
     #[serde(default)]
     pub node_label: String,
+    /// Why a missing node gave no rows: `unsupported`, `unreachable`,
+    /// `no_answer`, `refused`, `query_failed`, `key_unavailable` or
+    /// `membership_unknown`; absent for a node that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// One row of the journal as the console shows it.
@@ -2815,10 +2823,12 @@ mod tests {
             nodes_answered: vec![BusLogNodeWire {
                 node_id: "node-a".to_string(),
                 node_label: "Serwer A".to_string(),
+                reason: None,
             }],
             nodes_missing: vec![BusLogNodeWire {
                 node_id: "node-b".to_string(),
                 node_label: "Serwer B".to_string(),
+                reason: Some("unsupported".to_string()),
             }],
             duplicates_removed: 2,
             from_ms: 1_700_000_000_000,

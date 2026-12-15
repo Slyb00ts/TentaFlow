@@ -231,6 +231,7 @@ pub fn message(offset: u64, timestamp_ms: i64, payload: &[u8]) -> OutMessage {
             schema_id: 0,
             headers: Vec::new(),
             content: ContentMode::ContentMasked,
+            unconcealed: false,
             max_payload_bytes: 1 << 20,
         }),
     }

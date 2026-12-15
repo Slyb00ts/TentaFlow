@@ -168,7 +168,7 @@ CREATE INDEX IF NOT EXISTS "{table}_corr" ON {full} (correlation_id, published_a
 CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
 CREATE TABLE IF NOT EXISTS {versions} (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());
 CREATE OR REPLACE VIEW {view} AS
-  SELECT *, CASE WHEN payload_state = 'masked' AND payload IS NOT NULL
+  SELECT *, CASE WHEN payload_state IN ('masked', 'full') AND payload IS NOT NULL
                  THEN convert_from(payload, 'UTF8')::jsonb END AS payload_json
   FROM {full} WHERE content_type LIKE '%json%';
 INSERT INTO {versions} (version) VALUES ({SCHEMA_VERSION}) ON CONFLICT DO NOTHING;

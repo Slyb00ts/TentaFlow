@@ -10,32 +10,41 @@
 // does not get it for free. `LogExternalScriptRequest` is a configuration aid
 // and keeps the gate of the bridges (`bus.bridge` + org Admin).
 //
+// Only rows of topics the caller may consume leave a node: the statement itself
+// names them, so another topic shows neither a row nor a cursor. `bus.log`
+// alone shows nothing.
+//
 // Where the rows are:
 //   - PostgreSQL: one database for the whole mesh. The node that holds the
 //     password secret of the bridge asks it; any other node passes the request
-//     to a peer that does (the request travels as an ordinary app-route call,
-//     so the executing node rebuilds the rights of the caller from its own
-//     database).
+//     to the nodes of the instance at once and takes the first answer (the
+//     request travels as an ordinary app-route call, so the executing node
+//     rebuilds the rights of the caller from its own database).
 //   - SQLite: one file per node. The node asked queries its own file and every
-//     trusted peer in parallel, merges the pages (a record the files of two
-//     nodes both hold is shown once) and names the nodes that did not answer in
-//     time, so the screen can say the answer is partial.
+//     other node of the instance (the list the statistics ask) in parallel,
+//     merges the pages (a record the files of two nodes both hold is shown
+//     once) and names the nodes that gave nothing, with why, so the screen can
+//     say the answer is partial.
 //
 // The key of a message is searched by its keyed hash, computed here with the
 // key the organization uses on write. The clear key goes to no SQL statement,
 // no audit row and no log; it does travel (inside the encrypted mesh channel)
 // to a peer that has to run the query, which hashes it itself.
 //
-// Audit: one `bus.log.browse` row per request, on the node that was asked by
-// the person (a request executing on behalf of another node writes none and
-// does not fan out again). It carries the filters, never the content and never
-// the key.
+// Audit: one `bus.log.browse` row on every node that answers a request. A
+// request relayed by another node (`Routing::Forward` from a client, or this
+// handler asking its peers) is recorded with `via=<that node>`, which comes
+// from the assertion the request arrived with: a client cannot leave a browse
+// without a row. A relayed request does not fan out again. A row carries the
+// filters, never the content and never the key.
 // =============================================================================
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
+
+use futures::StreamExt;
 
 use tentaflow_protocol::{
     BusBridgeSecretValue, BusEnvelope, BusLogCursorWire, BusLogNodeWire, BusLogRowWire, BusPayload,
@@ -53,6 +62,8 @@ use crate::bus::bridge::store::{self, BridgeStoreError};
 use crate::bus::{self, BusCallContext};
 use crate::code_studio::remote_proxy;
 use crate::db::repository;
+use crate::dispatch::RequestOrigin;
+use crate::metrics::traffic::cluster::PeerTarget;
 
 /// The permission of the journal screen (matrix of the instance).
 pub(crate) const PERM_LOG: &str = "bus.log";
@@ -61,6 +72,9 @@ pub(crate) const PERM_LOG: &str = "bus.log";
 /// "no data from node X within 3 seconds"). A peer that has to open a
 /// PostgreSQL connection is given the statement timeout on top.
 const PEER_TIMEOUT: Duration = Duration::from_secs(3);
+/// What the query of a file may take for a relayed request: less than the time
+/// the asking node waits, so a slow file is reported and not only missed.
+const PEER_FILE_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// The longest content of one row sent to the screen.
 const MAX_CONTENT_BYTES: usize = 64 * 1024;
 /// A clock a little ahead of ours must not hide the newest rows.
@@ -69,6 +83,7 @@ const CLOCK_SKEW_MS: i64 = 60_000;
 const PAYLOAD_STATES: &[&str] = &[
     "none",
     "masked",
+    "full",
     "truncated",
     "omitted_binary",
     "omitted_error",
@@ -97,9 +112,25 @@ fn secret_unavailable() -> ProtocolError {
     )
 }
 
-fn is_secret_unavailable(e: &ProtocolError) -> bool {
-    e.message.starts_with(SECRET_UNAVAILABLE)
+const KEY_UNAVAILABLE: &str = "bus.log_key_unavailable";
+
+/// The key that hashes message keys is not on this node (not arrived yet, or
+/// unreadable): a search by key would miss rows without saying so.
+fn key_unavailable() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::NotAvailable,
+        format!("{KEY_UNAVAILABLE}: the key that hashes message keys is not available"),
+    )
 }
+
+fn topic_denied(topic: &str) -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        format!("bus.log_topic_denied: no right to read the topic '{topic}'"),
+    )
+}
+
+const NODE_TIMEOUT: &str = "bus.log_node_timeout";
 
 fn browse_error(e: BrowseError) -> ProtocolError {
     if e.code == "secret_unavailable" {
@@ -237,12 +268,13 @@ impl Params {
         }
     }
 
-    /// The statement parameters; `key_hash` is the hash of the key, never the
-    /// key.
-    fn query(&self, g: &Gate, key_hash: Option<Vec<u8>>) -> Query {
+    /// The statement parameters; `topics` are the ones the caller may read,
+    /// `key_hash` is the hash of the key, never the key.
+    fn query(&self, g: &Gate, topics: Vec<String>, key_hash: Option<Vec<u8>>) -> Query {
         Query {
             source_id: g.instance.as_str().to_string(),
             org_id: g.org_id.clone(),
+            topics,
             topic: self.topic.clone(),
             from_ms: self.from_ms,
             to_ms: self.to_ms,
@@ -258,12 +290,13 @@ impl Params {
         }
     }
 
-    /// The audit details: the filters, whether a key was given, nothing of the
-    /// content and nothing of the key.
-    fn audit_details(&self) -> String {
+    /// The audit details: the filters, whether a key was given, the node that
+    /// relayed the request, nothing of the content and nothing of the key.
+    fn audit_details(&self, via: Option<&str>) -> String {
         let text = |t: &Option<String>| t.as_deref().unwrap_or("-").to_string();
+        let via = via.map_or(String::new(), |node| format!(" via={node}"));
         format!(
-            "topic={} from_ms={} to_ms={} partition={} offset={} correlation_id={} key_given={} payload_state={} limit={} direction={} paged={} content={}",
+            "topic={} from_ms={} to_ms={} partition={} offset={} correlation_id={} key_given={} payload_state={} limit={} direction={} paged={} content={}{via}",
             text(&self.topic),
             self.from_ms,
             self.to_ms,
@@ -343,9 +376,10 @@ async fn finish_rows(
             row.content_hidden = false;
             row.content_cut = false;
             if include_content && has_payload {
+                let cut = row.payload_state == "truncated";
                 let visible = payload
                     .as_deref()
-                    .and_then(|bytes| g2.svc.journal_content_view(&bctx, &row.topic, bytes));
+                    .and_then(|bytes| g2.svc.journal_content_view(&bctx, &row.topic, bytes, cut));
                 match visible {
                     Some(bytes) => {
                         let (text, cut) = cut_content(&bytes);
@@ -439,6 +473,7 @@ async fn ask_file(
     data_dir: &Path,
     params: &Params,
     query: Query,
+    timeout: Duration,
 ) -> Result<NodeAnswer, ProtocolError> {
     let Some(path) = journal::sqlite::existing_file(data_dir, &params.bridge_id) else {
         return Ok(NodeAnswer {
@@ -446,7 +481,7 @@ async fn ask_file(
             more: false,
         });
     };
-    let page = browse::query_file_async(path, query)
+    let page = browse::query_file_async(path, query, timeout)
         .await
         .map_err(browse_error)?;
     let rows = finish_rows(ctx, g, page.rows, params.include_content).await?;
@@ -460,21 +495,14 @@ async fn ask_file(
 // Peers
 // -----------------------------------------------------------------------------
 
-async fn peers(ctx: &HandlerContext) -> Vec<String> {
-    let db = ctx.state.db.clone();
-    let local = ctx.state.local_node_id.to_string();
-    tokio::task::spawn_blocking(move || repository::list_trusted_nodes(&db))
+/// The other nodes of the instance, each with why it cannot be asked (the list
+/// the statistics of the cluster are asked from, `stats_cluster_query`; a node
+/// that is no member is not on it). `Err` when the membership cannot be read.
+async fn peers(ctx: &HandlerContext, g: &Gate) -> Result<Vec<PeerTarget>, &'static str> {
+    let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
+    tokio::task::spawn_blocking(move || svc.stats_peers(&db, &org))
         .await
-        .ok()
-        .and_then(Result::ok)
-        .map(|nodes| {
-            nodes
-                .into_iter()
-                .map(|n| n.node_id)
-                .filter(|id| *id != local)
-                .collect()
-        })
-        .unwrap_or_default()
+        .map_err(|_| "membership_unknown")?
 }
 
 /// The same question, answered by `node_id` from its own data.
@@ -499,7 +527,7 @@ async fn ask_peer(
     .map_err(|_| {
         ProtocolError::new(
             ProtocolErrorCode::NotAvailable,
-            "bus.log_node_timeout: the node did not answer in time",
+            format!("{NODE_TIMEOUT}: the node did not answer in time"),
         )
     })??;
     match answer {
@@ -525,20 +553,45 @@ async fn ask_peer(
 // The handler
 // -----------------------------------------------------------------------------
 
-fn node_wire(ctx: &HandlerContext, node_id: &str) -> BusLogNodeWire {
+fn node_wire(ctx: &HandlerContext, node_id: &str, reason: Option<&str>) -> BusLogNodeWire {
     let mut labels = HashMap::new();
     BusLogNodeWire {
         node_id: node_id.to_string(),
         node_label: label_of(ctx, &mut labels, node_id),
+        reason: reason.map(str::to_string),
+    }
+}
+
+/// Why a node gave no rows, as the answer names it.
+fn missing_reason(e: &ProtocolError) -> &'static str {
+    if e.message.starts_with(KEY_UNAVAILABLE) {
+        "key_unavailable"
+    } else if e.message.starts_with(NODE_TIMEOUT) {
+        "no_answer"
+    } else if e.message.starts_with("bus.log_") {
+        "query_failed"
+    } else if matches!(
+        e.code,
+        ProtocolErrorCode::AppUnavailable
+            | ProtocolErrorCode::PolicyDenied
+            | ProtocolErrorCode::AuthRequired
+    ) {
+        "refused"
+    } else {
+        "unreachable"
     }
 }
 
 async fn audit_browse(ctx: &HandlerContext, g: &Gate, params: &Params) {
+    let via = match &ctx.origin {
+        RequestOrigin::Forwarded { origin_node_id } => Some(origin_node_id.as_str()),
+        RequestOrigin::Local => None,
+    };
     let (ctx2, user, bridge, details) = (
         ctx.clone(),
         g.user_id.clone(),
         params.bridge_id.clone(),
-        params.audit_details(),
+        params.audit_details(via),
     );
     let _ = run_blocking(move || {
         let _ = repository::log_audit(
@@ -577,7 +630,7 @@ pub(super) async fn log_query_at(
     let g = g.clone();
     let params = Params::resolve(request)?;
     // A request that executes on behalf of another node answers from this
-    // node's own data only: no fan-out again, no second audit row.
+    // node's own data only.
     let on_behalf = remote_proxy::current_remote_origin_id().is_some();
 
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), params.bridge_id.clone());
@@ -599,9 +652,7 @@ pub(super) async fn log_query_at(
     let settings = JournalSettings::parse(&config.endpoint, &config.auth)
         .map_err(|e| ProtocolError::bad_request(format!("bus.log_journal_config: {}", e.code)))?;
 
-    if !on_behalf {
-        audit_browse(ctx, &g, &params).await;
-    }
+    audit_browse(ctx, &g, &params).await;
 
     let mut response = LogAnswer {
         backend: match settings.backend {
@@ -611,67 +662,100 @@ pub(super) async fn log_query_at(
         .to_string(),
         ..LogAnswer::default()
     };
-    let local = ctx.state.local_node_id.to_string();
 
-    // The key is searched by its keyed hash. An organization without a hash
-    // key has no hashed key in the journal: nothing can match.
-    let key_hash = match &params.key {
-        None => None,
-        Some(key) => match g.svc.journal_key_hash(&g.org_id, key.expose().as_bytes()) {
-            Some(hash) => Some(hash.to_vec()),
-            None => {
-                return Ok(response.finish(&params, Vec::new(), 0, false));
-            }
-        },
-    };
-    let query = params.query(&g, key_hash);
+    let (svc, bctx) = (g.svc.clone(), super::bus_ctx(&g));
+    let readable = run_blocking(move || {
+        svc.journal_readable_topics(&bctx)
+            .map_err(super::map_bus_error)
+    })
+    .await?;
+    if let Some(topic) = &params.topic {
+        if !readable.contains(topic) {
+            return Err(topic_denied(topic));
+        }
+    }
+    if readable.is_empty() {
+        return Ok(response.finish(&params, Vec::new(), 0, false));
+    }
+
+    // The key is searched by its keyed hash; without the hash key this node has
+    // no query of its own to run.
+    let query = match &params.key {
+        None => Ok(None),
+        Some(key) => g
+            .svc
+            .journal_key_hash(&g.org_id, key.expose().as_bytes())
+            .map(|hash| Some(hash.to_vec()))
+            .ok_or_else(key_unavailable),
+    }
+    .map(|key_hash| params.query(&g, readable, key_hash));
+    let local = ctx.state.local_node_id.to_string();
 
     match settings.backend {
         Backend::Postgres => {
-            let answer = match ask_postgres(ctx, &g, &config, &params, query).await? {
-                Some(answer) => {
-                    response.answered.push(node_wire(ctx, &local));
-                    answer
-                }
-                None if on_behalf => return Err(secret_unavailable()),
-                None => {
-                    let mut found = None;
-                    let mut last: Option<ProtocolError> = None;
-                    for node in peers(ctx).await {
-                        let wait = PEER_TIMEOUT + STATEMENT_TIMEOUT;
-                        match ask_peer(ctx, instance_id, &node, &params, wait).await {
-                            Ok(answer) => {
-                                response.answered.push(node_wire(ctx, &node));
-                                found = Some(answer);
-                                break;
+            let own = match query {
+                Ok(query) => ask_postgres(ctx, &g, &config, &params, query)
+                    .await?
+                    .ok_or_else(secret_unavailable),
+                Err(e) => Err(e),
+            };
+            let (node, answer) = match own {
+                Ok(answer) => (local, answer),
+                Err(e) if on_behalf => return Err(e),
+                Err(e) => {
+                    let nodes = peers(ctx, &g).await.map_err(|reason| {
+                        browse_error(BrowseError {
+                            code: reason.to_string(),
+                            transient: true,
+                        })
+                    })?;
+                    first_answer(
+                        askable(nodes).0,
+                        |node| {
+                            let params = &params;
+                            async move {
+                                let wait = PEER_TIMEOUT + STATEMENT_TIMEOUT;
+                                ask_peer(ctx, instance_id, &node, params, wait).await
                             }
-                            Err(e) if is_secret_unavailable(&e) => continue,
-                            Err(e) => last = Some(e),
-                        }
-                    }
-                    match (found, last) {
-                        (Some(answer), _) => answer,
-                        (None, Some(e)) => return Err(e),
-                        (None, None) => return Err(secret_unavailable()),
-                    }
+                        },
+                        e,
+                    )
+                    .await?
                 }
             };
+            response.answered.push(node_wire(ctx, &node, None));
             let more = answer.more;
             Ok(response.finish(&params, answer.rows, 0, more))
         }
         Backend::Sqlite => {
-            let own = ask_file(ctx, &g, data_dir, &params, query).await;
+            let own = match query {
+                Ok(query) => {
+                    let limit = if on_behalf {
+                        PEER_FILE_TIMEOUT
+                    } else {
+                        STATEMENT_TIMEOUT
+                    };
+                    ask_file(ctx, &g, data_dir, &params, query, limit).await
+                }
+                Err(e) => Err(e),
+            };
+            // A request on behalf of another node answers from this file alone,
+            // and says to that node why when it cannot.
+            if on_behalf {
+                let answer = own?;
+                response.answered.push(node_wire(ctx, &local, None));
+                let more = answer.more;
+                return Ok(response.finish(&params, answer.rows, 0, more));
+            }
             if let Err(e) = &own {
                 tracing::warn!(error = %e.message, "tentabus journal browser: own file failed");
             }
-            // A request on behalf of another node answers from this file alone.
-            let nodes = if on_behalf {
-                Vec::new()
-            } else {
-                peers(ctx).await
+            let (nodes, mut left_out) = match peers(ctx, &g).await {
+                Ok(nodes) => askable(nodes),
+                Err(reason) => (Vec::new(), vec![(String::new(), reason.to_string())]),
             };
             let gathered = gather(
-                (local.clone(), own),
+                (local, own),
                 nodes,
                 |node| {
                     let params = &params;
@@ -681,12 +765,25 @@ pub(super) async fn log_query_at(
                 params.newer,
             )
             .await;
+            left_out.extend(
+                gathered
+                    .missing
+                    .into_iter()
+                    .map(|(node, reason)| (node, reason.to_string())),
+            );
+            if gathered.answered.is_empty() && left_out.iter().any(|(_, r)| r == "key_unavailable")
+            {
+                return Err(key_unavailable());
+            }
             response.answered = gathered
                 .answered
                 .iter()
-                .map(|n| node_wire(ctx, n))
+                .map(|n| node_wire(ctx, n, None))
                 .collect();
-            response.missing = gathered.missing.iter().map(|n| node_wire(ctx, n)).collect();
+            response.missing = left_out
+                .iter()
+                .map(|(node, reason)| node_wire(ctx, node, Some(reason)))
+                .collect();
             Ok(response.finish(
                 &params,
                 gathered.merged.rows,
@@ -697,11 +794,67 @@ pub(super) async fn log_query_at(
     }
 }
 
+/// The peers to ask, and the ones that cannot be asked with why.
+fn askable(peers: Vec<PeerTarget>) -> (Vec<String>, Vec<(String, String)>) {
+    let mut ask = Vec::new();
+    let mut left_out = Vec::new();
+    for peer in peers {
+        match peer.unavailable {
+            None => ask.push(peer.node_id),
+            Some(reason) => left_out.push((peer.node_id, reason)),
+        }
+    }
+    (ask, left_out)
+}
+
+/// PostgreSQL: the database is one, so the peers are asked all at once and the
+/// first answer wins. `own` is why this node did not answer itself; of the
+/// failures, the one of a node that reached the database says the most.
+async fn first_answer<F, Fut>(
+    peers: Vec<String>,
+    ask: F,
+    own: ProtocolError,
+) -> Result<(String, NodeAnswer), ProtocolError>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<NodeAnswer, ProtocolError>>,
+{
+    let tells = |e: &ProtocolError| {
+        if e.message.starts_with("bus.log_timeout")
+            || e.message.starts_with("bus.log_backend_error")
+        {
+            3
+        } else if e.message.starts_with(KEY_UNAVAILABLE) || e.message.starts_with(NODE_TIMEOUT) {
+            2
+        } else if e.message.starts_with(SECRET_UNAVAILABLE) {
+            1
+        } else {
+            0
+        }
+    };
+    let mut asks: futures::stream::FuturesUnordered<_> = peers
+        .into_iter()
+        .map(|node| {
+            let pending = ask(node.clone());
+            async move { (node, pending.await) }
+        })
+        .collect();
+    let mut cause = own;
+    while let Some((node, result)) = asks.next().await {
+        match result {
+            Ok(answer) => return Ok((node, answer)),
+            Err(e) if tells(&e) > tells(&cause) => cause = e,
+            Err(_) => {}
+        }
+    }
+    Err(cause)
+}
+
 /// The pages of the nodes as one, and which nodes did and did not answer.
 struct Gathered {
     merged: browse::Merged,
     answered: Vec<String>,
-    missing: Vec<String>,
+    missing: Vec<(String, &'static str)>,
 }
 
 /// SQLite: the page of this node and, in parallel, the page of every peer
@@ -728,7 +881,7 @@ where
                 more: answer.more,
             });
         }
-        Err(_) => missing.push(node),
+        Err(e) => missing.push((node, missing_reason(&e))),
     };
     take(own.0, own.1);
     let asks = peers.into_iter().map(|node| {
@@ -767,14 +920,17 @@ impl LogAnswer {
         let last = rows.last().map(browse::cursor_of);
         // Rows are newest first. Going older from a page: the cursor is its
         // last row; going newer: its first. The side the caller came from
-        // always has rows (the cursor itself bounds it).
-        let (older, newer) = if params.newer {
-            (last, if more { first } else { None })
-        } else {
-            (
+        // always has rows (the cursor itself bounds it). An empty page (the
+        // rows were removed meanwhile) hands the request's cursor back on that
+        // side, so there is a way back.
+        let (older, newer) = match (rows.is_empty(), params.newer) {
+            (true, false) => (None, params.cursor.clone()),
+            (true, true) => (params.cursor.clone(), None),
+            (false, true) => (last, if more { first } else { None }),
+            (false, false) => (
                 if more { last } else { None },
                 if params.cursor.is_some() { first } else { None },
-            )
+            ),
         };
         BusPayload::LogQueryResponse {
             rows,
@@ -857,6 +1013,25 @@ mod tests {
         seed_file(dir_a.path(), "b1", rows(0, 5, "node-a")).await;
         seed_file(dir_b.path(), "b1", rows(3, 7, "node-b")).await;
 
+        // A page of three: going newer keeps the rows nearest to the cursor
+        // (the oldest of the lot), and only the duplicates of the page count.
+        let pages = || {
+            [dir_a.path(), dir_b.path()]
+                .map(|dir| {
+                    let answer = answer_of(dir, 25).expect("page");
+                    NodePage {
+                        rows: answer.rows,
+                        more: answer.more,
+                    }
+                })
+                .to_vec()
+        };
+        let offsets_of = |m: &browse::Merged| m.rows.iter().map(|r| r.offset).collect::<Vec<_>>();
+        let newer = browse::merge(pages(), 3, true);
+        assert_eq!((offsets_of(&newer), newer.duplicates), (vec![2, 1, 0], 0));
+        let older = browse::merge(pages(), 3, false);
+        assert_eq!((offsets_of(&older), older.duplicates), (vec![6, 5, 4], 1));
+
         let own = answer_of(dir_a.path(), 25);
         let dir_b_path = dir_b.path().to_path_buf();
         let gathered = gather(
@@ -870,7 +1045,7 @@ mod tests {
                     } else {
                         Err(ProtocolError::new(
                             ProtocolErrorCode::NotAvailable,
-                            "bus.log_node_timeout",
+                            NODE_TIMEOUT,
                         ))
                     }
                 }
@@ -885,6 +1060,6 @@ mod tests {
         assert_eq!(gathered.merged.duplicates, 2, "offsets 3 and 4 are in both");
         assert!(!gathered.merged.more);
         assert_eq!(gathered.answered, vec!["node-a", "node-b"]);
-        assert_eq!(gathered.missing, vec!["node-c"]);
+        assert_eq!(gathered.missing, vec![("node-c".to_string(), "no_answer")]);
     }
 }

@@ -12,6 +12,9 @@
 //   Limits      PostgreSQL: `statement_timeout` of the session (5 s) and a page
 //               of at most 100 rows. SQLite: the statement is interrupted
 //               after the same 5 s.
+//   Topics      the statement names the topics the rows may come from (the ones
+//               the caller may read), so a row of another topic is never read
+//               and a page and its cursors say nothing about it.
 //   Key         the caller never sends a key to SQL: it is a keyed hash already
 //               (`BusService::journal_key_hash`), compared as bytes.
 //   Files       a SQLite file is opened read-only and is never made: a node that
@@ -24,7 +27,7 @@
 // caller gets (`dispatch/bus_log.rs`).
 // =============================================================================
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -58,6 +61,8 @@ pub const DEFAULT_RANGE_MS: i64 = 3_600_000;
 pub struct Query {
     pub source_id: String,
     pub org_id: String,
+    /// The only topics a row may be of (the ones the caller may read).
+    pub topics: Vec<String>,
     pub topic: Option<String>,
     /// `published_at` in `[from_ms, to_ms)`, Unix ms.
     pub from_ms: i64,
@@ -129,6 +134,7 @@ enum Param {
     Big(i64),
     Int(i32),
     Blob(Vec<u8>),
+    Texts(Vec<String>),
 }
 
 struct Statement {
@@ -153,9 +159,20 @@ impl Builder {
             Some(Param::Text(_)) => "text",
             Some(Param::Big(_)) => "bigint",
             Some(Param::Int(_)) => "integer",
+            Some(Param::Texts(_)) => "text[]",
             _ => "bytea",
         };
         format!("${n}::{cast}")
+    }
+
+    /// `column` is one of `texts`, bound as one parameter however many there are.
+    fn one_of(&mut self, column: &str, texts: &[String]) -> String {
+        let list = self.bind(Param::Texts(texts.to_vec()));
+        if self.pg {
+            format!("{column} = ANY({list})")
+        } else {
+            format!("{column} IN (SELECT value FROM json_each({list}))")
+        }
     }
 
     /// A moment (Unix ms) as the column `published_at` holds it.
@@ -207,6 +224,7 @@ fn statement(table: &str, pg: bool, q: &Query) -> Statement {
     conditions.push(format!("published_at >= {from}"));
     let to = b.time(q.to_ms);
     conditions.push(format!("published_at < {to}"));
+    conditions.push(b.one_of("topic", &q.topics));
     if let Some(topic) = &q.topic {
         let p = b.bind(Param::Text(topic.clone()));
         conditions.push(format!("topic = {p}"));
@@ -358,6 +376,10 @@ pub fn query_file(path: &Path, q: &Query, timeout: Duration) -> Result<Page, Bro
                 Param::Big(n) => SqlValue::Integer(*n),
                 Param::Int(n) => SqlValue::Integer(i64::from(*n)),
                 Param::Blob(b) => SqlValue::Blob(b.clone()),
+                // SQLite has no array parameter: the list goes as JSON text.
+                Param::Texts(t) => {
+                    SqlValue::Text(serde_json::Value::from(t.as_slice()).to_string())
+                }
             })
             .collect();
         let rows = prepared.query_map(rusqlite::params_from_iter(values), row_of_sqlite)?;
@@ -371,8 +393,12 @@ pub fn query_file(path: &Path, q: &Query, timeout: Duration) -> Result<Page, Bro
 }
 
 /// `query_file` off the async runtime.
-pub async fn query_file_async(path: PathBuf, q: Query) -> Result<Page, BrowseError> {
-    tokio::task::spawn_blocking(move || query_file(&path, &q, STATEMENT_TIMEOUT))
+pub async fn query_file_async(
+    path: PathBuf,
+    q: Query,
+    timeout: Duration,
+) -> Result<Page, BrowseError> {
+    tokio::task::spawn_blocking(move || query_file(&path, &q, timeout))
         .await
         .map_err(|_| BrowseError::new("file_error", true))?
 }
@@ -438,8 +464,9 @@ impl PgBrowser {
         let mut options = crate::pg::PgConnectOptions::new(resolved, pg.database, pg.user, env);
         options.password = password;
         options.tls = built;
-        // A prod bridge without TLS was confirmed when it was saved.
-        options.allow_unencrypted = true;
+        options.allow_unencrypted = config.confirmed_unencrypted();
+        // The role of the bridge may write; this session never does.
+        options.read_only = true;
         options.application_name = "tentaflow-bus-log-browser".to_string();
         options.query_timeout = timeout;
         let conn = crate::pg::connect(&options).await?;
@@ -461,6 +488,7 @@ impl PgBrowser {
                 Param::Big(n) => n,
                 Param::Int(n) => n,
                 Param::Blob(b) => b,
+                Param::Texts(t) => t,
             })
             .collect();
         let rows = self
@@ -499,7 +527,8 @@ impl PgBrowser {
         Ok(page_of(fetched, q))
     }
 
-    /// The session, for a caller that needs its own statement (the tests).
+    /// The session, for the test of the limits it is opened with.
+    #[doc(hidden)]
     pub fn connection(&self) -> &crate::pg::PgConnection {
         &self.conn
     }
@@ -535,7 +564,8 @@ pub struct Merged {
     pub rows: Vec<BusLogRowWire>,
     /// There are rows beyond this page, in the direction that was asked.
     pub more: bool,
-    /// Rows that were in the page of more than one node (the same record).
+    /// Extra copies of the rows of this page: a record that more than one node
+    /// sent is one row.
     pub duplicates: u32,
 }
 
@@ -561,10 +591,13 @@ pub fn merge(pages: Vec<NodePage>, limit: usize, newer: bool) -> Merged {
     let any_more = pages.iter().any(|p| p.more);
     let mut rows: Vec<BusLogRowWire> = pages.into_iter().flat_map(|p| p.rows).collect();
     rows.sort_by(|a, b| sort_key(b).cmp(&sort_key(a)));
-    let before = rows.len();
-    let mut seen: HashSet<(String, i64, i32, i64)> = HashSet::new();
-    rows.retain(|r| seen.insert((r.topic.clone(), r.generation, r.partition, r.offset)));
-    let duplicates = u32::try_from(before - rows.len()).unwrap_or(u32::MAX);
+    let record = |r: &BusLogRowWire| (r.topic.clone(), r.generation, r.partition, r.offset);
+    let mut copies: HashMap<(String, i64, i32, i64), u32> = HashMap::new();
+    rows.retain(|r| {
+        let count = copies.entry(record(r)).or_insert(0);
+        *count += 1;
+        *count == 1
+    });
     let more = any_more || rows.len() > limit;
     if rows.len() > limit {
         if newer {
@@ -573,6 +606,7 @@ pub fn merge(pages: Vec<NodePage>, limit: usize, newer: bool) -> Merged {
             rows.truncate(limit);
         }
     }
+    let duplicates = rows.iter().map(|r| copies[&record(r)] - 1).sum();
     Merged {
         rows,
         more,

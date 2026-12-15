@@ -723,6 +723,7 @@ fn prepare(
             to_send.push(journal::out_message(
                 record,
                 size,
+                batch.unconcealed_topics.contains(&record.topic),
                 route,
                 &journal.origin,
                 journal.generation,

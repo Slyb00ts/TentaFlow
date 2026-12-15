@@ -142,7 +142,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "BusFieldPolicyPreviewRequest",
     "BusGroupDetailRequest",
     "BusGroupListRequest",
-    "BusLogQueryRequest",
     "BusQuotaGetRequest",
     "BusReplicaListRequest",
     "BusSchemaDerivedGetRequest",
