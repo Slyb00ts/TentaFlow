@@ -1,0 +1,720 @@
+// =============================================================================
+// File: dispatch/s3.rs - "Magazyn danych" over the binary protocol (LH01 K2.6)
+// =============================================================================
+//
+// `MessageBody::S3Body` carries the whole family. The wire tier is
+// `UserSession`; every request names its instance and the instance's matrix is
+// the real gate:
+//   * node settings, node status, access log check, bucket create/delete:
+//     `s3.admin`; changing node settings (paths, listeners) also needs the
+//     organization administrator, like other instance settings;
+//   * bucket list: `s3.read` (own buckets; `s3.admin` sees all);
+//   * keys: `s3.keys` for the caller's own user and project keys; service
+//     keys and other users' keys also need `s3.admin`;
+//   * bucket ACL: `s3.admin`, or the owner of the bucket with `s3.keys`.
+// Requests that touch the engine (bucket create/delete, node status, access
+// log) act on the node the frame is routed to; an instance that does not run
+// there answers `AppUnavailable`.
+//
+// Secrets leave only in `KeyCreateResponse` and `KeyRotateResponse`, both
+// marked sensitive in `dispatch/mod.rs` so frame tracing never prints them.
+// Audit: `s3.instance.settings`, `s3.bucket.create/delete`, `s3.key.create/
+// rotate/disable/enable/delete`, `s3.acl.set/clear`.
+
+use tentaflow_macros::{handler, observed, policy};
+use tentaflow_protocol::s3::{S3AclGrant, S3BucketInfo, S3Payload};
+use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
+
+use super::HandlerContext;
+use crate::db::repository::{self, s3 as repo};
+use crate::s3::{self as app, keys, PACKAGE_ID};
+
+fn user_id(ctx: &HandlerContext) -> Result<&str, ProtocolError> {
+    ctx.org_context
+        .as_ref()
+        .map(|o| o.user_id.as_str())
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required"))
+}
+
+fn require(ctx: &HandlerContext, instance_id: &str, perm: &str) -> Result<(), ProtocolError> {
+    super::app_gate::require_instance_permission(ctx, PACKAGE_ID, instance_id, perm).map(|_| ())
+}
+
+fn has(ctx: &HandlerContext, instance_id: &str, perm: &str) -> bool {
+    require(ctx, instance_id, perm).is_ok()
+}
+
+fn db_err(e: anyhow::Error) -> ProtocolError {
+    tracing::warn!("s3 dispatch: {e:#}");
+    ProtocolError::internal("storage error")
+}
+
+fn engine_err(e: tentaflow_s3::Error) -> ProtocolError {
+    use tentaflow_s3::Error as E;
+    match e {
+        E::NoSuchBucket => ProtocolError::not_found("no such bucket"),
+        E::BucketAlreadyExists | E::BucketAlreadyOwnedByYou => {
+            ProtocolError::new(ProtocolErrorCode::Conflict, "the bucket name is taken")
+        }
+        E::BucketNotEmpty => {
+            ProtocolError::new(ProtocolErrorCode::Conflict, "the bucket is not empty")
+        }
+        E::InvalidBucketName(m) => ProtocolError::bad_request(m),
+        other => {
+            tracing::warn!("s3 dispatch: engine: {other}");
+            ProtocolError::internal("storage engine error")
+        }
+    }
+}
+
+fn not_running(instance_id: &str) -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::AppUnavailable,
+        format!("instance {instance_id} is not running on this node"),
+    )
+}
+
+fn block_on<F: std::future::Future>(f: F) -> Result<F::Output, ProtocolError> {
+    let handle =
+        tokio::runtime::Handle::try_current().map_err(|_| ProtocolError::internal("no runtime"))?;
+    Ok(super::run_sync_handler(|| handle.block_on(f)))
+}
+
+/// S3 bucket naming rules (general purpose buckets).
+fn validate_bucket_name(name: &str) -> Result<(), ProtocolError> {
+    let b = name.as_bytes();
+    let ok = (3..=63).contains(&b.len())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'.')
+        && b[0].is_ascii_alphanumeric()
+        && b[b.len() - 1].is_ascii_alphanumeric()
+        && !name.contains("..")
+        && name.parse::<std::net::Ipv4Addr>().is_err();
+    if ok {
+        Ok(())
+    } else {
+        Err(ProtocolError::bad_request("invalid bucket name"))
+    }
+}
+
+fn bucket_info(b: &repo::DbS3Bucket, stats: Option<(u64, u64)>) -> S3BucketInfo {
+    S3BucketInfo {
+        name: b.bucket.clone(),
+        bucket_id: b.bucket_id.clone(),
+        owner: b.owner_subject(),
+        created_at_ms: b.created_at,
+        objects: stats.map(|s| s.0),
+        bytes: stats.map(|s| s.1),
+    }
+}
+
+fn key_of_instance(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_id: &str,
+) -> Result<repo::DbS3AccessKey, ProtocolError> {
+    repo::s3_key_get(&ctx.state.db, access_key_id)
+        .map_err(db_err)?
+        .filter(|k| k.instance_id == instance_id)
+        .ok_or_else(|| ProtocolError::not_found("no such key"))
+}
+
+/// The caller may manage this key: their own (with `s3.keys`), or any key
+/// with `s3.admin` too.
+fn require_key_owner(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    key: &repo::DbS3AccessKey,
+) -> Result<(), ProtocolError> {
+    require(ctx, instance_id, "s3.keys")?;
+    let me = user_id(ctx)?;
+    if key.kind != "service" && key.user_id.as_deref() == Some(me) {
+        return Ok(());
+    }
+    require(ctx, instance_id, "s3.admin")
+}
+
+fn cipher(
+    ctx: &HandlerContext,
+) -> Result<std::sync::Arc<crate::crypto::SettingsCipher>, ProtocolError> {
+    let _ = ctx;
+    crate::addon::native_apps::global_settings_cipher()
+        .ok_or_else(|| ProtocolError::internal("settings cipher unavailable"))
+}
+
+// ---- instance on this node ----------------------------------------------------
+
+fn node_status(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let node_id = app::local_node_id();
+    let settings = app::node_settings(&ctx.state.db, instance_id, &node_id).map_err(db_err)?;
+    let run = app::running(instance_id);
+    Ok(S3Payload::NodeStatusResponse {
+        instance_id: instance_id.to_string(),
+        node_id,
+        settings,
+        running: run.is_some(),
+        error: app::last_error(instance_id),
+        endpoint: run.as_ref().map(|r| r.endpoint.clone()),
+        plain_endpoint: run.as_ref().and_then(|r| r.plain_endpoint.clone()),
+        access_log_pending: run.as_ref().map_or(0, |r| {
+            r.log
+                .counters
+                .pending
+                .load(std::sync::atomic::Ordering::Relaxed) as u64
+        }),
+    })
+}
+
+fn node_settings_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    settings: &tentaflow_protocol::s3::S3NodeSettings,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let me = user_id(ctx)?;
+    let node_id = app::local_node_id();
+    app::set_node_settings(&ctx.state.db, instance_id, &node_id, settings, me)
+        .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let data_dir =
+        crate::addon::fs_sandbox::addon_data_dir(crate::services::org::DEFAULT_ORG_ID, instance_id)
+            .map_err(|e| ProtocolError::internal(format!("instance data dir: {e:?}")))?;
+    let started = super::run_sync_handler(|| app::start(&ctx.state.db, instance_id, &data_dir));
+    let (running, error) = match started {
+        Ok(running) => (running, None),
+        Err(e) => (false, Some(format!("{e:#}"))),
+    };
+    Ok(S3Payload::NodeSettingsSetResponse {
+        instance_id: instance_id.to_string(),
+        running,
+        error,
+    })
+}
+
+fn access_log_verify(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let path = run.log.path().to_path_buf();
+    let (batches, broken) = super::run_sync_handler(|| {
+        run.log.flush();
+        app::access_log::verify_file(&path)
+    })
+    .map_err(db_err)?;
+    use app::access_log::ChainBreak;
+    let broken_batch = broken.map(|b| match b {
+        ChainBreak::Link { batch_id } | ChainBreak::Content { batch_id } => batch_id,
+    });
+    Ok(S3Payload::AccessLogVerifyResponse {
+        instance_id: instance_id.to_string(),
+        batches,
+        intact: broken_batch.is_none(),
+        broken_batch,
+    })
+}
+
+// ---- buckets ------------------------------------------------------------------
+
+fn bucket_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.read")?;
+    let all = has(ctx, instance_id, "s3.admin");
+    let mine = format!("user:{}", user_id(ctx)?);
+    let rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    let run = app::running(instance_id);
+    let mut buckets = Vec::new();
+    for b in rows.iter().filter(|b| all || b.owner_subject() == mine) {
+        let stats = match &run {
+            Some(r) if b.home_node == app::local_node_id() => {
+                block_on(r.engine.bucket_stats(&b.bucket))?
+                    .ok()
+                    .map(|s| (s.objects, s.bytes))
+            }
+            _ => None,
+        };
+        buckets.push(bucket_info(b, stats));
+    }
+    Ok(S3Payload::BucketListResponse {
+        instance_id: instance_id.to_string(),
+        buckets,
+    })
+}
+
+fn bucket_create(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    name: &str,
+    owner_access_key_id: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    validate_bucket_name(name)?;
+    let owner_id = match owner_access_key_id {
+        Some(akid) => {
+            let key = key_of_instance(ctx, instance_id, akid)?;
+            if key.kind != "service" {
+                return Err(ProtocolError::bad_request(
+                    "a bucket can be given only to a service key",
+                ));
+            }
+            key.subject()
+        }
+        None => format!("user:{}", user_id(ctx)?),
+    };
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let principal = tentaflow_s3::Principal {
+        access_key: String::new(),
+        owner_id,
+        display_name: String::new(),
+    };
+    let record = block_on(run.engine.create_bucket(name, &principal))?.map_err(engine_err)?;
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, &record.name)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::internal("bucket row missing after create"))?;
+    Ok(S3Payload::BucketCreateResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket_info(&row, Some((0, 0))),
+    })
+}
+
+fn bucket_delete(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    name: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    block_on(run.engine.delete_bucket(name))?.map_err(engine_err)?;
+    Ok(S3Payload::BucketDeleteResponse {
+        instance_id: instance_id.to_string(),
+    })
+}
+
+// ---- keys ---------------------------------------------------------------------
+
+fn key_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.keys")?;
+    let all = has(ctx, instance_id, "s3.admin");
+    let me = user_id(ctx)?;
+    let keys = repo::s3_key_list(&ctx.state.db, instance_id)
+        .map_err(db_err)?
+        .iter()
+        .filter(|k| all || (k.kind != "service" && k.user_id.as_deref() == Some(me)))
+        .map(keys::to_info)
+        .collect();
+    Ok(S3Payload::KeyListResponse {
+        instance_id: instance_id.to_string(),
+        keys,
+    })
+}
+
+fn key_create(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    spec: &tentaflow_protocol::s3::S3KeySpec,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.keys")?;
+    let me = user_id(ctx)?;
+    match spec.kind.as_str() {
+        "service" => require(ctx, instance_id, "s3.admin")?,
+        "project" => {
+            let project = spec.project_id.as_deref().unwrap_or_default();
+            let member = crate::s3::platform::project_membership(project, me).map_err(db_err)?;
+            if member.is_none() {
+                return Err(ProtocolError::new(
+                    ProtocolErrorCode::PolicyDenied,
+                    "the caller is not an active member of the project",
+                ));
+            }
+        }
+        _ => {}
+    }
+    let cipher = cipher(ctx)?;
+    let node = app::local_node_id();
+    let (row, secret) = keys::create(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        crate::services::org::DEFAULT_ORG_ID,
+        spec,
+        (spec.kind != "service").then_some(me),
+        me,
+        Some(&node),
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    Ok(S3Payload::KeyCreateResponse {
+        instance_id: instance_id.to_string(),
+        key: keys::to_info(&row),
+        secret: tentaflow_protocol::s3::S3Secret(secret.to_string()),
+    })
+}
+
+fn key_rotate(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_id: &str,
+    overlap_secs: u32,
+) -> Result<S3Payload, ProtocolError> {
+    let old = key_of_instance(ctx, instance_id, access_key_id)?;
+    require_key_owner(ctx, instance_id, &old)?;
+    let me = user_id(ctx)?;
+    let cipher = cipher(ctx)?;
+    let node = app::local_node_id();
+    let (row, secret, old_end) =
+        keys::rotate(&ctx.state.db, &cipher, &old, overlap_secs, me, Some(&node))
+            .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    Ok(S3Payload::KeyRotateResponse {
+        instance_id: instance_id.to_string(),
+        key: keys::to_info(&row),
+        secret: tentaflow_protocol::s3::S3Secret(secret.to_string()),
+        old_expires_at_ms: old_end,
+    })
+}
+
+fn key_set_status(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_id: &str,
+    active: bool,
+) -> Result<S3Payload, ProtocolError> {
+    let mut key = key_of_instance(ctx, instance_id, access_key_id)?;
+    require_key_owner(ctx, instance_id, &key)?;
+    // The owner may switch a key off; switching one on needs `s3.admin`, so
+    // an administrator's disable cannot be undone by the key's owner.
+    if active && key.status != "active" {
+        require(ctx, instance_id, "s3.admin")?;
+    }
+    key.status = if active { "active" } else { "inactive" }.to_string();
+    key.updated_at = chrono::Utc::now().timestamp_millis();
+    let node = app::local_node_id();
+    repo::s3_key_update(
+        &ctx.state.db,
+        &key,
+        if active {
+            "s3.key.enable"
+        } else {
+            "s3.key.disable"
+        },
+        &format!("kind={} subject={}", key.kind, key.subject()),
+        Some(user_id(ctx)?),
+        Some(&node),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::KeySetStatusResponse {
+        instance_id: instance_id.to_string(),
+        key: keys::to_info(&key),
+    })
+}
+
+fn key_delete(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    access_key_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    let key = key_of_instance(ctx, instance_id, access_key_id)?;
+    require_key_owner(ctx, instance_id, &key)?;
+    let node = app::local_node_id();
+    repo::s3_key_delete(
+        &ctx.state.db,
+        access_key_id,
+        Some(user_id(ctx)?),
+        Some(&node),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::KeyDeleteResponse {
+        instance_id: instance_id.to_string(),
+    })
+}
+
+// ---- bucket ACL -----------------------------------------------------------------
+
+fn require_bucket_admin(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<repo::DbS3Bucket, ProtocolError> {
+    let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
+        .map_err(db_err)?
+        .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
+    if has(ctx, instance_id, "s3.admin") {
+        return Ok(row);
+    }
+    require(ctx, instance_id, "s3.keys")?;
+    if row.owner_subject() == format!("user:{}", user_id(ctx)?) {
+        Ok(row)
+    } else {
+        Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "only the bucket owner or an s3.admin may change its ACL",
+        ))
+    }
+}
+
+/// `resource_permissions` subject of a grant: a key grant is stored for the
+/// service identity (its API key), so rotation keeps it.
+fn acl_subject(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+) -> Result<(&'static str, String), ProtocolError> {
+    match subject_type {
+        "user" if !subject_id.is_empty() => Ok(("user", subject_id.to_string())),
+        "group" if !subject_id.is_empty() => Ok(("group", subject_id.to_string())),
+        "key" => {
+            let key = key_of_instance(ctx, instance_id, subject_id)?;
+            match (key.kind.as_str(), key.api_key_uid) {
+                ("service", Some(uid)) => Ok(("api_key", uid)),
+                _ => Err(ProtocolError::bad_request(
+                    "only service keys get their own grants; user keys act as their user",
+                )),
+            }
+        }
+        _ => Err(ProtocolError::bad_request(
+            "subject_type must be user, group or key",
+        )),
+    }
+}
+
+fn acl_list(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let rows = repository::resource_permissions::list_for_resource(
+        &ctx.state.db,
+        repo::S3_BUCKET_ACL_TYPE,
+        &repo::acl_resource_id(instance_id, bucket),
+    )
+    .map_err(db_err)?;
+    let keys = repo::s3_key_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    let grants = rows
+        .into_iter()
+        .map(|r| {
+            let (subject_type, subject_id) = if r.subject_type == "api_key" {
+                let akid = keys
+                    .iter()
+                    .filter(|k| k.api_key_uid.as_deref() == Some(r.subject_id.as_str()))
+                    .max_by_key(|k| k.created_at)
+                    .map(|k| k.access_key_id.clone())
+                    .unwrap_or(r.subject_id.clone());
+                ("key".to_string(), akid)
+            } else {
+                (r.subject_type, r.subject_id)
+            };
+            S3AclGrant {
+                subject_type,
+                subject_id,
+                action: r.action,
+                effect: r.access_level,
+            }
+        })
+        .collect();
+    Ok(S3Payload::AclListResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        grants,
+    })
+}
+
+fn acl_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    grant: &S3AclGrant,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    if !matches!(grant.action.as_str(), "read" | "write" | "admin") {
+        return Err(ProtocolError::bad_request(
+            "action must be read, write or admin",
+        ));
+    }
+    if !matches!(grant.effect.as_str(), "allow" | "deny") {
+        return Err(ProtocolError::bad_request("effect must be allow or deny"));
+    }
+    let (stype, sid) = acl_subject(ctx, instance_id, &grant.subject_type, &grant.subject_id)?;
+    repository::resource_permissions::set_with_action(
+        &ctx.state.db,
+        repo::S3_BUCKET_ACL_TYPE,
+        &repo::acl_resource_id(instance_id, bucket),
+        stype,
+        &sid,
+        &grant.action,
+        &grant.effect,
+    )
+    .map_err(db_err)?;
+    repo::bump_s3_generation();
+    repository::log_audit(
+        &ctx.state.db,
+        Some(user_id(ctx)?),
+        Some(instance_id),
+        "s3.acl.set",
+        Some(&format!("s3_bucket:{bucket}")),
+        Some(&format!("{stype}:{sid} {} {}", grant.action, grant.effect)),
+        None,
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::AclSetResponse {
+        instance_id: instance_id.to_string(),
+    })
+}
+
+fn acl_clear(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    subject_type: &str,
+    subject_id: &str,
+    action: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let (stype, sid) = acl_subject(ctx, instance_id, subject_type, subject_id)?;
+    repository::resource_permissions::clear_with_action(
+        &ctx.state.db,
+        repo::S3_BUCKET_ACL_TYPE,
+        &repo::acl_resource_id(instance_id, bucket),
+        stype,
+        &sid,
+        action,
+    )
+    .map_err(db_err)?;
+    repo::bump_s3_generation();
+    repository::log_audit(
+        &ctx.state.db,
+        Some(user_id(ctx)?),
+        Some(instance_id),
+        "s3.acl.clear",
+        Some(&format!("s3_bucket:{bucket}")),
+        Some(&format!("{stype}:{sid} {action}")),
+        None,
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::AclClearResponse {
+        instance_id: instance_id.to_string(),
+    })
+}
+
+#[handler(variant = "S3Body", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    let payload = match req {
+        MessageBody::S3Body(p) => p,
+        _ => return Err(ProtocolError::bad_request("expected S3Body")),
+    };
+    use S3Payload as P;
+    let reply = match payload {
+        P::NodeStatusRequest { instance_id } => node_status(ctx, instance_id)?,
+        P::NodeSettingsSetRequest {
+            instance_id,
+            settings,
+        } => node_settings_set(ctx, instance_id, settings)?,
+        P::AccessLogVerifyRequest { instance_id } => access_log_verify(ctx, instance_id)?,
+        P::BucketListRequest { instance_id } => bucket_list(ctx, instance_id)?,
+        P::BucketCreateRequest {
+            instance_id,
+            name,
+            owner_access_key_id,
+        } => bucket_create(ctx, instance_id, name, owner_access_key_id.as_deref())?,
+        P::BucketDeleteRequest { instance_id, name } => bucket_delete(ctx, instance_id, name)?,
+        P::KeyListRequest { instance_id } => key_list(ctx, instance_id)?,
+        P::KeyCreateRequest { instance_id, spec } => key_create(ctx, instance_id, spec)?,
+        P::KeyRotateRequest {
+            instance_id,
+            access_key_id,
+            overlap_secs,
+        } => key_rotate(ctx, instance_id, access_key_id, *overlap_secs)?,
+        P::KeySetStatusRequest {
+            instance_id,
+            access_key_id,
+            active,
+        } => key_set_status(ctx, instance_id, access_key_id, *active)?,
+        P::KeyDeleteRequest {
+            instance_id,
+            access_key_id,
+        } => key_delete(ctx, instance_id, access_key_id)?,
+        P::AclListRequest {
+            instance_id,
+            bucket,
+        } => acl_list(ctx, instance_id, bucket)?,
+        P::AclSetRequest {
+            instance_id,
+            bucket,
+            grant,
+        } => acl_set(ctx, instance_id, bucket, grant)?,
+        P::AclClearRequest {
+            instance_id,
+            bucket,
+            subject_type,
+            subject_id,
+            action,
+        } => acl_clear(ctx, instance_id, bucket, subject_type, subject_id, action)?,
+        P::NodeStatusResponse { .. }
+        | P::NodeSettingsSetResponse { .. }
+        | P::AccessLogVerifyResponse { .. }
+        | P::BucketListResponse { .. }
+        | P::BucketCreateResponse { .. }
+        | P::BucketDeleteResponse { .. }
+        | P::KeyListResponse { .. }
+        | P::KeyCreateResponse { .. }
+        | P::KeyRotateResponse { .. }
+        | P::KeySetStatusResponse { .. }
+        | P::KeyDeleteResponse { .. }
+        | P::AclListResponse { .. }
+        | P::AclSetResponse { .. }
+        | P::AclClearResponse { .. } => {
+            return Err(ProtocolError::bad_request(
+                "that variant is a reply, not a request",
+            ))
+        }
+    };
+    Ok(MessageBody::S3Body(reply))
+}
+
+// `#[handler]` registers the family name, which no frame carries:
+// `variant_name_of` reports the concrete request variant, so each one needs its
+// own registry entry pointing at the same dispatch wrapper.
+macro_rules! s3_handler_entry {
+    ($variant:literal, $metric:literal) => {
+        ::inventory::submit! {
+            crate::dispatch::HandlerMeta {
+                variant_name: $variant,
+                since_major: 1,
+                since_minor: 0,
+                required_auth: crate::dispatch::SessionAuthKind::UserSession,
+                metric_name: $metric,
+                dispatch_fn: __tentaflow_dispatch_s3_dispatch,
+            }
+        }
+    };
+}
+
+s3_handler_entry!("S3NodeStatusRequest", "tentaflow_ws_handler_s3_node_status");
+s3_handler_entry!(
+    "S3NodeSettingsSetRequest",
+    "tentaflow_ws_handler_s3_node_settings_set"
+);
+s3_handler_entry!(
+    "S3AccessLogVerifyRequest",
+    "tentaflow_ws_handler_s3_access_log_verify"
+);
+s3_handler_entry!("S3BucketListRequest", "tentaflow_ws_handler_s3_bucket_list");
+s3_handler_entry!(
+    "S3BucketCreateRequest",
+    "tentaflow_ws_handler_s3_bucket_create"
+);
+s3_handler_entry!(
+    "S3BucketDeleteRequest",
+    "tentaflow_ws_handler_s3_bucket_delete"
+);
+s3_handler_entry!("S3KeyListRequest", "tentaflow_ws_handler_s3_key_list");
+s3_handler_entry!("S3KeyCreateRequest", "tentaflow_ws_handler_s3_key_create");
+s3_handler_entry!("S3KeyRotateRequest", "tentaflow_ws_handler_s3_key_rotate");
+s3_handler_entry!(
+    "S3KeySetStatusRequest",
+    "tentaflow_ws_handler_s3_key_set_status"
+);
+s3_handler_entry!("S3KeyDeleteRequest", "tentaflow_ws_handler_s3_key_delete");
+s3_handler_entry!("S3AclListRequest", "tentaflow_ws_handler_s3_acl_list");
+s3_handler_entry!("S3AclSetRequest", "tentaflow_ws_handler_s3_acl_set");
+s3_handler_entry!("S3AclClearRequest", "tentaflow_ws_handler_s3_acl_clear");

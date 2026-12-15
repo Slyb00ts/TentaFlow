@@ -1860,6 +1860,25 @@ pub struct SharedSecretsSyncPayload {
     /// data of the bridge's instance. Absent from a peer built before them.
     #[serde(default)]
     pub bus_bridge_secrets: Vec<BusBridgeSecretEntry>,
+    /// Secrets of S3 access keys ("Magazyn danych"), only for a recipient that
+    /// hosts the key's instance. Absent from a peer built before them.
+    #[serde(default)]
+    pub s3_key_secrets: Vec<S3KeySecretEntry>,
+}
+
+/// One S3 access key's secret inside `SharedSecretsSyncPayload`. A key's
+/// secret never changes (rotation makes a new key), so there is no version:
+/// the receiver stores it only when it holds the key row and no secret yet.
+/// `sealed` opens only on the addressed peer and is bound to the instance,
+/// the organization and the key.
+#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+pub struct S3KeySecretEntry {
+    pub instance_id: String,
+    pub org_id: String,
+    pub access_key_id: String,
+    pub set_at_ms: i64,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
 }
 
 /// One secret of one bridge inside `SharedSecretsSyncPayload`. The version is

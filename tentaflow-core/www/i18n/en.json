@@ -6405,6 +6405,7 @@
       "tentanas_keystore": "ZFS dataset encryption keys on this node (kept: the datasets survive the uninstall)",
       "tentaquant_data_dir": "Laboratory data directory (tentaquant.db: projects, notebooks, runs - and the files/ content store)",
       "tentabus_data_dir": "Instance data directory: log/ (topics, partitions and segments) plus tentabus.db (consumer groups: {groups} {groups|consumer group|consumer groups}, pause state). Core rows are tracked separately in the platform database: {topics} {topics|topic|topics}, {assignments} {assignments|partition assignment|partition assignments}, {field_policies} {field_policies|field policy|field policies}, {schema_subjects} {schema_subjects|schema subject|schema subjects}, {schema_versions} {schema_versions|schema version|schema versions}, {acl_rows} {acl_rows|topic ACL row|topic ACL rows}, {org_quotas} {org_quotas|org quota|org quotas}.",
+      "s3_volume": "S3 volume with the objects of this instance. It stays in place; remove it by hand when the data is no longer needed.",
       "tentanas_elastic_arrays": "{n} Elastic {n|Array|Arrays} under TentaNas supervision - dissolve or move {n|it|them} first",
       "tentanas_smb_config_plain": "App-owned SMB share sections in the Samba configuration (include line in smb.conf)",
       "tentanas_nfs_exports_plain": "App-owned NFS exports (the shared data itself is untouched)",

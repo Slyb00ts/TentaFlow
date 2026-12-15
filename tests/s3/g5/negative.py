@@ -2,7 +2,9 @@
 
 Every request is built by hand (SigV4 below) so that the clock, the key and
 the headers can be wrong on purpose. Cases needing later waves are listed in
-tests/s3/scenarios.txt as BLOCKED with the wave.
+tests/s3/scenarios.txt as BLOCKED with the wave. Cases that need the core's
+authorization (bucket ACL, key lifecycle) run only against the TentaFlow
+binary (S3_SERVER_KIND=tentaflow); scenarios.txt marks them `ONLY tentaflow`.
 """
 import datetime
 import hashlib
@@ -106,6 +108,25 @@ expect("g5.anonymous-put", r.status_code, r.text, 403, "AccessDenied")
 
 h = sign("GET", path, AK, SK)
 expect("g5.double-authorization", *send("GET", path, h, dup_auth=h["authorization"]), 400, "InvalidArgument")
+
+if os.environ.get("S3_SERVER_KIND") == "tentaflow":
+    # Another service key without an ACL grant on MAIN's bucket: no read, no
+    # write, no listing (default deny, plan 7.3 step 4).
+    alt_ak, alt_sk = os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"]
+    outcomes = [
+        send("GET", path, sign("GET", path, alt_ak, alt_sk)),
+        send("PUT", f"/{bucket}/alt.txt", sign("PUT", f"/{bucket}/alt.txt", alt_ak, alt_sk, body=b"x"), body=b"x"),
+        send("GET", f"/{bucket}", sign("GET", f"/{bucket}", alt_ak, alt_sk)),
+    ]
+    bad = [(st, b[:120]) for st, b in outcomes if not (st == 403 and "<Code>AccessDenied</Code>" in b)]
+    if bad:
+        print(f"RESULT g5.foreign-bucket FAIL {bad!r}, want 403 AccessDenied for GET, PUT and list")
+    else:
+        print("RESULT g5.foreign-bucket PASS 403 AccessDenied (get, put, list)")
+    # A key the operator switched off: a correctly signed request is refused
+    # as an unknown key (the core hides whether the id ever existed).
+    dis_ak, dis_sk = os.environ["S3_DISABLED_AK"], os.environ["S3_DISABLED_SK"]
+    expect("g5.disabled-key", *send("GET", "/", sign("GET", "/", dis_ak, dis_sk)), 403, "InvalidAccessKeyId")
 
 s3.delete_object(Bucket=bucket, Key="o.txt")
 s3.delete_bucket(Bucket=bucket)

@@ -562,6 +562,25 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         disarm_teardown: None,
         install_step: None,
     },
+    // "Magazyn danych" (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): server-side
+    // only, the module is not compiled for iOS and Android.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    NativeAppHooks {
+        package_id: crate::s3::PACKAGE_ID,
+        manifest: include_str!("../s3/app-manifest.toml"),
+        catalog_name: Some("Magazyn danych"),
+        init: crate::s3::native::native_init,
+        on_enable: Some(crate::s3::native::native_on_enable),
+        on_disable: Some(crate::s3::native::native_on_disable),
+        teardown_plan: crate::s3::native::native_teardown_plan,
+        teardown: crate::s3::native::native_teardown,
+        disable_consequences: None,
+        refusable_teardown: false,
+        teardown_node_info: None,
+        arm_teardown: None,
+        disarm_teardown: None,
+        install_step: None,
+    },
 ];
 
 /// Plan for apps whose whole instance state lives in the data dir (their own

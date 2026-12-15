@@ -15151,6 +15151,7 @@ dependencies = [
  "tentaflow-macros",
  "tentaflow-protocol",
  "tentaflow-quantum",
+ "tentaflow-s3",
  "tentaflow-sdk-spec",
  "tentaflow-slam",
  "tentaflow-transport",

@@ -441,6 +441,9 @@ tokio-postgres-rustls = { workspace = true }
 # only path that turns on the async TLS upgrade (`AsyncTcpStream::into_rustls`).
 # The TLS stream is built with our own connector, so lapin's own TLS setup is unused.
 lapin = { workspace = true }
+# "Magazyn danych" native app (src/s3/, plan LH01 K2.1): the S3 engine and its
+# s3s protocol layer. Server-side only, like the TentaBus drivers above.
+tentaflow-s3 = { workspace = true }
 # Off by default. Enabled only by the `wasmi-runtime-test` feature so a Desktop
 # test can instantiate a .NET `wasm32-wasip1` module through the real mobile
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop

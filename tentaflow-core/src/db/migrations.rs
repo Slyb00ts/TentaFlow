@@ -1393,6 +1393,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "bus_bridges_message_log_kind",
             MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
         ),
+        (223, "s3_storage", MigrationStep::Sql(S3_STORAGE)),
     ]
 }
 
@@ -2321,6 +2322,72 @@ fn tentagraf_search_flow(flow: &mut serde_json::Value) -> bool {
         .or_insert_with(|| serde_json::json!(0.5));
     true
 }
+
+/// v223 - "Magazyn danych", the S3 object storage app (SUM/lakehouse/
+/// PLAN-LH01-TENTAFLOW-S3.md section 6.2). `s3_buckets` and `s3_access_keys`
+/// replicate through the ledger (`core.s3_bucket`, `core.s3_access_key`, whole
+/// row as JSON, kept only on nodes that host the instance); neither holds a
+/// secret. `s3_access_key_secrets` is local and travels sealed per recipient
+/// over `SharedSecretsSync`. Bucket ACLs are `resource_permissions` rows with
+/// `resource_type = 's3_bucket'`. Times are milliseconds.
+const S3_STORAGE: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_buckets (
+    instance_id            TEXT NOT NULL,
+    bucket                 TEXT NOT NULL CHECK(length(bucket) BETWEEN 3 AND 63),
+    bucket_id              TEXT NOT NULL,
+    org_id                 TEXT NOT NULL,
+    owner_kind             TEXT NOT NULL CHECK(owner_kind IN ('user','key')),
+    owner_id               TEXT NOT NULL,
+    project_id             TEXT,
+    created_at             INTEGER NOT NULL,
+    versioning             TEXT NOT NULL DEFAULT 'off' CHECK(versioning IN ('off','enabled','suspended')),
+    object_lock_enabled    INTEGER NOT NULL DEFAULT 0 CHECK(object_lock_enabled IN (0,1)),
+    default_retention_json TEXT,
+    lifecycle_json         TEXT,
+    policy_json            TEXT,
+    cors_json              TEXT,
+    sse_default            TEXT NOT NULL DEFAULT 'none' CHECK(sse_default IN ('none','sse-s3')),
+    quota_bytes            INTEGER,
+    quota_objects          INTEGER,
+    tags_json              TEXT,
+    home_node              TEXT NOT NULL,
+    replica_node           TEXT,
+    generation             INTEGER NOT NULL DEFAULT 1,
+    updated_at             INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, bucket)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_s3_buckets_bucket_id ON s3_buckets(bucket_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('user','project','service','console')),
+    user_id       TEXT,
+    project_id    TEXT,
+    api_key_uid   TEXT,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64),
+    scope_json    TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(scope_json) AND json_type(scope_json) = 'object'),
+    status        TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+    created_at    INTEGER NOT NULL,
+    created_by    TEXT NOT NULL,
+    expires_at    INTEGER,
+    last_used_at  INTEGER,
+    updated_at    INTEGER NOT NULL,
+    CHECK(kind = 'service' OR user_id IS NOT NULL),
+    CHECK(kind <> 'service' OR api_key_uid IS NOT NULL),
+    CHECK(kind <> 'project' OR project_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_s3_access_keys_instance ON s3_access_keys(instance_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
+    access_key_id    TEXT PRIMARY KEY,
+    instance_id      TEXT NOT NULL,
+    org_id           TEXT NOT NULL,
+    encrypted_secret TEXT NOT NULL,
+    set_at_ms        INTEGER NOT NULL
+);
+"#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
 /// section 13). `bus_bridges` is the replicated configuration (never a secret);
@@ -9463,6 +9530,19 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              (see SUM/tentabus/POLITYKI-POL.md)",
         ),
         t(
+            "s3_access_keys",
+            "user_id",
+            "the user an S3 key acts as, born TEXT in v223; no declared user_accounts FK - \
+             mesh-materialized rows must tolerate arriving before their account \
+             (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 6.2)",
+        ),
+        t(
+            "s3_access_keys",
+            "created_by",
+            "attribution of who created the S3 key, born TEXT in v223; no declared \
+             user_accounts FK, same reason as s3_access_keys.user_id",
+        ),
+        t(
             "bus_bridges",
             "created_by",
             "attribution of who created the bridge, born TEXT in v216; no declared \
@@ -15581,7 +15661,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 222);
+        assert_eq!(head, 223);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15602,7 +15682,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 43);
+        assert_eq!(applied_after_179.len(), 44);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15634,6 +15714,7 @@ mod tests {
         assert_eq!(applied_after_179[40], "drop_graph_collections");
         assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
         assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
+        assert_eq!(applied_after_179[43], "s3_storage");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

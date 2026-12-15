@@ -46,6 +46,9 @@ pub struct AuthzRequest<'a> {
     pub operation: &'a str,
     pub bucket: Option<&'a str>,
     pub key: Option<&'a str>,
+    /// `prefix` query parameter of a listing (ListObjects, ListObjectsV2,
+    /// ListObjectVersions, ListMultipartUploads), for prefix-scoped keys.
+    pub prefix: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +58,32 @@ pub struct BucketRecord {
     pub bucket_id: String,
     pub owner_id: String,
     pub created_ms: i64,
+}
+
+/// One served request, for the host's access log (plan §7.8). Recorded after
+/// the response body ended or the connection dropped it.
+#[derive(Debug, Clone)]
+pub struct AccessRecord {
+    pub time_ms: i64,
+    pub request_id: String,
+    /// From the request's credential, also when the signature failed.
+    pub access_key: Option<String>,
+    /// Set once the key was found (`Principal::owner_id`).
+    pub owner_id: Option<String>,
+    /// s3s operation name; `None` when the request never got that far.
+    pub operation: Option<String>,
+    pub bucket: Option<String>,
+    pub key: Option<String>,
+    pub status: u16,
+    /// S3 error code of an error response.
+    pub error_code: Option<String>,
+    /// Declared body length (`x-amz-decoded-content-length` or `Content-Length`).
+    pub bytes_in: u64,
+    /// Response body bytes actually sent.
+    pub bytes_out: u64,
+    pub duration_us: u64,
+    pub remote_ip: Option<std::net::IpAddr>,
+    pub user_agent: Option<String>,
 }
 
 #[async_trait]
@@ -74,6 +103,16 @@ pub trait Platform: Send + Sync + 'static {
 
     /// 32-byte key sealing listing continuation tokens of this instance.
     fn token_key(&self) -> [u8; 32];
+
+    /// Room for one more access record. `false` = the log is full and the
+    /// request is refused with 503 instead of being served unlogged.
+    fn access_admit(&self) -> bool;
+
+    /// Called exactly once per admitted request. Must not block.
+    fn record_access(&self, rec: AccessRecord);
+
+    /// Concurrent requests one access key may have in flight; 0 = no limit.
+    fn max_requests_per_key(&self) -> usize;
 }
 
 /// Configuration-backed platform: fixed keys, every signed request allowed,
@@ -201,5 +240,26 @@ impl Platform for StaticPlatform {
 
     fn token_key(&self) -> [u8; 32] {
         self.token_key
+    }
+
+    fn access_admit(&self) -> bool {
+        true
+    }
+
+    fn record_access(&self, rec: AccessRecord) {
+        tracing::debug!(
+            request_id = %rec.request_id,
+            op = rec.operation.as_deref().unwrap_or("-"),
+            bucket = rec.bucket.as_deref().unwrap_or("-"),
+            status = rec.status,
+            bytes_in = rec.bytes_in,
+            bytes_out = rec.bytes_out,
+            duration_us = rec.duration_us,
+            "s3 request"
+        );
+    }
+
+    fn max_requests_per_key(&self) -> usize {
+        0
     }
 }

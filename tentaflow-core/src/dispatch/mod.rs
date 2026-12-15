@@ -60,6 +60,8 @@ pub mod robots;
 pub mod org_structure;
 pub mod role_catalog;
 pub mod run_events;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod s3;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -436,6 +438,16 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
             | MessageBody::AddonInstallRequestBody(_)
             // Request: vendor account password. Response: per-robot LAN keys.
             | MessageBody::RobotCloudBody(_)
+    ) {
+        return true;
+    }
+    // S3 key secrets, shown once to the caller that created or rotated the key.
+    if matches!(
+        body,
+        MessageBody::S3Body(
+            tentaflow_protocol::s3::S3Payload::KeyCreateResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyRotateResponse { .. }
+        )
     ) {
         return true;
     }
@@ -3124,6 +3136,39 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::StatusResponse { .. } => "SlaStatusResponse",
                 S::BreachListRequest { .. } => "SlaBreachListRequest",
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
+            }
+        }
+        MessageBody::S3Body(p) => {
+            use tentaflow_protocol::s3::S3Payload as S;
+            match p {
+                S::NodeStatusRequest { .. } => "S3NodeStatusRequest",
+                S::NodeStatusResponse { .. } => "S3NodeStatusResponse",
+                S::NodeSettingsSetRequest { .. } => "S3NodeSettingsSetRequest",
+                S::NodeSettingsSetResponse { .. } => "S3NodeSettingsSetResponse",
+                S::AccessLogVerifyRequest { .. } => "S3AccessLogVerifyRequest",
+                S::AccessLogVerifyResponse { .. } => "S3AccessLogVerifyResponse",
+                S::BucketListRequest { .. } => "S3BucketListRequest",
+                S::BucketListResponse { .. } => "S3BucketListResponse",
+                S::BucketCreateRequest { .. } => "S3BucketCreateRequest",
+                S::BucketCreateResponse { .. } => "S3BucketCreateResponse",
+                S::BucketDeleteRequest { .. } => "S3BucketDeleteRequest",
+                S::BucketDeleteResponse { .. } => "S3BucketDeleteResponse",
+                S::KeyListRequest { .. } => "S3KeyListRequest",
+                S::KeyListResponse { .. } => "S3KeyListResponse",
+                S::KeyCreateRequest { .. } => "S3KeyCreateRequest",
+                S::KeyCreateResponse { .. } => "S3KeyCreateResponse",
+                S::KeyRotateRequest { .. } => "S3KeyRotateRequest",
+                S::KeyRotateResponse { .. } => "S3KeyRotateResponse",
+                S::KeySetStatusRequest { .. } => "S3KeySetStatusRequest",
+                S::KeySetStatusResponse { .. } => "S3KeySetStatusResponse",
+                S::KeyDeleteRequest { .. } => "S3KeyDeleteRequest",
+                S::KeyDeleteResponse { .. } => "S3KeyDeleteResponse",
+                S::AclListRequest { .. } => "S3AclListRequest",
+                S::AclListResponse { .. } => "S3AclListResponse",
+                S::AclSetRequest { .. } => "S3AclSetRequest",
+                S::AclSetResponse { .. } => "S3AclSetResponse",
+                S::AclClearRequest { .. } => "S3AclClearRequest",
+                S::AclClearResponse { .. } => "S3AclClearResponse",
             }
         }
     }

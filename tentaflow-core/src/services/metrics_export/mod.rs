@@ -172,6 +172,94 @@ pub struct ExportedMetrics {
     // consumers), so this is a compile-time-checked "not part of any public
     // API surface" note, not a behavior change.
     pub(crate) bus_instances: Vec<(BusInstanceId, BusMetricsRollup)>,
+    /// "Magazyn danych": one rollup per S3 instance RUNNING on this node,
+    /// labeled `s3_instance="<id>"` like the bus samples (`collect_s3_metrics`).
+    pub(crate) s3_instances: Vec<(String, S3MetricsRollup)>,
+}
+
+/// The `tentaflow_s3_*` counters of one running S3 instance, since it started
+/// on this node (in memory, like the SLA counters).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct S3MetricsRollup {
+    pub requests_total: u64,
+    pub errors_4xx_total: u64,
+    pub errors_5xx_total: u64,
+    pub denied_total: u64,
+    pub bytes_in_total: u64,
+    pub bytes_out_total: u64,
+    pub request_duration_us_total: u64,
+    pub access_log_pending: u64,
+    pub access_log_refused_total: u64,
+    pub access_log_written_total: u64,
+    pub access_log_write_errors_total: u64,
+}
+
+impl S3MetricsRollup {
+    /// The exported samples in their fixed order; the names are a contract
+    /// with `assets/zabbix-template.xml`.
+    fn values(&self) -> [(&'static str, u64); 11] {
+        [
+            ("tentaflow_s3_requests_total", self.requests_total),
+            ("tentaflow_s3_errors_4xx_total", self.errors_4xx_total),
+            ("tentaflow_s3_errors_5xx_total", self.errors_5xx_total),
+            ("tentaflow_s3_denied_total", self.denied_total),
+            ("tentaflow_s3_bytes_in_total", self.bytes_in_total),
+            ("tentaflow_s3_bytes_out_total", self.bytes_out_total),
+            (
+                "tentaflow_s3_request_duration_us_total",
+                self.request_duration_us_total,
+            ),
+            ("tentaflow_s3_access_log_pending", self.access_log_pending),
+            (
+                "tentaflow_s3_access_log_refused_total",
+                self.access_log_refused_total,
+            ),
+            (
+                "tentaflow_s3_access_log_written_total",
+                self.access_log_written_total,
+            ),
+            (
+                "tentaflow_s3_access_log_write_errors_total",
+                self.access_log_write_errors_total,
+            ),
+        ]
+    }
+}
+
+/// Counters of every S3 instance running on this node.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn collect_s3_metrics() -> Vec<(String, S3MetricsRollup)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut out: Vec<(String, S3MetricsRollup)> = crate::s3::all_running()
+        .into_iter()
+        .map(|(id, run)| {
+            let m = &run.platform.metrics;
+            let l = &run.log.counters;
+            (
+                id,
+                S3MetricsRollup {
+                    requests_total: m.requests.load(Relaxed),
+                    errors_4xx_total: m.errors_4xx.load(Relaxed),
+                    errors_5xx_total: m.errors_5xx.load(Relaxed),
+                    denied_total: m.denied.load(Relaxed),
+                    bytes_in_total: m.bytes_in.load(Relaxed),
+                    bytes_out_total: m.bytes_out.load(Relaxed),
+                    request_duration_us_total: m.duration_us.load(Relaxed),
+                    access_log_pending: l.pending.load(Relaxed) as u64,
+                    access_log_refused_total: l.refused.load(Relaxed),
+                    access_log_written_total: l.written.load(Relaxed),
+                    access_log_write_errors_total: l.write_errors.load(Relaxed),
+                },
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn collect_s3_metrics() -> Vec<(String, S3MetricsRollup)> {
+    Vec::new()
 }
 
 /// Aggregates the snapshot from live in-process state (`router_metrics`,
@@ -265,6 +353,7 @@ pub fn collect(
         sla_timeouts_total: sla.timeouts_total,
         sla_inflight: sla.inflight,
         bus_instances,
+        s3_instances: collect_s3_metrics(),
     }
 }
 
@@ -1003,6 +1092,18 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
         }
     }
 
+    // "Magazyn danych": one set per S3 instance running on this node, labeled
+    // `s3_instance` for the same reason the bus uses `bus_instance`.
+    for (instance, rollup) in &m.s3_instances {
+        for (name, value) in rollup.values() {
+            push_int(
+                &mut lines,
+                format!("{name}{{s3_instance=\"{instance}\"}}"),
+                value,
+            );
+        }
+    }
+
     let mut out = String::new();
     for (key, value) in lines {
         out.push_str(&key);
@@ -1283,6 +1384,7 @@ mod tests {
             // instances would instead emit none of them at all (see
             // `format_zabbix_omits_bus_metrics_when_no_instance_is_running`).
             bus_instances: vec![(sample_bus_instance_id(), BusMetricsRollup::default())],
+            s3_instances: vec![("s3-00000000".to_string(), S3MetricsRollup::default())],
         }
     }
 

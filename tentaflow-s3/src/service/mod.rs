@@ -34,8 +34,21 @@ impl S3Engine {
     }
 }
 
+/// The s3s service of one engine: its configuration, SigV4 secrets and
+/// access checks come from the engine's platform.
+pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
+    let platform = engine.platform().clone();
+    let mut b = s3s::service::S3ServiceBuilder::new(S3Engine::new(engine));
+    b.set_config(Arc::new(s3s::config::StaticConfigProvider::new(Arc::new(
+        s3_config(),
+    ))));
+    b.set_auth(crate::auth::PlatformAuth::new(platform.clone()));
+    b.set_access(crate::access::PlatformAccess::new(platform));
+    b.build()
+}
+
 /// s3s configuration matching the engine's expectations (plan §3.5, §3.6).
-pub fn s3_config() -> s3s::config::S3Config {
+fn s3_config() -> s3s::config::S3Config {
     let mut c = s3s::config::S3Config::default();
     c.enable_sig_v2 = false;
     // Keep the wire Content-Length: a missing one is rejected (s3s #960).
@@ -344,6 +357,7 @@ impl S3Engine {
                 operation: "GetObject",
                 bucket: Some(bucket),
                 key: Some(key),
+                prefix: None,
             })
             .await
             .map_err(s3err)
@@ -677,6 +691,7 @@ impl S3 for S3Engine {
                     operation: "DeleteObject",
                     bucket: Some(&i.bucket),
                     key: Some(&o.key),
+                    prefix: None,
                 })
                 .await;
             match allowed {

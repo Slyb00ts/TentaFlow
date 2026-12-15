@@ -7,7 +7,13 @@ hostport="${S3_ENDPOINT#https://}"
 host="${hostport%:*}"
 port="${hostport##*:}"
 
-# Owner id of a key is the key itself (StaticPlatform); s3-tests compares it.
+# Canonical owner id of a key: the key itself on devserver (StaticPlatform),
+# the core identity (`key:<api key uid>`, S3_<ROLE>_OWNER from the
+# provisioning) on the TentaFlow binary; s3-tests compares it.
+MAIN_OWNER="${S3_MAIN_OWNER:-$S3_MAIN_AK}"
+ALT_OWNER="${S3_ALT_OWNER:-$S3_ALT_AK}"
+TENANT_OWNER="${S3_TENANT_OWNER:-$S3_TENANT_AK}"
+IAM_OWNER="${S3_IAM_OWNER:-$S3_IAM_AK}"
 # TLS without verification inside s3-tests: its boto3 clients pass verify=True,
 # which ignores AWS_CA_BUNDLE (G2 and G5 verify against the gate CA).
 cat >"$OUT/s3tests.conf" <<CONF
@@ -23,23 +29,23 @@ iam name prefix = s3-tests-
 iam path prefix = /s3-tests/
 
 [s3 main]
-display_name = $S3_MAIN_AK
-user_id = $S3_MAIN_AK
+display_name = $MAIN_OWNER
+user_id = $MAIN_OWNER
 email = main@tfs3.test
 api_name = $S3_REGION
 access_key = $S3_MAIN_AK
 secret_key = $S3_MAIN_SK
 
 [s3 alt]
-display_name = $S3_ALT_AK
-user_id = $S3_ALT_AK
+display_name = $ALT_OWNER
+user_id = $ALT_OWNER
 email = alt@tfs3.test
 access_key = $S3_ALT_AK
 secret_key = $S3_ALT_SK
 
 [s3 tenant]
-display_name = $S3_TENANT_AK
-user_id = $S3_TENANT_AK
+display_name = $TENANT_OWNER
+user_id = $TENANT_OWNER
 access_key = $S3_TENANT_AK
 secret_key = $S3_TENANT_SK
 email = tenant@tfs3.test
@@ -47,10 +53,10 @@ tenant = testx
 
 [iam]
 email = iam@tfs3.test
-user_id = $S3_IAM_AK
+user_id = $IAM_OWNER
 access_key = $S3_IAM_AK
 secret_key = $S3_IAM_SK
-display_name = $S3_IAM_AK
+display_name = $IAM_OWNER
 
 [iam root]
 access_key = unused-root

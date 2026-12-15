@@ -348,8 +348,10 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
         ChecksumAlgorithm::Crc64Nvme,
         checksum::b64(&sum(ChecksumAlgorithm::Crc64Nvme, &whole)),
     );
-    let out = e
-        .complete_multipart(
+    // A Complete retried while the first still runs waits for its result
+    // instead of failing with 409 (SDKs do not retry 409).
+    let complete = || {
+        e.complete_multipart(
             "b",
             "full",
             &id,
@@ -358,8 +360,10 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             WriteCond::None,
             CompleteChecks::default(),
         )
-        .await
-        .unwrap();
+    };
+    let (out, concurrent) = tokio::join!(complete(), complete());
+    let out = out.unwrap();
+    assert_eq!(concurrent.unwrap().etag, out.etag);
     assert_eq!(out.etag, checksum::multipart_etag(&[md5(&p1), md5(&p2)]));
     assert!(out.etag.ends_with("-2"));
     let ck = out.checksum.unwrap();

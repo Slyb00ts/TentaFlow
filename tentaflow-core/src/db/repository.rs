@@ -7210,6 +7210,9 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::BusBridge => {
                 bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
             }
+            K::S3Bucket | K::S3AccessKey => {
+                emitted += s3::s3_reseed_tx(&tx, descriptor.kind)?;
+            }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
                     "SELECT {BUS_SCHEMA_VERSION_COLUMNS} FROM bus_schema_versions \
@@ -26483,6 +26486,7 @@ pub struct DbBusFieldPolicy {
 }
 
 pub mod bus_bridges;
+pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \
