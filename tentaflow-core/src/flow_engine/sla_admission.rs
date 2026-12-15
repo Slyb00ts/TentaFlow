@@ -27,6 +27,7 @@ use crate::flow_engine::dispatcher::DispatchError;
 use crate::flow_engine::envelope::{EnvelopeDelta, FinishReason, FlowExecutionOutcome};
 use crate::flow_engine::executor::{StreamingExecution, DEADLINE_EXCEEDED};
 use crate::flow_engine::node_adapter::RunSettle;
+use crate::metrics::traffic::{self, StatsCell};
 use crate::sla::{Outcome, SlaPermit};
 
 /// How long a run that was told to stop (its policy timeout elapsed) gets to
@@ -143,6 +144,41 @@ pub(crate) enum Bounded<T> {
     TimedOut(Option<T>),
 }
 
+/// The traffic statistics of one run: counts it, and how long it took from the
+/// moment it asked to be admitted, when it ends. Dropped with the admission, so
+/// every way a run can end (and a stream dropped half way) is counted once.
+struct FlowMeter {
+    cell: Option<Arc<StatsCell>>,
+    started: Instant,
+}
+
+impl FlowMeter {
+    fn record(mut self, failed: bool) {
+        if let Some(cell) = self.cell.take() {
+            cell.record_call(0, 0, Some(traffic::elapsed_us(self.started)), failed);
+        }
+    }
+
+    /// The run never started: nothing to count.
+    fn discard(mut self) {
+        self.cell = None;
+    }
+}
+
+impl Drop for FlowMeter {
+    fn drop(&mut self) {
+        if let Some(cell) = self.cell.take() {
+            cell.record_call(0, 0, Some(traffic::elapsed_us(self.started)), false);
+        }
+    }
+}
+
+impl std::fmt::Debug for FlowMeter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FlowMeter").finish_non_exhaustive()
+    }
+}
+
 /// One admitted top-level run. Dropping it without an outcome records the run
 /// as cancelled, which is what a caller that went away looks like.
 #[derive(Debug)]
@@ -156,6 +192,7 @@ pub struct SlaAdmission {
     /// stops the run without cancelling something the caller owns, and the
     /// caller's own cancellation still reaches the run.
     cancel: CancellationToken,
+    meter: Option<FlowMeter>,
 }
 
 impl SlaAdmission {
@@ -168,6 +205,23 @@ impl SlaAdmission {
             policy: None,
             row: None,
             cancel: CancellationToken::new(),
+            meter: None,
+        }
+    }
+
+    /// Counts this run in the traffic statistics under `cell`, timed from
+    /// `started`.
+    pub(crate) fn metered(mut self, cell: Arc<StatsCell>, started: Instant) -> Self {
+        self.meter = Some(FlowMeter {
+            cell: Some(cell),
+            started,
+        });
+        self
+    }
+
+    fn end_meter(&mut self, failed: bool) {
+        if let Some(meter) = self.meter.take() {
+            meter.record(failed);
         }
     }
 
@@ -194,6 +248,7 @@ impl SlaAdmission {
                 settle,
             }),
             cancel,
+            meter: None,
         }
     }
 
@@ -219,20 +274,26 @@ impl SlaAdmission {
 
     /// Takes the admission back: the run never started, so the slot and the
     /// window call are returned and nothing is recorded.
-    pub(crate) fn forgo(self) {
+    pub(crate) fn forgo(mut self) {
+        if let Some(meter) = self.meter.take() {
+            meter.discard();
+        }
         self.permit.forgo();
     }
 
-    pub(crate) fn finish_ok(self) {
+    pub(crate) fn finish_ok(mut self) {
+        self.end_meter(false);
         self.permit.finish(Outcome::Ok);
     }
 
-    pub(crate) fn finish_cancelled(self) {
+    pub(crate) fn finish_cancelled(mut self) {
+        self.end_meter(false);
         self.permit.finish(Outcome::Cancelled);
     }
 
     /// The policy's timeout elapsed: counts it and closes the run's row.
-    pub(crate) async fn finish_timed_out(self) {
+    pub(crate) async fn finish_timed_out(mut self) {
+        self.end_meter(true);
         let row = self.row.clone();
         let mark = row.as_ref().and_then(RunRow::mark_timed_out);
         self.permit.finish(Outcome::Timeout);
@@ -242,7 +303,8 @@ impl SlaAdmission {
     }
 
     /// [`Self::finish_timed_out`] for a caller that cannot wait for the row.
-    fn finish_timed_out_later(self, mark: Option<repository_timed_out::Mark>) {
+    fn finish_timed_out_later(mut self, mark: Option<repository_timed_out::Mark>) {
+        self.end_meter(true);
         let row = self.row.clone();
         self.permit.finish(Outcome::Timeout);
         if let Some(row) = row {
@@ -253,7 +315,8 @@ impl SlaAdmission {
     /// A run that failed. One that failed because the policy's deadline passed
     /// (the executor stops between nodes when `meta.deadline` is reached) is a
     /// timeout, whichever of the two clocks noticed first.
-    pub(crate) fn finish_failed(self) {
+    pub(crate) fn finish_failed(mut self) {
+        self.end_meter(true);
         let outcome = if self.past_deadline() {
             Outcome::Timeout
         } else {
@@ -275,11 +338,12 @@ impl SlaAdmission {
     }
 
     /// A run that returned an outcome; the outcome may itself carry an error.
-    pub(crate) fn finish_outcome(self, outcome: &FlowExecutionOutcome) {
+    pub(crate) fn finish_outcome(mut self, outcome: &FlowExecutionOutcome) {
         match (&outcome.error, outcome.finish_reason) {
             (None, _) => self.finish_ok(),
             (Some(_), FinishReason::Cancelled) => self.finish_cancelled(),
             (Some(_), _) if self.outcome_is_timeout(outcome) => {
+                self.end_meter(true);
                 self.permit.finish(Outcome::Timeout);
             }
             (Some(_), _) => self.finish_failed(),
@@ -310,12 +374,12 @@ impl SlaAdmission {
     }
 
     /// Moves the admission into the stream of `exec`. A run with nothing to
-    /// hold and no timeout is returned untouched. A stream that outlives the
+    /// hold, no timeout and no statistics to keep is returned untouched. A stream that outlives the
     /// policy's timeout, or is dropped while still running, cancels the run's
     /// own token so the producer stops instead of working for nobody and the
     /// slot is never freed under it.
     pub(crate) fn attach(self, exec: StreamingExecution) -> StreamingExecution {
-        if !self.permit.is_tracked() && self.policy.is_none() {
+        if !self.permit.is_tracked() && self.policy.is_none() && self.meter.is_none() {
             return exec;
         }
         let StreamingExecution {

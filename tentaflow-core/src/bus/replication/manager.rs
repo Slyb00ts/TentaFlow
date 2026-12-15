@@ -1578,8 +1578,8 @@ impl ReplicationManager {
         }
         // The sender need not hold a replica of the partitions: a node that
         // placed none of a topic still writes to it (the broker's own
-        // `__bus.metrics` rollup is written from every node). What it may do
-        // is decided by the leader's authorization of the ORIGINAL actor; the
+        // `__bus.bridge-status` reports are written from every node). What it
+        // may do is decided by the leader's authorization of the ORIGINAL actor; the
         // mesh admitted the peer as a trusted node of this environment and
         // the frame's environment was checked above.
         for group in &request.groups {

@@ -1504,6 +1504,7 @@ fn serve_consume<B>(
     // route, so a lost reply just means the same records come back
     // (at-least-once). A caller that needs exactly-once should consume through
     // the mesh/addon path instead.
+    let pull_started = std::time::Instant::now();
     let consumed = tokio::task::block_in_place(|| {
         svc.consume_once_with(
             &ctx,
@@ -1515,6 +1516,18 @@ fn serve_consume<B>(
             commit,
         )
     });
+    crate::metrics::traffic::record_pull(
+        ctx.instance_id.as_str(),
+        &ctx.org_id,
+        topic,
+        &group,
+        pull_started,
+        max_wait_ms > 0,
+        consumed
+            .as_ref()
+            .ok()
+            .map(|records| records.iter().map(|r| r.payload.len() as u64)),
+    );
     let records = match consumed {
         Ok(records) => records,
         Err(BusServiceError::ForwardOutcomeUnknown { leader_node_id }) => {

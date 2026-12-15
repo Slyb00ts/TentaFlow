@@ -49,6 +49,7 @@ use crate::flow_engine::dispatchers::ProgressEvent;
 use crate::flow_engine::progress_broker::{
     global_broker, ProgressBroker, RunProvenance, StampedProgressEvent,
 };
+use crate::metrics::traffic::{self, TrafficKind};
 
 /// How long a scope may go without a single event before its subscriber gives
 /// up. A run parked on a slow tool or on `waiting_user` stays silent for
@@ -292,6 +293,10 @@ struct ScopeState {
     /// was never seen closes with an EMPTY step label, which reads as the gap it
     /// is (invariant 6).
     node_types: HashMap<String, String>,
+    /// `node_id -> emission instant of its NodeStarted`, the near end of the
+    /// duration the step statistics report. Event time has millisecond
+    /// resolution, so a step shorter than that counts as zero.
+    step_started_ms: HashMap<String, i64>,
     /// Nodes that have produced a first token in this run. A node in here is
     /// generating an assistant message, so its `NodeFinished` closes that
     /// message; a node that never streamed anything closes only a step.
@@ -386,6 +391,7 @@ impl ScopeState {
             self.opened_at_ms = None;
             self.request_closed = false;
             self.node_types.clear();
+            self.step_started_ms.clear();
             self.streaming_nodes.clear();
             self.pending_io.clear();
             self.pending_model.clear();
@@ -394,6 +400,40 @@ impl ScopeState {
             self.tool_arguments.clear();
             self.tool_results.clear();
         }
+    }
+
+    /// Counts one finished step (flow node) in the traffic statistics, under
+    /// (flow, node id). The size is what the node reported it received and
+    /// returned, so a node that reports no content has none; a run that is not
+    /// a flow (a direct capability call) has no key and is not counted. Taken
+    /// before `push_step_io`, which drops the content of a bus run.
+    fn note_step(&mut self, provenance: &RunProvenance, node_id: &str, at_ms: i64, failed: bool) {
+        let started = self.step_started_ms.remove(node_id);
+        if !traffic::enabled() {
+            return;
+        }
+        let Some(flow_id) = provenance.descriptor.flow_id.as_deref() else {
+            return;
+        };
+        let cell = traffic::recorder().cell(
+            TrafficKind::Step,
+            "",
+            provenance
+                .org_id
+                .as_deref()
+                .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
+            &format!("{flow_id}/{node_id}"),
+        );
+        let reported = self.pending_io.get(node_id).map(|(input, output)| {
+            let side = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
+            side(input) + side(output)
+        });
+        if let Some(bytes) = reported {
+            cell.record_size(bytes);
+        }
+        let dur_us =
+            started.map(|started| u64::try_from(at_ms.saturating_sub(started)).unwrap_or(0) * 1000);
+        cell.record_call(0, reported.unwrap_or(0), dur_us, failed);
     }
 
     /// Writes the content reported for `node_id`, if any, as a `step_io` row.
@@ -504,6 +544,7 @@ impl ScopeState {
                 self.failure_reasons.remove(&node_id);
                 self.first_token_seen = false;
                 self.node_types.insert(node_id.clone(), node_type.clone());
+                self.step_started_ms.insert(node_id.clone(), at_ms);
                 out.push(row(
                     provenance,
                     at_ms,
@@ -513,6 +554,7 @@ impl ScopeState {
                 ));
             }
             ProgressEvent::NodeFinished { node_id, status } => {
+                self.note_step(provenance, &node_id, at_ms, status == "error");
                 let step = self.node_types.get(&node_id).cloned().unwrap_or_default();
                 let streamed = self.streaming_nodes.remove(&node_id);
                 // A failed node closes as `error`, not as `step_end`: §2.3 has a
@@ -892,6 +934,53 @@ mod tests {
             ),
             other => panic!("expected a tool_call payload, got {other:?}"),
         }
+    }
+
+    /// A run of two steps leaves one statistics key per step of its flow, each
+    /// with its own count, error and reported size.
+    #[tokio::test]
+    async fn each_step_of_a_flow_is_counted_under_its_own_key() {
+        let h = Harness::start("run-steps");
+        h.emit(ProgressEvent::NodeStarted {
+            node_id: "step-a".into(),
+            node_type: "llm".into(),
+        });
+        h.emit(ProgressEvent::NodeIo {
+            node_id: "step-a".into(),
+            input: Some("12345".into()),
+            output: Some("678".into()),
+        });
+        h.emit(ProgressEvent::NodeFinished {
+            node_id: "step-a".into(),
+            status: "ok".into(),
+        });
+        h.emit(ProgressEvent::NodeStarted {
+            node_id: "step-b".into(),
+            node_type: "http".into(),
+        });
+        h.emit(ProgressEvent::NodeFinished {
+            node_id: "step-b".into(),
+            status: "error".into(),
+        });
+        h.rows("run-steps", 6).await;
+
+        let mut steps: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| {
+                key.kind == TrafficKind::Step
+                    && key.org_id == "org-3"
+                    && key.subject.starts_with("flow-42/step-")
+            })
+            .collect();
+        steps.sort_by(|a, b| a.0.subject.cmp(&b.0.subject));
+        assert_eq!(steps.len(), 2);
+        let (a, b) = (&steps[0].1, &steps[1].1);
+        assert_eq!(steps[0].0.subject, "flow-42/step-a");
+        assert_eq!((a.calls, a.errors, a.bytes, a.size_hist.total()), (1, 0, 8, 1));
+        assert_eq!(steps[1].0.subject, "flow-42/step-b");
+        assert_eq!((b.calls, b.errors, b.bytes, b.size_hist.total()), (1, 1, 0, 0));
+        assert_eq!((a.dur_hist.total(), b.dur_hist.total()), (1, 1));
     }
 
     /// A second run under the SAME session scope is stored under its own run id,

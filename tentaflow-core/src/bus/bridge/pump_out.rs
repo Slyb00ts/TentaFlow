@@ -61,6 +61,8 @@ use crate::bus::{
     TopicPartition,
 };
 
+use crate::metrics::traffic::{self, StatsCell, TrafficKind};
+
 use super::backoff::Backoff;
 use super::driver::OutMessage;
 use super::driver::{BridgeDriver, DriverError, ErrorScope, SendOutcome};
@@ -208,6 +210,7 @@ pub async fn run(env: PumpEnv) {
     let group = env.group();
     let driver_route = env.driver_route();
     let mut ahead = DeliveredAhead::default();
+    let traffic_cell = env.traffic_cell(TrafficKind::BridgeOut);
     let preparer = Arc::new(Preparer {
         identity: env.identity.clone(),
         mapping: env.route.mapping.clone(),
@@ -480,7 +483,7 @@ pub async fn run(env: PumpEnv) {
             }
         }
         let (fates, connection_suspect) =
-            send_prepared(&env, &driver_route, &driver, &mut prepared).await;
+            send_prepared(&env, &driver_route, &driver, &mut prepared, &traffic_cell).await;
         if connection_suspect {
             env.conn.invalidate(&driver).await;
         }
@@ -610,6 +613,7 @@ async fn send_prepared(
     route: &super::driver::DriverRoute,
     driver: &Arc<dyn super::driver::BridgeDriver>,
     prepared: &mut Prepared,
+    traffic_cell: &StatsCell,
 ) -> (Vec<Fate>, bool) {
     let mut fates = std::mem::take(&mut prepared.fates);
     let messages = std::mem::take(&mut prepared.to_send);
@@ -619,6 +623,18 @@ async fn send_prepared(
     // A broker's verdict on one message, or a failure of one route, is not.
     let mut suspect = false;
     if !messages.is_empty() {
+        // The call is timed from the send to the external system's answer; the
+        // payload sizes are taken first because the driver consumes the messages.
+        let metered = traffic::enabled().then(|| {
+            (
+                std::time::Instant::now(),
+                messages
+                    .iter()
+                    .map(|m| m.payload.len() as u64)
+                    .collect::<Vec<_>>(),
+                indices.clone(),
+            )
+        });
         match driver.send(route, messages).await {
             Ok(outcomes) if outcomes.len() == indices.len() => {
                 env.conn.note_ok();
@@ -665,6 +681,19 @@ async fn send_prepared(
                     fates[i] = Some(Fate::Transient(e.message.clone()));
                 }
             }
+        }
+        if let Some((started, sizes, sent)) = metered {
+            let (mut records, mut bytes, mut failed) = (0u64, 0u64, false);
+            for (size, &i) in sizes.iter().zip(&sent) {
+                if matches!(fates[i], Some(Fate::Delivered)) {
+                    traffic_cell.record_size(*size);
+                    records += 1;
+                    bytes += size;
+                } else {
+                    failed = true;
+                }
+            }
+            traffic_cell.record_call(records, bytes, Some(traffic::elapsed_us(started)), failed);
         }
     }
     let fates = fates

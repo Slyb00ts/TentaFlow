@@ -68,6 +68,7 @@ use crate::flow_engine::sla_admission::{Bounded, SlaAdmission};
 use crate::flow_engine::subflow_runner::{SubflowRunner, SubflowRunnerSlot};
 use crate::flow_engine::types::{FlowDefinition, FlowNode};
 use crate::flow_engine::validation::{self, FlowValidationError};
+use crate::metrics::traffic::{self, TrafficKind};
 use crate::processes::blocks::BlockAccessError;
 use crate::services::runtime::quic_handle::ServiceManager;
 use crate::sla::{AdmitOrigin, RefusalReason, SlaRefusal, SlaRegistry};
@@ -2174,7 +2175,39 @@ impl FlowDispatcher {
         self.admit(flow_id, meta, origin, false).await
     }
 
+    /// Every top-level entry of a run goes through here: [`Self::grant`] decides
+    /// the admission and this counts the run in the traffic statistics, under
+    /// (flow, what triggered it). A refusal is a call that failed; an admitted
+    /// run is counted when its admission ends.
     async fn admit(
+        &self,
+        flow_id: &str,
+        meta: &mut FlowRequestMeta,
+        origin: AdmitOrigin,
+        may_wait: bool,
+    ) -> std::result::Result<SlaAdmission, DispatchError> {
+        if !traffic::enabled() {
+            return self.grant(flow_id, meta, origin, may_wait).await;
+        }
+        let cell = traffic::recorder().cell(
+            TrafficKind::Flow,
+            "",
+            meta.org_id
+                .as_deref()
+                .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
+            &format!("{flow_id}/{}", meta.origin.as_str()),
+        );
+        let started = std::time::Instant::now();
+        match self.grant(flow_id, meta, origin, may_wait).await {
+            Ok(admission) => Ok(admission.metered(cell, started)),
+            Err(refusal) => {
+                cell.record_call(0, 0, Some(traffic::elapsed_us(started)), true);
+                Err(refusal)
+            }
+        }
+    }
+
+    async fn grant(
         &self,
         flow_id: &str,
         meta: &mut FlowRequestMeta,

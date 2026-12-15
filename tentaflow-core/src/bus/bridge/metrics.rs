@@ -22,8 +22,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use serde::Serialize;
-
 use super::model::RouteDirection;
 use super::status::PumpStats;
 
@@ -155,7 +153,7 @@ impl BridgeLedger {
 
 /// The 14 figures of an instance on this node, as the exporter shows them.
 /// Field names are the metric names without the `tentaflow_bus_` prefix.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BridgeMetrics {
     /// Bridges this node knows for the instance, switched off ones included.
     pub bridges_configured: u64,

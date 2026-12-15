@@ -182,6 +182,7 @@ use crate::flow_engine::dispatcher::{DispatchError, FlowActor, FlowOrigin};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
 use crate::flow_engine::node_adapters::bus_consume::{self, ConsumeConfig, OnError};
 use crate::flow_engine::types::FlowDefinition;
+use crate::metrics::traffic::{self, StatsCell, TrafficKind};
 use crate::sla::{
     AdmitOrigin, BusOrdering, Outcome, ServiceGate, SlaPermit, SlaRefusal, SlaRegistry,
 };
@@ -1332,6 +1333,9 @@ struct CycleCtx<'a> {
     /// whose records are committed already: every fetched unit runs, and the
     /// halt takes effect once they all have.
     stop: AtomicBool,
+    /// The subscription's statistics cell (`topic/group`); `None` while
+    /// statistics are switched off.
+    traffic: Option<Arc<StatsCell>>,
 }
 
 /// How a unit's request for a permit ended.
@@ -1436,11 +1440,26 @@ impl CycleCtx<'_> {
         let in_flight = self
             .governed
             .map(|_| InFlight::enter(self.status, self.flow_id));
+        let dispatched_at = std::time::Instant::now();
         let result = self
             .dispatch
             .dispatch(self.flow_id.to_string(), envelope, principal)
             .await;
         drop(in_flight);
+        if let Some(cell) = &self.traffic {
+            let mut bytes = 0u64;
+            for record in records {
+                let len = record.payload.len() as u64;
+                cell.record_size(len);
+                bytes += len;
+            }
+            cell.record_call(
+                records.len() as u64,
+                bytes,
+                Some(traffic::elapsed_us(dispatched_at)),
+                result.is_err(),
+            );
+        }
         let error = match result {
             Ok(()) => {
                 if let Some(permit) = permit {
@@ -1990,6 +2009,14 @@ async fn run_cycle_in(
         slots: parallel.map(|_| Semaphore::new(fetches)),
         reserved: reservation.map(Mutex::new),
         stop: AtomicBool::new(false),
+        traffic: traffic::enabled().then(|| {
+            traffic::recorder().cell(
+                TrafficKind::Consume,
+                config.instance_id.as_str(),
+                &config.org_id,
+                &format!("{}/{}", config.topic, group),
+            )
+        }),
     };
     let fates: Vec<Vec<UnitFate>> =
         futures::future::join_all(lanes.iter().map(|units| ctx.run_lane(units))).await;

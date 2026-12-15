@@ -42,16 +42,10 @@ pub fn bump_config_generation() {
 }
 
 /// PLAN §7.1 `name`: `^[a-z0-9]([a-z0-9.\-]{1,126})$`. Internal topics
-/// (`__dlq.<topic>`, `__bus.metrics`) deliberately fall outside this and use
+/// (`__dlq.<topic>`, `__bus.bridge-status`) deliberately fall outside this and use
 /// `validate_internal_topic_name` instead - the leading `__` is a reserved
 /// namespace normal `create_topic` callers can never reach.
 pub const RESERVED_PREFIX: &str = "__";
-
-/// PLAN §8.4/M4: broker-owned internal topic carrying 1-second
-/// `BusMetricsRollup` snapshots - dogfooding source for a future ClickHouse
-/// sink. Created lazily by `BusService::publish_metrics_rollup` the same way
-/// `dlq::dlq_topic_name` topics are, via `create_internal_topic`.
-pub const METRICS_TOPIC_NAME: &str = "__bus.metrics";
 
 /// Broker-owned internal topic carrying the status snapshots of the bridges
 /// to external systems (one record per bridge and node every few seconds;
@@ -119,7 +113,7 @@ const DLQ_PREFIX_LEN: usize = 6; // "__dlq.".len()
 
 /// Validates a user-supplied topic name against PLAN §7.1's regex and
 /// refuses the `__` namespace reserved for broker-internal topics (DLQ,
-/// `__bus.metrics`).
+/// `__bus.bridge-status`).
 ///
 /// Also rejects a name that would leave no room for the
 /// `__dlq.` prefix its own DLQ topic needs - without this, a 122+ byte

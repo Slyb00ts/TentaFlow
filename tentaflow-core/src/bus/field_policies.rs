@@ -245,7 +245,7 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 ///
 /// `Ok(None)` means "unrestricted" - no matching row at any level - which is
 /// also forced unconditionally for every OTHER `__`-prefixed reserved topic
-/// (broker-internal topics, e.g. `__bus.metrics`, are never
+/// (broker-internal topics, e.g. `__bus.bridge-status`, are never
 /// subject-policy-bearing).
 ///
 /// `__dlq.<source_topic>` is the one reserved-prefix exception (owner

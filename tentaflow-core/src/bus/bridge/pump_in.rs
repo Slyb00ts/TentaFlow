@@ -65,6 +65,8 @@ use crate::bus::{
     RecordFate, RejectMode, StreamRun,
 };
 
+use crate::metrics::traffic::{self, TrafficKind};
+
 use super::backoff::Backoff;
 use super::driver::{
     AckToken, BridgeDriver, DriverError, DriverRoute, EpochCheck, ErrorScope, InMessage,
@@ -265,6 +267,7 @@ pub async fn run(env: PumpEnv) {
     // Whether the source may hold unacknowledged messages for this route that
     // a `release` has to give back.
     let mut holding: Option<Arc<dyn BridgeDriver>> = None;
+    let traffic_cell = env.traffic_cell(TrafficKind::BridgeIn);
 
     while !env.cancelled() {
         if leader_epoch(&env).is_none() {
@@ -419,6 +422,15 @@ pub async fn run(env: PumpEnv) {
         let Some(mut batch) = pending.take() else {
             continue;
         };
+        // The call is timed from the moment the batch is taken up to the source's
+        // acknowledgement; what it wrote is read off the route's own counters.
+        let metered = traffic::enabled().then(|| {
+            (
+                std::time::Instant::now(),
+                env.stats.msgs.load(Ordering::Relaxed),
+                env.stats.bytes.load(Ordering::Relaxed),
+            )
+        });
 
         // The role this batch is written under; checked again before the ack.
         let Some(epoch) = leader_epoch(&env) else {
@@ -514,6 +526,20 @@ pub async fn run(env: PumpEnv) {
             }
         }
         drop(route_guard);
+        if let Some((started, msgs, bytes)) = metered {
+            for message in &batch.messages {
+                traffic_cell.record_size(message.payload.len() as u64);
+            }
+            traffic_cell.record_call(
+                env.stats.msgs.load(Ordering::Relaxed).saturating_sub(msgs),
+                env.stats
+                    .bytes
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(bytes),
+                Some(traffic::elapsed_us(started)),
+                ack_failed,
+            );
+        }
         env.stats
             .set_source_positions(driver.source_positions(&route));
         env.stats.set_cursor_reset(driver.cursor_reset(&route));

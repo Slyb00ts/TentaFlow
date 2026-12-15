@@ -157,6 +157,14 @@ impl PublishSource<'_> {
         )
     }
 
+    /// Whether a call from this source is a publish this node accepted from its
+    /// caller, as the traffic statistics count it. Records handed to a leader
+    /// (`Forwarded`) and the local half of a call that was split
+    /// (`LocalOnly`) belong to the call of the node that took it in.
+    pub(in crate::bus) fn counts_call(self) -> bool {
+        self.may_forward()
+    }
+
     /// The source of the quarantine copy a publish of this source makes into
     /// the dead-letter topic: a write of its own, made by the broker, which
     /// goes to the DLQ partition's leader whoever sent the records and is

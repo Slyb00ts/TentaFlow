@@ -7,6 +7,7 @@
 pub mod collector;
 pub mod service_stats;
 pub mod token_counter;
+pub mod traffic;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

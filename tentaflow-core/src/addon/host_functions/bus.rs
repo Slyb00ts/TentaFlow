@@ -813,7 +813,7 @@ pub fn bus_consume_next_v1(
 
     let addon_id = caller.data().addon_id.clone();
     let key = (addon_id, input.consumer_id.clone());
-    let (handle_arc, topics, in_use_flag) = {
+    let (handle_arc, topics, in_use_flag, instance_id) = {
         let map = consumers().lock();
         match map.get(&key) {
             Some(slot) => {
@@ -822,6 +822,7 @@ pub fn bus_consume_next_v1(
                     slot.handle.clone(),
                     slot.topics.clone(),
                     slot.in_use.clone(),
+                    slot.instance_id.clone(),
                 )
             }
             None => return AbiError::NotFound.as_i32(),
@@ -850,9 +851,23 @@ pub fn bus_consume_next_v1(
         .saturating_mul(CONSUME_RECORD_BYTE_ESTIMATE)
         .min(PayloadKind::BusBatch.max_bytes());
 
+    let pull_started = Instant::now();
     let fetched = tokio::task::block_in_place(|| {
         let guard = handle_arc.blocking_lock();
-        guard.fetch(max_bytes, max_wait_ms)
+        let fetched = guard.fetch(max_bytes, max_wait_ms);
+        crate::metrics::traffic::record_pull(
+            &instance_id,
+            &guard.org_id,
+            &topics.join(","),
+            &guard.group,
+            pull_started,
+            max_wait_ms > 0,
+            fetched
+                .as_ref()
+                .ok()
+                .map(|batch| batch.records.iter().map(|r| r.payload.len() as u64)),
+        );
+        fetched
     });
 
     match fetched {

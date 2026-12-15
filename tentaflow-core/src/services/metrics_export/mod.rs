@@ -166,9 +166,8 @@ pub struct ExportedMetrics {
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
     // RUNNING instance) rather than 16 flat scalar fields. `pub(crate)`,
     // not `pub` like every other field here: it carries `BusMetricsRollup`,
-    // itself deliberately `pub(crate)` (see that type's own doc - it also
-    // backs the `__bus.metrics` wire payload and isn't a stabilized public
-    // type yet). Nothing outside this crate constructs or reads
+    // itself deliberately `pub(crate)` (it isn't a stabilized public type
+    // yet). Nothing outside this crate constructs or reads
     // `ExportedMetrics` today (`format_zabbix`/`handle_request` are its only
     // consumers), so this is a compile-time-checked "not part of any public
     // API surface" note, not a behavior change.
@@ -304,11 +303,8 @@ fn sum_gates(gates: &[(String, std::sync::Arc<crate::sla::ServiceGate>)]) -> Sla
 }
 
 /// Intermediate result of `collect_bus_metrics`, before being flattened into
-/// [`ExportedMetrics`]'s `bus_*` fields. Also reused verbatim (via
-/// `pub(crate)` + `Serialize`) as the record body for the `__bus.metrics`
-/// internal topic's 1s rollup (PLAN §8.4/M4 dogfooding) - see
-/// `bus::spawn_metrics_rollup_timer`.
-#[derive(Debug, Default, serde::Serialize)]
+/// [`ExportedMetrics`]'s `bus_*` fields.
+#[derive(Debug, Default)]
 pub(crate) struct BusMetricsRollup {
     publish_msgs_total: u64,
     publish_bytes_total: u64,
@@ -334,7 +330,6 @@ pub(crate) struct BusMetricsRollup {
     /// and the bridge counts as `idle`, which is neither running nor failing.
     /// Counters are monotonic for the life of the process, also across a
     /// removed route or a deleted bridge (`bus::bridge::metrics`).
-    #[serde(flatten)]
     bridges: crate::bus::bridge::metrics::BridgeMetrics,
 }
 
@@ -368,13 +363,8 @@ pub(crate) fn collect_bus_metrics(db: &DbPool) -> Vec<(BusInstanceId, BusMetrics
         .collect()
 }
 
-/// Single-instance rollup for a caller that already holds the engine -
-/// e.g. `BusService::publish_metrics_rollup` publishing its OWN instance's
-/// snapshot onto its own `__bus.metrics` topic (plan-app-platform §3.7:
-/// "`__bus.metrics` stays a per-instance internal topic - each engine
-/// publishes its own rollup into its own instance"). Shares every byte of
-/// logic with `collect_bus_metrics` (below) via this one function, so the
-/// two never drift.
+/// Single-instance rollup for a caller that already holds the engine.
+/// `collect_bus_metrics` (below) runs it once per running instance.
 pub(crate) fn collect_instance_bus_metrics(
     db: &DbPool,
     svc: &crate::bus::BusService,
