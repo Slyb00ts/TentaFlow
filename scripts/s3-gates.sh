@@ -58,7 +58,7 @@
 #   S3_DURABILITY            strict (default) | relaxed
 #   S3_G2_BIG_MB             size of the AWS CLI multipart file (default 1024)
 #   S3_G3_ROWS               rows of the G3 base table (default 10000000)
-#   S3_G4_DURATION           warp duration per operation (default 30s)
+#   S3_G4_DURATION           warp duration per operation (default 15s)
 #   TFS3_IVY_CACHE           Maven/Ivy cache of the Spark container (default ~/.cache/tf-s3-ivy)
 #   S3_G1_SELECT             pytest -k expression for a partial G1 run (debugging;
 #                            the ratchet verdict then covers only the selected tests)

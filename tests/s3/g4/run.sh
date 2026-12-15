@@ -3,7 +3,9 @@
 # verdict on rig26): warp PUT and GET of 64 MiB objects, 32 streams, TLS,
 # against the running server. Prints METRIC lines, no RESULT.
 #   WARP_BIN        warp binary on the host (default: the pinned warp image)
-#   S3_G4_DURATION  per operation (default 30s)
+#   S3_G4_DURATION  per operation (default 15s). A PUT run keeps about
+#                   duration x throughput on the volume (45 GB at 3 GB/s)
+#                   until warp removes its objects at the end.
 set -uo pipefail
 hp="${S3_ENDPOINT#https://}"
 if [[ -n "${WARP_BIN:-}" ]]; then
@@ -17,7 +19,7 @@ for op in put get; do
     echo "NOTE g4 $op load before: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
     "${WARP[@]}" "$op" --host "$hp" --tls --insecure --access-key "$S3_MAIN_AK" --secret-key "$S3_MAIN_SK" \
         --bucket "g4-$op" --obj.size 64MiB --concurrent 32 --disable-multipart --disable-sha256-payload \
-        --duration "${S3_G4_DURATION:-30s}" --noclear "${extra[@]}" 2>&1 \
+        --duration "${S3_G4_DURATION:-15s}" "${extra[@]}" 2>&1 \
         | grep -E 'Throughput|Average|Errors|error' | head -6 | sed "s/^/METRIC g4 $op: /"
     echo "NOTE g4 $op load after: $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
 done

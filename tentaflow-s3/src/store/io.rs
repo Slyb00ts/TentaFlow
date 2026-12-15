@@ -217,13 +217,13 @@ pub(crate) async fn write_body(
                     Some(s) => {
                         let (a, b, c) = tokio::join!(send_w, send_m, s.send(batch));
                         if a.is_err() || b.is_err() || c.is_err() {
-                            return Err(Error::Internal("write pipeline stopped".into()));
+                            return Err(Error::Internal(PIPELINE_STOPPED.into()));
                         }
                     }
                     None => {
                         let (a, b) = tokio::join!(send_w, send_m);
                         if a.is_err() || b.is_err() {
-                            return Err(Error::Internal("write pipeline stopped".into()));
+                            return Err(Error::Internal(PIPELINE_STOPPED.into()));
                         }
                     }
                 }
@@ -244,8 +244,16 @@ pub(crate) async fn write_body(
         Some(t) => t.await.map_err(join_err)?,
         None => Vec::new(),
     };
-    // A body error wins over a writer error caused by the aborted stream.
-    let size = pumped?;
+    // A body error wins over a writer error caused by the aborted stream,
+    // but a stopped pipeline means the writer failed first: report its error
+    // (e.g. ENOSPC) instead of the generic one.
+    let size = match pumped {
+        Err(Error::Internal(m)) if m == PIPELINE_STOPPED => {
+            crc?;
+            return Err(Error::Internal(m));
+        }
+        other => other?,
+    };
     let mut sums = crc?;
     sums.extend(sha);
     if let Some(len) = expected_len {
@@ -255,6 +263,8 @@ pub(crate) async fn write_body(
     }
     Ok(outcome(size, md5, checksum, extra, sums))
 }
+
+const PIPELINE_STOPPED: &str = "write pipeline stopped";
 
 fn write_all_vectored(file: &mut File, parts: &[Bytes]) -> io::Result<()> {
     const MAX_IOV: usize = 512;
