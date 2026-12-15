@@ -27,6 +27,7 @@
 #   BRIDGE_PROTOCOLS=amqp BRIDGE_STAGES="chaos perf" ./scripts/bus-bridge-gates.sh   # chaos i G-A1
 #   TENTAFLOW_BRIDGE_G0_TOTAL=1000000 TENTAFLOW_BRIDGE_SOAK_SECS=3600 ...
 #   BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES="tests chaos" ./scripts/bus-bridge-gates.sh   # Kafka: integration and chaos (3-broker profile kafka3 too)
+#   BRIDGE_PROTOCOLS=postgres BRIDGE_STAGES=tests ./scripts/bus-bridge-gates.sh   # PostgreSQL client of the TB-05 journal (not in the default protocols)
 #   BRIDGE_PROTOCOLS=kafka ./scripts/bus-bridge-gates.sh                 # Kafka only (tests, chaos, perf G-K1)
 #   TENTAFLOW_BRIDGE_PERF_ONLY=k1out,k1in BRIDGE_PROTOCOLS=kafka BRIDGE_STAGES=perf ...   # G-K1 only (5 repeats, N=800000 by default)
 #   TENTAFLOW_BRIDGE_PERF_CPUS=0-1 ...   # G-K1 on a shared host: the bench pins itself (both arms) to these CPUs;
@@ -202,6 +203,11 @@ fi
 if [[ " $BRIDGE_PROTOCOLS " == *" amqp "* ]]; then
     COMPOSE+=(--profile amqp)
 fi
+# PostgreSQL (TB-05 journal) only when asked for by name: it is not one of the
+# default protocols.
+if [[ " $BRIDGE_PROTOCOLS " == *" postgres "* ]]; then
+    COMPOSE+=(--profile postgres)
+fi
 # Kafka likewise: one KRaft node for the tests and the perf gate, and the
 # three-broker cluster only when the chaos stage runs.
 if [[ " $BRIDGE_PROTOCOLS " == *" kafka "* ]]; then
@@ -226,7 +232,7 @@ log "starting the brokers (docker compose up --wait)"
 if ! "${COMPOSE[@]}" up --wait -d >"$LOG_DIR/compose-up.log" 2>&1; then
     record "bridge: docker compose up --wait" FAIL
     tail -n 30 "$LOG_DIR/compose-up.log" | sed 's/^/    /'
-    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx tf-bridge-kafka \
+    for c in tf-bridge-mosquitto tf-bridge-rabbitmq tf-bridge-toxiproxy tf-bridge-emqx tf-bridge-pg-server tf-bridge-kafka \
         tf-bridge-kafka3-c1 tf-bridge-kafka3-b1; do
         docker logs "$c" 2>&1 | tail -n 10 | sed "s/^/    $c: /"
     done
@@ -406,6 +412,32 @@ kafka_env() {
     export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
 }
 
+# PostgreSQL: the client tests of the journal (tests/bus_bridge_pg.rs). Only
+# the `tests` stage exists; chaos and perf come with the journal bridge (D2).
+stage_postgres() {
+    export TENTAFLOW_BRIDGE_TEST_PG_ADDR="127.0.0.1:${BRIDGE_PORT_PG:-19432}"
+    export TENTAFLOW_BRIDGE_TEST_PG_HOST="localhost"
+    export TENTAFLOW_BRIDGE_TEST_CERT_DIR="$CERT_DIR"
+    for stage in $BRIDGE_STAGES; do
+        case "$stage" in
+            tests)
+                run_stage "bridge: postgres integration (bus_bridge_pg)" 1 \
+                    cargo test -p tentaflow-core "${CARGO_PROFILE_FLAG[@]}" --test bus_bridge_pg \
+                    -- --ignored --test-threads=4 --nocapture
+                check_scenarios "bridge: postgres integration" \
+                    "$LOG_DIR/bridge__postgres_integration__bus_bridge_pg_.log" \
+                    "$ROOT/tentaflow-core/tests/bus_bridge_pg.rs" 0
+                ;;
+            chaos | perf)
+                record "bridge: postgres $stage (not written yet: D2)" BLOCKED
+                ;;
+            *)
+                record "bridge: unknown stage '$stage'" FAIL
+                ;;
+        esac
+    done
+}
+
 # A Kafka stage whose test target (or bench part) is not written yet is BLOCKED:
 # nothing was measured, and it is not a failure of the broker stack.
 kafka_target_missing() {
@@ -475,6 +507,7 @@ for protocol in $BRIDGE_PROTOCOLS; do
         mqtt) stage_mqtt ;;
         amqp) stage_amqp ;;
         kafka) stage_kafka ;;
+        postgres) stage_postgres ;;
         *)
             record "bridge: $protocol (no driver yet)" BLOCKED
             ;;
