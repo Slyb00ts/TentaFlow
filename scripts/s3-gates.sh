@@ -258,7 +258,8 @@ start_devserver() {
     RUST_LOG="${RUST_LOG:-info}" "$bin" --volume "$vol" \
         --bind "$S3_HOST:$S3_PORT" --plain-bind "$S3_HOST:$S3_PLAIN_PORT" \
         --tls-cert "$TFS3_WORK/certs/server.pem" --tls-key "$TFS3_WORK/certs/server.key" \
-        --durability "$S3_DURABILITY" "${keys[@]}" >"$LOG_DIR/server.log" 2>&1 &
+        --durability "$S3_DURABILITY" "${keys[@]}" --bucket-quota g5-quota=1048576 \
+        >"$LOG_DIR/server.log" 2>&1 &
     SERVER_PID=$!
     export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"
     export S3_ENDPOINT_PLAIN="http://$S3_HOST:$S3_PLAIN_PORT"

@@ -63,6 +63,7 @@ fn put(data: &[u8]) -> PutParams {
         cond: WriteCond::None,
         lock: Default::default(),
         tags: Vec::new(),
+        actor: None,
     }
 }
 
@@ -353,14 +354,14 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
         (
             CompleteChecks {
                 checksum_type: Some(checksum::ChecksumType::Composite),
-                object_size: None,
+                ..Default::default()
             },
             "checksum type",
         ),
         (
             CompleteChecks {
-                checksum_type: None,
                 object_size: Some(whole.len() as u64 + 1),
+                ..Default::default()
             },
             "object size",
         ),
@@ -944,5 +945,236 @@ async fn compliance_retention_needs_an_archive_bucket() {
     )
     .await
     .unwrap();
+    e.close();
+}
+
+// ------------------------------------------------------------------ S3-5
+
+fn open_quota(dir: &Path, bytes: u64) -> Arc<Engine> {
+    let platform = StaticPlatform::new(
+        [("ak".to_string(), "sk".to_string())],
+        Some(dir.join("registry.json")),
+    )
+    .unwrap()
+    .with_bucket_quota(
+        "b",
+        super::quota::QuotaLimits {
+            bytes: Some(bytes),
+            objects: None,
+        },
+    );
+    let mut cfg = EngineConfig::new(dir.join("vol"));
+    cfg.min_part_size = 1;
+    Engine::open(cfg, Arc::new(platform)).unwrap()
+}
+
+/// Plan §11: concurrent writes never overshoot a quota (reservations), and
+/// the quota counts noncurrent versions and the parts of incomplete uploads.
+#[tokio::test]
+async fn quota_holds_under_concurrent_writes_with_versions_and_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open_quota(dir.path(), 8 * 1024);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    let data = pattern(1024, 7);
+    let puts = (0..16).map(|_| e.put_object("b", "k", body(&data), put(&data)));
+    let res = futures::future::join_all(puts).await;
+    let ok: Vec<_> = res.iter().filter_map(|r| r.as_ref().ok()).collect();
+    let refused = res
+        .iter()
+        .filter(|r| matches!(r, Err(Error::QuotaExceeded(_))))
+        .count();
+    assert_eq!((ok.len(), refused), (8, 8), "{res:?}");
+    assert_eq!(e.bucket_usage("b").await.unwrap(), (8 * 1024, 8));
+
+    // Removing a version frees its bytes; a part of an open upload takes them.
+    let v = ok[0].version_id.clone().unwrap();
+    e.delete_object("b", "k", Some(v), false, None)
+        .await
+        .unwrap();
+    let up = e
+        .create_multipart(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let part = |n: u32| {
+        e.upload_part(
+            "b",
+            "m",
+            &up,
+            n,
+            body(&data),
+            Some(1024),
+            None,
+            ChecksumRequest::default(),
+        )
+    };
+    part(1).await.unwrap();
+    assert!(matches!(part(2).await, Err(Error::QuotaExceeded(_))));
+    e.abort_multipart("b", "m", &up).await.unwrap();
+    assert_eq!(e.bucket_usage("b").await.unwrap(), (7 * 1024, 7));
+    e.close();
+}
+
+/// Plan §11: the lifecycle goes through the lock check like every delete.
+/// Due versions under GOVERNANCE retention or legal hold stay; the rest of
+/// the rule's scope goes (current versions get a delete marker, noncurrent
+/// ones and lone markers are removed); keys outside the prefix stay.
+#[tokio::test]
+async fn lifecycle_expires_due_versions_but_keeps_locked_ones() {
+    use super::lifecycle::{Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), true).await.unwrap();
+    let gov = locked(b"g", Some(LockMode::Governance), false);
+    e.put_object("b", "a/gov", body(b"g"), gov).await.unwrap();
+    e.put_object("b", "a/hold", body(b"h"), locked(b"h", None, true))
+        .await
+        .unwrap();
+    e.put_object("b", "a/free", body(b"f"), put(b"f"))
+        .await
+        .unwrap();
+    e.put_object("b", "z/other", body(b"o"), put(b"o"))
+        .await
+        .unwrap();
+    let rule = |id: &str| LifecycleRule {
+        id: id.into(),
+        enabled: true,
+        prefix: Some("a/".into()),
+        filter: None,
+        expiration: None,
+        noncurrent: None,
+        abort_mpu_days: None,
+    };
+    let lc = LifecycleConfig {
+        rules: vec![
+            LifecycleRule {
+                expiration: Some(Expiration {
+                    days: Some(1),
+                    date_ms: None,
+                    expired_object_delete_marker: None,
+                }),
+                noncurrent: Some(NoncurrentExpiration {
+                    days: 1,
+                    newer_versions: None,
+                }),
+                ..rule("expire")
+            },
+            LifecycleRule {
+                expiration: Some(Expiration {
+                    days: None,
+                    date_ms: None,
+                    expired_object_delete_marker: Some(true),
+                }),
+                ..rule("markers")
+            },
+        ],
+    };
+    e.put_bucket_lifecycle("b", Some(lc), None).await.unwrap();
+    // Before the due date nothing happens.
+    assert!(e.apply_lifecycle("b", now_ms()).await.unwrap().is_empty());
+
+    let r = e.apply_lifecycle("b", now_ms() + 3 * DAY_MS).await.unwrap();
+    assert_eq!(
+        (r.expired, r.noncurrent, r.markers, r.kept_locked),
+        (3, 1, 1, 2),
+        "{r:?}"
+    );
+    let mut left: Vec<(String, bool)> = list_all_versions(&e)
+        .await
+        .into_iter()
+        .map(|(k, _, marker)| (k, marker))
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            ("a/gov".to_string(), false),
+            ("a/gov".to_string(), true),
+            ("a/hold".to_string(), false),
+            ("a/hold".to_string(), true),
+            ("z/other".to_string(), false),
+        ]
+    );
+    e.close();
+}
+
+/// Object events land in the bucket's outbox in the transaction of the
+/// change, filtered by kind and prefix, and stay until acknowledged.
+#[tokio::test]
+async fn object_events_wait_in_the_outbox_until_acknowledged() {
+    use super::events::{EventsConfig, CREATED_PUT, REMOVED_DELETE};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let cfg = EventsConfig {
+        created: true,
+        removed: true,
+        prefix: Some("logs/".into()),
+        suffix: None,
+        target: serde_json::Value::Null,
+    };
+    e.put_bucket_events("b", Some(cfg), None).await.unwrap();
+    let p = PutParams {
+        actor: Some("user:u1".into()),
+        ..put(b"x")
+    };
+    e.put_object("b", "logs/a", body(b"x"), p).await.unwrap();
+    e.put_object("b", "other/b", body(b"y"), put(b"y"))
+        .await
+        .unwrap();
+    e.delete_object("b", "logs/a", None, false, Some(&owner()))
+        .await
+        .unwrap();
+    let ev = e.pending_events("b", 10).await.unwrap();
+    let kinds: Vec<(&str, &str, Option<&str>)> = ev
+        .iter()
+        .map(|x| (x.kind.as_str(), x.key.as_str(), x.actor.as_deref()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (CREATED_PUT, "logs/a", Some("user:u1")),
+            (REMOVED_DELETE, "logs/a", Some("owner")),
+        ]
+    );
+    e.ack_events("b", ev[0].seq).await.unwrap();
+    assert_eq!(e.pending_event_count("b").await.unwrap(), 1);
+    // Turning the events off drops what was not delivered.
+    e.put_bucket_events("b", None, None).await.unwrap();
+    assert_eq!(e.pending_event_count("b").await.unwrap(), 0);
+    e.close();
+}
+
+/// Plan §6.8: a quiesce waits for writes in flight, holds new ones until it
+/// ends and leaves every bucket database checkpointed (empty WAL).
+#[tokio::test]
+async fn quiesce_pauses_writes_and_checkpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_object("b", "k", body(b"1"), put(b"1")).await.unwrap();
+    let guard = e.quiesce(Duration::from_secs(5)).await.unwrap();
+    let wal = e
+        .volume()
+        .meta_dir()
+        .join(format!("{}.db-wal", rec.bucket_id));
+    assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
+    let e2 = e.clone();
+    let write = tokio::spawn(async move { e2.put_object("b", "k", body(b"2"), put(b"2")).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!write.is_finished(), "a write went through a quiesce");
+    drop(guard);
+    write.await.unwrap().unwrap();
+    assert_eq!(read_all(&e, "b", "k").await, b"2");
     e.close();
 }

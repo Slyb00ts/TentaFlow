@@ -11,8 +11,6 @@ marker fails_without_logging_rollover as bucket_logging
 marker cloud_transition        storage class transitions, plan section 16
 marker cloud_restore           Glacier restore, plan section 16
 marker target_by_bucket        cloud transition targets, plan section 16
-marker lifecycle               S3-5
-marker lifecycle_expiration    S3-5
 marker lifecycle_transition    plan section 16 (transitions)
 marker encryption              S3-6 (SSE-C)
 marker sse_s3                  S3-6
