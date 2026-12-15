@@ -4497,6 +4497,7 @@
       "tentanas_keystore": "ZFS-Dataset-Verschlüsselungsschlüssel auf diesem Knoten (bleiben: die Datasets überstehen die Deinstallation)",
       "tentaquant_data_dir": "Datenverzeichnis des Labors (tentaquant.db: Projekte, Notizbücher, Läufe - und der Inhaltsspeicher files/)",
       "tentabus_data_dir": "Instanzdatenverzeichnis: log/ (Themen, Partitionen und Segmente) sowie tentabus.db (Konsumentengruppen: {groups} {groups|Konsumentengruppe|Konsumentengruppen}, Pausenstatus). Kernzeilen werden separat in der Plattformdatenbank geführt: {topics} {topics|Thema|Themen}, {assignments} {assignments|Partitionszuweisung|Partitionszuweisungen}, {field_policies} {field_policies|Feldrichtlinie|Feldrichtlinien}, {schema_subjects} {schema_subjects|Schema-Subjekt|Schema-Subjekte}, {schema_versions} {schema_versions|Schemaversion|Schemaversionen}, {acl_rows} {acl_rows|Themen-ACL-Zeile|Themen-ACL-Zeilen}, {org_quotas} {org_quotas|Organisationskontingent|Organisationskontingente}.",
+      "s3_volume": "S3-Volume mit den Objekten dieser Instanz. Es bleibt erhalten; entfernen Sie es von Hand, wenn die Daten nicht mehr benötigt werden.",
       "tentanas_elastic_arrays": "{n} Elastic-{n|Array|Arrays} unter Aufsicht von TentaNas - zuerst auflösen oder verschieben",
       "tentanas_smb_config_plain": "App-eigene SMB-Freigabeabschnitte in der Samba-Konfiguration (Include-Zeile in smb.conf)",
       "tentanas_nfs_exports_plain": "App-eigene NFS-Exporte (die freigegebenen Daten bleiben unberührt)",

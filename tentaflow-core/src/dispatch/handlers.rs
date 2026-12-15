@@ -1353,13 +1353,18 @@ fn validate_scope_resource(
             | "ml_studio_export"
             | "topic"
             | crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE
+            | S3_BUCKET_RESOURCE_TYPE
     ) {
         return Err(ProtocolError::bad_request(
-            "resource_type must be 'model', 'flow', 'alias', 'model_bundle', 'ml_studio_export', 'topic' or 'bus_schema_registry'",
+            "resource_type must be 'model', 'flow', 'alias', 'model_bundle', 'ml_studio_export', 'topic', 'bus_schema_registry' or 's3_bucket'",
         ));
     }
     if resource_id.is_empty() {
         return Err(ProtocolError::bad_request("resource_id is empty"));
+    }
+    if resource_type == S3_BUCKET_RESOURCE_TYPE {
+        parse_s3_bucket_scope_id(resource_id)?;
+        return s3_bucket_scope_action(action);
     }
     if resource_type == crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
         let action = bus_schema_scope_action(action)?;
@@ -1428,6 +1433,10 @@ fn clear_scope_action(
             other => topic_scope_action(other).map(Some),
         };
     }
+    if resource_type == S3_BUCKET_RESOURCE_TYPE {
+        parse_s3_bucket_scope_id(resource_id)?;
+        return s3_bucket_scope_action(action).map(Some);
+    }
     if resource_type != crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
         validate_scope_resource(db, resource_type, resource_id, action)?;
         return Ok(None);
@@ -1435,6 +1444,42 @@ fn clear_scope_action(
     let action = bus_schema_scope_action(action)?;
     parse_bus_schema_scope_id(resource_id)?;
     Ok(Some(action))
+}
+
+/// Bucket ACL rows of the "Magazyn danych" app (LH01 §6.2): `resource_id` is
+/// `<instance id>|<bucket>`. Kept here rather than in `crate::s3`, which is not
+/// compiled on mobile, while the scope API is.
+pub(crate) const S3_BUCKET_RESOURCE_TYPE: &str = "s3_bucket";
+
+/// A bucket grant is per action; `'*'` would grant all three at once.
+fn s3_bucket_scope_action(action: Option<&str>) -> Result<&'static str, ProtocolError> {
+    match action {
+        Some("read") => Ok("read"),
+        Some("write") => Ok("write"),
+        Some("admin") => Ok("admin"),
+        _ => Err(ProtocolError::bad_request(
+            "s3_bucket scopes need action 'read', 'write' or 'admin'",
+        )),
+    }
+}
+
+/// Shape of an `s3_bucket` scope id. Whether the bucket exists is not checked:
+/// a grant must stay revocable after its bucket is gone, and a bucket deleted
+/// later takes its rows with it.
+fn parse_s3_bucket_scope_id(resource_id: &str) -> Result<(&str, &str), ProtocolError> {
+    match resource_id.split_once('|') {
+        Some((instance, bucket))
+            if instance.starts_with("s3-")
+                && !bucket.is_empty()
+                && !bucket.contains('|')
+                && bucket.len() <= 63 =>
+        {
+            Ok((instance, bucket))
+        }
+        _ => Err(ProtocolError::bad_request(
+            "s3_bucket resource_id must be '<instance id>|<bucket>'",
+        )),
+    }
 }
 
 /// A key reads or writes a topic's messages; `admin` is never a key's, and

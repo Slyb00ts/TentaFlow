@@ -1,0 +1,437 @@
+// =============================================================================
+// File: s3/mod.rs - "Magazyn danych", the S3 object storage native app
+//       (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 5.1, wave S3-2).
+//
+//       An instance runs on the nodes that have per-node settings for it
+//       (`addon_config` key `__s3_node/<node id>`: volume, listeners, region,
+//       TLS, durability). On such a node, enabling the instance opens the
+//       engine on the volume, starts the TLS listener (and the optional plain
+//       HTTP one), the orphan sweeper and the access log writer; disabling it
+//       stops them. Buckets and keys live in `tentaflow.db`
+//       (`db/repository/s3.rs`).
+// =============================================================================
+
+pub mod access_log;
+pub mod keys;
+pub mod native;
+pub mod platform;
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use parking_lot::Mutex;
+use tentaflow_protocol::s3::S3NodeSettings;
+use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
+use tentaflow_s3::store::volume::Durability;
+use tentaflow_s3::store::{Engine, EngineConfig};
+
+use crate::db::repository::{self, s3 as repo};
+use crate::db::DbPool;
+
+pub use crate::db::repository::s3::S3_PACKAGE_ID as PACKAGE_ID;
+
+/// Orphans (temporary files, data without metadata) older than this are
+/// removed by the sweeper (plan §5.3).
+const SWEEP_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
+const SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
+
+pub fn local_node_id() -> String {
+    crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string())
+}
+
+fn settings_key(node_id: &str) -> String {
+    format!("{}{node_id}", repo::S3_NODE_SETTINGS_PREFIX)
+}
+
+/// Defaults for a node that has no settings yet.
+pub fn default_settings(volume_path: String) -> S3NodeSettings {
+    S3NodeSettings {
+        volume_path,
+        bind: "0.0.0.0:9000".into(),
+        plain_bind: None,
+        region: "us-east-1".into(),
+        tls_cert_path: None,
+        tls_key_path: None,
+        durability: "strict".into(),
+        access_log_retention_days: access_log::DEFAULT_RETENTION_DAYS,
+    }
+}
+
+pub fn validate_settings(s: &S3NodeSettings) -> Result<()> {
+    if s.volume_path.is_empty() || !Path::new(&s.volume_path).is_absolute() {
+        bail!("volume_path must be an absolute path");
+    }
+    s.bind
+        .parse::<SocketAddr>()
+        .map_err(|_| anyhow!("bind must be ip:port"))?;
+    if let Some(p) = &s.plain_bind {
+        let plain = p
+            .parse::<SocketAddr>()
+            .map_err(|_| anyhow!("plain_bind must be ip:port"))?;
+        if p == &s.bind || plain.port() == s.bind.parse::<SocketAddr>()?.port() {
+            bail!("plain_bind must use another port than bind");
+        }
+    }
+    if s.region.is_empty()
+        || s.region.len() > 32
+        || !s
+            .region
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        bail!("region must be 1-32 characters [A-Za-z0-9-]");
+    }
+    if !matches!(s.durability.as_str(), "strict" | "relaxed") {
+        bail!("durability must be strict or relaxed");
+    }
+    let empty = |p: &Option<String>| p.as_deref().is_none_or(str::is_empty);
+    if empty(&s.tls_cert_path) != empty(&s.tls_key_path) {
+        bail!("tls_cert_path and tls_key_path go together");
+    }
+    if !(1..=3650).contains(&s.access_log_retention_days) {
+        bail!("access_log_retention_days must be 1-3650");
+    }
+    Ok(())
+}
+
+/// This instance's settings for `node_id`; `None` = the node does not host it.
+pub fn node_settings(
+    db: &DbPool,
+    instance_id: &str,
+    node_id: &str,
+) -> Result<Option<S3NodeSettings>> {
+    let key = settings_key(node_id);
+    let rows = repository::list_addon_config_prefixed(db, instance_id, &key)?;
+    let Some((_, value, _)) = rows
+        .into_iter()
+        .find(|(rest, _, _)| rest.is_empty() || rest == &key)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        serde_json::from_str(&value).context("stored S3 node settings")?,
+    ))
+}
+
+/// Stores settings (replicated with the instance) and audits the change.
+pub fn set_node_settings(
+    db: &DbPool,
+    instance_id: &str,
+    node_id: &str,
+    settings: &S3NodeSettings,
+    actor_user_id: &str,
+) -> Result<()> {
+    validate_settings(settings)?;
+    for (other, run) in all_running() {
+        if other != instance_id
+            && (run.settings.bind == settings.bind
+                || run.settings.plain_bind.is_some()
+                    && run.settings.plain_bind == settings.plain_bind)
+        {
+            bail!("instance {other} already listens on that address");
+        }
+    }
+    let value = serde_json::to_string(settings)?;
+    repository::upsert_addon_config_value(
+        db,
+        instance_id,
+        &settings_key(node_id),
+        &value,
+        false,
+        Some(actor_user_id),
+    )?;
+    repository::log_audit(
+        db,
+        Some(actor_user_id),
+        Some(instance_id),
+        "s3.instance.settings",
+        Some(&format!("s3_instance:{instance_id}")),
+        Some(&format!("node={node_id} settings={value}")),
+        None,
+        Some(node_id),
+    )?;
+    Ok(())
+}
+
+/// An instance serving on this node.
+pub struct Running {
+    pub settings: S3NodeSettings,
+    pub engine: Arc<Engine>,
+    pub platform: Arc<platform::CorePlatform>,
+    pub log: Arc<access_log::AccessLog>,
+    pub endpoint: String,
+    pub plain_endpoint: Option<String>,
+    shutdown: tokio::sync::watch::Sender<bool>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// One message per listener task when it has returned (connections
+    /// drained, port released).
+    listeners_done: Mutex<std::sync::mpsc::Receiver<()>>,
+    listeners: usize,
+}
+
+/// How long a stop waits for the listeners to drain their connections
+/// (`ServerOptions::shutdown_grace` plus slack) before cutting them.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+
+static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Running>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static LAST_ERROR: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Serializes starts and stops (the enable hook can run from a reconcile and
+/// a dashboard toggle at once).
+static LIFECYCLE: Mutex<()> = Mutex::new(());
+
+pub fn running(instance_id: &str) -> Option<Arc<Running>> {
+    RUNNING.lock().get(instance_id).cloned()
+}
+
+pub fn all_running() -> Vec<(String, Arc<Running>)> {
+    RUNNING
+        .lock()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+pub fn last_error(instance_id: &str) -> Option<String> {
+    LAST_ERROR.lock().get(instance_id).cloned()
+}
+
+/// The 32-byte key sealing listing continuation tokens, kept in the instance
+/// data dir (node-local; the cluster mode of S3-8 shares it).
+fn token_key(data_dir: &Path) -> Result<[u8; 32]> {
+    let path = data_dir.join("token.key");
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
+            return Ok(key);
+        }
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| anyhow!("random: {e}"))?;
+    std::fs::create_dir_all(data_dir)?;
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&key)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(key)
+}
+
+/// PEM pair of the listener: the configured one, or this node's own
+/// per-installation certificate (`api/tls_identity.rs`).
+fn tls_paths(settings: &S3NodeSettings) -> Result<(PathBuf, PathBuf)> {
+    match (&settings.tls_cert_path, &settings.tls_key_path) {
+        (Some(c), Some(k)) if !c.is_empty() && !k.is_empty() => {
+            Ok((PathBuf::from(c), PathBuf::from(k)))
+        }
+        _ => {
+            let dir = crate::paths::tls_dir();
+            crate::api::tls_identity::load_or_generate(
+                &dir,
+                &crate::mesh::node_info_collector::local_hostname(),
+                &[],
+            )?;
+            Ok((dir.join("cert.pem"), dir.join("key.pem")))
+        }
+    }
+}
+
+fn permission_checker(db: &DbPool) -> Arc<crate::addon::permissions::PermissionChecker> {
+    crate::addon::permissions::global_permission_checker().unwrap_or_else(|| {
+        let checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
+            db.clone(),
+        ));
+        checker.refresh_all();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            checker.start_background_refresh();
+        }
+        checker
+    })
+}
+
+/// Starts the instance on this node, or restarts it when its settings
+/// changed. `Ok(false)` = this node does not host the instance (no settings).
+pub fn start(db: &DbPool, instance_id: &str, data_dir: &Path) -> Result<bool> {
+    let _guard = LIFECYCLE.lock();
+    let node_id = local_node_id();
+    let Some(settings) = node_settings(db, instance_id, &node_id)? else {
+        stop_locked(instance_id);
+        LAST_ERROR.lock().remove(instance_id);
+        return Ok(false);
+    };
+    if running(instance_id).is_some_and(|r| r.settings == settings) {
+        return Ok(true);
+    }
+    stop_locked(instance_id);
+    match start_locked(db, instance_id, data_dir, &node_id, settings) {
+        Ok(run) => {
+            tracing::info!(
+                "s3 instance {instance_id}: serving {} (plain: {})",
+                run.endpoint,
+                run.plain_endpoint.as_deref().unwrap_or("off")
+            );
+            RUNNING
+                .lock()
+                .insert(instance_id.to_string(), Arc::new(run));
+            LAST_ERROR.lock().remove(instance_id);
+            Ok(true)
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            tracing::error!("s3 instance {instance_id}: not started: {msg}");
+            LAST_ERROR.lock().insert(instance_id.to_string(), msg);
+            Err(e)
+        }
+    }
+}
+
+fn start_locked(
+    db: &DbPool,
+    instance_id: &str,
+    data_dir: &Path,
+    node_id: &str,
+    settings: S3NodeSettings,
+) -> Result<Running> {
+    validate_settings(&settings)?;
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| anyhow!("no tokio runtime to run the listeners on"))?;
+    let token_key = token_key(data_dir)?;
+    let log = access_log::AccessLog::open(
+        &data_dir.join("access_log.db"),
+        node_id.to_string(),
+        settings.access_log_retention_days,
+    )?;
+    let cipher = crate::addon::native_apps::global_settings_cipher();
+    if cipher.is_none() {
+        tracing::warn!("s3 instance {instance_id}: no settings cipher, every key is refused");
+    }
+    let platform = Arc::new(platform::CorePlatform::new(
+        db.clone(),
+        instance_id.to_string(),
+        node_id.to_string(),
+        cipher,
+        permission_checker(db),
+        Arc::new(platform::project_membership),
+        token_key,
+        Some(log.clone()),
+    ));
+    let mut cfg = EngineConfig::new(&settings.volume_path);
+    cfg.durability = match settings.durability.as_str() {
+        "relaxed" => Durability::Relaxed,
+        _ => Durability::Strict,
+    };
+    cfg.region = settings.region.clone();
+    cfg.ids = Some((instance_id.to_string(), node_id.to_string()));
+    let engine = Engine::open(cfg, platform.clone())
+        .with_context(|| format!("volume {}", settings.volume_path))?;
+    let (cert, key) = tls_paths(&settings)?;
+    let tls = server::tls_config(&cert, &key, TlsProvider::Ring)?;
+
+    let bind = |addr: &str| -> Result<tokio::net::TcpListener> {
+        let std = std::net::TcpListener::bind(addr).with_context(|| format!("bind {addr}"))?;
+        std.set_nonblocking(true)?;
+        let _enter = handle.enter();
+        Ok(tokio::net::TcpListener::from_std(std)?)
+    };
+    let tls_listener = bind(&settings.bind)?;
+    let plain_listener = settings.plain_bind.as_deref().map(bind).transpose()?;
+
+    let (shutdown, rx) = tokio::sync::watch::channel(false);
+    let (done_tx, listeners_done) = std::sync::mpsc::channel::<()>();
+    let service = tentaflow_s3::service::s3_service(engine.clone());
+    let as_platform: Arc<dyn tentaflow_s3::Platform> = platform.clone();
+    let mut tasks = Vec::new();
+    let endpoint = format!("https://{}", settings.bind);
+    {
+        let (svc, p, rx) = (service.clone(), as_platform.clone(), rx.clone());
+        let id = instance_id.to_string();
+        let done = done_tx.clone();
+        tasks.push(handle.spawn(async move {
+            let opts = ServerOptions {
+                tls: Some(tls),
+                ..ServerOptions::default()
+            };
+            if let Err(e) = server::serve(tls_listener, svc, p, opts, rx).await {
+                tracing::error!("s3 instance {id}: TLS listener stopped: {e}");
+            }
+            let _ = done.send(());
+        }));
+    }
+    let plain_endpoint = settings.plain_bind.as_ref().map(|b| format!("http://{b}"));
+    if let Some(listener) = plain_listener {
+        let (svc, p, rx) = (service, as_platform, rx);
+        let id = instance_id.to_string();
+        let done = done_tx.clone();
+        tasks.push(handle.spawn(async move {
+            if let Err(e) = server::serve(listener, svc, p, ServerOptions::default(), rx).await {
+                tracing::error!("s3 instance {id}: plain listener stopped: {e}");
+            }
+            let _ = done.send(());
+        }));
+    }
+    let listeners = tasks.len();
+    {
+        let _enter = handle.enter();
+        tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
+    }
+    Ok(Running {
+        settings,
+        engine,
+        platform,
+        log,
+        endpoint,
+        plain_endpoint,
+        shutdown,
+        tasks: Mutex::new(tasks),
+        listeners_done: Mutex::new(listeners_done),
+        listeners,
+    })
+}
+
+/// Stops the instance on this node (no-op when it is not running).
+pub fn stop(instance_id: &str) {
+    let _guard = LIFECYCLE.lock();
+    stop_locked(instance_id);
+}
+
+fn stop_locked(instance_id: &str) {
+    let Some(run) = RUNNING.lock().remove(instance_id) else {
+        return;
+    };
+    // Listeners stop accepting, release their ports and let the requests in
+    // flight finish; only then the engine and the log close, so no request
+    // of a stopped instance runs on a closed log or a closed engine, and a
+    // restart can bind the same port.
+    let _ = run.shutdown.send(true);
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    {
+        let done = run.listeners_done.lock();
+        for _ in 0..run.listeners {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if done.recv_timeout(left).is_err() {
+                tracing::warn!("s3 instance {instance_id}: listeners did not drain in time");
+                break;
+            }
+        }
+    }
+    for t in run.tasks.lock().drain(..) {
+        t.abort();
+    }
+    run.engine.close();
+    run.log.close();
+    tracing::info!("s3 instance {instance_id}: stopped");
+}

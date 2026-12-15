@@ -1,0 +1,919 @@
+// =============================================================================
+// File: s3/platform.rs - `tentaflow_s3::Platform` for one instance on this
+//       node: access keys and their secrets, the authorizer (plan LH-01 §7.3,
+//       without bucket policies, which come in S3-6), the bucket registry in
+//       `tentaflow.db`, the access log and the instance's counters.
+//
+//       Authorization order, every layer must allow:
+//         1. key active and not expired, its owner active (user account,
+//            project membership, service API key), instance running here;
+//         2. key scope (`scope_json`): actions, buckets, `bucket/prefix`;
+//         3. user, project and console keys: the instance matrix
+//            `s3.read` / `s3.write` / `s3.admin` (site admins pass it);
+//         4. the bucket: its owner may do everything, anyone else needs a
+//            bucket ACL row (`resource_permissions`, type `s3_bucket`,
+//            user > group, deny wins, default deny). Site admins get no data
+//            access of their own.
+// =============================================================================
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use parking_lot::Mutex;
+use tentaflow_protocol::s3::S3KeyScope;
+use tentaflow_s3::{AccessRecord, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal};
+
+use crate::addon::permissions::{PermissionChecker, PermissionResult};
+use crate::auth::actor::ActorKind;
+use crate::db::repository::{self, s3 as repo};
+use crate::db::DbPool;
+
+use super::access_log::AccessLog;
+
+/// A cached key is re-read after this long even without a change seen here,
+/// so a change no generation bump announces (a user account disabled, a
+/// membership removed in Projekty) takes effect within it.
+const KEY_CACHE_TTL: Duration = Duration::from_secs(15);
+
+/// `last_used_at` is written at most this often per key.
+const TOUCH_EVERY_MS: i64 = 60_000;
+
+/// In-flight requests one key may have (plan §7.2).
+pub const MAX_REQUESTS_PER_KEY: usize = 256;
+
+/// Project membership of a user: `None` = not a member (or no longer),
+/// `Some(None)` = member without an end, `Some(Some(ms))` = member until `ms`.
+pub type MembershipFn = dyn Fn(&str, &str) -> anyhow::Result<Option<Option<i64>>> + Send + Sync;
+
+/// Membership read from Projekty (`project_members`).
+pub fn project_membership(project_id: &str, user_id: &str) -> anyhow::Result<Option<Option<i64>>> {
+    let Some(m) = crate::project_studio::repository::member_access(project_id, user_id)? else {
+        return Ok(None);
+    };
+    if !m.is_active() {
+        return Ok(None);
+    }
+    Ok(Some(m.expires_at.as_deref().and_then(|e| {
+        chrono::DateTime::parse_from_rfc3339(e)
+            .ok()
+            .map(|t| t.timestamp_millis())
+    })))
+}
+
+/// Counters of one instance on this node (`tentaflow_s3_*`).
+#[derive(Default)]
+pub struct InstanceMetrics {
+    pub requests: AtomicU64,
+    pub errors_4xx: AtomicU64,
+    pub errors_5xx: AtomicU64,
+    pub denied: AtomicU64,
+    pub bytes_in: AtomicU64,
+    pub bytes_out: AtomicU64,
+    pub duration_us: AtomicU64,
+}
+
+struct CachedKey {
+    entry: KeyEntry,
+    row: repo::DbS3AccessKey,
+    scope: S3KeyScope,
+    generation: u64,
+    loaded: Instant,
+    /// The earliest of the key's and the membership's end.
+    valid_until_ms: Option<i64>,
+}
+
+pub struct CorePlatform {
+    db: DbPool,
+    instance_id: String,
+    node_id: String,
+    cipher: Option<Arc<crate::crypto::SettingsCipher>>,
+    checker: Arc<PermissionChecker>,
+    membership: Arc<MembershipFn>,
+    cache: Mutex<HashMap<String, CachedKey>>,
+    touched: Mutex<HashMap<String, i64>>,
+    token_key: [u8; 32],
+    log: Option<Arc<AccessLog>>,
+    pub metrics: Arc<InstanceMetrics>,
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// The action an S3 operation needs (plan §7.3): `read` = Get/Head/List,
+/// `write` = object writes and multipart, `admin` = everything else (bucket
+/// configuration, creating and deleting buckets).
+pub fn op_action(op: &str) -> &'static str {
+    const WRITE: &[&str] = &[
+        "PutObject",
+        "DeleteObject",
+        "DeleteObjects",
+        "CopyObject",
+        "CreateMultipartUpload",
+        "UploadPart",
+        "UploadPartCopy",
+        "CompleteMultipartUpload",
+        "AbortMultipartUpload",
+        "PutObjectTagging",
+        "DeleteObjectTagging",
+        "PutObjectAcl",
+        "PutObjectRetention",
+        "PutObjectLegalHold",
+        "RestoreObject",
+    ];
+    if WRITE.contains(&op) {
+        "write"
+    } else if op.starts_with("Get") || op.starts_with("Head") || op.starts_with("List") {
+        "read"
+    } else {
+        "admin"
+    }
+}
+
+fn is_listing(op: &str) -> bool {
+    matches!(
+        op,
+        "ListObjects" | "ListObjectsV2" | "ListObjectVersions" | "ListMultipartUploads"
+    )
+}
+
+fn denied(msg: &str) -> tentaflow_s3::Error {
+    tentaflow_s3::Error::AccessDenied(msg.to_string())
+}
+
+/// Step 2: the key's own scope. `prefix` is the listing prefix of a listing.
+pub fn scope_allows(
+    scope: &S3KeyScope,
+    action: &str,
+    op: &str,
+    bucket: Option<&str>,
+    key: Option<&str>,
+    prefix: Option<&str>,
+) -> bool {
+    if !scope.actions.is_empty() && !scope.actions.iter().any(|a| a == action) {
+        return false;
+    }
+    let Some(bucket) = bucket else {
+        return true;
+    };
+    if !scope.buckets.is_empty() && !scope.buckets.iter().any(|b| b == bucket) {
+        return false;
+    }
+    if scope.prefixes.is_empty() {
+        return true;
+    }
+    let mine: Vec<&str> = scope
+        .prefixes
+        .iter()
+        .filter_map(|p| p.split_once('/'))
+        .filter(|(b, _)| *b == bucket)
+        .map(|(_, p)| p)
+        .collect();
+    if mine.is_empty() {
+        return false;
+    }
+    match (key, prefix) {
+        (Some(k), _) => mine.iter().any(|p| k.starts_with(p)),
+        (None, Some(lp)) if is_listing(op) => mine.iter().any(|p| lp.starts_with(p)),
+        // The service checks every key of the batch again as DeleteObject.
+        (None, _) if op == "DeleteObjects" => true,
+        // Other bucket-level operations: only reads (HeadBucket,
+        // GetBucketLocation, ...); configuration needs the whole bucket.
+        _ => action == "read",
+    }
+}
+
+impl CorePlatform {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        db: DbPool,
+        instance_id: String,
+        node_id: String,
+        cipher: Option<Arc<crate::crypto::SettingsCipher>>,
+        checker: Arc<PermissionChecker>,
+        membership: Arc<MembershipFn>,
+        token_key: [u8; 32],
+        log: Option<Arc<AccessLog>>,
+    ) -> Self {
+        Self {
+            db,
+            instance_id,
+            node_id,
+            cipher,
+            checker,
+            membership,
+            cache: Mutex::new(HashMap::new()),
+            touched: Mutex::new(HashMap::new()),
+            token_key,
+            log,
+            metrics: Arc::new(InstanceMetrics::default()),
+        }
+    }
+
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub fn access_log(&self) -> Option<&Arc<AccessLog>> {
+        self.log.as_ref()
+    }
+
+    /// Reads, checks and caches a key. `None` = unknown here, inactive,
+    /// expired or without a valid owner.
+    fn load_key(&self, access_key: &str) -> anyhow::Result<Option<CachedKey>> {
+        let generation = repo::s3_generation();
+        let Some(row) = repo::s3_key_get(&self.db, access_key)? else {
+            return Ok(None);
+        };
+        if row.instance_id != self.instance_id || row.status != "active" {
+            return Ok(None);
+        }
+        let now = now_ms();
+        if row.expires_at.is_some_and(|e| e <= now) {
+            return Ok(None);
+        }
+        let mut valid_until = row.expires_at;
+        match row.kind.as_str() {
+            "service" => {
+                let Some(uid) = row.api_key_uid.as_deref() else {
+                    return Ok(None);
+                };
+                if !repository::get_api_key_by_uid(&self.db, uid)?.is_some_and(|k| k.is_active) {
+                    return Ok(None);
+                }
+            }
+            _ => {
+                let Some(user) = row.user_id.as_deref() else {
+                    return Ok(None);
+                };
+                if !self.user_active(user)? {
+                    return Ok(None);
+                }
+                if row.kind == "project" {
+                    let Some(project) = row.project_id.as_deref() else {
+                        return Ok(None);
+                    };
+                    match (self.membership)(project, user)? {
+                        None => return Ok(None),
+                        Some(Some(end)) if end <= now => return Ok(None),
+                        Some(end) => {
+                            valid_until = match (valid_until, end) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (a, b) => a.or(b),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let Some(cipher) = &self.cipher else {
+            tracing::warn!(
+                "s3 {}: no settings cipher, keys cannot be opened",
+                self.instance_id
+            );
+            return Ok(None);
+        };
+        let Some(sealed) = repo::s3_secret_get(&self.db, access_key)? else {
+            // The secret has not reached this node yet (SharedSecretsSync).
+            return Ok(None);
+        };
+        let opened = cipher.decrypt_bound(
+            &sealed.encrypted_secret,
+            &repo::secret_context(&row.instance_id, &row.org_id, &row.access_key_id),
+        )?;
+        if !opened.bound {
+            tracing::warn!("s3 key {access_key}: secret is not bound to the key, refused");
+            return Ok(None);
+        }
+        // An unreadable scope must not widen into "no limits": refuse the key.
+        let scope: S3KeyScope = match serde_json::from_str(&row.scope_json) {
+            Ok(scope) => scope,
+            Err(e) => {
+                tracing::warn!("s3 key {access_key}: unreadable scope ({e}), refused");
+                return Ok(None);
+            }
+        };
+        let principal = Principal {
+            access_key: row.access_key_id.clone(),
+            owner_id: row.subject(),
+            display_name: row.name.clone(),
+        };
+        Ok(Some(CachedKey {
+            entry: KeyEntry {
+                secret: opened.value,
+                principal,
+            },
+            row,
+            scope,
+            generation,
+            loaded: Instant::now(),
+            valid_until_ms: valid_until,
+        }))
+    }
+
+    fn user_active(&self, user_id: &str) -> anyhow::Result<bool> {
+        let conn = self
+            .db
+            .read()
+            .map_err(|_| anyhow::anyhow!("db lock poisoned"))?;
+        Ok(conn
+            .query_row(
+                "SELECT is_active FROM user_accounts WHERE id = ?1",
+                rusqlite::params![user_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|a| a != 0)
+            .unwrap_or(false))
+    }
+
+    /// The key from the cache when still fresh, otherwise re-read.
+    fn key(
+        &self,
+        access_key: &str,
+    ) -> anyhow::Result<Option<(KeyEntry, repo::DbS3AccessKey, S3KeyScope)>> {
+        let generation = repo::s3_generation();
+        let now = now_ms();
+        {
+            let cache = self.cache.lock();
+            if let Some(c) = cache.get(access_key) {
+                if c.generation == generation
+                    && c.loaded.elapsed() < KEY_CACHE_TTL
+                    && c.valid_until_ms.is_none_or(|v| v > now)
+                {
+                    return Ok(Some((c.entry.clone(), c.row.clone(), c.scope.clone())));
+                }
+            }
+        }
+        let loaded = self.load_key(access_key)?;
+        let mut cache = self.cache.lock();
+        match loaded {
+            Some(c) => {
+                let out = (c.entry.clone(), c.row.clone(), c.scope.clone());
+                cache.insert(access_key.to_string(), c);
+                Ok(Some(out))
+            }
+            None => {
+                cache.remove(access_key);
+                Ok(None)
+            }
+        }
+    }
+
+    fn touch(&self, access_key: &str) {
+        let now = now_ms();
+        {
+            let mut t = self.touched.lock();
+            match t.get(access_key) {
+                Some(at) if now - at < TOUCH_EVERY_MS => return,
+                _ => {
+                    t.insert(access_key.to_string(), now);
+                }
+            }
+        }
+        let db = self.db.clone();
+        let ak = access_key.to_string();
+        let write = move || {
+            if let Err(e) = repo::s3_key_touch(&db, &ak, now) {
+                tracing::debug!("s3 key {ak}: last_used_at not written: {e}");
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => {
+                h.spawn_blocking(write);
+            }
+            Err(_) => write(),
+        }
+    }
+
+    fn matrix(&self, user_id: &str, action: &str) -> bool {
+        matches!(
+            self.checker
+                .check(&self.instance_id, user_id, &format!("s3.{action}"), None),
+            PermissionResult::Granted
+        )
+    }
+
+    /// Steps 2-4 for an already valid key.
+    fn decide(
+        &self,
+        row: &repo::DbS3AccessKey,
+        scope: &S3KeyScope,
+        req: &AuthzRequest<'_>,
+    ) -> tentaflow_s3::Result<()> {
+        let op = req.operation;
+        let action = op_action(op);
+        if !scope_allows(scope, action, op, req.bucket, req.key, req.prefix) {
+            return Err(denied(
+                "The access key's scope does not allow this request.",
+            ));
+        }
+        let user = (row.kind != "service")
+            .then_some(row.user_id.as_deref())
+            .flatten();
+        if let Some(user) = user {
+            if !self.matrix(user, action) {
+                return Err(denied("Access Denied."));
+            }
+        }
+        let Some(bucket) = req.bucket else {
+            // ListBuckets: the engine lists only the caller's own buckets.
+            return Ok(());
+        };
+        if op == "CreateBucket" {
+            let may = scope.create_buckets
+                && (row.kind == "service" || user.is_some_and(|u| self.matrix(u, "admin")));
+            return if may {
+                Ok(())
+            } else {
+                Err(denied("The access key may not create buckets."))
+            };
+        }
+        let record = repo::s3_bucket_get(&self.db, &self.instance_id, bucket)
+            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))?;
+        let Some(record) = record else {
+            // The engine answers NoSuchBucket.
+            return Ok(());
+        };
+        if record.owner_subject() == row.subject() {
+            return Ok(());
+        }
+        let (kind, subject) = match (row.kind.as_str(), &row.api_key_uid, user) {
+            ("service", Some(uid), _) => (ActorKind::ApiKey, uid.as_str()),
+            (_, _, Some(u)) => (ActorKind::User, u),
+            _ => return Err(denied("Access Denied.")),
+        };
+        let allowed = repository::resource_permissions::check_action(
+            &self.db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(&self.instance_id, bucket),
+            action,
+            kind,
+            subject,
+            false,
+        )
+        .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))?;
+        if allowed {
+            Ok(())
+        } else {
+            Err(denied("Access Denied."))
+        }
+    }
+
+    fn to_record(&self, b: repo::DbS3Bucket) -> BucketRecord {
+        BucketRecord {
+            owner_id: b.owner_subject(),
+            name: b.bucket,
+            bucket_id: b.bucket_id,
+            created_ms: b.created_at,
+        }
+    }
+}
+
+fn internal(e: anyhow::Error) -> tentaflow_s3::Error {
+    tentaflow_s3::Error::Internal(e.to_string())
+}
+
+/// Runs synchronous database work called from a request future without
+/// stalling the runtime: on a multi-thread runtime the worker hands its other
+/// tasks over first (`block_in_place`); elsewhere (tests on a current-thread
+/// runtime) it runs inline.
+fn blocking<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+#[async_trait]
+impl Platform for CorePlatform {
+    async fn lookup_key(&self, access_key: &str) -> tentaflow_s3::Result<Option<KeyEntry>> {
+        let found = blocking(|| self.key(access_key)).map_err(internal)?;
+        if found.is_some() {
+            self.touch(access_key);
+        }
+        Ok(found.map(|(entry, _, _)| entry))
+    }
+
+    async fn authorize(&self, req: &AuthzRequest<'_>) -> tentaflow_s3::Result<()> {
+        let Some(p) = req.principal else {
+            return Err(denied("anonymous access is disabled"));
+        };
+        // Re-validated on every request (not only at signature check): a key
+        // disabled while requests of a keep-alive connection run stops here.
+        let Some((_, row, scope)) = blocking(|| self.key(&p.access_key)).map_err(internal)? else {
+            self.metrics.denied.fetch_add(1, Ordering::Relaxed);
+            return Err(denied("The access key is not valid."));
+        };
+        let out = blocking(|| self.decide(&row, &scope, req));
+        if out.is_err() {
+            self.metrics.denied.fetch_add(1, Ordering::Relaxed);
+        }
+        out
+    }
+
+    async fn list_buckets(&self) -> tentaflow_s3::Result<Vec<BucketRecord>> {
+        let rows =
+            blocking(|| repo::s3_bucket_list(&self.db, &self.instance_id)).map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .filter(|b| b.home_node == self.node_id)
+            .map(|b| self.to_record(b))
+            .collect())
+    }
+
+    async fn get_bucket(&self, name: &str) -> tentaflow_s3::Result<Option<BucketRecord>> {
+        // A bucket homed on another node is not served here until the
+        // cluster mode forwards requests (S3-8).
+        Ok(
+            blocking(|| repo::s3_bucket_get(&self.db, &self.instance_id, name))
+                .map_err(internal)?
+                .filter(|b| b.home_node == self.node_id)
+                .map(|b| self.to_record(b)),
+        )
+    }
+
+    async fn create_bucket(&self, record: BucketRecord) -> tentaflow_s3::Result<()> {
+        let (owner_kind, owner_id) = record
+            .owner_id
+            .split_once(':')
+            .ok_or_else(|| tentaflow_s3::Error::Internal("bucket owner has no kind".into()))?;
+        let now = now_ms();
+        let row = repo::DbS3Bucket {
+            instance_id: self.instance_id.clone(),
+            bucket: record.name.clone(),
+            bucket_id: record.bucket_id.clone(),
+            org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
+            owner_kind: owner_kind.to_string(),
+            owner_id: owner_id.to_string(),
+            project_id: None,
+            created_at: record.created_ms,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "none".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: self.node_id.clone(),
+            replica_node: None,
+            generation: 1,
+            updated_at: now,
+        };
+        let actor = (owner_kind == "user").then_some(owner_id);
+        match blocking(|| repo::s3_bucket_insert(&self.db, &row, actor, Some(&self.node_id)))
+            .map_err(internal)?
+        {
+            repo::BucketInsert::Created => Ok(()),
+            repo::BucketInsert::OwnedByYou => Err(tentaflow_s3::Error::BucketAlreadyOwnedByYou),
+            repo::BucketInsert::Taken => Err(tentaflow_s3::Error::BucketAlreadyExists),
+        }
+    }
+
+    async fn delete_bucket(&self, name: &str) -> tentaflow_s3::Result<()> {
+        match blocking(|| {
+            repo::s3_bucket_delete(&self.db, &self.instance_id, name, None, Some(&self.node_id))
+        })
+        .map_err(internal)?
+        {
+            Some(_) => Ok(()),
+            None => Err(tentaflow_s3::Error::NoSuchBucket),
+        }
+    }
+
+    fn token_key(&self) -> [u8; 32] {
+        self.token_key
+    }
+
+    fn access_admit(&self) -> bool {
+        self.log.as_ref().is_none_or(|l| l.admit())
+    }
+
+    fn record_access(&self, rec: AccessRecord) {
+        let m = &self.metrics;
+        m.requests.fetch_add(1, Ordering::Relaxed);
+        match rec.status {
+            400..=499 => {
+                m.errors_4xx.fetch_add(1, Ordering::Relaxed);
+            }
+            500..=599 => {
+                m.errors_5xx.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        m.bytes_in.fetch_add(rec.bytes_in, Ordering::Relaxed);
+        m.bytes_out.fetch_add(rec.bytes_out, Ordering::Relaxed);
+        m.duration_us.fetch_add(rec.duration_us, Ordering::Relaxed);
+        if let Some(log) = &self.log {
+            log.record(rec);
+        }
+    }
+
+    fn max_requests_per_key(&self) -> usize {
+        MAX_REQUESTS_PER_KEY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tentaflow_protocol::s3::S3KeySpec;
+
+    const INSTANCE: &str = "s3-aaaaaaaa";
+
+    fn db() -> DbPool {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO user_accounts (id, username, password_hash, role, is_admin) VALUES \
+               ('alice', 'alice', 'h', 'user', 0), ('bob', 'bob', 'h', 'user', 0), \
+               ('root', 'root', 'h', 'admin', 1);
+             INSERT INTO addon_permissions (addon_id, subject_type, subject_id, permission_id, grant_mode) VALUES \
+               ('s3-aaaaaaaa', 'user', 'alice', 's3.read', 'allow'), \
+               ('s3-aaaaaaaa', 'user', 'alice', 's3.write', 'allow'), \
+               ('s3-aaaaaaaa', 'user', 'bob', 's3.read', 'allow');",
+        )
+        .unwrap();
+        Arc::new(crate::db::Db::from_connection(conn))
+    }
+
+    fn cipher() -> Arc<crate::crypto::SettingsCipher> {
+        Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]))
+    }
+
+    fn spec(kind: &str, scope: S3KeyScope) -> S3KeySpec {
+        S3KeySpec {
+            kind: kind.into(),
+            name: format!("{kind} key"),
+            project_id: (kind == "project").then(|| "proj-1".to_string()),
+            scope,
+            expires_at_ms: None,
+        }
+    }
+
+    fn key(db: &DbPool, kind: &str, user: Option<&str>, scope: S3KeyScope) -> repo::DbS3AccessKey {
+        let (row, _) = super::super::keys::create(
+            db,
+            &cipher(),
+            INSTANCE,
+            "org-default",
+            &spec(kind, scope),
+            user,
+            "root",
+            None,
+        )
+        .unwrap();
+        row
+    }
+
+    fn bucket(db: &DbPool, name: &str, owner: &str) {
+        let (kind, id) = owner.split_once(':').unwrap();
+        let row = repo::DbS3Bucket {
+            instance_id: INSTANCE.into(),
+            bucket: name.into(),
+            bucket_id: format!("id-{name}"),
+            org_id: "org-default".into(),
+            owner_kind: kind.into(),
+            owner_id: id.into(),
+            project_id: None,
+            created_at: 1,
+            versioning: "off".into(),
+            object_lock_enabled: false,
+            default_retention_json: None,
+            lifecycle_json: None,
+            policy_json: None,
+            cors_json: None,
+            sse_default: "none".into(),
+            quota_bytes: None,
+            quota_objects: None,
+            tags_json: None,
+            home_node: "local".into(),
+            replica_node: None,
+            generation: 1,
+            updated_at: 1,
+        };
+        assert_eq!(
+            repo::s3_bucket_insert(db, &row, None, None).unwrap(),
+            repo::BucketInsert::Created
+        );
+    }
+
+    /// One case per rule of plan §7.3 (without bucket policies, S3-6), then
+    /// the two revocations that must not wait for the key cache: a key
+    /// disabled while its entry is warm, and a project key whose membership
+    /// ends.
+    #[tokio::test]
+    async fn authorization_follows_scope_matrix_owner_and_acl() {
+        let db = db();
+        let checker = Arc::new(PermissionChecker::new(db.clone()));
+        checker.refresh_all();
+        let membership_end: Arc<Mutex<Option<i64>>> = Arc::new(Mutex::new(None));
+        let end = membership_end.clone();
+        let membership: Arc<MembershipFn> = Arc::new(move |project: &str, user: &str| {
+            Ok((project == "proj-1" && user == "alice").then(|| *end.lock()))
+        });
+        let p = CorePlatform::new(
+            db.clone(),
+            INSTANCE.into(),
+            "local".into(),
+            Some(cipher()),
+            checker,
+            membership,
+            [0u8; 32],
+            None,
+        );
+
+        let alice = key(&db, "user", Some("alice"), S3KeyScope::default());
+        let bob = key(&db, "user", Some("bob"), S3KeyScope::default());
+        let root = key(&db, "user", Some("root"), S3KeyScope::default());
+        let svc = key(
+            &db,
+            "service",
+            None,
+            S3KeyScope {
+                create_buckets: true,
+                ..Default::default()
+            },
+        );
+        let gold = key(
+            &db,
+            "user",
+            Some("alice"),
+            S3KeyScope {
+                prefixes: vec!["data/gold/".into()],
+                actions: vec!["read".into()],
+                ..Default::default()
+            },
+        );
+        bucket(&db, "data", "user:alice");
+        repository::resource_permissions::set_with_action(
+            &db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(INSTANCE, "data"),
+            "user",
+            "bob",
+            "read",
+            "allow",
+        )
+        .unwrap();
+
+        let check =
+            |k: &repo::DbS3AccessKey, op: &str, object: Option<&str>, prefix: Option<&str>| {
+                let k = k.clone();
+                let (op, object, prefix) = (
+                    op.to_string(),
+                    object.map(str::to_string),
+                    prefix.map(str::to_string),
+                );
+                let p = &p;
+                async move {
+                    let entry = p.lookup_key(&k.access_key_id).await.unwrap();
+                    let Some(entry) = entry else { return false };
+                    let bucket = (op != "ListBuckets").then_some("data");
+                    p.authorize(&AuthzRequest {
+                        principal: Some(&entry.principal),
+                        operation: &op,
+                        bucket,
+                        key: object.as_deref(),
+                        prefix: prefix.as_deref(),
+                    })
+                    .await
+                    .is_ok()
+                }
+            };
+
+        // Owner: everything the matrix lets the user do.
+        assert!(check(&alice, "PutObject", Some("x"), None).await);
+        // ACL read row: reads only, and the matrix still decides writes.
+        assert!(check(&bob, "GetObject", Some("x"), None).await);
+        assert!(!check(&bob, "PutObject", Some("x"), None).await);
+        // A site admin passes the matrix but owns no data access.
+        assert!(!check(&root, "GetObject", Some("x"), None).await);
+        // A service key: ACL only, default deny, one action per row.
+        assert!(!check(&svc, "GetObject", Some("x"), None).await);
+        let uid = repo::s3_key_get(&db, &svc.access_key_id)
+            .unwrap()
+            .unwrap()
+            .api_key_uid
+            .unwrap();
+        repository::resource_permissions::set_with_action(
+            &db,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(INSTANCE, "data"),
+            "api_key",
+            &uid,
+            "read",
+            "allow",
+        )
+        .unwrap();
+        assert!(check(&svc, "GetObject", Some("x"), None).await);
+        assert!(!check(&svc, "PutObject", Some("x"), None).await);
+        // Scope: prefix and action limits, listings by their prefix.
+        assert!(check(&gold, "GetObject", Some("gold/a"), None).await);
+        assert!(!check(&gold, "GetObject", Some("silver/a"), None).await);
+        assert!(!check(&gold, "PutObject", Some("gold/a"), None).await);
+        assert!(check(&gold, "ListObjectsV2", None, Some("gold/2026")).await);
+        assert!(!check(&gold, "ListObjectsV2", None, Some("")).await);
+        // Creating buckets needs the scope flag.
+        assert!(!check(&alice, "CreateBucket", None, None).await);
+        assert!(check(&svc, "CreateBucket", None, None).await);
+
+        // A key disabled while its cache entry is warm stops at once.
+        assert!(check(&alice, "GetObject", Some("x"), None).await);
+        let mut off = repo::s3_key_get(&db, &alice.access_key_id)
+            .unwrap()
+            .unwrap();
+        off.status = "inactive".into();
+        repo::s3_key_update(&db, &off, "s3.key.disable", "", None, None).unwrap();
+        assert!(!check(&alice, "GetObject", Some("x"), None).await);
+
+        // A project key needs the project's buckets in its scope and ends
+        // with its membership, cached or not.
+        let project_scope = S3KeyScope {
+            buckets: vec!["data".into()],
+            ..S3KeyScope::default()
+        };
+        assert!(super::super::keys::create(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "org-default",
+            &spec("project", S3KeyScope::default()),
+            Some("alice"),
+            "root",
+            None,
+        )
+        .is_err());
+        let project = key(&db, "project", Some("alice"), project_scope);
+        *membership_end.lock() = Some(now_ms() + 300);
+        assert!(check(&project, "GetObject", Some("x"), None).await);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!check(&project, "GetObject", Some("x"), None).await);
+    }
+
+    /// The secret is returned once and kept only sealed: no table but the
+    /// secret table holds it in any form, it is not in the audit log or the
+    /// ledger capture, and `Debug` of every type that carries it hides it.
+    #[test]
+    fn secret_stays_out_of_ledger_audit_and_debug() {
+        let db = db();
+        let (row, secret) = super::super::keys::create(
+            &db,
+            &cipher(),
+            INSTANCE,
+            "org-default",
+            &spec("service", S3KeyScope::default()),
+            None,
+            "root",
+            None,
+        )
+        .unwrap();
+        let (rotated, secret2, _) =
+            super::super::keys::rotate(&db, &cipher(), &row, 60, "root", None).unwrap();
+        let conn = db.read().unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for table in tables {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let n = stmt.column_count();
+            let mut rows = stmt.query([]).unwrap();
+            while let Some(r) = rows.next().unwrap() {
+                for i in 0..n {
+                    let text = match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Text(t) | rusqlite::types::ValueRef::Blob(t) => {
+                            String::from_utf8_lossy(t).into_owned()
+                        }
+                        _ => continue,
+                    };
+                    for s in [secret.as_str(), secret2.as_str()] {
+                        assert!(!text.contains(s), "secret found in table {table}");
+                    }
+                }
+            }
+        }
+        drop(conn);
+        let response = tentaflow_protocol::s3::S3Payload::KeyRotateResponse {
+            instance_id: INSTANCE.into(),
+            key: super::super::keys::to_info(&rotated),
+            secret: tentaflow_protocol::s3::S3Secret(secret2.to_string()),
+            old_expires_at_ms: 0,
+        };
+        let shown = format!(
+            "{response:?} {rotated:?} {:?}",
+            repo::s3_secret_get(&db, &rotated.access_key_id).unwrap()
+        );
+        assert!(!shown.contains(secret2.as_str()));
+    }
+}

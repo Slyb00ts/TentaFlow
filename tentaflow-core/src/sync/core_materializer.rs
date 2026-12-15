@@ -124,6 +124,10 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // M5: a bridge's configuration is edited from any node hosting the
             // instance - same HLC-LWW gate as `BusFieldPolicy`.
             | CoreSyncResourceKind::BusBridge
+            // S3 buckets and keys are changed from any node hosting the
+            // instance; a key's revocation must win over an older write.
+            | CoreSyncResourceKind::S3Bucket
+            | CoreSyncResourceKind::S3AccessKey
             // A cluster is edited from any node in it, and removing a member is
             // a revocation - LWW makes the Delete tombstone win over an older
             // add that arrived the long way round.
@@ -358,6 +362,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         CoreSyncResourceKind::BusSchemaSubject => apply_bus_schema_subject(&tx, operation)?,
         CoreSyncResourceKind::BusSchemaVersion => apply_bus_schema_version(&tx, operation)?,
         CoreSyncResourceKind::BusBridge => apply_bus_bridge(&tx, operation)?,
+        CoreSyncResourceKind::S3Bucket => apply_s3_bucket(&tx, operation)?,
+        CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
         CoreSyncResourceKind::ProviderAccount => apply_provider_account(&tx, operation)?,
@@ -486,6 +492,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // enforcing the old settings until it restarts.
     if rows > 0 && descriptor.kind == CoreSyncResourceKind::BusTopic {
         crate::bus::topics::bump_config_generation();
+    }
+    // The S3 key cache of a serving instance revalidates when the generation
+    // moves; bumped only after the commit, so a reader that sees the new
+    // generation also sees the new row (a disabled key stops at once).
+    if rows > 0
+        && matches!(
+            descriptor.kind,
+            CoreSyncResourceKind::S3Bucket | CoreSyncResourceKind::S3AccessKey
+        )
+    {
+        crate::db::repository::s3::bump_s3_generation();
     }
     if descriptor.kind == CoreSyncResourceKind::BusTopic
         || (descriptor.kind == CoreSyncResourceKind::ResourcePermission
@@ -4738,6 +4755,115 @@ fn apply_bus_bridge(
             .map_err(sql_error)
         }
     }
+}
+
+/// Whether this node keeps the rows of S3 instance `instance_id`: the
+/// operation is its own, or the instance is installed here.
+fn s3_instance_is_local(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+    instance_id: &str,
+) -> LedgerResult<bool> {
+    if crate::sync::runtime::local_node_id().as_deref()
+        == Some(operation.body.actor_node_id.as_str())
+    {
+        return Ok(true);
+    }
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM addons WHERE package_id = ?1 AND addon_id = ?2)",
+        rusqlite::params![crate::db::repository::s3::S3_PACKAGE_ID, instance_id],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
+/// Materializes a replicated `core.s3_bucket` op into `s3_buckets`
+/// (migration v222). Whole row as one JSON field; the name, id, owner and
+/// creation stamp are never overwritten. A delete removes only the row: its
+/// ACL rows replicate as their own `core.resource_permission` tombstones.
+fn apply_s3_bucket(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    use crate::db::repository::s3::{bucket_resource_id, s3_bucket_upsert_tx, DbS3Bucket};
+    let row_json = field_string(operation, "row_json")?;
+    let row: DbS3Bucket = serde_json::from_str(&row_json)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_bucket payload: {e}")))?;
+    if !s3_instance_is_local(tx, operation, &row.instance_id)? {
+        return Ok(0);
+    }
+    if bucket_resource_id(&row.instance_id, &row.bucket) != operation.body.resource_id {
+        return Err(SyncLedgerError::Runtime(
+            "s3_bucket composite id mismatch".to_string(),
+        ));
+    }
+    let n = match operation.body.action {
+        ActionType::Insert | ActionType::Update => {
+            s3_bucket_upsert_tx(tx, &row)
+                .map_err(|e| SyncLedgerError::Runtime(format!("s3_bucket apply: {e}")))?;
+            1
+        }
+        ActionType::Delete => tx
+            .execute(
+                "DELETE FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2 AND bucket_id = ?3",
+                rusqlite::params![row.instance_id, row.bucket, row.bucket_id],
+            )
+            .map_err(sql_error)?,
+    };
+    Ok(n)
+}
+
+/// Materializes a replicated `core.s3_access_key` op into `s3_access_keys`
+/// (migration v222). The row has no secret field and a payload carrying a
+/// secret-like key is refused; kind, owner and creation stamp are never
+/// overwritten, `last_used_at` stays local, and a delete takes the key's local
+/// secret with it.
+fn apply_s3_access_key(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    use crate::db::repository::s3::{key_resource_id, s3_key_upsert_tx, DbS3AccessKey};
+    let row_json = field_string(operation, "row_json")?;
+    let raw: serde_json::Value = serde_json::from_str(&row_json)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_access_key payload: {e}")))?;
+    if raw
+        .as_object()
+        .is_some_and(|o| o.keys().any(|k| k.contains("secret")))
+    {
+        return Err(SyncLedgerError::Runtime(
+            "s3_access_key payload carries a secret field".to_string(),
+        ));
+    }
+    let row: DbS3AccessKey = serde_json::from_value(raw)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid s3_access_key payload: {e}")))?;
+    if !s3_instance_is_local(tx, operation, &row.instance_id)? {
+        return Ok(0);
+    }
+    if key_resource_id(&row.instance_id, &row.access_key_id) != operation.body.resource_id {
+        return Err(SyncLedgerError::Runtime(
+            "s3_access_key composite id mismatch".to_string(),
+        ));
+    }
+    let n = match operation.body.action {
+        ActionType::Insert | ActionType::Update => {
+            s3_key_upsert_tx(tx, &row)
+                .map_err(|e| SyncLedgerError::Runtime(format!("s3_access_key apply: {e}")))?;
+            1
+        }
+        ActionType::Delete => {
+            tx.execute(
+                "DELETE FROM s3_access_key_secrets WHERE access_key_id = ?1",
+                rusqlite::params![row.access_key_id],
+            )
+            .map_err(sql_error)?;
+            tx.execute(
+                "DELETE FROM s3_access_keys WHERE access_key_id = ?1",
+                rusqlite::params![row.access_key_id],
+            )
+            .map_err(sql_error)?
+        }
+    };
+    Ok(n)
 }
 
 /// Materializes a replicated `core.bus_schema_subject` op into

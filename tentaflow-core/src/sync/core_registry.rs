@@ -104,6 +104,13 @@ pub enum CoreSyncResourceKind {
     /// broker - connection, routes and the key that acts for it, never a
     /// secret. Materialized into `bus_bridges`, LWW by `updated_at_ms`.
     BusBridge,
+    /// "Magazyn danych" (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 6.2):
+    /// a bucket of an S3 instance, whole row as JSON, LWW by HLC. Kept only on
+    /// nodes where the instance is installed.
+    S3Bucket,
+    /// An S3 access key without its secret (the secret travels sealed over
+    /// `SharedSecretsSync`); `last_used_at` stays local.
+    S3AccessKey,
     /// M2 (PLAN-M2 §1c, K-M2-4): `PartitionAssignment` (leader/replicas/
     /// ISR/epoch) as a mesh-wide sync resource, materialized into
     /// `bus_partition_assignments` - a MATERIALIZATION of the ledger
@@ -279,6 +286,8 @@ pub fn is_bus_instance_scoped(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::BusSchemaSubject
             | CoreSyncResourceKind::BusSchemaVersion
             | CoreSyncResourceKind::BusBridge
+            | CoreSyncResourceKind::S3Bucket
+            | CoreSyncResourceKind::S3AccessKey
     )
 }
 
@@ -1096,6 +1105,26 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         retention: CoreSyncRetention::Durable,
         partition_suffix: "bus",
     },
+    // S3 rows lead with the instance id like the bus rows, so each instance
+    // has its own ledger partition (`.../s3/instance/<id>`).
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::S3Bucket,
+        table_name: "s3_buckets",
+        resource_type: "core.s3_bucket",
+        primary_key_column: "instance_id,bucket",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "s3",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::S3AccessKey,
+        table_name: "s3_access_keys",
+        resource_type: "core.s3_access_key",
+        primary_key_column: "instance_id,access_key_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "s3",
+    },
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::Cluster,
         table_name: "clusters",
@@ -1854,6 +1883,8 @@ mod tests {
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
             CoreSyncResourceKind::BusBridge,
+            CoreSyncResourceKind::S3Bucket,
+            CoreSyncResourceKind::S3AccessKey,
         ] {
             let descriptor = descriptor_for_kind(kind);
             assert!(
@@ -1908,6 +1939,8 @@ mod tests {
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
             CoreSyncResourceKind::BusBridge,
+            CoreSyncResourceKind::S3Bucket,
+            CoreSyncResourceKind::S3AccessKey,
         ] {
             assert_eq!(
                 bus_instance_id_from_resource_id(kind, &resource_id),
