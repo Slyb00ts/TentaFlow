@@ -39,6 +39,13 @@ impl AccessSlot {
         self.inner.lock().access_key = Some(ak);
     }
 
+    /// For requests s3s never sees (CORS preflight).
+    pub(crate) fn set_target(&self, operation: &str, bucket: Option<String>) {
+        let mut g = self.inner.lock();
+        g.operation = Some(operation.to_string());
+        g.bucket = bucket;
+    }
+
     pub(crate) fn snapshot(&self) -> SlotData {
         self.inner.lock().clone()
     }

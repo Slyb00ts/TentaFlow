@@ -9,18 +9,25 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::checksum::{self, ChecksumAlgorithm, ChecksumType};
+use super::cors::CorsConfig;
+use super::events::{EventsConfig, ObjectEvent, Origin, Via};
 use super::io::{write_body, BodyStream, ReadStream, Segment, WriteOutcome};
-use super::list::{list_current, list_versions, ListPage, ListParams, VersionPage, VersionParams};
+use super::lifecycle::{started_by, LifecycleConfig, LifecycleReport, LifecycleRule};
+use super::list::{
+    list_current, list_versions, successor, ListPage, ListParams, VersionPage, VersionParams,
+};
 use super::lock::{
     BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
 };
 use super::meta::{
-    BucketStats, ConfigChange, DataRef, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult,
-    StoredChecksum, UploadRecord, WriteCond,
+    BucketStats, ConfigChange, DataRef, LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord,
+    PartRecord, PutResult, StoredChecksum, UploadRecord, WriteCond, WriteGate,
 };
+use super::quota::{Counted, QuotaBook, QuotaHold};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
-use crate::platform::{AuditEvent, BucketRecord, Platform, Principal};
+use crate::platform::{AccessRecord, AuditEvent, BucketRecord, Platform, Principal};
+use rusqlite::types::Value;
 
 pub const MAX_PARTS: u32 = 10_000;
 
@@ -76,6 +83,8 @@ pub struct PutParams {
     pub lock: LockRequest,
     /// `x-amz-tagging` (validated).
     pub tags: Tags,
+    /// Who writes (`Principal::owner_id`), for the object event.
+    pub actor: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +96,9 @@ pub struct PutOutcome {
     /// `x-amz-version-id` of the new version; `None` in a bucket that never
     /// had versioning (no header, as in S3).
     pub version_id: Option<String>,
+    /// `x-amz-expiration`: when a lifecycle rule expires the new version
+    /// (due time, rule id).
+    pub expiration: Option<(i64, String)>,
 }
 
 /// Result of a delete as S3 reports it.
@@ -133,6 +145,8 @@ pub struct GetOutcome {
     /// The part served by a `partNumber` request.
     pub part_number: Option<u32>,
     pub body: Option<ReadStream>,
+    /// `x-amz-expiration` of a current version (due time, rule id).
+    pub expiration: Option<(i64, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +164,8 @@ pub struct CompleteChecks {
     pub checksum_type: Option<ChecksumType>,
     /// `x-amz-mp-object-size`: must equal the assembled object size.
     pub object_size: Option<u64>,
+    /// Who completes the upload (`Principal::owner_id`), for the object event.
+    pub actor: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +204,8 @@ pub struct CopyParams {
     /// copies the source's tags.
     pub replace_tags: Option<Tags>,
     pub lock: LockRequest,
+    /// Who copies (`Principal::owner_id`), for the object event.
+    pub actor: Option<String>,
 }
 
 pub type CopySourceConditions = ReadConditions;
@@ -195,12 +213,56 @@ pub type CopySourceConditions = ReadConditions;
 pub(crate) struct BucketHandle {
     pub record: BucketRecord,
     pub db: Arc<MetaDb>,
+    /// The bucket settings as last read, for the per-request lookups
+    /// (`x-amz-expiration`, CORS); dropped on every settings change.
+    settings: Mutex<(u64, Option<Arc<BucketConfig>>)>,
+}
+
+impl BucketHandle {
+    fn new(record: BucketRecord, db: Arc<MetaDb>) -> Self {
+        Self {
+            record,
+            db,
+            settings: Mutex::new((0, None)),
+        }
+    }
+
+    async fn settings(&self) -> Result<Arc<BucketConfig>> {
+        let generation = {
+            let g = self.settings.lock();
+            if let Some(c) = &g.1 {
+                return Ok(c.clone());
+            }
+            g.0
+        };
+        let cfg = Arc::new(self.db.config().await?);
+        let mut g = self.settings.lock();
+        // A change committed while this read ran: do not keep the old value.
+        if g.0 == generation {
+            g.1 = Some(cfg.clone());
+        }
+        Ok(cfg)
+    }
+
+    fn settings_changed(&self) {
+        let mut g = self.settings.lock();
+        g.0 += 1;
+        g.1 = None;
+    }
+}
+
+/// Writes paused by [`Engine::quiesce`]; dropping it resumes them.
+pub struct QuiesceGuard {
+    _gate: tokio::sync::OwnedRwLockWriteGuard<()>,
 }
 
 pub struct Engine {
     vol: Arc<Volume>,
     platform: Arc<dyn Platform>,
     config: EngineConfig,
+    /// Held shared by every metadata write, exclusively by `quiesce`.
+    gate: WriteGate,
+    quota: Arc<Mutex<QuotaBook>>,
     buckets: Mutex<HashMap<String, Arc<BucketHandle>>>,
     /// Ids of buckets deleted by this process. A request that looked the
     /// bucket up before the delete must not cache a handle afterwards
@@ -247,6 +309,8 @@ impl Engine {
             open_lock: tokio::sync::Mutex::new(()),
             completing: Arc::new(Mutex::new(HashMap::new())),
             closed: std::sync::atomic::AtomicBool::new(false),
+            gate: Arc::new(tokio::sync::RwLock::new(())),
+            quota: Arc::new(Mutex::new(QuotaBook::default())),
         }))
     }
 
@@ -296,7 +360,10 @@ impl Engine {
             .ok_or(Error::NoSuchBucket)?;
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let strict = self.vol.strict();
-        let db = tokio::task::spawn_blocking(move || MetaDb::open_existing(&path, strict))
+        let gate = self.gate.clone();
+        // Opening may migrate the database: a write, so not during a quiesce.
+        let _w = self.write_permit().await?;
+        let db = tokio::task::spawn_blocking(move || MetaDb::open_existing(&path, strict, gate))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
         let mut g = self.buckets.lock();
@@ -305,7 +372,7 @@ impl Engine {
             db.close();
             return Err(Error::NoSuchBucket);
         }
-        let h = Arc::new(BucketHandle { record, db });
+        let h = Arc::new(BucketHandle::new(record, db));
         g.insert(name.to_string(), h.clone());
         Ok(h)
     }
@@ -329,9 +396,12 @@ impl Engine {
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let strict = self.vol.strict();
         let p2 = path.clone();
-        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict))
+        let gate = self.gate.clone();
+        let w = self.write_permit().await?;
+        let db = tokio::task::spawn_blocking(move || MetaDb::open(&p2, strict, gate))
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
+        drop(w);
         let mut lock_config = None;
         if object_lock {
             match db.set_config(ConfigChange::CreatedWithLock).await {
@@ -353,12 +423,17 @@ impl Engine {
         }
         self.buckets.lock().insert(
             name.to_string(),
-            Arc::new(BucketHandle {
-                record: record.clone(),
-                db,
-            }),
+            Arc::new(BucketHandle::new(record.clone(), db)),
         );
         Ok(record)
+    }
+
+    /// A shared hold on the write gate for work outside the bucket writers
+    /// (opening or removing a bucket database).
+    async fn write_permit(&self) -> Result<tokio::sync::RwLockReadGuard<'_, ()>> {
+        tokio::time::timeout(std::time::Duration::from_secs(30), self.gate.read())
+            .await
+            .map_err(|_| Error::WritesPaused)
     }
 
     pub async fn head_bucket(&self, name: &str) -> Result<BucketRecord> {
@@ -391,10 +466,474 @@ impl Engine {
             }
         }
         h.db.close();
+        let _w = self.write_permit().await?;
         remove_db_files(&self.vol.meta_dir().join(format!("{id}.db")));
         self.vol.trash_tree(&self.vol.bucket_data_dir(&id))?;
         self.vol.trash_tree(&self.vol.mpu_root().join(&id))?;
         Ok(())
+    }
+
+    // ----------------------------------------------------------------- quotas
+
+    /// Reserves `bytes` and `objects` under every quota the bucket falls
+    /// under, or refuses with `QuotaExceeded`; the hold is released when
+    /// dropped, after the write committed (its usage then counts) or failed.
+    pub(crate) async fn reserve(
+        &self,
+        bucket: &str,
+        bytes: u64,
+        objects: u64,
+    ) -> Result<QuotaHold> {
+        let scopes = self.platform.quota_scopes(bucket).await?;
+        if scopes.iter().all(|s| s.limits.is_unlimited()) {
+            return Ok(QuotaHold::none());
+        }
+        let mut counted = Vec::with_capacity(scopes.len());
+        for scope in scopes.into_iter().filter(|s| !s.limits.is_unlimited()) {
+            let mut cells = Vec::with_capacity(scope.buckets.len());
+            for b in &scope.buckets {
+                match self.bucket(b).await {
+                    Ok(h) => cells.push(h.db.usage()),
+                    // Deleted meanwhile: it holds nothing.
+                    Err(Error::NoSuchBucket) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            counted.push(Counted { scope, cells });
+        }
+        let alerts = self
+            .quota
+            .lock()
+            .reserve(&counted, bytes, objects)
+            .map_err(Error::QuotaExceeded)?;
+        for a in &alerts {
+            self.platform.quota_alert(a);
+        }
+        let ids = counted.into_iter().map(|c| c.scope.id).collect();
+        Ok(QuotaHold::new(self.quota.clone(), ids, bytes, objects))
+    }
+
+    /// Usage of a bucket under its quotas: (bytes of all versions and
+    /// incomplete uploads, versions).
+    pub async fn bucket_usage(&self, bucket: &str) -> Result<(u64, u64)> {
+        Ok(self.bucket(bucket).await?.db.usage().get())
+    }
+
+    // ---------------------------------------------------------------- quiesce
+
+    /// Pauses every metadata write of this engine (writes in flight finish
+    /// first, new ones wait up to 30 s, then answer 503 SlowDown),
+    /// checkpoints each open bucket database and flushes the file system, so
+    /// a snapshot of the volume taken while the guard lives is consistent.
+    /// Reads go on. `wait` bounds the wait for the writes in flight.
+    pub async fn quiesce(&self, wait: std::time::Duration) -> Result<QuiesceGuard> {
+        let gate = tokio::time::timeout(wait, self.gate.clone().write_owned())
+            .await
+            .map_err(|_| {
+                Error::ConditionalRequestConflict("writes did not drain in time".into())
+            })?;
+        let open: Vec<Arc<BucketHandle>> = self.buckets.lock().values().cloned().collect();
+        for h in open {
+            match h.db.checkpoint().await {
+                Ok(()) | Err(Error::NoSuchBucket) | Err(Error::Stopped) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let vol = self.vol.root().to_path_buf();
+        tokio::task::spawn_blocking(move || sync_filesystem(&vol))
+            .await
+            .map_err(|e| Error::Internal(e.to_string()))??;
+        Ok(QuiesceGuard { _gate: gate })
+    }
+
+    // ------------------------------------------------- lifecycle, CORS, events
+
+    pub async fn put_bucket_lifecycle(
+        &self,
+        bucket: &str,
+        config: Option<LifecycleConfig>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        if let Some(c) = &config {
+            c.validate()?;
+        }
+        self.change_config(bucket, ConfigChange::Lifecycle(config), principal)
+            .await
+    }
+
+    pub async fn put_bucket_cors(
+        &self,
+        bucket: &str,
+        config: Option<CorsConfig>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        if let Some(c) = &config {
+            c.validate()?;
+        }
+        self.change_config(bucket, ConfigChange::Cors(config), principal)
+            .await
+    }
+
+    pub async fn put_bucket_events(
+        &self,
+        bucket: &str,
+        config: Option<EventsConfig>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        self.change_config(bucket, ConfigChange::Events(config), principal)
+            .await
+    }
+
+    /// The CORS rules of a bucket (cached), for preflight and responses.
+    pub async fn cors_of(&self, bucket: &str) -> Result<Option<CorsConfig>> {
+        let h = self.bucket(bucket).await?;
+        Ok(h.settings().await?.cors.clone())
+    }
+
+    /// The oldest undelivered object events of a bucket, at most `limit`.
+    pub async fn pending_events(&self, bucket: &str, limit: usize) -> Result<Vec<ObjectEvent>> {
+        self.bucket(bucket).await?.db.pending_events(limit).await
+    }
+
+    pub async fn pending_event_count(&self, bucket: &str) -> Result<u64> {
+        self.bucket(bucket).await?.db.pending_event_count().await
+    }
+
+    /// Acknowledges delivery of the events up to `seq` (they are dropped).
+    pub async fn ack_events(&self, bucket: &str, seq: i64) -> Result<()> {
+        self.bucket(bucket).await?.db.ack_events(seq).await
+    }
+
+    /// `x-amz-expiration` of a current version.
+    async fn expiration_of(
+        h: &BucketHandle,
+        key: &str,
+        tags: &Tags,
+        size: u64,
+        last_modified_ms: i64,
+    ) -> Option<(i64, String)> {
+        let cfg = h.settings().await.ok()?;
+        let lc = cfg.lifecycle.as_ref()?;
+        lc.expiration_of(key, tags, size, last_modified_ms)
+            .map(|(d, id)| (d, id.to_string()))
+    }
+
+    /// One lifecycle pass over a bucket at time `now` (the rules' clock;
+    /// retention is always judged on the wall clock). Every removal goes
+    /// through the writer's lock check like a client's delete: a version
+    /// under retention or legal hold is counted in `kept_locked` and stays.
+    /// Each removal is an access-log record; a non-empty pass is one entry
+    /// of the main audit log.
+    pub async fn apply_lifecycle(&self, bucket: &str, now: i64) -> Result<LifecycleReport> {
+        let h = self.bucket(bucket).await?;
+        let mut report = LifecycleReport::default();
+        let Some(lc) = h.settings().await?.lifecycle.clone() else {
+            return Ok(report);
+        };
+        let res = self.lifecycle_pass(&h, &lc, now, &mut report).await;
+        if !report.is_empty() {
+            let ev = AuditEvent {
+                action: "s3.lifecycle.apply",
+                principal: None,
+                bucket: bucket.to_string(),
+                key: None,
+                version_id: None,
+                details: serde_json::json!({
+                    "expired": report.expired,
+                    "noncurrent": report.noncurrent,
+                    "expired_delete_markers": report.markers,
+                    "aborted_uploads": report.aborted,
+                    "bytes": report.bytes,
+                    "kept_locked": report.kept_locked,
+                    "interrupted": report.interrupted,
+                }),
+            };
+            self.platform.audit(ev).await?;
+        }
+        res.map(|_| report)
+    }
+
+    async fn lifecycle_pass(
+        &self,
+        h: &Arc<BucketHandle>,
+        lc: &LifecycleConfig,
+        now: i64,
+        report: &mut LifecycleReport,
+    ) -> Result<()> {
+        for rule in lc.rules.iter().filter(|r| r.enabled) {
+            let rule = Arc::new(rule.clone());
+            let prefix = rule.key_prefix().to_string();
+            let end = successor(&prefix);
+            if let Some(e) = &rule.expiration {
+                // Current versions written at or before `cutoff` are due.
+                let cutoff = match (e.days, e.date_ms) {
+                    (Some(d), _) => Some(started_by(now, d)),
+                    (None, Some(date)) if date <= now => Some(i64::MAX),
+                    _ => None,
+                };
+                if let Some(cutoff) = cutoff {
+                    let sql = "SELECT key, seq FROM current WHERE key >= ?1 AND (?2 IS NULL OR key < ?2) \
+                               AND key > ?3 AND last_modified_ms <= ?4 ORDER BY key LIMIT 1000";
+                    let mut after = String::new();
+                    loop {
+                        let binds = vec![
+                            Value::from(prefix.clone()),
+                            end.clone().map_or(Value::Null, Value::from),
+                            Value::from(after.clone()),
+                            Value::from(cutoff),
+                        ];
+                        let rows = Self::lifecycle_rows(h, sql, binds).await?;
+                        let Some(last) = rows.last() else { break };
+                        after = last.0.clone();
+                        let full = rows.len() == 1000;
+                        for (key, seq) in rows {
+                            let t = LifecycleTarget::Current {
+                                key,
+                                seq,
+                                rule: rule.clone(),
+                                at: now,
+                            };
+                            if !self.lifecycle_one(h, t, report).await? {
+                                return Ok(());
+                            }
+                        }
+                        if !full {
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(n) = &rule.noncurrent {
+                let cutoff = started_by(now, n.days);
+                let sql =
+                    "SELECT key, seq FROM versions WHERE key >= ?1 AND (?2 IS NULL OR key < ?2) \
+                           AND (key, seq) > (?3, ?4) AND is_latest = 0 \
+                           AND COALESCE(noncurrent_since_ms, last_modified_ms) <= ?5 \
+                           ORDER BY key, seq LIMIT 1000";
+                let (mut after, mut after_seq) = (String::new(), -1i64);
+                loop {
+                    let binds = vec![
+                        Value::from(prefix.clone()),
+                        end.clone().map_or(Value::Null, Value::from),
+                        Value::from(after.clone()),
+                        Value::from(after_seq),
+                        Value::from(cutoff),
+                    ];
+                    let rows = Self::lifecycle_rows(h, sql, binds).await?;
+                    let Some(last) = rows.last() else { break };
+                    (after, after_seq) = last.clone();
+                    let full = rows.len() == 1000;
+                    for (key, seq) in rows {
+                        let t = LifecycleTarget::Noncurrent {
+                            key,
+                            seq,
+                            rule: rule.clone(),
+                            at: now,
+                        };
+                        if !self.lifecycle_one(h, t, report).await? {
+                            return Ok(());
+                        }
+                    }
+                    if !full {
+                        break;
+                    }
+                }
+            }
+            if rule.expires_markers() {
+                let sql = "SELECT v.key, v.seq FROM versions v WHERE v.key >= ?1 \
+                           AND (?2 IS NULL OR v.key < ?2) AND v.key > ?3 \
+                           AND v.is_latest = 1 AND v.is_delete_marker = 1 \
+                           AND NOT EXISTS (SELECT 1 FROM versions w WHERE w.key = v.key AND w.seq <> v.seq) \
+                           ORDER BY v.key LIMIT 1000";
+                let mut after = String::new();
+                loop {
+                    let binds = vec![
+                        Value::from(prefix.clone()),
+                        end.clone().map_or(Value::Null, Value::from),
+                        Value::from(after.clone()),
+                    ];
+                    let rows = Self::lifecycle_rows(h, sql, binds).await?;
+                    let Some(last) = rows.last() else { break };
+                    after = last.0.clone();
+                    let full = rows.len() == 1000;
+                    for (key, seq) in rows {
+                        let t = LifecycleTarget::ExpiredMarker {
+                            key,
+                            seq,
+                            rule: rule.clone(),
+                        };
+                        if !self.lifecycle_one(h, t, report).await? {
+                            return Ok(());
+                        }
+                    }
+                    if !full {
+                        break;
+                    }
+                }
+            }
+            if let Some(d) = rule.abort_mpu_days {
+                if !self
+                    .lifecycle_abort(h, &rule, &prefix, &end, started_by(now, d), report)
+                    .await?
+                {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A page of (key, seq) for a lifecycle scan.
+    async fn lifecycle_rows(
+        h: &Arc<BucketHandle>,
+        sql: &'static str,
+        binds: Vec<Value>,
+    ) -> Result<Vec<(String, i64)>> {
+        h.db.read(move |c| {
+            let mut st = c.prepare_cached(sql)?;
+            let rows = st.query_map(rusqlite::params_from_iter(binds), |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    /// One lifecycle removal with its access-log record. `false` = the
+    /// access log is full: the pass stops (the next one continues).
+    async fn lifecycle_one(
+        &self,
+        h: &Arc<BucketHandle>,
+        target: LifecycleTarget,
+        report: &mut LifecycleReport,
+    ) -> Result<bool> {
+        if !self.platform.access_admit() {
+            report.interrupted = true;
+            return Ok(false);
+        }
+        let (key, kind) = match &target {
+            LifecycleTarget::Current { key, .. } => (key.clone(), 0),
+            LifecycleTarget::Noncurrent { key, .. } => (key.clone(), 1),
+            LifecycleTarget::ExpiredMarker { key, .. } => (key.clone(), 2),
+        };
+        match h.db.lifecycle_remove(target).await {
+            Ok(None) => {}
+            Ok(Some(r)) => {
+                if let Some(old) = &r.removed {
+                    self.remove_data(h, old);
+                }
+                match kind {
+                    0 => report.expired += 1,
+                    1 => report.noncurrent += 1,
+                    _ => report.markers += 1,
+                }
+                report.bytes += r.bytes;
+                self.lifecycle_record(h, "LifecycleExpiration", &key, r.bytes);
+            }
+            Err(Error::AccessDenied(_)) => report.kept_locked += 1,
+            Err(e) => return Err(e),
+        }
+        Ok(true)
+    }
+
+    /// Aborts the incomplete uploads under `prefix` initiated at or before
+    /// `cutoff`. `false` = the access log is full.
+    #[allow(clippy::too_many_arguments)]
+    async fn lifecycle_abort(
+        &self,
+        h: &Arc<BucketHandle>,
+        _rule: &LifecycleRule,
+        prefix: &str,
+        end: &Option<String>,
+        cutoff: i64,
+        report: &mut LifecycleReport,
+    ) -> Result<bool> {
+        let (p, e) = (prefix.to_string(), end.clone());
+        let uploads: Vec<(String, String)> =
+            h.db.read(move |c| {
+                let mut st = c.prepare_cached(
+                    "SELECT upload_id, key FROM uploads WHERE state = 0 AND initiated_ms <= ?3 \
+                    AND key >= ?1 AND (?2 IS NULL OR key < ?2) ORDER BY initiated_ms",
+                )?;
+                let rows = st.query_map(rusqlite::params![p, e, cutoff], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await?;
+        for (upload_id, key) in uploads {
+            if !self.platform.access_admit() {
+                report.interrupted = true;
+                return Ok(false);
+            }
+            match h.db.abort_upload(upload_id.clone()).await {
+                Ok(parts) => {
+                    self.vol
+                        .remove_later(self.vol.upload_dir(&h.record.bucket_id, &upload_id));
+                    let bytes: u64 = parts.iter().map(|p| p.size).sum();
+                    report.aborted += 1;
+                    report.bytes += bytes;
+                    self.lifecycle_record(h, "LifecycleAbortMultipartUpload", &key, bytes);
+                }
+                // Completed or aborted meanwhile, or being completed.
+                Err(Error::NoSuchUpload | Error::ConditionalRequestConflict(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
+    }
+
+    fn lifecycle_record(&self, h: &BucketHandle, operation: &str, key: &str, bytes: u64) {
+        self.platform.record_access(AccessRecord {
+            time_ms: now_ms(),
+            request_id: random_hex(8).to_uppercase(),
+            access_key: None,
+            owner_id: None,
+            operation: Some(operation.to_string()),
+            bucket: Some(h.record.name.clone()),
+            key: Some(key.to_string()),
+            status: 200,
+            error_code: None,
+            bytes_in: 0,
+            bytes_out: bytes,
+            duration_us: 0,
+            remote_ip: None,
+            user_agent: Some("tentaflow-s3/lifecycle".into()),
+        });
+    }
+
+    /// Runs the lifecycle of every bucket once a day (checked hourly) until
+    /// the engine closes. The host spawns it and aborts it on shutdown.
+    pub async fn run_lifecycle(self: Arc<Self>) {
+        let mut done: HashMap<String, i64> = HashMap::new();
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let today = super::lifecycle::floor_midnight(now_ms());
+            let buckets = match self.platform.list_buckets().await {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!(error = %e, "s3 lifecycle: bucket list failed");
+                    continue;
+                }
+            };
+            for b in buckets {
+                if done.get(&b.bucket_id).is_some_and(|d| *d >= today) {
+                    continue;
+                }
+                match self.apply_lifecycle(&b.name, now_ms()).await {
+                    Ok(r) if r.interrupted => {}
+                    Ok(_) => {
+                        done.insert(b.bucket_id, today);
+                    }
+                    Err(Error::NoSuchBucket) => {}
+                    Err(e) => tracing::warn!(bucket = %b.name, error = %e, "s3 lifecycle failed"),
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- objects
@@ -474,6 +1013,8 @@ impl Engine {
         if p.lock.wants_compliance() {
             self.require_compliance_archive(bucket).await?;
         }
+        let declared = p.content_length.unwrap_or(0);
+        let _hold = self.reserve(bucket, declared, 1).await?;
         let (tmp, file) = self.vol.create_tmp()?;
         let out = self
             .receive(
@@ -487,6 +1028,17 @@ impl Engine {
                 None,
             )
             .await?;
+        // A body without a declared length is checked once its size is known.
+        let _more = match self
+            .reserve(bucket, out.size.saturating_sub(declared), 0)
+            .await
+        {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
         let data_id = random_hex(16);
         let dest = self.vol.data_path(&h.record.bucket_id, &data_id, false);
         if let Err(e) = self.vol.place_file(&tmp, &dest).await {
@@ -515,7 +1067,9 @@ impl Engine {
             legal_hold: false,
             tags: p.tags,
         };
-        self.commit(&h, rec, p.cond, p.lock, Some(dest)).await
+        let origin = Origin::new(Via::Put, p.actor.as_deref());
+        self.commit(&h, rec, p.cond, p.lock, origin, Some(dest))
+            .await
     }
 
     /// Commits a version whose data is already placed; on refusal the placed
@@ -526,6 +1080,7 @@ impl Engine {
         rec: ObjectRecord,
         cond: WriteCond,
         lock: LockRequest,
+        origin: Origin,
         placed: Option<PathBuf>,
     ) -> Result<PutOutcome> {
         let mut outcome = PutOutcome {
@@ -534,6 +1089,8 @@ impl Engine {
             checksum: rec.checksum.clone(),
             last_modified_ms: rec.last_modified_ms,
             version_id: None,
+            expiration: Self::expiration_of(h, &rec.key, &rec.tags, rec.size, rec.last_modified_ms)
+                .await,
         };
         #[cfg(test)]
         if failpoints::crash_before_commit() {
@@ -541,7 +1098,7 @@ impl Engine {
                 "failpoint: crash before metadata commit".into(),
             ));
         }
-        match h.db.put(rec, cond, lock).await {
+        match h.db.put(rec, cond, lock, origin).await {
             Ok(r) => {
                 if let Some(old) = &r.replaced {
                     self.remove_data(h, old);
@@ -672,7 +1229,13 @@ impl Engine {
         } else {
             None
         };
+        let expiration = if rec.is_latest {
+            Self::expiration_of(&h, key, &rec.tags, rec.size, rec.last_modified_ms).await
+        } else {
+            None
+        };
         Ok(GetOutcome {
+            expiration,
             record: rec,
             start,
             end,
@@ -745,8 +1308,21 @@ impl Engine {
         version_id: Option<String>,
     ) -> Result<DeleteOutcome> {
         let h = self.bucket(bucket).await?;
-        self.delete_one(&h, key.to_string(), version_id, false, None)
-            .await
+        let r =
+            h.db.delete(
+                key.to_string(),
+                version_id,
+                false,
+                Origin::new(Via::Lifecycle, None),
+            )
+            .await?;
+        if let Some(old) = &r.removed {
+            self.remove_data(&h, old);
+        }
+        Ok(DeleteOutcome {
+            version_id: r.version_id,
+            delete_marker: r.delete_marker,
+        })
     }
 
     async fn delete_one(
@@ -766,7 +1342,10 @@ impl Engine {
         } else {
             false
         };
-        let r = h.db.delete(key.clone(), version_id, audited).await?;
+        let origin = Origin::new(Via::Delete, principal.map(|p| p.owner_id.as_str()));
+        let r =
+            h.db.delete(key.clone(), version_id, audited, origin)
+                .await?;
         if let Some(old) = &r.removed {
             self.remove_data(h, old);
         }
@@ -870,7 +1449,9 @@ impl Engine {
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
         let h = self.bucket(bucket).await?;
-        let cfg = h.db.set_config(change).await?;
+        let cfg = h.db.set_config(change).await;
+        h.settings_changed();
+        let cfg = cfg?;
         self.platform
             .bucket_updated(bucket, &cfg, principal)
             .await?;
@@ -1181,6 +1762,8 @@ impl Engine {
             // The client's checksum is verified; the implicit one is stored.
             Some(up_alg)
         };
+        let declared = content_length.unwrap_or(0);
+        let _hold = self.reserve(bucket, declared, 0).await?;
         let (path, file) =
             self.vol
                 .create_part_file(&h.record.bucket_id, upload_id, part_number)?;
@@ -1196,6 +1779,16 @@ impl Engine {
                 extra,
             )
             .await?;
+        let _more = match self
+            .reserve(bucket, out.size.saturating_sub(declared), 0)
+            .await
+        {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+        };
         self.record_part(&h, upload_id, part_number, path, out, up_alg)
             .await
     }
@@ -1274,6 +1867,8 @@ impl Engine {
         checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
+        // The parts' bytes are counted already; the object is one version more.
+        let hold = self.reserve(bucket, 0, 1).await?;
         // P4 again at Complete: the archive mark may be gone since Create.
         if let Some((up, _)) = h.db.get_upload(upload_id.to_string()).await? {
             if up.lock.wants_compliance() {
@@ -1320,6 +1915,7 @@ impl Engine {
             let out = job.await;
             drop(turn);
             drop(slot);
+            drop(hold);
             out
         })
         .await
@@ -1476,6 +2072,7 @@ impl Engine {
         let (src, body, len) = self
             .open_copy_source(src_bucket, src_key, p.src_version_id, &p.cond, None)
             .await?;
+        let _hold = self.reserve(dst_bucket, len, 1).await?;
         let alg = p
             .checksum_algorithm
             .or_else(|| {
@@ -1521,8 +2118,9 @@ impl Engine {
             legal_hold: false,
             tags: p.replace_tags.unwrap_or(src.tags),
         };
+        let origin = Origin::new(Via::Copy, p.actor.as_deref());
         let out = self
-            .commit(&dh, rec, p.dest_cond, p.lock, Some(dest))
+            .commit(&dh, rec, p.dest_cond, p.lock, origin, Some(dest))
             .await?;
         Ok((out, src.version_id))
     }
@@ -1550,6 +2148,7 @@ impl Engine {
         let (_, body, len) = self
             .open_copy_source(src_bucket, src_key, src_version_id, &cond, range)
             .await?;
+        let _hold = self.reserve(bucket, len, 0).await?;
         let (up_alg, _, _) = upload_checksum(&up);
         let ck = ChecksumRequest {
             algorithm: Some(up_alg),
@@ -1611,6 +2210,26 @@ fn bypass_event(
         version_id: version_id.map(str::to_string),
         details: serde_json::json!({ "operation": what, "mode": "GOVERNANCE" }),
     }
+}
+
+/// Flushes the file system holding the volume (quiesce).
+fn sync_filesystem(path: &std::path::Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let dir = std::fs::File::open(path)?;
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&dir);
+        // SAFETY: `fd` is an open descriptor owned by `dir` for the call.
+        if unsafe { libc::syncfs(fd) } != 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        // SAFETY: sync(2) takes no arguments and cannot fail.
+        unsafe { libc::sync() };
+    }
+    Ok(())
 }
 
 fn remove_db_files(db: &std::path::Path) {
@@ -1986,6 +2605,14 @@ async fn complete_locked(
                 {
                     Ok(PutOutcome {
                         version_id: (rec.version_id != "null").then(|| rec.version_id.clone()),
+                        expiration: Engine::expiration_of(
+                            &h,
+                            &rec.key,
+                            &rec.tags,
+                            rec.size,
+                            rec.last_modified_ms,
+                        )
+                        .await,
                         etag: rec.etag,
                         size: rec.size,
                         checksum: rec.checksum,
@@ -2029,11 +2656,14 @@ async fn complete_locked(
         checksum: rec.checksum.clone(),
         last_modified_ms: rec.last_modified_ms,
         version_id: None,
+        expiration: Engine::expiration_of(&h, &rec.key, &rec.tags, rec.size, rec.last_modified_ms)
+            .await,
     };
     let lock = up.lock;
+    let origin = Origin::new(Via::Complete, checks.actor.as_deref());
     match h
         .db
-        .finish_complete(upload_id.clone(), rec, cond, lock)
+        .finish_complete(upload_id.clone(), rec, cond, lock, origin)
         .await
     {
         Ok(r) => {

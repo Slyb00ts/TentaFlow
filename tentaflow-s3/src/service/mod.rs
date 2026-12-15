@@ -2,6 +2,7 @@
 //! here and in `convert.rs`; the engine never sees s3s types.
 
 mod convert;
+mod rules;
 
 use std::sync::Arc;
 
@@ -649,8 +650,10 @@ impl S3 for S3Engine {
             input: i,
             headers,
             trailing_headers,
+            extensions,
             ..
         } = req;
+        let actor = extensions.get::<Principal>().map(|p| p.owner_id.clone());
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
         unsupported!(
             i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
@@ -709,6 +712,7 @@ impl S3 for S3Engine {
                     cond,
                     lock,
                     tags,
+                    actor,
                 },
             )
             .await
@@ -717,6 +721,7 @@ impl S3 for S3Engine {
             e_tag: Some(etag(&out.etag)),
             size: Some(out.size as i64),
             version_id: out.version_id,
+            expiration: rules::expiration_header(out.expiration),
             ..Default::default()
         };
         if let Some(c) = out.checksum {
@@ -758,7 +763,10 @@ impl S3 for S3Engine {
             i.response_content_type,
             i.response_expires.as_ref(),
         );
-        let mut out = GetObjectOutput::default();
+        let mut out = GetObjectOutput {
+            expiration: rules::expiration_header(o.expiration.take()),
+            ..Default::default()
+        };
         fill_object_output!(out, h);
         fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
@@ -801,7 +809,10 @@ impl S3 for S3Engine {
             i.response_content_type,
             i.response_expires.as_ref(),
         );
-        let mut out = HeadObjectOutput::default();
+        let mut out = HeadObjectOutput {
+            expiration: rules::expiration_header(o.expiration.clone()),
+            ..Default::default()
+        };
         fill_object_output!(out, h);
         fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
@@ -1131,6 +1142,10 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<CompleteMultipartUploadInput>,
     ) -> S3Result<S3Response<CompleteMultipartUploadOutput>> {
+        let actor = req
+            .extensions
+            .get::<Principal>()
+            .map(|p| p.owner_id.clone());
         let i = req.input;
         unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
         let parts = i
@@ -1174,6 +1189,7 @@ impl S3 for S3Engine {
         .single()?;
         let cond = write_cond(i.if_match.as_ref(), i.if_none_match.as_ref())?;
         let checks = CompleteChecks {
+            actor,
             checksum_type: checksum_type_from(i.checksum_type.as_ref())?,
             object_size: i
                 .mpu_object_size
@@ -1203,6 +1219,7 @@ impl S3 for S3Engine {
             key: Some(i.key),
             e_tag: Some(etag(&out.etag)),
             version_id: out.version_id,
+            expiration: rules::expiration_header(out.expiration),
             ..Default::default()
         };
         if let Some(c) = out.checksum {
@@ -1419,6 +1436,7 @@ impl S3 for S3Engine {
             src_version_id: src_version_id.clone(),
             replace_tags,
             lock,
+            actor: Some(p.owner_id.clone()),
         };
         let (out, src_vid) = self
             .engine
@@ -1436,6 +1454,7 @@ impl S3 for S3Engine {
         }
         Ok(S3Response::new(CopyObjectOutput {
             copy_object_result: Some(r),
+            expiration: rules::expiration_header(out.expiration),
             version_id: out.version_id,
             copy_source_version_id: (src_version_id.is_some() || src_vid != "null")
                 .then_some(src_vid),
@@ -1498,10 +1517,10 @@ impl S3 for S3Engine {
 
     // ------------------------------------------- versions and bucket settings
     //
-    // Buckets have no ACL grants, policy, CORS, lifecycle or encryption
-    // configuration before S3-5..S3-6. The GET calls answer like AWS does for
-    // a bucket without that setting (clients probe them: s3-tests cleanup,
-    // s3cmd info, mc, SDK helpers).
+    // Buckets have no ACL grants, policy or encryption configuration (the
+    // latter until S3-6). The GET calls answer like AWS does for a bucket
+    // without that setting (clients probe them: s3-tests cleanup, s3cmd
+    // info, mc, SDK helpers).
 
     async fn list_object_versions(
         &self,
@@ -2094,22 +2113,95 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetBucketCorsInput>,
     ) -> S3Result<S3Response<GetBucketCorsOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::NoSuchCORSConfiguration,
-            "The CORS configuration does not exist",
-        ))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        let c = cfg.cors.ok_or_else(|| {
+            not_configured(
+                S3ErrorCode::NoSuchCORSConfiguration,
+                "The CORS configuration does not exist",
+            )
+        })?;
+        Ok(S3Response::new(GetBucketCorsOutput {
+            cors_rules: Some(rules::cors_to_dto(&c)),
+        }))
+    }
+
+    async fn put_bucket_cors(
+        &self,
+        req: S3Request<PutBucketCorsInput>,
+    ) -> S3Result<S3Response<PutBucketCorsOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let c = rules::cors_from_dto(&i.cors_configuration);
+        self.engine
+            .put_bucket_cors(&i.bucket, Some(c), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutBucketCorsOutput::default()))
+    }
+
+    async fn delete_bucket_cors(
+        &self,
+        req: S3Request<DeleteBucketCorsInput>,
+    ) -> S3Result<S3Response<DeleteBucketCorsOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_bucket_cors(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteBucketCorsOutput::default()))
     }
 
     async fn get_bucket_lifecycle_configuration(
         &self,
         req: S3Request<GetBucketLifecycleConfigurationInput>,
     ) -> S3Result<S3Response<GetBucketLifecycleConfigurationOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::NoSuchLifecycleConfiguration,
-            "The lifecycle configuration does not exist",
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        let c = cfg.lifecycle.ok_or_else(|| {
+            not_configured(
+                S3ErrorCode::NoSuchLifecycleConfiguration,
+                "The lifecycle configuration does not exist",
+            )
+        })?;
+        Ok(S3Response::new(GetBucketLifecycleConfigurationOutput {
+            rules: Some(rules::lifecycle_to_dto(&c)),
+            ..Default::default()
+        }))
+    }
+
+    async fn put_bucket_lifecycle_configuration(
+        &self,
+        req: S3Request<PutBucketLifecycleConfigurationInput>,
+    ) -> S3Result<S3Response<PutBucketLifecycleConfigurationOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let c = rules::lifecycle_from_dto(i.lifecycle_configuration)?;
+        self.engine
+            .put_bucket_lifecycle(&i.bucket, Some(c), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(
+            PutBucketLifecycleConfigurationOutput::default(),
         ))
+    }
+
+    async fn delete_bucket_lifecycle(
+        &self,
+        req: S3Request<DeleteBucketLifecycleInput>,
+    ) -> S3Result<S3Response<DeleteBucketLifecycleOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_bucket_lifecycle(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteBucketLifecycleOutput::default()))
     }
 
     async fn get_bucket_encryption(

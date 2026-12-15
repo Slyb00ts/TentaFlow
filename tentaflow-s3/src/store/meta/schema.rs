@@ -99,6 +99,25 @@ pub const MIGRATIONS: &[&str] = &[
     INSERT INTO bucket_config (id) VALUES (1);
     ALTER TABLE uploads ADD COLUMN tags BLOB;
     "#,
+    // v4 (S3-5): lifecycle, CORS and event settings as JSON; the outbox of
+    // object events, written in the transaction of the change it reports;
+    // uploads by age for the lifecycle's abort of incomplete uploads.
+    r#"
+    ALTER TABLE bucket_config ADD COLUMN lifecycle TEXT;
+    ALTER TABLE bucket_config ADD COLUMN cors TEXT;
+    ALTER TABLE bucket_config ADD COLUMN events TEXT;
+    CREATE TABLE events (
+      seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+      time_ms    INTEGER NOT NULL,
+      kind       TEXT NOT NULL,
+      key        TEXT NOT NULL,
+      version_id TEXT,
+      size       INTEGER NOT NULL,
+      etag       TEXT,
+      actor      TEXT
+    );
+    CREATE INDEX uploads_initiated ON uploads(initiated_ms);
+    "#,
 ];
 
 pub fn head() -> i64 {

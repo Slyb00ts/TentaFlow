@@ -76,9 +76,14 @@ async fn fill(db: Arc<MetaDb>, n: u64, offset: u64) -> (f64, Vec<Duration>) {
             while i < n {
                 let id = offset + i;
                 let t0 = Instant::now();
-                db.put(record(key_for(id), id), WriteCond::None, Default::default())
-                    .await
-                    .expect("put");
+                db.put(
+                    record(key_for(id), id),
+                    WriteCond::None,
+                    Default::default(),
+                    Default::default(),
+                )
+                .await
+                .expect("put");
                 lat.push(t0.elapsed());
                 i += n_tasks;
             }
@@ -154,7 +159,7 @@ async fn main() {
     // A: one bucket.
     let p = dir.join("a.db");
     let _ = std::fs::remove_file(&p);
-    let db = MetaDb::open(&p, strict()).unwrap();
+    let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
     let (rate, mut lat) = fill(db.clone(), inserts, 0).await;
     println!(
         "tasks per bucket {}, synchronous {}",
@@ -175,7 +180,7 @@ async fn main() {
     for b in 0..buckets {
         let p = dir.join(format!("b{b}.db"));
         let _ = std::fs::remove_file(&p);
-        let db = MetaDb::open(&p, strict()).unwrap();
+        let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
         hs.push(tokio::spawn(async move {
             let r = fill(db.clone(), per, 0).await;
             db.close();
@@ -202,11 +207,13 @@ async fn main() {
     // C: listing at list_rows.
     let p = dir.join("c.db");
     let _ = std::fs::remove_file(&p);
-    MetaDb::open(&p, strict()).unwrap().close();
+    MetaDb::open(&p, strict(), Default::default())
+        .unwrap()
+        .close();
     let t = Instant::now();
     bulk_load(&p, list_rows);
     println!("C  bulk load {list_rows} rows in {:?}", t.elapsed());
-    let db = MetaDb::open(&p, strict()).unwrap();
+    let db = MetaDb::open(&p, strict(), Default::default()).unwrap();
     let studies = list_rows / 1000;
     for (name, prefix_of, delim) in [
         ("study/ + '/'", 0u8, Some("/")),
