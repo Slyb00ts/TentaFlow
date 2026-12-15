@@ -12,6 +12,7 @@ use std::sync::Arc;
 use s3s::service::S3ServiceBuilder;
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
 use tentaflow_s3::store::volume::{Durability, Volume};
+use tentaflow_s3::store::{Engine, EngineConfig};
 use tentaflow_s3::StaticPlatform;
 
 struct Args {
@@ -64,14 +65,17 @@ fn parse() -> Args {
         }
     }
     if a.keys.is_empty() {
-        a.keys.push(("tfs3-dev".into(), "tfs3-dev-secret-key".into()));
+        a.keys
+            .push(("tfs3-dev".into(), "tfs3-dev-secret-key".into()));
     }
     a
 }
 
 fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
     let args = parse();
     let mut rt = tokio::runtime::Builder::new_multi_thread();
@@ -84,16 +88,31 @@ fn main() {
 
 async fn run(args: Args) {
     std::fs::create_dir_all(&args.volume).expect("volume dir");
-    let vol = Volume::open(&args.volume, args.durability, None).expect("volume");
     let platform = Arc::new(
-        StaticPlatform::new(args.keys.clone(), Some(args.volume.join(".tfs3").join("registry.json")))
-            .expect("platform"),
+        StaticPlatform::new(
+            args.keys.clone(),
+            Some(args.volume.join(".tfs3").join("registry.json")),
+        )
+        .expect("platform"),
     );
     let mut b = match args.mode.as_str() {
-        "spike" => S3ServiceBuilder::new(tentaflow_s3::spike::FlatS3::new(vol)),
+        "spike" => {
+            let vol = Volume::open(&args.volume, args.durability, None).expect("volume");
+            S3ServiceBuilder::new(tentaflow_s3::spike::FlatS3::new(vol))
+        }
+        "engine" => {
+            let mut cfg = EngineConfig::new(&args.volume);
+            cfg.durability = args.durability;
+            let engine = Engine::open(cfg, platform.clone()).expect("engine");
+            S3ServiceBuilder::new(tentaflow_s3::service::S3Engine::new(engine))
+        }
         other => panic!("unknown mode {other}"),
     };
+    b.set_config(Arc::new(s3s::config::StaticConfigProvider::new(Arc::new(
+        tentaflow_s3::service::s3_config(),
+    ))));
     b.set_auth(tentaflow_s3::auth::PlatformAuth::new(platform.clone()));
+    b.set_access(tentaflow_s3::access::PlatformAccess::new(platform.clone()));
     let service = b.build();
 
     let provider = match args.provider.as_str() {
@@ -106,7 +125,9 @@ async fn run(args: Args) {
         (Some(c), Some(k)) => Some(server::tls_config(c, k, provider).expect("tls config")),
         _ => None,
     };
-    let listener = tokio::net::TcpListener::bind(&args.bind).await.expect("bind");
+    let listener = tokio::net::TcpListener::bind(&args.bind)
+        .await
+        .expect("bind");
     tracing::info!(
         bind = %args.bind,
         tls = tls.is_some(),
@@ -116,7 +137,15 @@ async fn run(args: Args) {
         "tentaflow-s3 dev server listening"
     );
     let (_tx, rx) = tokio::sync::watch::channel(false);
-    server::serve(listener, service, ServerOptions { tls, ..Default::default() }, rx)
-        .await
-        .expect("serve");
+    server::serve(
+        listener,
+        service,
+        ServerOptions {
+            tls,
+            ..Default::default()
+        },
+        rx,
+    )
+    .await
+    .expect("serve");
 }

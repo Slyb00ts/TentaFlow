@@ -35,12 +35,18 @@ fn io_err(e: impl std::fmt::Display) -> s3s::S3Error {
 
 #[async_trait::async_trait]
 impl S3 for FlatS3 {
-    async fn create_bucket(&self, req: S3Request<CreateBucketInput>) -> S3Result<S3Response<CreateBucketOutput>> {
+    async fn create_bucket(
+        &self,
+        req: S3Request<CreateBucketInput>,
+    ) -> S3Result<S3Response<CreateBucketOutput>> {
         std::fs::create_dir_all(self.bucket_dir(&req.input.bucket)).map_err(io_err)?;
         Ok(S3Response::new(CreateBucketOutput::default()))
     }
 
-    async fn head_bucket(&self, req: S3Request<HeadBucketInput>) -> S3Result<S3Response<HeadBucketOutput>> {
+    async fn head_bucket(
+        &self,
+        req: S3Request<HeadBucketInput>,
+    ) -> S3Result<S3Response<HeadBucketOutput>> {
         if !self.bucket_dir(&req.input.bucket).is_dir() {
             return Err(s3_error!(NoSuchBucket));
         }
@@ -54,13 +60,17 @@ impl S3 for FlatS3 {
         Ok(S3Response::new(GetBucketLocationOutput::default()))
     }
 
-    async fn put_object(&self, req: S3Request<PutObjectInput>) -> S3Result<S3Response<PutObjectOutput>> {
+    async fn put_object(
+        &self,
+        req: S3Request<PutObjectInput>,
+    ) -> S3Result<S3Response<PutObjectOutput>> {
         let input = req.input;
         let body = input.body.ok_or_else(|| s3_error!(IncompleteBody))?;
         let (tmp, file) = self.vol.create_tmp().map_err(io_err)?;
         let res = write_body(
             Box::pin(body),
             file,
+            None,
             None,
             input.content_length.map(|l| l as u64),
             self.vol.strict(),
@@ -81,9 +91,13 @@ impl S3 for FlatS3 {
         }))
     }
 
-    async fn get_object(&self, req: S3Request<GetObjectInput>) -> S3Result<S3Response<GetObjectOutput>> {
+    async fn get_object(
+        &self,
+        req: S3Request<GetObjectInput>,
+    ) -> S3Result<S3Response<GetObjectOutput>> {
         let path = self.obj(&req.input.bucket, &req.input.key);
-        let len = std::fs::metadata(&path).map_err(|_| s3_error!(NoSuchKey))?.len();
+        let md = std::fs::metadata(&path).map_err(|_| s3_error!(NoSuchKey))?;
+        let len = md.len();
         let (start, end) = match &req.input.range {
             Some(r) => {
                 let rg = r.check(len).map_err(|_| s3_error!(InvalidRange))?;
@@ -95,26 +109,43 @@ impl S3 for FlatS3 {
         Ok(S3Response::new(GetObjectOutput {
             body: Some(StreamingBlob::wrap(stream)),
             content_length: Some((end - start) as i64),
-            content_range: req.input.range.as_ref().map(|_| format!("bytes {start}-{}/{len}", end.saturating_sub(1))),
+            last_modified: md.modified().ok().map(Timestamp::from),
+            e_tag: Some(ETag::Strong(format!("{len:x}"))),
+            content_range: req
+                .input
+                .range
+                .as_ref()
+                .map(|_| format!("bytes {start}-{}/{len}", end.saturating_sub(1))),
             ..Default::default()
         }))
     }
 
-    async fn head_object(&self, req: S3Request<HeadObjectInput>) -> S3Result<S3Response<HeadObjectOutput>> {
+    async fn head_object(
+        &self,
+        req: S3Request<HeadObjectInput>,
+    ) -> S3Result<S3Response<HeadObjectOutput>> {
         let path = self.obj(&req.input.bucket, &req.input.key);
-        let len = std::fs::metadata(&path).map_err(|_| s3_error!(NoSuchKey))?.len();
+        let md = std::fs::metadata(&path).map_err(|_| s3_error!(NoSuchKey))?;
         Ok(S3Response::new(HeadObjectOutput {
-            content_length: Some(len as i64),
+            content_length: Some(md.len() as i64),
+            last_modified: md.modified().ok().map(Timestamp::from),
+            e_tag: Some(ETag::Strong(format!("{:x}", md.len()))),
             ..Default::default()
         }))
     }
 
-    async fn delete_object(&self, req: S3Request<DeleteObjectInput>) -> S3Result<S3Response<DeleteObjectOutput>> {
+    async fn delete_object(
+        &self,
+        req: S3Request<DeleteObjectInput>,
+    ) -> S3Result<S3Response<DeleteObjectOutput>> {
         let _ = std::fs::remove_file(self.obj(&req.input.bucket, &req.input.key));
         Ok(S3Response::new(DeleteObjectOutput::default()))
     }
 
-    async fn delete_objects(&self, req: S3Request<DeleteObjectsInput>) -> S3Result<S3Response<DeleteObjectsOutput>> {
+    async fn delete_objects(
+        &self,
+        req: S3Request<DeleteObjectsInput>,
+    ) -> S3Result<S3Response<DeleteObjectsOutput>> {
         let mut deleted = Vec::new();
         for o in req.input.delete.objects {
             let _ = std::fs::remove_file(self.obj(&req.input.bucket, &o.key));
@@ -129,14 +160,24 @@ impl S3 for FlatS3 {
         }))
     }
 
-    async fn list_objects_v2(&self, req: S3Request<ListObjectsV2Input>) -> S3Result<S3Response<ListObjectsV2Output>> {
+    async fn list_objects_v2(
+        &self,
+        req: S3Request<ListObjectsV2Input>,
+    ) -> S3Result<S3Response<ListObjectsV2Output>> {
         let dir = self.bucket_dir(&req.input.bucket);
         let prefix = req.input.prefix.clone().unwrap_or_default();
         let mut contents = Vec::new();
-        for e in std::fs::read_dir(&dir).map_err(|_| s3_error!(NoSuchBucket))?.flatten() {
+        for e in std::fs::read_dir(&dir)
+            .map_err(|_| s3_error!(NoSuchBucket))?
+            .flatten()
+        {
             let name = e.file_name().to_string_lossy().to_string();
-            let Ok(raw) = hex::decode(&name) else { continue };
-            let Ok(key) = String::from_utf8(raw) else { continue };
+            let Ok(raw) = hex::decode(&name) else {
+                continue;
+            };
+            let Ok(key) = String::from_utf8(raw) else {
+                continue;
+            };
             if !key.starts_with(&prefix) {
                 continue;
             }

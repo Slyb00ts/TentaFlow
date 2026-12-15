@@ -41,6 +41,47 @@ pub struct WriteOutcome {
     pub md5: [u8; 16],
     /// Raw additional checksum, when one was requested.
     pub checksum: Option<(ChecksumAlgorithm, Vec<u8>)>,
+    /// Second checksum computed alongside (implicit CRC64NVME of multipart parts).
+    pub extra: Option<(ChecksumAlgorithm, Vec<u8>)>,
+}
+
+/// Hashers for the requested algorithms, finalized in request order.
+struct Hashers(Vec<(ChecksumAlgorithm, Hasher)>);
+
+impl Hashers {
+    fn new(algs: impl IntoIterator<Item = ChecksumAlgorithm>) -> Self {
+        Self(algs.into_iter().map(|a| (a, Hasher::new(a))).collect())
+    }
+    fn update(&mut self, b: &[u8]) {
+        for (_, h) in &mut self.0 {
+            h.update(b);
+        }
+    }
+    fn finalize(self) -> Vec<(ChecksumAlgorithm, Vec<u8>)> {
+        self.0.into_iter().map(|(a, h)| (a, h.finalize())).collect()
+    }
+}
+
+fn outcome(
+    size: u64,
+    md5: [u8; 16],
+    checksum: Option<ChecksumAlgorithm>,
+    extra: Option<ChecksumAlgorithm>,
+    mut results: Vec<(ChecksumAlgorithm, Vec<u8>)>,
+) -> WriteOutcome {
+    let mut take = |a: Option<ChecksumAlgorithm>| {
+        let a = a?;
+        let i = results.iter().position(|(x, _)| *x == a)?;
+        Some(results.swap_remove(i))
+    };
+    let checksum = take(checksum);
+    let extra = take(extra);
+    WriteOutcome {
+        size,
+        md5,
+        checksum,
+        extra,
+    }
 }
 
 type Batch = Arc<Vec<Bytes>>;
@@ -51,9 +92,12 @@ pub(crate) async fn write_body(
     mut body: BodyStream,
     file: File,
     checksum: Option<ChecksumAlgorithm>,
+    extra: Option<ChecksumAlgorithm>,
     expected_len: Option<u64>,
     sync: bool,
 ) -> Result<WriteOutcome> {
+    let extra = extra.filter(|e| Some(*e) != checksum);
+    let algs: Vec<ChecksumAlgorithm> = checksum.into_iter().chain(extra).collect();
     // Small bodies: one blocking call hashes and writes everything.
     if let Some(len) = expected_len {
         if len as usize <= BATCH_BYTES {
@@ -63,54 +107,58 @@ pub(crate) async fn write_body(
                 let chunk = chunk.map_err(body_err)?;
                 got += chunk.len() as u64;
                 if got > len {
-                    return Err(Error::InvalidRequest("body longer than Content-Length".into()));
+                    return Err(Error::InvalidRequest(
+                        "body longer than Content-Length".into(),
+                    ));
                 }
                 parts.push(chunk);
+            }
+            if got != len {
+                return Err(Error::IncompleteBody);
             }
             return tokio::task::spawn_blocking(move || {
                 let mut file = file;
                 let mut md5 = Md5::new();
-                let mut h = checksum.map(Hasher::new);
+                let mut h = Hashers::new(algs);
                 for p in &parts {
                     md5.update(p);
-                    if let Some(h) = h.as_mut() {
-                        h.update(p);
-                    }
+                    h.update(p);
                 }
                 write_all_vectored(&mut file, &parts)?;
                 if sync {
                     file.sync_data()?;
                 }
-                Ok(WriteOutcome {
-                    size: got,
-                    md5: md5.finalize().into(),
-                    checksum: checksum.zip(h.map(Hasher::finalize)),
-                })
+                Ok(outcome(
+                    got,
+                    md5.finalize().into(),
+                    checksum,
+                    extra,
+                    h.finalize(),
+                ))
             })
             .await
             .map_err(join_err)?;
         }
     }
 
-    let crc_alg = checksum.filter(|a| !a.is_expensive());
-    let sha_alg = checksum.filter(|a| a.is_expensive());
+    let crc_algs: Vec<_> = algs.iter().copied().filter(|a| !a.is_expensive()).collect();
+    let sha_algs: Vec<_> = algs.iter().copied().filter(|a| a.is_expensive()).collect();
 
     let (wtx, mut wrx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
-    let writer: JoinHandle<io::Result<Option<Vec<u8>>>> = tokio::task::spawn_blocking(move || {
+    type Sums = Vec<(ChecksumAlgorithm, Vec<u8>)>;
+    let writer: JoinHandle<io::Result<Sums>> = tokio::task::spawn_blocking(move || {
         let mut file = file;
-        let mut crc = crc_alg.map(Hasher::new);
+        let mut crc = Hashers::new(crc_algs);
         while let Some(batch) = wrx.blocking_recv() {
-            if let Some(c) = crc.as_mut() {
-                for b in batch.iter() {
-                    c.update(b);
-                }
+            for b in batch.iter() {
+                crc.update(b);
             }
             write_all_vectored(&mut file, &batch)?;
         }
         if sync {
             file.sync_data()?;
         }
-        Ok(crc.map(Hasher::finalize))
+        Ok(crc.finalize())
     });
 
     let (mtx, mut mrx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
@@ -124,21 +172,20 @@ pub(crate) async fn write_body(
         md5.finalize().into()
     });
 
-    let (stx, sha_task) = match sha_alg {
-        Some(alg) => {
-            let (tx, mut rx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
-            let task: JoinHandle<Vec<u8>> = tokio::task::spawn_blocking(move || {
-                let mut h = Hasher::new(alg);
-                while let Some(batch) = rx.blocking_recv() {
-                    for b in batch.iter() {
-                        h.update(b);
-                    }
+    let (stx, sha_task) = if sha_algs.is_empty() {
+        (None, None)
+    } else {
+        let (tx, mut rx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
+        let task: JoinHandle<Sums> = tokio::task::spawn_blocking(move || {
+            let mut h = Hashers::new(sha_algs);
+            while let Some(batch) = rx.blocking_recv() {
+                for b in batch.iter() {
+                    h.update(b);
                 }
-                h.finalize()
-            });
-            (Some(tx), Some(task))
-        }
-        None => (None, None),
+            }
+            h.finalize()
+        });
+        (Some(tx), Some(task))
     };
 
     let pumped = async {
@@ -153,7 +200,9 @@ pub(crate) async fn write_body(
                 size += chunk.len() as u64;
                 if let Some(len) = expected_len {
                     if size > len {
-                        return Err(Error::InvalidRequest("body longer than Content-Length".into()));
+                        return Err(Error::InvalidRequest(
+                            "body longer than Content-Length".into(),
+                        ));
                     }
                 }
                 pending_len += chunk.len();
@@ -192,22 +241,19 @@ pub(crate) async fn write_body(
     let crc = writer.await.map_err(join_err)?;
     let md5 = md5_task.await.map_err(join_err)?;
     let sha = match sha_task {
-        Some(t) => Some(t.await.map_err(join_err)?),
-        None => None,
+        Some(t) => t.await.map_err(join_err)?,
+        None => Vec::new(),
     };
     // A body error wins over a writer error caused by the aborted stream.
     let size = pumped?;
-    let crc = crc?;
+    let mut sums = crc?;
+    sums.extend(sha);
     if let Some(len) = expected_len {
         if size != len {
             return Err(Error::IncompleteBody);
         }
     }
-    Ok(WriteOutcome {
-        size,
-        md5,
-        checksum: checksum.zip(crc.or(sha)),
-    })
+    Ok(outcome(size, md5, checksum, extra, sums))
 }
 
 fn write_all_vectored(file: &mut File, parts: &[Bytes]) -> io::Result<()> {
@@ -246,7 +292,7 @@ fn write_all_vectored(file: &mut File, parts: &[Bytes]) -> io::Result<()> {
 }
 
 fn body_err(e: BoxError) -> Error {
-    Error::BodyStream(e.to_string())
+    Error::BodyStream(e)
 }
 
 fn join_err(e: tokio::task::JoinError) -> Error {
@@ -270,19 +316,23 @@ pub struct Segment {
     pub len: u64,
 }
 
+type BlockRead = JoinHandle<io::Result<(usize, Arc<File>, Bytes)>>;
+
 /// Stream of `range` over the concatenation of `segments`, one block ahead.
-pub(crate) struct ReadStream {
+pub struct ReadStream {
     segments: Arc<Vec<Segment>>,
     /// Absolute position of the next block to request, and the end.
     pos: u64,
     end: u64,
     open: Option<(usize, Arc<File>)>,
-    inflight: Option<JoinHandle<io::Result<(usize, Arc<File>, Bytes)>>>,
+    inflight: Option<BlockRead>,
     sequential_hint: bool,
+    /// Holds off delayed deletion of the segments while streaming.
+    _guard: Option<super::volume::ReadGuard>,
 }
 
 impl ReadStream {
-    pub(crate) fn new(segments: Vec<Segment>, start: u64, end: u64) -> Self {
+    pub fn new(segments: Vec<Segment>, start: u64, end: u64) -> Self {
         let total: u64 = segments.iter().map(|s| s.len).sum();
         // Whole-object reads get the kernel read-ahead hint; Parquet footers
         // and column chunks are short ranges and do not.
@@ -294,7 +344,13 @@ impl ReadStream {
             open: None,
             inflight: None,
             sequential_hint,
+            _guard: None,
         }
+    }
+
+    pub fn with_guard(mut self, guard: super::volume::ReadGuard) -> Self {
+        self._guard = Some(guard);
+        self
     }
 
     fn spawn_next(&mut self) {
@@ -313,7 +369,9 @@ impl ReadStream {
         }
         let seg_len = self.segments[seg_idx].len;
         let in_seg = self.pos - seg_start;
-        let len = (READ_BLOCK as u64).min(seg_len - in_seg).min(self.end - self.pos) as usize;
+        let len = (READ_BLOCK as u64)
+            .min(seg_len - in_seg)
+            .min(self.end - self.pos) as usize;
         let open = self.open.take().filter(|(i, _)| *i == seg_idx);
         let segments = self.segments.clone();
         let hint = self.sequential_hint;
@@ -334,7 +392,10 @@ impl ReadStream {
             while done < len {
                 let n = pread(&file, &mut buf[done..], in_seg + done as u64)?;
                 if n == 0 {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "object data shorter than metadata"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "object data shorter than metadata",
+                    ));
                 }
                 done += n;
             }

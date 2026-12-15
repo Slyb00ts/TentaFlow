@@ -3,10 +3,12 @@
 //! s3s types are confined to `service/`, `auth.rs`, `access.rs` and
 //! `server.rs`; the storage engine (`store/`) works on its own types.
 
+pub mod access;
 pub mod auth;
 pub mod error;
 pub mod platform;
 pub mod server;
+pub mod service;
 pub mod spike;
 pub mod store;
 

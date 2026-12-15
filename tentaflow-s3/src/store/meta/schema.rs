@@ -1,0 +1,139 @@
+//! Migration ladder of a bucket database (`.tfs3/meta/<bucket_id>.db`).
+//!
+//! Step `i` (0-based) upgrades `user_version` `i` to `i + 1`. Steps are only
+//! ever appended. A database newer than the code is refused instead of being
+//! read with the wrong schema.
+
+use rusqlite::Connection;
+
+use crate::error::{Error, Result};
+
+pub const MIGRATIONS: &[&str] = &[
+    // v1: plan §6.3. Additions over the plan: `versions_data` (sweeper lookup
+    // by data file), `uploads.state` (complete in progress), `stats.last_seq`.
+    r#"
+    CREATE TABLE versions (
+      key              TEXT NOT NULL COLLATE BINARY,
+      seq              INTEGER NOT NULL,
+      version_id       TEXT NOT NULL,
+      is_latest        INTEGER NOT NULL,
+      is_delete_marker INTEGER NOT NULL,
+      size             INTEGER NOT NULL,
+      etag             TEXT,
+      last_modified_ms INTEGER NOT NULL,
+      data_id          TEXT,
+      segments         BLOB,
+      content_type TEXT, content_encoding TEXT, content_disposition TEXT, content_language TEXT,
+      cache_control TEXT, expires TEXT,
+      user_meta        BLOB,
+      tags             BLOB,
+      checksum_alg TEXT, checksum_type TEXT, checksum_value TEXT,
+      sse_mode TEXT, sse_wrapped_dek BLOB, sse_kek_id TEXT, sse_c_key_hmac TEXT,
+      lock_mode TEXT, lock_until_ms INTEGER, legal_hold INTEGER NOT NULL DEFAULT 0,
+      noncurrent_since_ms INTEGER,
+      storage_class    TEXT,
+      PRIMARY KEY (key, seq)
+    ) WITHOUT ROWID;
+    CREATE UNIQUE INDEX versions_vid ON versions(key, version_id);
+    CREATE INDEX versions_noncurrent ON versions(noncurrent_since_ms) WHERE noncurrent_since_ms IS NOT NULL;
+    CREATE INDEX versions_data ON versions(data_id) WHERE data_id IS NOT NULL;
+    CREATE TABLE current (
+      key TEXT PRIMARY KEY COLLATE BINARY,
+      seq INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      etag TEXT,
+      last_modified_ms INTEGER NOT NULL,
+      storage_class TEXT
+    ) WITHOUT ROWID;
+    CREATE INDEX current_mtime ON current(last_modified_ms);
+    CREATE TABLE uploads (
+      upload_id TEXT PRIMARY KEY,
+      key TEXT NOT NULL COLLATE BINARY,
+      initiated_ms INTEGER NOT NULL,
+      meta BLOB,
+      checksum_alg TEXT,
+      checksum_type TEXT,
+      sse BLOB,
+      lock BLOB,
+      state INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX uploads_key ON uploads(key, initiated_ms);
+    CREATE TABLE parts (
+      upload_id TEXT NOT NULL,
+      part_number INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      etag TEXT NOT NULL,
+      checksum_value TEXT,
+      tmp_path TEXT NOT NULL,
+      uploaded_ms INTEGER NOT NULL,
+      PRIMARY KEY (upload_id, part_number)
+    ) WITHOUT ROWID;
+    CREATE TABLE stats (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      objects INTEGER NOT NULL,
+      bytes INTEGER NOT NULL,
+      versions INTEGER NOT NULL,
+      version_bytes INTEGER NOT NULL,
+      mpu_bytes INTEGER NOT NULL,
+      last_seq INTEGER NOT NULL
+    );
+    INSERT INTO stats VALUES (1, 0, 0, 0, 0, 0, 0);
+    CREATE TABLE oplog (seq INTEGER PRIMARY KEY, op BLOB NOT NULL);
+    "#,
+];
+
+pub fn head() -> i64 {
+    MIGRATIONS.len() as i64
+}
+
+pub fn user_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Brings `conn` to [`head`]. Each step and its version bump commit together.
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let mut v = user_version(conn)?;
+    if v > head() {
+        return Err(Error::Internal(format!(
+            "bucket database schema v{v} is newer than this build (v{})",
+            head()
+        )));
+    }
+    while v < head() {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATIONS[v as usize])?;
+        tx.pragma_update(None, "user_version", v + 1)?;
+        tx.commit()?;
+        v += 1;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every rung upgrades exactly one version, the ladder ends at `head()`,
+    /// and a database from a newer build is refused rather than misread.
+    #[test]
+    fn migration_ladder_is_continuous_and_refuses_newer_schema() {
+        for start in 0..head() {
+            let mut c = Connection::open_in_memory().unwrap();
+            for step in &MIGRATIONS[..start as usize] {
+                c.execute_batch(step).unwrap();
+            }
+            c.pragma_update(None, "user_version", start).unwrap();
+            migrate(&mut c).unwrap();
+            assert_eq!(user_version(&c).unwrap(), head());
+            let n: i64 = c
+                .query_row("SELECT count(*) FROM stats", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "stats row from v1 must exist after the ladder");
+        }
+        let mut newer = Connection::open_in_memory().unwrap();
+        newer
+            .pragma_update(None, "user_version", head() + 1)
+            .unwrap();
+        assert!(migrate(&mut newer).is_err());
+    }
+}

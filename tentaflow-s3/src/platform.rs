@@ -32,7 +32,9 @@ pub struct KeyEntry {
 
 impl std::fmt::Debug for KeyEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KeyEntry").field("principal", &self.principal).finish_non_exhaustive()
+        f.debug_struct("KeyEntry")
+            .field("principal", &self.principal)
+            .finish_non_exhaustive()
     }
 }
 
@@ -85,7 +87,10 @@ pub struct StaticPlatform {
 
 impl StaticPlatform {
     /// `keys`: `(access_key, secret)` pairs; each key is its own owner.
-    pub fn new(keys: impl IntoIterator<Item = (String, String)>, registry_path: Option<PathBuf>) -> Result<Self> {
+    pub fn new(
+        keys: impl IntoIterator<Item = (String, String)>,
+        registry_path: Option<PathBuf>,
+    ) -> Result<Self> {
         let keys = keys
             .into_iter()
             .map(|(ak, sk)| {
@@ -94,13 +99,21 @@ impl StaticPlatform {
                     owner_id: ak.clone(),
                     display_name: ak.clone(),
                 };
-                (ak, KeyEntry { secret: sk, principal })
+                (
+                    ak,
+                    KeyEntry {
+                        secret: sk,
+                        principal,
+                    },
+                )
             })
             .collect();
         let buckets = match &registry_path {
             Some(p) if p.exists() => {
-                let list: Vec<BucketRecord> = serde_json::from_slice(&std::fs::read(p)?)
-                    .map_err(|e| Error::Internal(format!("bucket registry {}: {e}", p.display())))?;
+                let list: Vec<BucketRecord> =
+                    serde_json::from_slice(&std::fs::read(p)?).map_err(|e| {
+                        Error::Internal(format!("bucket registry {}: {e}", p.display()))
+                    })?;
                 list.into_iter().map(|b| (b.name.clone(), b)).collect()
             }
             _ => HashMap::new(),
@@ -116,7 +129,9 @@ impl StaticPlatform {
     }
 
     fn persist(&self, buckets: &HashMap<String, BucketRecord>) -> Result<()> {
-        let Some(path) = &self.registry_path else { return Ok(()) };
+        let Some(path) = &self.registry_path else {
+            return Ok(());
+        };
         let mut list: Vec<&BucketRecord> = buckets.values().collect();
         list.sort_by(|a, b| a.name.cmp(&b.name));
         let bytes = serde_json::to_vec_pretty(&list).map_err(|e| Error::Internal(e.to_string()))?;

@@ -57,19 +57,59 @@ pub struct Volume {
     format: FormatFile,
     dir_sync: Arc<DirSyncer>,
     deleter: std::sync::mpsc::Sender<PathBuf>,
+    /// Directories created whose entry in the parent is not yet known to be
+    /// durable (strict mode). A writer that finds such a directory already
+    /// present syncs its parents too, instead of trusting a creator that may
+    /// not have finished its `fsync` (writers race on new `aa/bb` levels).
+    fresh: Mutex<HashSet<PathBuf>>,
+    /// Open readers per data path; delayed deletes wait for them.
+    readers: Readers,
+}
+
+type Readers = Arc<Mutex<HashMap<PathBuf, usize>>>;
+
+/// Keeps a data path from being unlinked while a reader streams it.
+#[derive(Debug)]
+pub struct ReadGuard {
+    readers: Readers,
+    path: PathBuf,
+}
+
+impl Drop for ReadGuard {
+    fn drop(&mut self) {
+        let mut g = self.readers.lock();
+        if let Some(n) = g.get_mut(&self.path) {
+            *n -= 1;
+            if *n == 0 {
+                g.remove(&self.path);
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Volume {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Volume").field("root", &self.root).field("durability", &self.durability).finish()
+        f.debug_struct("Volume")
+            .field("root", &self.root)
+            .field("durability", &self.durability)
+            .finish()
     }
 }
 
 impl Volume {
     /// Opens (or initializes) a volume. `ids` = (instance id, node id) for a new volume.
-    pub fn open(root: &Path, durability: Durability, ids: Option<(String, String)>) -> Result<Arc<Self>> {
+    pub fn open(
+        root: &Path,
+        durability: Durability,
+        ids: Option<(String, String)>,
+    ) -> Result<Arc<Self>> {
         let sys = root.join(".tfs3");
-        for d in [sys.join("meta"), sys.join("tmp").join("mpu"), sys.join("trash"), root.join("data")] {
+        for d in [
+            sys.join("meta"),
+            sys.join("tmp").join("mpu"),
+            sys.join("trash"),
+            root.join("data"),
+        ] {
             fs::create_dir_all(&d)?;
         }
         let fpath = sys.join("format.json");
@@ -91,7 +131,8 @@ impl Volume {
                 node_id,
                 created_ms: now_ms(),
             };
-            let bytes = serde_json::to_vec_pretty(&f).map_err(|e| Error::Internal(e.to_string()))?;
+            let bytes =
+                serde_json::to_vec_pretty(&f).map_err(|e| Error::Internal(e.to_string()))?;
             crate::platform::write_atomic(&fpath, &bytes)?;
             fsync_dir(root)?;
             f
@@ -99,24 +140,19 @@ impl Volume {
 
         let dir_sync = DirSyncer::start();
         let (dtx, drx) = std::sync::mpsc::channel::<PathBuf>();
+        let readers: Readers = Arc::default();
+        let r2 = readers.clone();
         thread::Builder::new()
             .name("tfs3-deleter".into())
-            .spawn(move || {
-                while let Ok(p) = drx.recv() {
-                    let r = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
-                    if let Err(e) = r {
-                        if e.kind() != io::ErrorKind::NotFound {
-                            tracing::warn!(path = %p.display(), "s3 deleter: {e}");
-                        }
-                    }
-                }
-            })?;
+            .spawn(move || run_deleter(drx, r2))?;
         if durability == Durability::Relaxed {
             let r = root.to_path_buf();
-            thread::Builder::new().name("tfs3-flusher".into()).spawn(move || loop {
-                thread::sleep(Duration::from_secs(1));
-                sync_filesystem(&r);
-            })?;
+            thread::Builder::new()
+                .name("tfs3-flusher".into())
+                .spawn(move || loop {
+                    thread::sleep(Duration::from_secs(1));
+                    sync_filesystem(&r);
+                })?;
         }
 
         let vol = Arc::new(Self {
@@ -126,6 +162,8 @@ impl Volume {
             format,
             dir_sync,
             deleter: dtx,
+            fresh: Mutex::new(HashSet::new()),
+            readers,
         });
         // Leftovers of removals interrupted by a crash.
         if let Ok(rd) = fs::read_dir(vol.sys.join("trash")) {
@@ -174,7 +212,10 @@ impl Volume {
 
     /// `data/<bucket>/<aa>/<bb>/<data_id>`; multipart objects add `.d`.
     pub fn data_path(&self, bucket_id: &str, data_id: &str, multipart: bool) -> PathBuf {
-        let mut p = self.bucket_data_dir(bucket_id).join(&data_id[0..2]).join(&data_id[2..4]);
+        let mut p = self
+            .bucket_data_dir(bucket_id)
+            .join(&data_id[0..2])
+            .join(&data_id[2..4]);
         if multipart {
             p.push(format!("{data_id}.d"));
         } else {
@@ -196,9 +237,14 @@ impl Volume {
 
     /// Creates a file for one uploaded part. Re-uploads of the same number get a
     /// new file; the metadata row decides which one is current.
-    pub fn create_part_file(&self, bucket_id: &str, upload_id: &str, part: u32) -> Result<(PathBuf, File)> {
+    pub fn create_part_file(
+        &self,
+        bucket_id: &str,
+        upload_id: &str,
+        part: u32,
+    ) -> Result<(PathBuf, File)> {
         let dir = self.upload_dir(bucket_id, upload_id);
-        fs::create_dir_all(&dir)?;
+        self.ensure_dir(&dir)?;
         let p = dir.join(format!("{part:05}-{}", random_hex(8)));
         let f = OpenOptions::new().write(true).create_new(true).open(&p)?;
         Ok((p, f))
@@ -206,38 +252,45 @@ impl Volume {
 
     /// Moves a finished temporary file to `dest` and makes the rename durable.
     pub async fn place_file(&self, tmp: &Path, dest: &Path) -> Result<()> {
-        let parent = dest.parent().ok_or_else(|| Error::Internal("destination without parent".into()))?;
-        let new_dirs = self.ensure_dir(parent)?;
+        let parent = dest
+            .parent()
+            .ok_or_else(|| Error::Internal("destination without parent".into()))?;
+        self.ensure_dir(parent)?;
         fs::rename(tmp, dest)?;
-        self.sync_dirs(std::iter::once(parent.to_path_buf()).chain(new_dirs)).await
+        self.make_durable(parent).await
     }
 
-    /// Moves part files into a new segment directory `dest_dir/00001..` (multipart complete).
+    /// Links part files into a new segment directory `dest_dir/00001..`
+    /// (multipart complete). The part files stay where they are until the
+    /// metadata commit succeeded, so an interrupted complete loses nothing.
     pub async fn place_segments(&self, parts: &[PathBuf], dest_dir: &Path) -> Result<()> {
-        let parent = dest_dir.parent().ok_or_else(|| Error::Internal("destination without parent".into()))?;
-        let mut new_dirs = self.ensure_dir(parent)?;
+        let parent = dest_dir
+            .parent()
+            .ok_or_else(|| Error::Internal("destination without parent".into()))?;
+        self.ensure_dir(parent)?;
         fs::create_dir(dest_dir)?;
-        new_dirs.push(parent.to_path_buf());
-        for (i, p) in parts.iter().enumerate() {
-            fs::rename(p, dest_dir.join(segment_name(i)))?;
+        if self.strict() {
+            self.fresh.lock().insert(dest_dir.to_path_buf());
         }
-        self.sync_dirs(std::iter::once(dest_dir.to_path_buf()).chain(new_dirs)).await
+        for (i, p) in parts.iter().enumerate() {
+            fs::hard_link(p, dest_dir.join(segment_name(i)))?;
+        }
+        self.make_durable(dest_dir).await
     }
 
     /// Undo of [`place_segments`] when the metadata commit is refused.
-    pub fn unplace_segments(&self, parts: &[PathBuf], dest_dir: &Path) -> Result<()> {
-        for (i, p) in parts.iter().enumerate() {
-            fs::rename(dest_dir.join(segment_name(i)), p)?;
+    pub fn unplace_segments(&self, dest_dir: &Path) -> Result<()> {
+        self.fresh.lock().remove(dest_dir);
+        match fs::remove_dir_all(dest_dir) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
         }
-        fs::remove_dir(dest_dir)?;
-        Ok(())
     }
 
-    /// Creates missing directories up to `dir`; returns the parents whose
-    /// entries changed and therefore need an `fsync` too.
-    fn ensure_dir(&self, dir: &Path) -> Result<Vec<PathBuf>> {
+    /// Creates missing directories up to `dir`, remembering them as fresh.
+    fn ensure_dir(&self, dir: &Path) -> Result<()> {
         if dir.is_dir() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let mut created = Vec::new();
         let mut cur = dir.to_path_buf();
@@ -247,20 +300,59 @@ impl Volume {
                 break;
             }
         }
+        // Registered before creation: a concurrent writer that sees the
+        // directory also sees it as fresh.
+        if self.strict() {
+            self.fresh.lock().extend(created.iter().cloned());
+        }
         fs::create_dir_all(dir)?;
-        // Each created directory's entry lives in its parent.
-        Ok(created.iter().filter_map(|d| d.parent().map(Path::to_path_buf)).collect())
+        Ok(())
     }
 
-    async fn sync_dirs(&self, dirs: impl Iterator<Item = PathBuf>) -> Result<()> {
+    /// Makes a new entry in `dir` durable: syncs `dir` and, for `dir` and each
+    /// ancestor still fresh, the parent holding its entry.
+    pub async fn make_durable(&self, dir: &Path) -> Result<()> {
         if !self.strict() {
             return Ok(());
         }
-        let waits: Vec<_> = dirs.map(|d| self.dir_sync.request(d)).collect();
+        let mut to_sync = vec![dir.to_path_buf()];
+        let mut settled = Vec::new();
+        {
+            let fresh = self.fresh.lock();
+            let mut cur = Some(dir);
+            while let Some(d) = cur {
+                if !fresh.contains(d) {
+                    break;
+                }
+                settled.push(d.to_path_buf());
+                if let Some(p) = d.parent() {
+                    to_sync.push(p.to_path_buf());
+                }
+                cur = d.parent();
+            }
+        }
+        let waits: Vec<_> = to_sync
+            .into_iter()
+            .map(|d| self.dir_sync.request(d))
+            .collect();
         for w in waits {
-            w.await.map_err(|_| Error::Internal("directory sync stopped".into()))??;
+            w.await
+                .map_err(|_| Error::Internal("directory sync stopped".into()))??;
+        }
+        let mut fresh = self.fresh.lock();
+        for d in settled {
+            fresh.remove(&d);
         }
         Ok(())
+    }
+
+    /// Registers a reader of `path` (a data file or segment directory).
+    pub fn read_guard(&self, path: PathBuf) -> ReadGuard {
+        *self.readers.lock().entry(path.clone()).or_insert(0) += 1;
+        ReadGuard {
+            readers: self.readers.clone(),
+            path,
+        }
     }
 
     /// Unlinks a file or tree in the background (after the metadata commit).
@@ -277,6 +369,48 @@ impl Volume {
         fs::rename(path, &t)?;
         self.remove_later(t);
         Ok(())
+    }
+}
+
+/// Unlinks removed data after `DELETE_GRACE`: a GET or copy that resolved the
+/// old version a moment before an overwrite can still open its segments.
+/// Paths with registered readers wait until the last reader is gone.
+/// Anything lost in a crash is an orphan for the sweeper.
+const DELETE_GRACE: Duration = Duration::from_secs(30);
+
+fn run_deleter(rx: std::sync::mpsc::Receiver<PathBuf>, readers: Readers) {
+    use std::collections::VecDeque;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+    let mut queue: VecDeque<(Instant, PathBuf)> = VecDeque::new();
+    loop {
+        let wait = queue
+            .front()
+            .map(|(due, _)| due.saturating_duration_since(Instant::now()))
+            .unwrap_or(Duration::from_secs(3600));
+        match rx.recv_timeout(wait) {
+            Ok(p) => queue.push_back((Instant::now() + DELETE_GRACE, p)),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) if queue.is_empty() => return,
+            Err(RecvTimeoutError::Disconnected) => thread::sleep(wait),
+        }
+        while queue.front().is_some_and(|(due, _)| *due <= Instant::now()) {
+            let (_, p) = queue.pop_front().expect("front checked");
+            if readers.lock().contains_key(&p) {
+                queue.push_back((Instant::now() + DELETE_GRACE, p));
+                continue;
+            }
+            let r = if p.is_dir() {
+                fs::remove_dir_all(&p)
+            } else {
+                fs::remove_file(&p)
+            };
+            if let Err(e) = r {
+                if e.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!(path = %p.display(), "s3 deleter: {e}");
+                }
+            }
+        }
     }
 }
 
@@ -299,7 +433,9 @@ impl DirSyncer {
         });
         for i in 0..DIR_SYNC_THREADS {
             let s2 = s.clone();
-            let _ = thread::Builder::new().name(format!("tfs3-dirsync-{i}")).spawn(move || s2.run());
+            let _ = thread::Builder::new()
+                .name(format!("tfs3-dirsync-{i}"))
+                .spawn(move || s2.run());
         }
         s
     }

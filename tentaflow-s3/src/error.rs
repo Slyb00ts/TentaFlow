@@ -54,8 +54,10 @@ pub enum Error {
     AccessDenied(String),
     #[error("not implemented: {0}")]
     NotImplemented(String),
+    /// The request body failed (client gone, s3s chunk signature or digest
+    /// check, size limit); the source keeps the s3s error type for mapping.
     #[error("request body stream failed: {0}")]
-    BodyStream(String),
+    BodyStream(#[source] Box<dyn std::error::Error + Send + Sync + 'static>),
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
     #[error("metadata database error: {0}")]

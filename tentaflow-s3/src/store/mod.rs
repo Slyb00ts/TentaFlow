@@ -1,5 +1,15 @@
-//! Storage engine: volume layout, data path and checksums.
+//! Storage engine: volume layout, data path, checksums, metadata, listing.
 
 pub mod checksum;
+pub mod engine;
 pub mod io;
+pub mod list;
+pub mod meta;
+pub mod sweep;
+pub mod token;
 pub mod volume;
+
+pub use engine::{Engine, EngineConfig};
+
+#[cfg(test)]
+mod tests;

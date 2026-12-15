@@ -192,7 +192,9 @@ pub fn b64(raw: &[u8]) -> String {
 }
 
 pub fn unb64(s: &str) -> Option<Vec<u8>> {
-    base64::engine::general_purpose::STANDARD.decode(s.trim()).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(s.trim())
+        .ok()
 }
 
 /// Multipart ETag: MD5 of the concatenated binary part MD5s, suffixed `-N`.

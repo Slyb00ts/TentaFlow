@@ -10,6 +10,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use s3s::service::S3Service;
+use s3s::{HttpError, HttpResponse};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
@@ -25,7 +26,11 @@ pub enum TlsProvider {
     AwsLc,
 }
 
-pub fn tls_config(cert_pem: &Path, key_pem: &Path, provider: TlsProvider) -> Result<Arc<rustls::ServerConfig>> {
+pub fn tls_config(
+    cert_pem: &Path,
+    key_pem: &Path,
+    provider: TlsProvider,
+) -> Result<Arc<rustls::ServerConfig>> {
     let certs = CertificateDer::pem_file_iter(cert_pem)
         .map_err(|e| Error::Internal(format!("certificate {}: {e}", cert_pem.display())))?
         .collect::<std::result::Result<Vec<_>, _>>()
@@ -66,13 +71,55 @@ impl Default for ServerOptions {
     }
 }
 
-/// Serves until `shutdown` turns true. Returns the bound address via `bound`.
+/// Front guard in front of s3s. s3s 0.17.0 serves a request with several
+/// `Authorization` headers as anonymous (fixed on its `main`, #934); such a
+/// request is refused here before it reaches s3s.
+#[derive(Clone)]
+pub struct GuardedService {
+    inner: S3Service,
+}
+
+impl GuardedService {
+    pub fn new(inner: S3Service) -> Self {
+        Self { inner }
+    }
+}
+
+impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedService {
+    type Response = HttpResponse;
+    type Error = HttpError;
+    type Future = futures::future::BoxFuture<'static, std::result::Result<HttpResponse, HttpError>>;
+
+    fn call(&self, req: http::Request<hyper::body::Incoming>) -> Self::Future {
+        if req
+            .headers()
+            .get_all(http::header::AUTHORIZATION)
+            .iter()
+            .count()
+            > 1
+        {
+            let err = s3s::S3Error::with_message(
+                s3s::S3ErrorCode::InvalidArgument,
+                "Only one Authorization header is allowed.",
+            );
+            return Box::pin(async move {
+                err.to_http_response().map_err(|e| {
+                    HttpError::from_std_error(Box::new(std::io::Error::other(e.to_string())))
+                })
+            });
+        }
+        hyper::service::Service::call(&self.inner, req)
+    }
+}
+
+/// Serves until `shutdown` turns true.
 pub async fn serve(
     listener: TcpListener,
     service: S3Service,
     opts: ServerOptions,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
+    let service = GuardedService::new(service);
     let acceptor = opts.tls.clone().map(TlsAcceptor::from);
     let opts = Arc::new(opts);
     loop {
@@ -102,14 +149,16 @@ pub async fn serve(
                 .max_buf_size(opts.max_header_bytes.max(8192))
                 .keep_alive(true);
             let res = match acceptor {
-                Some(acc) => match tokio::time::timeout(Duration::from_secs(10), acc.accept(tcp)).await {
-                    Ok(Ok(tls)) => builder.serve_connection(TokioIo::new(tls), service).await,
-                    Ok(Err(e)) => {
-                        tracing::debug!(%peer, "s3 TLS handshake failed: {e}");
-                        return;
+                Some(acc) => {
+                    match tokio::time::timeout(Duration::from_secs(10), acc.accept(tcp)).await {
+                        Ok(Ok(tls)) => builder.serve_connection(TokioIo::new(tls), service).await,
+                        Ok(Err(e)) => {
+                            tracing::debug!(%peer, "s3 TLS handshake failed: {e}");
+                            return;
+                        }
+                        Err(_) => return,
                     }
-                    Err(_) => return,
-                },
+                }
                 None => builder.serve_connection(TokioIo::new(tcp), service).await,
             };
             if let Err(e) = res {
