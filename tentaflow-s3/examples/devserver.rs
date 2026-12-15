@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo run --example devserver -- --volume /tmp/s3vol --bind 127.0.0.1:9000 \
-//!     --key AK:SK [--tls-cert cert.pem --tls-key key.pem] [--mode spike|engine]
+//!     --key AK:SK [--tls-cert cert.pem --tls-key key.pem]
 //!     [--durability strict|relaxed] [--provider ring|aws-lc] [--threads N]
 //!     [--plain-bind 127.0.0.1:9001] [--sweep-interval-secs N] [--sweep-min-age-secs N]
 //! ```
@@ -14,9 +14,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use s3s::service::S3ServiceBuilder;
 use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
-use tentaflow_s3::store::volume::{Durability, Volume};
+use tentaflow_s3::store::volume::Durability;
 use tentaflow_s3::store::{Engine, EngineConfig};
 use tentaflow_s3::StaticPlatform;
 
@@ -26,7 +25,6 @@ struct Args {
     keys: Vec<(String, String)>,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
-    mode: String,
     durability: Durability,
     provider: String,
     threads: Option<usize>,
@@ -42,7 +40,6 @@ fn parse() -> Args {
         keys: Vec::new(),
         cert: None,
         key: None,
-        mode: "engine".into(),
         durability: Durability::Strict,
         provider: "ring".into(),
         threads: None,
@@ -63,7 +60,6 @@ fn parse() -> Args {
             }
             "--tls-cert" => a.cert = Some(val().into()),
             "--tls-key" => a.key = Some(val().into()),
-            "--mode" => a.mode = val(),
             "--durability" => {
                 a.durability = match val().as_str() {
                     "relaxed" => Durability::Relaxed,
@@ -115,26 +111,11 @@ async fn run(args: Args) {
         )
         .expect("platform"),
     );
-    let mut b = match args.mode.as_str() {
-        "spike" => {
-            let vol = Volume::open(&args.volume, args.durability, None).expect("volume");
-            S3ServiceBuilder::new(tentaflow_s3::spike::FlatS3::new(vol))
-        }
-        "engine" => {
-            let mut cfg = EngineConfig::new(&args.volume);
-            cfg.durability = args.durability;
-            let engine = Engine::open(cfg, platform.clone()).expect("engine");
-            engine.spawn_sweeper(args.sweep_interval, args.sweep_min_age);
-            S3ServiceBuilder::new(tentaflow_s3::service::S3Engine::new(engine))
-        }
-        other => panic!("unknown mode {other}"),
-    };
-    b.set_config(Arc::new(s3s::config::StaticConfigProvider::new(Arc::new(
-        tentaflow_s3::service::s3_config(),
-    ))));
-    b.set_auth(tentaflow_s3::auth::PlatformAuth::new(platform.clone()));
-    b.set_access(tentaflow_s3::access::PlatformAccess::new(platform.clone()));
-    let service = b.build();
+    let mut cfg = EngineConfig::new(&args.volume);
+    cfg.durability = args.durability;
+    let engine = Engine::open(cfg, platform.clone()).expect("engine");
+    engine.spawn_sweeper(args.sweep_interval, args.sweep_min_age);
+    let service = tentaflow_s3::service::s3_service(engine);
 
     let provider = match args.provider.as_str() {
         "ring" => TlsProvider::Ring,
@@ -153,7 +134,6 @@ async fn run(args: Args) {
         bind = %args.bind,
         tls = tls.is_some(),
         provider = %args.provider,
-        mode = %args.mode,
         durability = ?args.durability,
         "tentaflow-s3 dev server listening"
     );
@@ -163,9 +143,9 @@ async fn run(args: Args) {
             .await
             .expect("bind plain");
         tracing::info!(bind = %plain, "plain HTTP listener on the same engine");
-        let (service, rx) = (service.clone(), rx.clone());
+        let (service, platform, rx) = (service.clone(), platform.clone(), rx.clone());
         tokio::spawn(async move {
-            server::serve(listener, service, ServerOptions::default(), rx)
+            server::serve(listener, service, platform, ServerOptions::default(), rx)
                 .await
                 .expect("serve plain")
         });
@@ -173,6 +153,7 @@ async fn run(args: Args) {
     server::serve(
         listener,
         service,
+        platform,
         ServerOptions {
             tls,
             ..Default::default()

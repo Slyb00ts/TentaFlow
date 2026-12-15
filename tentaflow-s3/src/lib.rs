@@ -9,8 +9,9 @@ pub mod error;
 pub mod platform;
 pub mod server;
 pub mod service;
-pub mod spike;
 pub mod store;
 
 pub use error::{Error, Result};
-pub use platform::{AuthzRequest, BucketRecord, KeyEntry, Platform, Principal, StaticPlatform};
+pub use platform::{
+    AccessRecord, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal, StaticPlatform,
+};

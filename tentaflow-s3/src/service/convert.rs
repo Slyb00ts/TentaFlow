@@ -53,6 +53,7 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Error::AccessDenied(m) => (C::AccessDenied, Some(m)),
         Error::NotImplemented(m) => (C::NotImplemented, Some(m)),
         Error::BodyStream(src) => return body_error(src),
+        Error::Stopped => (C::ServiceUnavailable, None),
         e @ (Error::Io(_) | Error::Db(_) | Error::Internal(_)) => {
             tracing::error!("s3 internal error: {e}");
             (C::InternalError, None)

@@ -64,4 +64,7 @@ pub enum Error {
     Db(#[from] rusqlite::Error),
     #[error("internal error: {0}")]
     Internal(String),
+    /// The engine was closed (instance stopped or restarting).
+    #[error("the storage engine is stopped")]
+    Stopped,
 }

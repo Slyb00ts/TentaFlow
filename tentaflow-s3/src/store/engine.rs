@@ -30,6 +30,10 @@ pub struct EngineConfig {
     pub min_part_size: u64,
     /// (instance id, node id) written into a new volume's `format.json`.
     pub ids: Option<(String, String)>,
+    /// How long a CompleteMultipartUpload waits for another Complete of the
+    /// same upload still running in this process before it answers 409.
+    /// SDKs give up on a response after about 60 s (boto3, AWS CLI defaults).
+    pub complete_wait: std::time::Duration,
 }
 
 impl EngineConfig {
@@ -40,6 +44,7 @@ impl EngineConfig {
             region: "us-east-1".into(),
             min_part_size: 5 << 20,
             ids: None,
+            complete_wait: std::time::Duration::from_secs(60),
         }
     }
 }
@@ -175,6 +180,31 @@ pub struct Engine {
     /// (lock order: `buckets`, then `dead`).
     dead: Mutex<std::collections::HashSet<String>>,
     open_lock: tokio::sync::Mutex<()>,
+    /// One lock per upload with a Complete in flight, keyed `bucket_id/upload_id`.
+    completing: CompletingMap,
+    /// Set by `close`: no bucket database is opened again afterwards, so a
+    /// request still in flight on a stopped instance cannot reopen one (and
+    /// reset uploads another engine on the same volume is completing).
+    closed: std::sync::atomic::AtomicBool,
+}
+
+type CompletingMap = Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
+
+/// A Complete's place in the per-upload queue; the last one out removes the entry.
+struct CompleteSlot {
+    map: CompletingMap,
+    key: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Drop for CompleteSlot {
+    fn drop(&mut self) {
+        let mut m = self.map.lock();
+        // The map and this slot: nobody else waits on the lock.
+        if Arc::strong_count(&self.lock) == 2 {
+            m.remove(&self.key);
+        }
+    }
 }
 
 impl Engine {
@@ -188,6 +218,8 @@ impl Engine {
             buckets: Mutex::new(HashMap::new()),
             dead: Mutex::new(Default::default()),
             open_lock: tokio::sync::Mutex::new(()),
+            completing: Arc::new(Mutex::new(HashMap::new())),
+            closed: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -205,6 +237,7 @@ impl Engine {
 
     /// Closes all bucket databases (writers flush and checkpoint).
     pub fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         let all: Vec<_> = self.buckets.lock().drain().collect();
         for (_, h) in all {
             h.db.close();
@@ -214,12 +247,18 @@ impl Engine {
     // ---------------------------------------------------------------- buckets
 
     pub(crate) async fn bucket(&self, name: &str) -> Result<Arc<BucketHandle>> {
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Stopped);
+        }
         if let Some(h) = self.buckets.lock().get(name) {
             return Ok(h.clone());
         }
         // One cold open at a time: opening resets interrupted completes,
         // which is only safe while no handle of that bucket exists.
         let _open = self.open_lock.lock().await;
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Stopped);
+        }
         if let Some(h) = self.buckets.lock().get(name) {
             return Ok(h.clone());
         }
@@ -812,87 +851,50 @@ impl Engine {
         checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
-        let (up, stored) = match h
-            .db
-            .begin_complete(upload_id.to_string(), key.to_string())
+        // A Complete retried while the first one still runs (the SDK timed
+        // out, or the first response was lost) waits for it and then sees
+        // its stored result, or runs itself if the first one failed. SDKs do
+        // not retry the 409 the upload's `completing` state would give.
+        let key_slot = format!("{}/{}", h.record.bucket_id, upload_id);
+        let lock = self
+            .completing
+            .lock()
+            .entry(key_slot.clone())
+            .or_default()
+            .clone();
+        let slot = CompleteSlot {
+            map: self.completing.clone(),
+            key: key_slot,
+            lock,
+        };
+        let turn = tokio::time::timeout(self.config.complete_wait, slot.lock.clone().lock_owned())
             .await
-        {
-            Ok(v) => v,
-            Err(Error::NoSuchUpload) => {
-                // A retried Complete (the first answer was lost) must see the
-                // same success, as on AWS; SDKs retry it on timeouts.
-                return match h.db.get(key.to_string()).await? {
-                    Some(rec)
-                        if rec.segments.is_some()
-                            && rec
-                                .data_id
-                                .as_deref()
-                                .is_some_and(|d| d.starts_with(&mpu_data_prefix(upload_id))) =>
-                    {
-                        Ok(PutOutcome {
-                            etag: rec.etag,
-                            size: rec.size,
-                            checksum: rec.checksum,
-                            last_modified_ms: rec.last_modified_ms,
-                        })
-                    }
-                    _ => Err(Error::NoSuchUpload),
-                };
-            }
-            Err(e) => return Err(e),
-        };
-        let assembled = assemble(
-            &up,
-            &stored,
-            &requested,
-            whole_checksum.as_ref(),
-            &checks,
+            .map_err(|_| {
+                Error::ConditionalRequestConflict("upload is already being completed".into())
+            })?;
+        // Past this point the Complete runs to its end even when the client
+        // goes away (hyper drops this future): an interrupted one would leave
+        // the upload `completing`, and its retry would get 409 until the
+        // bucket database is reopened.
+        let job = complete_locked(
+            self.vol.clone(),
+            h,
             self.config.min_part_size,
+            upload_id.to_string(),
+            key.to_string(),
+            requested,
+            whole_checksum,
+            cond,
+            checks,
         );
-        let (rec_parts, mut rec) = match assembled {
-            Ok(v) => v,
-            Err(e) => {
-                h.db.cancel_complete(upload_id.to_string()).await?;
-                return Err(e);
-            }
-        };
-        let data_id = format!("{}{}", mpu_data_prefix(upload_id), random_hex(8));
-        let dest = self.vol.data_path(&h.record.bucket_id, &data_id, true);
-        let dir = self.vol.upload_dir(&h.record.bucket_id, upload_id);
-        let paths: Vec<PathBuf> = rec_parts.iter().map(|p| dir.join(&p.file_name)).collect();
-        if let Err(e) = self.vol.place_segments(&paths, &dest).await {
-            let _ = self.vol.unplace_segments(&dest);
-            h.db.cancel_complete(upload_id.to_string()).await?;
-            return Err(e);
-        }
-        rec.data_id = Some(data_id);
-        rec.key = key.to_string();
-        let outcome = PutOutcome {
-            etag: rec.etag.clone(),
-            size: rec.size,
-            checksum: rec.checksum.clone(),
-            last_modified_ms: rec.last_modified_ms,
-        };
-        match h.db.finish_complete(upload_id.to_string(), rec, cond).await {
-            Ok(r) => {
-                if let Some(old) = r.replaced {
-                    self.vol.remove_later(self.vol.data_path(
-                        &h.record.bucket_id,
-                        &old.data_id,
-                        old.multipart,
-                    ));
-                }
-                // Parts uploaded but not listed in the request.
-                self.vol
-                    .remove_later(self.vol.upload_dir(&h.record.bucket_id, upload_id));
-                Ok(outcome)
-            }
-            Err(e) => {
-                let _ = self.vol.unplace_segments(&dest);
-                h.db.cancel_complete(upload_id.to_string()).await?;
-                Err(e)
-            }
-        }
+        tokio::spawn(async move {
+            let out = job.await;
+            drop(turn);
+            drop(slot);
+            out
+        })
+        .await
+        .map_err(|e| Error::Internal(format!("complete task: {e}")))?
     }
 
     pub async fn abort_multipart(&self, bucket: &str, key: &str, upload_id: &str) -> Result<()> {
@@ -1445,6 +1447,94 @@ fn list_uploads_sql(
         page.next_upload_id_marker = None;
     }
     Ok(page)
+}
+
+/// The part of CompleteMultipartUpload that runs under the upload's turn, in
+/// its own task (see `Engine::complete_multipart`).
+#[allow(clippy::too_many_arguments)]
+async fn complete_locked(
+    vol: Arc<Volume>,
+    h: Arc<BucketHandle>,
+    min_part_size: u64,
+    upload_id: String,
+    key: String,
+    requested: Vec<CompletePart>,
+    whole_checksum: Option<(ChecksumAlgorithm, String)>,
+    cond: WriteCond,
+    checks: CompleteChecks,
+) -> Result<PutOutcome> {
+    let (up, stored) = match h.db.begin_complete(upload_id.clone(), key.clone()).await {
+        Ok(v) => v,
+        Err(Error::NoSuchUpload) => {
+            // A retried Complete (the first answer was lost) must see the
+            // same success, as on AWS; SDKs retry it on timeouts.
+            return match h.db.get(key.clone()).await? {
+                Some(rec)
+                    if rec.segments.is_some()
+                        && rec
+                            .data_id
+                            .as_deref()
+                            .is_some_and(|d| d.starts_with(&mpu_data_prefix(&upload_id))) =>
+                {
+                    Ok(PutOutcome {
+                        etag: rec.etag,
+                        size: rec.size,
+                        checksum: rec.checksum,
+                        last_modified_ms: rec.last_modified_ms,
+                    })
+                }
+                _ => Err(Error::NoSuchUpload),
+            };
+        }
+        Err(e) => return Err(e),
+    };
+    let assembled = assemble(
+        &up,
+        &stored,
+        &requested,
+        whole_checksum.as_ref(),
+        &checks,
+        min_part_size,
+    );
+    let (rec_parts, mut rec) = match assembled {
+        Ok(v) => v,
+        Err(e) => {
+            h.db.cancel_complete(upload_id.clone()).await?;
+            return Err(e);
+        }
+    };
+    let data_id = format!("{}{}", mpu_data_prefix(&upload_id), random_hex(8));
+    let dest = vol.data_path(&h.record.bucket_id, &data_id, true);
+    let dir = vol.upload_dir(&h.record.bucket_id, &upload_id);
+    let paths: Vec<PathBuf> = rec_parts.iter().map(|p| dir.join(&p.file_name)).collect();
+    if let Err(e) = vol.place_segments(&paths, &dest).await {
+        let _ = vol.unplace_segments(&dest);
+        h.db.cancel_complete(upload_id.clone()).await?;
+        return Err(e);
+    }
+    rec.data_id = Some(data_id);
+    rec.key = key;
+    let outcome = PutOutcome {
+        etag: rec.etag.clone(),
+        size: rec.size,
+        checksum: rec.checksum.clone(),
+        last_modified_ms: rec.last_modified_ms,
+    };
+    match h.db.finish_complete(upload_id.clone(), rec, cond).await {
+        Ok(r) => {
+            if let Some(old) = r.replaced {
+                vol.remove_later(vol.data_path(&h.record.bucket_id, &old.data_id, old.multipart));
+            }
+            // Parts uploaded but not listed in the request.
+            vol.remove_later(vol.upload_dir(&h.record.bucket_id, &upload_id));
+            Ok(outcome)
+        }
+        Err(e) => {
+            let _ = vol.unplace_segments(&dest);
+            h.db.cancel_complete(upload_id.clone()).await?;
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
