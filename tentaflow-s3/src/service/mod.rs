@@ -12,8 +12,12 @@ use crate::platform::{AuthzRequest, Principal};
 use crate::store::engine::{
     CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams,
 };
-use crate::store::list::{ListEntry, ListPage, ListParams};
-use crate::store::meta::ObjectMeta;
+use crate::store::list::{ListEntry, ListPage, ListParams, VersionEntry, VersionParams};
+use crate::store::lock::{
+    parse_tagging_header, validate_bucket_tags, validate_object_tags, DefaultRetention, LockMode,
+    LockRequest, Retention, Tags, Versioning,
+};
+use crate::store::meta::{ObjectMeta, ObjectRecord};
 use crate::store::Engine;
 use convert::*;
 
@@ -88,11 +92,107 @@ fn max_keys(v: Option<i32>, name: &str) -> S3Result<usize> {
     }
 }
 
-fn no_version(v: Option<&String>) -> S3Result<()> {
-    match v.map(String::as_str) {
-        None | Some("null") => Ok(()),
-        Some(_) => Err(S3Error::new(S3ErrorCode::NoSuchVersion)),
+/// A `versionId` parameter; empty is none.
+fn version_arg(v: Option<&String>) -> Option<String> {
+    v.filter(|v| !v.is_empty()).cloned()
+}
+
+fn invalid_argument(msg: &str) -> S3Error {
+    S3Error::with_message(S3ErrorCode::InvalidArgument, msg.to_string())
+}
+
+fn malformed_xml() -> S3Error {
+    S3Error::with_message(
+        S3ErrorCode::MalformedXML,
+        "The XML you provided was not well-formed or did not validate against our published schema",
+    )
+}
+
+/// `x-amz-object-lock-*` headers of PUT, CreateMultipartUpload and Copy.
+fn lock_request(
+    mode: Option<&ObjectLockMode>,
+    until: Option<&Timestamp>,
+    hold: Option<&ObjectLockLegalHoldStatus>,
+) -> S3Result<LockRequest> {
+    let retention = match (mode, until) {
+        (None, None) => None,
+        (Some(m), Some(u)) => Some(Retention {
+            mode: LockMode::parse(m.as_str())
+                .ok_or_else(|| invalid_argument("Unknown wormMode directive."))?,
+            until_ms: ms(u),
+        }),
+        _ => return Err(invalid_argument(
+            "x-amz-object-lock-retain-until-date and x-amz-object-lock-mode must both be supplied",
+        )),
+    };
+    let legal_hold = hold
+        .map(|h| {
+            legal_hold_on(h.as_str())
+                .ok_or_else(|| invalid_argument("Legal Hold must be either of 'ON' or 'OFF'"))
+        })
+        .transpose()?;
+    Ok(LockRequest {
+        retention,
+        legal_hold,
+    })
+}
+
+fn legal_hold_on(s: &str) -> Option<bool> {
+    match s {
+        "ON" => Some(true),
+        "OFF" => Some(false),
+        _ => None,
     }
+}
+
+fn tags_from_header(h: Option<&String>) -> S3Result<Tags> {
+    match h {
+        Some(v) => parse_tagging_header(v).map_err(s3err),
+        None => Ok(Tags::new()),
+    }
+}
+
+fn tags_from_dto(t: &Tagging) -> Tags {
+    t.tag_set
+        .iter()
+        .map(|t| {
+            (
+                t.key.clone().unwrap_or_default(),
+                t.value.clone().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn tags_to_dto(t: Tags) -> TagSet {
+    t.into_iter()
+        .map(|(k, v)| Tag {
+            key: Some(k),
+            value: Some(v),
+        })
+        .collect()
+}
+
+/// `x-amz-version-id` of a read: the version's id, also `null` when asked for.
+fn shown_version(rec: &ObjectRecord, requested: bool) -> Option<String> {
+    (requested || rec.version_id != "null").then(|| rec.version_id.clone())
+}
+
+/// Lock headers of GET and HEAD.
+fn lock_headers(
+    rec: &ObjectRecord,
+) -> (
+    Option<ObjectLockMode>,
+    Option<Timestamp>,
+    Option<ObjectLockLegalHoldStatus>,
+) {
+    (
+        rec.retention
+            .map(|r| ObjectLockMode::from(r.mode.as_str().to_string())),
+        rec.retention.map(|r| ts(r.until_ms)),
+        rec.legal_hold
+            .then(|| ObjectLockLegalHoldStatus::from_static(ObjectLockLegalHoldStatus::ON)),
+    )
 }
 
 fn part_number(n: i32) -> S3Result<u32> {
@@ -254,6 +354,18 @@ macro_rules! fill_object_output {
     }};
 }
 
+macro_rules! fill_version_output {
+    ($out:ident, $rec:expr, $requested:expr) => {{
+        let rec: &ObjectRecord = $rec;
+        $out.version_id = shown_version(rec, $requested);
+        let (mode, until, hold) = lock_headers(rec);
+        $out.object_lock_mode = mode;
+        $out.object_lock_retain_until_date = until;
+        $out.object_lock_legal_hold_status = hold;
+        $out.tag_count = (!rec.tags.is_empty()).then_some(rec.tags.len() as i32);
+    }};
+}
+
 fn list_contents(
     page: &ListPage,
     enc: &Enc,
@@ -315,16 +427,20 @@ fn owner_only(p: &AccessControlPolicy, owner_id: &str) -> bool {
     })
 }
 
-fn copy_source(cs: &CopySource) -> S3Result<(String, String)> {
+fn copy_source(cs: &CopySource) -> S3Result<(String, String, Option<String>)> {
     match cs {
         CopySource::Bucket {
             bucket,
             key,
             version_id,
-        } => {
-            no_version(version_id.as_ref().map(|v| v.to_string()).as_ref())?;
-            Ok((bucket.to_string(), key.to_string()))
-        }
+        } => Ok((
+            bucket.to_string(),
+            key.to_string(),
+            version_id
+                .as_ref()
+                .map(|v| v.to_string())
+                .filter(|v| !v.is_empty()),
+        )),
         _ => Err(not_implemented("Access point copy sources")),
     }
 }
@@ -334,18 +450,52 @@ impl S3Engine {
         self.engine.head_bucket(bucket).await.map_err(s3err)
     }
 
-    /// The object must exist (NoSuchKey otherwise); returns its bucket.
+    /// The object (or that version) must exist; returns its bucket.
     async fn object_exists(
         &self,
         bucket: &str,
         key: &str,
+        version_id: Option<String>,
     ) -> S3Result<crate::platform::BucketRecord> {
         let b = self.bucket_exists(bucket).await?;
         self.engine
-            .head_object(bucket, key, GetParams::default())
+            .head_object(
+                bucket,
+                key,
+                GetParams {
+                    version_id,
+                    ..Default::default()
+                },
+            )
             .await
             .map_err(s3err)?;
         Ok(b)
+    }
+
+    /// `x-amz-bypass-governance-retention: true` needs its own permission
+    /// (`s3:BypassGovernanceRetention`, TentaFlow `admin` on the bucket).
+    async fn bypass(
+        &self,
+        p: &Principal,
+        bucket: &str,
+        key: Option<&str>,
+        requested: Option<bool>,
+    ) -> S3Result<bool> {
+        if requested != Some(true) {
+            return Ok(false);
+        }
+        self.engine
+            .platform()
+            .authorize(&AuthzRequest {
+                principal: Some(p),
+                operation: "BypassGovernanceRetention",
+                bucket: Some(bucket),
+                key,
+                prefix: None,
+            })
+            .await
+            .map_err(s3err)?;
+        Ok(true)
     }
 
     /// The destination is checked by `S3Access`; the copy source needs its own read check.
@@ -411,7 +561,6 @@ impl S3 for S3Engine {
         let i = &req.input;
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
         unsupported!(
-            i.object_lock_enabled_for_bucket == Some(true) => "Object lock",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write.is_some() || i.grant_write_acp.is_some() => "ACL grants",
         );
@@ -428,7 +577,11 @@ impl S3 for S3Engine {
             }
         }
         self.engine
-            .create_bucket(&i.bucket, &p)
+            .create_bucket(
+                &i.bucket,
+                &p,
+                i.object_lock_enabled_for_bucket == Some(true),
+            )
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(CreateBucketOutput {
@@ -495,14 +648,17 @@ impl S3 for S3Engine {
         unsupported!(
             i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
                 => "Server-side encryption",
-            i.tagging.is_some() => "Object tagging",
-            i.object_lock_mode.is_some() || i.object_lock_legal_hold_status.is_some()
-                || i.object_lock_retain_until_date.is_some() => "Object lock",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
         );
         ensure_write_offset_absent(i.write_offset_bytes)?;
+        let lock = lock_request(
+            i.object_lock_mode.as_ref(),
+            i.object_lock_retain_until_date.as_ref(),
+            i.object_lock_legal_hold_status.as_ref(),
+        )?;
+        let tags = tags_from_header(i.tagging.as_ref())?;
         let len = body_length(i.content_length, &headers)?;
         let checksum = checksum_request(
             &headers,
@@ -544,6 +700,8 @@ impl S3 for S3Engine {
                     checksum,
                     meta,
                     cond,
+                    lock,
+                    tags,
                 },
             )
             .await
@@ -551,6 +709,7 @@ impl S3 for S3Engine {
         let mut o = PutObjectOutput {
             e_tag: Some(etag(&out.etag)),
             size: Some(out.size as i64),
+            version_id: out.version_id,
             ..Default::default()
         };
         if let Some(c) = out.checksum {
@@ -565,9 +724,9 @@ impl S3 for S3Engine {
         req: S3Request<GetObjectInput>,
     ) -> S3Result<S3Response<GetObjectOutput>> {
         let i = req.input;
-        no_version(i.version_id.as_ref())?;
         unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
         let params = GetParams {
+            version_id: version_arg(i.version_id.as_ref()),
             cond: read_conditions(
                 i.if_match.as_ref(),
                 i.if_none_match.as_ref(),
@@ -594,6 +753,7 @@ impl S3 for S3Engine {
         );
         let mut out = GetObjectOutput::default();
         fill_object_output!(out, h);
+        fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
         out.body = Some(match o.body.take() {
             Some(s) => StreamingBlob::wrap(s),
@@ -607,9 +767,9 @@ impl S3 for S3Engine {
         req: S3Request<HeadObjectInput>,
     ) -> S3Result<S3Response<HeadObjectOutput>> {
         let i = req.input;
-        no_version(i.version_id.as_ref())?;
         unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
         let params = GetParams {
+            version_id: version_arg(i.version_id.as_ref()),
             cond: read_conditions(
                 i.if_match.as_ref(),
                 i.if_none_match.as_ref(),
@@ -636,6 +796,7 @@ impl S3 for S3Engine {
         );
         let mut out = HeadObjectOutput::default();
         fill_object_output!(out, h);
+        fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
         Ok(S3Response::new(out))
     }
@@ -644,17 +805,31 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<DeleteObjectInput>,
     ) -> S3Result<S3Response<DeleteObjectOutput>> {
+        let p = principal(&req)?;
         let i = req.input;
-        no_version(i.version_id.as_ref())?;
         unsupported!(
             i.if_match.is_some() || i.if_match_last_modified_time.is_some() || i.if_match_size.is_some()
                 => "Conditional deletes",
         );
-        self.engine
-            .delete_object(&i.bucket, &i.key)
+        let bypass = self
+            .bypass(&p, &i.bucket, Some(&i.key), i.bypass_governance_retention)
+            .await?;
+        let out = self
+            .engine
+            .delete_object(
+                &i.bucket,
+                &i.key,
+                version_arg(i.version_id.as_ref()),
+                bypass,
+                Some(&p),
+            )
             .await
             .map_err(s3err)?;
-        Ok(S3Response::new(DeleteObjectOutput::default()))
+        Ok(S3Response::new(DeleteObjectOutput {
+            version_id: out.version_id,
+            delete_marker: out.delete_marker.then_some(true),
+            ..Default::default()
+        }))
     }
 
     async fn delete_objects(
@@ -670,18 +845,12 @@ impl S3 for S3Engine {
             ));
         }
         let quiet = i.delete.quiet == Some(true);
+        let bypass = self
+            .bypass(&p, &i.bucket, None, i.bypass_governance_retention)
+            .await?;
         let mut errors = Vec::new();
         let mut keys = Vec::new();
         for o in i.delete.objects {
-            if no_version(o.version_id.as_ref()).is_err() {
-                errors.push(Error {
-                    code: Some("NoSuchVersion".into()),
-                    key: Some(o.key),
-                    message: Some("The specified version does not exist.".into()),
-                    version_id: o.version_id,
-                });
-                continue;
-            }
             // `S3Access` checked DeleteObjects on the bucket; each key is checked as DeleteObject.
             let allowed = self
                 .engine
@@ -694,32 +863,36 @@ impl S3 for S3Engine {
                     prefix: None,
                 })
                 .await;
+            let vid = version_arg(o.version_id.as_ref());
             match allowed {
-                Ok(()) => keys.push(o.key),
+                Ok(()) => keys.push((o.key, vid)),
                 Err(e) => {
                     let e = s3err(e);
                     errors.push(Error {
                         code: Some(e.code().as_str().to_string()),
                         key: Some(o.key),
                         message: e.message().map(str::to_string),
-                        version_id: None,
+                        version_id: vid,
                     });
                 }
             }
         }
         let results = self
             .engine
-            .delete_objects(&i.bucket, keys)
+            .delete_objects(&i.bucket, keys, bypass, Some(&p))
             .await
             .map_err(s3err)?;
         let mut deleted = Vec::new();
-        for (key, r) in results {
+        for (key, vid, r) in results {
             match r {
-                Ok(()) => {
+                Ok(out) => {
                     if !quiet {
+                        let marker_id = out.delete_marker.then(|| out.version_id.clone()).flatten();
                         deleted.push(DeletedObject {
                             key: Some(key),
-                            ..Default::default()
+                            version_id: vid,
+                            delete_marker: out.delete_marker.then_some(true),
+                            delete_marker_version_id: marker_id,
                         })
                     }
                 }
@@ -729,7 +902,7 @@ impl S3 for S3Engine {
                         code: Some(e.code().as_str().to_string()),
                         key: Some(key),
                         message: e.message().map(str::to_string),
-                        version_id: None,
+                        version_id: vid,
                     });
                 }
             }
@@ -846,13 +1019,16 @@ impl S3 for S3Engine {
         unsupported!(
             i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
                 => "Server-side encryption",
-            i.tagging.is_some() => "Object tagging",
-            i.object_lock_mode.is_some() || i.object_lock_legal_hold_status.is_some()
-                || i.object_lock_retain_until_date.is_some() => "Object lock",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
         );
+        let lock = lock_request(
+            i.object_lock_mode.as_ref(),
+            i.object_lock_retain_until_date.as_ref(),
+            i.object_lock_legal_hold_status.as_ref(),
+        )?;
+        let tags = tags_from_header(i.tagging.as_ref())?;
         let alg = i
             .checksum_algorithm
             .as_ref()
@@ -878,7 +1054,7 @@ impl S3 for S3Engine {
         let eff_ty = ty.unwrap_or_else(|| eff_alg.default_multipart_type());
         let upload_id = self
             .engine
-            .create_multipart(&i.bucket, &i.key, meta, alg, ty)
+            .create_multipart(&i.bucket, &i.key, meta, alg, ty, lock, tags)
             .await
             .map_err(s3err)?;
         Ok(S3Response::new(CreateMultipartUploadOutput {
@@ -1019,6 +1195,7 @@ impl S3 for S3Engine {
             bucket: Some(i.bucket),
             key: Some(i.key),
             e_tag: Some(etag(&out.etag)),
+            version_id: out.version_id,
             ..Default::default()
         };
         if let Some(c) = out.checksum {
@@ -1180,15 +1357,22 @@ impl S3 for S3Engine {
         unsupported!(
             i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
                 || i.copy_source_sse_customer_algorithm.is_some() => "Server-side encryption",
-            i.tagging.is_some() || i.tagging_directive.is_some() => "Object tagging",
-            i.object_lock_mode.is_some() || i.object_lock_legal_hold_status.is_some()
-                || i.object_lock_retain_until_date.is_some() => "Object lock",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
         );
-        let (src_bucket, src_key) = copy_source(&i.copy_source)?;
+        let (src_bucket, src_key, src_version_id) = copy_source(&i.copy_source)?;
         self.authorize_source(&p, &src_bucket, &src_key).await?;
+        let lock = lock_request(
+            i.object_lock_mode.as_ref(),
+            i.object_lock_retain_until_date.as_ref(),
+            i.object_lock_legal_hold_status.as_ref(),
+        )?;
+        let replace_tags = match i.tagging_directive.as_ref().map(|d| d.as_str()) {
+            None | Some("COPY") => None,
+            Some("REPLACE") => Some(tags_from_header(i.tagging.as_ref())?),
+            Some(_) => return Err(invalid_argument("Unknown tagging directive.")),
+        };
         let storage_class = storage_class_ok(i.storage_class.as_ref())?;
         let replace = match i.metadata_directive.as_ref().map(|d| d.as_str()) {
             None | Some("COPY") => false,
@@ -1225,8 +1409,11 @@ impl S3 for S3Engine {
             replace_meta,
             checksum_algorithm,
             dest_cond: write_cond(i.if_match.as_ref(), i.if_none_match.as_ref())?,
+            src_version_id: src_version_id.clone(),
+            replace_tags,
+            lock,
         };
-        let out = self
+        let (out, src_vid) = self
             .engine
             .copy_object(&src_bucket, &src_key, &i.bucket, &i.key, params)
             .await
@@ -1242,6 +1429,9 @@ impl S3 for S3Engine {
         }
         Ok(S3Response::new(CopyObjectOutput {
             copy_object_result: Some(r),
+            version_id: out.version_id,
+            copy_source_version_id: (src_version_id.is_some() || src_vid != "null")
+                .then_some(src_vid),
             ..Default::default()
         }))
     }
@@ -1256,7 +1446,7 @@ impl S3 for S3Engine {
             i.sse_customer_algorithm.is_some() || i.copy_source_sse_customer_algorithm.is_some()
                 => "Server-side encryption",
         );
-        let (src_bucket, src_key) = copy_source(&i.copy_source)?;
+        let (src_bucket, src_key, src_version_id) = copy_source(&i.copy_source)?;
         self.authorize_source(&p, &src_bucket, &src_key).await?;
         let n = part_number(i.part_number)?;
         let range = i
@@ -1275,6 +1465,7 @@ impl S3 for S3Engine {
             .upload_part_copy(
                 &src_bucket,
                 &src_key,
+                src_version_id,
                 range,
                 cond,
                 &i.bucket,
@@ -1300,61 +1491,72 @@ impl S3 for S3Engine {
 
     // ------------------------------------------- versions and bucket settings
     //
-    // Buckets are never versioned before S3-4 and have no ACL grants, policy,
-    // CORS, lifecycle, tags or encryption configuration before S3-4..S3-6.
-    // The GET calls answer like AWS does for a bucket without that setting
-    // (clients probe them: s3-tests cleanup, s3cmd info, mc, SDK helpers).
+    // Buckets have no ACL grants, policy, CORS, lifecycle or encryption
+    // configuration before S3-5..S3-6. The GET calls answer like AWS does for
+    // a bucket without that setting (clients probe them: s3-tests cleanup,
+    // s3cmd info, mc, SDK helpers).
 
     async fn list_object_versions(
         &self,
         req: S3Request<ListObjectVersionsInput>,
     ) -> S3Result<S3Response<ListObjectVersionsOutput>> {
-        // An unversioned bucket lists each object once, with version id "null".
         let i = req.input;
         let max = max_keys(i.max_keys, "max-keys")?;
         let enc = encoder(i.encoding_type.as_ref());
         let delimiter = i.delimiter.clone().filter(|d| !d.is_empty());
         let marker = i.key_marker.clone().filter(|m| !m.is_empty());
-        if let Some(v) = i.version_id_marker.as_deref().filter(|v| !v.is_empty()) {
-            if marker.is_none() {
-                return Err(S3Error::with_message(
-                    S3ErrorCode::InvalidArgument,
-                    "A version-id marker cannot be specified without a key marker.",
-                ));
-            }
-            no_version(Some(&v.to_string()))?;
+        let vid_marker = i.version_id_marker.clone().filter(|v| !v.is_empty());
+        if vid_marker.is_some() && marker.is_none() {
+            return Err(invalid_argument(
+                "A version-id marker cannot be specified without a key marker.",
+            ));
         }
         let (bucket, page) = self
             .engine
-            .list_objects(
+            .list_object_versions(
                 &i.bucket,
-                ListParams {
+                VersionParams {
                     prefix: i.prefix.clone().unwrap_or_default(),
                     delimiter: delimiter.clone(),
-                    marker,
+                    key_marker: marker,
+                    after_seq: None,
                     max_keys: max,
                 },
+                vid_marker,
             )
             .await
             .map_err(s3err)?;
-        let (contents, prefixes) = list_contents(&page, &enc, Some(&bucket.owner_id));
-        let versions = contents
-            .into_iter()
-            .map(|o| ObjectVersion {
-                key: o.key,
-                size: o.size,
-                e_tag: o.e_tag,
-                last_modified: o.last_modified,
-                owner: o.owner,
-                is_latest: Some(true),
-                version_id: Some("null".into()),
-                storage_class: o
-                    .storage_class
-                    .map(|c| ObjectVersionStorageClass::from(c.as_str().to_string())),
-                ..Default::default()
-            })
-            .collect();
-        let next = page.truncated.then(|| page.next_marker.clone()).flatten();
+        let who = owner(&bucket.owner_id);
+        let mut versions = Vec::new();
+        let mut markers = Vec::new();
+        let mut prefixes = Vec::new();
+        for e in page.entries {
+            match e {
+                VersionEntry::Version(v) if v.is_delete_marker => markers.push(DeleteMarkerEntry {
+                    key: Some(enc(v.key)),
+                    version_id: Some(v.version_id),
+                    is_latest: Some(v.is_latest),
+                    last_modified: Some(ts(v.last_modified_ms)),
+                    owner: Some(who.clone()),
+                }),
+                VersionEntry::Version(v) => versions.push(ObjectVersion {
+                    key: Some(enc(v.key)),
+                    version_id: Some(v.version_id),
+                    is_latest: Some(v.is_latest),
+                    size: Some(v.size as i64),
+                    e_tag: Some(etag(&v.etag)),
+                    last_modified: Some(ts(v.last_modified_ms)),
+                    owner: Some(who.clone()),
+                    storage_class: Some(ObjectVersionStorageClass::from(
+                        v.storage_class.unwrap_or_else(|| "STANDARD".into()),
+                    )),
+                    ..Default::default()
+                }),
+                VersionEntry::CommonPrefix(p) => prefixes.push(CommonPrefix {
+                    prefix: Some(enc(p)),
+                }),
+            }
+        }
         Ok(S3Response::new(ListObjectVersionsOutput {
             name: Some(i.bucket),
             prefix: Some(enc(i.prefix.unwrap_or_default())),
@@ -1362,9 +1564,10 @@ impl S3 for S3Engine {
             version_id_marker: Some(i.version_id_marker.unwrap_or_default()),
             max_keys: Some(max as i32),
             is_truncated: Some(page.truncated),
-            next_version_id_marker: next.as_ref().map(|_| "null".to_string()),
-            next_key_marker: next.map(|m| enc(m)),
+            next_key_marker: page.next_key_marker.map(|m| enc(m)),
+            next_version_id_marker: page.next_version_id_marker,
             versions: Some(versions),
+            delete_markers: (!markers.is_empty()).then_some(markers),
             common_prefixes: Some(prefixes),
             delimiter: delimiter.map(|d| enc(d)),
             encoding_type: i.encoding_type,
@@ -1376,8 +1579,305 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetBucketVersioningInput>,
     ) -> S3Result<S3Response<GetBucketVersioningOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Ok(S3Response::new(GetBucketVersioningOutput::default()))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        let status = match cfg.versioning {
+            Versioning::Off => None,
+            Versioning::Enabled => Some(BucketVersioningStatus::from_static(
+                BucketVersioningStatus::ENABLED,
+            )),
+            Versioning::Suspended => Some(BucketVersioningStatus::from_static(
+                BucketVersioningStatus::SUSPENDED,
+            )),
+        };
+        Ok(S3Response::new(GetBucketVersioningOutput {
+            status,
+            ..Default::default()
+        }))
+    }
+
+    async fn put_bucket_versioning(
+        &self,
+        req: S3Request<PutBucketVersioningInput>,
+    ) -> S3Result<S3Response<PutBucketVersioningOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let c = &i.versioning_configuration;
+        unsupported!(
+            c.mfa_delete.as_ref().is_some_and(|m| m.as_str() == "Enabled") => "MFA delete",
+        );
+        let state = match c.status.as_ref().map(|s| s.as_str()) {
+            Some("Enabled") => Versioning::Enabled,
+            Some("Suspended") => Versioning::Suspended,
+            _ => return Err(malformed_xml()),
+        };
+        self.engine
+            .put_bucket_versioning(&i.bucket, state, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutBucketVersioningOutput::default()))
+    }
+
+    async fn get_object_lock_configuration(
+        &self,
+        req: S3Request<GetObjectLockConfigurationInput>,
+    ) -> S3Result<S3Response<GetObjectLockConfigurationOutput>> {
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        if !cfg.object_lock {
+            return Err(not_configured(
+                S3ErrorCode::ObjectLockConfigurationNotFoundError,
+                "Object Lock configuration does not exist for this bucket",
+            ));
+        }
+        let rule = cfg.default_retention.map(|d| ObjectLockRule {
+            default_retention: Some(s3s::dto::DefaultRetention {
+                mode: Some(ObjectLockRetentionMode::from(d.mode.as_str().to_string())),
+                days: d.days.map(|v| v as i32),
+                years: d.years.map(|v| v as i32),
+            }),
+        });
+        Ok(S3Response::new(GetObjectLockConfigurationOutput {
+            object_lock_configuration: Some(ObjectLockConfiguration {
+                object_lock_enabled: Some(ObjectLockEnabled::from_static(
+                    ObjectLockEnabled::ENABLED,
+                )),
+                rule,
+            }),
+        }))
+    }
+
+    async fn put_object_lock_configuration(
+        &self,
+        req: S3Request<PutObjectLockConfigurationInput>,
+    ) -> S3Result<S3Response<PutObjectLockConfigurationOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let c = i.object_lock_configuration.ok_or_else(malformed_xml)?;
+        if c.object_lock_enabled.as_ref().map(|e| e.as_str()) != Some("Enabled") {
+            return Err(malformed_xml());
+        }
+        let default = match c.rule {
+            None => None,
+            Some(rule) => {
+                let d = rule.default_retention.ok_or_else(malformed_xml)?;
+                let mode = d
+                    .mode
+                    .as_ref()
+                    .and_then(|m| LockMode::parse(m.as_str()))
+                    .ok_or_else(malformed_xml)?;
+                Some(
+                    DefaultRetention::new(mode, d.days.map(i64::from), d.years.map(i64::from))
+                        .map_err(s3err)?,
+                )
+            }
+        };
+        self.engine
+            .put_object_lock_config(&i.bucket, default, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutObjectLockConfigurationOutput::default()))
+    }
+
+    async fn get_object_retention(
+        &self,
+        req: S3Request<GetObjectRetentionInput>,
+    ) -> S3Result<S3Response<GetObjectRetentionOutput>> {
+        let i = req.input;
+        let r = self
+            .engine
+            .get_object_retention(&i.bucket, &i.key, version_arg(i.version_id.as_ref()))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(GetObjectRetentionOutput {
+            retention: Some(ObjectLockRetention {
+                mode: Some(ObjectLockRetentionMode::from(r.mode.as_str().to_string())),
+                retain_until_date: Some(ts(r.until_ms)),
+            }),
+        }))
+    }
+
+    async fn put_object_retention(
+        &self,
+        req: S3Request<PutObjectRetentionInput>,
+    ) -> S3Result<S3Response<PutObjectRetentionOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let retention = match i.retention {
+            None => None,
+            Some(r) => match (r.mode, r.retain_until_date) {
+                (None, None) => None,
+                (Some(m), Some(d)) => Some(Retention {
+                    mode: LockMode::parse(m.as_str()).ok_or_else(malformed_xml)?,
+                    until_ms: ms(&d),
+                }),
+                _ => return Err(malformed_xml()),
+            },
+        };
+        let bypass = self
+            .bypass(&p, &i.bucket, Some(&i.key), i.bypass_governance_retention)
+            .await?;
+        self.engine
+            .put_object_retention(
+                &i.bucket,
+                &i.key,
+                version_arg(i.version_id.as_ref()),
+                retention,
+                bypass,
+                Some(&p),
+            )
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutObjectRetentionOutput::default()))
+    }
+
+    async fn get_object_legal_hold(
+        &self,
+        req: S3Request<GetObjectLegalHoldInput>,
+    ) -> S3Result<S3Response<GetObjectLegalHoldOutput>> {
+        let i = req.input;
+        let on = self
+            .engine
+            .get_object_legal_hold(&i.bucket, &i.key, version_arg(i.version_id.as_ref()))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(GetObjectLegalHoldOutput {
+            legal_hold: Some(ObjectLockLegalHold {
+                status: Some(ObjectLockLegalHoldStatus::from_static(if on {
+                    ObjectLockLegalHoldStatus::ON
+                } else {
+                    ObjectLockLegalHoldStatus::OFF
+                })),
+            }),
+        }))
+    }
+
+    async fn put_object_legal_hold(
+        &self,
+        req: S3Request<PutObjectLegalHoldInput>,
+    ) -> S3Result<S3Response<PutObjectLegalHoldOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let on = i
+            .legal_hold
+            .as_ref()
+            .and_then(|h| h.status.as_ref())
+            .and_then(|s| legal_hold_on(s.as_str()))
+            .ok_or_else(malformed_xml)?;
+        self.engine
+            .put_object_legal_hold(
+                &i.bucket,
+                &i.key,
+                version_arg(i.version_id.as_ref()),
+                on,
+                Some(&p),
+            )
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutObjectLegalHoldOutput::default()))
+    }
+
+    async fn get_object_tagging(
+        &self,
+        req: S3Request<GetObjectTaggingInput>,
+    ) -> S3Result<S3Response<GetObjectTaggingOutput>> {
+        let i = req.input;
+        let (vid, tags) = self
+            .engine
+            .get_object_tags(&i.bucket, &i.key, version_arg(i.version_id.as_ref()))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(GetObjectTaggingOutput {
+            tag_set: tags_to_dto(tags),
+            version_id: (vid != "null").then_some(vid),
+        }))
+    }
+
+    async fn put_object_tagging(
+        &self,
+        req: S3Request<PutObjectTaggingInput>,
+    ) -> S3Result<S3Response<PutObjectTaggingOutput>> {
+        let i = req.input;
+        let tags = tags_from_dto(&i.tagging);
+        validate_object_tags(&tags).map_err(s3err)?;
+        let vid = self
+            .engine
+            .put_object_tags(&i.bucket, &i.key, version_arg(i.version_id.as_ref()), tags)
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutObjectTaggingOutput {
+            version_id: (vid != "null").then_some(vid),
+        }))
+    }
+
+    async fn delete_object_tagging(
+        &self,
+        req: S3Request<DeleteObjectTaggingInput>,
+    ) -> S3Result<S3Response<DeleteObjectTaggingOutput>> {
+        let i = req.input;
+        let vid = self
+            .engine
+            .put_object_tags(
+                &i.bucket,
+                &i.key,
+                version_arg(i.version_id.as_ref()),
+                Tags::new(),
+            )
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteObjectTaggingOutput {
+            version_id: (vid != "null").then_some(vid),
+        }))
+    }
+
+    async fn get_bucket_tagging(
+        &self,
+        req: S3Request<GetBucketTaggingInput>,
+    ) -> S3Result<S3Response<GetBucketTaggingOutput>> {
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        let tags = cfg
+            .tags
+            .ok_or_else(|| s3err(crate::error::Error::NoSuchTagSet))?;
+        Ok(S3Response::new(GetBucketTaggingOutput {
+            tag_set: tags_to_dto(tags),
+        }))
+    }
+
+    async fn put_bucket_tagging(
+        &self,
+        req: S3Request<PutBucketTaggingInput>,
+    ) -> S3Result<S3Response<PutBucketTaggingOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let tags = tags_from_dto(&i.tagging);
+        validate_bucket_tags(&tags).map_err(s3err)?;
+        self.engine
+            .put_bucket_tags(&i.bucket, Some(tags), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutBucketTaggingOutput::default()))
+    }
+
+    async fn delete_bucket_tagging(
+        &self,
+        req: S3Request<DeleteBucketTaggingInput>,
+    ) -> S3Result<S3Response<DeleteBucketTaggingOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_bucket_tags(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteBucketTaggingOutput::default()))
     }
 
     async fn get_bucket_acl(
@@ -1411,8 +1911,9 @@ impl S3 for S3Engine {
         req: S3Request<GetObjectAclInput>,
     ) -> S3Result<S3Response<GetObjectAclOutput>> {
         let i = &req.input;
-        no_version(i.version_id.as_ref())?;
-        let b = self.object_exists(&i.bucket, &i.key).await?;
+        let b = self
+            .object_exists(&i.bucket, &i.key, version_arg(i.version_id.as_ref()))
+            .await?;
         Ok(S3Response::new(GetObjectAclOutput {
             grants: Some(vec![full_control(&b.owner_id)]),
             owner: Some(owner(&b.owner_id)),
@@ -1425,8 +1926,9 @@ impl S3 for S3Engine {
         req: S3Request<PutObjectAclInput>,
     ) -> S3Result<S3Response<PutObjectAclOutput>> {
         let i = &req.input;
-        no_version(i.version_id.as_ref())?;
-        let b = self.object_exists(&i.bucket, &i.key).await?;
+        let b = self
+            .object_exists(&i.bucket, &i.key, version_arg(i.version_id.as_ref()))
+            .await?;
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
         unsupported!(
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
@@ -1441,12 +1943,10 @@ impl S3 for S3Engine {
         req: S3Request<GetObjectAttributesInput>,
     ) -> S3Result<S3Response<GetObjectAttributesOutput>> {
         let i = req.input;
-        no_version(i.version_id.as_ref())?;
         unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
         let params = GetParams {
-            cond: Default::default(),
-            range: None,
-            part_number: None,
+            version_id: version_arg(i.version_id.as_ref()),
+            ..Default::default()
         };
         let o = self
             .engine
@@ -1463,6 +1963,7 @@ impl S3 for S3Engine {
         };
         let mut out = GetObjectAttributesOutput {
             last_modified: Some(ts(rec.last_modified_ms)),
+            version_id: shown_version(rec, i.version_id.is_some()),
             ..Default::default()
         };
         if want(ObjectAttributes::ETAG) {
@@ -1520,16 +2021,6 @@ impl S3 for S3Engine {
             });
         }
         Ok(S3Response::new(out))
-    }
-
-    async fn get_object_tagging(
-        &self,
-        req: S3Request<GetObjectTaggingInput>,
-    ) -> S3Result<S3Response<GetObjectTaggingOutput>> {
-        let i = &req.input;
-        no_version(i.version_id.as_ref())?;
-        self.object_exists(&i.bucket, &i.key).await?;
-        Ok(S3Response::new(GetObjectTaggingOutput::default()))
     }
 
     async fn get_bucket_request_payment(
@@ -1625,17 +2116,6 @@ impl S3 for S3Engine {
         ))
     }
 
-    async fn get_bucket_tagging(
-        &self,
-        req: S3Request<GetBucketTaggingInput>,
-    ) -> S3Result<S3Response<GetBucketTaggingOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::NoSuchTagSet,
-            "The TagSet does not exist",
-        ))
-    }
-
     async fn get_bucket_website(
         &self,
         req: S3Request<GetBucketWebsiteInput>,
@@ -1666,17 +2146,6 @@ impl S3 for S3Engine {
         Err(not_configured(
             S3ErrorCode::OwnershipControlsNotFoundError,
             "The bucket ownership controls were not found",
-        ))
-    }
-
-    async fn get_object_lock_configuration(
-        &self,
-        req: S3Request<GetObjectLockConfigurationInput>,
-    ) -> S3Result<S3Response<GetObjectLockConfigurationOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::ObjectLockConfigurationNotFoundError,
-            "Object Lock configuration does not exist for this bucket",
         ))
     }
 

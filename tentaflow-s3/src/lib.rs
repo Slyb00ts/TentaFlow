@@ -13,5 +13,6 @@ pub mod store;
 
 pub use error::{Error, Result};
 pub use platform::{
-    AccessRecord, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal, StaticPlatform,
+    AccessRecord, AuditEvent, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal,
+    StaticPlatform,
 };

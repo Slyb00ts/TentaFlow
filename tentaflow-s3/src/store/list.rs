@@ -196,6 +196,165 @@ pub fn list_current(conn: &Connection, p: &ListParams) -> Result<ListPage> {
     Ok(page)
 }
 
+/// One row of a ListObjectVersions page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRow {
+    pub key: String,
+    pub seq: i64,
+    pub version_id: String,
+    pub is_latest: bool,
+    pub is_delete_marker: bool,
+    pub size: u64,
+    pub etag: String,
+    pub last_modified_ms: i64,
+    pub storage_class: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionEntry {
+    Version(VersionRow),
+    CommonPrefix(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VersionParams {
+    pub prefix: String,
+    pub delimiter: Option<String>,
+    /// `key-marker`: without `after_seq` every version of it is skipped.
+    pub key_marker: Option<String>,
+    /// From `version-id-marker`: resume with the versions of `key_marker`
+    /// older than this sequence number.
+    pub after_seq: Option<i64>,
+    pub max_keys: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VersionPage {
+    pub entries: Vec<VersionEntry>,
+    pub truncated: bool,
+    pub next_key_marker: Option<String>,
+    pub next_version_id_marker: Option<String>,
+}
+
+enum VCursor {
+    Incl(String),
+    Excl(String),
+    /// Versions of this key older than the sequence number, then `Excl(key)`.
+    Within(String, i64),
+    End,
+}
+
+/// ListObjectVersions over `versions`: keys ascending, versions of a key
+/// newest first; delete markers and versions alike count against
+/// `max_keys`, a common prefix counts once. Same prefix, delimiter and
+/// marker rules as [`list_current`], with the version marker inside a key.
+pub fn list_versions(conn: &Connection, p: &VersionParams) -> Result<VersionPage> {
+    let mut page = VersionPage::default();
+    if p.max_keys == 0 {
+        return Ok(page);
+    }
+    let upper = if p.prefix.is_empty() {
+        None
+    } else {
+        successor(&p.prefix)
+    };
+    let delim = p.delimiter.as_deref().filter(|d| !d.is_empty());
+    let mut cursor = match (&p.key_marker, p.after_seq) {
+        (Some(m), Some(s)) if m.starts_with(p.prefix.as_str()) => VCursor::Within(m.clone(), s),
+        (Some(m), _) if m.as_str() >= p.prefix.as_str() => VCursor::Excl(m.clone()),
+        _ => VCursor::Incl(p.prefix.clone()),
+    };
+    const COLS: &str = "SELECT key, seq, version_id, is_latest, is_delete_marker, size, etag, \
+                        last_modified_ms, storage_class FROM versions";
+    let range = if upper.is_some() {
+        "key < ?2"
+    } else {
+        "?2 IS NULL"
+    };
+    let mut st_incl = conn.prepare_cached(&format!(
+        "{COLS} WHERE key >= ?1 AND {range} ORDER BY key, seq DESC LIMIT ?3"
+    ))?;
+    let mut st_excl = conn.prepare_cached(&format!(
+        "{COLS} WHERE key > ?1 AND {range} ORDER BY key, seq DESC LIMIT ?3"
+    ))?;
+    let mut st_within = conn.prepare_cached(&format!(
+        "{COLS} WHERE key = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"
+    ))?;
+    'outer: loop {
+        let (mut rows, within_key) = match &cursor {
+            VCursor::Incl(k) => (st_incl.query(params![k, upper, FETCH_CAP as i64])?, None),
+            VCursor::Excl(k) => (st_excl.query(params![k, upper, FETCH_CAP as i64])?, None),
+            VCursor::Within(k, s) => (
+                st_within.query(params![k, s, FETCH_CAP as i64])?,
+                Some(k.clone()),
+            ),
+            VCursor::End => break,
+        };
+        let mut fetched = 0usize;
+        while let Some(r) = rows.next()? {
+            fetched += 1;
+            let key: String = r.get(0)?;
+            let group = delim.and_then(|d| {
+                key.get(p.prefix.len()..)
+                    .and_then(|rest| rest.find(d))
+                    .map(|pos| key[..p.prefix.len() + pos + d.len()].to_string())
+            });
+            if let Some(cp) = group {
+                let by_marker = p.key_marker.as_deref().is_some_and(|m| cp.as_str() <= m);
+                if !by_marker {
+                    if page.entries.len() == p.max_keys {
+                        page.truncated = true;
+                        break 'outer;
+                    }
+                    page.entries.push(VersionEntry::CommonPrefix(cp.clone()));
+                }
+                cursor = match successor(&cp) {
+                    Some(j) => VCursor::Incl(j),
+                    None => VCursor::End,
+                };
+                continue 'outer;
+            }
+            if page.entries.len() == p.max_keys {
+                page.truncated = true;
+                break 'outer;
+            }
+            let row = VersionRow {
+                key,
+                seq: r.get(1)?,
+                version_id: r.get(2)?,
+                is_latest: r.get::<_, i64>(3)? != 0,
+                is_delete_marker: r.get::<_, i64>(4)? != 0,
+                size: r.get::<_, i64>(5)? as u64,
+                etag: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                last_modified_ms: r.get(7)?,
+                storage_class: r.get(8)?,
+            };
+            cursor = VCursor::Within(row.key.clone(), row.seq);
+            page.entries.push(VersionEntry::Version(row));
+        }
+        if fetched < FETCH_CAP {
+            // The key (or the range) is exhausted.
+            cursor = match (cursor, within_key) {
+                (VCursor::Within(_, _), Some(k)) | (VCursor::Within(k, _), None) => {
+                    VCursor::Excl(k)
+                }
+                _ => break,
+            };
+        }
+    }
+    if page.truncated {
+        match page.entries.last() {
+            Some(VersionEntry::Version(v)) => {
+                page.next_key_marker = Some(v.key.clone());
+                page.next_version_id_marker = Some(v.version_id.clone());
+            }
+            Some(VersionEntry::CommonPrefix(cp)) => page.next_key_marker = Some(cp.clone()),
+            None => {}
+        }
+    }
+    Ok(page)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -354,6 +513,134 @@ mod tests {
                         break;
                     }
                     q.marker = pg.next_marker.clone();
+                    assert!(
+                        got.len() <= all.len(),
+                        "pagination does not terminate for {p:?}"
+                    );
+                }
+                assert_eq!(got, all, "pagination for {p:?}");
+            }
+        }
+    }
+
+    /// Reference for ListObjectVersions: every version under the prefix,
+    /// keys ascending and versions newest first, grouped by the delimiter,
+    /// entries at or before the (key, version) marker dropped.
+    fn version_model(rows: &[(String, i64)], p: &VersionParams) -> Vec<(String, Option<i64>)> {
+        let d = p.delimiter.as_deref().filter(|d| !d.is_empty());
+        let mut sorted: Vec<&(String, i64)> = rows
+            .iter()
+            .filter(|(k, _)| k.starts_with(&p.prefix))
+            .collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        let mut out: Vec<(String, Option<i64>)> = Vec::new();
+        for (k, s) in sorted {
+            let e = match d.and_then(|d| k[p.prefix.len()..].find(d).map(|i| (i, d))) {
+                Some((i, d)) => (k[..p.prefix.len() + i + d.len()].to_string(), None),
+                None => (k.clone(), Some(*s)),
+            };
+            let after_marker = match (&p.key_marker, &e) {
+                (None, _) => true,
+                (Some(m), (cp, None)) => cp > m,
+                (Some(m), (k, Some(s))) => k > m || (k == m && p.after_seq.is_some_and(|a| *s < a)),
+            };
+            if after_marker && out.last() != Some(&e) {
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    fn flat_versions(page: &VersionPage) -> Vec<(String, Option<i64>)> {
+        page.entries
+            .iter()
+            .map(|e| match e {
+                VersionEntry::Version(v) => (v.key.clone(), Some(v.seq)),
+                VersionEntry::CommonPrefix(p) => (p.clone(), None),
+            })
+            .collect()
+    }
+
+    /// ListObjectVersions against the model: random keys with several
+    /// versions each, random prefix, delimiter, (key, version) marker and
+    /// page size; the first page and the full pagination by the next markers.
+    #[test]
+    fn version_listing_matches_model_for_random_versions_and_markers() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        for _set in 0..120 {
+            let mut keys = BTreeSet::new();
+            for _ in 0..rng.below(25) {
+                let mut k = word(&mut rng, 3);
+                for _ in 0..rng.below(3) {
+                    k.push('/');
+                    k.push_str(&word(&mut rng, 2));
+                }
+                keys.insert(k);
+            }
+            let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+            schema::migrate(&mut conn).unwrap();
+            let mut rows = Vec::new();
+            let mut seq = 0i64;
+            for _round in 0..3 {
+                for k in &keys {
+                    if rng.below(2) == 0 {
+                        continue;
+                    }
+                    seq += 1;
+                    conn.execute(
+                        "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, last_modified_ms) \
+                         VALUES (?1, ?2, ?3, 0, ?4, 1, 0)",
+                        rusqlite::params![k, seq, format!("{seq:016x}"), (rng.below(4) == 0) as i64],
+                    )
+                    .unwrap();
+                    rows.push((k.clone(), seq));
+                }
+            }
+            for _case in 0..20 {
+                let prefix = match rng.below(3) {
+                    0 => String::new(),
+                    _ => word(&mut rng, 1),
+                };
+                let delimiter = match rng.below(4) {
+                    0 | 1 => None,
+                    2 => Some("/".to_string()),
+                    _ => Some(ALPHABET[rng.below(ALPHABET.len())].to_string()),
+                };
+                let (key_marker, after_seq) = match rng.below(4) {
+                    0 | 1 => (None, None),
+                    2 if !rows.is_empty() => {
+                        let (k, s) = &rows[rng.below(rows.len())];
+                        (Some(k.clone()), Some(*s))
+                    }
+                    _ => (Some(word(&mut rng, 3)), None),
+                };
+                let max_keys = 1 + rng.below(5);
+                let p = VersionParams {
+                    prefix,
+                    delimiter,
+                    key_marker,
+                    after_seq,
+                    max_keys,
+                };
+                let all = version_model(&rows, &p);
+                let page = list_versions(&conn, &p).unwrap();
+                let first: Vec<_> = all.iter().take(max_keys).cloned().collect();
+                assert_eq!(flat_versions(&page), first, "page for {p:?}");
+                assert_eq!(page.truncated, all.len() > max_keys, "truncation for {p:?}");
+
+                let mut got = Vec::new();
+                let mut q = p.clone();
+                loop {
+                    let pg = list_versions(&conn, &q).unwrap();
+                    got.extend(flat_versions(&pg));
+                    if !pg.truncated {
+                        break;
+                    }
+                    q.key_marker = pg.next_key_marker.clone();
+                    q.after_seq = pg
+                        .next_version_id_marker
+                        .as_deref()
+                        .map(|v| i64::from_str_radix(&v[..16], 16).unwrap());
                     assert!(
                         got.len() <= all.len(),
                         "pagination does not terminate for {p:?}"

@@ -4,6 +4,7 @@ pub mod checksum;
 pub mod engine;
 pub mod io;
 pub mod list;
+pub mod lock;
 pub mod meta;
 pub mod sweep;
 pub mod token;

@@ -52,6 +52,29 @@ pub enum Error {
     ConditionalRequestConflict(String),
     #[error("access denied: {0}")]
     AccessDenied(String),
+    #[error("version does not exist")]
+    NoSuchVersion,
+    /// The version asked for (or the latest one) is a delete marker.
+    /// `by_version`: the request named that version (405), else 404.
+    #[error("the object is a delete marker")]
+    DeleteMarker {
+        version_id: String,
+        by_version: bool,
+    },
+    /// The operation does not fit the bucket's versioning or Object Lock state (409).
+    #[error("invalid bucket state: {0}")]
+    InvalidBucketState(String),
+    /// The object version has no retention or legal hold to report (404).
+    #[error("no object lock configuration: {0}")]
+    NoSuchObjectLockConfiguration(String),
+    #[error("invalid retention period: {0}")]
+    InvalidRetentionPeriod(String),
+    #[error("malformed XML: {0}")]
+    MalformedXml(String),
+    #[error("invalid tag: {0}")]
+    InvalidTag(String),
+    #[error("the tag set does not exist")]
+    NoSuchTagSet,
     #[error("not implemented: {0}")]
     NotImplemented(String),
     /// The request body failed (client gone, s3s chunk signature or digest

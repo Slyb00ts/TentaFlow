@@ -51,6 +51,11 @@ fn record(key: String, i: u64) -> ObjectRecord {
         },
         checksum: None,
         part_checksums: None,
+        is_latest: true,
+        is_delete_marker: false,
+        retention: None,
+        legal_hold: false,
+        tags: Vec::new(),
     }
 }
 
@@ -71,7 +76,7 @@ async fn fill(db: Arc<MetaDb>, n: u64, offset: u64) -> (f64, Vec<Duration>) {
             while i < n {
                 let id = offset + i;
                 let t0 = Instant::now();
-                db.put(record(key_for(id), id), WriteCond::None)
+                db.put(record(key_for(id), id), WriteCond::None, Default::default())
                     .await
                     .expect("put");
                 lat.push(t0.elapsed());

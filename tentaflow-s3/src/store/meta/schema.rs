@@ -85,6 +85,20 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE versions ADD COLUMN part_checksums BLOB;
     "#,
+    // v3 (S3-4): bucket settings next to the versions they govern (versioning
+    // state, Object Lock with its default retention as JSON, bucket tags as
+    // CBOR), tags requested by a multipart upload.
+    r#"
+    CREATE TABLE bucket_config (
+      id                INTEGER PRIMARY KEY CHECK (id = 1),
+      versioning        TEXT NOT NULL DEFAULT 'off',
+      object_lock       INTEGER NOT NULL DEFAULT 0,
+      default_retention TEXT,
+      tags              BLOB
+    );
+    INSERT INTO bucket_config (id) VALUES (1);
+    ALTER TABLE uploads ADD COLUMN tags BLOB;
+    "#,
 ];
 
 pub fn head() -> i64 {
@@ -134,6 +148,13 @@ mod tests {
                 .query_row("SELECT count(*) FROM stats", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(n, 1, "stats row from v1 must exist after the ladder");
+            let cfg: i64 = c
+                .query_row("SELECT count(*) FROM bucket_config", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                cfg, 1,
+                "bucket_config row from v3 must exist after the ladder"
+            );
         }
         let mut newer = Connection::open_in_memory().unwrap();
         newer

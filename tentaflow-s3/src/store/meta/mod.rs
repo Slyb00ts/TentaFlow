@@ -19,8 +19,13 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
+use super::lock::{
+    lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
+};
 use crate::error::{Error, Result};
 use writer::{Job, Op, OpResult};
+
+pub use writer::ConfigChange;
 
 const MAX_READERS: usize = 8;
 
@@ -63,6 +68,11 @@ pub struct ObjectRecord {
     /// Base64 checksums of the parts (algorithm and type of `checksum`),
     /// multipart objects only.
     pub part_checksums: Option<Vec<String>>,
+    pub is_latest: bool,
+    pub is_delete_marker: bool,
+    pub retention: Option<Retention>,
+    pub legal_hold: bool,
+    pub tags: Tags,
 }
 
 impl ObjectRecord {
@@ -94,7 +104,34 @@ pub enum WriteCond {
 #[derive(Debug, Clone)]
 pub struct PutResult {
     pub seq: i64,
+    /// Version id given to the new version (`null` without versioning).
+    pub version_id: String,
+    /// Versioning state the write was made under.
+    pub versioning: Versioning,
+    /// Data of the `null` version the write replaced.
     pub replaced: Option<DataRef>,
+}
+
+/// What a delete did.
+#[derive(Debug, Clone, Default)]
+pub struct DeleteResult {
+    /// The version removed, or the delete marker created (`None` in a bucket
+    /// that never had versioning).
+    pub version_id: Option<String>,
+    /// The removed version was a delete marker, or a marker was created.
+    pub delete_marker: bool,
+    pub removed: Option<DataRef>,
+    /// An active GOVERNANCE retention was bypassed.
+    pub bypassed: bool,
+}
+
+/// What a retention change did.
+#[derive(Debug, Clone)]
+pub struct RetentionChange {
+    pub version_id: String,
+    pub old: Option<Retention>,
+    pub new: Option<Retention>,
+    pub bypassed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +142,10 @@ pub struct UploadRecord {
     pub meta: ObjectMeta,
     pub checksum_alg: Option<String>,
     pub checksum_type: Option<String>,
+    /// Object Lock asked for by CreateMultipartUpload, applied at Complete.
+    pub lock: LockRequest,
+    /// `x-amz-tagging` of CreateMultipartUpload.
+    pub tags: Tags,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +167,9 @@ pub struct BucketStats {
     pub objects: u64,
     pub bytes: u64,
     pub mpu_bytes: u64,
+    /// Every version and delete marker.
+    pub versions: u64,
+    pub version_bytes: u64,
 }
 
 pub struct MetaDb {
@@ -220,16 +264,105 @@ impl MetaDb {
             .map_err(|_| Error::Internal("bucket database writer stopped".into()))?
     }
 
-    pub async fn put(&self, rec: ObjectRecord, cond: WriteCond) -> Result<PutResult> {
-        match self.submit(Op::Put { rec, cond }).await? {
+    /// Commits a new version; the bucket's versioning state decides its id
+    /// and whether the `null` version is replaced (subject to its lock).
+    pub async fn put(
+        &self,
+        rec: ObjectRecord,
+        cond: WriteCond,
+        lock: LockRequest,
+    ) -> Result<PutResult> {
+        match self.submit(Op::Put { rec, cond, lock }).await? {
             OpResult::Put(r) => Ok(r),
             _ => unreachable!(),
         }
     }
 
-    pub async fn delete(&self, key: String) -> Result<Option<DataRef>> {
-        match self.submit(Op::Delete { key }).await? {
-            OpResult::Removed(r) => Ok(r),
+    /// Deletes `key` (a delete marker under versioning) or, with a version
+    /// id, that version for good if its lock allows.
+    pub async fn delete(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        bypass_governance: bool,
+    ) -> Result<DeleteResult> {
+        match self
+            .submit(Op::Delete {
+                key,
+                version_id,
+                bypass_governance,
+            })
+            .await?
+        {
+            OpResult::Deleted(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn set_config(&self, change: ConfigChange) -> Result<BucketConfig> {
+        match self.submit(Op::SetConfig(change)).await? {
+            OpResult::Config(c) => Ok(c),
+            _ => unreachable!(),
+        }
+    }
+
+    pub async fn set_retention(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        retention: Option<Retention>,
+        bypass_governance: bool,
+    ) -> Result<RetentionChange> {
+        match self
+            .submit(Op::SetRetention {
+                key,
+                version_id,
+                retention,
+                bypass_governance,
+            })
+            .await?
+        {
+            OpResult::Retention(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Sets or clears the legal hold; returns the version id.
+    pub async fn set_legal_hold(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        on: bool,
+    ) -> Result<String> {
+        match self
+            .submit(Op::SetLegalHold {
+                key,
+                version_id,
+                on,
+            })
+            .await?
+        {
+            OpResult::Version(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replaces the tags of a version (empty removes them); returns its id.
+    pub async fn set_tags(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        tags: Tags,
+    ) -> Result<String> {
+        match self
+            .submit(Op::SetTags {
+                key,
+                version_id,
+                tags,
+            })
+            .await?
+        {
+            OpResult::Version(v) => Ok(v),
             _ => unreachable!(),
         }
     }
@@ -238,7 +371,6 @@ impl MetaDb {
         self.submit(Op::CreateUpload(up)).await.map(|_| ())
     }
 
-    /// Records a part; returns the file of the part it replaced.
     /// Records a part; returns the file name of the part it replaced.
     pub async fn put_part(&self, upload_id: String, part: PartRecord) -> Result<Option<String>> {
         match self.submit(Op::PutPart { upload_id, part }).await? {
@@ -264,12 +396,14 @@ impl MetaDb {
         upload_id: String,
         rec: ObjectRecord,
         cond: WriteCond,
+        lock: LockRequest,
     ) -> Result<PutResult> {
         match self
             .submit(Op::FinishComplete {
                 upload_id,
                 rec,
                 cond,
+                lock,
             })
             .await?
         {
@@ -332,20 +466,40 @@ impl MetaDb {
         r
     }
 
+    /// The current object (latest version unless that is a delete marker).
     pub async fn get(self: &Arc<Self>, key: String) -> Result<Option<ObjectRecord>> {
         self.read(move |c| get_current(c, &key)).await
+    }
+
+    /// The latest version, a delete marker included.
+    pub async fn get_latest(self: &Arc<Self>, key: String) -> Result<Option<ObjectRecord>> {
+        self.read(move |c| get_latest(c, &key)).await
+    }
+
+    pub async fn get_version(
+        self: &Arc<Self>,
+        key: String,
+        version_id: String,
+    ) -> Result<Option<ObjectRecord>> {
+        self.read(move |c| get_version(c, &key, &version_id)).await
+    }
+
+    pub async fn config(self: &Arc<Self>) -> Result<BucketConfig> {
+        self.read(load_config).await
     }
 
     pub async fn stats(self: &Arc<Self>) -> Result<BucketStats> {
         self.read(|c| {
             Ok(c.query_row(
-                "SELECT objects, bytes, mpu_bytes FROM stats WHERE id = 1",
+                "SELECT objects, bytes, mpu_bytes, versions, version_bytes FROM stats WHERE id = 1",
                 [],
                 |r| {
                     Ok(BucketStats {
                         objects: r.get::<_, i64>(0)? as u64,
                         bytes: r.get::<_, i64>(1)? as u64,
                         mpu_bytes: r.get::<_, i64>(2)? as u64,
+                        versions: r.get::<_, i64>(3)? as u64,
+                        version_bytes: r.get::<_, i64>(4)? as u64,
                     })
                 },
             )?)
@@ -359,9 +513,9 @@ impl MetaDb {
     ) -> Result<Option<(UploadRecord, i64)>> {
         self.read(move |c| {
             c.query_row(
-                "SELECT upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, state FROM uploads WHERE upload_id = ?1",
+                &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
                 [&upload_id],
-                |r| Ok((upload_from_row(r)?, r.get::<_, i64>(6)?)),
+                |r| Ok((upload_from_row(r)?, r.get::<_, i64>(8)?)),
             )
             .optional()
             .map_err(Error::from)
@@ -379,7 +533,11 @@ impl Drop for MetaDb {
 pub(crate) const VERSION_COLS: &str =
     "key, seq, version_id, size, etag, last_modified_ms, data_id, segments, \
     content_type, content_encoding, content_disposition, content_language, cache_control, expires, \
-    user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums";
+    user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
+    is_latest, is_delete_marker, lock_mode, lock_until_ms, legal_hold, tags";
+
+pub(crate) const UPLOAD_COLS: &str =
+    "upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags";
 
 pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
     let sql = format!(
@@ -390,6 +548,62 @@ pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectReco
         .map_err(Error::from)
 }
 
+pub(crate) fn get_latest(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
+    let sql =
+        format!("SELECT {VERSION_COLS} FROM versions WHERE key = ?1 ORDER BY seq DESC LIMIT 1");
+    c.query_row(&sql, [key], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
+pub(crate) fn get_version(
+    c: &Connection,
+    key: &str,
+    version_id: &str,
+) -> Result<Option<ObjectRecord>> {
+    let sql = format!("SELECT {VERSION_COLS} FROM versions WHERE key = ?1 AND version_id = ?2");
+    c.query_row(&sql, [key, version_id], record_from_row)
+        .optional()
+        .map_err(Error::from)
+}
+
+/// The bucket settings. An unreadable row is an error, so a write that would
+/// depend on it (versioning, locks) is refused rather than guessed.
+pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
+    let (v, lock, default, tags): (String, i64, Option<String>, Option<Vec<u8>>) = c.query_row(
+        "SELECT versioning, object_lock, default_retention, tags FROM bucket_config WHERE id = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let unreadable = |what: &str| {
+        tracing::error!("s3: bucket configuration unreadable ({what})");
+        Error::Internal(format!("bucket configuration unreadable: {what}"))
+    };
+    let versioning = Versioning::parse(&v).ok_or_else(|| unreadable("versioning"))?;
+    let object_lock = match lock {
+        0 => false,
+        1 => true,
+        _ => return Err(unreadable("object_lock")),
+    };
+    let default_retention = match default {
+        None => None,
+        Some(j) => Some(
+            serde_json::from_str::<DefaultRetention>(&j)
+                .map_err(|_| unreadable("default_retention"))?,
+        ),
+    };
+    let tags = match tags {
+        None => None,
+        Some(b) => Some(cbor_de::<Tags>(&b).ok_or_else(|| unreadable("tags"))?),
+    };
+    Ok(BucketConfig {
+        versioning,
+        object_lock,
+        default_retention,
+        tags,
+    })
+}
+
 pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
     let segments: Option<Vec<u8>> = r.get(7)?;
     let user_meta: Option<Vec<u8>> = r.get(14)?;
@@ -397,6 +611,18 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
     let ty: Option<String> = r.get(17)?;
     let val: Option<String> = r.get(18)?;
     let part_checksums: Option<Vec<u8>> = r.get(19)?;
+    // A version whose lock columns do not form a valid lock is not read at
+    // all (fail closed, plan §6.5): no path may treat it as unlocked.
+    let (retention, legal_hold) =
+        lock_from_columns(r.get(22)?, r.get(23)?, r.get(24)?).map_err(|m| {
+            tracing::error!("s3: unreadable Object Lock metadata ({m})");
+            rusqlite::Error::FromSqlConversionFailure(
+                22,
+                rusqlite::types::Type::Text,
+                format!("unreadable Object Lock metadata: {m}").into(),
+            )
+        })?;
+    let tags: Option<Vec<u8>> = r.get(25)?;
     Ok(ObjectRecord {
         key: r.get(0)?,
         seq: r.get(1)?,
@@ -425,11 +651,30 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
             _ => None,
         },
         part_checksums: part_checksums.and_then(|b| cbor_de(&b)),
+        is_latest: r.get::<_, i64>(20)? != 0,
+        is_delete_marker: r.get::<_, i64>(21)? != 0,
+        retention,
+        legal_hold,
+        tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
     })
 }
 
+/// Columns [`UPLOAD_COLS`]. A stored lock request that does not decode is an
+/// error: the Complete must not create an unlocked object instead.
 pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
     let meta: Option<Vec<u8>> = r.get(3)?;
+    let lock: Option<Vec<u8>> = r.get(6)?;
+    let tags: Option<Vec<u8>> = r.get(7)?;
+    let lock = match lock {
+        None => LockRequest::default(),
+        Some(b) => cbor_de(&b).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                rusqlite::types::Type::Blob,
+                "unreadable Object Lock request of the upload".into(),
+            )
+        })?,
+    };
     Ok(UploadRecord {
         upload_id: r.get(0)?,
         key: r.get(1)?,
@@ -437,6 +682,8 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
         meta: meta.and_then(|b| cbor_de(&b)).unwrap_or_default(),
         checksum_alg: r.get(4)?,
         checksum_type: r.get(5)?,
+        lock,
+        tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
     })
 }
 
