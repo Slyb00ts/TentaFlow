@@ -281,6 +281,83 @@ fn copy_runtime_entry(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     }
 }
 
+/// Resolves the Swift package graph of `package_dir` into `xcode_build_dir`
+/// and patches the pinned mlx-swift checkout so it compiles with new SDKs.
+///
+/// The pinned PrismML mlx-swift fork calls `Logger.isEnabled(type:)`, which
+/// the macOS 27 SDK marks as available only from macOS 26.4, while the package
+/// still deploys to macOS 14, so the compiler rejects it (upstream fixed this
+/// in 0.33 by going through `OSLog.isEnabled(type:)`, which exists since
+/// macOS 10.12). Nobody can push a fixed fork, so the checkout is patched in
+/// place before the real build. Returns false when resolution itself failed.
+fn resolve_and_patch_mlx_swift(
+    package_dir: &std::path::Path,
+    scheme: &str,
+    xcode_build_dir: &std::path::Path,
+) -> bool {
+    let resolved = Command::new("xcodebuild")
+        .args([
+            "-resolvePackageDependencies",
+            "-scheme",
+            scheme,
+            "-skipMacroValidation",
+            "-skipPackagePluginValidation",
+            "-derivedDataPath",
+        ])
+        .arg(xcode_build_dir)
+        .current_dir(package_dir)
+        .output();
+    match &resolved {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            println!("cargo:warning=tentaflow: xcodebuild -resolvePackageDependencies {scheme} nieudane ({})", out.status);
+            report_command_tail("xcodebuild resolve", &out.stdout, &out.stderr);
+            return false;
+        }
+        Err(e) => {
+            println!("cargo:warning=tentaflow: nie udalo sie uruchomic xcodebuild (resolve {scheme}): {e}");
+            return false;
+        }
+    }
+    let logging =
+        xcode_build_dir.join("SourcePackages/checkouts/mlx-swift/Source/MLX/Logging.swift");
+    let Ok(source) = std::fs::read_to_string(&logging) else {
+        // No mlx-swift in this package graph, nothing to patch.
+        return true;
+    };
+    if !source.contains("logger.isEnabled(type: level)") {
+        // Already patched, or the pin moved to a revision with the upstream fix.
+        return true;
+    }
+    let patched = source
+        .replace(
+            "        private let logger: os.Logger\n",
+            "        private let logger: os.Logger\n        private let osLog: OSLog\n",
+        )
+        .replace(
+            "            self.logger = Logger(subsystem: \"mlx-swift\", category: label)\n",
+            "            self.logger = Logger(subsystem: \"mlx-swift\", category: label)\n            self.osLog = OSLog(subsystem: \"mlx-swift\", category: label)\n",
+        )
+        .replace("logger.isEnabled(type: level)", "osLog.isEnabled(type: level)");
+    if !patched.contains("self.osLog = OSLog(") || !patched.contains("private let osLog: OSLog") {
+        println!(
+            "cargo:warning=tentaflow: nie udalo sie zalatac {} (zmieniony uklad pliku) - mlx-swift moze sie nie skompilowac",
+            logging.display()
+        );
+        return true;
+    }
+    // SwiftPM checks sources out read-only, so replace the file instead of
+    // writing through the existing (read-only) one.
+    let _ = std::fs::remove_file(&logging);
+    if let Err(e) = std::fs::write(&logging, patched) {
+        println!(
+            "cargo:warning=tentaflow: zapis lat {} nieudany: {e}",
+            logging.display()
+        );
+    }
+    true
+}
+
 // ----- MLX Swift bridge (macOS only) -----------------------------------------
 fn build_mlx_bridge() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -337,6 +414,9 @@ fn build_mlx_bridge() {
     }
 
     let xcode_build_dir = package_dir.join("build-xcode");
+    if !resolve_and_patch_mlx_swift(&package_dir, "MLXBridge", &xcode_build_dir) {
+        return;
+    }
     let xcode_status = Command::new("xcodebuild")
         .args([
             "-scheme",
@@ -478,6 +558,9 @@ fn build_kokoro_bridge() {
         other => other,
     };
     let xcode_build_dir = package_dir.join("build-xcode");
+    if !resolve_and_patch_mlx_swift(&package_dir, "KokoroBridge", &xcode_build_dir) {
+        return;
+    }
     let xcode_status = Command::new("xcodebuild")
         .args([
             "-scheme",
