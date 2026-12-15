@@ -41,9 +41,11 @@ pub(super) enum Op {
     Abort {
         upload_id: String,
     },
-    /// Refuses with `BucketNotEmpty` unless the bucket has no objects and no
-    /// uploads; otherwise every later operation fails with `NoSuchBucket`.
-    /// Checked inside the writer, so no write can slip in between.
+    /// Refuses with `BucketNotEmpty` while the bucket has objects or an upload
+    /// is being completed; otherwise every later operation fails with
+    /// `NoSuchBucket`. Open multipart uploads do not keep the bucket (as in
+    /// AWS and Ceph RGW): they go away with it. Checked inside the writer, so
+    /// no write can slip in between.
     CloseIfEmpty,
     /// Undoes `CloseIfEmpty` (the bucket could not be unregistered).
     Reopen,
@@ -130,9 +132,11 @@ fn apply_batch(
             Op::CloseIfEmpty => {
                 let objects: i64 =
                     tx.query_row("SELECT objects FROM stats WHERE id = 1", [], |r| r.get(0))?;
-                let uploads: i64 =
-                    tx.query_row("SELECT count(*) FROM uploads", [], |r| r.get(0))?;
-                if objects > 0 || uploads > 0 {
+                let completing: i64 =
+                    tx.query_row("SELECT count(*) FROM uploads WHERE state <> 0", [], |r| {
+                        r.get(0)
+                    })?;
+                if objects > 0 || completing > 0 {
                     Err(Error::BucketNotEmpty)
                 } else {
                     *closed = true;
@@ -185,7 +189,7 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                     part.size as i64,
                     part.etag,
                     part.checksum_value,
-                    part.tmp_path,
+                    part.file_name,
                     part.uploaded_ms
                 ],
             )?;
@@ -298,8 +302,11 @@ fn check_cond(tx: &Transaction<'_>, key: &str, cond: &WriteCond) -> Result<()> {
         .optional()?;
     match (cond, cur) {
         (WriteCond::IfNoneMatchAny, Some(_)) => Err(Error::PreconditionFailed),
-        (WriteCond::IfMatch(_), None) => Err(Error::NoSuchKey),
+        (WriteCond::IfMatch(_) | WriteCond::IfMatchAny, None) => Err(Error::NoSuchKey),
         (WriteCond::IfMatch(want), Some(have)) if have.as_deref() != Some(want.as_str()) => {
+            Err(Error::PreconditionFailed)
+        }
+        (WriteCond::IfNoneMatch(e), Some(have)) if have.as_deref() == Some(e.as_str()) => {
             Err(Error::PreconditionFailed)
         }
         _ => Ok(()),
@@ -341,8 +348,8 @@ fn put(
     tx.prepare_cached(
         "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, etag, last_modified_ms, \
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
-         expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value) \
-         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+         expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums) \
+         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
     )?
     .execute(params![
         rec.key,
@@ -364,6 +371,7 @@ fn put(
         calg,
         cty,
         cval,
+        rec.part_checksums.as_ref().map(cbor_ser),
     ])?;
     tx.prepare_cached(
         "INSERT OR REPLACE INTO current (key, seq, size, etag, last_modified_ms, storage_class) \

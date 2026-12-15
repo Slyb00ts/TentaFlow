@@ -21,7 +21,10 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Error::BucketNotEmpty => (C::BucketNotEmpty, None),
         Error::InvalidBucketName(m) => (C::InvalidBucketName, Some(m)),
         Error::PreconditionFailed => (C::PreconditionFailed, None),
-        Error::NotModified => (C::NotModified, None),
+        Error::NotModified {
+            etag,
+            last_modified_ms,
+        } => return not_modified(&etag, last_modified_ms),
         Error::InvalidRange { .. } => (C::InvalidRange, None),
         Error::BadDigest => (
             C::BadDigest,
@@ -59,6 +62,26 @@ pub(crate) fn s3err(e: Error) -> S3Error {
         Some(m) => S3Error::with_message(code, m),
         None => S3Error::new(code),
     }
+}
+
+/// 304 must still carry the validators (RFC 9110 15.4.5).
+fn not_modified(etag: &str, last_modified_ms: i64) -> S3Error {
+    let mut e = S3Error::new(S3ErrorCode::NotModified);
+    let mut h = http::HeaderMap::new();
+    if let Ok(v) = http::HeaderValue::from_str(&format!("\"{etag}\"")) {
+        h.insert(http::header::ETAG, v);
+    }
+    let mut lm = Vec::new();
+    if ts(last_modified_ms.div_euclid(1000) * 1000)
+        .format(s3s::dto::TimestampFormat::HttpDate, &mut lm)
+        .is_ok()
+    {
+        if let Ok(v) = http::HeaderValue::from_bytes(&lm) {
+            h.insert(http::header::LAST_MODIFIED, v);
+        }
+    }
+    e.set_headers(h);
+    e
 }
 
 /// Maps a failed request body to the code s3s would report for it.
@@ -138,8 +161,10 @@ pub(crate) fn write_cond(
     match (if_match, if_none_match) {
         (None, None) => Ok(WriteCond::None),
         (None, Some(ETagCondition::Any)) => Ok(WriteCond::IfNoneMatchAny),
+        (None, Some(ETagCondition::ETag(e))) => Ok(WriteCond::IfNoneMatch(e.value().to_string())),
         (Some(ETagCondition::ETag(e)), None) => Ok(WriteCond::IfMatch(e.value().to_string())),
-        _ => Err(not_implemented("This conditional write")),
+        (Some(ETagCondition::Any), None) => Ok(WriteCond::IfMatchAny),
+        _ => Err(not_implemented("If-Match together with If-None-Match")),
     }
 }
 
@@ -183,6 +208,17 @@ pub(crate) fn acl_ok(acl: Option<&str>) -> Result<(), S3Error> {
     }
 }
 
+/// `aws-chunked` describes the request framing, not the stored object, so it
+/// is dropped from the persisted Content-Encoding (AWS does the same).
+fn strip_aws_chunked(v: &str) -> Option<String> {
+    let kept: Vec<&str> = v
+        .split(',')
+        .map(str::trim)
+        .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("aws-chunked"))
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(", "))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn object_meta(
     content_type: Option<String>,
@@ -202,7 +238,7 @@ pub(crate) fn object_meta(
     user_meta.sort();
     ObjectMeta {
         content_type,
-        content_encoding,
+        content_encoding: content_encoding.and_then(|v| strip_aws_chunked(&v)),
         content_disposition,
         content_language,
         cache_control,

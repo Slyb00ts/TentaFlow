@@ -23,7 +23,7 @@ pub enum Error {
     #[error("precondition failed")]
     PreconditionFailed,
     #[error("not modified")]
-    NotModified,
+    NotModified { etag: String, last_modified_ms: i64 },
     #[error("range not satisfiable (object size {size})")]
     InvalidRange { size: u64 },
     /// `Content-MD5` did not match the received data.

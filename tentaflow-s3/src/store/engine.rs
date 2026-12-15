@@ -104,6 +104,8 @@ pub struct GetOutcome {
     pub end: u64,
     pub partial: bool,
     pub parts_count: Option<u32>,
+    /// The part served by a `partNumber` request.
+    pub part_number: Option<u32>,
     pub body: Option<ReadStream>,
 }
 
@@ -113,6 +115,15 @@ pub struct CompletePart {
     pub etag: String,
     /// Part checksum named in the request, with its algorithm.
     pub checksum: Option<(ChecksumAlgorithm, String)>,
+}
+
+/// Optional statements of the client checked by CompleteMultipartUpload.
+#[derive(Debug, Clone, Default)]
+pub struct CompleteChecks {
+    /// `x-amz-checksum-type`: must equal the upload's checksum type.
+    pub checksum_type: Option<ChecksumType>,
+    /// `x-amz-mp-object-size`: must equal the assembled object size.
+    pub object_size: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -325,12 +336,11 @@ impl Engine {
                 None => None,
             };
             let alg = ck.algorithm.or(default_alg);
+            // A value that cannot be a checksum of this algorithm cannot
+            // match the body either: BadDigest before the body is read.
             if let (Some(a), Some(v)) = (alg, &ck.expected) {
                 if checksum::unb64(v).map(|r| r.len()) != Some(a.raw_len()) {
-                    return Err(Error::InvalidRequest(format!(
-                        "value of {} is not a valid checksum",
-                        a.header_name()
-                    )));
+                    return Err(Error::ChecksumMismatch(a.as_str()));
                 }
             }
             let out = write_body(body, file, alg, extra, content_length, self.vol.strict()).await?;
@@ -401,6 +411,7 @@ impl Engine {
             last_modified_ms: now_ms(),
             data_id: Some(data_id),
             segments: None,
+            part_checksums: None,
             meta: p.meta,
             checksum: out.checksum.as_ref().map(|(a, raw)| StoredChecksum {
                 algorithm: a.as_str().into(),
@@ -518,7 +529,12 @@ impl Engine {
             (Some(n), None) => {
                 let sizes = rec.segments.clone().unwrap_or_else(|| vec![size]);
                 if n == 0 || n as usize > sizes.len() {
-                    return Err(Error::InvalidRange { size });
+                    // RGW and ceph/s3-tests answer 400 InvalidPart here
+                    // (AWS uses 416 InvalidPartNumber); no client relies on
+                    // either, the gate suite decides.
+                    return Err(Error::InvalidPart(
+                        "The requested partnumber is not satisfiable".into(),
+                    ));
                 }
                 let start: u64 = sizes[..n as usize - 1].iter().sum();
                 (start, start + sizes[n as usize - 1], rec.segments.is_some())
@@ -540,6 +556,7 @@ impl Engine {
             end,
             partial,
             parts_count,
+            part_number: p.part_number,
             body,
         })
     }
@@ -751,18 +768,24 @@ impl Engine {
             .as_ref()
             .map(|(a, raw)| (*a, checksum::b64(raw)))
             .or_else(|| stored.clone().map(|v| (store_alg, v)));
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| Error::Internal("part file without a name".into()))?
+            .to_string_lossy()
+            .into_owned();
         let rec = PartRecord {
             part_number,
             size: out.size,
             etag: etag.clone(),
             checksum_value: stored,
-            tmp_path: path.to_string_lossy().into_owned(),
+            file_name,
             uploaded_ms: now,
         };
         match h.db.put_part(upload_id.to_string(), rec).await {
             Ok(old) => {
                 if let Some(old) = old {
-                    let _ = std::fs::remove_file(old);
+                    let dir = self.vol.upload_dir(&h.record.bucket_id, upload_id);
+                    let _ = std::fs::remove_file(dir.join(old));
                 }
                 Ok(PartOutcome {
                     etag,
@@ -777,6 +800,7 @@ impl Engine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn complete_multipart(
         &self,
         bucket: &str,
@@ -785,16 +809,44 @@ impl Engine {
         requested: Vec<CompletePart>,
         whole_checksum: Option<(ChecksumAlgorithm, String)>,
         cond: WriteCond,
+        checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
-        let (up, stored) =
-            h.db.begin_complete(upload_id.to_string(), key.to_string())
-                .await?;
+        let (up, stored) = match h
+            .db
+            .begin_complete(upload_id.to_string(), key.to_string())
+            .await
+        {
+            Ok(v) => v,
+            Err(Error::NoSuchUpload) => {
+                // A retried Complete (the first answer was lost) must see the
+                // same success, as on AWS; SDKs retry it on timeouts.
+                return match h.db.get(key.to_string()).await? {
+                    Some(rec)
+                        if rec.segments.is_some()
+                            && rec
+                                .data_id
+                                .as_deref()
+                                .is_some_and(|d| d.starts_with(&mpu_data_prefix(upload_id))) =>
+                    {
+                        Ok(PutOutcome {
+                            etag: rec.etag,
+                            size: rec.size,
+                            checksum: rec.checksum,
+                            last_modified_ms: rec.last_modified_ms,
+                        })
+                    }
+                    _ => Err(Error::NoSuchUpload),
+                };
+            }
+            Err(e) => return Err(e),
+        };
         let assembled = assemble(
             &up,
             &stored,
             &requested,
             whole_checksum.as_ref(),
+            &checks,
             self.config.min_part_size,
         );
         let (rec_parts, mut rec) = match assembled {
@@ -804,12 +856,10 @@ impl Engine {
                 return Err(e);
             }
         };
-        let data_id = random_hex(16);
+        let data_id = format!("{}{}", mpu_data_prefix(upload_id), random_hex(8));
         let dest = self.vol.data_path(&h.record.bucket_id, &data_id, true);
-        let paths: Vec<PathBuf> = rec_parts
-            .iter()
-            .map(|p| PathBuf::from(&p.tmp_path))
-            .collect();
+        let dir = self.vol.upload_dir(&h.record.bucket_id, upload_id);
+        let paths: Vec<PathBuf> = rec_parts.iter().map(|p| dir.join(&p.file_name)).collect();
         if let Err(e) = self.vol.place_segments(&paths, &dest).await {
             let _ = self.vol.unplace_segments(&dest);
             h.db.cancel_complete(upload_id.to_string()).await?;
@@ -940,6 +990,10 @@ impl Engine {
             .ok_or(Error::NoSuchKey)?;
         evaluate_read_conditions(cond, &src.etag, src.last_modified_ms, true)?;
         let (start, end) = match range {
+            // A copy range must lie inside the source (no clamping as in GET).
+            Some(ByteRange::FromTo(_, Some(last))) if last >= src.size => {
+                return Err(Error::InvalidRange { size: src.size })
+            }
             Some(r) => resolve_range(r, src.size)?,
             None => (0, src.size),
         };
@@ -1005,6 +1059,7 @@ impl Engine {
             last_modified_ms: now_ms(),
             data_id: Some(data_id),
             segments: None,
+            part_checksums: None,
             meta: p.replace_meta.unwrap_or(src.meta),
             checksum: out.checksum.as_ref().map(|(a, raw)| StoredChecksum {
                 algorithm: a.as_str().into(),
@@ -1125,7 +1180,10 @@ pub(crate) fn evaluate_read_conditions(
     let not_modified = if copy {
         Error::PreconditionFailed
     } else {
-        Error::NotModified
+        Error::NotModified {
+            etag: etag.to_string(),
+            last_modified_ms,
+        }
     };
     if let Some(m) = &c.if_none_match {
         if etag_matches(m, etag) {
@@ -1137,6 +1195,14 @@ pub(crate) fn evaluate_read_conditions(
         }
     }
     Ok(())
+}
+
+/// First half of a multipart object's data id: derived from the upload id so
+/// a retried Complete can recognise its own result, hashed so the volume
+/// fan-out stays uniform (upload ids start with a timestamp).
+fn mpu_data_prefix(upload_id: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(upload_id.as_bytes())[..8])
 }
 
 /// Effective checksum of an upload: (algorithm, type, requested explicitly).
@@ -1171,8 +1237,17 @@ pub(crate) fn assemble(
     stored: &[PartRecord],
     requested: &[CompletePart],
     whole: Option<&(ChecksumAlgorithm, String)>,
+    checks: &CompleteChecks,
     min_part_size: u64,
 ) -> Result<(Vec<PartRecord>, ObjectRecord)> {
+    let (alg, ty, _) = upload_checksum(up);
+    if let Some(t) = checks.checksum_type.filter(|t| *t != ty) {
+        return Err(Error::InvalidRequest(format!(
+            "The upload was created using the {} checksum mode. The complete request must use the same checksum mode, not {}.",
+            ty.as_str(),
+            t.as_str()
+        )));
+    }
     if requested.is_empty() {
         return Err(Error::InvalidRequest(
             "You must specify at least one part".into(),
@@ -1232,8 +1307,12 @@ pub(crate) fn assemble(
         })
         .collect::<Result<_>>()?;
     let etag = checksum::multipart_etag(&md5s);
-
-    let (alg, ty, _) = upload_checksum(up);
+    let size: u64 = chosen.iter().map(|p| p.size).sum();
+    if let Some(want) = checks.object_size.filter(|w| *w != size) {
+        return Err(Error::InvalidRequest(format!(
+            "The provided 'x-amz-mp-object-size' header value {want} does not match the object size {size}"
+        )));
+    }
     let stored_checksum = {
         {
             let raws: Vec<Vec<u8>> = chosen
@@ -1277,11 +1356,12 @@ pub(crate) fn assemble(
         key: up.key.clone(),
         seq: 0,
         version_id: "null".into(),
-        size: chosen.iter().map(|p| p.size).sum(),
+        size,
         etag,
         last_modified_ms: now_ms(),
         data_id: None,
         segments: Some(chosen.iter().map(|p| p.size).collect()),
+        part_checksums: chosen.iter().map(|p| p.checksum_value.clone()).collect(),
         meta: up.meta.clone(),
         checksum: stored_checksum,
     };

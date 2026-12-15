@@ -10,7 +10,8 @@ use bytes::Bytes;
 
 use super::checksum::{self, ChecksumAlgorithm, Hasher};
 use super::engine::{
-    failpoints, ChecksumRequest, CompletePart, Engine, EngineConfig, GetParams, PutParams,
+    failpoints, ChecksumRequest, CompleteChecks, CompletePart, Engine, EngineConfig, GetParams,
+    PutParams,
 };
 use super::io::BodyStream;
 use super::meta::{ObjectMeta, WriteCond};
@@ -195,7 +196,15 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
     ];
     for (parts, what) in refused {
         let r = e
-            .complete_multipart("b", "full", &id, parts, None, WriteCond::None)
+            .complete_multipart(
+                "b",
+                "full",
+                &id,
+                parts,
+                None,
+                WriteCond::None,
+                CompleteChecks::default(),
+            )
             .await;
         assert!(
             matches!(r, Err(Error::InvalidPart(_) | Error::InvalidPartOrder)),
@@ -211,6 +220,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             vec![part(2, &r2.etag)],
             None,
             WriteCond::None,
+            CompleteChecks::default(),
         )
         .await;
     assert!(r.is_ok(), "a single small last part is allowed: {r:?}");
@@ -252,6 +262,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             vec![part(1, &r2.etag), part(2, &r1.etag)],
             None,
             WriteCond::None,
+            CompleteChecks::default(),
         )
         .await;
     assert!(matches!(r, Err(Error::EntityTooSmall(1))), "{r:?}");
@@ -292,15 +303,61 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
         .unwrap();
     let parts = vec![part(1, &r1.etag), part(2, &r2.etag)];
     let r = e
-        .complete_multipart("b", "full", &id, parts.clone(), Some(bad), WriteCond::None)
+        .complete_multipart(
+            "b",
+            "full",
+            &id,
+            parts.clone(),
+            Some(bad),
+            WriteCond::None,
+            CompleteChecks::default(),
+        )
         .await;
     assert!(matches!(r, Err(Error::ChecksumMismatch(_))), "{r:?}");
+    // The client's statements in Complete must match the upload.
+    for (checks, what) in [
+        (
+            CompleteChecks {
+                checksum_type: Some(checksum::ChecksumType::Composite),
+                object_size: None,
+            },
+            "checksum type",
+        ),
+        (
+            CompleteChecks {
+                checksum_type: None,
+                object_size: Some(whole.len() as u64 + 1),
+            },
+            "object size",
+        ),
+    ] {
+        let r = e
+            .complete_multipart(
+                "b",
+                "full",
+                &id,
+                parts.clone(),
+                None,
+                WriteCond::None,
+                checks,
+            )
+            .await;
+        assert!(matches!(r, Err(Error::InvalidRequest(_))), "{what}: {r:?}");
+    }
     let good = (
         ChecksumAlgorithm::Crc64Nvme,
         checksum::b64(&sum(ChecksumAlgorithm::Crc64Nvme, &whole)),
     );
     let out = e
-        .complete_multipart("b", "full", &id, parts, Some(good.clone()), WriteCond::None)
+        .complete_multipart(
+            "b",
+            "full",
+            &id,
+            parts.clone(),
+            Some(good.clone()),
+            WriteCond::None,
+            CompleteChecks::default(),
+        )
         .await
         .unwrap();
     assert_eq!(out.etag, checksum::multipart_etag(&[md5(&p1), md5(&p2)]));
@@ -312,6 +369,20 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
     );
     assert_eq!(ck.value, good.1);
     assert_eq!(read_all(&e, "b", "full").await, whole);
+    // A retried Complete (lost response) returns the same result.
+    let again = e
+        .complete_multipart(
+            "b",
+            "full",
+            &id,
+            parts,
+            None,
+            WriteCond::None,
+            CompleteChecks::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((again.etag, again.size), (out.etag.clone(), out.size));
 
     // Explicit SHA256: composite checksum of the part checksums, with -N.
     let id = e
@@ -383,6 +454,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             vec![wrong, part(2, &s2.etag)],
             None,
             WriteCond::None,
+            CompleteChecks::default(),
         )
         .await;
     assert!(matches!(r, Err(Error::InvalidPart(_))), "{r:?}");
@@ -394,6 +466,7 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
             vec![part(1, &s1.etag), part(2, &s2.etag)],
             None,
             WriteCond::None,
+            CompleteChecks::default(),
         )
         .await
         .unwrap();
@@ -407,6 +480,26 @@ async fn multipart_validates_part_list_and_composes_etag_and_checksums() {
     assert_eq!(
         ck.value,
         format!("{}-2", checksum::b64(&sum(ChecksumAlgorithm::Sha256, &raw)))
+    );
+    // Part checksums are kept for GET partNumber and GetObjectAttributes.
+    let head = e
+        .head_object(
+            "b",
+            "comp",
+            GetParams {
+                part_number: Some(2),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(head.part_number, Some(2));
+    assert_eq!(
+        head.record.part_checksums,
+        Some(vec![
+            checksum::b64(&sum(ChecksumAlgorithm::Sha256, &p1)),
+            checksum::b64(&sum(ChecksumAlgorithm::Sha256, &p2)),
+        ])
     );
     e.close();
 }
@@ -485,7 +578,8 @@ async fn complete_interrupted_by_a_crash_can_be_retried_after_restart() {
     // The process dies after the segments were placed but before the commit.
     let h = e.bucket("b").await.unwrap();
     let (_, parts) = h.db.begin_complete(id.clone(), "k".into()).await.unwrap();
-    let paths: Vec<_> = parts.iter().map(|p| p.tmp_path.clone().into()).collect();
+    let up_dir = e.volume().upload_dir(&h.record.bucket_id, &id);
+    let paths: Vec<_> = parts.iter().map(|p| up_dir.join(&p.file_name)).collect();
     let dest = e
         .volume()
         .data_path(&h.record.bucket_id, "abcdef0123456789", true);
@@ -500,9 +594,17 @@ async fn complete_interrupted_by_a_crash_can_be_retried_after_restart() {
         etag: p.etag,
         checksum: None,
     };
-    e.complete_multipart("b", "k", &id, vec![part], None, WriteCond::None)
-        .await
-        .unwrap();
+    e.complete_multipart(
+        "b",
+        "k",
+        &id,
+        vec![part],
+        None,
+        WriteCond::None,
+        CompleteChecks::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(read_all(&e, "b", "k").await, data);
     let report = e.sweep(Duration::ZERO).await.unwrap();
     assert_eq!(report.data_files, 1, "the orphaned segment directory");

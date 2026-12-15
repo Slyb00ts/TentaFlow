@@ -80,6 +80,11 @@ pub const MIGRATIONS: &[&str] = &[
     INSERT INTO stats VALUES (1, 0, 0, 0, 0, 0, 0);
     CREATE TABLE oplog (seq INTEGER PRIMARY KEY, op BLOB NOT NULL);
     "#,
+    // v2 (S3-3): checksums of the parts of a multipart object, in part order,
+    // for GET/HEAD `partNumber` and GetObjectAttributes.
+    r#"
+    ALTER TABLE versions ADD COLUMN part_checksums BLOB;
+    "#,
 ];
 
 pub fn head() -> i64 {

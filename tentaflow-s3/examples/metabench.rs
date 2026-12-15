@@ -50,6 +50,7 @@ fn record(key: String, i: u64) -> ObjectRecord {
             ..Default::default()
         },
         checksum: None,
+        part_checksums: None,
     }
 }
 

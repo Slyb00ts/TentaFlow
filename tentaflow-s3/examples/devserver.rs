@@ -4,7 +4,12 @@
 //! cargo run --example devserver -- --volume /tmp/s3vol --bind 127.0.0.1:9000 \
 //!     --key AK:SK [--tls-cert cert.pem --tls-key key.pem] [--mode spike|engine]
 //!     [--durability strict|relaxed] [--provider ring|aws-lc] [--threads N]
+//!     [--plain-bind 127.0.0.1:9001] [--sweep-interval-secs N] [--sweep-min-age-secs N]
 //! ```
+//!
+//! `--plain-bind` adds a second, plain-HTTP listener on the same engine (the
+//! S3 gates use it: over HTTP the SDKs send signed aws-chunked bodies, a code
+//! path TLS clients never take).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,6 +30,9 @@ struct Args {
     durability: Durability,
     provider: String,
     threads: Option<usize>,
+    plain_bind: Option<String>,
+    sweep_interval: std::time::Duration,
+    sweep_min_age: std::time::Duration,
 }
 
 fn parse() -> Args {
@@ -38,6 +46,9 @@ fn parse() -> Args {
         durability: Durability::Strict,
         provider: "ring".into(),
         threads: None,
+        plain_bind: None,
+        sweep_interval: std::time::Duration::from_secs(3600),
+        sweep_min_age: std::time::Duration::from_secs(24 * 3600),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -61,6 +72,15 @@ fn parse() -> Args {
             }
             "--provider" => a.provider = val(),
             "--threads" => a.threads = Some(val().parse().expect("--threads N")),
+            "--plain-bind" => a.plain_bind = Some(val()),
+            "--sweep-interval-secs" => {
+                a.sweep_interval =
+                    std::time::Duration::from_secs(val().parse().expect("--sweep-interval-secs N"))
+            }
+            "--sweep-min-age-secs" => {
+                a.sweep_min_age =
+                    std::time::Duration::from_secs(val().parse().expect("--sweep-min-age-secs N"))
+            }
             other => panic!("unknown flag {other}"),
         }
     }
@@ -104,6 +124,7 @@ async fn run(args: Args) {
             let mut cfg = EngineConfig::new(&args.volume);
             cfg.durability = args.durability;
             let engine = Engine::open(cfg, platform.clone()).expect("engine");
+            engine.spawn_sweeper(args.sweep_interval, args.sweep_min_age);
             S3ServiceBuilder::new(tentaflow_s3::service::S3Engine::new(engine))
         }
         other => panic!("unknown mode {other}"),
@@ -137,6 +158,18 @@ async fn run(args: Args) {
         "tentaflow-s3 dev server listening"
     );
     let (_tx, rx) = tokio::sync::watch::channel(false);
+    if let Some(plain) = &args.plain_bind {
+        let listener = tokio::net::TcpListener::bind(plain)
+            .await
+            .expect("bind plain");
+        tracing::info!(bind = %plain, "plain HTTP listener on the same engine");
+        let (service, rx) = (service.clone(), rx.clone());
+        tokio::spawn(async move {
+            server::serve(listener, service, ServerOptions::default(), rx)
+                .await
+                .expect("serve plain")
+        });
+    }
     server::serve(
         listener,
         service,

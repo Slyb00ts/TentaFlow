@@ -9,7 +9,9 @@ use s3s::dto::*;
 use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
 use crate::platform::{AuthzRequest, Principal};
-use crate::store::engine::{CompletePart, CopyParams, GetOutcome, GetParams, PutParams};
+use crate::store::engine::{
+    CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams,
+};
 use crate::store::list::{ListEntry, ListPage, ListParams};
 use crate::store::meta::ObjectMeta;
 use crate::store::Engine;
@@ -139,6 +141,23 @@ fn checksum_enabled(mode: Option<&ChecksumMode>) -> bool {
     mode.is_some_and(|m| m.as_str().eq_ignore_ascii_case("ENABLED"))
 }
 
+/// Checksum of part `n` (1-based) of a multipart object, if stored.
+fn part_checksum(
+    rec: &crate::store::meta::ObjectRecord,
+    n: u32,
+) -> Option<crate::store::meta::StoredChecksum> {
+    let whole = rec.checksum.as_ref()?;
+    let value = rec
+        .part_checksums
+        .as_ref()?
+        .get(n.checked_sub(1)? as usize)?;
+    Some(crate::store::meta::StoredChecksum {
+        algorithm: whole.algorithm.clone(),
+        checksum_type: whole.checksum_type.clone(),
+        value: value.clone(),
+    })
+}
+
 /// The response headers shared by GET and HEAD.
 struct ObjectHeaders {
     meta: ObjectMeta,
@@ -187,10 +206,13 @@ fn object_headers(
         content_length: (o.end - o.start) as i64,
         content_range: content_range(o),
         parts_count: o.parts_count.map(|n| n as i32),
-        checksum: if checksum_enabled(checksum_mode) && whole {
+        checksum: if !checksum_enabled(checksum_mode) {
+            None
+        } else if whole {
             o.record.checksum.clone()
         } else {
-            None
+            // A part of a multipart object carries the part's own checksum.
+            o.part_number.and_then(|n| part_checksum(&o.record, n))
         },
         meta,
     }
@@ -247,6 +269,39 @@ fn list_contents(
     (contents, prefixes)
 }
 
+/// A "no such configuration" answer: 404 with the given S3 code.
+fn not_configured(code: S3ErrorCode, msg: &'static str) -> S3Error {
+    let mut e = S3Error::with_message(code, msg);
+    e.set_status_code(http::StatusCode::NOT_FOUND);
+    e
+}
+
+/// The only ACL there is before S3-2: the owner has FULL_CONTROL.
+fn full_control(owner_id: &str) -> Grant {
+    Grant {
+        grantee: Some(Grantee {
+            display_name: Some(owner_id.to_string()),
+            id: Some(owner_id.to_string()),
+            type_: Type::from_static(Type::CANONICAL_USER),
+            email_address: None,
+            uri: None,
+        }),
+        permission: Some(Permission::from_static(Permission::FULL_CONTROL)),
+    }
+}
+
+/// An `AccessControlPolicy` body that grants only FULL_CONTROL to the owner.
+fn owner_only(p: &AccessControlPolicy, owner_id: &str) -> bool {
+    p.grants.as_ref().is_none_or(|g| {
+        g.iter().all(|g| {
+            g.permission.as_ref().map(|p| p.as_str()) == Some(Permission::FULL_CONTROL)
+                && g.grantee
+                    .as_ref()
+                    .is_some_and(|e| e.id.as_deref() == Some(owner_id))
+        })
+    })
+}
+
 fn copy_source(cs: &CopySource) -> S3Result<(String, String)> {
     match cs {
         CopySource::Bucket {
@@ -262,6 +317,24 @@ fn copy_source(cs: &CopySource) -> S3Result<(String, String)> {
 }
 
 impl S3Engine {
+    async fn bucket_exists(&self, bucket: &str) -> S3Result<crate::platform::BucketRecord> {
+        self.engine.head_bucket(bucket).await.map_err(s3err)
+    }
+
+    /// The object must exist (NoSuchKey otherwise); returns its bucket.
+    async fn object_exists(
+        &self,
+        bucket: &str,
+        key: &str,
+    ) -> S3Result<crate::platform::BucketRecord> {
+        let b = self.bucket_exists(bucket).await?;
+        self.engine
+            .head_object(bucket, key, GetParams::default())
+            .await
+            .map_err(s3err)?;
+        Ok(b)
+    }
+
     /// The destination is checked by `S3Access`; the copy source needs its own read check.
     async fn authorize_source(&self, p: &Principal, bucket: &str, key: &str) -> S3Result<()> {
         self.engine
@@ -706,7 +779,8 @@ impl S3 for S3Engine {
         let enc = encoder(i.encoding_type.as_ref());
         let prefix = i.prefix.clone().unwrap_or_default();
         let delimiter = i.delimiter.clone().filter(|d| !d.is_empty());
-        let marker = match &i.continuation_token {
+        // An empty token is no token (AWS and s3-tests).
+        let marker = match i.continuation_token.as_ref().filter(|t| !t.is_empty()) {
             Some(t) => Some(self.engine.open_token(&i.bucket, t).await.map_err(s3err)?),
             None => i.start_after.clone().filter(|s| !s.is_empty()),
         };
@@ -901,22 +975,31 @@ impl S3 for S3Engine {
         }
         .single()?;
         let cond = write_cond(i.if_match.as_ref(), i.if_none_match.as_ref())?;
+        let checks = CompleteChecks {
+            checksum_type: checksum_type_from(i.checksum_type.as_ref())?,
+            object_size: i
+                .mpu_object_size
+                .map(|n| {
+                    u64::try_from(n).map_err(|_| {
+                        S3Error::with_message(
+                            S3ErrorCode::InvalidRequest,
+                            "x-amz-mp-object-size must be a non-negative integer",
+                        )
+                    })
+                })
+                .transpose()?,
+        };
         // Runs to the end even if the client disconnects: an interrupted
         // complete would leave the upload locked until the next restart.
         let engine = self.engine.clone();
         let (b, k, u) = (i.bucket.clone(), i.key.clone(), i.upload_id.clone());
         let out = detached(async move {
             engine
-                .complete_multipart(&b, &k, &u, requested, whole, cond)
+                .complete_multipart(&b, &k, &u, requested, whole, cond, checks)
                 .await
         })
         .await
         .map_err(s3err)?;
-        if let Some(sz) = i.mpu_object_size {
-            if sz != out.size as i64 {
-                tracing::warn!(bucket = %i.bucket, key = %i.key, "x-amz-mp-object-size {sz} differs from {}", out.size);
-            }
-        }
         let mut o = CompleteMultipartUploadOutput {
             bucket: Some(i.bucket),
             key: Some(i.key),
@@ -1198,5 +1281,398 @@ impl S3 for S3Engine {
             copy_part_result: Some(r),
             ..Default::default()
         }))
+    }
+
+    // ------------------------------------------- versions and bucket settings
+    //
+    // Buckets are never versioned before S3-4 and have no ACL grants, policy,
+    // CORS, lifecycle, tags or encryption configuration before S3-4..S3-6.
+    // The GET calls answer like AWS does for a bucket without that setting
+    // (clients probe them: s3-tests cleanup, s3cmd info, mc, SDK helpers).
+
+    async fn list_object_versions(
+        &self,
+        req: S3Request<ListObjectVersionsInput>,
+    ) -> S3Result<S3Response<ListObjectVersionsOutput>> {
+        // An unversioned bucket lists each object once, with version id "null".
+        let i = req.input;
+        let max = max_keys(i.max_keys, "max-keys")?;
+        let enc = encoder(i.encoding_type.as_ref());
+        let delimiter = i.delimiter.clone().filter(|d| !d.is_empty());
+        let marker = i.key_marker.clone().filter(|m| !m.is_empty());
+        if let Some(v) = i.version_id_marker.as_deref().filter(|v| !v.is_empty()) {
+            if marker.is_none() {
+                return Err(S3Error::with_message(
+                    S3ErrorCode::InvalidArgument,
+                    "A version-id marker cannot be specified without a key marker.",
+                ));
+            }
+            no_version(Some(&v.to_string()))?;
+        }
+        let (bucket, page) = self
+            .engine
+            .list_objects(
+                &i.bucket,
+                ListParams {
+                    prefix: i.prefix.clone().unwrap_or_default(),
+                    delimiter: delimiter.clone(),
+                    marker,
+                    max_keys: max,
+                },
+            )
+            .await
+            .map_err(s3err)?;
+        let (contents, prefixes) = list_contents(&page, &enc, Some(&bucket.owner_id));
+        let versions = contents
+            .into_iter()
+            .map(|o| ObjectVersion {
+                key: o.key,
+                size: o.size,
+                e_tag: o.e_tag,
+                last_modified: o.last_modified,
+                owner: o.owner,
+                is_latest: Some(true),
+                version_id: Some("null".into()),
+                storage_class: o
+                    .storage_class
+                    .map(|c| ObjectVersionStorageClass::from(c.as_str().to_string())),
+                ..Default::default()
+            })
+            .collect();
+        let next = page.truncated.then(|| page.next_marker.clone()).flatten();
+        Ok(S3Response::new(ListObjectVersionsOutput {
+            name: Some(i.bucket),
+            prefix: Some(enc(i.prefix.unwrap_or_default())),
+            key_marker: Some(enc(i.key_marker.unwrap_or_default())),
+            version_id_marker: Some(i.version_id_marker.unwrap_or_default()),
+            max_keys: Some(max as i32),
+            is_truncated: Some(page.truncated),
+            next_version_id_marker: next.as_ref().map(|_| "null".to_string()),
+            next_key_marker: next.map(|m| enc(m)),
+            versions: Some(versions),
+            common_prefixes: Some(prefixes),
+            delimiter: delimiter.map(|d| enc(d)),
+            encoding_type: i.encoding_type,
+            ..Default::default()
+        }))
+    }
+
+    async fn get_bucket_versioning(
+        &self,
+        req: S3Request<GetBucketVersioningInput>,
+    ) -> S3Result<S3Response<GetBucketVersioningOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(GetBucketVersioningOutput::default()))
+    }
+
+    async fn get_bucket_acl(
+        &self,
+        req: S3Request<GetBucketAclInput>,
+    ) -> S3Result<S3Response<GetBucketAclOutput>> {
+        let b = self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(GetBucketAclOutput {
+            grants: Some(vec![full_control(&b.owner_id)]),
+            owner: Some(owner(&b.owner_id)),
+        }))
+    }
+
+    async fn put_bucket_acl(
+        &self,
+        req: S3Request<PutBucketAclInput>,
+    ) -> S3Result<S3Response<PutBucketAclOutput>> {
+        let i = &req.input;
+        let b = self.bucket_exists(&i.bucket).await?;
+        acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
+        unsupported!(
+            i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
+                || i.grant_write.is_some() || i.grant_write_acp.is_some() => "ACL grants",
+            i.access_control_policy.as_ref().is_some_and(|p| !owner_only(p, &b.owner_id)) => "ACL grants",
+        );
+        Ok(S3Response::new(PutBucketAclOutput::default()))
+    }
+
+    async fn get_object_acl(
+        &self,
+        req: S3Request<GetObjectAclInput>,
+    ) -> S3Result<S3Response<GetObjectAclOutput>> {
+        let i = &req.input;
+        no_version(i.version_id.as_ref())?;
+        let b = self.object_exists(&i.bucket, &i.key).await?;
+        Ok(S3Response::new(GetObjectAclOutput {
+            grants: Some(vec![full_control(&b.owner_id)]),
+            owner: Some(owner(&b.owner_id)),
+            ..Default::default()
+        }))
+    }
+
+    async fn put_object_acl(
+        &self,
+        req: S3Request<PutObjectAclInput>,
+    ) -> S3Result<S3Response<PutObjectAclOutput>> {
+        let i = &req.input;
+        no_version(i.version_id.as_ref())?;
+        let b = self.object_exists(&i.bucket, &i.key).await?;
+        acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
+        unsupported!(
+            i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
+                || i.grant_write_acp.is_some() => "ACL grants",
+            i.access_control_policy.as_ref().is_some_and(|p| !owner_only(p, &b.owner_id)) => "ACL grants",
+        );
+        Ok(S3Response::new(PutObjectAclOutput::default()))
+    }
+
+    async fn get_object_attributes(
+        &self,
+        req: S3Request<GetObjectAttributesInput>,
+    ) -> S3Result<S3Response<GetObjectAttributesOutput>> {
+        let i = req.input;
+        no_version(i.version_id.as_ref())?;
+        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
+        let params = GetParams {
+            cond: Default::default(),
+            range: None,
+            part_number: None,
+        };
+        let o = self
+            .engine
+            .head_object(&i.bucket, &i.key, params)
+            .await
+            .map_err(s3err)?;
+        let rec = &o.record;
+        // One comma-separated header; split and trim whatever s3s left joined.
+        let want = |a: &str| {
+            i.object_attributes
+                .iter()
+                .flat_map(|x| x.as_str().split(','))
+                .any(|x| x.trim().eq_ignore_ascii_case(a))
+        };
+        let mut out = GetObjectAttributesOutput {
+            last_modified: Some(ts(rec.last_modified_ms)),
+            ..Default::default()
+        };
+        if want(ObjectAttributes::ETAG) {
+            out.e_tag = Some(etag(&rec.etag));
+        }
+        if want(ObjectAttributes::OBJECT_SIZE) {
+            out.object_size = Some(rec.size as i64);
+        }
+        if want(ObjectAttributes::STORAGE_CLASS) {
+            out.storage_class = Some(StorageClass::from(
+                rec.meta
+                    .storage_class
+                    .clone()
+                    .unwrap_or_else(|| "STANDARD".into()),
+            ));
+        }
+        if want(ObjectAttributes::CHECKSUM) {
+            if let Some(c) = &rec.checksum {
+                let mut ck = Checksum {
+                    checksum_type: Some(checksum_type_dto(c)),
+                    ..Default::default()
+                };
+                set_checksum!(ck, c.algorithm.as_str(), c.value.clone());
+                out.checksum = Some(ck);
+            }
+        }
+        if let (true, Some(sizes)) = (want(ObjectAttributes::OBJECT_PARTS), &rec.segments) {
+            let marker = i.part_number_marker.unwrap_or(0).max(0) as usize;
+            let max = i.max_parts.unwrap_or(1000).clamp(0, 1000) as usize;
+            let parts: Vec<ObjectPart> = sizes
+                .iter()
+                .enumerate()
+                .skip(marker)
+                .take(max)
+                .map(|(idx, size)| {
+                    let mut part = ObjectPart {
+                        part_number: Some(idx as i32 + 1),
+                        size: Some(*size as i64),
+                        ..Default::default()
+                    };
+                    if let Some(c) = part_checksum(rec, idx as u32 + 1) {
+                        set_checksum!(part, c.algorithm.as_str(), c.value);
+                    }
+                    part
+                })
+                .collect();
+            let truncated = marker + parts.len() < sizes.len();
+            out.object_parts = Some(GetObjectAttributesParts {
+                total_parts_count: Some(sizes.len() as i32),
+                part_number_marker: Some(marker as i32),
+                next_part_number_marker: parts.last().and_then(|p| p.part_number),
+                max_parts: Some(max as i32),
+                is_truncated: Some(truncated),
+                parts: Some(parts),
+            });
+        }
+        Ok(S3Response::new(out))
+    }
+
+    async fn get_object_tagging(
+        &self,
+        req: S3Request<GetObjectTaggingInput>,
+    ) -> S3Result<S3Response<GetObjectTaggingOutput>> {
+        let i = &req.input;
+        no_version(i.version_id.as_ref())?;
+        self.object_exists(&i.bucket, &i.key).await?;
+        Ok(S3Response::new(GetObjectTaggingOutput::default()))
+    }
+
+    async fn get_bucket_request_payment(
+        &self,
+        req: S3Request<GetBucketRequestPaymentInput>,
+    ) -> S3Result<S3Response<GetBucketRequestPaymentOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(GetBucketRequestPaymentOutput {
+            payer: Some(Payer::from_static(Payer::BUCKET_OWNER)),
+        }))
+    }
+
+    async fn get_bucket_logging(
+        &self,
+        req: S3Request<GetBucketLoggingInput>,
+    ) -> S3Result<S3Response<GetBucketLoggingOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(GetBucketLoggingOutput::default()))
+    }
+
+    async fn get_bucket_accelerate_configuration(
+        &self,
+        req: S3Request<GetBucketAccelerateConfigurationInput>,
+    ) -> S3Result<S3Response<GetBucketAccelerateConfigurationOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(
+            GetBucketAccelerateConfigurationOutput::default(),
+        ))
+    }
+
+    async fn get_bucket_notification_configuration(
+        &self,
+        req: S3Request<GetBucketNotificationConfigurationInput>,
+    ) -> S3Result<S3Response<GetBucketNotificationConfigurationOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Ok(S3Response::new(
+            GetBucketNotificationConfigurationOutput::default(),
+        ))
+    }
+
+    async fn get_bucket_policy(
+        &self,
+        req: S3Request<GetBucketPolicyInput>,
+    ) -> S3Result<S3Response<GetBucketPolicyOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchBucketPolicy,
+            "The bucket policy does not exist",
+        ))
+    }
+
+    async fn get_bucket_policy_status(
+        &self,
+        req: S3Request<GetBucketPolicyStatusInput>,
+    ) -> S3Result<S3Response<GetBucketPolicyStatusOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchBucketPolicy,
+            "The bucket policy does not exist",
+        ))
+    }
+
+    async fn get_bucket_cors(
+        &self,
+        req: S3Request<GetBucketCorsInput>,
+    ) -> S3Result<S3Response<GetBucketCorsOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchCORSConfiguration,
+            "The CORS configuration does not exist",
+        ))
+    }
+
+    async fn get_bucket_lifecycle_configuration(
+        &self,
+        req: S3Request<GetBucketLifecycleConfigurationInput>,
+    ) -> S3Result<S3Response<GetBucketLifecycleConfigurationOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchLifecycleConfiguration,
+            "The lifecycle configuration does not exist",
+        ))
+    }
+
+    async fn get_bucket_encryption(
+        &self,
+        req: S3Request<GetBucketEncryptionInput>,
+    ) -> S3Result<S3Response<GetBucketEncryptionOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::ServerSideEncryptionConfigurationNotFoundError,
+            "The server side encryption configuration was not found",
+        ))
+    }
+
+    async fn get_bucket_tagging(
+        &self,
+        req: S3Request<GetBucketTaggingInput>,
+    ) -> S3Result<S3Response<GetBucketTaggingOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchTagSet,
+            "The TagSet does not exist",
+        ))
+    }
+
+    async fn get_bucket_website(
+        &self,
+        req: S3Request<GetBucketWebsiteInput>,
+    ) -> S3Result<S3Response<GetBucketWebsiteOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::NoSuchWebsiteConfiguration,
+            "The specified bucket does not have a website configuration",
+        ))
+    }
+
+    async fn get_bucket_replication(
+        &self,
+        req: S3Request<GetBucketReplicationInput>,
+    ) -> S3Result<S3Response<GetBucketReplicationOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::ReplicationConfigurationNotFoundError,
+            "The replication configuration was not found",
+        ))
+    }
+
+    async fn get_bucket_ownership_controls(
+        &self,
+        req: S3Request<GetBucketOwnershipControlsInput>,
+    ) -> S3Result<S3Response<GetBucketOwnershipControlsOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::OwnershipControlsNotFoundError,
+            "The bucket ownership controls were not found",
+        ))
+    }
+
+    async fn get_object_lock_configuration(
+        &self,
+        req: S3Request<GetObjectLockConfigurationInput>,
+    ) -> S3Result<S3Response<GetObjectLockConfigurationOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::ObjectLockConfigurationNotFoundError,
+            "Object Lock configuration does not exist for this bucket",
+        ))
+    }
+
+    async fn get_public_access_block(
+        &self,
+        req: S3Request<GetPublicAccessBlockInput>,
+    ) -> S3Result<S3Response<GetPublicAccessBlockOutput>> {
+        self.bucket_exists(&req.input.bucket).await?;
+        Err(not_configured(
+            S3ErrorCode::Custom("NoSuchPublicAccessBlockConfiguration".into()),
+            "The public access block configuration was not found",
+        ))
     }
 }

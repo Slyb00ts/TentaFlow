@@ -60,6 +60,9 @@ pub struct ObjectRecord {
     pub segments: Option<Vec<u64>>,
     pub meta: ObjectMeta,
     pub checksum: Option<StoredChecksum>,
+    /// Base64 checksums of the parts (algorithm and type of `checksum`),
+    /// multipart objects only.
+    pub part_checksums: Option<Vec<String>>,
 }
 
 impl ObjectRecord {
@@ -82,6 +85,10 @@ pub enum WriteCond {
     IfNoneMatchAny,
     /// `If-Match: "<etag>"` - only when the current ETag equals this (unquoted).
     IfMatch(String),
+    /// `If-Match: *` - only when the key exists.
+    IfMatchAny,
+    /// `If-None-Match: "<etag>"` - unless the current ETag equals this.
+    IfNoneMatch(String),
 }
 
 #[derive(Debug, Clone)]
@@ -108,7 +115,9 @@ pub struct PartRecord {
     pub etag: String,
     /// Base64 checksum in the upload's algorithm.
     pub checksum_value: Option<String>,
-    pub tmp_path: String,
+    /// Part file name inside the upload directory (`Volume::upload_dir`),
+    /// column `tmp_path`. Relative, so the volume may be mounted elsewhere.
+    pub file_name: String,
     pub uploaded_ms: i64,
 }
 
@@ -230,6 +239,7 @@ impl MetaDb {
     }
 
     /// Records a part; returns the file of the part it replaced.
+    /// Records a part; returns the file name of the part it replaced.
     pub async fn put_part(&self, upload_id: String, part: PartRecord) -> Result<Option<String>> {
         match self.submit(Op::PutPart { upload_id, part }).await? {
             OpResult::Path(p) => Ok(p),
@@ -369,7 +379,7 @@ impl Drop for MetaDb {
 pub(crate) const VERSION_COLS: &str =
     "key, seq, version_id, size, etag, last_modified_ms, data_id, segments, \
     content_type, content_encoding, content_disposition, content_language, cache_control, expires, \
-    user_meta, storage_class, checksum_alg, checksum_type, checksum_value";
+    user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums";
 
 pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
     let sql = format!(
@@ -386,6 +396,7 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
     let alg: Option<String> = r.get(16)?;
     let ty: Option<String> = r.get(17)?;
     let val: Option<String> = r.get(18)?;
+    let part_checksums: Option<Vec<u8>> = r.get(19)?;
     Ok(ObjectRecord {
         key: r.get(0)?,
         seq: r.get(1)?,
@@ -413,6 +424,7 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
             }),
             _ => None,
         },
+        part_checksums: part_checksums.and_then(|b| cbor_de(&b)),
     })
 }
 
@@ -434,7 +446,7 @@ pub(crate) fn part_from_row(r: &Row<'_>) -> rusqlite::Result<PartRecord> {
         size: r.get::<_, i64>(1)? as u64,
         etag: r.get(2)?,
         checksum_value: r.get(3)?,
-        tmp_path: r.get(4)?,
+        file_name: r.get(4)?,
         uploaded_ms: r.get(5)?,
     })
 }

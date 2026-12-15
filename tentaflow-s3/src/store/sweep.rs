@@ -45,6 +45,34 @@ fn remove_any(path: &Path) -> bool {
 }
 
 impl Engine {
+    /// Runs [`Engine::sweep`] now and then every `interval`, removing orphans
+    /// older than `min_age`. The task holds only a weak reference and ends
+    /// when the engine is dropped.
+    pub fn spawn_sweeper(
+        self: &std::sync::Arc<Self>,
+        interval: Duration,
+        min_age: Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        let weak = std::sync::Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(interval.max(Duration::from_secs(1)));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(engine) = weak.upgrade() else {
+                    break;
+                };
+                match engine.sweep(min_age).await {
+                    Ok(rep) if rep != SweepReport::default() => {
+                        tracing::info!(?rep, "s3 sweeper removed orphans")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("s3 sweeper failed: {e}"),
+                }
+            }
+        })
+    }
+
     pub async fn sweep(self: &std::sync::Arc<Self>, min_age: Duration) -> Result<SweepReport> {
         let buckets = self.list_buckets().await?;
         let mut live: Vec<(String, String)> = Vec::new(); // (name, bucket_id)
@@ -91,8 +119,18 @@ impl Engine {
                         }
                         let mut st =
                             c.prepare("SELECT tmp_path FROM parts WHERE upload_id = ?1")?;
+                        // Rows written before S3-3 hold absolute paths; compare
+                        // the last component of either form.
                         let set = st
                             .query_map([&uid], |r| r.get::<_, String>(0))?
+                            .map(|v| {
+                                v.map(|p| {
+                                    Path::new(&p)
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or(p)
+                                })
+                            })
                             .collect::<rusqlite::Result<HashSet<_>>>()?;
                         Ok(Some(set))
                     })?;
@@ -105,7 +143,7 @@ impl Engine {
                         Some(set) => {
                             for pe in fs::read_dir(ue.path())?.flatten() {
                                 let p = pe.path();
-                                if !set.contains(p.to_string_lossy().as_ref())
+                                if !set.contains(pe.file_name().to_string_lossy().as_ref())
                                     && older_than(&p, min_age)
                                     && remove_any(&p)
                                 {
