@@ -57,7 +57,7 @@ use std::time::Duration;
 use crate::bus::dlq::{DlqOutcome, DlqReason};
 use crate::bus::groups::CommitMode;
 use crate::bus::{
-    BusServiceError, ConsumerConfig, ConsumerHandle, FetchedBatch, FetchedRecordMeta,
+    BusServiceError, ConsumerConfig, ConsumerHandle, FetchedBatch, FetchedRecordMeta, JournalRead,
     TopicPartition,
 };
 
@@ -65,10 +65,11 @@ use crate::metrics::traffic::{self, StatsCell, TrafficKind};
 
 use super::backoff::Backoff;
 use super::driver::OutMessage;
-use super::driver::{BridgeDriver, DriverError, ErrorScope, SendOutcome};
+use super::driver::{BridgeDriver, DriverError, DriverRoute, ErrorScope, SendOutcome};
+use super::journal::{self, ContentMode, JournalOrigin, JournalRoute};
 use super::mapping::{loop_verdict, map_out, LoopVerdict, RouteMapping, WireIdentity};
 use super::pump::{blocking, PumpEnv, FETCH_MAX_BYTES};
-use super::status::{BridgeState, PumpStats};
+use super::status::{self, BridgeState, PumpStats};
 
 /// What became of one fetched record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,15 @@ struct Preparer {
     mapping: RouteMapping,
     max_msg_bytes: usize,
     stats: Arc<PumpStats>,
+    /// `Some` for the route of a message journal: records are not mapped, they
+    /// are described to the driver (`journal::out_message`).
+    journal: Option<JournalRoute>,
+}
+
+/// What preparing a batch of a journal route needs besides the `Preparer`.
+struct JournalBatch {
+    origin: Arc<JournalOrigin>,
+    generation: u64,
 }
 
 /// A fetched batch with the loop guard, the size limit and the mapping applied:
@@ -136,10 +146,22 @@ fn spawn_fetch(
     driver: Arc<dyn BridgeDriver>,
     ahead: DeliveredAhead,
     ask: FetchAsk,
+    origin: Option<Arc<JournalOrigin>>,
+    topic: String,
 ) -> tokio::task::JoinHandle<Result<Prepared, BusServiceError>> {
     tokio::task::spawn_blocking(move || {
         let batch = handle.fetch_up_to(ask.max_bytes, ask.max_records, ask.wait_ms)?;
-        Ok(prepare(&preparer, driver.as_ref(), batch, &ahead))
+        let journal = origin.map(|origin| JournalBatch {
+            origin,
+            generation: handle.topic_generation(&topic).unwrap_or(0),
+        });
+        Ok(prepare(
+            &preparer,
+            driver.as_ref(),
+            batch,
+            &ahead,
+            journal.as_ref(),
+        ))
     })
 }
 
@@ -216,6 +238,7 @@ pub async fn run(env: PumpEnv) {
         mapping: env.route.mapping.clone(),
         max_msg_bytes: env.limits.max_msg_bytes,
         stats: env.stats.clone(),
+        journal: env.route.journal,
     });
 
     while !env.cancelled() {
@@ -286,16 +309,27 @@ pub async fn run(env: PumpEnv) {
             let svc = env.svc.clone();
             let ctx = env.ctx.clone();
             let (group, topic, only) = (group.clone(), topic.clone(), led.clone());
+            let journal = env.route.journal;
             let opened = blocking(move || {
-                svc.open_consumer_scoped(
-                    &ctx,
-                    &group,
-                    &[topic],
-                    ConsumerConfig {
-                        commit_mode: CommitMode::Explicit,
-                    },
-                    Some(&only),
-                )
+                let cfg = ConsumerConfig {
+                    commit_mode: CommitMode::Explicit,
+                };
+                match journal {
+                    // A journal reads as the mode of its route says: the
+                    // payload never leaves the bus in the metadata mode.
+                    Some(journal) => svc.open_consumer_journal(
+                        &ctx,
+                        &group,
+                        &[topic],
+                        cfg,
+                        Some(&only),
+                        match journal.content {
+                            ContentMode::Metadata => JournalRead::Metadata,
+                            ContentMode::ContentMasked => JournalRead::Content,
+                        },
+                    ),
+                    None => svc.open_consumer_scoped(&ctx, &group, &[topic], cfg, Some(&only)),
+                }
             })
             .await;
             match opened {
@@ -359,6 +393,8 @@ pub async fn run(env: PumpEnv) {
                 driver.clone(),
                 ahead.clone(),
                 ask,
+                journal_origin(&env),
+                topic.clone(),
             ),
         };
         let fetched = fetching.await.ok();
@@ -408,6 +444,29 @@ pub async fn run(env: PumpEnv) {
                 }
                 continue;
             }
+            Some(Err(BusServiceError::KeyNeedsTopicWideRule { topic, .. }))
+                if env.route.journal.is_some() =>
+            {
+                // The content mode needs a read rule for the key of the
+                // bridge: without one nothing of the content is journaled.
+                open = None;
+                env.stats.record_error(
+                    "content_needs_rule",
+                    &format!("the bridge key has no read rule on '{topic}'"),
+                    env.now_ms(),
+                );
+                env.set_state(
+                    BridgeState::ConfigInvalid,
+                    Some(&status::coded_detail(
+                        "journal_content_needs_rule",
+                        &format!("topic={topic}"),
+                    )),
+                );
+                if env.sleep(env.timings.idle).await {
+                    break;
+                }
+                continue;
+            }
             Some(Err(e)) => {
                 open = None;
                 env.stats
@@ -428,7 +487,15 @@ pub async fn run(env: PumpEnv) {
                 continue;
             }
         };
-        env.set_state(BridgeState::Running, None);
+        // A journal that works but has something to say (a file over its
+        // limit, tomorrow's partition missing) shows it as the detail of the
+        // running route.
+        let alarm = env.route.journal.and_then(|_| {
+            driver
+                .route_fault(&driver_route)
+                .map(|fault| status::coded_detail(&fault.code, &fault.message))
+        });
+        env.set_state(BridgeState::Running, alarm.as_deref());
         let batch = &prepared.batch;
         env.stats.head_ms.store(
             batch
@@ -479,6 +546,8 @@ pub async fn run(env: PumpEnv) {
                     driver.clone(),
                     ahead.clone(),
                     ask,
+                    journal_origin(&env),
+                    topic.clone(),
                 ));
             }
         }
@@ -486,6 +555,9 @@ pub async fn run(env: PumpEnv) {
             send_prepared(&env, &driver_route, &driver, &mut prepared, &traffic_cell).await;
         if connection_suspect {
             env.conn.invalidate(&driver).await;
+        }
+        if env.route.journal.is_some() {
+            journal_report(&env, &driver, &driver_route).await;
         }
         let settled = settle(&env, &handle, &group, &prepared.batch, &fates, &mut ahead).await;
         let dropped = ahead.enforce_cap(env.limits.max_batch_msgs.max(1));
@@ -513,6 +585,50 @@ pub async fn run(env: PumpEnv) {
             break;
         }
     }
+}
+
+/// Who writes the rows of this route, for a journal route.
+fn journal_origin(env: &PumpEnv) -> Option<Arc<JournalOrigin>> {
+    env.route.journal.map(|_| env.journal_origin())
+}
+
+/// What a journal driver says after a send, besides the outcomes: the rows it
+/// already held, the rows it had to keep as metadata only, and what it did
+/// behind the pump's back (the maintenance), which the audit log records.
+async fn journal_report(env: &PumpEnv, driver: &Arc<dyn BridgeDriver>, route: &DriverRoute) {
+    let held = driver.take_deduplicated(route);
+    if held > 0 {
+        env.stats.deduplicated.fetch_add(held, Ordering::Relaxed);
+    }
+    let degraded = driver.take_degraded(route);
+    if degraded > 0 {
+        env.stats.note_rejections(
+            degraded,
+            "journal_content_omitted",
+            "the database refused these rows with their content: they are kept as metadata only",
+            env.now_ms(),
+        );
+    }
+    let notes = driver.take_audit();
+    if notes.is_empty() {
+        return;
+    }
+    let (svc, bridge, node) = (env.svc.clone(), env.bridge_id.clone(), env.node_id());
+    let _ = blocking(move || {
+        for note in notes {
+            let _ = crate::db::repository::log_audit(
+                svc.db(),
+                None,
+                None,
+                note.action,
+                Some(&format!("bridge:{bridge}")),
+                Some(&note.details),
+                None,
+                Some(&node),
+            );
+        }
+    })
+    .await;
 }
 
 fn note_open_error(env: &PumpEnv, error: &BusServiceError) {
@@ -548,6 +664,7 @@ fn prepare(
     driver: &dyn BridgeDriver,
     batch: FetchedBatch,
     ahead: &DeliveredAhead,
+    journal: Option<&JournalBatch>,
 ) -> Prepared {
     let mut fates: Vec<Option<Fate>> = vec![None; batch.records.len()];
     let mut to_send = Vec::with_capacity(batch.records.len());
@@ -559,6 +676,27 @@ fn prepare(
             // The external system took it in an earlier round, behind a record
             // that stopped the walk.
             fates[i] = Some(Fate::Delivered);
+            continue;
+        }
+        if let (Some(route), Some(journal)) = (&preparer.journal, journal) {
+            // A journal describes every record: no loop guard (it logs what
+            // crossed the bus, whoever brought it), no size limit (a long
+            // payload is cut when the row is made), no mapping.
+            let size = batch
+                .payload_sizes
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| u32::try_from(record.payload.len()).unwrap_or(u32::MAX));
+            inflight += record.payload.len() as u64;
+            to_send.push(journal::out_message(
+                record,
+                size,
+                route,
+                &journal.origin,
+                journal.generation,
+                &preparer.identity,
+            ));
+            send_indices.push(i);
             continue;
         }
         match loop_verdict(&record.headers, &preparer.identity, &preparer.mapping) {

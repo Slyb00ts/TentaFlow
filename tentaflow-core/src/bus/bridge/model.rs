@@ -59,6 +59,11 @@ pub enum BridgeKind {
     Kafka,
     Mqtt,
     Amqp,
+    /// The message journal (PLAN-TB05 sections 3.9 and 3.18): an `out` route
+    /// writes a row per record into PostgreSQL or into a SQLite file of the
+    /// node, chosen by `endpoint.backend`.
+    #[serde(rename = "message_log")]
+    MessageLog,
 }
 
 impl BridgeKind {
@@ -67,6 +72,7 @@ impl BridgeKind {
             BridgeKind::Kafka => "kafka",
             BridgeKind::Mqtt => "mqtt",
             BridgeKind::Amqp => "amqp",
+            BridgeKind::MessageLog => "message_log",
         }
     }
 
@@ -75,6 +81,7 @@ impl BridgeKind {
             "kafka" => Some(BridgeKind::Kafka),
             "mqtt" => Some(BridgeKind::Mqtt),
             "amqp" => Some(BridgeKind::Amqp),
+            "message_log" => Some(BridgeKind::MessageLog),
             _ => None,
         }
     }
@@ -247,7 +254,7 @@ fn check_hosts(endpoint: &Map<String, Value>) -> Result<(), BridgeModelError> {
     Ok(())
 }
 
-fn validate_routes(routes: &[BridgeRoute]) -> Result<(), BridgeModelError> {
+fn validate_routes(kind: BridgeKind, routes: &[BridgeRoute]) -> Result<(), BridgeModelError> {
     if routes.len() > MAX_ROUTES {
         return invalid(format!("at most {MAX_ROUTES} routes"));
     }
@@ -262,6 +269,9 @@ fn validate_routes(routes: &[BridgeRoute]) -> Result<(), BridgeModelError> {
         if !seen.insert(route.route_id.as_str()) {
             return invalid(format!("route_id {} appears twice", route.route_id));
         }
+        if kind == BridgeKind::MessageLog && route.direction != RouteDirection::Out {
+            return invalid("a message journal has 'out' routes only");
+        }
         topics::validate_user_topic_name(&route.topic)
             .map_err(|e| BridgeModelError(format!("route topic '{}': {e}", route.topic)))?;
     }
@@ -273,7 +283,7 @@ impl BridgeConfig {
         validate_name(&self.name)?;
         validate_environment(&self.environment)?;
         check_hosts(&self.endpoint)?;
-        validate_routes(&self.routes)?;
+        validate_routes(self.kind, &self.routes)?;
         let sections = self.to_json_parts()?;
         for (label, json) in [
             ("endpoint", &sections.endpoint_json),

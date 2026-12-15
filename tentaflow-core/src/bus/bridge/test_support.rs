@@ -469,6 +469,7 @@ impl Fixture {
                 external: route.external.clone(),
                 mapping: RouteMapping::parse(&route.mapping, &route.loop_guard, &route.on_reject)
                     .expect("mapping"),
+                journal: None,
             },
             limits: PumpLimits::default(),
         }

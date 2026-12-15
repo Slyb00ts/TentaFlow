@@ -1388,6 +1388,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "tentagraf_saved_rag_flows",
             MigrationStep::Rust(rewire_saved_rag_flows),
         ),
+        (
+            222,
+            "bus_bridges_message_log_kind",
+            MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
+        ),
     ]
 }
 
@@ -2389,6 +2394,45 @@ DROP TABLE bus_field_policies;
 ALTER TABLE bus_field_policies_new RENAME TO bus_field_policies;
 CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
     ON bus_field_policies(instance_id, org_id, topic, direction);
+"#;
+
+/// v222 - the message journal bridge (SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md
+/// sections 3.9 and 3.18): `bus_bridges.kind` may also be `message_log` (one
+/// kind, the backend `postgres` or `sqlite` is a setting of the bridge). SQLite
+/// cannot change a CHECK, so the table is rebuilt: every row and the unique key
+/// index come over unchanged, and `bus_bridge_secrets` (no reference to this
+/// table) is not touched. Safe to run again after an attempt that died half way.
+const BUS_BRIDGES_MESSAGE_LOG_KIND: &str = r#"
+DROP TABLE IF EXISTS bus_bridges_new;
+CREATE TABLE bus_bridges_new (
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    bridge_id     TEXT NOT NULL,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+    kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp','message_log')),
+    enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
+    endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
+    tls_json      TEXT NOT NULL CHECK(json_valid(tls_json) AND json_type(tls_json) = 'object'),
+    auth_json     TEXT NOT NULL CHECK(json_valid(auth_json) AND json_type(auth_json) = 'object'),
+    limits_json   TEXT CHECK(limits_json IS NULL OR (json_valid(limits_json) AND json_type(limits_json) = 'object')),
+    routes_json   TEXT NOT NULL CHECK(json_valid(routes_json) AND json_type(routes_json) = 'array'),
+    key_uid       TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    generation    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (instance_id, org_id, bridge_id),
+    UNIQUE (instance_id, org_id, name)
+);
+INSERT INTO bus_bridges_new
+    SELECT instance_id, org_id, bridge_id, name, kind, enabled, environment,
+           endpoint_json, tls_json, auth_json, limits_json, routes_json,
+           key_uid, created_by, created_at_ms, updated_at_ms, generation
+    FROM bus_bridges;
+DROP TABLE bus_bridges;
+ALTER TABLE bus_bridges_new RENAME TO bus_bridges;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bus_bridges_key ON bus_bridges(key_uid);
 "#;
 
 /// The temperature the "Agent Run" harness used to seed on its `llm` node.
@@ -15537,7 +15581,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 221);
+        assert_eq!(head, 222);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15558,7 +15602,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 42);
+        assert_eq!(applied_after_179.len(), 43);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15589,6 +15633,7 @@ mod tests {
         assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
         assert_eq!(applied_after_179[40], "drop_graph_collections");
         assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
+        assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -15735,6 +15780,51 @@ mod tests {
         assert_eq!(hashed, "[\"h\"]");
         assert!(index_exists(&conn, "idx_bus_field_policies_lookup"));
         assert!(index_exists(&conn, "idx_bus_bridges_key"));
+    }
+
+    #[test]
+    fn message_log_kind_migration_keeps_bridges_and_secrets() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 221);
+        conn.execute(
+            "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+             endpoint_json, tls_json, auth_json, limits_json, routes_json, key_uid, created_by, \
+             created_at_ms, updated_at_ms, generation) \
+             VALUES ('i1','o1','b1','plant','mqtt',1,'dev','{\"hosts\":[\"h\"]}','{}','{}',NULL,'[]','k1','u1',10,20,3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bus_bridge_secrets (instance_id, org_id, bridge_id, name, encrypted_value, \
+             hlc_wall_ms, hlc_logical, hlc_node, updated_by) \
+             VALUES ('i1','o1','b1','password','sealed',1,0,'n1','u1')",
+            [],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let (kind, generation, key_uid, updated): (String, i64, String, i64) = conn
+            .query_row(
+                "SELECT kind, generation, key_uid, updated_at_ms FROM bus_bridges WHERE bridge_id = 'b1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((kind.as_str(), generation, key_uid.as_str(), updated), ("mqtt", 3, "k1", 20));
+        let sealed: String = conn
+            .query_row("SELECT encrypted_value FROM bus_bridge_secrets WHERE name = 'password'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sealed, "sealed");
+        assert!(index_exists(&conn, "idx_bus_bridges_key"));
+        let insert = |kind: &str, id: &str| {
+            conn.execute(
+                "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+                 endpoint_json, tls_json, auth_json, routes_json, key_uid, created_at_ms, updated_at_ms) \
+                 VALUES ('i1','o1',?1,?1,?2,0,'dev','{}','{}','{}','[]',?1,1,1)",
+                rusqlite::params![id, kind],
+            )
+        };
+        insert("message_log", "b2").expect("the journal kind is accepted");
+        assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
     }
 
     #[test]

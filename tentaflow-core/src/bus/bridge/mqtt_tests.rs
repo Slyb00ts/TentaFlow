@@ -443,6 +443,7 @@ fn out(payload: &str) -> OutMessage {
         correlation_id: None,
         msg_id: format!("n/t/0/{payload}"),
         prebuilt: None,
+        record: None,
     }
 }
 

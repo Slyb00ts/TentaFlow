@@ -26,6 +26,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use super::addr_guard;
 use super::backoff::{Clock, AUTH_REFUSALS_BEFORE_PAUSE, AUTH_RETRY};
 use super::cursor_store::{CursorReset, CursorStore};
+use super::journal::RecordMeta;
 use super::model::{BridgeKind, BridgeSecret};
 use super::tls::TlsBuilt;
 
@@ -127,6 +128,9 @@ pub struct OutMessage {
     /// it built. `None` until then, and for a driver that has nothing to
     /// prepare.
     pub prebuilt: Option<rskafka::record::Record>,
+    /// What a message journal needs of the record behind this message (the
+    /// other drivers never look at it). Only a journal pump sets it.
+    pub record: Option<RecordMeta>,
 }
 
 /// What became of one message of a `send` call.
@@ -258,6 +262,15 @@ impl ResetTo {
             Self::Timestamp(_) => "timestamp",
         }
     }
+}
+
+/// A thing the driver did behind the pump's back that belongs in the audit log
+/// (`BridgeDriver::take_audit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditNote {
+    /// The audit action, e.g. `bus.log.maintenance`.
+    pub action: &'static str,
+    pub details: String,
 }
 
 /// What `BridgeDriver::probe` found for one route.
@@ -427,6 +440,26 @@ pub trait BridgeDriver: Send + Sync {
         &self,
         _routes: &[DriverRoute],
     ) -> Vec<(String, Result<PlaceState, DriverError>)> {
+        Vec::new()
+    }
+
+    /// How many messages of `route` the external system already held since the
+    /// last call (a journal ignored the row: it was written before). Default:
+    /// none.
+    fn take_deduplicated(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// How many messages of `route` were stored without their content since
+    /// the last call because the system refused them as they were (a journal
+    /// row kept as metadata, `omitted_error`). Default: none.
+    fn take_degraded(&self, _route: &DriverRoute) -> u64 {
+        0
+    }
+
+    /// What the driver did on its own since the last call and the audit log
+    /// should say (the maintenance of a journal). Default: nothing.
+    fn take_audit(&self) -> Vec<AuditNote> {
         Vec::new()
     }
 

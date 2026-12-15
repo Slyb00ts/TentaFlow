@@ -38,6 +38,7 @@ use super::{
 use crate::bus::bridge::cursor_reset::{self, MoveError, MoveRequest};
 use crate::bus::bridge::cursor_store::{BusCursorStore, CursorStore, Loaded};
 use crate::bus::bridge::driver::{ResetTo, SourcePosition};
+use crate::bus::bridge::journal;
 use crate::bus::bridge::model::{
     self, BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
 };
@@ -156,8 +157,8 @@ fn build_config(
     w: &BusBridgeConfigWire,
     default_environment: &str,
 ) -> Result<BridgeConfig, ProtocolError> {
-    let kind =
-        BridgeKind::parse(&w.kind).ok_or_else(|| invalid("kind must be kafka, mqtt or amqp"))?;
+    let kind = BridgeKind::parse(&w.kind)
+        .ok_or_else(|| invalid("kind must be kafka, mqtt, amqp or message_log"))?;
     let limits = if w.limits_json.trim().is_empty() {
         None
     } else {
@@ -450,6 +451,144 @@ async fn require_new_rights(
         require_topic_admin(ctx, g, &topic).await?;
     }
     Ok(())
+}
+
+// -----------------------------------------------------------------------------
+// Message journal: the content mode of a route
+// -----------------------------------------------------------------------------
+
+/// The content mode of `route` in a bridge of `kind`: the one a journal route
+/// names, `metadata` for a route that names none and for any other kind.
+fn content_mode(kind: BridgeKind, route: &BridgeRoute) -> journal::ContentMode {
+    if kind == BridgeKind::MessageLog {
+        journal::ContentMode::of_route(&route.external)
+    } else {
+        journal::ContentMode::Metadata
+    }
+}
+
+/// The routes whose content mode `new` sets to something other than what `old`
+/// had (a route `old` does not have was `metadata`): `(route, from, to)`.
+fn content_mode_changes<'a>(
+    old: &[BridgeRoute],
+    new: &'a BridgeConfig,
+) -> Vec<(&'a BridgeRoute, journal::ContentMode, journal::ContentMode)> {
+    new.routes
+        .iter()
+        .filter_map(|route| {
+            let from = old
+                .iter()
+                .find(|r| r.route_id == route.route_id)
+                .map_or(journal::ContentMode::Metadata, |r| {
+                    content_mode(new.kind, r)
+                });
+            let to = content_mode(new.kind, route);
+            (from != to).then_some((route, from, to))
+        })
+        .collect()
+}
+
+/// The content of a topic goes into a journal only through a read rule for the
+/// key of the bridge (hide, mask or hash): every route that turns the mode
+/// `content_masked` on is refused when its key has none on the topic (or, for a
+/// bridge that has no key yet, no topic-wide rule). The bus enforces the same
+/// at every read (`JournalRead::Content`); this is the clear error at the save.
+async fn require_content_rules(
+    ctx: &HandlerContext,
+    g: &Gate,
+    key_uid: Option<&str>,
+    old: &[BridgeRoute],
+    new: &BridgeConfig,
+) -> Result<(), ProtocolError> {
+    let topics: Vec<String> = content_mode_changes(old, new)
+        .into_iter()
+        .filter(|(_, _, to)| *to == journal::ContentMode::ContentMasked)
+        .map(|(route, _, _)| route.topic.clone())
+        .collect();
+    if topics.is_empty() {
+        return Ok(());
+    }
+    let (db, instance, org, key) = (
+        ctx.state.db.clone(),
+        g.instance.as_str().to_string(),
+        g.org_id.clone(),
+        key_uid.map(str::to_string),
+    );
+    run_blocking(move || {
+        for topic in topics {
+            let subject = match key.as_deref() {
+                Some(key) => bus::field_policies::PolicySubject::Actor(
+                    crate::auth::actor::ActorKind::ApiKey,
+                    key,
+                ),
+                None => bus::field_policies::PolicySubject::Any,
+            };
+            match bus::field_policies::resolve(
+                &db,
+                &instance,
+                &org,
+                &topic,
+                subject,
+                bus::field_policies::Direction::Read,
+            ) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(bus::BusServiceError::KeyNeedsTopicWideRule { .. }) => {
+                    return Err(ProtocolError::bad_request(format!(
+                        "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
+                         (hide, mask or hash) for the key of this bridge"
+                    )));
+                }
+                Err(e) => return Err(super::map_bus_error(e)),
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Audits every change of the content mode of a route (`bus.bridge.content_mode`,
+/// the old and the new mode), after it was stored. Best effort: the change is
+/// already made.
+async fn audit_content_modes(
+    ctx: &HandlerContext,
+    g: &Gate,
+    bridge_id: &str,
+    old: &[BridgeRoute],
+    new: &BridgeConfig,
+) {
+    let changes: Vec<String> = content_mode_changes(old, new)
+        .into_iter()
+        .map(|(route, from, to)| {
+            format!(
+                "bridge={} route={} topic={} from={} to={}",
+                new.name,
+                route.route_id,
+                route.topic,
+                from.as_str(),
+                to.as_str()
+            )
+        })
+        .collect();
+    if changes.is_empty() {
+        return;
+    }
+    let (ctx2, user, bridge_id) = (ctx.clone(), g.user_id.clone(), bridge_id.to_string());
+    let _ = run_blocking(move || {
+        for details in changes {
+            let _ = repository::log_audit(
+                &ctx2.state.db,
+                Some(&user),
+                None,
+                "bus.bridge.content_mode",
+                Some(&format!("bridge:{bridge_id}")),
+                Some(&details),
+                None,
+                Some(&ctx2.state.local_node_id),
+            );
+        }
+        Ok(())
+    })
+    .await;
 }
 
 // -----------------------------------------------------------------------------
@@ -1253,6 +1392,7 @@ pub(super) async fn bridge_create_v1(
     let config = config_from_wire(&wire, &default_environment)?;
     let confirmed = check_unencrypted_confirmed(&config, None, confirm_unencrypted)?;
     require_new_rights(ctx, &g, &[], &config.routes).await?;
+    require_content_rules(ctx, &g, None, &[], &config).await?;
 
     // S4: not before every node that receives the bridge knows bridges.
     let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
@@ -1302,6 +1442,7 @@ pub(super) async fn bridge_create_v1(
     })
     .await?;
     reconciled?;
+    audit_content_modes(ctx, &g, &created.bridge_id, &[], &config).await;
     if confirmed {
         audit_unencrypted(ctx, &g, &created.bridge_id, &config.name).await;
     }
@@ -1344,6 +1485,7 @@ async fn apply_config(
 ) -> Result<(DbBusBridge, bool), ProtocolError> {
     let old_config = config_of_row(row)?;
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
+    require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
     let hosts_changed = endpoint_targets(&old_config) != endpoint_targets(&config);
     let (ctx2, g2, config2, bridge_id) = (
         ctx.clone(),
@@ -1393,6 +1535,7 @@ async fn apply_config(
         super::push_shared_secrets(ctx);
     }
     reconcile_after_commit(ctx, g, &updated).await?;
+    audit_content_modes(ctx, g, &row.bridge_id, &old_config.routes, &config).await;
     Ok((updated, cleared))
 }
 

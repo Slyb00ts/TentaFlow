@@ -325,6 +325,16 @@ impl PumpStats {
         cell.error_scope = None;
     }
 
+    /// `count` messages the topic set aside (a journal row kept without its
+    /// content): counted as rejected, the last one shown as the last error.
+    pub fn note_rejections(&self, count: u64, code: &str, text: &str, now_ms: i64) {
+        if count == 0 {
+            return;
+        }
+        self.rejected.fetch_add(count - 1, Ordering::Relaxed);
+        self.note_rejection(code, text, now_ms);
+    }
+
     /// Messages the source's retention removed before the pump read them:
     /// lost for good. Counted in `gap_msgs` (never in `errors`, which are
     /// retried) and shown as the last error `code` (`offset_gap` for a

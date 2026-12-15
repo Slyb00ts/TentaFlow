@@ -37,6 +37,7 @@ use serde_json::{json, Map, Value};
 use tentaflow_core::auth::actor::ActorKind;
 use tentaflow_core::bus::bridge::amqp::AmqpDriverFactory;
 use tentaflow_core::bus::bridge::backoff::SystemClock;
+use tentaflow_core::bus::bridge::journal::JournalDriverFactory;
 use tentaflow_core::bus::bridge::kafka::KafkaDriverFactory;
 use tentaflow_core::bus::bridge::model::{
     BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection,
@@ -246,6 +247,11 @@ impl Toxiproxy {
     /// The proxy in front of the PROXIED listener of the Kafka test broker.
     pub fn kafka(b: &KafkaBrokers) -> Self {
         Self::for_proxy(b.toxiproxy_api.clone(), "kafka")
+    }
+
+    /// The proxy in front of the PostgreSQL server of the message journal.
+    pub fn postgres(api: Option<String>) -> Self {
+        Self::for_proxy(api, "postgres")
     }
 
     fn for_proxy(api: Option<String>, proxy: &'static str) -> Self {
@@ -874,6 +880,10 @@ impl Rig {
                 (BridgeKind::Mqtt, Arc::new(MqttDriverFactory::new())),
                 (BridgeKind::Amqp, Arc::new(AmqpDriverFactory::new())),
                 (BridgeKind::Kafka, Arc::new(kafka)),
+                (
+                    BridgeKind::MessageLog,
+                    Arc::new(JournalDriverFactory::new()),
+                ),
             ])),
             Some(self.cipher.clone()),
             Arc::new(SystemClock),
@@ -954,6 +964,18 @@ impl RouteDef {
         }
     }
 
+    /// TentaBus `topic` to a message journal, in the metadata mode.
+    pub fn journal_out(topic: &str) -> Self {
+        Self {
+            direction: RouteDirection::Out,
+            topic: topic.to_string(),
+            external: json!({"content_mode": "metadata"}),
+            mapping: Value::Null,
+            loop_guard: Value::Null,
+            on_reject: Value::Null,
+        }
+    }
+
     pub fn mapping(mut self, mapping: Value) -> Self {
         self.mapping = mapping;
         self
@@ -1012,6 +1034,33 @@ impl BridgeDef {
             limits: Value::Null,
             routes: Vec::new(),
             secrets: Vec::new(),
+        }
+    }
+
+    /// A message journal in the PostgreSQL at `host_port` (a name the server
+    /// certificate carries), managed schema `schema`, login `user`.
+    pub fn message_log_pg(
+        name: &str,
+        host_port: &str,
+        database: &str,
+        schema: &str,
+        user: &str,
+        pass: &str,
+        ca_pem: &str,
+    ) -> Self {
+        Self {
+            kind: BridgeKind::MessageLog,
+            name: name.to_string(),
+            endpoint: json!({
+                "backend": "postgres", "hosts": [host_port], "database": database,
+                "schema": schema, "table": "message_log", "schema_mode": "managed",
+                "retention_days": 30,
+            }),
+            tls: json!({"mode": "server", "ca_pem": ca_pem}),
+            auth: json!({"mechanism": "scram_sha_256", "username": user}),
+            limits: Value::Null,
+            routes: Vec::new(),
+            secrets: vec![("password".to_string(), pass.to_string())],
         }
     }
 

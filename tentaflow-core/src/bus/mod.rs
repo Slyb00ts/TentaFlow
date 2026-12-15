@@ -2449,6 +2449,27 @@ pub struct ReaderSchema {
 #[derive(Debug, Clone, Default)]
 pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
+    /// Only for a journal read (`JournalRead`): the size of every record's
+    /// payload as it was written, in the order of `records`, also when the
+    /// payload itself was left out or projected. Empty for any other read.
+    pub payload_sizes: Vec<u32>,
+}
+
+/// How a message journal reads a topic (PLAN-TB05-STATYSTYKI-DZIENNIK 3.9 and
+/// 3.13). In both modes the key of a record leaves the bus only as its keyed
+/// hash (`ConsumerHandle::fetch_up_to`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalRead {
+    /// Metadata only: the payload is cut off here, at the bus, together with
+    /// the headers that are not `tf.*` (only their sizes are kept). Nothing of
+    /// the content leaves the bus, so no read rule of the key is needed (and a
+    /// topic whose other readers have rules does not refuse the key:
+    /// `KeyNeedsTopicWideRule` is about content, and there is none).
+    Metadata,
+    /// The payload as the read rule of the key shows it (hidden, masked or
+    /// hashed fields). The read is refused when the key has no rule on the
+    /// topic: content is never journaled unprojected.
+    Content,
 }
 
 /// Where `BusService::read_bridge_cursor` starts reading.
@@ -9438,7 +9459,25 @@ impl BusService {
             consume_msgs_total: Arc::clone(&self.consume_msgs_total),
             field_hash_keys: Arc::clone(&self.field_hash_keys),
             binary_projector: Arc::clone(&self.binary_projector),
+            journal: None,
         })
+    }
+
+    /// `open_consumer_scoped` for a message journal: the handle reads as
+    /// `read` says (`JournalRead`). The group, the commits and the leadership
+    /// work exactly as for any consumer.
+    pub(crate) fn open_consumer_journal(
+        &self,
+        ctx: &BusCallContext,
+        group: &str,
+        topics_in: &[String],
+        cfg: ConsumerConfig,
+        only: Option<&[u32]>,
+        read: JournalRead,
+    ) -> Result<ConsumerHandle, BusServiceError> {
+        let mut handle = self.open_consumer_scoped(ctx, group, topics_in, cfg, only)?;
+        handle.journal = Some(read);
+        Ok(handle)
     }
 
     // ---- Peek: stateless UI preview read (PLAN §6.2) ----------------------
@@ -12100,9 +12139,20 @@ pub struct ConsumerHandle {
     /// Shared with `BusService::binary_projector`: `fetch` re-encodes a record
     /// of a binary topic under the reader's sub-schema with it.
     binary_projector: Arc<binary_projection::BinaryProjector>,
+    /// `Some` for a message journal's reader (`open_consumer_journal`).
+    journal: Option<JournalRead>,
 }
 
 impl ConsumerHandle {
+    /// The generation of `topic` this handle was opened on (a topic made again
+    /// under the same name starts its offsets over under a new generation).
+    pub fn topic_generation(&self, topic: &str) -> Option<u64> {
+        self.partitions
+            .iter()
+            .find(|cp| cp.topic == topic)
+            .map(|cp| cp.topic_generation)
+    }
+
     /// Re-authorizes every subscribed topic when `self.authorizer`'s
     /// permission generation has moved since the last successful check
     /// (PLAN §8.1: "cofnięcie uprawnienia działa w granicach jednego
@@ -12321,6 +12371,7 @@ impl ConsumerHandle {
         let start = self.next_start.fetch_add(1, Ordering::Relaxed) % partition_count;
         loop {
             let mut records = Vec::new();
+            let mut payload_sizes: Vec<u32> = Vec::new();
             let mut consumed = 0usize;
             for offset in 0..self.partitions.len() {
                 let cp = &self.partitions[(start + offset) % partition_count];
@@ -12431,9 +12482,24 @@ impl ConsumerHandle {
                     // topic's `content_type` is only looked up when a policy
                     // actually exists - the common no-policy case pays for the
                     // policy lookup alone.
+                    //
+                    // A journal reader (`JournalRead`) takes the size first;
+                    // in the metadata mode no rule is looked up at all.
+                    let journal = self.journal;
+                    if journal.is_some() {
+                        payload_sizes = records
+                            .iter()
+                            .map(|r| u32::try_from(r.payload.len()).unwrap_or(u32::MAX))
+                            .collect();
+                    }
                     let mut projections: std::collections::HashMap<String, Option<ReadProjection>> =
                         std::collections::HashMap::new();
                     for rec in &mut records {
+                        if journal == Some(JournalRead::Metadata) {
+                            rec.payload = Bytes::new();
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                            continue;
+                        }
                         if !projections.contains_key(&rec.topic) {
                             let resolved = ReadProjection::resolve(
                                 &self.db,
@@ -12462,12 +12528,36 @@ impl ConsumerHandle {
                             )?;
                             projections.insert(rec.topic.clone(), resolved);
                         }
-                        if let Some(projection) = projections.get(&rec.topic).unwrap() {
-                            projection.apply(rec);
+                        match projections.get(&rec.topic).unwrap() {
+                            Some(projection) => projection.apply(rec),
+                            // Content into a journal is never unprojected.
+                            None if journal == Some(JournalRead::Content) => {
+                                return Err(BusServiceError::KeyNeedsTopicWideRule {
+                                    topic: rec.topic.clone(),
+                                    direction: "read",
+                                });
+                            }
+                            None => {}
+                        }
+                    }
+                    if journal.is_some() {
+                        // The key leaves the bus as its keyed hash, or not at
+                        // all while the organization has no hash key yet.
+                        let hash_key = self.field_hash_keys.for_read(&self.org_id);
+                        for rec in &mut records {
+                            rec.key = match (rec.key.take(), &hash_key) {
+                                (Some(key), Some(hash_key)) => {
+                                    Some(Bytes::copy_from_slice(&hash_key.hash_bytes(&key)))
+                                }
+                                _ => None,
+                            };
                         }
                     }
                 }
-                return Ok(FetchedBatch { records });
+                return Ok(FetchedBatch {
+                    records,
+                    payload_sizes,
+                });
             }
             // no notification hook exists on `PartitionReader`/
             // `Partition` to wake this loop when new data lands (the

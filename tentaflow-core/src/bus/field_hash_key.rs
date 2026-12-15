@@ -91,6 +91,11 @@ impl FieldHashKey {
     pub fn hash_hex(&self, value: &[u8]) -> String {
         blake3::keyed_hash(&self.0, value).to_hex().to_string()
     }
+
+    /// The same hash as raw bytes (the message journal stores it as `bytea`).
+    pub fn hash_bytes(&self, value: &[u8]) -> [u8; 32] {
+        *blake3::keyed_hash(&self.0, value).as_bytes()
+    }
 }
 
 /// What a hash key is, without the key: for the confirmation of a rotation.
