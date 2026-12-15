@@ -3,7 +3,9 @@
 // Purpose: binary protocol of the "Magazyn danych" native app (S3 object
 //          storage, SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md §5.1, K2.6):
 //          the instance on a node (settings, listener state, access log
-//          check), buckets, access keys and bucket ACLs. One `MessageBody`
+//          check), buckets, access keys, bucket ACLs, quotas, object events
+//          to TentaBus, write pause for snapshots, lifecycle runs and space
+//          templates (S3-5). One `MessageBody`
 //          variant (`S3Body`) carries the whole family; every request names
 //          its instance, and the node comes from the envelope's routing.
 //          Secrets travel only in the two responses that create one
@@ -104,6 +106,103 @@ pub struct S3BucketInfo {
     /// archive without personal data).
     #[serde(default)]
     pub compliance_archive: bool,
+    /// Project the bucket counts toward (its quota is the sum of its
+    /// buckets).
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// The bucket's own quota.
+    #[serde(default)]
+    pub quota: S3QuotaLimits,
+}
+
+/// Quota limits; `None` = no limit on that axis. Bytes count every version
+/// and the parts of incomplete multipart uploads; objects count versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3QuotaLimits {
+    pub bytes: Option<u64>,
+    pub objects: Option<u64>,
+}
+
+/// A quota and its usage on the answering node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3QuotaInfo {
+    /// `instance`, `project:<id>` or `bucket:<name>`.
+    pub scope: String,
+    pub limits: S3QuotaLimits,
+    /// `None` when the instance does not run on the answering node.
+    pub used_bytes: Option<u64>,
+    pub used_objects: Option<u64>,
+}
+
+/// Object events of a bucket published to a TentaBus topic (plan §7.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3BucketEvents {
+    /// `tentabus-<8 hex>`.
+    pub bus_instance_id: String,
+    pub topic: String,
+    /// `ObjectCreated:*`.
+    pub created: bool,
+    /// `ObjectRemoved:*` and `LifecycleExpiration:*`.
+    pub removed: bool,
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+}
+
+/// Delivery state of a bucket's events on the answering node.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3EventsStatus {
+    /// Events in the bucket's outbox, not yet delivered.
+    pub pending: u64,
+    pub last_delivered_ms: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+/// What one lifecycle pass did.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3LifecycleReport {
+    pub expired: u64,
+    pub noncurrent: u64,
+    pub expired_delete_markers: u64,
+    pub aborted_uploads: u64,
+    pub bytes: u64,
+    /// Due versions kept by a retention or a legal hold.
+    pub kept_locked: u64,
+    /// Stopped early (access log full); the next pass continues.
+    pub interrupted: bool,
+}
+
+/// A space template (ML 31): the settings a new bucket of that kind of data
+/// gets. Names and descriptions are translated by the console from `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SpaceTemplate {
+    /// `dicom`, `omics`, `histopathology`, `his-fhir`, `bronze`, `silver`,
+    /// `gold`, `projects`, `export`.
+    pub id: String,
+    pub versioning: bool,
+    /// Suggested quota; the request may change it.
+    pub quota_bytes: Option<u64>,
+    /// Days after which noncurrent versions go (`None` = kept).
+    pub noncurrent_days: Option<u32>,
+    /// Days after which current objects expire (`None` = never).
+    pub expire_days: Option<u32>,
+    /// Days after which incomplete multipart uploads are aborted.
+    pub abort_uploads_days: u32,
+    /// Bucket tags (`tentaflow:space`, `tentaflow:data-type`).
+    pub tags: Vec<(String, String)>,
+}
+
+/// A new space from a template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3SpaceSpec {
+    pub template: String,
+    pub name: String,
+    pub project_id: Option<String>,
+    /// Overrides the template's suggested quota; `Some(0)` = no quota.
+    pub quota_bytes: Option<u64>,
+    /// Group given `write` (and `read`) on the bucket.
+    pub group_id: Option<String>,
+    /// Owner: a service key's identity; `None` = the caller.
+    pub owner_access_key_id: Option<String>,
 }
 
 /// An access key's secret in transit, shown once. Redacted `Debug`, so a
@@ -285,6 +384,111 @@ pub enum S3Payload {
         archive: bool,
     },
     BucketSetArchiveResponse {
+        instance_id: String,
+        bucket: S3BucketInfo,
+    },
+
+    // ---- quotas (S3-5) ----
+    /// The bucket's own quota and the project it counts toward.
+    BucketQuotaSetRequest {
+        instance_id: String,
+        bucket: String,
+        limits: S3QuotaLimits,
+        project_id: Option<String>,
+    },
+    BucketQuotaSetResponse {
+        instance_id: String,
+        bucket: S3BucketInfo,
+    },
+    /// Quota of the instance (`scope` = `instance`) or of a project
+    /// (`project:<id>`); all `None` removes it.
+    QuotaSetRequest {
+        instance_id: String,
+        scope: String,
+        limits: S3QuotaLimits,
+    },
+    QuotaSetResponse {
+        instance_id: String,
+        quota: S3QuotaInfo,
+    },
+    QuotaListRequest {
+        instance_id: String,
+    },
+    QuotaListResponse {
+        instance_id: String,
+        quotas: Vec<S3QuotaInfo>,
+    },
+
+    // ---- object events to TentaBus (S3-5) ----
+    BucketEventsGetRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    BucketEventsGetResponse {
+        instance_id: String,
+        bucket: String,
+        events: Option<S3BucketEvents>,
+        status: S3EventsStatus,
+    },
+    /// `None` turns the events off and drops the undelivered ones.
+    BucketEventsSetRequest {
+        instance_id: String,
+        bucket: String,
+        events: Option<S3BucketEvents>,
+    },
+    BucketEventsSetResponse {
+        instance_id: String,
+        bucket: String,
+    },
+
+    // ---- consistent snapshots (S3-5, plan §6.8) ----
+    /// Pauses the writes of the instance on the answering node for at most
+    /// `hold_secs` (1-600): writes in flight finish, new ones wait, every
+    /// bucket database is checkpointed and the volume flushed. The array
+    /// snapshot is taken after the response; `ResumeRequest` (or the
+    /// deadline) resumes.
+    QuiesceRequest {
+        instance_id: String,
+        hold_secs: u32,
+    },
+    QuiesceResponse {
+        instance_id: String,
+        resumes_at_ms: i64,
+    },
+    ResumeRequest {
+        instance_id: String,
+    },
+    ResumeResponse {
+        instance_id: String,
+        /// The writes were paused until now.
+        was_paused: bool,
+    },
+
+    // ---- lifecycle (S3-5) ----
+    /// Runs the bucket's lifecycle now (it also runs daily on its own).
+    LifecycleRunRequest {
+        instance_id: String,
+        bucket: String,
+    },
+    LifecycleRunResponse {
+        instance_id: String,
+        bucket: String,
+        report: S3LifecycleReport,
+    },
+
+    // ---- space templates (S3-5, ML 31) ----
+    SpaceTemplateListRequest {
+        instance_id: String,
+    },
+    SpaceTemplateListResponse {
+        instance_id: String,
+        templates: Vec<S3SpaceTemplate>,
+    },
+    SpaceCreateRequest {
+        instance_id: String,
+        spec: S3SpaceSpec,
+    },
+    SpaceCreateResponse {
         instance_id: String,
         bucket: S3BucketInfo,
     },

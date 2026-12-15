@@ -18,6 +18,12 @@
 //
 //       Until a day is archived the access log's retention keeps it, so a
 //       failing archive makes the log grow instead of losing records.
+//
+//       Storage limitation (S3-5): the bucket carries managed lifecycle
+//       rules. A file expires the day after its retention ended (a delete
+//       marker), its version goes one day later, and the marker left alone
+//       goes too. The lifecycle passes the same lock check as every delete,
+//       so a legal hold keeps the file.
 // =============================================================================
 
 use std::path::{Path, PathBuf};
@@ -26,6 +32,9 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use tentaflow_s3::store::engine::{GetParams, PutParams};
+use tentaflow_s3::store::lifecycle::{
+    Expiration, LifecycleConfig, LifecycleRule, NoncurrentExpiration,
+};
 use tentaflow_s3::store::lock::{LockMode, LockRequest, Retention, DAY_MS};
 use tentaflow_s3::store::meta::{ObjectMeta, WriteCond};
 use tentaflow_s3::store::Engine;
@@ -70,13 +79,55 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// The managed lifecycle of the archive bucket for `archive_days` of
+/// retention.
+pub fn archive_lifecycle(archive_days: u32) -> LifecycleConfig {
+    let rule = |id: &str| LifecycleRule {
+        id: id.to_string(),
+        enabled: true,
+        prefix: None,
+        filter: Some(Default::default()),
+        expiration: None,
+        noncurrent: None,
+        abort_mpu_days: None,
+    };
+    LifecycleConfig {
+        rules: vec![
+            LifecycleRule {
+                expiration: Some(Expiration {
+                    days: Some(archive_days.saturating_add(1)),
+                    date_ms: None,
+                    expired_object_delete_marker: None,
+                }),
+                ..rule("archive-expire-after-retention")
+            },
+            LifecycleRule {
+                noncurrent: Some(NoncurrentExpiration {
+                    days: 1,
+                    newer_versions: None,
+                }),
+                ..rule("archive-remove-expired-versions")
+            },
+            LifecycleRule {
+                expiration: Some(Expiration {
+                    days: None,
+                    date_ms: None,
+                    expired_object_delete_marker: Some(true),
+                }),
+                ..rule("archive-remove-delete-markers")
+            },
+        ],
+    }
+}
+
 /// Creates the system bucket on first use (Object Lock on) and checks it on
-/// every run.
+/// every run, with its managed lifecycle.
 async fn ensure_bucket(
     engine: &Engine,
     db: &DbPool,
     instance_id: &str,
     node_id: &str,
+    archive_days: u32,
 ) -> Result<String> {
     let name = archive_bucket(instance_id);
     match engine.head_bucket(&name).await {
@@ -102,6 +153,17 @@ async fn ensure_bucket(
     if row.owner_subject() != SYSTEM_OWNER {
         bail!("bucket {name} exists but is not the system archive bucket");
     }
+    let want = archive_lifecycle(archive_days);
+    let cfg = engine
+        .bucket_config(&name)
+        .await
+        .map_err(|e| anyhow!("archive bucket {name}: {e}"))?;
+    if cfg.lifecycle.as_ref() != Some(&want) {
+        engine
+            .put_bucket_lifecycle(&name, Some(want), Some(&system_principal()))
+            .await
+            .map_err(|e| anyhow!("archive bucket {name} lifecycle: {e}"))?;
+    }
     Ok(name)
 }
 
@@ -114,7 +176,7 @@ pub async fn run_once(
     log_path: &Path,
     archive_days: u32,
 ) -> Result<usize> {
-    let bucket = ensure_bucket(engine, db, instance_id, node_id).await?;
+    let bucket = ensure_bucket(engine, db, instance_id, node_id, archive_days).await?;
     let mut done = 0;
     loop {
         let before = now_ms() - DAY_SETTLE_MS;
@@ -187,6 +249,7 @@ async fn put_day(
             legal_hold: None,
         },
         tags: Vec::new(),
+        actor: None,
     };
     let out = engine
         .put_object(bucket, key, stream, params)

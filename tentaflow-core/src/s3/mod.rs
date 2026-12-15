@@ -8,14 +8,20 @@
 //       engine on the volume, starts the TLS listener (and the optional plain
 //       HTTP one), the orphan sweeper, the access log writer and its WORM
 //       archiver (`archive.rs`); disabling it stops them. Buckets and keys live in `tentaflow.db`
-//       (`db/repository/s3.rs`).
+//       (`db/repository/s3.rs`). S3-5 adds the daily lifecycle, the
+//       delivery of object events to TentaBus (`events.rs`), quotas
+//       (`quota.rs`), space templates (`templates.rs`) and the write pause
+//       for array snapshots (`quiesce`, plan §6.8).
 // =============================================================================
 
 pub mod access_log;
 pub mod archive;
+pub mod events;
 pub mod keys;
 pub mod native;
 pub mod platform;
+pub mod quota;
+pub mod templates;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -170,12 +176,110 @@ pub struct Running {
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
     pub plain_endpoint: Option<String>,
+    pub events: Arc<events::Delivery>,
+    /// Writes paused for a snapshot, with the task that resumes them at the
+    /// deadline.
+    pause: Mutex<Option<Paused>>,
     shutdown: tokio::sync::watch::Sender<bool>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// One message per listener task when it has returned (connections
     /// drained, port released).
     listeners_done: Mutex<std::sync::mpsc::Receiver<()>>,
     listeners: usize,
+}
+
+struct Paused {
+    _guard: tentaflow_s3::store::engine::QuiesceGuard,
+    until_ms: i64,
+    deadline: tokio::task::JoinHandle<()>,
+}
+
+/// Longest write pause (plan §6.8: writes wait at most 30 s each, so a
+/// longer pause turns into client retries; ten minutes bounds a forgotten one).
+pub const MAX_PAUSE_SECS: u32 = 600;
+
+/// How long a pause waits for the writes in flight to finish.
+const DRAIN_WAIT: Duration = Duration::from_secs(30);
+
+fn audit_pause(db: &DbPool, instance_id: &str, actor: Option<&str>, action: &str, details: &str) {
+    if let Err(e) = repository::log_audit(
+        db,
+        actor,
+        Some(instance_id),
+        action,
+        Some(&format!("s3_instance:{instance_id}")),
+        Some(details),
+        None,
+        Some(&local_node_id()),
+    ) {
+        tracing::warn!("s3 instance {instance_id}: audit {action}: {e:#}");
+    }
+}
+
+/// Pauses the writes of the instance on this node for at most `hold_secs`
+/// (audit `s3.quiesce`); returns when the volume is consistent on disk and
+/// the snapshot may be taken. Resumed by [`resume`] or at the deadline.
+pub async fn quiesce(db: &DbPool, instance_id: &str, hold_secs: u32, actor: &str) -> Result<i64> {
+    if !(1..=MAX_PAUSE_SECS).contains(&hold_secs) {
+        bail!("hold_secs must be 1-{MAX_PAUSE_SECS}");
+    }
+    let run = running(instance_id).ok_or_else(|| anyhow!("not running on this node"))?;
+    if run.pause.lock().is_some() {
+        bail!("writes are already paused");
+    }
+    let guard = run.engine.quiesce(DRAIN_WAIT).await?;
+    let until_ms = chrono::Utc::now().timestamp_millis() + i64::from(hold_secs) * 1000;
+    let deadline = {
+        let (db, id) = (db.clone(), instance_id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(u64::from(hold_secs))).await;
+            if let Some(run) = running(&id) {
+                if run.pause.lock().take().is_some() {
+                    tracing::warn!("s3 instance {id}: write pause ended at its deadline");
+                    audit_pause(&db, &id, None, "s3.resume", "deadline");
+                }
+            }
+        })
+    };
+    {
+        let mut p = run.pause.lock();
+        if p.is_some() {
+            deadline.abort();
+            bail!("writes are already paused");
+        }
+        *p = Some(Paused {
+            _guard: guard,
+            until_ms,
+            deadline,
+        });
+    }
+    audit_pause(
+        db,
+        instance_id,
+        Some(actor),
+        "s3.quiesce",
+        &format!("hold_secs={hold_secs}"),
+    );
+    Ok(until_ms)
+}
+
+/// Resumes paused writes; `false` = they were not paused.
+pub fn resume(db: &DbPool, instance_id: &str, actor: &str) -> Result<bool> {
+    let run = running(instance_id).ok_or_else(|| anyhow!("not running on this node"))?;
+    let Some(p) = run.pause.lock().take() else {
+        return Ok(false);
+    };
+    p.deadline.abort();
+    let early_ms = p.until_ms - chrono::Utc::now().timestamp_millis();
+    drop(p);
+    audit_pause(
+        db,
+        instance_id,
+        Some(actor),
+        "s3.resume",
+        &format!("before_deadline_ms={}", early_ms.max(0)),
+    );
+    Ok(true)
 }
 
 /// How long a stop waits for the listeners to drain their connections
@@ -359,11 +463,10 @@ fn start_locked(
     let (shutdown, rx) = tokio::sync::watch::channel(false);
     let (done_tx, listeners_done) = std::sync::mpsc::channel::<()>();
     let service = tentaflow_s3::service::s3_service(engine.clone());
-    let as_platform: Arc<dyn tentaflow_s3::Platform> = platform.clone();
     let mut tasks = Vec::new();
     let endpoint = format!("https://{}", settings.bind);
     {
-        let (svc, p, rx) = (service.clone(), as_platform.clone(), rx.clone());
+        let (svc, p, rx) = (service.clone(), engine.clone(), rx.clone());
         let id = instance_id.to_string();
         let done = done_tx.clone();
         tasks.push(handle.spawn(async move {
@@ -379,7 +482,7 @@ fn start_locked(
     }
     let plain_endpoint = settings.plain_bind.as_ref().map(|b| format!("http://{b}"));
     if let Some(listener) = plain_listener {
-        let (svc, p, rx) = (service, as_platform, rx);
+        let (svc, p, rx) = (service, engine.clone(), rx);
         let id = instance_id.to_string();
         let done = done_tx.clone();
         tasks.push(handle.spawn(async move {
@@ -390,9 +493,16 @@ fn start_locked(
         }));
     }
     let listeners = tasks.len();
+    let events = Arc::new(events::Delivery::default());
     {
         let _enter = handle.enter();
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
+        tasks.push(tokio::spawn(engine.clone().run_lifecycle()));
+        tasks.push(events::spawn(
+            engine.clone(),
+            instance_id.to_string(),
+            events.clone(),
+        ));
         tasks.push(archive::spawn(
             engine.clone(),
             db.clone(),
@@ -409,6 +519,8 @@ fn start_locked(
         log,
         endpoint,
         plain_endpoint,
+        events,
+        pause: Mutex::new(None),
         shutdown,
         tasks: Mutex::new(tasks),
         listeners_done: Mutex::new(listeners_done),
@@ -426,6 +538,10 @@ fn stop_locked(instance_id: &str) {
     let Some(run) = RUNNING.lock().remove(instance_id) else {
         return;
     };
+    // Paused writes would hold the requests in flight past the drain.
+    if let Some(p) = run.pause.lock().take() {
+        p.deadline.abort();
+    }
     // Listeners stop accepting, release their ports and let the requests in
     // flight finish; only then the engine and the log close, so no request
     // of a stopped instance runs on a closed log or a closed engine, and a

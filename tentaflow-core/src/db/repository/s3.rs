@@ -579,6 +579,8 @@ pub struct BucketSettings {
     pub object_lock_enabled: bool,
     pub default_retention_json: Option<String>,
     pub tags_json: Option<String>,
+    pub lifecycle_json: Option<String>,
+    pub cors_json: Option<String>,
 }
 
 /// Mirrors changed bucket settings with audit `s3.bucket.update`. `None`
@@ -604,26 +606,23 @@ pub fn s3_bucket_update_settings(
         else {
             return Ok(None);
         };
-        let before = (
-            row.versioning.clone(),
-            row.object_lock_enabled,
-            row.default_retention_json.clone(),
-            row.tags_json.clone(),
-        );
+        let mirrored = |r: &DbS3Bucket| BucketSettings {
+            versioning: r.versioning.clone(),
+            object_lock_enabled: r.object_lock_enabled,
+            default_retention_json: r.default_retention_json.clone(),
+            tags_json: r.tags_json.clone(),
+            lifecycle_json: r.lifecycle_json.clone(),
+            cors_json: r.cors_json.clone(),
+        };
+        if mirrored(&row) == *settings {
+            return Ok(Some(row));
+        }
         row.versioning = settings.versioning.clone();
         row.object_lock_enabled = settings.object_lock_enabled;
         row.default_retention_json = settings.default_retention_json.clone();
         row.tags_json = settings.tags_json.clone();
-        if before
-            == (
-                row.versioning.clone(),
-                row.object_lock_enabled,
-                row.default_retention_json.clone(),
-                row.tags_json.clone(),
-            )
-        {
-            return Ok(Some(row));
-        }
+        row.lifecycle_json = settings.lifecycle_json.clone();
+        row.cors_json = settings.cors_json.clone();
         row.generation += 1;
         row.updated_at = now_ms();
         s3_bucket_upsert_tx(tx, &row)?;
@@ -640,6 +639,73 @@ pub fn s3_bucket_update_settings(
                     "object_lock": row.object_lock_enabled,
                     "default_retention": row.default_retention_json,
                     "tags": row.tags_json,
+                    "lifecycle": row.lifecycle_json,
+                    "cors": row.cors_json,
+                })
+                .to_string(),
+            ),
+            None,
+            node_id,
+        )?;
+        Ok(Some(row))
+    })?;
+    if out.is_some() {
+        bump_s3_generation();
+    }
+    Ok(out)
+}
+
+/// Sets a bucket's own quota and the project it counts toward (S3-5), with
+/// audit `s3.bucket.quota`. `None` when there is no such bucket.
+#[allow(clippy::too_many_arguments)]
+pub fn s3_bucket_set_quota(
+    pool: &DbPool,
+    instance_id: &str,
+    bucket: &str,
+    quota_bytes: Option<u64>,
+    quota_objects: Option<u64>,
+    project_id: Option<&str>,
+    actor_user_id: Option<&str>,
+    node_id: Option<&str>,
+) -> Result<Option<DbS3Bucket>> {
+    let to_i64 = |v: Option<u64>| v.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+    let out = with_writer_tx(pool, |tx| {
+        let Some(mut row) = tx
+            .query_row(
+                &format!(
+                    "SELECT {BUCKET_COLUMNS} FROM s3_buckets WHERE instance_id = ?1 AND bucket = ?2"
+                ),
+                rusqlite::params![instance_id, bucket],
+                map_bucket_row,
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let new = (
+            to_i64(quota_bytes),
+            to_i64(quota_objects),
+            project_id.map(str::to_string),
+        );
+        if (row.quota_bytes, row.quota_objects, row.project_id.clone()) == new {
+            return Ok(Some(row));
+        }
+        (row.quota_bytes, row.quota_objects, row.project_id) = new;
+        row.generation += 1;
+        row.updated_at = now_ms();
+        s3_bucket_upsert_tx(tx, &row)?;
+        capture_bucket_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
+        log_audit_tx(
+            tx,
+            actor_user_id,
+            Some(instance_id),
+            "s3.bucket.quota",
+            Some(&format!("s3_bucket:{bucket}")),
+            Some(
+                &serde_json::json!({
+                    "quota_bytes": row.quota_bytes,
+                    "quota_objects": row.quota_objects,
+                    "project_id": row.project_id,
                 })
                 .to_string(),
             ),

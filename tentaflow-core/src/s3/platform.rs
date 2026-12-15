@@ -14,6 +14,9 @@
 //            bucket ACL row (`resource_permissions`, type `s3_bucket`,
 //            user > group, deny wins, default deny). Site admins get no data
 //            access of their own.
+//
+//       Quotas (S3-5): the bucket's own, its project's and the instance's,
+//       each over the buckets of this node (`quota.rs`).
 // =============================================================================
 
 use std::collections::HashMap;
@@ -25,6 +28,7 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use tentaflow_protocol::s3::S3KeyScope;
 use tentaflow_s3::store::lock::BucketConfig;
+use tentaflow_s3::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 use tentaflow_s3::{
     AccessRecord, AuditEvent, AuthzRequest, BucketRecord, KeyEntry, Platform, Principal,
 };
@@ -76,7 +80,23 @@ pub struct InstanceMetrics {
     pub bytes_in: AtomicU64,
     pub bytes_out: AtomicU64,
     pub duration_us: AtomicU64,
+    /// Soft quota thresholds (80/90 %) crossed upward.
+    pub quota_alerts: AtomicU64,
 }
+
+/// What the quota checks read: the buckets of this node and the limits,
+/// refreshed when the registry changes or after `QUOTA_VIEW_TTL`.
+struct QuotaView {
+    generation: u64,
+    loaded: Instant,
+    buckets: Vec<repo::DbS3Bucket>,
+    instance: Option<QuotaLimits>,
+    projects: HashMap<String, QuotaLimits>,
+}
+
+/// Limits set on another node arrive by replication without a local
+/// generation bump; they apply within this.
+const QUOTA_VIEW_TTL: Duration = Duration::from_secs(5);
 
 struct CachedKey {
     entry: KeyEntry,
@@ -100,6 +120,7 @@ pub struct CorePlatform {
     token_key: [u8; 32],
     log: Option<Arc<AccessLog>>,
     pub metrics: Arc<InstanceMetrics>,
+    quota_view: Mutex<Option<Arc<QuotaView>>>,
 }
 
 fn now_ms() -> i64 {
@@ -213,7 +234,40 @@ impl CorePlatform {
             token_key,
             log,
             metrics: Arc::new(InstanceMetrics::default()),
+            quota_view: Mutex::new(None),
         }
+    }
+
+    fn quota_view(&self) -> anyhow::Result<Arc<QuotaView>> {
+        let generation = repo::s3_generation();
+        if let Some(v) = self.quota_view.lock().as_ref() {
+            if v.generation == generation && v.loaded.elapsed() < QUOTA_VIEW_TTL {
+                return Ok(v.clone());
+            }
+        }
+        let buckets = repo::s3_bucket_list(&self.db, &self.instance_id)?
+            .into_iter()
+            .filter(|b| b.home_node == self.node_id)
+            .collect();
+        let mut instance = None;
+        let mut projects = HashMap::new();
+        for (scope, limits) in super::quota::list(&self.db, &self.instance_id)? {
+            match scope.strip_prefix(super::quota::PROJECT_SCOPE_PREFIX) {
+                Some(p) => {
+                    projects.insert(p.to_string(), limits);
+                }
+                None => instance = Some(limits),
+            }
+        }
+        let v = Arc::new(QuotaView {
+            generation,
+            loaded: Instant::now(),
+            buckets,
+            instance,
+            projects,
+        });
+        *self.quota_view.lock() = Some(v.clone());
+        Ok(v)
     }
 
     pub fn instance_id(&self) -> &str {
@@ -498,6 +552,14 @@ pub fn bucket_settings(cfg: &BucketConfig) -> repo::BucketSettings {
             )
             .to_string()
         }),
+        lifecycle_json: cfg
+            .lifecycle
+            .as_ref()
+            .and_then(|l| serde_json::to_string(l).ok()),
+        cors_json: cfg
+            .cors
+            .as_ref()
+            .and_then(|c| serde_json::to_string(c).ok()),
     }
 }
 
@@ -684,6 +746,95 @@ impl Platform for CorePlatform {
             )
         })
         .map_err(internal)
+    }
+
+    async fn quota_scopes(&self, bucket: &str) -> tentaflow_s3::Result<Vec<QuotaScope>> {
+        let view = blocking(|| self.quota_view()).map_err(internal)?;
+        let Some(b) = view.buckets.iter().find(|b| b.bucket == bucket) else {
+            return Ok(Vec::new());
+        };
+        let names = |f: &dyn Fn(&repo::DbS3Bucket) -> bool| -> Vec<String> {
+            view.buckets
+                .iter()
+                .filter(|x| f(x))
+                .map(|x| x.bucket.clone())
+                .collect()
+        };
+        let mut out = Vec::new();
+        let own = QuotaLimits {
+            bytes: b.quota_bytes.and_then(|v| u64::try_from(v).ok()),
+            objects: b.quota_objects.and_then(|v| u64::try_from(v).ok()),
+        };
+        if !own.is_unlimited() {
+            out.push(QuotaScope {
+                id: format!("bucket:{bucket}"),
+                limits: own,
+                buckets: vec![bucket.to_string()],
+            });
+        }
+        if let Some(p) = &b.project_id {
+            if let Some(l) = view.projects.get(p) {
+                out.push(QuotaScope {
+                    id: format!("{}{p}", super::quota::PROJECT_SCOPE_PREFIX),
+                    limits: *l,
+                    buckets: names(&|x| x.project_id.as_deref() == Some(p)),
+                });
+            }
+        }
+        if let Some(l) = view.instance {
+            out.push(QuotaScope {
+                id: super::quota::INSTANCE_SCOPE.to_string(),
+                limits: l,
+                buckets: names(&|_| true),
+            });
+        }
+        Ok(out)
+    }
+
+    /// A soft threshold: a counter for the metrics and a main audit entry
+    /// (written off the request path).
+    fn quota_alert(&self, alert: &QuotaAlert) {
+        self.metrics.quota_alerts.fetch_add(1, Ordering::Relaxed);
+        tracing::warn!(
+            instance = %self.instance_id,
+            scope = %alert.scope.id,
+            percent = alert.percent,
+            "s3 quota threshold crossed"
+        );
+        let (db, instance, node) = (
+            self.db.clone(),
+            self.instance_id.clone(),
+            self.node_id.clone(),
+        );
+        let details = serde_json::json!({
+            "scope": alert.scope.id,
+            "percent": alert.percent,
+            "used_bytes": alert.used_bytes,
+            "used_objects": alert.used_objects,
+            "limit_bytes": alert.scope.limits.bytes,
+            "limit_objects": alert.scope.limits.objects,
+        })
+        .to_string();
+        let write = move || {
+            if let Err(e) = repository::log_audit(
+                &db,
+                None,
+                Some(&instance),
+                "s3.quota.threshold",
+                Some(&format!("s3_instance:{instance}")),
+                Some(&details),
+                None,
+                Some(&node),
+            ) {
+                tracing::warn!("s3 quota threshold audit failed: {e:#}");
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) => {
+                h.spawn_blocking(write);
+            }
+            Err(_) => write(),
+        }
     }
 
     async fn bucket_updated(

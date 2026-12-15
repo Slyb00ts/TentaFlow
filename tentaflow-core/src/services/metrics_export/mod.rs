@@ -192,12 +192,13 @@ pub(crate) struct S3MetricsRollup {
     pub access_log_refused_total: u64,
     pub access_log_written_total: u64,
     pub access_log_write_errors_total: u64,
+    pub quota_alerts_total: u64,
 }
 
 impl S3MetricsRollup {
     /// The exported samples in their fixed order; the names are a contract
     /// with `assets/zabbix-template.xml`.
-    fn values(&self) -> [(&'static str, u64); 11] {
+    fn values(&self) -> [(&'static str, u64); 12] {
         [
             ("tentaflow_s3_requests_total", self.requests_total),
             ("tentaflow_s3_errors_4xx_total", self.errors_4xx_total),
@@ -222,6 +223,7 @@ impl S3MetricsRollup {
                 "tentaflow_s3_access_log_write_errors_total",
                 self.access_log_write_errors_total,
             ),
+            ("tentaflow_s3_quota_alerts_total", self.quota_alerts_total),
         ]
     }
 }
@@ -249,6 +251,7 @@ fn collect_s3_metrics() -> Vec<(String, S3MetricsRollup)> {
                     access_log_refused_total: l.refused.load(Relaxed),
                     access_log_written_total: l.written.load(Relaxed),
                     access_log_write_errors_total: l.write_errors.load(Relaxed),
+                    quota_alerts_total: m.quota_alerts.load(Relaxed),
                 },
             )
         })

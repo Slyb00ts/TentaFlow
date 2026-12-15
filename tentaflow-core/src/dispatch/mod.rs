@@ -35,13 +35,12 @@ pub mod camera_admin;
 #[cfg(feature = "camera")]
 pub mod camera_detections;
 pub mod code_studio;
-pub mod tentanas;
-pub mod tentavm;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod handlers;
 pub mod legal_admin;
+pub mod maps;
 pub mod meeting_live_broadcast;
 pub mod mesh_write_handlers;
 pub mod metrics;
@@ -49,15 +48,14 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod org_structure;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
-pub mod maps;
-pub mod robot_cloud;
 pub mod recorder;
 pub mod resume_token;
+pub mod robot_cloud;
 pub mod robots;
-pub mod org_structure;
 pub mod role_catalog;
 pub mod run_events;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -69,7 +67,9 @@ pub mod stream;
 pub mod stream_handlers;
 pub mod subscription;
 pub mod system_event_broadcast;
+pub mod tentanas;
 pub mod tentaquant;
+pub mod tentavm;
 pub mod token_usage;
 pub mod ui_cbor_broadcast;
 pub mod ui_channel;
@@ -329,7 +329,9 @@ pub fn run_sync_handler<R>(f: impl FnOnce() -> R) -> R {
 /// Zwraca (response_body, is_error_flag_needed). Signatura jest async -
 /// sync handlery sa owijane w `async move` przez makro `#[handler]`.
 pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody, bool) {
-    if let Err(error) = check_password_rotation(body, ctx) { return (MessageBody::Error(error), true); }
+    if let Err(error) = check_password_rotation(body, ctx) {
+        return (MessageBody::Error(error), true);
+    }
     let variant_name = variant_name_of(body);
     let Some(handler) = find(variant_name) else {
         return (
@@ -1957,16 +1959,30 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::ProjectTreeResponse { .. } => "ProjectStudioProjectTreeResponse",
                 Ps::ProjectMoveRequest { .. } => "ProjectStudioProjectMoveRequest",
                 Ps::ProjectMoveResult { .. } => "ProjectStudioProjectMoveResult",
-                Ps::ProjectInheritancePreviewRequest { .. } => "ProjectStudioProjectInheritancePreviewRequest",
-                Ps::ProjectInheritancePreviewResponse { .. } => "ProjectStudioProjectInheritancePreviewResponse",
-                Ps::ProjectInheritanceSaveRequest { .. } => "ProjectStudioProjectInheritanceSaveRequest",
-                Ps::ProjectInheritanceSaveResult { .. } => "ProjectStudioProjectInheritanceSaveResult",
-                Ps::ProjectLifecyclePreviewRequest { .. } => "ProjectStudioProjectLifecyclePreviewRequest",
-                Ps::ProjectLifecyclePreviewResponse { .. } => "ProjectStudioProjectLifecyclePreviewResponse",
+                Ps::ProjectInheritancePreviewRequest { .. } => {
+                    "ProjectStudioProjectInheritancePreviewRequest"
+                }
+                Ps::ProjectInheritancePreviewResponse { .. } => {
+                    "ProjectStudioProjectInheritancePreviewResponse"
+                }
+                Ps::ProjectInheritanceSaveRequest { .. } => {
+                    "ProjectStudioProjectInheritanceSaveRequest"
+                }
+                Ps::ProjectInheritanceSaveResult { .. } => {
+                    "ProjectStudioProjectInheritanceSaveResult"
+                }
+                Ps::ProjectLifecyclePreviewRequest { .. } => {
+                    "ProjectStudioProjectLifecyclePreviewRequest"
+                }
+                Ps::ProjectLifecyclePreviewResponse { .. } => {
+                    "ProjectStudioProjectLifecyclePreviewResponse"
+                }
                 Ps::ProjectLifecycleRequest { .. } => "ProjectStudioProjectLifecycleRequest",
                 Ps::ProjectLifecycleResult { .. } => "ProjectStudioProjectLifecycleResult",
                 Ps::ProjectScopePreviewRequest { .. } => "ProjectStudioProjectScopePreviewRequest",
-                Ps::ProjectScopePreviewResponse { .. } => "ProjectStudioProjectScopePreviewResponse",
+                Ps::ProjectScopePreviewResponse { .. } => {
+                    "ProjectStudioProjectScopePreviewResponse"
+                }
                 Ps::KnowledgeGraphRequest { .. } => "ProjectStudioKnowledgeGraphRequest",
                 Ps::KnowledgeGraphResponse { .. } => "ProjectStudioKnowledgeGraphResponse",
                 Ps::TentaGrafStatusRequest { .. } => "ProjectStudioTentaGrafStatusRequest",
@@ -1976,7 +1992,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskNotPursuedRequest { .. } => "ProjectStudioTaskNotPursuedRequest",
                 Ps::TaskNotPursuedResult { .. } => "ProjectStudioTaskNotPursuedResult",
                 Ps::TaskTransferPreviewRequest { .. } => "ProjectStudioTaskTransferPreviewRequest",
-                Ps::TaskTransferPreviewResponse { .. } => "ProjectStudioTaskTransferPreviewResponse",
+                Ps::TaskTransferPreviewResponse { .. } => {
+                    "ProjectStudioTaskTransferPreviewResponse"
+                }
                 Ps::TaskTransferRequest { .. } => "ProjectStudioTaskTransferRequest",
                 Ps::TaskTransferResult { .. } => "ProjectStudioTaskTransferResult",
                 Ps::TaskKeyResolveRequest { .. } => "ProjectStudioTaskKeyResolveRequest",
@@ -2132,9 +2150,15 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskLinksListRequest { .. } => "ProjectStudioTaskLinksListRequest",
                 Ps::TaskLinkSaveRequest { .. } => "ProjectStudioTaskLinkSaveRequest",
                 Ps::TaskLinkDeleteRequest { .. } => "ProjectStudioTaskLinkDeleteRequest",
-                Ps::AttachmentUploadStatusRequest { .. } => "ProjectStudioAttachmentUploadStatusRequest",
-                Ps::AttachmentUploadChunkRequest { .. } => "ProjectStudioAttachmentUploadChunkRequest",
-                Ps::AttachmentUploadCancelRequest { .. } => "ProjectStudioAttachmentUploadCancelRequest",
+                Ps::AttachmentUploadStatusRequest { .. } => {
+                    "ProjectStudioAttachmentUploadStatusRequest"
+                }
+                Ps::AttachmentUploadChunkRequest { .. } => {
+                    "ProjectStudioAttachmentUploadChunkRequest"
+                }
+                Ps::AttachmentUploadCancelRequest { .. } => {
+                    "ProjectStudioAttachmentUploadCancelRequest"
+                }
                 Ps::AttachmentPreviewRequest { .. } => "ProjectStudioAttachmentPreviewRequest",
                 Ps::TaskArchiveResult { .. } => "ProjectStudioTaskArchiveResult",
                 Ps::TaskHandoverRequest { .. } => "ProjectStudioTaskHandoverRequest",
@@ -2145,9 +2169,15 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskLinksListResponse { .. } => "ProjectStudioTaskLinksListResponse",
                 Ps::TaskLinkSaveResult { .. } => "ProjectStudioTaskLinkSaveResult",
                 Ps::TaskLinkDeleteResult { .. } => "ProjectStudioTaskLinkDeleteResult",
-                Ps::AttachmentUploadStatusResponse { .. } => "ProjectStudioAttachmentUploadStatusResponse",
-                Ps::AttachmentUploadChunkResponse { .. } => "ProjectStudioAttachmentUploadChunkResponse",
-                Ps::AttachmentUploadCancelResult { .. } => "ProjectStudioAttachmentUploadCancelResult",
+                Ps::AttachmentUploadStatusResponse { .. } => {
+                    "ProjectStudioAttachmentUploadStatusResponse"
+                }
+                Ps::AttachmentUploadChunkResponse { .. } => {
+                    "ProjectStudioAttachmentUploadChunkResponse"
+                }
+                Ps::AttachmentUploadCancelResult { .. } => {
+                    "ProjectStudioAttachmentUploadCancelResult"
+                }
                 Ps::AttachmentPreviewResponse { .. } => "ProjectStudioAttachmentPreviewResponse",
                 Ps::TaskCommentAddRequest { .. } => "ProjectStudioTaskCommentAddRequest",
                 Ps::TaskCommentAddResponse { .. } => "ProjectStudioTaskCommentAddResponse",
@@ -2286,13 +2316,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                         Access::CatalogueGetResponse { .. } => "ProjectStudioCatalogueGetResponse",
                         Access::FunctionSaveRequest { .. } => "ProjectStudioFunctionSaveRequest",
                         Access::FunctionSaveResult { .. } => "ProjectStudioFunctionSaveResult",
-                        Access::FunctionDeleteRequest { .. } => "ProjectStudioFunctionDeleteRequest",
+                        Access::FunctionDeleteRequest { .. } => {
+                            "ProjectStudioFunctionDeleteRequest"
+                        }
                         Access::FunctionDeleteResult { .. } => "ProjectStudioFunctionDeleteResult",
-                        Access::MemberAccessSetRequest { .. } => "ProjectStudioMemberAccessSetRequest",
-                        Access::MemberAccessSetResult { .. } => "ProjectStudioMemberAccessSetResult",
+                        Access::MemberAccessSetRequest { .. } => {
+                            "ProjectStudioMemberAccessSetRequest"
+                        }
+                        Access::MemberAccessSetResult { .. } => {
+                            "ProjectStudioMemberAccessSetResult"
+                        }
                     }
                 }
-
             }
         }
         MessageBody::CodeStudioBody(p) => {
@@ -2726,7 +2761,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticArrayPlanResponse { .. } => "TentaNasElasticArrayPlanResponse",
                 Tn::ElasticArrayCreateRequest { .. } => "TentaNasElasticArrayCreateRequest",
                 Tn::ElasticArrayImportScanRequest { .. } => "TentaNasElasticArrayImportScanRequest",
-                Tn::ElasticArrayImportScanResponse { .. } => "TentaNasElasticArrayImportScanResponse",
+                Tn::ElasticArrayImportScanResponse { .. } => {
+                    "TentaNasElasticArrayImportScanResponse"
+                }
                 Tn::ElasticArrayImportRequest { .. } => "TentaNasElasticArrayImportRequest",
                 Tn::ElasticArraysListRequest {} => "TentaNasElasticArraysListRequest",
                 Tn::ElasticArraysListResponse { .. } => "TentaNasElasticArraysListResponse",
@@ -2737,8 +2774,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticArrayScrubRequest { .. } => "TentaNasElasticArrayScrubRequest",
                 Tn::ElasticArrayFixRequest { .. } => "TentaNasElasticArrayFixRequest",
                 Tn::ElasticArrayAddDiskRequest { .. } => "TentaNasElasticArrayAddDiskRequest",
-                Tn::ElasticArrayAddDiskAbortRequest { .. } => "TentaNasElasticArrayAddDiskAbortRequest",
-                Tn::ElasticArrayReplaceDiskRequest { .. } => "TentaNasElasticArrayReplaceDiskRequest",
+                Tn::ElasticArrayAddDiskAbortRequest { .. } => {
+                    "TentaNasElasticArrayAddDiskAbortRequest"
+                }
+                Tn::ElasticArrayReplaceDiskRequest { .. } => {
+                    "TentaNasElasticArrayReplaceDiskRequest"
+                }
                 Tn::ElasticArrayDestroyRequest { .. } => "TentaNasElasticArrayDestroyRequest",
                 Tn::ElasticArrayMoverRequest { .. } => "TentaNasElasticArrayMoverRequest",
                 Tn::ElasticMoverScheduleSetRequest { .. } => {
@@ -2748,9 +2789,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticScrubScheduleSetRequest { .. } => {
                     "TentaNasElasticScrubScheduleSetRequest"
                 }
-                Tn::ElasticFolderCacheSetRequest { .. } => {
-                    "TentaNasElasticFolderCacheSetRequest"
-                }
+                Tn::ElasticFolderCacheSetRequest { .. } => "TentaNasElasticFolderCacheSetRequest",
                 Tn::SharingStopRequest {} => "TentaNasSharingStopRequest",
             }
         }
@@ -3171,6 +3210,26 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::AclClearResponse { .. } => "S3AclClearResponse",
                 S::BucketSetArchiveRequest { .. } => "S3BucketSetArchiveRequest",
                 S::BucketSetArchiveResponse { .. } => "S3BucketSetArchiveResponse",
+                S::BucketQuotaSetRequest { .. } => "S3BucketQuotaSetRequest",
+                S::BucketQuotaSetResponse { .. } => "S3BucketQuotaSetResponse",
+                S::QuotaSetRequest { .. } => "S3QuotaSetRequest",
+                S::QuotaSetResponse { .. } => "S3QuotaSetResponse",
+                S::QuotaListRequest { .. } => "S3QuotaListRequest",
+                S::QuotaListResponse { .. } => "S3QuotaListResponse",
+                S::BucketEventsGetRequest { .. } => "S3BucketEventsGetRequest",
+                S::BucketEventsGetResponse { .. } => "S3BucketEventsGetResponse",
+                S::BucketEventsSetRequest { .. } => "S3BucketEventsSetRequest",
+                S::BucketEventsSetResponse { .. } => "S3BucketEventsSetResponse",
+                S::QuiesceRequest { .. } => "S3QuiesceRequest",
+                S::QuiesceResponse { .. } => "S3QuiesceResponse",
+                S::ResumeRequest { .. } => "S3ResumeRequest",
+                S::ResumeResponse { .. } => "S3ResumeResponse",
+                S::LifecycleRunRequest { .. } => "S3LifecycleRunRequest",
+                S::LifecycleRunResponse { .. } => "S3LifecycleRunResponse",
+                S::SpaceTemplateListRequest { .. } => "S3SpaceTemplateListRequest",
+                S::SpaceTemplateListResponse { .. } => "S3SpaceTemplateListResponse",
+                S::SpaceCreateRequest { .. } => "S3SpaceCreateRequest",
+                S::SpaceCreateResponse { .. } => "S3SpaceCreateResponse",
             }
         }
     }

@@ -21,9 +21,17 @@
 // Audit: `s3.instance.settings`, `s3.bucket.create/delete`, `s3.key.create/
 // rotate/disable/enable/delete`, `s3.acl.set/clear`, `s3.bucket.archive`
 // (bucket archive mark: `s3.admin`).
+//
+// S3-5: quotas, events, write pause, lifecycle runs and new spaces need
+// `s3.admin` (quota list and templates `s3.read`); audit `s3.bucket.quota`,
+// `s3.quota.set`, `s3.bucket.update` (events), `s3.quiesce`/`s3.resume`,
+// `s3.lifecycle.apply`.
 
 use tentaflow_macros::{handler, observed, policy};
-use tentaflow_protocol::s3::{S3AclGrant, S3BucketInfo, S3Payload};
+use tentaflow_protocol::s3::{
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3LifecycleReport, S3Payload, S3QuotaInfo,
+    S3QuotaLimits, S3SpaceSpec,
+};
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::HandlerContext;
@@ -60,7 +68,18 @@ fn engine_err(e: tentaflow_s3::Error) -> ProtocolError {
         E::BucketNotEmpty => {
             ProtocolError::new(ProtocolErrorCode::Conflict, "the bucket is not empty")
         }
-        E::InvalidBucketName(m) => ProtocolError::bad_request(m),
+        E::InvalidBucketName(m)
+        | E::InvalidArgument(m)
+        | E::InvalidRequest(m)
+        | E::MalformedXml(m)
+        | E::InvalidTag(m) => ProtocolError::bad_request(m),
+        E::AccessDenied(m) | E::QuotaExceeded(m) => {
+            ProtocolError::new(ProtocolErrorCode::PolicyDenied, m)
+        }
+        E::WritesPaused => ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "writes are paused for a snapshot",
+        ),
         other => {
             tracing::warn!("s3 dispatch: engine: {other}");
             ProtocolError::internal("storage engine error")
@@ -107,7 +126,21 @@ fn bucket_info(b: &repo::DbS3Bucket, stats: Option<(u64, u64)>) -> S3BucketInfo 
         objects: stats.map(|s| s.0),
         bytes: stats.map(|s| s.1),
         compliance_archive: b.compliance_archive,
+        project_id: b.project_id.clone(),
+        quota: S3QuotaLimits {
+            bytes: b.quota_bytes.and_then(|v| u64::try_from(v).ok()),
+            objects: b.quota_objects.and_then(|v| u64::try_from(v).ok()),
+        },
     }
+}
+
+/// The caller as the principal of a configuration change (bucket audit).
+fn caller_principal(ctx: &HandlerContext) -> Result<tentaflow_s3::Principal, ProtocolError> {
+    Ok(tentaflow_s3::Principal {
+        access_key: String::new(),
+        owner_id: format!("user:{}", user_id(ctx)?),
+        display_name: String::new(),
+    })
 }
 
 fn key_of_instance(
@@ -652,6 +685,387 @@ fn default_is_compliance() -> ProtocolError {
     )
 }
 
+// ---- quotas (S3-5) --------------------------------------------------------------
+
+fn bucket_quota_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    limits: S3QuotaLimits,
+    project_id: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    if project_id.is_some_and(|p| p.is_empty() || p.len() > 128) {
+        return Err(ProtocolError::bad_request("invalid project id"));
+    }
+    let row = repo::s3_bucket_set_quota(
+        &ctx.state.db,
+        instance_id,
+        bucket,
+        limits.bytes,
+        limits.objects,
+        project_id,
+        Some(user_id(ctx)?),
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?
+    .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
+    Ok(S3Payload::BucketQuotaSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket_info(&row, None),
+    })
+}
+
+/// Usage of a set of buckets on this node (`None` when not running here).
+fn usage_of(
+    instance_id: &str,
+    buckets: &[&repo::DbS3Bucket],
+) -> Result<Option<(u64, u64)>, ProtocolError> {
+    let Some(run) = app::running(instance_id) else {
+        return Ok(None);
+    };
+    let node = app::local_node_id();
+    let mut total = (0u64, 0u64);
+    for b in buckets.iter().filter(|b| b.home_node == node) {
+        if let Ok((bytes, objects)) = block_on(run.engine.bucket_usage(&b.bucket))? {
+            total.0 += bytes;
+            total.1 += objects;
+        }
+    }
+    Ok(Some(total))
+}
+
+fn quota_info(
+    instance_id: &str,
+    scope: String,
+    limits: S3QuotaLimits,
+    buckets: &[&repo::DbS3Bucket],
+) -> Result<S3QuotaInfo, ProtocolError> {
+    let used = usage_of(instance_id, buckets)?;
+    Ok(S3QuotaInfo {
+        scope,
+        limits,
+        used_bytes: used.map(|u| u.0),
+        used_objects: used.map(|u| u.1),
+    })
+}
+
+fn quota_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    scope: &str,
+    limits: S3QuotaLimits,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    app::quota::set(
+        &ctx.state.db,
+        instance_id,
+        scope,
+        app::quota::to_engine(limits),
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    let rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    let covered: Vec<&repo::DbS3Bucket> = match scope.strip_prefix(app::quota::PROJECT_SCOPE_PREFIX)
+    {
+        Some(p) => rows
+            .iter()
+            .filter(|b| b.project_id.as_deref() == Some(p))
+            .collect(),
+        None => rows.iter().collect(),
+    };
+    Ok(S3Payload::QuotaSetResponse {
+        instance_id: instance_id.to_string(),
+        quota: quota_info(instance_id, scope.to_string(), limits, &covered)?,
+    })
+}
+
+fn quota_list(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.read")?;
+    let rows = repo::s3_bucket_list(&ctx.state.db, instance_id).map_err(db_err)?;
+    let mut quotas = Vec::new();
+    for (scope, limits) in app::quota::list(&ctx.state.db, instance_id).map_err(db_err)? {
+        let covered: Vec<&repo::DbS3Bucket> =
+            match scope.strip_prefix(app::quota::PROJECT_SCOPE_PREFIX) {
+                Some(p) => rows
+                    .iter()
+                    .filter(|b| b.project_id.as_deref() == Some(p))
+                    .collect(),
+                None => rows.iter().collect(),
+            };
+        quotas.push(quota_info(
+            instance_id,
+            scope,
+            app::quota::to_wire(limits),
+            &covered,
+        )?);
+    }
+    for b in rows
+        .iter()
+        .filter(|b| b.quota_bytes.is_some() || b.quota_objects.is_some())
+    {
+        let info = bucket_info(b, None);
+        quotas.push(quota_info(
+            instance_id,
+            format!("bucket:{}", b.bucket),
+            info.quota,
+            &[b],
+        )?);
+    }
+    Ok(S3Payload::QuotaListResponse {
+        instance_id: instance_id.to_string(),
+        quotas,
+    })
+}
+
+// ---- object events to TentaBus (S3-5) -------------------------------------------
+
+fn bucket_events_get(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.read")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
+    let pending = block_on(run.engine.pending_event_count(bucket))?.map_err(engine_err)?;
+    Ok(S3Payload::BucketEventsGetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        events: cfg.events.as_ref().and_then(app::events::to_wire),
+        status: run.events.status(bucket, pending),
+    })
+}
+
+/// Events publish as the caller, so the caller must be allowed to produce to
+/// the topic now (the bus checks it again on every publish).
+fn bucket_events_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    events: Option<&S3BucketEvents>,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let config = match events {
+        None => None,
+        Some(e) => {
+            if !e.created && !e.removed {
+                return Err(ProtocolError::bad_request(
+                    "choose created, removed or both",
+                ));
+            }
+            let target = app::events::Target {
+                bus_instance_id: e.bus_instance_id.clone(),
+                topic: e.topic.clone(),
+                actor: user_id(ctx)?.to_string(),
+                actor_kind: "user".into(),
+            };
+            let bctx = app::events::call_context(&target, instance_id)
+                .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+            let svc = crate::bus::instance(&bctx.instance_id).ok_or_else(|| {
+                ProtocolError::new(
+                    ProtocolErrorCode::AppUnavailable,
+                    "the TentaBus instance does not run on this node",
+                )
+            })?;
+            let (_, produce, _) = svc.topic_access(&bctx, &e.topic);
+            if !produce {
+                return Err(ProtocolError::new(
+                    ProtocolErrorCode::PolicyDenied,
+                    "the caller may not publish to that topic",
+                ));
+            }
+            Some(app::events::to_config(e, &target))
+        }
+    };
+    let principal = caller_principal(ctx)?;
+    block_on(
+        run.engine
+            .put_bucket_events(bucket, config, Some(&principal)),
+    )?
+    .map_err(engine_err)?;
+    run.events.watch(bucket);
+    Ok(S3Payload::BucketEventsSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+    })
+}
+
+// ---- write pause, lifecycle (S3-5) ----------------------------------------------
+
+fn quiesce(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    hold_secs: u32,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let me = user_id(ctx)?.to_string();
+    let resumes_at_ms = block_on(app::quiesce(&ctx.state.db, instance_id, hold_secs, &me))?
+        .map_err(|e| ProtocolError::new(ProtocolErrorCode::Conflict, format!("{e:#}")))?;
+    Ok(S3Payload::QuiesceResponse {
+        instance_id: instance_id.to_string(),
+        resumes_at_ms,
+    })
+}
+
+fn resume(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let was_paused = app::resume(&ctx.state.db, instance_id, user_id(ctx)?)
+        .map_err(|_| not_running(instance_id))?;
+    Ok(S3Payload::ResumeResponse {
+        instance_id: instance_id.to_string(),
+        was_paused,
+    })
+}
+
+fn lifecycle_run(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let r = block_on(run.engine.apply_lifecycle(bucket, now))?.map_err(engine_err)?;
+    Ok(S3Payload::LifecycleRunResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        report: S3LifecycleReport {
+            expired: r.expired,
+            noncurrent: r.noncurrent,
+            expired_delete_markers: r.markers,
+            aborted_uploads: r.aborted,
+            bytes: r.bytes,
+            kept_locked: r.kept_locked,
+            interrupted: r.interrupted,
+        },
+    })
+}
+
+// ---- space templates (S3-5, ML 31) ------------------------------------------------
+
+fn space_template_list(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.read")?;
+    Ok(S3Payload::SpaceTemplateListResponse {
+        instance_id: instance_id.to_string(),
+        templates: app::templates::all(),
+    })
+}
+
+/// A bucket from a template: versioning, lifecycle, tags, quota and project,
+/// and the group grant. A failed step removes the (still empty) bucket.
+fn space_create(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    spec: &S3SpaceSpec,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let template = app::templates::get(&spec.template)
+        .ok_or_else(|| ProtocolError::bad_request("unknown space template"))?;
+    if spec
+        .project_id
+        .as_deref()
+        .is_some_and(|p| p.is_empty() || p.len() > 128)
+    {
+        return Err(ProtocolError::bad_request("invalid project id"));
+    }
+    if spec.group_id.as_deref().is_some_and(str::is_empty) {
+        return Err(ProtocolError::bad_request("invalid group id"));
+    }
+    let created = bucket_create(
+        ctx,
+        instance_id,
+        &spec.name,
+        spec.owner_access_key_id.as_deref(),
+    )?;
+    let S3Payload::BucketCreateResponse { bucket, .. } = created else {
+        return Err(ProtocolError::internal("unexpected bucket create reply"));
+    };
+    match space_setup(ctx, instance_id, spec, &template) {
+        Ok(row) => Ok(S3Payload::SpaceCreateResponse {
+            instance_id: instance_id.to_string(),
+            bucket: bucket_info(&row, bucket.objects.zip(bucket.bytes)),
+        }),
+        Err(e) => {
+            if let Some(run) = app::running(instance_id) {
+                if let Ok(Err(err)) = block_on(run.engine.delete_bucket(&spec.name)) {
+                    tracing::warn!(
+                        "s3 space {}: cleanup after a failed setup: {err}",
+                        spec.name
+                    );
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+fn space_setup(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    spec: &S3SpaceSpec,
+    template: &tentaflow_protocol::s3::S3SpaceTemplate,
+) -> Result<repo::DbS3Bucket, ProtocolError> {
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let principal = caller_principal(ctx)?;
+    let e = &run.engine;
+    let name = spec.name.as_str();
+    if template.versioning {
+        block_on(e.put_bucket_versioning(
+            name,
+            tentaflow_s3::store::lock::Versioning::Enabled,
+            Some(&principal),
+        ))?
+        .map_err(engine_err)?;
+    }
+    block_on(e.put_bucket_lifecycle(
+        name,
+        Some(app::templates::lifecycle(template)),
+        Some(&principal),
+    ))?
+    .map_err(engine_err)?;
+    block_on(e.put_bucket_tags(name, Some(template.tags.clone()), Some(&principal)))?
+        .map_err(engine_err)?;
+    let quota = match spec.quota_bytes {
+        Some(0) => None,
+        Some(q) => Some(q),
+        None => template.quota_bytes,
+    };
+    let row = repo::s3_bucket_set_quota(
+        &ctx.state.db,
+        instance_id,
+        name,
+        quota,
+        None,
+        spec.project_id.as_deref(),
+        Some(user_id(ctx)?),
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?
+    .ok_or_else(|| ProtocolError::not_found("no such bucket"))?;
+    if let Some(group) = &spec.group_id {
+        for action in ["read", "write"] {
+            acl_set(
+                ctx,
+                instance_id,
+                name,
+                &S3AclGrant {
+                    subject_type: "group".into(),
+                    subject_id: group.clone(),
+                    action: action.into(),
+                    effect: "allow".into(),
+                },
+            )?;
+        }
+    }
+    Ok(row)
+}
+
 #[handler(variant = "S3Body", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -712,6 +1126,38 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             bucket,
             archive,
         } => bucket_set_archive(ctx, instance_id, bucket, *archive)?,
+        P::BucketQuotaSetRequest {
+            instance_id,
+            bucket,
+            limits,
+            project_id,
+        } => bucket_quota_set(ctx, instance_id, bucket, *limits, project_id.as_deref())?,
+        P::QuotaSetRequest {
+            instance_id,
+            scope,
+            limits,
+        } => quota_set(ctx, instance_id, scope, *limits)?,
+        P::QuotaListRequest { instance_id } => quota_list(ctx, instance_id)?,
+        P::BucketEventsGetRequest {
+            instance_id,
+            bucket,
+        } => bucket_events_get(ctx, instance_id, bucket)?,
+        P::BucketEventsSetRequest {
+            instance_id,
+            bucket,
+            events,
+        } => bucket_events_set(ctx, instance_id, bucket, events.as_ref())?,
+        P::QuiesceRequest {
+            instance_id,
+            hold_secs,
+        } => quiesce(ctx, instance_id, *hold_secs)?,
+        P::ResumeRequest { instance_id } => resume(ctx, instance_id)?,
+        P::LifecycleRunRequest {
+            instance_id,
+            bucket,
+        } => lifecycle_run(ctx, instance_id, bucket)?,
+        P::SpaceTemplateListRequest { instance_id } => space_template_list(ctx, instance_id)?,
+        P::SpaceCreateRequest { instance_id, spec } => space_create(ctx, instance_id, spec)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -726,7 +1172,17 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::AclListResponse { .. }
         | P::AclSetResponse { .. }
         | P::AclClearResponse { .. }
-        | P::BucketSetArchiveResponse { .. } => {
+        | P::BucketSetArchiveResponse { .. }
+        | P::BucketQuotaSetResponse { .. }
+        | P::QuotaSetResponse { .. }
+        | P::QuotaListResponse { .. }
+        | P::BucketEventsGetResponse { .. }
+        | P::BucketEventsSetResponse { .. }
+        | P::QuiesceResponse { .. }
+        | P::ResumeResponse { .. }
+        | P::LifecycleRunResponse { .. }
+        | P::SpaceTemplateListResponse { .. }
+        | P::SpaceCreateResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -785,4 +1241,32 @@ s3_handler_entry!("S3AclClearRequest", "tentaflow_ws_handler_s3_acl_clear");
 s3_handler_entry!(
     "S3BucketSetArchiveRequest",
     "tentaflow_ws_handler_s3_bucket_set_archive"
+);
+s3_handler_entry!(
+    "S3BucketQuotaSetRequest",
+    "tentaflow_ws_handler_s3_bucket_quota_set"
+);
+s3_handler_entry!("S3QuotaSetRequest", "tentaflow_ws_handler_s3_quota_set");
+s3_handler_entry!("S3QuotaListRequest", "tentaflow_ws_handler_s3_quota_list");
+s3_handler_entry!(
+    "S3BucketEventsGetRequest",
+    "tentaflow_ws_handler_s3_bucket_events_get"
+);
+s3_handler_entry!(
+    "S3BucketEventsSetRequest",
+    "tentaflow_ws_handler_s3_bucket_events_set"
+);
+s3_handler_entry!("S3QuiesceRequest", "tentaflow_ws_handler_s3_quiesce");
+s3_handler_entry!("S3ResumeRequest", "tentaflow_ws_handler_s3_resume");
+s3_handler_entry!(
+    "S3LifecycleRunRequest",
+    "tentaflow_ws_handler_s3_lifecycle_run"
+);
+s3_handler_entry!(
+    "S3SpaceTemplateListRequest",
+    "tentaflow_ws_handler_s3_space_template_list"
+);
+s3_handler_entry!(
+    "S3SpaceCreateRequest",
+    "tentaflow_ws_handler_s3_space_create"
 );

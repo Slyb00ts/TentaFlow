@@ -1658,6 +1658,27 @@
                         <key>tentaflow_metrics_raw</key>
                     </master_item>
                 </item>
+                <item>
+                    <uuid>f570cce0ad3d40c7aae9962a208982e6</uuid>
+                    <name>S3 quota thresholds crossed</name>
+                    <type>DEPENDENT_ITEM</type>
+                    <key>tentaflow_s3_quota_alerts_total</key>
+                    <history>7d</history>
+                    <value_type>UNSIGNED</value_type>
+                    <preprocessing>
+                        <step>
+                            <type>PROMETHEUS_PATTERN</type>
+                            <parameters>
+                                <parameter>tentaflow_s3_quota_alerts_total</parameter>
+                                <parameter>value</parameter>
+                                <parameter/>
+                            </parameters>
+                        </step>
+                    </preprocessing>
+                    <master_item>
+                        <key>tentaflow_metrics_raw</key>
+                    </master_item>
+                </item>
             </items>
             <macros>
                 <macro>
