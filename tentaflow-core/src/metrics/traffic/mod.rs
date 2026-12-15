@@ -17,7 +17,7 @@ pub mod store;
 pub use query::{
     Totals, TrafficFilter, TrafficPoint, TrafficQuery, TrafficResult, TrafficRow, TrafficSource,
 };
-pub use recorder::{enabled, recorder, set_enabled, StatsCell, TrafficKind};
+pub use recorder::{enabled, recorder, set_enabled, SizeTally, StatsCell, TrafficKind};
 pub use settings::{StatsStorage, TrafficSettings};
 pub use store::StatsStore;
 
@@ -50,39 +50,94 @@ pub fn elapsed_us(since: std::time::Instant) -> u64 {
     u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Records one pull read (REST, addon) of `topic` by `group`. `payload_sizes`
-/// are the records it returned, `None` when it failed. A read that was willing
-/// to wait for data (`long_poll`) carries no duration: its time is mostly the
-/// wait, which says nothing about the work.
+/// Whether `group` is one an API key makes up for a single read (`k:<uid>.<name>`):
+/// there is no end to them, so none of them gets a key of its own.
+fn is_ephemeral_group(group: &str) -> bool {
+    group
+        .strip_prefix(crate::bus::API_KEY_GROUP_PREFIX)
+        .is_some_and(|rest| rest.contains('.'))
+}
+
+/// Records one pull read (REST, addon) of `topic` by `group`. `work_us` is the
+/// time the read took without the time it waited for data (see
+/// [`measure_pull`]); `None` when that cannot be told. `sizes` are the payloads
+/// of the records it returned, or the error that failed it.
+///
+/// A read gets a key of its own (`topic`, `group`) only when it found the
+/// topic and was let in: what names no topic (`topic` is `None`), a topic that
+/// does not exist, a caller who may not read it and a group an API key made up
+/// for the occasion are counted under `__other`, so nobody can fill the
+/// recorder with names of their own choosing.
 pub fn record_pull(
     instance_id: &str,
     org_id: &str,
-    topic: &str,
+    topic: Option<&str>,
     group: &str,
-    started: std::time::Instant,
-    long_poll: bool,
-    payload_sizes: Option<impl Iterator<Item = u64>>,
+    work_us: Option<u64>,
+    sizes: Result<impl Iterator<Item = u64>, &crate::bus::BusServiceError>,
 ) {
     if !enabled() {
         return;
     }
-    let cell = recorder().cell(
-        TrafficKind::Fetch,
-        instance_id,
-        org_id,
-        &subject(&[topic, group]),
+    use crate::bus::BusServiceError;
+    let unknown = matches!(
+        &sizes,
+        Err(BusServiceError::TopicNotFound { .. } | BusServiceError::PermissionDenied { .. })
     );
-    let dur_us = (!long_poll).then(|| elapsed_us(started));
-    match payload_sizes {
-        Some(sizes) => {
-            let (mut records, mut bytes) = (0u64, 0u64);
+    let cell = match topic {
+        Some(topic) if !unknown && !is_ephemeral_group(group) => recorder().cell(
+            TrafficKind::Fetch,
+            instance_id,
+            org_id,
+            &subject(&[topic, group]),
+        ),
+        _ => recorder().other_cell(TrafficKind::Fetch, instance_id, org_id),
+    };
+    match sizes {
+        Ok(sizes) => {
+            let (mut tally, mut records, mut bytes) = (SizeTally::new(), 0u64, 0u64);
             for size in sizes {
-                cell.record_size(size);
+                tally.add(size);
                 records += 1;
                 bytes += size;
             }
-            cell.record_call(records, bytes, dur_us, false);
+            cell.record_sizes(&tally);
+            cell.record_call(records, bytes, work_us, false);
         }
-        None => cell.record_call(0, 0, dur_us, true),
+        Err(_) => cell.record_call(0, 0, work_us, true),
     }
+}
+
+thread_local! {
+    /// What the pull read running on this thread has waited for data so far, and
+    /// whether part of its wait happened out of sight (on another node).
+    static PULL_WAIT: std::cell::Cell<(u64, bool)> = const { std::cell::Cell::new((0, false)) };
+}
+
+/// A read that polls for data calls this for every pause it makes.
+pub fn note_pull_wait(waited: std::time::Duration) {
+    let micros = u64::try_from(waited.as_micros()).unwrap_or(u64::MAX);
+    PULL_WAIT.with(|wait| {
+        let (sum, hidden) = wait.get();
+        wait.set((sum.saturating_add(micros), hidden));
+    });
+}
+
+/// A read that handed the waiting to another node calls this: its time has a
+/// wait in it that this node cannot measure.
+pub fn note_pull_wait_hidden() {
+    PULL_WAIT.with(|wait| wait.set((wait.get().0, true)));
+}
+
+/// Runs a pull read and returns how long it took without the time it waited
+/// for data to arrive: the work, which is what the statistics show. `None` when
+/// the read waited somewhere that was not seen. The read must run on this
+/// thread (`block_in_place`, not `spawn_blocking`).
+pub fn measure_pull<T>(read: impl FnOnce() -> T) -> (T, Option<u64>) {
+    PULL_WAIT.with(|wait| wait.set((0, false)));
+    let started = std::time::Instant::now();
+    let out = read();
+    let total = elapsed_us(started);
+    let (waited, hidden) = PULL_WAIT.with(|wait| wait.replace((0, false)));
+    (out, (!hidden).then(|| total.saturating_sub(waited)))
 }

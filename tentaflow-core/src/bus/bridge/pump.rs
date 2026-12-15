@@ -193,13 +193,13 @@ fn external_label(external: &serde_json::Value, destination: Option<&str>) -> St
 
 impl PumpEnv {
     /// The route's statistics cell for `kind` (`BridgeOut` or `BridgeIn`), keyed
-    /// `bridge_id/route_id`. Taken once per pump run.
+    /// by `bridge_id` and `route_id`. Taken once per pump run.
     pub fn traffic_cell(&self, kind: TrafficKind) -> Arc<StatsCell> {
         traffic::recorder().cell(
             kind,
             self.ctx.instance_id.as_str(),
             &self.ctx.org_id,
-            &format!("{}/{}", self.bridge_id, self.route.route_id),
+            &traffic::subject(&[&self.bridge_id, &self.route.route_id]),
         )
     }
 

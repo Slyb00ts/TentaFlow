@@ -22,8 +22,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::addon::app_db;
 
 use super::query::{
-    matches_key, series_width, Acc, Collector, TrafficFilter, TrafficQuery, TrafficResult,
-    TrafficSource, HOUR_MS, MINUTE_MS, MINUTE_RANGE_MS,
+    matches_key, series_width, Acc, Collector, TrafficQuery, TrafficResult, TrafficSource, HOUR_MS,
+    MINUTE_MS, MINUTE_RANGE_MS,
 };
 use super::recorder::{CellSample, StatsKey, TrafficKind};
 use super::settings::TrafficSettings;
@@ -548,6 +548,7 @@ fn delete_before(conn: &Connection, table: &str, cutoff_ms: i64) -> Result<usize
 
 #[cfg(test)]
 mod tests {
+    use super::super::query::TrafficFilter;
     use super::super::recorder::TrafficRecorder;
     use super::*;
 

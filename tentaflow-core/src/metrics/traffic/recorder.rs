@@ -3,20 +3,24 @@
 // One process-wide recorder holds a `StatsCell` of atomics per key. A hot path
 // takes its cell once (the publish path keeps it in the topic config cache) and
 // from then on a record is a handful of relaxed atomic adds: no hashing, no
-// allocation, no lock.
+// allocation, no lock. A call that carries many messages collects their sizes in
+// a local `SizeTally` and adds it once, only when the call succeeded.
 //
 // Readers never stop writers. `snapshot` loads, `drain` swaps every counter to
 // zero (the per-minute dump of the statistics store). A counter written between
 // two swaps of one cell lands in the next minute, which is accepted.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 
 use super::hist::{dur_bucket, size_bucket, DurHist, SizeHist, DUR_BUCKETS, SIZE_BUCKETS};
 
-/// Keys one node keeps; the rest of them is counted under [`OTHER_SUBJECT`].
+/// Keys one node keeps; the rest of them is counted under [`OTHER_SUBJECT`]. The
+/// publish keys of existing topics do not count against it (see
+/// [`TrafficRecorder::topic_cell`]).
 pub const MAX_KEYS: usize = 10_000;
 
 /// The subject that collects every key past [`MAX_KEYS`] (one per kind, org
@@ -45,17 +49,19 @@ pub fn set_enabled(on: bool) {
 pub enum TrafficKind {
     /// A publish accepted on this node; subject is the topic.
     Publish,
-    /// Records handed to a flow by a subscription; subject is `topic/group`.
+    /// Records handed to a flow by a subscription; subject is `topic`, `group`.
     Consume,
-    /// A pull read (REST, addon); subject is `topic/group`.
+    /// A pull read (REST, addon); subject is `topic`, `group`.
     Fetch,
-    /// A top-level flow run; subject is `flow_id/trigger`.
+    /// A flow run; subject is `flow_id`, `trigger`. A run started from a node of
+    /// another run has the trigger `nested`.
     Flow,
-    /// One step (node) of a flow run; subject is `flow_id/node_id`.
+    /// One step (node) of a flow run; subject is `flow_id`, `node_id` (the id in
+    /// the flow's definition, without the suffix of a repeated call).
     Step,
-    /// A batch a bridge sent out; subject is `bridge_id/route_id`.
+    /// A batch a bridge sent out; subject is `bridge_id`, `route_id`.
     BridgeOut,
-    /// A batch a bridge took in; subject is `bridge_id/route_id`.
+    /// A batch a bridge took in; subject is `bridge_id`, `route_id`.
     BridgeIn,
 }
 
@@ -152,19 +158,115 @@ fn thread_slot() -> usize {
     SLOT.with(|slot| *slot)
 }
 
+/// The sizes of the messages of one call, collected on the stack and added to
+/// the key's cell in one go (`StatsCell::record_sizes`), so a call that is
+/// refused part way leaves no trace in the size histogram and a big batch
+/// costs a few atomic adds instead of two per record.
+pub struct SizeTally {
+    counts: [u32; SIZE_BUCKETS],
+    max: u64,
+}
+
+impl Default for SizeTally {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SizeTally {
+    pub const fn new() -> Self {
+        Self {
+            counts: [0; SIZE_BUCKETS],
+            max: 0,
+        }
+    }
+
+    #[inline]
+    pub fn add(&mut self, bytes: u64) {
+        let slot = &mut self.counts[size_bucket(bytes)];
+        *slot = slot.saturating_add(1);
+        self.max = self.max.max(bytes);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::new();
+    }
+}
+
 /// The counters of one key. `calls` is every recorded call, `errors` those that
-/// failed. `records` and `bytes` count what the call carried. Duration samples
-/// are the sum of `dur_hist` (a call may have none: a long-poll read).
+/// failed. `records` and `bytes` count what the call was given (a publish:
+/// what the caller sent, accepted or not), while the size histogram holds the
+/// messages that were taken. Duration samples are the sum of `dur_hist` (a
+/// call may have none: a long-poll read).
 pub struct StatsCell {
     stripes: Box<[Stripe]>,
-    // What the 1 s rate ticker works from. `drain` zeroes `records` and `bytes`,
-    // so the ticker adds back what was drained to see a counter that only grows.
-    drained_records: AtomicU64,
-    drained_bytes: AtomicU64,
-    tick_records: AtomicU64,
-    tick_bytes: AtomicU64,
-    rate_records: AtomicU64,
-    rate_bytes: AtomicU64,
+    rate: RateWindow,
+}
+
+/// A one-second tumbling window of what a topic's leader appended: the source of
+/// the topic's records per second (`StatsCell::rates`). It is the leader's
+/// count, taken when the records are written, whoever accepted the call, and it
+/// runs whether or not the statistics are recording. Lock-free; a roll that
+/// races an add may put a record in either window, which a rate does not mind.
+#[repr(align(128))]
+struct RateWindow {
+    window_start_ms: AtomicI64,
+    msgs: AtomicU64,
+    bytes: AtomicU64,
+    last_msgs: AtomicU64,
+    last_bytes: AtomicU64,
+}
+
+impl RateWindow {
+    fn new() -> Self {
+        Self {
+            window_start_ms: AtomicI64::new(0),
+            msgs: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            last_msgs: AtomicU64::new(0),
+            last_bytes: AtomicU64::new(0),
+        }
+    }
+
+    /// Rolls the window forward once per call that finds it over, however many
+    /// whole seconds passed: a topic that went quiet shows the real count of its
+    /// last window once, not a synthetic zero window for every second nobody
+    /// published.
+    fn record(&self, now_ms: i64, msgs: u64, bytes: u64) {
+        let start = self.window_start_ms.load(Ordering::Relaxed);
+        if now_ms - start >= 1000
+            && self
+                .window_start_ms
+                .compare_exchange(start, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            self.last_msgs
+                .store(self.msgs.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+            self.last_bytes
+                .store(self.bytes.swap(0, Ordering::Relaxed), Ordering::Relaxed);
+        }
+        self.msgs.fetch_add(msgs, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Within the open window the previous window's rate (the current one is not
+    /// over); once a whole window has passed without a record, the topic is idle.
+    fn rates(&self, now_ms: i64) -> (u64, u64) {
+        let elapsed = now_ms - self.window_start_ms.load(Ordering::Relaxed);
+        if elapsed < 1000 {
+            (
+                self.last_msgs.load(Ordering::Relaxed),
+                self.last_bytes.load(Ordering::Relaxed),
+            )
+        } else if elapsed < 2000 {
+            (
+                self.msgs.load(Ordering::Relaxed),
+                self.bytes.load(Ordering::Relaxed),
+            )
+        } else {
+            (0, 0)
+        }
+    }
 }
 
 /// A copy of one cell's counters.
@@ -183,8 +285,8 @@ pub struct CellSample {
 
 impl CellSample {
     fn is_empty(&self) -> bool {
-        // The histograms count too: a drain between `record_size` and the
-        // `record_call` of a publish that waits for acks sees sizes only, and
+        // The histograms count too: a drain between `record_sizes` and the
+        // `record_call` of a call that is still running sees sizes only, and
         // must not throw them away.
         self.calls == 0
             && self.errors == 0
@@ -201,13 +303,18 @@ impl StatsCell {
         debug_assert!(stripes.is_power_of_two());
         Self {
             stripes: (0..stripes).map(|_| Stripe::new()).collect(),
-            drained_records: AtomicU64::new(0),
-            drained_bytes: AtomicU64::new(0),
-            tick_records: AtomicU64::new(0),
-            tick_bytes: AtomicU64::new(0),
-            rate_records: AtomicU64::new(0),
-            rate_bytes: AtomicU64::new(0),
+            rate: RateWindow::new(),
         }
+    }
+
+    /// Counts records the topic's leader appended into its rate window.
+    pub fn record_rate(&self, now_ms: i64, msgs: u64, bytes: u64) {
+        self.rate.record(now_ms, msgs, bytes);
+    }
+
+    /// `(records per second, bytes per second)` of what the leader appended.
+    pub fn rates(&self, now_ms: i64) -> (u64, u64) {
+        self.rate.rates(now_ms)
     }
 
     #[inline]
@@ -244,12 +351,17 @@ impl StatsCell {
         stripe.size_hist[size_bucket(bytes)].fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Records per second and bytes per second as of the last tick.
-    pub fn rates(&self) -> (u64, u64) {
-        (
-            self.rate_records.load(Ordering::Relaxed),
-            self.rate_bytes.load(Ordering::Relaxed),
-        )
+    /// Adds the sizes a call collected.
+    pub fn record_sizes(&self, tally: &SizeTally) {
+        let stripe = self.stripe();
+        for (bucket, count) in tally.counts.iter().enumerate() {
+            if *count > 0 {
+                stripe.size_hist[bucket].fetch_add(u64::from(*count), Ordering::Relaxed);
+            }
+        }
+        if tally.max > 0 {
+            stripe.size_max.fetch_max(tally.max, Ordering::Relaxed);
+        }
     }
 
     fn peek(&self) -> CellSample {
@@ -257,23 +369,17 @@ impl StatsCell {
     }
 
     fn take(&self) -> CellSample {
-        let sample = self.read(true);
-        self.drained_records
-            .fetch_add(sample.records, Ordering::Relaxed);
-        self.drained_bytes
-            .fetch_add(sample.bytes, Ordering::Relaxed);
-        sample
+        self.read(true)
     }
 
     fn read(&self, reset: bool) -> CellSample {
-        let wide = |c: &AtomicU64| {
+        let load = |c: &AtomicU64| {
             if reset {
                 c.swap(0, Ordering::Relaxed)
             } else {
                 c.load(Ordering::Relaxed)
             }
         };
-        let narrow = wide;
         let mut sample = CellSample {
             calls: 0,
             records: 0,
@@ -286,67 +392,54 @@ impl StatsCell {
             dur_hist: DurHist::new(),
         };
         for stripe in self.stripes.iter() {
-            sample.calls += wide(&stripe.calls);
-            sample.records += wide(&stripe.records);
-            sample.errors += wide(&stripe.errors);
-            sample.bytes += wide(&stripe.bytes);
-            sample.size_max = sample.size_max.max(wide(&stripe.size_max));
-            sample.dur_sum_us += wide(&stripe.dur_sum_us);
-            sample.dur_max_us = sample.dur_max_us.max(wide(&stripe.dur_max_us));
+            sample.calls += load(&stripe.calls);
+            sample.records += load(&stripe.records);
+            sample.errors += load(&stripe.errors);
+            sample.bytes += load(&stripe.bytes);
+            sample.size_max = sample.size_max.max(load(&stripe.size_max));
+            sample.dur_sum_us += load(&stripe.dur_sum_us);
+            sample.dur_max_us = sample.dur_max_us.max(load(&stripe.dur_max_us));
             for (bucket, counter) in stripe.dur_hist.iter().enumerate() {
-                sample.dur_hist.add_count(bucket, narrow(counter));
+                sample.dur_hist.add_count(bucket, load(counter));
             }
             for (bucket, counter) in stripe.size_hist.iter().enumerate() {
-                sample.size_hist.add_count(bucket, narrow(counter));
+                sample.size_hist.add_count(bucket, load(counter));
             }
         }
         sample
-    }
-
-    fn tick(&self, elapsed_ms: u64) {
-        let (mut live_records, mut live_bytes) = (0, 0);
-        for stripe in self.stripes.iter() {
-            live_records += stripe.records.load(Ordering::Relaxed);
-            live_bytes += stripe.bytes.load(Ordering::Relaxed);
-        }
-        let records = self.drained_records.load(Ordering::Relaxed) + live_records;
-        let bytes = self.drained_bytes.load(Ordering::Relaxed) + live_bytes;
-        // A drain between the loads above can make the sum dip for one tick;
-        // the next tick then sees the difference twice over.
-        let delta_records =
-            records.saturating_sub(self.tick_records.swap(records, Ordering::Relaxed));
-        let delta_bytes = bytes.saturating_sub(self.tick_bytes.swap(bytes, Ordering::Relaxed));
-        let per_sec = |delta: u64| delta.saturating_mul(1000) / elapsed_ms.max(1);
-        self.rate_records
-            .store(per_sec(delta_records), Ordering::Relaxed);
-        self.rate_bytes
-            .store(per_sec(delta_bytes), Ordering::Relaxed);
     }
 }
 
 pub struct TrafficRecorder {
     cells: DashMap<StatsKey, Arc<StatsCell>>,
+    /// How many keys `cells` holds, kept next to it so the limit is checked
+    /// without walking the map.
+    keys: AtomicUsize,
+    /// How many times a group of keys (a kind of an org of an instance) began to
+    /// spill into its `__other` key.
     overflowed: AtomicU64,
 }
 
 /// The recorder of this process.
 pub fn recorder() -> &'static TrafficRecorder {
     static RECORDER: OnceLock<TrafficRecorder> = OnceLock::new();
-    RECORDER.get_or_init(|| TrafficRecorder {
-        cells: DashMap::new(),
-        overflowed: AtomicU64::new(0),
-    })
+    RECORDER.get_or_init(TrafficRecorder::new)
 }
 
 impl TrafficRecorder {
+    fn new() -> Self {
+        Self {
+            cells: DashMap::new(),
+            keys: AtomicUsize::new(0),
+            overflowed: AtomicU64::new(0),
+        }
+    }
+
     /// A recorder of its own, so a test is not disturbed by (and does not
     /// disturb) whatever else records into the process-wide one.
     #[cfg(test)]
     pub(super) fn standalone() -> Self {
-        Self {
-            cells: DashMap::new(),
-            overflowed: AtomicU64::new(0),
-        }
+        Self::new()
     }
 
     /// The cell of a key, created on first use. Past [`MAX_KEYS`] a new key gets
@@ -370,58 +463,116 @@ impl TrafficRecorder {
         if let Some(found) = self.cells.get(&key) {
             return found.clone();
         }
-        if self.cells.len() >= MAX_KEYS {
-            let total = self.overflowed.fetch_add(1, Ordering::Relaxed) + 1;
-            if total == 1 || total % 10_000 == 0 {
-                tracing::warn!(
-                    limit = MAX_KEYS,
-                    overflowed = total,
-                    "traffic statistics: too many distinct keys, counting the rest under '{OTHER_SUBJECT}'"
-                );
-            }
-            let other = StatsKey {
-                subject: OTHER_SUBJECT.to_string(),
-                ..key
-            };
-            return self.new_cell(other);
+        match self.insert(key, true) {
+            Ok((cell, _)) => cell,
+            Err(key) => self.overflow_cell(key),
         }
-        self.new_cell(key)
     }
 
-    fn new_cell(&self, key: StatsKey) -> Arc<StatsCell> {
-        let stripes = key.kind.stripes();
-        self.cells
-            .entry(key)
-            .or_insert_with(|| Arc::new(StatsCell::new(stripes)))
-            .clone()
-    }
-
-    /// Keys that were refused a cell of their own since start.
-    pub fn overflowed_total(&self) -> u64 {
-        self.overflowed.load(Ordering::Relaxed)
-    }
-
-    /// `(records per second, bytes per second)` of a publish key as of the last
-    /// [`Self::tick_rates`]; zero for a key nobody published to.
-    pub fn publish_rates(&self, instance_id: &str, org_id: &str, topic: &str) -> (u64, u64) {
+    /// The cell of an existing topic's publish key. Unlike [`Self::cell`] it is
+    /// not held to [`MAX_KEYS`]: the number of topics is bounded by the
+    /// configuration, and a topic must never show `0 msg/s` or share a key with
+    /// others because other subjects used the room first. Call it only for a
+    /// topic that exists.
+    pub fn topic_cell(&self, instance_id: &str, org_id: &str, topic: &str) -> Arc<StatsCell> {
         let key = StatsKey {
             kind: TrafficKind::Publish,
             org_id: org_id.to_string(),
             instance_id: instance_id.to_string(),
             subject: topic.to_string(),
         };
-        self.cells.get(&key).map_or((0, 0), |cell| cell.rates())
+        if let Some(found) = self.cells.get(&key) {
+            return found.clone();
+        }
+        match self.insert(key, false) {
+            Ok((cell, _)) => cell,
+            Err(_) => unreachable!("an uncapped insert is never refused"),
+        }
     }
 
-    /// Turns the growth of every publish counter of `instance_id` since the last
-    /// call into a per-second rate. `elapsed_ms` is the time since that call.
-    pub fn tick_rates(&self, instance_id: &str, elapsed_ms: u64) {
-        for entry in self.cells.iter() {
-            let key = entry.key();
-            if key.kind == TrafficKind::Publish && key.instance_id == instance_id {
-                entry.value().tick(elapsed_ms);
+    /// The `__other` cell of a kind: where what has no key of its own is
+    /// counted (a pull read that was refused, a flood past [`MAX_KEYS`]).
+    pub fn other_cell(&self, kind: TrafficKind, instance_id: &str, org_id: &str) -> Arc<StatsCell> {
+        self.overflow_cell(StatsKey {
+            kind,
+            org_id: org_id.to_string(),
+            instance_id: instance_id.to_string(),
+            subject: OTHER_SUBJECT.to_string(),
+        })
+    }
+
+    /// Inserts `key` (when `capped`, unless the node already holds
+    /// [`MAX_KEYS`]); the flag says whether this call created the cell. A
+    /// refused key is handed back.
+    fn insert(&self, key: StatsKey, capped: bool) -> Result<(Arc<StatsCell>, bool), StatsKey> {
+        let stripes = key.kind.stripes();
+        match self.cells.entry(key) {
+            Entry::Occupied(found) => Ok((found.get().clone(), false)),
+            Entry::Vacant(slot) => {
+                let held = self.keys.fetch_add(1, Ordering::Relaxed);
+                if capped && held >= MAX_KEYS {
+                    self.keys.fetch_sub(1, Ordering::Relaxed);
+                    return Err(slot.into_key());
+                }
+                let cell = Arc::new(StatsCell::new(stripes));
+                slot.insert(cell.clone());
+                Ok((cell, true))
             }
         }
+    }
+
+    /// The `__other` cell of `key`'s kind, org and instance. It is looked up
+    /// first: once it exists a flood costs one read lookup per call and no scan
+    /// of the map.
+    fn overflow_cell(&self, key: StatsKey) -> Arc<StatsCell> {
+        let other = StatsKey {
+            subject: OTHER_SUBJECT.to_string(),
+            ..key
+        };
+        if let Some(found) = self.cells.get(&other) {
+            return found.clone();
+        }
+        let kind = other.kind;
+        match self.insert(other, false) {
+            Ok((cell, created)) => {
+                if created {
+                    let total = self.overflowed.fetch_add(1, Ordering::Relaxed) + 1;
+                    tracing::warn!(
+                        limit = MAX_KEYS,
+                        kind = kind.as_str(),
+                        overflowed = total,
+                        "traffic statistics: too many distinct keys, counting the rest under '{OTHER_SUBJECT}'"
+                    );
+                }
+                cell
+            }
+            Err(_) => unreachable!("an uncapped insert is never refused"),
+        }
+    }
+
+    /// `(records per second, bytes per second)` the leader of `topic` appended,
+    /// as of `now_ms`; zero for a topic nobody has published to.
+    pub fn publish_rates(
+        &self,
+        instance_id: &str,
+        org_id: &str,
+        topic: &str,
+        now_ms: i64,
+    ) -> (u64, u64) {
+        let key = StatsKey {
+            kind: TrafficKind::Publish,
+            org_id: org_id.to_string(),
+            instance_id: instance_id.to_string(),
+            subject: topic.to_string(),
+        };
+        self.cells
+            .get(&key)
+            .map_or((0, 0), |cell| cell.rates(now_ms))
+    }
+
+    /// How many times a group of keys began to spill into its `__other` key.
+    pub fn overflowed_total(&self) -> u64 {
+        self.overflowed.load(Ordering::Relaxed)
     }
 
     /// The current counters of every key that has seen a call, without
@@ -439,20 +590,37 @@ impl TrafficRecorder {
     /// holds a handle to them, so an idle key costs nothing.
     pub fn drain(&self) -> Vec<(StatsKey, CellSample)> {
         let mut out = Vec::new();
+        let mut dropped = 0;
         self.cells.retain(|key, cell| {
             let sample = cell.take();
             let idle = sample.is_empty();
             if !idle {
                 out.push((key.clone(), sample));
             }
-            !(idle && Arc::strong_count(cell) == 1)
+            let keep = !(idle && Arc::strong_count(cell) == 1);
+            if !keep {
+                dropped += 1;
+            }
+            keep
         });
+        self.keys.fetch_sub(dropped, Ordering::Relaxed);
         out
     }
 
-    /// Forgets every key of one org of one instance (the org was purged).
+    /// Forgets every key of one org: those of one instance, and the flows and
+    /// their steps, which belong to no instance (they are counted under an
+    /// empty one). Called when the org is purged.
     pub fn remove_org(&self, instance_id: &str, org_id: &str) {
-        self.cells
-            .retain(|key, _| !(key.instance_id == instance_id && key.org_id == org_id));
+        let mut dropped = 0;
+        self.cells.retain(|key, _| {
+            let gone = key.org_id == org_id
+                && (key.instance_id == instance_id
+                    || matches!(key.kind, TrafficKind::Flow | TrafficKind::Step));
+            if gone {
+                dropped += 1;
+            }
+            !gone
+        });
+        self.keys.fetch_sub(dropped, Ordering::Relaxed);
     }
 }

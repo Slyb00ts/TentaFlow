@@ -17,7 +17,7 @@ use tracing::warn;
 use crate::db::DbPool;
 
 use super::query::{TrafficQuery, TrafficResult, MINUTE_MS};
-use super::recorder::{recorder, CellSample, StatsKey};
+use super::recorder::{recorder, set_enabled, CellSample, StatsKey};
 use super::settings::TrafficSettings;
 use super::store::{now_ms, StatsStore, FILE_NAME};
 
@@ -52,6 +52,7 @@ struct Dumper {
 impl Dumper {
     /// One round. `bucket_ms` is the minute the drained counters belong to.
     fn round(&mut self, bucket_ms: i64, now_ms: i64) {
+        apply_enabled(&self.pool);
         self.store.set_settings(TrafficSettings::load(&self.pool));
         let drained = recorder().drain();
         if !drained.is_empty() {
@@ -74,6 +75,16 @@ impl Dumper {
         if let Err(e) = self.store.maintain(now_ms) {
             warn!(error = %e, "traffic statistics: maintenance failed");
         }
+    }
+}
+
+/// Sets the process-wide recording switch from the `stats.enabled` setting. Read
+/// by the dump loop, not by a bus instance, so it holds on every node whether or
+/// not it runs TentaBus; a switch changed in the console takes effect by the
+/// next minute boundary.
+fn apply_enabled(pool: &DbPool) {
+    if let Some(on) = TrafficSettings::load_enabled(pool) {
+        set_enabled(on);
     }
 }
 
@@ -101,6 +112,8 @@ fn spawn_at(
     node_id: String,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
+    // The switch is in force from the start, not from the first minute boundary.
+    apply_enabled(&pool);
     let store = Arc::new(StatsStore::new(path, node_id));
     let _ = STORE.set(store.clone());
     let dumper = Arc::new(parking_lot::Mutex::new(Dumper {

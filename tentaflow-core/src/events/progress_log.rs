@@ -379,6 +379,13 @@ fn row(
     }
 }
 
+/// The statistics key of a step: its node id in the flow's definition. A node
+/// that runs more than once, or per fragment, reports `<node>/<kind>#<n>` with
+/// a counter of the call, and every call would be a key of its own.
+fn step_key(node_id: &str) -> &str {
+    node_id.split_once('#').map_or(node_id, |(node, _)| node)
+}
+
 impl ScopeState {
     /// Clears per-run memory when the scope moves on to a different run. A
     /// session scope carries one run after another, and a node id from the
@@ -405,11 +412,12 @@ impl ScopeState {
     /// Counts one finished step (flow node) in the traffic statistics, under
     /// (flow, node id). The size is what the node reported it received and
     /// returned, so a node that reports no content has none; a run that is not
-    /// a flow (a direct capability call) has no key and is not counted. Taken
+    /// a flow (a direct capability call) has no key and is not counted. A step
+    /// the executor skipped did not run and is not counted either. Taken
     /// before `push_step_io`, which drops the content of a bus run.
-    fn note_step(&mut self, provenance: &RunProvenance, node_id: &str, at_ms: i64, failed: bool) {
+    fn note_step(&mut self, provenance: &RunProvenance, node_id: &str, at_ms: i64, status: &str) {
         let started = self.step_started_ms.remove(node_id);
-        if !traffic::enabled() {
+        if status == "skipped" || !traffic::enabled() {
             return;
         }
         let Some(flow_id) = provenance.descriptor.flow_id.as_deref() else {
@@ -422,7 +430,7 @@ impl ScopeState {
                 .org_id
                 .as_deref()
                 .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
-            &traffic::subject(&[flow_id, node_id]),
+            &traffic::subject(&[flow_id, step_key(node_id)]),
         );
         let reported = self.pending_io.get(node_id).map(|(input, output)| {
             let side = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
@@ -433,7 +441,7 @@ impl ScopeState {
         }
         let dur_us =
             started.map(|started| u64::try_from(at_ms.saturating_sub(started)).unwrap_or(0) * 1000);
-        cell.record_call(0, reported.unwrap_or(0), dur_us, failed);
+        cell.record_call(0, reported.unwrap_or(0), dur_us, status == "error");
     }
 
     /// Writes the content reported for `node_id`, if any, as a `step_io` row.
@@ -554,7 +562,7 @@ impl ScopeState {
                 ));
             }
             ProgressEvent::NodeFinished { node_id, status } => {
-                self.note_step(provenance, &node_id, at_ms, status == "error");
+                self.note_step(provenance, &node_id, at_ms, &status);
                 let step = self.node_types.get(&node_id).cloned().unwrap_or_default();
                 let streamed = self.streaming_nodes.remove(&node_id);
                 // A failed node closes as `error`, not as `step_end`: §2.3 has a
@@ -936,51 +944,44 @@ mod tests {
         }
     }
 
-    /// A run of two steps leaves one statistics key per step of its flow, each
-    /// with its own count, error and reported size.
+    /// The id a node reports carries the counter of its call (`blk/ner#3.1`):
+    /// the calls of one node are one key, not one key per call, and a step the
+    /// executor skipped did not run, so it is no call at all.
     #[tokio::test]
-    async fn each_step_of_a_flow_is_counted_under_its_own_key() {
+    async fn steps_are_counted_per_node_of_the_flow_and_a_skipped_one_not_at_all() {
         let h = Harness::start("run-steps");
-        h.emit(ProgressEvent::NodeStarted {
-            node_id: "step-a".into(),
-            node_type: "llm".into(),
-        });
-        h.emit(ProgressEvent::NodeIo {
-            node_id: "step-a".into(),
-            input: Some("12345".into()),
-            output: Some("678".into()),
-        });
-        h.emit(ProgressEvent::NodeFinished {
-            node_id: "step-a".into(),
-            status: "ok".into(),
-        });
-        h.emit(ProgressEvent::NodeStarted {
-            node_id: "step-b".into(),
-            node_type: "http".into(),
-        });
-        h.emit(ProgressEvent::NodeFinished {
-            node_id: "step-b".into(),
-            status: "error".into(),
-        });
-        h.rows("run-steps", 6).await;
+        for (node, status) in [
+            ("blk/ner#0.0", "ok"),
+            ("blk/ner#1.0", "error"),
+            ("never-ran", "skipped"),
+        ] {
+            h.emit(ProgressEvent::NodeStarted {
+                node_id: node.into(),
+                node_type: "llm".into(),
+            });
+            h.emit(ProgressEvent::NodeFinished {
+                node_id: node.into(),
+                status: status.into(),
+            });
+        }
+        h.rows("run-steps", 7).await;
 
-        let mut steps: Vec<_> = traffic::recorder()
+        // The recorder is the process's: other tests of this module leave keys
+        // of the same flow in it, so only this test's node ids are looked at.
+        let ours: Vec<_> = traffic::recorder()
             .snapshot()
             .into_iter()
             .filter(|(key, _)| {
                 key.kind == TrafficKind::Step
                     && key.org_id == "org-3"
-                    && key.subject.starts_with("flow-42\u{1f}step-")
+                    && (key.subject.contains("blk/") || key.subject.contains("never-ran"))
             })
             .collect();
-        steps.sort_by(|a, b| a.0.subject.cmp(&b.0.subject));
-        assert_eq!(steps.len(), 2);
-        let (a, b) = (&steps[0].1, &steps[1].1);
-        assert_eq!(steps[0].0.subject, "flow-42\u{1f}step-a");
-        assert_eq!((a.calls, a.errors, a.bytes, a.size_hist.total()), (1, 0, 8, 1));
-        assert_eq!(steps[1].0.subject, "flow-42\u{1f}step-b");
-        assert_eq!((b.calls, b.errors, b.bytes, b.size_hist.total()), (1, 1, 0, 0));
-        assert_eq!((a.dur_hist.total(), b.dur_hist.total()), (1, 1));
+        assert_eq!(ours.len(), 1, "{ours:?}");
+        assert_eq!(ours[0].0.subject, "flow-42\u{1f}blk/ner");
+        let sample = &ours[0].1;
+        assert_eq!((sample.calls, sample.errors), (2, 1));
+        assert_eq!(sample.dur_hist.total(), 2);
     }
 
     /// A second run under the SAME session scope is stored under its own run id,

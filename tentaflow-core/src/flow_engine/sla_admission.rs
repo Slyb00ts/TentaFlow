@@ -374,13 +374,32 @@ impl SlaAdmission {
     }
 
     /// Moves the admission into the stream of `exec`. A run with nothing to
-    /// hold, no timeout and no statistics to keep is returned untouched. A stream that outlives the
-    /// policy's timeout, or is dropped while still running, cancels the run's
-    /// own token so the producer stops instead of working for nobody and the
-    /// slot is never freed under it.
-    pub(crate) fn attach(self, exec: StreamingExecution) -> StreamingExecution {
-        if !self.permit.is_tracked() && self.policy.is_none() && self.meter.is_none() {
-            return exec;
+    /// hold and no timeout is returned as it is, whether or not its statistics
+    /// are recording: the statistics never change what a stream does. A stream
+    /// that outlives the policy's timeout, or is dropped while still running,
+    /// cancels the run's own token so the producer stops instead of working for
+    /// nobody and the slot is never freed under it.
+    pub(crate) fn attach(mut self, exec: StreamingExecution) -> StreamingExecution {
+        if !self.permit.is_tracked() && self.policy.is_none() {
+            let Some(meter) = self.meter.take() else {
+                return exec;
+            };
+            // Only the count stays with the stream; the admission is dropped
+            // here as it is without statistics.
+            let StreamingExecution {
+                stream,
+                outcome,
+                producer_input,
+            } = exec;
+            return StreamingExecution {
+                stream: Box::pin(MeteredStream {
+                    inner: stream,
+                    meter: Some(meter),
+                    failed: false,
+                }),
+                outcome,
+                producer_input,
+            };
         }
         let StreamingExecution {
             stream,
@@ -511,5 +530,61 @@ impl Drop for GuardedStream {
         } else {
             admission.finish_cancelled();
         }
+    }
+}
+
+/// A stream of a run nothing holds (no slot, no timeout) whose statistics are
+/// recording: it counts the run when the stream ends or is dropped, and does
+/// nothing else, so it behaves as the bare stream does.
+struct MeteredStream {
+    inner: BoxStream<'static, DeltaResult>,
+    meter: Option<FlowMeter>,
+    failed: bool,
+}
+
+impl MeteredStream {
+    fn end(&mut self) {
+        if let Some(meter) = self.meter.take() {
+            meter.record(self.failed);
+        }
+    }
+}
+
+impl Stream for MeteredStream {
+    type Item = DeltaResult;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        match this.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(delta))) => {
+                this.failed |= delta_failed(&delta);
+                Poll::Ready(Some(Ok(delta)))
+            }
+            Poll::Ready(Some(Err(error))) => {
+                this.failed = true;
+                Poll::Ready(Some(Err(error)))
+            }
+            Poll::Ready(None) => {
+                this.end();
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Drop for MeteredStream {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Whether a chunk reports that the run failed.
+fn delta_failed(delta: &EnvelopeDelta) -> bool {
+    match delta {
+        EnvelopeDelta::Llm(chunk) => {
+            chunk.error.is_some() || chunk.finish_reason == Some(FinishReason::Error)
+        }
+        EnvelopeDelta::Audio(chunk) => chunk.finish_reason == Some(FinishReason::Error),
     }
 }

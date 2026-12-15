@@ -773,7 +773,13 @@ async fn send_prepared(
                 std::time::Instant::now(),
                 messages
                     .iter()
-                    .map(|m| m.payload.len() as u64)
+                    // A journal row of metadata only carries no payload, but
+                    // the size it describes is the record's.
+                    .map(|m| {
+                        m.record
+                            .as_ref()
+                            .map_or(m.payload.len() as u64, |meta| u64::from(meta.size_bytes))
+                    })
                     .collect::<Vec<_>>(),
                 indices.clone(),
             )
@@ -825,17 +831,19 @@ async fn send_prepared(
                 }
             }
         }
-        if let Some((started, sizes, sent)) = metered {
-            let (mut records, mut bytes, mut failed) = (0u64, 0u64, false);
-            for (size, &i) in sizes.iter().zip(&sent) {
+        if let Some((started, lens, sent)) = metered {
+            let (mut sizes, mut records, mut bytes, mut failed) =
+                (traffic::SizeTally::new(), 0u64, 0u64, false);
+            for (size, &i) in lens.iter().zip(&sent) {
                 if matches!(fates[i], Some(Fate::Delivered)) {
-                    traffic_cell.record_size(*size);
+                    sizes.add(*size);
                     records += 1;
                     bytes += size;
                 } else {
                     failed = true;
                 }
             }
+            traffic_cell.record_sizes(&sizes);
             traffic_cell.record_call(records, bytes, Some(traffic::elapsed_us(started)), failed);
         }
     }

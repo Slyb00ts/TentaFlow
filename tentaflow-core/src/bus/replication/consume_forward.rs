@@ -457,7 +457,9 @@ impl BusService {
             if !collected.is_empty() || std::time::Instant::now() >= deadline {
                 return Ok(collected);
             }
+            let paused = std::time::Instant::now();
             std::thread::sleep(Duration::from_millis(50));
+            crate::metrics::traffic::note_pull_wait(paused.elapsed());
         }
     }
 
@@ -573,6 +575,10 @@ impl BusService {
             leader_node_id: Some(leader.to_string()),
             leader_epoch: epoch,
         };
+        if max_wait_ms > 0 {
+            // The leader waits for data on its own, out of this node's sight.
+            crate::metrics::traffic::note_pull_wait_hidden();
+        }
         let sender_cfg = self.topic_config(&ctx.org_id, topic)?;
         let request = ConsumeForward {
             instance_id: ctx.instance_id.as_str().to_string(),

@@ -128,7 +128,7 @@ use crate::auth::actor::ActorKind;
 use crate::db::DbPool;
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::expr;
-use crate::metrics::traffic::{self, StatsCell, TrafficKind};
+use crate::metrics::traffic::{self, StatsCell};
 use instance::BusInstanceId;
 use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
 use replication::frames::{
@@ -177,7 +177,7 @@ fn instances() -> &'static DashMap<BusInstanceId, Arc<BusService>> {
 /// construct-then-insert sequence in `init_instance`, so two concurrent
 /// callers for the SAME instance id can never both pass the "not yet in the
 /// registry" check, both open a second `fjall::Database` over the identical
-/// on-disk directory, and both spawn a duplicate audit-flush/traffic-ticker
+/// on-disk directory, and both spawn a duplicate audit-flush
 /// timer for the loser's now-orphaned `BusService` (reachable in W6: the
 /// boot pass over enabled instances and `reconcile_synced_addon` can both
 /// fire for the same instance). A single process-wide lock rather than a
@@ -205,7 +205,6 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
         spawn_background_sweeper(Arc::clone(&service), interval);
     }
     spawn_audit_flush_timer(Arc::clone(&service));
-    spawn_traffic_ticker(Arc::clone(&service));
     spawn_lag_history_sampler(Arc::clone(&service));
     *BUS_SERVICE.write() = Some(service.clone());
     Ok(service)
@@ -1434,12 +1433,6 @@ pub const MAX_GROUPS_EXCEEDED_PREFIX: &str = "bus.max_groups_exceeded";
 /// present, `autocreate_default_for` decides.
 pub const AUTOCREATE_SETTING_KEY: &str = "bus.autocreate";
 
-/// Node-wide `settings` key that switches the recording of traffic statistics
-/// (`metrics::traffic`) on or off, read once a second by the instance's ticker.
-/// On when absent. Spelled like `bus.autocreate` (`on`/`off`, `1`/`0`,
-/// `true`/`false`).
-pub const STATS_ENABLED_SETTING_KEY: &str = "stats.enabled";
-
 /// The org-scoped `settings` key for `org_id` - see `AUTOCREATE_SETTING_KEY`.
 fn autocreate_setting_key(org_id: &str) -> String {
     format!("{AUTOCREATE_SETTING_KEY}:{org_id}")
@@ -2468,7 +2461,9 @@ pub enum JournalRead {
     Metadata,
     /// The payload as the read rule of the key shows it (hidden, masked or
     /// hashed fields). The read is refused when the key has no rule on the
-    /// topic: content is never journaled unprojected.
+    /// topic: content is never journaled unprojected. The headers that are not
+    /// `tf.*` are cut off as in the metadata mode (a rule covers the payload
+    /// only).
     Content,
 }
 
@@ -3189,15 +3184,91 @@ pub struct PartitionStats {
     pub segments: u32,
 }
 
-/// What `publish_routed_body` tells `publish_routed` about the call it ran, for
-/// the traffic statistics: whether to count at all, the topic's cell once it is
-/// known, and the size of what the call carried.
-#[derive(Default)]
+/// How a call of `publish` is counted in the traffic statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counting {
+    /// As its source decides (`PublishSource::counts_call`): a call this node
+    /// accepted from its caller.
+    BySource,
+    /// Whatever the source: a call of an operator that is no forwarded half
+    /// (`dlq_retry`).
+    Always,
+    /// Not at all: a write inside a walk that is counted once as a whole
+    /// (`publish_each_quarantining`).
+    Never,
+    /// Unless the topic refused the records themselves: the run of a lane that
+    /// the caller walks record by record afterwards, and counts there.
+    UnlessRefused,
+}
+
+/// What a call of `publish` collects for the traffic statistics: the topic's
+/// cell once it is known, what the caller sent, and the sizes of it, which are
+/// added to the cell only when the call is taken (a refused call leaves no
+/// trace in the size histogram). One meter covers the whole call, including its
+/// retry after a leader transfer.
 struct PublishMeter {
     counting: bool,
+    skip_refusals: bool,
+    started: Option<Instant>,
     cell: Option<Arc<StatsCell>>,
     records: u64,
     bytes: u64,
+    sizes: traffic::SizeTally,
+}
+
+impl PublishMeter {
+    fn start(mode: Counting, source: PublishSource<'_>) -> Self {
+        let counts = match mode {
+            Counting::BySource => source.counts_call(),
+            Counting::Always | Counting::UnlessRefused => true,
+            Counting::Never => false,
+        };
+        let counting = counts && traffic::enabled();
+        Self {
+            counting,
+            skip_refusals: mode == Counting::UnlessRefused,
+            started: counting.then(Instant::now),
+            cell: None,
+            records: 0,
+            bytes: 0,
+            sizes: traffic::SizeTally::new(),
+        }
+    }
+
+    /// What one attempt of the call carries, as the caller sent it.
+    fn note_batch(&mut self, records: &[PublishRecord]) {
+        if !self.counting {
+            return;
+        }
+        self.sizes.clear();
+        self.bytes = 0;
+        for r in records {
+            let len = r.payload.len() as u64;
+            self.sizes.add(len);
+            self.bytes += len;
+        }
+        self.records = records.len() as u64;
+    }
+
+    /// Ends the call: one call, the records and bytes the caller sent, failed
+    /// when the call was refused or when records of it were diverted to the
+    /// dead-letter topic. A call refused before its topic was known has no key
+    /// and is not counted.
+    fn finish(self, result: &Result<PublishResult, BusServiceError>) {
+        let (Some(started), Some(cell)) = (self.started, self.cell) else {
+            return;
+        };
+        let dur_us = traffic::elapsed_us(started);
+        match result {
+            Ok(done) => {
+                cell.record_sizes(&self.sizes);
+                let diverted = done.schema_rejected > 0 || done.schema_dropped > 0;
+                cell.record_call(self.records, self.bytes, Some(dur_us), diverted);
+            }
+            Err(e) if self.skip_refusals && is_record_refusal(e) => {}
+            Err(_) => cell.record_call(self.records, self.bytes, Some(dur_us), true),
+        }
+    }
 }
 
 // ---- BusService ----------------------------------------------------------
@@ -3552,10 +3623,13 @@ pub struct BusService {
     /// another node made, applied here by the sync materializer, moves that
     /// counter and retires every entry at once.
     ///
-    /// The third element is the topic's publish statistics cell: it lives
-    /// here so that `publish`, which looks the config up anyway, reaches its
-    /// counters without a second lookup or an allocation.
-    topic_config_cache: DashMap<TopicKey, (u64, Arc<topics::TopicConfig>, Arc<StatsCell>)>,
+    /// The third element is the topic's publish statistics cell, set the
+    /// first time `publish` asks for it (`topic_config_with_stats`) and by
+    /// nothing else: it lives here so that `publish`, which looks the config up
+    /// anyway, reaches its counters without a second lookup or an allocation,
+    /// and a topic that is only read never gets one.
+    topic_config_cache:
+        DashMap<TopicKey, (u64, Arc<topics::TopicConfig>, OnceLock<Arc<StatsCell>>)>,
     /// PLAN-F3 §4.2: compiled-validator cache, keyed `(org_id, subject)`.
     /// `resolve_validator` re-reads the subject as soon as its captured
     /// `ResolvedSchema::generation` no longer matches
@@ -4874,23 +4948,36 @@ impl BusService {
         org_id: &str,
         topic: &str,
     ) -> Result<topics::TopicConfig, BusServiceError> {
-        self.topic_config_with_stats(org_id, topic)
-            .map(|(cfg, _)| cfg)
+        self.cached_topic(org_id, topic, false).map(|(cfg, _)| cfg)
     }
 
-    /// `topic_config`, with the topic's publish statistics cell.
+    /// `topic_config`, with the topic's publish statistics cell. For the
+    /// publish path only: a topic that is merely looked at (a read, the admin
+    /// screens) must not get a key in the recorder.
     fn topic_config_with_stats(
         &self,
         org_id: &str,
         topic: &str,
     ) -> Result<(topics::TopicConfig, Arc<StatsCell>), BusServiceError> {
+        self.cached_topic(org_id, topic, true)
+            .map(|(cfg, cell)| (cfg, cell.expect("the cell was asked for")))
+    }
+
+    fn cached_topic(
+        &self,
+        org_id: &str,
+        topic: &str,
+        want_cell: bool,
+    ) -> Result<(topics::TopicConfig, Option<Arc<StatsCell>>), BusServiceError> {
         let key = (org_id.to_string(), topic.to_string());
+        let cell_of = || traffic::recorder().topic_cell(&self.instance_id, org_id, topic);
         // Read before the row: a replicated change committed after this load
         // bumps past it, so the entry cached below is retired on the next call.
         let generation = topics::config_generation();
         if let Some(cached) = self.topic_config_cache.get(&key) {
             if cached.0 == generation {
-                return Ok(((*cached.1).clone(), cached.2.clone()));
+                let cell = want_cell.then(|| cached.2.get_or_init(cell_of).clone());
+                return Ok(((*cached.1).clone(), cell));
             }
         }
         self.topic_config_db_loads.fetch_add(1, Ordering::Relaxed);
@@ -4900,9 +4987,10 @@ impl BusService {
                     name: topic.to_string(),
                 }
             })?;
-        let cell = traffic::recorder().cell(TrafficKind::Publish, &self.instance_id, org_id, topic);
+        let slot = OnceLock::new();
+        let cell = want_cell.then(|| slot.get_or_init(cell_of).clone());
         self.topic_config_cache
-            .insert(key, (generation, Arc::new(cfg.clone()), cell.clone()));
+            .insert(key, (generation, Arc::new(cfg.clone()), slot));
         Ok((cfg, cell))
     }
 
@@ -6970,6 +7058,17 @@ impl BusService {
         topic: &str,
         batch: PublishBatch,
     ) -> Result<PublishResult, BusServiceError> {
+        self.publish_counted(ctx, topic, batch, Counting::BySource)
+    }
+
+    /// `publish`, counted in the traffic statistics as `counting` says.
+    fn publish_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
         // A write that waited out a leader transfer at `preflight` finds this
         // node a follower when it is let through, and is refused naming the
         // new leader before anything was appended: the one retry sends it
@@ -6977,11 +7076,25 @@ impl BusService {
         // completed. Only a refusal made at `preflight` is retried (a refused
         // forward has had its own second attempt), and not when the new leader
         // is unreachable.
+        //
+        // The two attempts are ONE call in the statistics: one meter, timed
+        // from the first attempt to the end of the second, and only the
+        // outcome of the last one counts.
         let coordinator = self.replication();
         let retry = coordinator.as_ref().map(|_| batch.clone());
+        let mut meter = PublishMeter::start(counting, PublishSource::Local);
         PREFLIGHT_REFUSED.with(|flag| flag.set(false));
-        let first = self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None);
-        match (first, coordinator, retry) {
+        let first = self.publish_routed_body(
+            ctx,
+            topic,
+            batch,
+            None,
+            false,
+            PublishSource::Local,
+            None,
+            &mut meter,
+        );
+        let result = match (first, coordinator, retry) {
             (
                 Err(BusServiceError::NotLeader {
                     leader_node_id: Some(leader),
@@ -6992,10 +7105,21 @@ impl BusService {
             ) if PREFLIGHT_REFUSED.with(|flag| flag.replace(false))
                 && coordinator.node_reachable(&leader) =>
             {
-                self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None)
+                self.publish_routed_body(
+                    ctx,
+                    topic,
+                    batch,
+                    None,
+                    false,
+                    PublishSource::Local,
+                    None,
+                    &mut meter,
+                )
             }
             (first, ..) => first,
-        }
+        };
+        meter.finish(&result);
+        result
     }
 
     /// `publish` for a write the BROKER makes into `__dlq.<topic>` (the
@@ -7031,8 +7155,11 @@ impl BusService {
     /// the one that accepted it from its caller (`PublishSource::counts_call`):
     /// a call forwarded here, or the local half of a forwarded one, is counted
     /// by the node that took it in, so the total over a cluster is exact. A
-    /// refusal before the topic is known (authorization, no such topic) has no
-    /// key to count under and is not recorded.
+    /// call is what the caller sent: it counts the records and bytes it was
+    /// given whether it was taken or refused, and is an error when it was
+    /// refused (authorization of an existing topic included) or when records of
+    /// it were diverted to the dead-letter topic. A refusal before the topic is
+    /// known (no such topic) has no key to count under and is not recorded.
     #[allow(clippy::too_many_arguments)]
     fn publish_routed(
         &self,
@@ -7044,12 +7171,32 @@ impl BusService {
         source: PublishSource<'_>,
         preassigned: Option<Vec<u32>>,
     ) -> Result<PublishResult, BusServiceError> {
-        let counting = traffic::enabled() && source.counts_call();
-        let started = counting.then(Instant::now);
-        let mut meter = PublishMeter {
-            counting,
-            ..PublishMeter::default()
-        };
+        self.publish_routed_counted(
+            ctx,
+            topic,
+            batch,
+            quarantine_partition,
+            broker_dead_letter,
+            source,
+            preassigned,
+            Counting::BySource,
+        )
+    }
+
+    /// `publish_routed`, counted in the traffic statistics as `counting` says.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_routed_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        quarantine_partition: Option<u32>,
+        broker_dead_letter: bool,
+        source: PublishSource<'_>,
+        preassigned: Option<Vec<u32>>,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
+        let mut meter = PublishMeter::start(counting, source);
         let result = self.publish_routed_body(
             ctx,
             topic,
@@ -7060,13 +7207,7 @@ impl BusService {
             preassigned,
             &mut meter,
         );
-        if let (Some(started), Some(cell)) = (started, meter.cell) {
-            let dur_us = traffic::elapsed_us(started);
-            match &result {
-                Ok(_) => cell.record_call(meter.records, meter.bytes, Some(dur_us), false),
-                Err(_) => cell.record_call(0, 0, Some(dur_us), true),
-            }
-        }
+        meter.finish(&result);
         result
     }
 
@@ -7084,6 +7225,7 @@ impl BusService {
     ) -> Result<PublishResult, BusServiceError> {
         self.check_instance(ctx)?;
         topics::validate_org_id(&ctx.org_id)?;
+        meter.note_batch(&batch.records);
         let refusal_note = source.audit_note();
         self.authorizer
             .authorize(ctx, BusAction::Produce, topic)
@@ -7094,6 +7236,14 @@ impl BusService {
                     Some(topic),
                     refusal_note.as_deref(),
                 );
+                // A refusal to publish to a topic that exists is an error of
+                // that topic; one for a name that does not exist has no key.
+                if meter.counting {
+                    meter.cell = self
+                        .topic_config_with_stats(&ctx.org_id, topic)
+                        .ok()
+                        .map(|(_, cell)| cell);
+                }
                 deny(BusAction::Produce, topic)
             })?;
         if batch.records.is_empty() {
@@ -7102,16 +7252,8 @@ impl BusService {
             ));
         }
         let (cfg, stats_cell) = self.topic_config_with_stats(&ctx.org_id, topic)?;
+        meter.cell = Some(stats_cell);
         self.check_environment(&cfg)?;
-        if meter.counting {
-            for r in &batch.records {
-                let len = r.payload.len() as u64;
-                stats_cell.record_size(len);
-                meter.bytes += len;
-            }
-            meter.records = batch.records.len() as u64;
-            meter.cell = Some(stats_cell);
-        }
         for r in &batch.records {
             if r.payload.len() > cfg.max_inline_bytes {
                 return Err(BusServiceError::PayloadTooLarge {
@@ -7605,6 +7747,7 @@ impl BusService {
         });
         let mut acks: Vec<PartitionAck> = Vec::with_capacity(groups.len());
         let mut total_accepted = 0u32;
+        let mut total_accepted_bytes = 0u64;
         let mut total_deduplicated = 0u32;
         let mut total_fenced = 0u32;
         let mut any_replay = false;
@@ -7926,6 +8069,7 @@ impl BusService {
             // downstream bookkeeping step also succeeded.
             let accepted = records.len() as u32;
             total_accepted += accepted;
+            total_accepted_bytes += records.iter().map(|r| r.payload.len() as u64).sum::<u64>();
             acks.push(PartitionAck {
                 partition,
                 base_offset: append.base_offset,
@@ -8027,6 +8171,14 @@ impl BusService {
                 .map_err(|e| wrap_err(&acks, e))?;
         }
 
+        // The rate of the topic is what its leader appended: records written
+        // here (post-dedup, post-quarantine), whoever accepted the call. It
+        // runs whether or not the statistics record.
+        if total_accepted > 0 {
+            if let Some(cell) = &meter.cell {
+                cell.record_rate(now_ms(), total_accepted as u64, total_accepted_bytes);
+            }
+        }
         // M2 (PLAN §8.4): `total_records`/`total_bytes` are this whole
         // call's incoming record count/payload bytes (computed above for
         // the quota check, before per-group dedup filtering) - only reached
@@ -8232,7 +8384,9 @@ impl BusService {
                 continue;
             }
             let answer = dlq::with_bridge_origin(origin, || {
-                let answer = self.publish(
+                // A run the topic refuses is walked record by record by the
+                // caller (`publish_each_quarantining`), which counts it.
+                let answer = self.publish_counted(
                     ctx,
                     topic,
                     PublishBatch {
@@ -8240,6 +8394,7 @@ impl BusService {
                         producer: run.producer.clone(),
                         records: run.records.clone(),
                     },
+                    Counting::UnlessRefused,
                 );
                 let diverted = !dlq::take_bridge_rejections().is_empty();
                 (answer, diverted)
@@ -8270,7 +8425,52 @@ impl BusService {
         outcomes
     }
 
+    /// `publish_each_quarantining_walk`, counted in the traffic statistics as
+    /// ONE publish of the topic: the writes the walk makes (the whole batch and,
+    /// after a refusal, each record) are no calls of their own.
     fn publish_each_quarantining_blocking(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        records: Vec<PublishRecord>,
+        producer: Option<producer::ProducerIdentity>,
+        on_reject: RejectMode,
+    ) -> BridgeWrite {
+        let counted = (traffic::enabled() && !records.is_empty()).then(|| {
+            (
+                Instant::now(),
+                records
+                    .iter()
+                    .map(|r| r.payload.len() as u64)
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let write = self.publish_each_quarantining_walk(ctx, topic, records, producer, on_reject);
+        if let Some((started, lens)) = counted {
+            // A topic that is not there has no key; nothing was written to it
+            // either.
+            if let Ok((_, cell)) = self.topic_config_with_stats(&ctx.org_id, topic) {
+                let mut sizes = traffic::SizeTally::new();
+                let mut failed = false;
+                for (fate, len) in write.fates.iter().zip(&lens) {
+                    match fate {
+                        RecordFate::Accepted => sizes.add(*len),
+                        _ => failed = true,
+                    }
+                }
+                cell.record_sizes(&sizes);
+                cell.record_call(
+                    lens.len() as u64,
+                    lens.iter().sum(),
+                    Some(traffic::elapsed_us(started)),
+                    failed,
+                );
+            }
+        }
+        write
+    }
+
+    fn publish_each_quarantining_walk(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -8298,7 +8498,7 @@ impl BusService {
                 deduplicated,
             };
         }
-        match self.publish(
+        match self.publish_counted(
             ctx,
             topic,
             PublishBatch {
@@ -8306,6 +8506,7 @@ impl BusService {
                 producer: producer.clone(),
                 records: records.clone(),
             },
+            Counting::Never,
         ) {
             Ok(result) if result.schema_dropped > 0 => {
                 return fail_at(
@@ -8340,7 +8541,7 @@ impl BusService {
         let mut fates = Vec::with_capacity(total);
         for record in records {
             let _ = dlq::take_bridge_rejections();
-            match self.publish(
+            match self.publish_counted(
                 ctx,
                 topic,
                 PublishBatch {
@@ -8348,6 +8549,7 @@ impl BusService {
                     producer: producer.clone(),
                     records: vec![record.clone()],
                 },
+                Counting::Never,
             ) {
                 Ok(result) if result.schema_dropped > 0 => {
                     return fail_at(
@@ -8447,29 +8649,15 @@ impl BusService {
     }
 
     /// Current publish rate for `(org_id, topic)` - `(msgs_per_sec,
-    /// bytes_per_sec)` of the publish calls this node accepted, as of the last
-    /// second's tick (`tick_traffic`); `0` for a topic nobody published to, and
-    /// while statistics are switched off. `StatsSnapshot`'s per-topic KPI (PLAN
-    /// §6.2, follow-up toru P task 3). The count is the node's own: what a
-    /// leader took over from a forwarding node is counted by the node that
-    /// accepted the call.
+    /// bytes_per_sec)` of the records appended to the topic's partitions THIS
+    /// node leads, post-dedup and post-quarantine, as of the last whole second;
+    /// `0` for a topic nobody published to (or idle for 2 s). The count is the
+    /// leader's, taken when the records are written, whoever accepted the call
+    /// and whether or not the statistics are recording: the Overview tiles show
+    /// the rate of the topics this node leads, as they always have.
+    /// `StatsSnapshot`'s per-topic KPI (PLAN §6.2, follow-up toru P task 3).
     pub fn topic_rates(&self, org_id: &str, topic: &str) -> (u64, u64) {
-        traffic::recorder().publish_rates(&self.instance_id, org_id, topic)
-    }
-
-    /// One-second housekeeping of the traffic statistics, called by the
-    /// instance's ticker thread: re-reads the `stats.enabled` switch and turns
-    /// the publish counters' growth since the last tick (`elapsed_ms` ago) into
-    /// the per-second rates `topic_rates` reports.
-    fn tick_traffic(&self, elapsed_ms: u64) {
-        match crate::db::repository::get_setting(&self.db, STATS_ENABLED_SETTING_KEY) {
-            // An absent or unreadable row keeps statistics on: the switch only
-            // ever turns them off on purpose.
-            Ok(Some(raw)) => traffic::set_enabled(parse_autocreate_setting(&raw).unwrap_or(true)),
-            Ok(None) => traffic::set_enabled(true),
-            Err(_) => {}
-        }
-        traffic::recorder().tick_rates(&self.instance_id, elapsed_ms);
+        traffic::recorder().publish_rates(&self.instance_id, org_id, topic, now_ms())
     }
 
     /// Read-only partition metadata (earliest/high-watermark offsets, sealed-
@@ -10933,7 +11121,7 @@ impl BusService {
             });
         }
         let retry_record = dlq::build_retry_record(&original, dlq_topic, dlq_offset);
-        let result = self.publish_routed(
+        let result = self.publish_routed_counted(
             ctx,
             source_topic,
             PublishBatch {
@@ -10948,9 +11136,11 @@ impl BusService {
             Some(dlq_partition),
             false,
             // This node leads the source partition (checked above); the
-            // retry is never handed to another node.
+            // retry is never handed to another node. It is a call of the
+            // operator, so it counts although it is not forwarded.
             PublishSource::LocalOnly,
             None,
+            Counting::Always,
         )?;
         if !dlq_retry_settled(&result) {
             let (topic, partition, offset) = (dlq_topic.to_string(), dlq_partition, dlq_offset);
@@ -12583,7 +12773,9 @@ impl ConsumerHandle {
             // append, not a broadcast a reader could subscribe to) - a
             // bounded poll sleep is the only option available without
             // engine changes (out of this file's ownership).
+            let paused = Instant::now();
             std::thread::sleep(Duration::from_millis(max_wait_ms.clamp(1, 5) as u64));
+            traffic::note_pull_wait(paused.elapsed());
         }
     }
 
@@ -13094,27 +13286,6 @@ fn spawn_background_sweeper(service: Arc<BusService>, interval: Duration) {
             );
         }
         service.flush_audit_windows();
-    });
-}
-
-/// How often `spawn_traffic_ticker` turns the publish counters into rates.
-const TRAFFIC_TICK_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Background thread started unconditionally by `bus::init`: every
-/// `TRAFFIC_TICK_INTERVAL` it runs `BusService::tick_traffic` (the topics'
-/// per-second publish rates and the `stats.enabled` switch). Same
-/// shutdown-flag shape as `spawn_audit_flush_timer`/`spawn_background_sweeper`.
-fn spawn_traffic_ticker(service: Arc<BusService>) {
-    std::thread::spawn(move || {
-        let mut last = Instant::now();
-        loop {
-            if interruptible_sleep(&service, TRAFFIC_TICK_INTERVAL) {
-                break;
-            }
-            let now = Instant::now();
-            service.tick_traffic(now.duration_since(last).as_millis() as u64);
-            last = now;
-        }
     });
 }
 
@@ -16050,13 +16221,50 @@ mod tests {
         let counted: Vec<_> = traffic::recorder()
             .snapshot()
             .into_iter()
-            .filter(|(key, _)| key.kind == TrafficKind::Publish && key.subject == topic)
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
             .collect();
         assert_eq!(counted.len(), 1);
         let sample = &counted[0].1;
         assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
         assert_eq!(sample.bytes, 1);
         assert_eq!(sample.dur_hist.total(), 1);
+    }
+
+    /// A write that waited out a leader transfer is refused at `preflight` and
+    /// sent once more to the new leader: for the statistics that is ONE call,
+    /// timed over both attempts, and not a failed call followed by a good one.
+    #[test]
+    fn the_retry_after_a_leader_transfer_is_one_call_and_no_error() {
+        let topic = "orders.traffic-retried";
+        let (_tmp, svc) = forwarding_service(topic, 1);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_local_node_id("node-a");
+        *coord.preflight_hand_over.lock() = Some((
+            ReplError::NoAssignment {
+                topic: topic.to_string(),
+                partition: 0,
+            },
+            follower_of("node-c", 3),
+        ));
+        coord.script_forwarding(vec![landed(0, 40, 1)]);
+        svc.set_replication(coord.clone());
+
+        let result = fwd_publish(&svc, topic, Some(0), vec![record("x")]).unwrap();
+        assert_eq!(result.accepted, 1);
+        assert_eq!(
+            coord.forward_calls.lock().len(),
+            1,
+            "the retry went to the new leader"
+        );
+
+        let counted: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
+            .collect();
+        assert_eq!(counted.len(), 1);
+        let sample = &counted[0].1;
+        assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
     }
 
     fn forward_request_for(svc: &BusService, topic: &str, actor: &str) -> ProduceForward {

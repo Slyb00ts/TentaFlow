@@ -1333,7 +1333,7 @@ struct CycleCtx<'a> {
     /// whose records are committed already: every fetched unit runs, and the
     /// halt takes effect once they all have.
     stop: AtomicBool,
-    /// The subscription's statistics cell (`topic/group`); `None` while
+    /// The subscription's statistics cell (`topic`, `group`); `None` while
     /// statistics are switched off.
     traffic: Option<Arc<StatsCell>>,
 }
@@ -1375,6 +1375,24 @@ impl CycleCtx<'_> {
         fates
     }
 
+    /// One hand-over of `records` to the flow in the subscription's statistics:
+    /// the records and bytes handed over, whether the flow took them or not.
+    /// `dur_us` is the flow's time, `None` when it never ran.
+    fn count_delivery(&self, records: &[FetchedRecordMeta], dur_us: Option<u64>, failed: bool) {
+        let Some(cell) = &self.traffic else {
+            return;
+        };
+        let mut sizes = traffic::SizeTally::new();
+        let mut bytes = 0u64;
+        for record in records {
+            let len = record.payload.len() as u64;
+            sizes.add(len);
+            bytes += len;
+        }
+        cell.record_sizes(&sizes);
+        cell.record_call(records.len() as u64, bytes, dur_us, failed);
+    }
+
     async fn run_unit(&self, unit: &Unit) -> UnitFate {
         let records = &unit.records;
         let decoded: Result<Vec<serde_json::Value>, serde_json::Error> = records
@@ -1384,6 +1402,9 @@ impl CycleCtx<'_> {
         let values = match decoded {
             Ok(values) => values,
             Err(e) => {
+                // The records go to the dead letters without a flow having
+                // seen them: a delivery that failed, counted as one.
+                self.count_delivery(records, None, true);
                 let msg = format!("payload is not valid JSON: {e}");
                 return self
                     .fail(records, DlqReason::SchemaViolation, &msg, None)
@@ -1446,20 +1467,11 @@ impl CycleCtx<'_> {
             .dispatch(self.flow_id.to_string(), envelope, principal)
             .await;
         drop(in_flight);
-        if let Some(cell) = &self.traffic {
-            let mut bytes = 0u64;
-            for record in records {
-                let len = record.payload.len() as u64;
-                cell.record_size(len);
-                bytes += len;
-            }
-            cell.record_call(
-                records.len() as u64,
-                bytes,
-                Some(traffic::elapsed_us(dispatched_at)),
-                result.is_err(),
-            );
-        }
+        self.count_delivery(
+            records,
+            Some(traffic::elapsed_us(dispatched_at)),
+            result.is_err(),
+        );
         let error = match result {
             Ok(()) => {
                 if let Some(permit) = permit {
@@ -2014,7 +2026,7 @@ async fn run_cycle_in(
                 TrafficKind::Consume,
                 config.instance_id.as_str(),
                 &config.org_id,
-                &format!("{}/{}", config.topic, group),
+                &traffic::subject(&[&config.topic, &group]),
             )
         }),
     };
