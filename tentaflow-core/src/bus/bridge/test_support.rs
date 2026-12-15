@@ -530,6 +530,28 @@ impl Fixture {
         });
     }
 
+    /// `publish` of records the test built itself (a key, headers).
+    pub fn publish_records(
+        &self,
+        topic: &str,
+        partition: Option<u32>,
+        records: Vec<PublishRecord>,
+    ) {
+        sync(|| {
+            self.svc
+                .publish(
+                    &admin_ctx(),
+                    topic,
+                    PublishBatch {
+                        partition,
+                        producer: None,
+                        records,
+                    },
+                )
+                .expect("publish")
+        });
+    }
+
     pub fn committed(&self, route_index: usize, topic: &str, partition: u32) -> u64 {
         let group = super::pump::out_group(self.key_uid(), &self.routes[route_index].route_id);
         let handle = sync(|| {

@@ -587,6 +587,11 @@ fn places_step(
                     "topic_not_authorized" | "permission_denied" => {
                         ("place_refused", "check_rights")
                     }
+                    // A journal whose login may write but not keep the
+                    // partitions (and so the retention) of its table.
+                    "maintenance_permission_denied" => {
+                        ("place_maintenance_refused", "check_rights")
+                    }
                     "queue_locked" => ("queue_locked", "check_places"),
                     "route_invalid" | "config_invalid" | "too_many_partitions" => {
                         ("config_invalid", "fix_configuration")

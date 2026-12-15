@@ -17,7 +17,9 @@
 //     `dispatch/bus_bridge.rs`, `check_unencrypted_confirmed`).
 //   * SCRAM channel binding (SCRAM-SHA-256-PLUS) is on when the server offers
 //     it (`prefer`), or mandatory with `require_channel_binding`.
-//   * Every connect and every statement has a time limit; failures come out
+//   * Every connect and every statement has a time limit (`lock_timeout` too,
+//     when the caller sets it: a statement that waits for a lock fails with
+//     SQLSTATE 55P03, a transient `lock_timeout`); failures come out
 //     as `DriverError` (`error.rs`), so the pumps' backoff applies as is.
 //   * One connection, no pool: the journal bridge keeps one per node.
 // =============================================================================
@@ -61,6 +63,9 @@ pub struct PgConnectOptions {
     pub connect_timeout: Duration,
     /// Each statement (also set on the session as `statement_timeout`).
     pub query_timeout: Duration,
+    /// How long a statement waits for a lock (set on the session as
+    /// `lock_timeout`); `None` leaves the server's setting (no limit).
+    pub lock_timeout: Option<Duration>,
     /// Refuse a server that is read-only (a standby): the journal must write.
     pub require_read_write: bool,
     /// Refuse a login without SCRAM-SHA-256-PLUS.
@@ -85,6 +90,7 @@ impl PgConnectOptions {
             application_name: "tentaflow".to_string(),
             connect_timeout: Duration::from_secs(10),
             query_timeout: Duration::from_secs(30),
+            lock_timeout: None,
             require_read_write: false,
             require_channel_binding: false,
         }
@@ -204,10 +210,7 @@ async fn connect_one(
         .keepalives(true)
         .keepalives_idle(Duration::from_secs(30))
         .tcp_user_timeout(options.query_timeout + QUERY_GRACE)
-        .options(&format!(
-            "-c statement_timeout={}",
-            options.query_timeout.as_millis()
-        ))
+        .options(&session_options(options))
         .channel_binding(if options.require_channel_binding {
             ChannelBinding::Require
         } else {
@@ -251,6 +254,15 @@ async fn connect_one(
         query_timeout: options.query_timeout,
         encrypted,
     })
+}
+
+/// The `options` of the startup message: the limits of the session.
+fn session_options(options: &PgConnectOptions) -> String {
+    let mut text = format!("-c statement_timeout={}", options.query_timeout.as_millis());
+    if let Some(limit) = options.lock_timeout {
+        text.push_str(&format!(" -c lock_timeout={}", limit.as_millis()));
+    }
+    text
 }
 
 fn spawn_driver<S, T>(connection: tokio_postgres::Connection<S, T>) -> JoinHandle<()>

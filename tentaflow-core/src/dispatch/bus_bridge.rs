@@ -263,8 +263,12 @@ fn config_of_row(row: &DbBusBridge) -> Result<BridgeConfig, ProtocolError> {
 }
 
 /// Whether the connection of `config` is without TLS (`tls.mode` absent or
-/// `off`).
+/// `off`). A journal in a file of the node has no connection at all, so it is
+/// never "unencrypted" in the sense that needs a confirmation.
 fn is_unencrypted(config: &BridgeConfig) -> bool {
+    if supervisor::journal_is_local(config) {
+        return false;
+    }
     config
         .tls
         .get("mode")
@@ -604,7 +608,9 @@ async fn audit_content_modes(
 /// union of the trusted mesh peers, the replica holders of the instance and of
 /// this organisation. A node that answers that it hosts no such instance is no
 /// member and does not count (`NotAMember`). A node that answers without the
-/// bit is `lacks_bridge_support`; one that does not answer within `probe` is
+/// bit is `lacks_bridge_support` (for a journal also one without
+/// `BUS_FEATURE_MESSAGE_LOG`, which only builds with migration 222 set:
+/// `lacks_message_log_support`); one that does not answer within `probe` is
 /// `not_answering` (a zero `probe` asks nobody: `unchecked`, which only the
 /// list shows - creating always probes); when the peer list cannot be read at
 /// all the answer is one `membership_unknown` blocker: fail closed. With no
@@ -614,6 +620,21 @@ pub(super) fn bridge_blockers(
     db: &crate::db::DbPool,
     org_id: &str,
     probe: Duration,
+) -> Vec<BusBridgeBlockerWire> {
+    blockers_for(svc, db, org_id, probe, None)
+}
+
+/// `bridge_blockers` for a bridge of `kind`. A journal (`message_log`) needs
+/// more than bridges: a node of a build before migration 222 knows bridges, but
+/// its CHECK of `bus_bridges.kind` refuses the row of a journal that the ledger
+/// replicates to it, so every node must also advertise
+/// `BUS_FEATURE_MESSAGE_LOG` (`lacks_message_log_support`).
+fn blockers_for(
+    svc: &BusService,
+    db: &crate::db::DbPool,
+    org_id: &str,
+    probe: Duration,
+    kind: Option<BridgeKind>,
 ) -> Vec<BusBridgeBlockerWire> {
     let Some(coordinator) = svc.replication() else {
         return Vec::new();
@@ -657,11 +678,29 @@ pub(super) fn bridge_blockers(
     nodes.remove("");
     let ids: Vec<String> = nodes.keys().cloned().collect();
     let answers = coordinator.node_bridge_support(&ids, probe);
+    // Asked after bridges: the answer of a node comes from what it announced
+    // once, so the second question costs no round trip.
+    let log_answers = (kind == Some(BridgeKind::MessageLog)).then(|| {
+        coordinator.node_feature_support(
+            &ids,
+            probe,
+            bus::replication::frames::BUS_FEATURE_MESSAGE_LOG,
+        )
+    });
     ids.into_iter()
         .zip(answers)
-        .filter_map(|(node_id, answer)| {
+        .enumerate()
+        .filter_map(|(index, (node_id, answer))| {
             let reason = match answer {
-                bus::NodeForwarding::Capable | bus::NodeForwarding::NotAMember => return None,
+                bus::NodeForwarding::NotAMember => return None,
+                bus::NodeForwarding::Capable => {
+                    match log_answers.as_ref().and_then(|a| a.get(index)) {
+                        Some(bus::NodeForwarding::Lacking) => "lacks_message_log_support",
+                        Some(bus::NodeForwarding::Unknown) if probe.is_zero() => "unchecked",
+                        Some(bus::NodeForwarding::Unknown) => "not_answering",
+                        _ => return None,
+                    }
+                }
                 bus::NodeForwarding::Lacking => "lacks_bridge_support",
                 bus::NodeForwarding::Unknown if probe.is_zero() => "unchecked",
                 bus::NodeForwarding::Unknown => "not_answering",
@@ -687,8 +726,9 @@ pub(super) fn require_nodes_ready(
     db: &crate::db::DbPool,
     org_id: &str,
     probe: Duration,
+    kind: BridgeKind,
 ) -> Result<(), ProtocolError> {
-    let blockers = bridge_blockers(svc, db, org_id, probe);
+    let blockers = blockers_for(svc, db, org_id, probe, Some(kind));
     if blockers.is_empty() {
         return Ok(());
     }
@@ -1396,7 +1436,8 @@ pub(super) async fn bridge_create_v1(
 
     // S4: not before every node that receives the bridge knows bridges.
     let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
-    run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE)).await?;
+    let kind = config.kind;
+    run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE, kind)).await?;
 
     let (ctx2, g2, config2) = (ctx.clone(), g.clone(), config.clone());
     let created = run_blocking(move || {
@@ -1735,6 +1776,19 @@ pub(super) async fn bridge_set_enabled_v1(
     enabled: bool,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
+    if enabled {
+        // A journal is enabled only where every node knows its kind (a row
+        // the ledger replicates to an older node would be refused there).
+        let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
+        let row = run_blocking(move || load_row(&ctx2, &g2, &id)).await?;
+        if BridgeKind::parse(&row.kind) == Some(BridgeKind::MessageLog) {
+            let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
+            run_blocking(move || {
+                require_nodes_ready(&svc, &db, &org, CREATE_PROBE, BridgeKind::MessageLog)
+            })
+            .await?;
+        }
+    }
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
     run_blocking(move || {
         store::set_enabled(

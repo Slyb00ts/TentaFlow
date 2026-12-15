@@ -16,14 +16,27 @@
 //               connection, the backlog grows in the topic and goes on when
 //               PostgreSQL is back.
 //   Schema      `managed`: this driver makes the schema, the table partitioned by
-//               day with a DEFAULT partition, the view and `schema_version`, keeps
+//               day with a DEFAULT partition, the view and `schema_version` (only
+//               when something of it is missing: the statements take locks even
+//               when the object is there, and `CREATE SCHEMA IF NOT EXISTS` asks
+//               for the right to create in the database before it looks), keeps
 //               partitions for today and three days ahead (moving the rows of the
 //               DEFAULT partition into them), and drops the partitions older than
 //               the retention. All of it runs at start and every hour, on its own
 //               connection and under `pg_try_advisory_lock`, so of several nodes
-//               one works and the rest skip the run. `external`: nothing is
-//               changed (`external_script` is what the administrator runs); the
-//               driver only raises an alarm when tomorrow's partition is missing.
+//               one works and the rest skip the run. The session has a
+//               `lock_timeout`: a DROP or DDL that cannot get its lock fails (and
+//               is tried again next hour) instead of holding up the writers.
+//               Every step is its own: a failed one does not stop the others, and
+//               any failure raises the alarm `journal_maintenance_failed` in the
+//               status of the route (with the audit `bus.log.maintenance`) until
+//               a run goes through. `external`: nothing is changed
+//               (`external_script` is what the administrator runs); the driver
+//               only raises an alarm when tomorrow's partition is missing.
+//   No partition  A row of a day no partition covers (23514 without a constraint
+//               name) is no bad record: the batch is not split and not refused, it
+//               waits. A managed journal runs the maintenance at once and tries
+//               again; an external one raises the alarm `partition_missing`.
 // =============================================================================
 
 use std::collections::{BTreeSet, HashMap};
@@ -45,7 +58,7 @@ use crate::bus::bridge::model::BridgeSecret;
 use crate::bus::bridge::tls::TlsBuilt;
 use crate::pg::{connect, PgConnectOptions, PgConnection};
 
-use super::{PgLogin, PgSettings, Row, SCHEMA_VERSION};
+use super::{identifier, JournalConfigError, PgLogin, PgSettings, Row, SCHEMA_VERSION};
 
 /// PostgreSQL 13 or newer (declarative partitioning with the features used).
 const MIN_SERVER_VERSION_NUM: i32 = 130_000;
@@ -53,6 +66,10 @@ const MIN_SERVER_VERSION_NUM: i32 = 130_000;
 const DAYS_AHEAD: i64 = 3;
 /// How often the maintenance runs.
 pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(3600);
+/// How long a statement of the journal waits for a lock, on both connections:
+/// a DROP of a partition that is held up by a long query of the lakehouse fails
+/// after this, and a write never waits longer for a lock of the maintenance.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How far back the DEFAULT partition is searched for rows that belong in a
 /// partition of their own.
 const MAX_MOVED_DAYS: i64 = 64;
@@ -111,15 +128,20 @@ fn system_time(ms: i64) -> SystemTime {
 // ---------------------------------------------------------------------------
 
 /// The statements of the managed schema: all of them `IF NOT EXISTS`, so they
-/// can run again and again.
-fn schema_ddl(schema: &str, table: &str) -> String {
+/// can run again and again (the maintenance runs them only when something is
+/// missing). `with_schema` adds `CREATE SCHEMA`: not when the schema is there.
+fn schema_ddl(schema: &str, table: &str, with_schema: bool) -> String {
     let full = quoted(schema, table);
+    let create_schema = if with_schema {
+        format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\";\n")
+    } else {
+        String::new()
+    };
     let default = quoted(schema, &format!("{table}_default"));
     let versions = quoted(schema, "schema_version");
     let view = quoted(schema, &format!("{table}_json"));
     format!(
-        r#"CREATE SCHEMA IF NOT EXISTS "{schema}";
-CREATE TABLE IF NOT EXISTS {full} (
+        r#"{create_schema}CREATE TABLE IF NOT EXISTS {full} (
   source_id        text        NOT NULL,
   org_id           text        NOT NULL,
   topic            text        NOT NULL,
@@ -146,8 +168,9 @@ CREATE INDEX IF NOT EXISTS "{table}_corr" ON {full} (correlation_id, published_a
 CREATE TABLE IF NOT EXISTS {default} PARTITION OF {full} DEFAULT;
 CREATE TABLE IF NOT EXISTS {versions} (version integer PRIMARY KEY, installed_at timestamptz NOT NULL DEFAULT now());
 CREATE OR REPLACE VIEW {view} AS
-  SELECT *, convert_from(payload, 'UTF8')::jsonb AS payload_json
-  FROM {full} WHERE content_type LIKE '%json%' AND payload IS NOT NULL;
+  SELECT *, CASE WHEN payload_state = 'masked' AND payload IS NOT NULL
+                 THEN convert_from(payload, 'UTF8')::jsonb END AS payload_json
+  FROM {full} WHERE content_type LIKE '%json%';
 INSERT INTO {versions} (version) VALUES ({SCHEMA_VERSION}) ON CONFLICT DO NOTHING;
 "#
     )
@@ -159,13 +182,25 @@ INSERT INTO {versions} (version) VALUES ({SCHEMA_VERSION}) ON CONFLICT DO NOTHIN
 /// as (`INSERT` and `SELECT` only). A partition per day is then the job of the
 /// administrator (a cron job or pg_partman); the bridge raises an alarm when
 /// tomorrow's partition is missing.
-pub fn external_script(schema: &str, table: &str, role: &str, today: NaiveDate) -> String {
+///
+/// The schema, the table and the role end up in statements the administrator
+/// runs with higher rights, so all three must be plain identifiers (the rule of
+/// the settings: `[a-z_][a-z0-9_]*`), and they are quoted all the same.
+pub fn external_script(
+    schema: &str,
+    table: &str,
+    role: &str,
+    today: NaiveDate,
+) -> Result<String, JournalConfigError> {
+    identifier("schema", schema, 40)?;
+    identifier("table", table, 40)?;
+    identifier("role", role, 63)?;
     let full = quoted(schema, table);
     let mut script = String::from(
         "-- TentaBus message journal: schema for a database the bridge does not manage.\n\
          -- Run it as a role that may create objects in the database.\n",
     );
-    script.push_str(&schema_ddl(schema, table));
+    script.push_str(&schema_ddl(schema, table, true));
     for offset in 0..=DAYS_AHEAD {
         let day = today + chrono::Duration::days(offset);
         let next = day + chrono::Duration::days(1);
@@ -182,7 +217,7 @@ pub fn external_script(schema: &str, table: &str, role: &str, today: NaiveDate) 
          GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role}\";\n\
          GRANT INSERT, SELECT ON {full} TO \"{role}\";\n"
     ));
-    script
+    Ok(script)
 }
 
 fn insert_sql(schema: &str, table: &str) -> String {
@@ -214,7 +249,7 @@ struct Recipe {
     hosts: Vec<ResolvedHost>,
     database: String,
     user: String,
-    password: Option<String>,
+    password: Option<BridgeSecret>,
     tls: Option<TlsBuilt>,
     env: NodeEnvironment,
     application_name: String,
@@ -228,7 +263,11 @@ impl Recipe {
             self.user.clone(),
             self.env,
         );
-        options.password = self.password.clone().map(BridgeSecret::new);
+        options.password = self
+            .password
+            .as_ref()
+            .map(|secret| BridgeSecret::new(secret.expose().to_string()));
+        options.lock_timeout = Some(LOCK_TIMEOUT);
         options.tls = self.tls.clone();
         // A prod bridge without TLS was confirmed by the administrator when it
         // was saved (`dispatch/bus_bridge.rs`), and audited.
@@ -254,7 +293,12 @@ struct Inner {
     statement: tokio::sync::OnceCell<tokio_postgres::Statement>,
     counters: parking_lot::Mutex<HashMap<String, RouteCounters>>,
     notes: parking_lot::Mutex<Vec<AuditNote>>,
+    /// What the maintenance says is wrong (`journal_maintenance_failed`, or in
+    /// the `external` mode a missing table or partition of tomorrow).
     alarm: parking_lot::Mutex<Option<DriverError>>,
+    /// A write that waits for a partition of its day (`partition_missing`),
+    /// until a write goes through.
+    write_alarm: parking_lot::Mutex<Option<DriverError>>,
     rows_written: AtomicU64,
 }
 
@@ -270,6 +314,17 @@ pub struct MaintenanceReport {
     pub dropped: Vec<String>,
     /// Rows moved out of the DEFAULT partition.
     pub moved: u64,
+    /// The steps that failed, `(step, code)`. A failed step does not stop the
+    /// others: the partitions of the next days, the retention and the cleaning
+    /// of the DEFAULT partition are each their own.
+    pub failed: Vec<(&'static str, String)>,
+}
+
+impl MaintenanceReport {
+    fn fail(&mut self, step: &'static str, error: &DriverError) {
+        tracing::warn!(step, code = %error.code, "journal: a step of the maintenance failed");
+        self.failed.push((step, error.code.clone()));
+    }
 }
 
 impl PostgresDriver {
@@ -287,7 +342,7 @@ impl PostgresDriver {
             database: settings.database.clone(),
             user: settings.user.clone(),
             password: match settings.login {
-                PgLogin::Scram => Some(
+                PgLogin::Scram => Some(BridgeSecret::new(
                     spec.secrets
                         .get("password")
                         .ok_or_else(|| {
@@ -295,7 +350,7 @@ impl PostgresDriver {
                         })?
                         .expose()
                         .to_string(),
-                ),
+                )),
                 PgLogin::Certificate => None,
             },
             tls: spec.tls.clone(),
@@ -320,6 +375,7 @@ impl PostgresDriver {
             counters: parking_lot::Mutex::new(HashMap::new()),
             notes: parking_lot::Mutex::new(Vec::new()),
             alarm: parking_lot::Mutex::new(None),
+            write_alarm: parking_lot::Mutex::new(None),
             rows_written: AtomicU64::new(0),
         });
         let driver = Self {
@@ -336,6 +392,7 @@ impl PostgresDriver {
                         tokio::time::sleep(Duration::from_millis(500)).await
                     }
                     Ok(false) => {}
+                    // The alarm and the audit note are already set.
                     Err(e) => {
                         tracing::warn!(error = %e, "journal: the first maintenance failed");
                         break;
@@ -462,10 +519,88 @@ impl Inner {
 
     // -- maintenance --------------------------------------------------------
 
-    /// A run of the maintenance on a connection of its own, under the advisory
-    /// lock of the table. `Ok(false)`: somebody else holds it.
+    /// A run of the maintenance now. `Ok(false)`: another node holds the lock
+    /// and does the work. `Err`: the run could not start (no connection, no
+    /// lock); a step that failed does not make it an `Err`, it raises the alarm
+    /// (`settle`). A managed journal sets the alarm for both.
     async fn maintain_once(&self) -> Result<bool, DriverError> {
+        match self.run_maintenance().await {
+            Ok(Some(report)) => {
+                if self.settings.managed {
+                    self.settle(report);
+                }
+                Ok(true)
+            }
+            Ok(None) => Ok(false),
+            Err(e) => {
+                if self.settings.managed {
+                    let mut report = MaintenanceReport::default();
+                    report.fail("run", &e);
+                    self.settle(report);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The alarm and the audit note of a managed run: any failed step raises
+    /// `journal_maintenance_failed` (the last failure and when), a run without
+    /// one clears it. A run that did nothing and follows a good one says
+    /// nothing in the audit log.
+    fn settle(&self, report: MaintenanceReport) {
+        let failed = !report.failed.is_empty();
+        let was_failing = {
+            let mut alarm = self.alarm.lock();
+            let was = alarm.is_some();
+            *alarm = report.failed.last().map(|(step, code)| {
+                DriverError::config(
+                    "journal_maintenance_failed",
+                    format!(
+                        "failed={} step={step} error={code} at_ms={}",
+                        report.failed.len(),
+                        crate::bus::now_ms()
+                    ),
+                )
+            });
+            was
+        };
+        let worked = !report.created.is_empty() || !report.dropped.is_empty() || report.moved > 0;
+        if !(failed || was_failing || worked) {
+            return;
+        }
+        let mut details = format!(
+            "table={}.{} created={} dropped={} moved={}",
+            self.settings.schema,
+            self.settings.table,
+            report.created.join(","),
+            report.dropped.join(","),
+            report.moved
+        );
+        if failed {
+            let steps: Vec<String> = report
+                .failed
+                .iter()
+                .map(|(step, code)| format!("{step}:{code}"))
+                .collect();
+            details.push_str(&format!(" failed={}", steps.join(",")));
+        }
+        self.notes.lock().push(AuditNote {
+            action: "bus.log.maintenance",
+            details,
+        });
+    }
+
+    /// The run itself, on a connection of its own. A managed journal works
+    /// under the advisory lock of the table (`None`: somebody else holds it); an
+    /// external one only looks, which is no work for one node alone, so every
+    /// node does it and shows the alarm.
+    async fn run_maintenance(&self) -> Result<Option<MaintenanceReport>, DriverError> {
         let conn = connect(&self.recipe.options()).await?;
+        if !self.settings.managed {
+            let today = day_of_ms(crate::bus::now_ms());
+            self.check_external(&conn, today).await?;
+            return Ok(Some(MaintenanceReport::default()));
+        }
         let lock_name = format!("{}.{}", self.settings.schema, self.settings.table);
         let row = conn
             .timed(
@@ -474,67 +609,39 @@ impl Inner {
             )
             .await?;
         if !row.get::<_, bool>(0) {
-            return Ok(false);
+            return Ok(None);
         }
-        let outcome = self.maintain_locked(&conn).await;
+        let report = self.maintain_locked(&conn).await;
         let _ = conn
             .timed(
                 conn.client()
                     .query_one("SELECT pg_advisory_unlock(hashtext($1))", &[&lock_name]),
             )
             .await;
-        match outcome {
-            Ok(report) => {
-                if let Some(report) = report {
-                    self.notes.lock().push(AuditNote {
-                        action: "bus.log.maintenance",
-                        details: format!(
-                            "table={}.{} created={} dropped={} moved={}",
-                            self.settings.schema,
-                            self.settings.table,
-                            report.created.join(","),
-                            report.dropped.join(","),
-                            report.moved
-                        ),
-                    });
-                }
-                Ok(true)
-            }
-            Err(e) => Err(e),
-        }
+        Ok(Some(report))
     }
 
-    async fn maintain_locked(
-        &self,
-        conn: &PgConnection,
-    ) -> Result<Option<MaintenanceReport>, DriverError> {
+    /// The work of a managed run. Each step records its failure in the report
+    /// and the others go on: a partition that cannot be made does not keep the
+    /// old ones from being dropped (a table that keeps its rows past the
+    /// retention is the failure that matters most).
+    async fn maintain_locked(&self, conn: &PgConnection) -> MaintenanceReport {
         let schema = &self.settings.schema;
         let table = &self.settings.table;
         let today = day_of_ms(crate::bus::now_ms());
-        if !self.settings.managed {
-            self.check_external(conn, today).await?;
-            return Ok(None);
-        }
-        conn.timed(conn.client().batch_execute(&schema_ddl(schema, table)))
-            .await?;
-        let newest: Option<i32> = conn
-            .timed(conn.client().query_one(
-                &format!(
-                    "SELECT max(version) FROM {}",
-                    quoted(schema, "schema_version")
-                ),
-                &[],
-            ))
-            .await?
-            .get(0);
-        if newest.is_some_and(|v| v > SCHEMA_VERSION) {
-            return Err(DriverError::config(
-                "journal_schema_newer",
-                "the schema of the journal was made by a newer version",
-            ));
-        }
         let mut report = MaintenanceReport::default();
-        let existing = self.partition_days(conn).await?;
+        if let Err(e) = self.ensure_schema(conn).await {
+            // Nothing else can work without the table.
+            report.fail("schema", &e);
+            return report;
+        }
+        let existing = match self.partition_days(conn).await {
+            Ok(existing) => existing,
+            Err(e) => {
+                report.fail("list_partitions", &e);
+                return report;
+            }
+        };
         let have: BTreeSet<NaiveDate> = existing.iter().map(|(_, d)| *d).collect();
         let cutoff = today - chrono::Duration::days(i64::from(self.retention_days));
 
@@ -554,40 +661,109 @@ impl Inner {
                 ),
                 &[],
             ))
-            .await?;
-        for row in stray {
-            let day: NaiveDate = row.get(0);
-            if day <= today + chrono::Duration::days(DAYS_AHEAD) {
-                wanted.insert(day);
+            .await;
+        match stray {
+            Ok(rows) => {
+                for row in rows {
+                    let day: NaiveDate = row.get(0);
+                    if day <= today + chrono::Duration::days(DAYS_AHEAD) {
+                        wanted.insert(day);
+                    }
+                }
             }
+            Err(e) => report.fail("list_default", &e),
         }
         for day in wanted.difference(&have) {
             let name = partition_name(table, *day);
-            report.moved += self.create_partition(conn, &name, *day).await?;
-            report.created.push(name);
+            match self.create_partition(conn, &name, *day).await {
+                Ok(moved) => {
+                    report.moved += moved;
+                    report.created.push(name);
+                }
+                Err(e) => report.fail("create_partition", &e),
+            }
         }
         // Retention: whole days are dropped, never a part of one.
         for (name, day) in &existing {
             if *day < cutoff {
-                conn.timed(
-                    conn.client()
-                        .batch_execute(&format!("DROP TABLE IF EXISTS {}", quoted(schema, name))),
-                )
-                .await?;
-                report.dropped.push(name.clone());
+                let dropped = conn
+                    .timed(
+                        conn.client().batch_execute(&format!(
+                            "DROP TABLE IF EXISTS {}",
+                            quoted(schema, name)
+                        )),
+                    )
+                    .await;
+                match dropped {
+                    Ok(()) => report.dropped.push(name.clone()),
+                    Err(e) => report.fail("drop_partition", &e),
+                }
             }
         }
-        conn.timed(conn.client().execute(
-            &format!(
-                "DELETE FROM {} WHERE published_at < {}",
-                self.default_table(),
-                bound(cutoff)
-            ),
-            &[],
-        ))
-        .await?;
-        *self.alarm.lock() = None;
-        Ok(Some(report))
+        let cleaned = conn
+            .timed(conn.client().execute(
+                &format!(
+                    "DELETE FROM {} WHERE published_at < {}",
+                    self.default_table(),
+                    bound(cutoff)
+                ),
+                &[],
+            ))
+            .await;
+        if let Err(e) = cleaned {
+            report.fail("clean_default", &e);
+        }
+        report
+    }
+
+    /// Makes what is missing of the schema: only then (the statements take locks
+    /// even where the object exists, and `CREATE SCHEMA IF NOT EXISTS` asks for
+    /// the right to create in the database before it looks), and `CREATE SCHEMA`
+    /// only when the schema is not there. A schema made by a newer version is
+    /// refused; one made by an older is brought up to date.
+    async fn ensure_schema(&self, conn: &PgConnection) -> Result<(), DriverError> {
+        let (schema, table) = (&self.settings.schema, &self.settings.table);
+        let names = [
+            self.table(),
+            self.default_table(),
+            quoted(schema, "schema_version"),
+            quoted(schema, &format!("{table}_json")),
+        ];
+        let row = conn
+            .timed(conn.client().query_one(
+                "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1::text), \
+                 to_regclass($2::text) IS NOT NULL, to_regclass($3::text) IS NOT NULL, \
+                 to_regclass($4::text) IS NOT NULL, to_regclass($5::text) IS NOT NULL",
+                &[schema, &names[0], &names[1], &names[2], &names[3]],
+            ))
+            .await?;
+        let schema_exists: bool = row.get(0);
+        let all_there = (1..=4).all(|i| row.get::<_, bool>(i));
+        let mut upgrade = false;
+        if all_there {
+            let newest: Option<i32> = conn
+                .timed(
+                    conn.client()
+                        .query_one(&format!("SELECT max(version) FROM {}", names[2]), &[]),
+                )
+                .await?
+                .get(0);
+            if newest.is_some_and(|v| v > SCHEMA_VERSION) {
+                return Err(DriverError::config(
+                    "journal_schema_newer",
+                    "the schema of the journal was made by a newer version",
+                ));
+            }
+            upgrade = newest.is_none_or(|v| v < SCHEMA_VERSION);
+        }
+        if !all_there || upgrade {
+            conn.timed(
+                conn.client()
+                    .batch_execute(&schema_ddl(schema, table, !schema_exists)),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Makes the partition of `day` and moves into it the rows of that day that
@@ -705,6 +881,11 @@ fn is_table_missing(e: &DriverError) -> bool {
     e.class == ErrorClass::Config && e.code == "table_missing"
 }
 
+/// A row of a day no partition covers: the table is not ready for it yet.
+fn is_partition_missing(e: &DriverError) -> bool {
+    e.code == "partition_missing"
+}
+
 #[async_trait]
 impl BridgeDriver for PostgresDriver {
     async fn send(
@@ -740,6 +921,35 @@ impl BridgeDriver for PostgresDriver {
                 Ok(written) => {
                     delivered_any = true;
                     deduplicated += refs.len() as u64 - written.min(refs.len() as u64);
+                    *inner.write_alarm.lock() = None;
+                }
+                Err(e) if is_partition_missing(&e) => {
+                    if inner.settings.managed && !ensured {
+                        // The maintenance makes the partitions (and the
+                        // DEFAULT one, when it is gone): then again.
+                        ensured = true;
+                        match inner.maintain_once().await {
+                            Ok(_) => {
+                                pending.push(range);
+                                continue;
+                            }
+                            Err(m) => {
+                                failure = Some(m);
+                                pending.push(range);
+                                break;
+                            }
+                        }
+                    }
+                    // Not a bad record: it waits for its partition (the
+                    // administrator's or the maintenance of the next run), and
+                    // is never split, refused or sent to the DLQ.
+                    *inner.write_alarm.lock() = Some(DriverError::config(
+                        "partition_missing",
+                        "a record waits: no partition covers its day (create the partition)",
+                    ));
+                    failure = Some(e);
+                    pending.push(range);
+                    break;
                 }
                 Err(e) if is_table_missing(&e) && inner.settings.managed && !ensured => {
                     ensured = true;
@@ -828,7 +1038,8 @@ impl BridgeDriver for PostgresDriver {
     async fn release(&self, _route: &DriverRoute) {}
 
     fn route_fault(&self, _route: &DriverRoute) -> Option<DriverError> {
-        self.inner.alarm.lock().clone()
+        let maintenance = self.inner.alarm.lock().clone();
+        maintenance.or_else(|| self.inner.write_alarm.lock().clone())
     }
 
     fn take_deduplicated(&self, route: &DriverRoute) -> u64 {
@@ -915,26 +1126,47 @@ impl Inner {
                  has_database_privilege(current_database(), 'CREATE'), \
                  EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2::text), \
                  CASE WHEN EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $2::text) \
-                      THEN has_schema_privilege($2::text, 'CREATE') ELSE false END",
+                      THEN has_schema_privilege($2::text, 'CREATE') ELSE false END, \
+                 CASE WHEN to_regclass($1::text) IS NULL THEN false \
+                      ELSE pg_has_role(current_user, \
+                           (SELECT relowner FROM pg_class WHERE oid = to_regclass($1::text)), \
+                           'USAGE') END",
                 &[&full, &self.settings.schema],
             ))
             .await?;
-        let (exists, may_insert, may_create_in_database, schema_exists, may_create_in_schema) = (
+        let (
+            exists,
+            may_insert,
+            may_create_in_database,
+            schema_exists,
+            may_create_in_schema,
+            owns_table,
+        ) = (
             row.get::<_, bool>(0),
             row.get::<_, bool>(1),
             row.get::<_, bool>(2),
             row.get::<_, bool>(3),
             row.get::<_, bool>(4),
+            row.get::<_, bool>(5),
         );
         if exists {
-            return if may_insert {
-                Ok(PlaceState::Exists)
-            } else {
-                Err(DriverError::config(
+            if !may_insert {
+                return Err(DriverError::config(
                     "permission_denied",
                     "the role may not write to the table of the journal",
-                ))
-            };
+                ));
+            }
+            // A managed journal keeps its partitions: new ones need CREATE on
+            // the schema, the retention drops old ones, which only the owner of
+            // the table (or a member of the owning role) may. Without them the
+            // writes work and the table fills up past the retention.
+            if self.settings.managed && !(may_create_in_schema && owns_table) {
+                return Err(DriverError::config(
+                    "maintenance_permission_denied",
+                    "the role may not maintain the partitions of the journal: it needs CREATE on the schema and to own the table",
+                ));
+            }
+            return Ok(PlaceState::Exists);
         }
         if !self.settings.managed {
             return Err(DriverError::config(

@@ -27,7 +27,7 @@ use crate::bus::bridge::pump_out;
 use crate::bus::bridge::status::BridgeState;
 use crate::bus::bridge::test_support::{eventually, Fixture, RouteSpec, INSTANCE, ORG};
 use crate::bus::field_policies::{self, Direction};
-use crate::bus::BusServiceError;
+use crate::bus::{BusServiceError, PublishRecord};
 use crate::db::repository::BusFieldPolicyExpect;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -196,23 +196,39 @@ async fn a_field_the_rule_masks_is_stored_masked() {
         BusFieldPolicyExpect::Any,
     )
     .expect("rule");
-    fx.publish(
+    // A header of the user: a rule of the key covers the payload only, so the
+    // journal never keeps it, in the content mode either.
+    fx.publish_records(
         "orders",
         Some(0),
-        &[r#"{"id":"1234567890","name":"Jan","ssn":"99999999999"}"#],
+        vec![PublishRecord {
+            key: None,
+            headers: vec![("patient-id".to_string(), Bytes::from_static(b"77010112345"))],
+            payload: Bytes::from_static(br#"{"id":"1234567890","name":"Jan","ssn":"99999999999"}"#),
+            timestamp_ms: crate::bus::now_ms(),
+            schema_id: 0,
+            seq: None,
+        }],
     );
     let dir = tempfile::tempdir().unwrap();
     let pump = start(&fx, dir.path(), ContentMode::ContentMasked);
 
     assert!(eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 1).await);
     pump.stop().await;
-    let (payload, state): (Vec<u8>, String) =
+    let (payload, state, headers): (Vec<u8>, String, Option<String>) =
         Connection::open(file_path(dir.path(), &fx.row.bridge_id))
             .unwrap()
-            .query_row("SELECT payload, payload_state FROM message_log", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT payload, payload_state, headers FROM message_log",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .unwrap();
+    let headers = headers.unwrap_or_default();
+    assert!(
+        !headers.contains("patient-id") && !headers.contains("77010112345"),
+        "a header of the user was journaled: {headers}"
+    );
     let text = String::from_utf8(payload).unwrap();
     assert_eq!(state, "masked");
     assert!(
@@ -305,4 +321,207 @@ async fn metadata_work_when_the_key_needs_a_topic_wide_rule_and_content_is_refus
     );
     content.stop().await;
     assert_eq!(rows(content_dir.path(), &fx.row.bridge_id), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_metadata_mode_keeps_no_user_header_and_the_key_only_as_its_hash() {
+    let fx = journal_fixture();
+    let hash_key = fx
+        .svc
+        .field_hash_keys()
+        .get_or_create(ORG)
+        .expect("the key of the organization");
+    fx.publish_records(
+        "orders",
+        Some(0),
+        vec![PublishRecord {
+            key: Some(Bytes::from_static(b"patient-42")),
+            headers: vec![
+                ("patient-id".to_string(), Bytes::from_static(b"77010112345")),
+                ("pesel".to_string(), Bytes::from_static(b"77010112345")),
+            ],
+            payload: Bytes::from_static(br#"{"id":"1"}"#),
+            timestamp_ms: crate::bus::now_ms(),
+            schema_id: 0,
+            seq: None,
+        }],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let pump = start(&fx, dir.path(), ContentMode::Metadata);
+
+    assert!(eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 1).await);
+    pump.stop().await;
+    let (key_hash, headers): (Option<Vec<u8>>, Option<String>) =
+        Connection::open(file_path(dir.path(), &fx.row.bridge_id))
+            .unwrap()
+            .query_row("SELECT key_hash, headers FROM message_log", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+    let headers = headers.unwrap_or_default();
+    assert!(
+        !headers.contains("patient-id") && !headers.contains("pesel"),
+        "a header of the user was journaled: {headers}"
+    );
+    assert_eq!(
+        key_hash,
+        Some(hash_key.hash_bytes(b"patient-42").to_vec()),
+        "the key is journaled as its keyed hash and never as itself"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn content_is_refused_when_only_another_key_has_a_rule_on_the_topic() {
+    let fx = journal_fixture();
+    let other_key = crate::db::repository::create_api_key(
+        &fx.db,
+        &format!("{:0>64}", "other"),
+        "sk-...x",
+        "other",
+        "general",
+        None,
+        60,
+    )
+    .expect("another general key")
+    .1;
+    // The rule of another key does not count for the bridge key: the topic is
+    // "unrestricted" for it (`resolve` answers `Ok(None)`), and that must not
+    // let the content through.
+    field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "orders",
+        "api_key",
+        &other_key,
+        Direction::Read,
+        &set(&["id"]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        BusFieldPolicyExpect::Any,
+    )
+    .expect("rule");
+    assert!(matches!(
+        field_policies::resolve(
+            &fx.db,
+            INSTANCE,
+            ORG,
+            "orders",
+            field_policies::PolicySubject::Actor(
+                crate::auth::actor::ActorKind::ApiKey,
+                fx.key_uid()
+            ),
+            Direction::Read,
+        ),
+        Ok(None)
+    ));
+    fx.publish("orders", Some(0), &[r#"{"id":"1","secret":"s3"}"#]);
+    let dir = tempfile::tempdir().unwrap();
+    let pump = start(&fx, dir.path(), ContentMode::ContentMasked);
+
+    assert!(
+        eventually(WAIT, || pump.stats.state().0 == BridgeState::ConfigInvalid).await,
+        "the content mode must be refused"
+    );
+    pump.stop().await;
+    assert_eq!(rows(dir.path(), &fx.row.bridge_id), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rule_removed_while_the_route_runs_stops_the_content() {
+    let fx = journal_fixture();
+    field_policies::set_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "orders",
+        "api_key",
+        fx.key_uid(),
+        Direction::Read,
+        &set(&["id"]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        BusFieldPolicyExpect::Any,
+    )
+    .expect("rule");
+    fx.publish("orders", Some(0), &[r#"{"id":"1","secret":"s1"}"#]);
+    let dir = tempfile::tempdir().unwrap();
+    let pump = start(&fx, dir.path(), ContentMode::ContentMasked);
+    assert!(eventually(WAIT, || rows(dir.path(), &fx.row.bridge_id) == 1).await);
+
+    field_policies::delete_policy(
+        &fx.db,
+        INSTANCE,
+        ORG,
+        "orders",
+        "api_key",
+        fx.key_uid(),
+        Direction::Read,
+        None,
+    )
+    .expect("the rule goes");
+    fx.publish("orders", Some(0), &[r#"{"id":"2","secret":"s2"}"#]);
+
+    assert!(
+        eventually(WAIT, || pump.stats.state().0 == BridgeState::ConfigInvalid).await,
+        "the next batch must be refused"
+    );
+    pump.stop().await;
+    assert_eq!(
+        rows(dir.path(), &fx.row.bridge_id),
+        1,
+        "the record read without a rule is not journaled"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_journal_file_and_its_directory_are_private_to_the_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    // Open to the others before the journal looks at it.
+    let logs = dir.path().join("bus-log");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let driver = SqliteDriver::open(dir.path(), "b1", 30, u64::MAX, true).unwrap();
+    driver
+        .send(&route(), vec![message(1, 1_000)])
+        .await
+        .unwrap();
+
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&logs), 0o700);
+    let file = file_path(dir.path(), "b1");
+    assert_eq!(mode(&file), 0o600);
+    for suffix in ["-wal", "-shm"] {
+        let mut name = file.as_os_str().to_os_string();
+        name.push(suffix);
+        let name = std::path::PathBuf::from(name);
+        if name.exists() {
+            assert_eq!(mode(&name), 0o600, "{suffix}");
+        }
+    }
+    driver.close().await;
+}
+
+#[test]
+fn the_script_of_an_external_journal_takes_plain_identifiers_only() {
+    use super::postgres::external_script;
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let script = external_script("tentabus", "message_log", "tf_writer", today).unwrap();
+    assert!(
+        script.contains("GRANT INSERT, SELECT ON \"tentabus\".\"message_log\" TO \"tf_writer\"")
+    );
+
+    let refused = external_script(
+        "tentabus",
+        "message_log",
+        "x\"; ALTER ROLE x SUPERUSER; --",
+        today,
+    )
+    .unwrap_err();
+    assert_eq!(refused.field, "role");
+    assert_eq!(refused.code, "identifier_invalid");
 }

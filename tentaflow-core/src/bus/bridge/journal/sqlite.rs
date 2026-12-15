@@ -18,6 +18,10 @@
 //   Limit      `endpoint.max_file_mb`: a file above it raises an alarm in the
 //              status of the route (`route_fault`); nothing is refused or lost.
 //   Maintenance at start and every hour, on the same connection the writes use.
+//   Files      what the journal holds is the metadata of medical records (and, in
+//              the content mode, their masked payload): the directory is 0700, the
+//              file and its `-wal` and `-shm` 0600, set explicitly and not left to
+//              the umask of the process.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -42,6 +46,8 @@ pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(3600);
 const DELETE_BATCH: i64 = 5_000;
 /// Pages given back per `incremental_vacuum` call.
 const VACUUM_PAGES: i64 = 4_000;
+/// Calls per run (the writer gets the file in between): about 4 GiB of pages.
+const VACUUM_ROUNDS: usize = 256;
 const DAY_MS: i64 = 86_400_000;
 
 const SCHEMA: &str = r#"
@@ -77,9 +83,83 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 "#;
 
-/// `<data dir>/bus-log/<bridge_id>.db`.
+/// `<data dir>/bus-log/<bridge_id>.db`. The id is a name of a file: `open`
+/// refuses one that is not plain (`valid_file_id`).
 pub fn file_path(data_dir: &Path, bridge_id: &str) -> PathBuf {
     data_dir.join("bus-log").join(format!("{bridge_id}.db"))
+}
+
+/// An id that is safe as a part of a file name: letters, digits, `-` and `_`.
+/// The id of a bridge is a UUID, but a row also arrives from the replication.
+fn valid_file_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The directory of the journal files: 0700, also when it was there before
+/// with another mode.
+fn make_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+/// The file made (empty) with 0600 before SQLite opens it, so there is no
+/// moment it is readable by others, whatever the umask.
+fn make_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .map(|_| ())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map(|_| ())
+    }
+}
+
+/// 0600 on the file and on its `-wal` and `-shm`, as far as they exist.
+fn restrict_files(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            let name = PathBuf::from(name);
+            if name.exists() {
+                let _ = std::fs::set_permissions(&name, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
 }
 
 fn db_error(e: rusqlite::Error) -> DriverError {
@@ -135,19 +215,32 @@ impl SqliteDriver {
     ) -> Result<Self, DriverError> {
         // The connection test only proves the directory writable: it works on a
         // file of its own, which `close` removes.
+        if !valid_file_id(bridge_id) {
+            return Err(DriverError::config(
+                "file_unavailable",
+                "the id of the bridge is not usable as a file name",
+            ));
+        }
+        // Parallel tests of a new bridge each get a file of their own.
         let path = if maintain {
             file_path(data_dir, bridge_id)
         } else {
-            file_path(data_dir, &format!(".probe-{bridge_id}"))
+            file_path(
+                data_dir,
+                &format!(".probe-{}", uuid::Uuid::new_v4().simple()),
+            )
         };
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|_| {
+            make_dir(dir).map_err(|_| {
                 DriverError::config(
                     "file_unavailable",
                     "the directory of the journal cannot be made",
                 )
             })?;
         }
+        make_file(&path).map_err(|_| {
+            DriverError::config("file_unavailable", "the journal file cannot be made")
+        })?;
         let conn = Connection::open(&path).map_err(db_error)?;
         // `auto_vacuum` can only be chosen before the first table exists.
         conn.execute_batch(
@@ -163,6 +256,8 @@ impl SqliteDriver {
             params![super::SCHEMA_VERSION, crate::bus::now_ms()],
         )
         .map_err(db_error)?;
+        // The `-wal` and `-shm` exist now.
+        restrict_files(&path);
         let inner = Arc::new(Inner {
             conn: parking_lot::Mutex::new(conn),
             path,
@@ -238,24 +333,47 @@ impl Inner {
                 break;
             }
         }
-        if deleted > 0 {
+        // Whatever the deletes (this run's or an earlier one's) left free goes
+        // back to the file system: a call gives back a few pages, so a big
+        // retention is worked off over several, the writer getting the file
+        // in between.
+        let mut vacuumed = false;
+        for _ in 0..VACUUM_ROUNDS {
             let conn = self.conn.lock();
+            let free: i64 = conn
+                .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+                .map_err(db_error)?;
+            if free <= 0 {
+                break;
+            }
             conn.execute_batch(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES});"))
                 .map_err(db_error)?;
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            vacuumed = true;
         }
+        if vacuumed || deleted > 0 {
+            let _ = self
+                .conn
+                .lock()
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        restrict_files(&self.path);
+        let alarmed = self.alarm.lock().is_some();
         self.check_size();
-        self.notes.lock().push(AuditNote {
-            action: "bus.log.maintenance",
-            details: format!(
-                "file={} deleted_rows={deleted} retention_days={}",
-                self.path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                self.retention_days
-            ),
-        });
+        // The audit log hears of a run that did something, or that moved the
+        // alarm of the size: not of every idle hour on every node.
+        if deleted > 0 || alarmed != self.alarm.lock().is_some() {
+            self.notes.lock().push(AuditNote {
+                action: "bus.log.maintenance",
+                details: format!(
+                    "file={} deleted_rows={deleted} retention_days={}",
+                    self.path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    self.retention_days
+                ),
+            });
+        }
         Ok(deleted)
     }
 

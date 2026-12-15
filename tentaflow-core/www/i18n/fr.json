@@ -19893,6 +19893,7 @@
     },
     "blocker": {
       "lacks_bridge_support": "{node} exécute une version plus ancienne sans prise en charge des ponts.",
+      "lacks_message_log_support": "{node} exécute une version plus ancienne sans prise en charge du journal des messages.",
       "membership_unknown": "On ne sait pas encore quels nodes appartiennent à cette instance.",
       "not_answering": "{node} ne répond pas.",
       "unchecked": "{node} n'a pas encore été vérifié.",
@@ -20976,6 +20977,7 @@
         "connect_failed": "Connexion impossible.",
         "driver_unavailable": "Ce node ne prend pas en charge ce type de pont.",
         "ok": "OK.",
+        "place_maintenance_refused": "Le rôle de la base ne peut pas entretenir les partitions du journal : il lui faut CREATE sur le schéma et la propriété de la table.",
         "place_missing": "Une destination de route manque dans l’autre système.",
         "place_refused": "Le serveur n’autorise pas une destination de route.",
         "queue_locked": "Une autre connexion détient la file en exclusivité.",

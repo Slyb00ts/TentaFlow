@@ -102,6 +102,14 @@ pub const BUS_FEATURE_BRIDGES: u32 = 1 << 4;
 /// replay after a crash may repeat them.
 pub const BUS_FEATURE_STREAM_SEQ: u32 = 1 << 5;
 
+/// `bus_features` bit: this build accepts a bridge of the kind `message_log`
+/// (the message journal, migration 222: the CHECK of `bus_bridges.kind` lists
+/// it). A bridge row of that kind reaches every node of the instance through
+/// the `core.bus_bridge` ledger, and a node without the bit would refuse it at
+/// its CHECK, so such a bridge is created or enabled only when every node
+/// advertises it (`ReplicationCoordinator::node_feature_support`).
+pub const BUS_FEATURE_MESSAGE_LOG: u32 = 1 << 6;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -136,7 +144,8 @@ pub const BUS_FEATURES_FORWARDING: u32 =
 pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_COMMIT_FORWARD
     | BUS_FEATURE_BRIDGES
-    | BUS_FEATURE_STREAM_SEQ;
+    | BUS_FEATURE_STREAM_SEQ
+    | BUS_FEATURE_MESSAGE_LOG;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b

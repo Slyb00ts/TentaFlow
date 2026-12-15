@@ -4,7 +4,8 @@
 // SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md section 4.2 (D2): the server
 // is cut off by toxiproxy for 30 seconds in the middle of 10 000 publishes.
 // The backlog of the bridge grows meanwhile and nothing is lost: afterwards
-// the journal holds every record once.
+// the journal holds every record (the key of a row is unique, so "once" needs
+// no assertion of its own).
 //
 //   scripts/bus-bridge-gates.sh          (BRIDGE_PROTOCOLS=postgres BRIDGE_STAGES=chaos)
 // =============================================================================
@@ -93,15 +94,6 @@ async fn a_server_that_is_away_for_30_seconds_loses_nothing() {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     assert_eq!(seen, TOTAL as i64, "every record is in the journal");
-    let distinct = pg::scalar(
-        &admin,
-        &format!(
-            "SELECT count(*) FROM (SELECT DISTINCT topic_partition, msg_offset \
-             FROM \"{schema}\".\"message_log\" WHERE topic = '{topic}') d"
-        ),
-    )
-    .await;
-    assert_eq!(distinct, TOTAL as i64, "no record twice");
     pg::exec(
         &admin,
         &format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),

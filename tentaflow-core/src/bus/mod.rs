@@ -3113,6 +3113,18 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = probe_within;
         vec![NodeForwarding::Unknown; nodes.len()]
     }
+    /// Like `node_bridge_support` for any other `frames::BUS_FEATURE_*` bit
+    /// (`feature`), e.g. `BUS_FEATURE_MESSAGE_LOG`: a bridge kind a node has to
+    /// know before the bridge reaches it. Defaulted to `Unknown` for everything.
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
+        let _ = (probe_within, feature);
+        vec![NodeForwarding::Unknown; nodes.len()]
+    }
     /// How many partitions of this instance each node is the PREFERRED
     /// leader of (position 0 of `replicas`), according to the cluster-wide
     /// assignments; a node preferred nowhere is absent. The measure
@@ -12538,6 +12550,12 @@ impl ConsumerHandle {
                                 });
                             }
                             None => {}
+                        }
+                        if journal == Some(JournalRead::Content) {
+                            // The rule projects the payload only: the headers
+                            // of the user are never journaled, as in the
+                            // metadata mode (only `tf.*` leaves the bus).
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
                         }
                     }
                     if journal.is_some() {

@@ -18,6 +18,8 @@
 //              the read rule of the bridge key shows it) | truncated |
 //              omitted_binary (the rule could not read the payload) |
 //              omitted_error (the database refused the row with its content).
+//              The headers of the row are `tf.*` only, in both modes: a rule of
+//              the key covers the payload, not the headers of the user.
 //
 // What a record may carry is decided at the bus, not here: in the metadata
 // mode the payload never leaves it (`JournalRead::Metadata`), in the content
@@ -159,8 +161,8 @@ pub struct RecordMeta {
     /// The size of the payload as it was written.
     pub size_bytes: u32,
     pub schema_id: u32,
-    /// The record's headers as the bus handed them out: `tf.*` only in the
-    /// metadata mode.
+    /// The record's headers as the bus handed them out (`tf.*` only, in both
+    /// modes; `Row::of_message` keeps only those whatever it is handed).
     pub headers: Vec<(Bytes, Bytes)>,
     pub content: ContentMode,
     pub max_payload_bytes: usize,
@@ -206,7 +208,8 @@ pub struct Row {
     pub correlation_id: Option<String>,
     pub trace_id: Option<String>,
     pub producer: Option<String>,
-    /// `tf.*` always; the others only where the bus handed them out.
+    /// `tf.*` only: a rule of the key covers the payload, not the headers of
+    /// the user, so those are never journaled.
     pub headers: Vec<(String, String)>,
     pub payload: Option<Vec<u8>>,
     pub payload_state: PayloadState,
@@ -240,6 +243,10 @@ impl Row {
             let Ok(name) = std::str::from_utf8(name) else {
                 continue;
             };
+            // The bus already cut the others off; this is the second line.
+            if !name.starts_with("tf.") {
+                continue;
+            }
             headers.push((clean(name), clean(&String::from_utf8_lossy(value))));
         }
         let (payload, payload_state) = match record.content {

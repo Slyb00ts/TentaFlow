@@ -516,6 +516,11 @@ pub async fn run(env: PumpEnv) {
             }
         }
         if batch.records.is_empty() {
+            // The maintenance of a journal speaks on an idle route too (a
+            // failed run must reach the audit log without waiting for a record).
+            if env.route.journal.is_some() {
+                journal_report(&env, &driver, &driver_route).await;
+            }
             // Nothing to read: wait on the runtime, not in a blocking thread.
             // The wait doubles with every empty round (up to 16 times the
             // poll, at most a second), so an idle route costs next to nothing;

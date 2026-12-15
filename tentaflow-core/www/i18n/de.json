@@ -19893,6 +19893,7 @@
     },
     "blocker": {
       "lacks_bridge_support": "{node} läuft mit einer älteren Version ohne Brückenunterstützung.",
+      "lacks_message_log_support": "{node} läuft mit einer älteren Version ohne Unterstützung für das Nachrichtenjournal.",
       "membership_unknown": "Es ist noch nicht bekannt, welche Nodes zu dieser Instanz gehören.",
       "not_answering": "{node} antwortet nicht.",
       "unchecked": "{node} wurde noch nicht geprüft.",
@@ -20976,6 +20977,7 @@
         "connect_failed": "Verbindung nicht möglich.",
         "driver_unavailable": "Dieser Node unterstützt diese Art von Brücke nicht.",
         "ok": "OK.",
+        "place_maintenance_refused": "Die Datenbankrolle darf die Partitionen des Journals nicht pflegen: Sie braucht CREATE auf dem Schema und muss Eigentümerin der Tabelle sein.",
         "place_missing": "Ein Ziel einer Route fehlt im anderen System.",
         "place_refused": "Der Server erlaubt ein Ziel einer Route nicht.",
         "queue_locked": "Eine andere Verbindung hält die Queue exklusiv.",

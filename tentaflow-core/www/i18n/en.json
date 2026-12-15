@@ -19893,6 +19893,7 @@
     },
     "blocker": {
       "lacks_bridge_support": "{node} runs an older version without bridge support.",
+      "lacks_message_log_support": "{node} runs an older version without support for the message journal.",
       "membership_unknown": "It is not yet known which nodes belong to this instance.",
       "not_answering": "{node} is not answering.",
       "unchecked": "{node} has not been checked yet.",
@@ -20976,6 +20977,7 @@
         "connect_failed": "Could not connect.",
         "driver_unavailable": "This node does not support this kind of bridge.",
         "ok": "OK.",
+        "place_maintenance_refused": "The database role may not maintain the partitions of the journal: it needs CREATE on the schema and to own the table.",
         "place_missing": "A route destination is missing in the other system.",
         "place_refused": "The server does not allow a route destination.",
         "queue_locked": "Another connection holds the queue exclusively.",

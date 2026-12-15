@@ -119,14 +119,19 @@ pub fn unique_schema() -> String {
 }
 
 /// The settings of a journal bridge on the server (through `addr`).
-pub fn endpoint(schema: &str, table: &str, retention_days: u32) -> Map<String, Value> {
+pub fn endpoint(
+    schema: &str,
+    table: &str,
+    retention_days: u32,
+    schema_mode: &str,
+) -> Map<String, Value> {
     json!({
         "backend": "postgres",
         "hosts": [format!("{}:{}", host_name(), 5432)],
         "database": database(),
         "schema": schema,
         "table": table,
-        "schema_mode": "managed",
+        "schema_mode": schema_mode,
         "retention_days": retention_days,
     })
     .as_object()
@@ -134,8 +139,8 @@ pub fn endpoint(schema: &str, table: &str, retention_days: u32) -> Map<String, V
     .unwrap()
 }
 
-pub fn auth() -> Map<String, Value> {
-    json!({"mechanism": "scram_sha_256", "username": user()})
+pub fn auth(user: &str) -> Map<String, Value> {
+    json!({"mechanism": "scram_sha_256", "username": user})
         .as_object()
         .cloned()
         .unwrap()
@@ -144,14 +149,38 @@ pub fn auth() -> Map<String, Value> {
 /// What the runtime hands the journal driver for a production session (an
 /// instance id: the maintenance runs).
 pub fn spec(addr: SocketAddr, schema: &str, table: &str, retention_days: u32) -> DriverSpec {
+    spec_as(
+        addr,
+        schema,
+        table,
+        retention_days,
+        "managed",
+        &user(),
+        &password(),
+    )
+}
+
+/// `spec` for another schema mode (`managed` or `external`) and another role.
+pub fn spec_as(
+    addr: SocketAddr,
+    schema: &str,
+    table: &str,
+    retention_days: u32,
+    schema_mode: &str,
+    user: &str,
+    password: &str,
+) -> DriverSpec {
     let mut secrets = std::collections::BTreeMap::new();
-    secrets.insert("password".to_string(), BridgeSecret::new(password()));
+    secrets.insert(
+        "password".to_string(),
+        BridgeSecret::new(password.to_string()),
+    );
     DriverSpec {
         kind: BridgeKind::MessageLog,
         instance_id: "inst-pg-test".to_string(),
         bridge_id: format!("bridge-{schema}"),
-        endpoint: endpoint(schema, table, retention_days),
-        auth: auth(),
+        endpoint: endpoint(schema, table, retention_days, schema_mode),
+        auth: auth(user),
         limits: Map::new(),
         tls: build_client_config(&tls_settings(), None).expect("tls config"),
         secrets,
@@ -205,6 +234,24 @@ pub fn message(offset: u64, timestamp_ms: i64, payload: &[u8]) -> OutMessage {
             max_payload_bytes: 1 << 20,
         }),
     }
+}
+
+/// `message` of a JSON record (`tf.content_type`), whose payload is cut at
+/// `max_payload_bytes` when it is longer.
+pub fn json_message(
+    offset: u64,
+    timestamp_ms: i64,
+    payload: &[u8],
+    max_payload_bytes: usize,
+) -> OutMessage {
+    let mut message = message(offset, timestamp_ms, payload);
+    let record = message.record.as_mut().expect("a journal record");
+    record.headers.push((
+        Bytes::from_static(b"tf.content_type"),
+        Bytes::from_static(b"application/json"),
+    ));
+    record.max_payload_bytes = max_payload_bytes;
+    message
 }
 
 pub fn now_ms() -> i64 {

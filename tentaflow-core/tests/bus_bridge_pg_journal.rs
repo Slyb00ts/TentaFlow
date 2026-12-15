@@ -3,7 +3,10 @@
 // =============================================================================
 // SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md sections 3.9 to 3.13 and 4.2
 // (D2): the idempotent batch, the partitions the maintenance keeps (two nodes
-// at once, a row that landed in the DEFAULT partition) and the retention.
+// at once, a row that landed in the DEFAULT partition) and the retention; and
+// what is wrong is said: a row the database refuses is kept as metadata, a row
+// of a day without a partition waits (the alarm `partition_missing`), a
+// maintenance that fails raises `journal_maintenance_failed`.
 //
 //   scripts/bus-bridge-gates.sh          (BRIDGE_PROTOCOLS=postgres starts the
 //                                         `postgres` profile of tests/bridges/docker-compose.yml)
@@ -16,13 +19,20 @@
 mod pg;
 
 use chrono::{Duration as Days, NaiveDate, Utc};
-use tentaflow_core::bus::bridge::driver::{BridgeDriver, SendOutcome};
-use tentaflow_core::bus::bridge::journal::postgres::PostgresDriver;
+use tentaflow_core::bus::bridge::driver::{BridgeDriver, DriverSpec, PlaceState, SendOutcome};
+use tentaflow_core::bus::bridge::journal::postgres::{external_script, PostgresDriver};
 
 const TABLE: &str = "message_log";
 
 async fn open(schema: &str, retention_days: u32) -> PostgresDriver {
-    let spec = pg::spec(pg::server_addr(), schema, TABLE, retention_days);
+    open_spec(
+        pg::spec(pg::server_addr(), schema, TABLE, retention_days),
+        retention_days,
+    )
+    .await
+}
+
+async fn open_spec(spec: DriverSpec, retention_days: u32) -> PostgresDriver {
     let settings = pg::settings_of(&spec);
     PostgresDriver::open(
         &spec,
@@ -240,4 +250,218 @@ async fn the_retention_drops_only_the_partitions_older_than_the_setting() {
     );
     driver.close().await;
     drop_schema(&schema).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn a_row_the_database_refuses_is_kept_as_metadata_and_the_json_view_still_reads() {
+    let schema = pg::unique_schema();
+    let driver = open(&schema, 30).await;
+    let admin = pg::admin().await;
+    // The database refuses a payload of 100 bytes or more.
+    pg::exec(
+        &admin,
+        &format!("ALTER TABLE \"{schema}\".\"{TABLE}\" ADD CONSTRAINT small CHECK (octet_length(payload) < 100)"),
+    )
+    .await;
+    let now = pg::now_ms();
+    let big = format!(r#"{{"blob":"{}"}}"#, "x".repeat(150));
+    let batch = vec![
+        pg::json_message(1, now, br#"{"id":1}"#, 1 << 20),
+        pg::json_message(2, now + 1, big.as_bytes(), 1 << 20),
+        // Cut at 5 bytes: `{"id"` is no JSON.
+        pg::json_message(3, now + 2, br#"{"id":123456}"#, 5),
+    ];
+
+    let outcomes = driver.send(&pg::route(), batch).await.expect("send");
+
+    assert!(
+        outcomes.iter().all(|o| *o == SendOutcome::Delivered),
+        "one bad record holds nothing back: {outcomes:?}"
+    );
+    assert_eq!(driver.take_degraded(&pg::route()), 1);
+    let rows =
+        |filter: &str| format!("SELECT count(*) FROM \"{schema}\".\"{TABLE}\" WHERE {filter}");
+    assert_eq!(
+        pg::scalar(
+            &admin,
+            &rows("msg_offset = 2 AND payload_state = 'omitted_error' AND payload IS NULL")
+        )
+        .await,
+        1,
+        "the refused row keeps its metadata only"
+    );
+    assert_eq!(
+        pg::scalar(
+            &admin,
+            &rows("msg_offset = 3 AND payload_state = 'truncated'")
+        )
+        .await,
+        1
+    );
+    // Rows that are cut or without content do not break the view.
+    let view = format!("\"{schema}\".\"{TABLE}_json\"");
+    assert_eq!(
+        pg::scalar(&admin, &format!("SELECT count(*) FROM {view}")).await,
+        3
+    );
+    assert_eq!(
+        pg::scalar(&admin, &format!("SELECT count(payload_json) FROM {view}")).await,
+        1,
+        "only the masked row has a JSON document"
+    );
+    driver.close().await;
+    drop_schema(&schema).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn a_row_of_a_day_without_a_partition_waits_and_raises_the_alarm_in_an_external_journal() {
+    let schema = pg::unique_schema();
+    let admin = pg::admin().await;
+    // The administrator's script, and no DEFAULT partition: a row of a day no
+    // partition covers is refused with 23514.
+    let today = Utc::now().date_naive();
+    pg::exec(
+        &admin,
+        &external_script(&schema, TABLE, &pg::user(), today).expect("script"),
+    )
+    .await;
+    pg::exec(
+        &admin,
+        &format!("DROP TABLE \"{schema}\".\"{TABLE}_default\""),
+    )
+    .await;
+    let spec = pg::spec_as(
+        pg::server_addr(),
+        &schema,
+        TABLE,
+        30,
+        "external",
+        &pg::user(),
+        &pg::password(),
+    );
+    let driver = open_spec(spec, 30).await;
+    assert!(driver.route_fault(&pg::route()).is_none());
+    let day = today + Days::days(10);
+    let at = day
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp_millis();
+
+    let waiting = driver
+        .send(&pg::route(), vec![pg::message(1, at, b"{}")])
+        .await
+        .expect_err("the row has no partition");
+
+    // Not a bad record: not split, not refused, and the route says why.
+    assert_eq!(waiting.code, "partition_missing");
+    assert_eq!(driver.take_degraded(&pg::route()), 0);
+    let alarm = driver.route_fault(&pg::route()).expect("the alarm");
+    assert_eq!(alarm.code, "partition_missing");
+    let count = format!("SELECT count(*) FROM \"{schema}\".\"{TABLE}\"");
+    assert_eq!(pg::scalar(&admin, &count).await, 0);
+
+    pg::exec(
+        &admin,
+        &format!(
+            "CREATE TABLE \"{schema}\".\"{}\" PARTITION OF \"{schema}\".\"{TABLE}\" \
+             FOR VALUES FROM ('{day} 00:00:00+00') TO ('{} 00:00:00+00')",
+            partition(day),
+            day + Days::days(1)
+        ),
+    )
+    .await;
+    let again = driver
+        .send(&pg::route(), vec![pg::message(1, at, b"{}")])
+        .await
+        .expect("send again");
+
+    assert_eq!(again, vec![SendOutcome::Delivered]);
+    assert_eq!(pg::scalar(&admin, &count).await, 1);
+    assert!(
+        driver.route_fault(&pg::route()).is_none(),
+        "the alarm goes with the first write"
+    );
+    driver.close().await;
+    drop_schema(&schema).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
+async fn a_maintenance_that_fails_raises_an_alarm_until_a_run_goes_through() {
+    let schema = pg::unique_schema();
+    let role = format!("tfr_{}", &schema[3..]);
+    let admin = pg::admin().await;
+    // A role that may use the schema but not create in it (what is left of
+    // the minimal rights when the schema was made by the administrator).
+    pg::exec(
+        &admin,
+        &format!(
+            "CREATE ROLE \"{role}\" LOGIN PASSWORD 'rolepass'; \
+             CREATE SCHEMA \"{schema}\"; \
+             GRANT USAGE ON SCHEMA \"{schema}\" TO \"{role}\""
+        ),
+    )
+    .await;
+    let spec = pg::spec_as(
+        pg::server_addr(),
+        &schema,
+        TABLE,
+        30,
+        "managed",
+        &role,
+        "rolepass",
+    );
+    let driver = open_spec(spec, 30).await;
+
+    let alarm = driver
+        .route_fault(&pg::route())
+        .expect("the maintenance failed");
+    assert_eq!(alarm.code, "journal_maintenance_failed");
+    assert!(
+        alarm.message.contains("error=permission_denied"),
+        "{alarm:?}"
+    );
+    let notes = driver.take_audit();
+    assert!(
+        notes.iter().any(|n| n.action == "bus.log.maintenance"
+            && n.details.contains("failed=schema:permission_denied")),
+        "the failure is audited: {notes:?}"
+    );
+
+    // The right comes, the next run goes through and the alarm goes.
+    pg::exec(
+        &admin,
+        &format!("GRANT CREATE ON SCHEMA \"{schema}\" TO \"{role}\""),
+    )
+    .await;
+    assert!(driver.maintain_now().await.expect("maintenance"));
+    assert!(driver.route_fault(&pg::route()).is_none());
+    assert_eq!(
+        driver.probe(&[pg::route()]).await[0].1,
+        Ok(PlaceState::Exists),
+        "the role owns the table it made"
+    );
+
+    // Writing is not enough for a managed journal: with the table in other
+    // hands the test of the connection says the retention cannot work.
+    pg::exec(
+        &admin,
+        &format!(
+            "ALTER TABLE \"{schema}\".\"{TABLE}\" OWNER TO \"{}\"; \
+             GRANT INSERT, SELECT ON \"{schema}\".\"{TABLE}\" TO \"{role}\"",
+            pg::user()
+        ),
+    )
+    .await;
+    let probed = driver.probe(&[pg::route()]).await;
+    assert_eq!(
+        probed[0].1.as_ref().expect_err("no ownership").code,
+        "maintenance_permission_denied"
+    );
+    driver.close().await;
+    drop_schema(&schema).await;
+    pg::exec(&admin, &format!("DROP ROLE IF EXISTS \"{role}\"")).await;
 }
