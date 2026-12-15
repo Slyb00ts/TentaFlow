@@ -1,0 +1,60 @@
+[package]
+name = "tentaflow-s3"
+version = "0.6.0-beta"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+description = "S3-compatible object storage engine for TentaFlow: s3s protocol layer, own storage and metadata"
+
+# Standalone workspace until wave S3-2 joins the crate to the root workspace
+# (dependency versions are pinned to the root Cargo.lock lines on purpose).
+[workspace]
+
+[features]
+default = []
+# Measurement only (K0.2): lets the dev server pick aws-lc-rs as the rustls
+# provider. The product uses ring, like the rest of TentaFlow.
+bench-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
+
+[dependencies]
+s3s = { version = "=0.17.0", default-features = false }
+async-trait = "0.1.92"
+bytes = "1.12.1"
+futures = "0.3.32"
+http = "1.4.2"
+http-body-util = "0.1.4"
+hyper = { version = "1.10.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util", "fs"] }
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12", "logging"] }
+rusqlite = { version = "0.39.0", features = ["bundled", "blob"] }
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+crc-fast = "1.10.0"
+aes-gcm = "0.10.3"
+base64 = "0.22.1"
+hex = "0.4.3"
+getrandom = "0.4.3"
+ciborium = "0.2.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+thiserror = "2.0.18"
+tracing = "0.1.44"
+time = "0.3.53"
+libc = "0.2.189"
+parking_lot = "0.12.5"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+
+# Copied from the root Cargo.toml: a standalone workspace does not inherit profiles.
+[profile.release-fast]
+inherits = "release"
+lto = "off"
+codegen-units = 4
+incremental = true
+strip = false
