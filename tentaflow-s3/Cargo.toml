@@ -7,10 +7,6 @@ rust-version = "1.96"
 publish = false
 description = "S3-compatible object storage engine for TentaFlow: s3s protocol layer, own storage and metadata"
 
-# Standalone workspace until wave S3-2 joins the crate to the root workspace
-# (dependency versions are pinned to the root Cargo.lock lines on purpose).
-[workspace]
-
 [features]
 default = []
 # Measurement only (K0.2): lets the dev server pick aws-lc-rs as the rustls
@@ -18,43 +14,37 @@ default = []
 bench-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
 
 [dependencies]
-s3s = { version = "=0.17.0", default-features = false }
-async-trait = "0.1.92"
-bytes = "1.12.1"
-futures = "0.3.32"
-http = "1.4.2"
-http-body-util = "0.1.4"
-hyper = { version = "1.10.1", features = ["server", "http1"] }
-hyper-util = { version = "0.1.20", features = ["tokio"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util", "fs"] }
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12", "logging"] }
-rusqlite = { version = "0.39.0", features = ["bundled", "blob"] }
-md-5 = "0.11.0"
-sha1 = "0.11.0"
-sha2 = "0.11.0"
-crc-fast = "1.10.0"
-aes-gcm = "0.10.3"
-base64 = "0.22.1"
-hex = "0.4.3"
-getrandom = "0.4.3"
-ciborium = "0.2.2"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-thiserror = "2.0.18"
-tracing = "0.1.44"
-time = "0.3.53"
-libc = "0.2.189"
-parking_lot = "0.12.5"
+s3s = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util", "fs"] }
+# ring is the provider; the workspace tokio-rustls entry keeps its default
+# features, so aws-lc-rs is compiled in but never selected (server.rs picks ring).
+rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { workspace = true }
+rusqlite = { workspace = true, features = ["bundled", "blob"] }
+md-5 = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+crc-fast = { workspace = true }
+aes-gcm = { workspace = true }
+base64 = { workspace = true }
+hex = { workspace = true, features = ["std"] }
+getrandom = { workspace = true }
+ciborium = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+time = { workspace = true }
+libc = { workspace = true }
+parking_lot = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3.27.0"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
-
-# Copied from the root Cargo.toml: a standalone workspace does not inherit profiles.
-[profile.release-fast]
-inherits = "release"
-lto = "off"
-codegen-units = 4
-incremental = true
-strip = false
+tempfile = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
