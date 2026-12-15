@@ -20162,7 +20162,8 @@
       "bridge_unencrypted_unconfirmed": "Une connexion non chiffrée doit être confirmée.",
       "invalid": {
         "in_qos2_unsupported": "Une route entrante ne prend pas en charge la confirmation « exactement une fois ».",
-        "route_id_required": "La route n'a pas d'identifiant. Actualisez la page."
+        "route_id_required": "La route n'a pas d'identifiant. Actualisez la page.",
+        "full_content_topic_mismatch": "La confirmation d’enregistrement du contenu complet vise un autre topic que celui de la route. Confirmez à nouveau."
       },
       "server_says": "Le serveur indique : {detail}",
       "topic_used_by_bridge": "Le sujet {topic} ne peut pas être supprimé : il a une route dans le pont {bridge}. Supprimez d'abord la route.",
@@ -20174,7 +20175,9 @@
       "log_not_a_journal": "Ce pont n’est pas un journal de messages.",
       "log_invalid_query": "Les filtres du journal ne sont pas valides. Vérifiez la plage de temps et les valeurs.",
       "log_journal_config": "Les réglages du journal du pont ne sont pas valides.",
-      "log_node_timeout": "Le nœud n’a pas répondu à temps."
+      "log_node_timeout": "Le nœud n’a pas répondu à temps.",
+      "log_key_unavailable": "Recherche par clé de message impossible : aucun nœud interrogé ne possède la clé de recherche. Cherchez sans la clé.",
+      "log_topic_denied": "Vous n’avez pas le droit de lire ce topic, vous ne voyez donc pas ses messages dans le journal."
     },
     "form": {
       "adv": {
@@ -20417,7 +20420,8 @@
       "to": "vers {value}",
       "topic": "topic {value}",
       "old": "ancienne position : {value}",
-      "new": "nouvelle position : {value}"
+      "new": "nouvelle position : {value}",
+      "previous_topic": "topic précédent {value}"
     },
     "journal_reason": {
       "hosts_changed": "adresse modifiée"
@@ -20433,7 +20437,9 @@
       "yes": "oui",
       "earliest": "le début",
       "latest": "la fin",
-      "timestamp": "une date choisie"
+      "timestamp": "une date choisie",
+      "metadata": "« sans contenu »",
+      "content_masked": "« avec contenu »"
     },
     "key_disable": {
       "audit": "C'est consigné dans le journal d'audit.",

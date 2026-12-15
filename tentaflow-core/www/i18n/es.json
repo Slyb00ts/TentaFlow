@@ -20162,7 +20162,8 @@
       "bridge_unencrypted_unconfirmed": "Una conexión sin cifrado necesita confirmación.",
       "invalid": {
         "in_qos2_unsupported": "Una ruta entrante no admite la confirmación \"exactamente una vez\".",
-        "route_id_required": "La ruta no tiene identificador. Actualice la página."
+        "route_id_required": "La ruta no tiene identificador. Actualice la página.",
+        "full_content_topic_mismatch": "La confirmación para guardar el contenido completo se refiere a otro topic que el de la ruta. Confírmela de nuevo."
       },
       "server_says": "El servidor indica: {detail}",
       "topic_used_by_bridge": "El tema {topic} no se puede eliminar: tiene una ruta en el puente {bridge}. Elimine primero la ruta.",
@@ -20174,7 +20175,9 @@
       "log_not_a_journal": "Este puente no es un diario de mensajes.",
       "log_invalid_query": "Los filtros del diario no son válidos. Compruebe el intervalo de tiempo y los valores.",
       "log_journal_config": "La configuración del diario del puente no es válida.",
-      "log_node_timeout": "El nodo no respondió a tiempo."
+      "log_node_timeout": "El nodo no respondió a tiempo.",
+      "log_key_unavailable": "No se puede buscar por la clave del mensaje: ningún nodo consultado tiene la clave de búsqueda. Busque sin la clave.",
+      "log_topic_denied": "No tiene permiso para leer este topic, así que no puede ver sus mensajes en el diario."
     },
     "form": {
       "adv": {
@@ -20417,7 +20420,8 @@
       "to": "a {value}",
       "topic": "tópico {value}",
       "old": "posición anterior: {value}",
-      "new": "posición nueva: {value}"
+      "new": "posición nueva: {value}",
+      "previous_topic": "tópico anterior {value}"
     },
     "journal_reason": {
       "hosts_changed": "dirección modificada"
@@ -20433,7 +20437,9 @@
       "yes": "sí",
       "earliest": "principio",
       "latest": "final",
-      "timestamp": "una fecha elegida"
+      "timestamp": "una fecha elegida",
+      "metadata": "«sin contenido»",
+      "content_masked": "«con contenido»"
     },
     "key_disable": {
       "audit": "Queda registrado en el registro de auditoría.",

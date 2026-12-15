@@ -20162,7 +20162,8 @@
       "bridge_unencrypted_unconfirmed": "Połączenie bez szyfrowania wymaga potwierdzenia.",
       "invalid": {
         "in_qos2_unsupported": "Trasa z zewnątrz nie obsługuje potwierdzania \"dokładnie raz\".",
-        "route_id_required": "Trasa nie ma identyfikatora. Odśwież stronę."
+        "route_id_required": "Trasa nie ma identyfikatora. Odśwież stronę.",
+        "full_content_topic_mismatch": "Potwierdzenie zapisu pełnej treści dotyczy innego topiku niż topik trasy. Potwierdź je ponownie."
       },
       "server_says": "Serwer pisze: {detail}",
       "topic_used_by_bridge": "Topiku {topic} nie można usunąć: ma trasę w mostku {bridge}. Usuń najpierw trasę.",
@@ -20174,7 +20175,9 @@
       "log_not_a_journal": "Ten mostek nie jest dziennikiem komunikatów.",
       "log_invalid_query": "Filtry dziennika są niepoprawne. Sprawdź zakres czasu i wartości.",
       "log_journal_config": "Ustawienia dziennika w mostku są niepoprawne.",
-      "log_node_timeout": "Node nie odpowiedział na czas."
+      "log_node_timeout": "Node nie odpowiedział na czas.",
+      "log_key_unavailable": "Nie można szukać po kluczu wiadomości: żaden odpytany node nie ma klucza do wyszukiwania. Poszukaj bez klucza.",
+      "log_topic_denied": "Nie masz prawa czytać tego topiku, więc nie zobaczysz jego wiadomości w dzienniku."
     },
     "form": {
       "adv": {
@@ -20417,7 +20420,8 @@
       "to": "na {value}",
       "topic": "topik {value}",
       "old": "stare miejsce: {value}",
-      "new": "nowe miejsce: {value}"
+      "new": "nowe miejsce: {value}",
+      "previous_topic": "poprzedni topik {value}"
     },
     "journal_reason": {
       "hosts_changed": "zmiana adresu"
@@ -20433,7 +20437,9 @@
       "yes": "tak",
       "earliest": "początek",
       "latest": "koniec",
-      "timestamp": "wybraną datę"
+      "timestamp": "wybraną datę",
+      "metadata": "„bez treści”",
+      "content_masked": "„z treścią”"
     },
     "key_disable": {
       "audit": "Zapisze się w dzienniku audytu.",

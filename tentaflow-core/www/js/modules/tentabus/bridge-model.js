@@ -216,6 +216,9 @@ export const BRIDGE_ERROR_CODES = [
   'bridge_confirm_name_mismatch', 'bridge_unencrypted_unconfirmed', 'bridge_nodes_not_ready', 'bridge_secret_too_large', 'bridge_route_not_found',
   'bridge_corrupt', 'bridge_db_error', 'bridge_key_managed', 'bridge_key_protected', 'topic_used_by_bridge',
   'bridge_cursor_unreachable', 'bridge_cursor_unavailable', 'bridge_cursor_failed', 'bridge_cursor_conflict', 'bridge_cursor_access_refused',
+  // The message journal: what a save of its route refuses, and what reading it answers.
+  'bridge_content_needs_rule', 'bridge_content_conceals_nothing',
+  'log_secret_unavailable', 'log_timeout', 'log_backend_error', 'log_not_a_journal', 'log_invalid_query', 'log_journal_config', 'log_node_timeout', 'log_key_unavailable', 'log_topic_denied',
 ];
 
 /** The text key of a refusal: the ones of a move of the read position are worded with the move's window (`cursor.err.*`). */
@@ -269,7 +272,7 @@ function bridgeErrorDetail(message) {
   return m ? m[1].trim() : '';
 }
 
-const KNOWN_INVALID = new Set(['in_qos2_unsupported', 'route_id_required']);
+const KNOWN_INVALID = new Set(['in_qos2_unsupported', 'route_id_required', 'full_content_topic_mismatch']);
 
 // ---------------------------------------------------------------------------
 // Names, addresses and secrets
@@ -1681,8 +1684,8 @@ export function testSummary(result, kind = '') {
 // Journal
 // ---------------------------------------------------------------------------
 
-export const JOURNAL_ACTIONS = new Set(['create', 'update', 'delete', 'enable', 'disable', 'route_add', 'route_change', 'route_remove', 'connection_change', 'key_disable', 'key_enable', 'secret_set', 'secret_clear', 'key_refused', 'test', 'unencrypted_confirmed', 'state', 'delivery_failed', 'delivery_retry', 'data_gap', 'loop_dropped', 'cursor_reset']);
-export const JOURNAL_FACT_KEYS = new Set(['name', 'enabled', 'topic', 'direction', 'hosts_changed', 'options_changed', 'tls_changed', 'auth_changed', 'limits_changed', 'environment_changed', 'secret', 'reason', 'from', 'to', 'count', 'attempted', 'rights_removed', 'policies_removed', 'key_kept', 'ok', 'code', 'last', 'old', 'new']);
+export const JOURNAL_ACTIONS = new Set(['create', 'update', 'delete', 'enable', 'disable', 'route_add', 'route_change', 'route_remove', 'connection_change', 'key_disable', 'key_enable', 'secret_set', 'secret_clear', 'key_refused', 'test', 'unencrypted_confirmed', 'state', 'delivery_failed', 'delivery_retry', 'data_gap', 'loop_dropped', 'cursor_reset', 'content_mode', 'full_content_confirmed', 'full_content_withdrawn']);
+export const JOURNAL_FACT_KEYS = new Set(['name', 'enabled', 'topic', 'direction', 'hosts_changed', 'options_changed', 'tls_changed', 'auth_changed', 'limits_changed', 'environment_changed', 'secret', 'reason', 'from', 'to', 'count', 'attempted', 'rights_removed', 'policies_removed', 'key_kept', 'ok', 'code', 'last', 'old', 'new', 'previous_topic']);
 const YES = new Set(['yes', 'true', '1']);
 const NO = new Set(['no', 'false', '0']);
 // Facts that are counts: printed as the number the server wrote, never read as yes/no (a count of 1 is not "yes").
@@ -1700,8 +1703,8 @@ const FACT_TOKENS = {
   secret: { password: 'secret.name_password', client_key_pem: 'secret.name_client_key_pem', client_key_password: 'secret.name_client_key_password', sasl_password: 'secret.name_sasl_password' },
   reason: { hosts_changed: 'journal_reason.hosts_changed' },
   direction: { in: 'journal_val.in', out: 'journal_val.out', both: 'journal_val.both' },
-  from: { none: 'journal_val.none' },
-  to: { none: 'journal_val.none', earliest: 'journal_val.earliest', latest: 'journal_val.latest', timestamp: 'journal_val.timestamp' },
+  from: { none: 'journal_val.none', metadata: 'journal_val.metadata', content_masked: 'journal_val.content_masked' },
+  to: { none: 'journal_val.none', earliest: 'journal_val.earliest', latest: 'journal_val.latest', timestamp: 'journal_val.timestamp', metadata: 'journal_val.metadata', content_masked: 'journal_val.content_masked' },
   last: { none: 'journal_val.none' },
   code: { ok: 'journal_val.ok', skipped: 'journal_val.skipped', connect_failed: 'last_error.connect' },
 };

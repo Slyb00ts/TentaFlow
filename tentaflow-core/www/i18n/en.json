@@ -20162,7 +20162,8 @@
       "bridge_unencrypted_unconfirmed": "A connection without encryption needs confirmation.",
       "invalid": {
         "in_qos2_unsupported": "An inbound route does not support the confirmation \"exactly once\".",
-        "route_id_required": "The route has no identifier. Refresh the page."
+        "route_id_required": "The route has no identifier. Refresh the page.",
+        "full_content_topic_mismatch": "The confirmation to store the full content names another topic than the route. Confirm it again."
       },
       "server_says": "The server says: {detail}",
       "topic_used_by_bridge": "Topic {topic} cannot be deleted: it has a route in bridge {bridge}. Remove the route first.",
@@ -20174,7 +20175,9 @@
       "log_not_a_journal": "This bridge is not a message journal.",
       "log_invalid_query": "The journal filters are not valid. Check the time range and the values.",
       "log_journal_config": "The journal settings of the bridge are not valid.",
-      "log_node_timeout": "The node did not answer in time."
+      "log_node_timeout": "The node did not answer in time.",
+      "log_key_unavailable": "Cannot search by message key: no node that was asked holds the search key. Search without the key.",
+      "log_topic_denied": "You have no right to read this topic, so you cannot see its messages in the journal."
     },
     "form": {
       "adv": {
@@ -20417,7 +20420,8 @@
       "to": "to {value}",
       "topic": "topic {value}",
       "old": "old position: {value}",
-      "new": "new position: {value}"
+      "new": "new position: {value}",
+      "previous_topic": "previous topic {value}"
     },
     "journal_reason": {
       "hosts_changed": "address changed"
@@ -20433,7 +20437,9 @@
       "yes": "yes",
       "earliest": "the beginning",
       "latest": "the end",
-      "timestamp": "a chosen date"
+      "timestamp": "a chosen date",
+      "metadata": "“no content”",
+      "content_masked": "“with content”"
     },
     "key_disable": {
       "audit": "It is recorded in the audit log.",

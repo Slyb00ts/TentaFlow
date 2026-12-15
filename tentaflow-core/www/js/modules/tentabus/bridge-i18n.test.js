@@ -38,3 +38,10 @@ test('every word of the Kafka screens and the read position has text in all loca
   need.push('state.routes_deduplicated', 'state.routes_fenced', 'test.hint.check_places_kafka', 'test.hint.check_rights_kafka', 'route.key_opt.record_key_kafka', 'route.key_opt.record_out_kafka', 'journal.cursor_reset', 'journal_val.earliest', 'journal_val.latest', 'journal_val.timestamp', 'delete.cursor_kafka', 'cursor.title', 'cursor.move', 'cursor.none_routes', 'cursor.none_mqtt', 'cursor.none_amqp');
   for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
 });
+
+test('a journal refusal and a journal content action are worded, not passed through', () => {
+  assert.equal(M.bridgeErrorCode('bus.log_topic_denied: no right'), 'log_topic_denied');
+  const need = [M.bridgeErrorKey('log_topic_denied'), 'errors.log_key_unavailable', 'errors.invalid.full_content_topic_mismatch', 'journal_key.previous_topic', 'journal_val.metadata', 'journal_val.content_masked'];
+  assert.ok(M.JOURNAL_ACTIONS.has('full_content_confirmed'));
+  for (const lang of LOCALES) assert.deepEqual(need.filter((k) => !texts[lang].has(k)), [], lang);
+});

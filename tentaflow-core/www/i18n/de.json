@@ -20162,7 +20162,8 @@
       "bridge_unencrypted_unconfirmed": "Eine unverschlüsselte Verbindung muss bestätigt werden.",
       "invalid": {
         "in_qos2_unsupported": "Eine eingehende Route unterstützt die Bestätigung \"genau einmal\" nicht.",
-        "route_id_required": "Die Route hat keine Kennung. Aktualisieren Sie die Seite."
+        "route_id_required": "Die Route hat keine Kennung. Aktualisieren Sie die Seite.",
+        "full_content_topic_mismatch": "Die Bestätigung zum Speichern des vollständigen Inhalts gilt für ein anderes Topic als das der Route. Bestätigen Sie erneut."
       },
       "server_says": "Der Server meldet: {detail}",
       "topic_used_by_bridge": "Das Thema {topic} kann nicht gelöscht werden: Es hat eine Route in der Brücke {bridge}. Entfernen Sie zuerst die Route.",
@@ -20174,7 +20175,9 @@
       "log_not_a_journal": "Diese Brücke ist kein Nachrichtenjournal.",
       "log_invalid_query": "Die Journal-Filter sind ungültig. Prüfen Sie Zeitraum und Werte.",
       "log_journal_config": "Die Journal-Einstellungen der Brücke sind ungültig.",
-      "log_node_timeout": "Der Knoten hat nicht rechtzeitig geantwortet."
+      "log_node_timeout": "Der Knoten hat nicht rechtzeitig geantwortet.",
+      "log_key_unavailable": "Die Suche nach dem Nachrichtenschlüssel ist nicht möglich: kein befragter Node hat den Suchschlüssel. Suchen Sie ohne Schlüssel.",
+      "log_topic_denied": "Sie dürfen dieses Topic nicht lesen und sehen deshalb seine Nachrichten im Journal nicht."
     },
     "form": {
       "adv": {
@@ -20417,7 +20420,8 @@
       "to": "zu {value}",
       "topic": "Topic {value}",
       "old": "alte Position: {value}",
-      "new": "neue Position: {value}"
+      "new": "neue Position: {value}",
+      "previous_topic": "vorheriges Topic {value}"
     },
     "journal_reason": {
       "hosts_changed": "Adresse geändert"
@@ -20433,7 +20437,9 @@
       "yes": "ja",
       "earliest": "Anfang",
       "latest": "Ende",
-      "timestamp": "einem gewählten Datum"
+      "timestamp": "einem gewählten Datum",
+      "metadata": "„ohne Inhalt“",
+      "content_masked": "„mit Inhalt“"
     },
     "key_disable": {
       "audit": "Es wird im Auditprotokoll vermerkt.",
