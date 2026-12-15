@@ -1,0 +1,147 @@
+# =============================================================================
+# Client stack of the S3 compatibility gates (scripts/s3-gates.sh, plan LH-01
+# section 11.2). The server under test is not in this file: it runs on the host
+# (today the tentaflow-s3 `devserver` example, after S3-2 the TentaFlow binary
+# with an S3 instance, for K3.5 any external endpoint such as SeaweedFS), and
+# every client reaches it at ${S3_ENDPOINT}. The script exports all variables.
+#
+# Images are pinned. Containers and the network carry the `tf-s3-` prefix.
+#
+#   profiles: (none)    py (all clients, one-off `run`) - G1, G2, G5
+#             lakehouse postgres, lakekeeper, trino, spark - G3
+# =============================================================================
+name: tf-s3
+
+x-client-env: &client-env
+  S3_ENDPOINT: ${S3_ENDPOINT}
+  S3_ENDPOINT_PLAIN: ${S3_ENDPOINT_PLAIN}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_MAIN_AK: ${S3_MAIN_AK}
+  S3_MAIN_SK: ${S3_MAIN_SK}
+  S3_ALT_AK: ${S3_ALT_AK}
+  S3_ALT_SK: ${S3_ALT_SK}
+  S3_TENANT_AK: ${S3_TENANT_AK:-}
+  S3_TENANT_SK: ${S3_TENANT_SK:-}
+  S3_IAM_AK: ${S3_IAM_AK:-}
+  S3_IAM_SK: ${S3_IAM_SK:-}
+  S3_LK_AK: ${S3_LK_AK:-}
+  S3_LK_SK: ${S3_LK_SK:-}
+  S3_TRINO_AK: ${S3_TRINO_AK:-}
+  S3_TRINO_SK: ${S3_TRINO_SK:-}
+  S3_SPARK_AK: ${S3_SPARK_AK:-}
+  S3_SPARK_SK: ${S3_SPARK_SK:-}
+  S3_PY_AK: ${S3_PY_AK:-}
+  S3_PY_SK: ${S3_PY_SK:-}
+  S3_G3_ROWS: ${S3_G3_ROWS:-10000000}
+  S3_G2_BIG_MB: ${S3_G2_BIG_MB:-1024}
+  S3_SERVER_KIND: ${S3_SERVER_KIND:-devserver}
+  AWS_CA_BUNDLE: /certs/ca.pem
+  REQUESTS_CA_BUNDLE: /certs/ca.pem
+  SSL_CERT_FILE: /certs/ca.pem
+
+x-client-volumes: &client-volumes
+  - ${TFS3_WORK}/certs:/certs:ro
+  - ${TFS3_WORK}/data:/work
+  - ${TFS3_GATES}:/gates:ro
+
+networks:
+  default:
+    name: tf-s3-net
+
+services:
+  # ---- clients (G1, G2, G5; pyiceberg in G3) --------------------------------
+  # One image with AWS CLI, rclone, mc, boto3, s3cmd, pyiceberg and s3-tests,
+  # each copied from its pinned upstream image (py/Dockerfile).
+  py:
+    build: ./py
+    image: tf-s3-py:2
+    environment: *client-env
+    volumes: *client-volumes
+    working_dir: /work
+    entrypoint: ["bash"]
+
+  # ---- lakehouse (G3) -----------------------------------------------------
+  postgres:
+    profiles: [lakehouse]
+    image: postgres:17.12
+    container_name: tf-s3-postgres
+    environment:
+      POSTGRES_USER: lakekeeper
+      POSTGRES_PASSWORD: ${TFS3_PG_PASSWORD}
+      POSTGRES_DB: lakekeeper
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lakekeeper -d lakekeeper"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  lakekeeper-migrate:
+    profiles: [lakehouse]
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    container_name: tf-s3-lakekeeper-migrate
+    command: ["migrate"]
+    environment: &lakekeeper-env
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lakekeeper:${TFS3_PG_PASSWORD}@tf-s3-postgres:5432/lakekeeper
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${TFS3_PG_PASSWORD}@tf-s3-postgres:5432/lakekeeper
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${TFS3_PG_PASSWORD}
+      LAKEKEEPER__AUTHZ_BACKEND: allowall
+      LAKEKEEPER__BASE_URI: http://tf-s3-lakekeeper:8181
+      SSL_CERT_FILE: /certs/ca.pem
+      RUST_LOG: info
+    volumes:
+      - ${TFS3_WORK}/certs:/certs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  lakekeeper:
+    profiles: [lakehouse]
+    image: quay.io/lakekeeper/catalog:v0.15.3
+    container_name: tf-s3-lakekeeper
+    command: ["serve"]
+    environment: *lakekeeper-env
+    volumes:
+      - ${TFS3_WORK}/certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
+
+  trino:
+    profiles: [lakehouse]
+    image: trinodb/trino:484
+    container_name: tf-s3-trino
+    environment: *client-env
+    volumes:
+      - ${TFS3_WORK}/certs:/certs:ro
+      - ${TFS3_GATES}/g3/trino/jvm.config:/etc/trino/jvm.config:ro
+      - ${TFS3_GATES}/g3/trino/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+      - ${TFS3_GATES}:/gates:ro
+    healthcheck:
+      test: ["CMD", "/usr/lib/trino/bin/health-check"]
+      interval: 3s
+      timeout: 10s
+      retries: 80
+    depends_on:
+      lakekeeper:
+        condition: service_healthy
+
+  spark:
+    profiles: [lakehouse]
+    image: apache/spark:4.1.4-scala2.13-java21-python3-ubuntu
+    environment:
+      <<: *client-env
+      HOME: /tmp
+    volumes:
+      - ${TFS3_WORK}/certs:/certs:ro
+      - ${TFS3_WORK}/data:/work
+      - ${TFS3_GATES}:/gates:ro
+      - ${TFS3_IVY_CACHE}:/ivy
+    working_dir: /work
+    entrypoint: ["bash"]

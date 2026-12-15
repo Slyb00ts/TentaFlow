@@ -1,0 +1,111 @@
+"""G5 negative cases the engine supports today (plan 11.2).
+
+Every request is built by hand (SigV4 below) so that the clock, the key and
+the headers can be wrong on purpose. Cases needing later waves are listed in
+tests/s3/scenarios.txt as BLOCKED with the wave.
+"""
+import datetime
+import hashlib
+import hmac
+import http.client
+import os
+import ssl
+import sys
+import time
+import urllib.parse
+import uuid
+
+import boto3
+import requests
+from botocore.config import Config
+
+EP = os.environ["S3_ENDPOINT"]
+REGION = os.environ.get("S3_REGION", "us-east-1")
+AK, SK = os.environ["S3_MAIN_AK"], os.environ["S3_MAIN_SK"]
+u = urllib.parse.urlparse(EP)
+CTX = ssl.create_default_context(cafile="/certs/ca.pem")
+
+
+def sign(method, path, ak, sk, when=None, body=b"", extra=None):
+    when = when or datetime.datetime.now(datetime.timezone.utc)
+    amz = when.strftime("%Y%m%dT%H%M%SZ")
+    day = amz[:8]
+    payload = hashlib.sha256(body).hexdigest()
+    headers = {"host": u.netloc, "x-amz-content-sha256": payload, "x-amz-date": amz}
+    headers.update(extra or {})
+    names = sorted(headers)
+    canon = "\n".join([
+        method, path, "",
+        "".join(f"{n}:{headers[n]}\n" for n in names),
+        ";".join(names), payload,
+    ])
+    scope = f"{day}/{REGION}/s3/aws4_request"
+    sts = "\n".join(["AWS4-HMAC-SHA256", amz, scope, hashlib.sha256(canon.encode()).hexdigest()])
+    k = ("AWS4" + sk).encode()
+    for part in (day, REGION, "s3", "aws4_request"):
+        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+    headers["authorization"] = (
+        f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={';'.join(names)}, Signature={sig}"
+    )
+    return headers
+
+
+def send(method, path, headers, body=b"", dup_auth=None):
+    c = http.client.HTTPSConnection(u.hostname, u.port, context=CTX, timeout=30)
+    c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    for n, v in headers.items():
+        c.putheader(n, v)
+    if dup_auth:
+        c.putheader("authorization", dup_auth)
+    c.putheader("content-length", str(len(body)))
+    c.endheaders(body)
+    r = c.getresponse()
+    data = r.read().decode(errors="replace")
+    c.close()
+    return r.status, data
+
+
+def expect(sid, status, body, want_status, want_code):
+    if status == want_status and f"<Code>{want_code}</Code>" in body:
+        print(f"RESULT {sid} PASS {status} {want_code}")
+    else:
+        print(f"RESULT {sid} FAIL got {status} {body[:200]!r}, want {want_status} {want_code}")
+
+
+s3 = boto3.client("s3", endpoint_url=EP, region_name=REGION, aws_access_key_id=AK,
+                  aws_secret_access_key=SK,
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "path"}))
+bucket = f"g5-{uuid.uuid4().hex[:12]}"
+s3.create_bucket(Bucket=bucket)
+s3.put_object(Bucket=bucket, Key="o.txt", Body=b"secret data")
+path = f"/{bucket}/o.txt"
+
+# Control: the hand-made signature is accepted. Without it the signature
+# cases below would pass on a broken signer, so they are failed instead.
+st, body = send("GET", path, sign("GET", path, AK, SK))
+if st != 200 or body != "secret data":
+    for sid in ("g5.bad-secret", "g5.unknown-key", "g5.stale-signature", "g5.double-authorization"):
+        print(f"RESULT {sid} FAIL control request with a correct signature failed: {st} {body[:200]!r}")
+    sys.exit(0)
+
+expect("g5.bad-secret", *send("GET", path, sign("GET", path, AK, SK + "x")), 403, "SignatureDoesNotMatch")
+expect("g5.unknown-key", *send("GET", path, sign("GET", path, "NOSUCHKEY0000000", SK)), 403, "InvalidAccessKeyId")
+old = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=20)
+expect("g5.stale-signature", *send("GET", path, sign("GET", path, AK, SK, when=old)), 403, "RequestTimeTooSkewed")
+
+url = s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": "o.txt"}, ExpiresIn=1)
+time.sleep(3)
+r = requests.get(url, verify="/certs/ca.pem", timeout=30)
+expect("g5.expired-presign", r.status_code, r.text, 403, "AccessDenied")
+
+r = requests.get(f"{EP}{path}", verify="/certs/ca.pem", timeout=30)
+expect("g5.anonymous-get", r.status_code, r.text, 403, "AccessDenied")
+r = requests.put(f"{EP}/{bucket}/anon.txt", data=b"x", verify="/certs/ca.pem", timeout=30)
+expect("g5.anonymous-put", r.status_code, r.text, 403, "AccessDenied")
+
+h = sign("GET", path, AK, SK)
+expect("g5.double-authorization", *send("GET", path, h, dup_auth=h["authorization"]), 400, "InvalidArgument")
+
+s3.delete_object(Bucket=bucket, Key="o.txt")
+s3.delete_bucket(Bucket=bucket)

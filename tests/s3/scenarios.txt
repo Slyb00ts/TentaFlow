@@ -1,0 +1,64 @@
+# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5.).
+# A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
+# a listed id without a RESULT line is a FAIL (did not run).
+# `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
+
+# ---- G1 ceph/s3-tests (ratchet: s3tests-pass.txt, exclusions: s3tests-excluded.txt)
+g1.ratchet
+
+# ---- G2 general clients
+g2.boto3.https-default
+g2.boto3.https-when-required
+g2.boto3.http-default
+g2.boto3.http-when-required
+g2.awscli.cp-multipart
+g2.awscli.cp-when-required
+g2.awscli.cp-http
+g2.awscli.sync
+g2.awscli.presign
+g2.awscli.s3api-versioning   BLOCKED S3-4 bucket versioning
+g2.awscli.s3api-retention    BLOCKED S3-4 Object Lock retention
+g2.awscli.s3api-legal-hold   BLOCKED S3-4 legal hold
+g2.rclone.copy
+g2.rclone.sync
+g2.rclone.check-download
+g2.rclone.lsf
+g2.s3cmd.put-get-ls-del
+g2.s3cmd.sync
+g2.s3cmd.info
+g2.mc.cp
+g2.mc.mirror
+g2.mc.ls
+g2.mc.share-download
+g2.mc.ls-versions            BLOCKED S3-4 versioning
+g2.mc.version-enable         BLOCKED S3-4 versioning
+g2.mc.retention              BLOCKED S3-4 Object Lock retention
+g2.mc.legalhold              BLOCKED S3-4 legal hold
+
+# ---- G5 negative
+g5.bad-secret
+g5.unknown-key
+g5.stale-signature
+g5.expired-presign
+g5.anonymous-get
+g5.anonymous-put
+g5.double-authorization
+g5.foreign-bucket            BLOCKED S3-2 bucket ACL (StaticPlatform allows every signed key)
+g5.disabled-key              BLOCKED S3-2 key lifecycle in the core
+g5.policy-deny               BLOCKED S3-6 bucket policies
+g5.quota                     BLOCKED S3-5 quotas
+g5.object-lock               BLOCKED S3-4 Object Lock
+
+# ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
+g3.lakekeeper-warehouse
+g3.trino-write
+g3.trino-maintenance
+g3.spark-s3fileio-read
+g3.spark-merge-rewrite
+g3.trino-reads-spark
+g3.pyiceberg-read
+g3.pyiceberg-append
+g3.trino-reads-pyiceberg
+g3.spark-reads-pyiceberg
+g3.spark-s3a-read
+g3.spark-s3a-magic-committer

@@ -1,0 +1,51 @@
+# ceph/s3-tests markers left out of G1 (scripts/s3-gates.sh, tests/s3/g1/run.sh).
+# Format: marker <name> <wave or reason>. A marker leaves the list when the wave
+# that brings the feature lands; its passing tests then join s3tests-pass.txt.
+marker fails_on_aws            Ceph RGW behaviour that AWS S3 does not have
+marker fails_with_subdomain    virtual-host addressing (gates use path style; S3Host in S3-2)
+marker appendobject            RGW extension (append), plan section 16
+marker auth_aws2               SigV2 is refused on purpose (plan 7.2)
+marker bucket_logging          server access logging to a bucket; our access log is S3-2 (own format)
+marker bucket_logging_cleanup  as bucket_logging
+marker fails_without_logging_rollover as bucket_logging
+marker cloud_transition        storage class transitions, plan section 16
+marker cloud_restore           Glacier restore, plan section 16
+marker target_by_bucket        cloud transition targets, plan section 16
+marker lifecycle               S3-5
+marker lifecycle_expiration    S3-5
+marker lifecycle_transition    plan section 16 (transitions)
+marker encryption              S3-6 (SSE-C)
+marker sse_s3                  S3-6
+marker bucket_encryption       S3-6
+marker versioning              S3-4
+marker delete_marker           S3-4
+marker object_lock             S3-4
+marker tagging                 S3-4
+marker bucket_policy           S3-6
+marker user_policy             IAM users, not in scope (keys come from TentaFlow)
+marker role_policy             S3-6 (STS)
+marker session_policy          S3-6 (STS)
+marker group_policy            IAM groups, not in scope
+marker group                   IAM groups, not in scope
+marker iam_account             IAM accounts, not in scope
+marker iam_cross_account       IAM accounts, not in scope
+marker iam_role                S3-6 (STS)
+marker iam_tenant              RGW tenants, not in scope
+marker iam_user                IAM users, not in scope
+marker abac_test               S3-6 (STS session tags)
+marker test_of_sts             S3-6
+marker webidentity_test        OIDC web identity, plan P1 option 3 (not chosen)
+marker token_claims_trust_policy_test        OIDC web identity, not chosen
+marker token_principal_tag_role_policy_test  OIDC web identity, not chosen
+marker token_request_tag_trust_policy_test   OIDC web identity, not chosen
+marker token_resource_tags_test              OIDC web identity, not chosen
+marker token_role_tags_test                  OIDC web identity, not chosen
+marker token_tag_keys_test                   OIDC web identity, not chosen
+marker s3control               S3 Control API, plan section 16
+marker s3select                S3 Select, plan section 16
+marker s3website               website hosting, plan section 16
+marker s3website_routing_rules website hosting, plan section 16
+marker s3website_redirect_location website hosting, plan section 16
+marker sns                     SNS notifications, plan section 16 (TentaBus events instead, S3-5)
+marker storage_class           storage classes other than STANDARD, plan section 4
+marker object_ownership        object ownership controls (ACL model), plan section 16

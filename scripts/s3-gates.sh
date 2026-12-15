@@ -1,0 +1,462 @@
+#!/usr/bin/env bash
+# =============================================================================
+# File: s3-gates.sh
+# Purpose: S3 compatibility gates of tentaflow-s3 (SUM/lakehouse/
+#          PLAN-LH01-TENTAFLOW-S3.md, sections 11.2 and 11.3):
+#            G1  ceph/s3-tests subset with a ratchet list (tests/s3/s3tests-pass.txt)
+#            G2  general clients: boto3, AWS CLI v2, rclone, s3cmd, mc
+#            G3  lakehouse: PostgreSQL + Lakekeeper + Trino 484 + Spark 4.1
+#                (Iceberg S3FileIO and S3A) + pyiceberg, scenario of plan section 17
+#                steps 2-3 with cross reads
+#            G4  warp (information only, no verdict; plan 8.3)
+#            G5  negative cases (bad key, stale signature, expired presign, ...)
+#
+#          Model: scripts/bus-bridge-gates.sh (PASS/FAIL/BLOCKED, counted
+#          scenarios, logs). Every scenario a driver runs prints one line
+#              RESULT <scenario-id> PASS|FAIL|BLOCKED [note]
+#          and tests/s3/scenarios.txt lists every scenario expected per stage.
+#          A listed scenario that printed no RESULT is a FAIL ("did not run").
+#          A scenario listed there as `BLOCKED <wave>` needs a feature of a
+#          later wave of the plan (versioning, retention, ACL, ...); it is
+#          reported as BLOCKED with the wave and does not fail the run.
+#
+#          The server under test runs on the host; the clients run in
+#          containers (tests/s3/compose.yaml) and reach it on the docker bridge
+#          gateway address, so the same clients judge any server:
+#            S3_SERVER=devserver  (default) tentaflow-s3 `examples/devserver`:
+#                                 the engine with StaticPlatform, TLS and a
+#                                 second plain-HTTP listener on the same engine.
+#            S3_SERVER=tentaflow  after S3-2: the TentaFlow binary with an S3
+#                                 instance (native app, keys from the core).
+#                                 Planned switch: start `tentaflow` with a
+#                                 scratch data dir, create the instance, the
+#                                 buckets and the service keys through the API,
+#                                 export the same S3_* variables. Until S3-2
+#                                 this mode reports BLOCKED (S3-2).
+#            S3_SERVER=external   any endpoint (K3.5: SeaweedFS 4.58); needs
+#                                 S3_ENDPOINT, S3_ENDPOINT_PLAIN (may be empty),
+#                                 S3_CA_FILE and an env file S3_KEYS_FILE with
+#                                 the S3_*_AK / S3_*_SK pairs.
+#
+# Examples:
+#   ./scripts/s3-gates.sh                               # G1 G2 G5 (the CI set)
+#   S3_STAGES="g1 g2 g3 g5" ./scripts/s3-gates.sh       # with the lakehouse (rig26)
+#   S3_STAGES=g3 S3_G3_ROWS=1000000 ./scripts/s3-gates.sh
+#   S3_STAGES=g4 S3_VOLUME=/dev/shm/tf-s3-vol S3_DURABILITY=relaxed ./scripts/s3-gates.sh
+#   S3_GATES_UPDATE_RATCHET=1 S3_STAGES=g1 ./scripts/s3-gates.sh   # add new s3-tests passes
+#
+# Variables:
+#   LOG_DIR                  logs and scratch data (default: a new temporary dir, kept)
+#   S3_STAGES                default "g1 g2 g5"; "all" = "g1 g2 g3 g5"
+#   S3_SERVER                devserver (default) | tentaflow | external
+#   S3_SERVER_BIN            prebuilt devserver binary (skips cargo build)
+#   S3_GATES_PROFILE         cargo profile of the devserver build (default release-fast)
+#   S3_HOST                  address the server listens on and the clients use
+#                            (default: gateway of the docker bridge network)
+#   S3_PORT / S3_PLAIN_PORT  TLS and plain-HTTP ports (default 19300 / 19301)
+#   S3_VOLUME                server volume (default $LOG_DIR/vol)
+#   S3_DURABILITY            strict (default) | relaxed
+#   S3_G2_BIG_MB             size of the AWS CLI multipart file (default 1024)
+#   S3_G3_ROWS               rows of the G3 base table (default 10000000)
+#   S3_G4_DURATION           warp duration per operation (default 30s)
+#   TFS3_IVY_CACHE           Maven/Ivy cache of the Spark container (default ~/.cache/tf-s3-ivy)
+#   S3_G1_SELECT             pytest -k expression for a partial G1 run (debugging;
+#                            the ratchet verdict then covers only the selected tests)
+#   S3_GATES_UPDATE_RATCHET  1 = after a G1 run without regressions, write the
+#                            new pass list to tests/s3/s3tests-pass.txt
+#   S3_KEEP_STACK            1 = leave the server and the containers running
+#   S3_GATES_LOCK_FILE       one run per host at a time (flock)
+#
+# Exit code: 0 no FAIL (BLOCKED scenarios of later waves are allowed),
+# 1 at least one FAIL, 3 blocked (no docker, other run holds the lock,
+# server mode not available yet, stage BLOCKED as a whole).
+# =============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+GATES="$ROOT/tests/s3"
+cd "$ROOT"
+
+LOCK_FILE="${S3_GATES_LOCK_FILE:-${TMPDIR:-/tmp}/tf-s3-gates.lock}"
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"$LOCK_FILE"
+    if ! flock -n 9; then
+        echo "[s3-gates] another run holds $LOCK_FILE (same containers and ports); not starting"
+        exit 3
+    fi
+fi
+
+LOG_DIR="${LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/tf-s3-gates.XXXXXX")}"
+mkdir -p "$LOG_DIR"
+LOG_DIR="$(cd "$LOG_DIR" && pwd)"
+S3_STAGES="${S3_STAGES:-g1 g2 g5}"
+[[ "$S3_STAGES" == "all" ]] && S3_STAGES="g1 g2 g3 g5"
+S3_SERVER="${S3_SERVER:-devserver}"
+S3_GATES_PROFILE="${S3_GATES_PROFILE:-release-fast}"
+S3_PORT="${S3_PORT:-19300}"
+S3_PLAIN_PORT="${S3_PLAIN_PORT:-19301}"
+S3_DURABILITY="${S3_DURABILITY:-strict}"
+S3_KEEP_STACK="${S3_KEEP_STACK:-0}"
+export S3_G2_BIG_MB="${S3_G2_BIG_MB:-1024}"
+export S3_G3_ROWS="${S3_G3_ROWS:-10000000}"
+export S3_REGION="${S3_REGION:-us-east-1}"
+export TFS3_IVY_CACHE="${TFS3_IVY_CACHE:-$HOME/.cache/tf-s3-ivy}"
+export TFS3_WORK="$LOG_DIR/work"
+export TFS3_GATES="$GATES"
+export S3_SERVER_KIND="$S3_SERVER"
+
+declare -a GATE_NAMES=()
+declare -a GATE_STATUS=()
+FAIL=0
+HARD_BLOCKED=0
+SERVER_PID=""
+
+log() { echo "[s3-gates] $*"; }
+
+record() {
+    local name="$1" status="$2"
+    GATE_NAMES+=("$name")
+    GATE_STATUS+=("$status")
+    case "$status" in
+        PASS) echo "  PASS    $name" ;;
+        FAIL) echo "  FAIL    $name"; FAIL=1 ;;
+        BLOCKED*) echo "  $status $name" ;;
+    esac
+}
+
+COMPOSE=(docker compose -f "$GATES/compose.yaml" --project-directory "$GATES")
+
+cleanup() {
+    if [[ "$S3_KEEP_STACK" == "1" ]]; then
+        log "S3_KEEP_STACK=1: server pid ${SERVER_PID:-none} and containers left running"
+        return
+    fi
+    if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+        kill "$SERVER_PID" 2>/dev/null
+        wait "$SERVER_PID" 2>/dev/null
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        "${COMPOSE[@]}" --profile lakehouse down -v --remove-orphans >"$LOG_DIR/compose-down.log" 2>&1 || true
+    fi
+    # Client containers run as root and leave root-owned files; remove them from a container.
+    if [[ -d "$TFS3_WORK/data" ]] && command -v docker >/dev/null 2>&1; then
+        docker run --rm -v "$TFS3_WORK/data:/d" python:3.13.18-slim sh -c 'rm -rf /d/* /d/.[!.]* 2>/dev/null' >/dev/null 2>&1 || true
+    fi
+    if [[ "$S3_SERVER" == "devserver" && -z "${S3_VOLUME_GIVEN:-}" ]]; then
+        rm -rf "$LOG_DIR/vol"
+    fi
+}
+trap cleanup EXIT
+
+# ---- preflight --------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+    record "s3: docker compose" BLOCKED
+    log "BLOCKED: no docker compose"
+    exit 3
+fi
+for tool in openssl curl; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        record "s3: $tool on the host" BLOCKED
+        exit 3
+    fi
+done
+
+S3_HOST="${S3_HOST:-$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null)}"
+if [[ -z "$S3_HOST" ]]; then
+    record "s3: docker bridge gateway address (set S3_HOST)" BLOCKED
+    exit 3
+fi
+
+mkdir -p "$TFS3_WORK/certs" "$TFS3_WORK/data" "$TFS3_IVY_CACHE"
+chmod 0777 "$TFS3_WORK/data" "$TFS3_IVY_CACHE" 2>/dev/null || true
+
+rand() { openssl rand -hex "$1"; }
+
+# ---- certificates (private CA, server certificate for S3_HOST) ---------------
+make_certs() {
+    # Python 3.13 verifies strictly (RFC 5280): CA with keyUsage, key identifiers.
+    local d="$TFS3_WORK/certs"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=tf-s3 gates CA" \
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" \
+        -keyout "$d/ca.key" -out "$d/ca.pem" >/dev/null 2>&1 || return 1
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$S3_HOST" \
+        -keyout "$d/server.key" -out "$d/server.csr" >/dev/null 2>&1 || return 1
+    cat >"$d/ext.cnf" <<EXT
+subjectAltName=IP:$S3_HOST,IP:127.0.0.1,DNS:localhost
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EXT
+    openssl x509 -req -in "$d/server.csr" -CA "$d/ca.pem" -CAkey "$d/ca.key" -CAcreateserial \
+        -days 2 -extfile "$d/ext.cnf" -out "$d/server.pem" >/dev/null 2>&1 || return 1
+    chmod 0644 "$d"/*.pem
+}
+
+# ---- server -----------------------------------------------------------------
+wait_port() {
+    local url="$1" i
+    for i in $(seq 1 100); do
+        # Any HTTP answer (403 for an anonymous request) means the listener is up.
+        if curl -s -o /dev/null --cacert "$TFS3_WORK/certs/ca.pem" "$url/"; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
+start_devserver() {
+    local bin="${S3_SERVER_BIN:-}"
+    if [[ -z "$bin" ]]; then
+        log "building devserver (profile $S3_GATES_PROFILE)"
+        if ! cargo build -p tentaflow-s3 --example devserver --profile "$S3_GATES_PROFILE" \
+            >"$LOG_DIR/build.log" 2>&1; then
+            record "s3: build devserver" FAIL
+            tail -n 30 "$LOG_DIR/build.log"
+            return 1
+        fi
+        local target="${CARGO_TARGET_DIR:-$ROOT/target}"
+        bin="$target/$S3_GATES_PROFILE/examples/devserver"
+    fi
+    make_certs || { record "s3: certificates" FAIL; return 1; }
+
+    # One key per role; StaticPlatform makes every key its own owner.
+    local role
+    for role in MAIN ALT TENANT IAM LK TRINO SPARK PY; do
+        export "S3_${role}_AK=tfs3$(echo "$role" | tr '[:upper:]' '[:lower:]')$(rand 4)"
+        export "S3_${role}_SK=$(rand 20)"
+    done
+    local keys=()
+    for role in MAIN ALT TENANT IAM LK TRINO SPARK PY; do
+        local ak="S3_${role}_AK" sk="S3_${role}_SK"
+        keys+=(--key "${!ak}:${!sk}")
+    done
+    local vol="${S3_VOLUME:-$LOG_DIR/vol}"
+    [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
+    rm -rf "$vol" && mkdir -p "$vol"
+    log "starting devserver on $S3_HOST:$S3_PORT (TLS) and :$S3_PLAIN_PORT (HTTP), volume $vol, $S3_DURABILITY"
+    RUST_LOG="${RUST_LOG:-info}" "$bin" --mode engine --volume "$vol" \
+        --bind "$S3_HOST:$S3_PORT" --plain-bind "$S3_HOST:$S3_PLAIN_PORT" \
+        --tls-cert "$TFS3_WORK/certs/server.pem" --tls-key "$TFS3_WORK/certs/server.key" \
+        --durability "$S3_DURABILITY" "${keys[@]}" >"$LOG_DIR/server.log" 2>&1 &
+    SERVER_PID=$!
+    export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"
+    export S3_ENDPOINT_PLAIN="http://$S3_HOST:$S3_PLAIN_PORT"
+    if ! wait_port "$S3_ENDPOINT" || ! wait_port "$S3_ENDPOINT_PLAIN"; then
+        record "s3: devserver listening" FAIL
+        tail -n 30 "$LOG_DIR/server.log"
+        return 1
+    fi
+}
+
+start_server() {
+    case "$S3_SERVER" in
+        devserver) start_devserver ;;
+        tentaflow)
+            # After S3-2: build `tentaflow`, start it with a scratch data dir,
+            # create the S3 instance on S3_HOST:S3_PORT, buckets and service
+            # keys through the API, export the same S3_* variables.
+            record "s3: server mode tentaflow (needs the core integration)" "BLOCKED S3-2"
+            HARD_BLOCKED=1
+            return 1
+            ;;
+        external)
+            : "${S3_ENDPOINT:?S3_SERVER=external needs S3_ENDPOINT}"
+            : "${S3_KEYS_FILE:?S3_SERVER=external needs S3_KEYS_FILE}"
+            : "${S3_CA_FILE:?S3_SERVER=external needs S3_CA_FILE}"
+            export S3_ENDPOINT_PLAIN="${S3_ENDPOINT_PLAIN:-}"
+            set -a
+            # shellcheck disable=SC1090
+            source "$S3_KEYS_FILE"
+            set +a
+            cp "$S3_CA_FILE" "$TFS3_WORK/certs/ca.pem"
+            ;;
+        *)
+            record "s3: unknown S3_SERVER '$S3_SERVER'" FAIL
+            return 1
+            ;;
+    esac
+}
+
+# ---- scenario bookkeeping ---------------------------------------------------
+# Runs one driver, keeps its log, records every RESULT line it printed.
+run_driver() {
+    local name="$1"
+    shift
+    local logfile="$LOG_DIR/${name//[^A-Za-z0-9_.-]/_}.log"
+    log "running: $name"
+    "$@" >"$logfile" 2>&1
+    local rc=$?
+    echo "$rc" >"$logfile.rc"
+    grep -E '^RESULT ' "$logfile" >>"$LOG_DIR/results.txt" || true
+    grep -E '^(RESULT|NOTE|METRIC) ' "$logfile" | sed 's/^/    /' || true
+    if [[ $rc -ne 0 ]] && ! grep -qE '^RESULT ' "$logfile"; then
+        echo "  --- tail of $logfile ---"
+        tail -n 30 "$logfile" | sed 's/^/    /'
+    fi
+    echo "  log: $logfile"
+}
+
+# Compares the RESULT lines with tests/s3/scenarios.txt for one stage.
+judge_stage() {
+    local stage="$1" id status rest got pass=0 fail=0 blocked=0 missing=0
+    while read -r sid sstatus rest; do
+        [[ -z "$sid" || "$sid" == \#* ]] && continue
+        [[ "$sid" == "$stage".* ]] || continue
+        if [[ "$sstatus" == "BLOCKED" ]]; then
+            record "$sid ($rest)" "BLOCKED ${rest%% *}"
+            blocked=$((blocked + 1))
+            continue
+        fi
+        got="$(grep -E "^RESULT $sid( |$)" "$LOG_DIR/results.txt" 2>/dev/null | tail -n 1)"
+        if [[ -z "$got" ]]; then
+            record "$sid (did not run)" FAIL
+            missing=$((missing + 1))
+            continue
+        fi
+        status="$(echo "$got" | awk '{print $3}')"
+        case "$status" in
+            PASS) record "$sid" PASS; pass=$((pass + 1)) ;;
+            BLOCKED) record "$sid ($(echo "$got" | cut -d' ' -f4-))" "BLOCKED"; blocked=$((blocked + 1)); HARD_BLOCKED=1 ;;
+            *) record "$sid ($(echo "$got" | cut -d' ' -f4-))" FAIL; fail=$((fail + 1)) ;;
+        esac
+    done <"$GATES/scenarios.txt"
+    # A RESULT for a scenario the list does not know is a bookkeeping error.
+    if [[ -f "$LOG_DIR/results.txt" ]]; then
+        while read -r _ id _; do
+            [[ "$id" == "$stage".* ]] || continue
+            if ! grep -qE "^$id( |$)" "$GATES/scenarios.txt"; then
+                record "$id (not listed in tests/s3/scenarios.txt)" FAIL
+                fail=$((fail + 1))
+            fi
+        done < <(grep -E "^RESULT $stage\." "$LOG_DIR/results.txt" | sort -u -k2,2)
+    fi
+    echo "  $stage scenarios: $pass passed, $fail failed, $missing did not run, $blocked blocked"
+    echo "$stage $pass $fail $missing $blocked" >>"$LOG_DIR/stage-counts.txt"
+}
+
+compose_run() {
+    "${COMPOSE[@]}" run --rm -T "$@"
+}
+
+# ---- stages -----------------------------------------------------------------
+stage_g1() {
+    run_driver "g1 s3-tests" compose_run -e S3_G1_SELECT="${S3_G1_SELECT:-}" \
+        -e S3_GATES_UPDATE_RATCHET="${S3_GATES_UPDATE_RATCHET:-0}" py /gates/g1/run.sh
+    cp -r "$TFS3_WORK/data/g1" "$LOG_DIR/g1" 2>/dev/null || true
+    judge_stage g1
+    if [[ "${S3_GATES_UPDATE_RATCHET:-0}" == "1" && -f "$TFS3_WORK/data/g1/ratchet-new.txt" ]]; then
+        if grep -qE '^RESULT g1\.ratchet PASS' "$LOG_DIR/results.txt"; then
+            cp "$TFS3_WORK/data/g1/ratchet-new.txt" "$GATES/s3tests-pass.txt"
+            log "ratchet updated: $(grep -vc '^#' "$GATES/s3tests-pass.txt") tests in tests/s3/s3tests-pass.txt"
+        else
+            log "ratchet NOT updated: the run has regressions"
+        fi
+    fi
+}
+
+stage_g2() {
+    run_driver "g2 boto3" compose_run py /gates/g2/boto3.sh
+    run_driver "g2 awscli" compose_run py /gates/g2/awscli.sh
+    run_driver "g2 rclone" compose_run py /gates/g2/rclone.sh
+    run_driver "g2 s3cmd" compose_run py /gates/g2/s3cmd.sh
+    run_driver "g2 mc" compose_run py /gates/g2/mc.sh
+    judge_stage g2
+}
+
+stage_g5() {
+    run_driver "g5 negative" compose_run py -c "python3 /gates/g5/negative.py"
+    judge_stage g5
+}
+
+stage_g3() {
+    export TFS3_PG_PASSWORD="${TFS3_PG_PASSWORD:-$(rand 16)}"
+    # Java truststore for Trino and Spark: the JDK's public roots (Spark
+    # resolves its packages from Maven Central) plus the gate CA.
+    rm -f "$TFS3_WORK/certs/truststore.jks"
+    docker run --rm --user "$(id -u):$(id -g)" -v "$TFS3_WORK/certs:/certs" --entrypoint bash \
+        apache/spark:4.1.4-scala2.13-java21-python3-ubuntu -c \
+        'cp "$JAVA_HOME/lib/security/cacerts" /certs/truststore.jks && chmod u+w /certs/truststore.jks &&
+         keytool -importcert -noprompt -alias tfs3 -file /certs/ca.pem \
+             -keystore /certs/truststore.jks -storepass changeit' \
+        >"$LOG_DIR/g3-truststore.log" 2>&1 || { record "g3: Java truststore" FAIL; return; }
+    chmod 0644 "$TFS3_WORK/certs/truststore.jks"
+    log "starting the lakehouse stack (postgres, lakekeeper, trino)"
+    if ! "${COMPOSE[@]}" --profile lakehouse up -d --wait trino >"$LOG_DIR/g3-up.log" 2>&1; then
+        record "g3: lakehouse stack up" FAIL
+        tail -n 30 "$LOG_DIR/g3-up.log"
+        "${COMPOSE[@]}" --profile lakehouse logs --no-color >"$LOG_DIR/g3-stack.log" 2>&1
+        return
+    fi
+    run_driver "g3 lakehouse" bash "$GATES/g3/run.sh"
+    "${COMPOSE[@]}" --profile lakehouse logs --no-color >"$LOG_DIR/g3-stack.log" 2>&1
+    judge_stage g3
+}
+
+stage_g4() {
+    # Information only (owner decision 15.12: no durable 500 MB/s verdict on rig26).
+    run_driver "g4 warp" bash "$GATES/g4/run.sh"
+}
+
+echo "=========================================================================="
+echo " tentaflow-s3 gates - server=$S3_SERVER stages=$S3_STAGES"
+echo " logs: $LOG_DIR"
+echo "=========================================================================="
+
+: >"$LOG_DIR/results.txt"
+if ! "${COMPOSE[@]}" build py >"$LOG_DIR/build-clients.log" 2>&1; then
+    record "s3: client image (tests/s3/py)" FAIL
+    tail -n 30 "$LOG_DIR/build-clients.log"
+elif start_server; then
+    for stage in $S3_STAGES; do
+        case "$stage" in
+            g1) stage_g1 ;;
+            g2) stage_g2 ;;
+            g3) stage_g3 ;;
+            g4) stage_g4 ;;
+            g5) stage_g5 ;;
+            *) record "s3: unknown stage '$stage'" FAIL ;;
+        esac
+    done
+    if [[ -n "$SERVER_PID" ]] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        record "s3: server still running after the stages" FAIL
+    fi
+    if grep -qE 'panicked at' "$LOG_DIR/server.log" 2>/dev/null; then
+        record "s3: server log without panics" FAIL
+    fi
+fi
+
+echo ""
+echo "=========================================================================="
+echo " Summary"
+echo "=========================================================================="
+printf "  %-12s  %s\n" "STATUS" "SCENARIO"
+for i in "${!GATE_NAMES[@]}"; do
+    printf "  %-12s  %s\n" "${GATE_STATUS[$i]}" "${GATE_NAMES[$i]}"
+done
+if [[ -f "$LOG_DIR/stage-counts.txt" ]]; then
+    echo ""
+    while read -r st p f m b; do
+        echo "  $st: $p passed, $f failed, $m did not run, $b blocked"
+    done <"$LOG_DIR/stage-counts.txt"
+fi
+echo "  logs: $LOG_DIR"
+
+if [[ $FAIL -ne 0 ]]; then
+    echo "[s3-gates] AT LEAST ONE SCENARIO FAILED"
+    exit 1
+fi
+if [[ $HARD_BLOCKED -ne 0 ]]; then
+    echo "[s3-gates] blocked (see BLOCKED lines without a wave); this is not a pass"
+    exit 3
+fi
+if [[ ${#GATE_NAMES[@]} -eq 0 ]]; then
+    echo "[s3-gates] nothing ran"
+    exit 3
+fi
+echo "[s3-gates] no failures (BLOCKED lines name the wave that brings the feature)"
+exit 0
