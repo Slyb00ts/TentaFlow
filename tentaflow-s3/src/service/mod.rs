@@ -474,6 +474,9 @@ impl S3Engine {
 
     /// `x-amz-bypass-governance-retention: true` needs its own permission
     /// (`s3:BypassGovernanceRetention`, TentaFlow `admin` on the bucket).
+    /// Without it the header counts as absent: a request that touches no
+    /// GOVERNANCE lock still succeeds, one that does gets AccessDenied from
+    /// the lock check.
     async fn bypass(
         &self,
         p: &Principal,
@@ -484,7 +487,8 @@ impl S3Engine {
         if requested != Some(true) {
             return Ok(false);
         }
-        self.engine
+        let allowed = self
+            .engine
             .platform()
             .authorize(&AuthzRequest {
                 principal: Some(p),
@@ -493,9 +497,12 @@ impl S3Engine {
                 key,
                 prefix: None,
             })
-            .await
-            .map_err(s3err)?;
-        Ok(true)
+            .await;
+        match allowed {
+            Ok(()) => Ok(true),
+            Err(crate::Error::AccessDenied(_)) => Ok(false),
+            Err(e) => Err(s3err(e)),
+        }
     }
 
     /// The destination is checked by `S3Access`; the copy source needs its own read check.

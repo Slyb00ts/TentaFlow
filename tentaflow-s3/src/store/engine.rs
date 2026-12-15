@@ -15,8 +15,8 @@ use super::lock::{
     BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
 };
 use super::meta::{
-    BucketStats, ConfigChange, DataRef, DeleteResult, MetaDb, ObjectMeta, ObjectRecord, PartRecord,
-    PutResult, StoredChecksum, UploadRecord, WriteCond,
+    BucketStats, ConfigChange, DataRef, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult,
+    StoredChecksum, UploadRecord, WriteCond,
 };
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
@@ -757,45 +757,29 @@ impl Engine {
         bypass: bool,
         principal: Option<&Principal>,
     ) -> Result<DeleteOutcome> {
+        // The writer may bypass only what was audited first: a lock set
+        // after the pre-read refuses the delete, and the client's retry sees
+        // it and audits it.
         let audited = if bypass {
             self.audit_bypass(h, &key, version_id.as_deref(), principal, "delete")
                 .await?
         } else {
             false
         };
-        let r = h.db.delete(key.clone(), version_id, bypass).await?;
-        self.after_delete(h, &key, &r, audited, principal).await;
+        let r = h.db.delete(key.clone(), version_id, audited).await?;
+        if let Some(old) = &r.removed {
+            self.remove_data(h, old);
+        }
         Ok(DeleteOutcome {
             version_id: r.version_id,
             delete_marker: r.delete_marker,
         })
     }
 
-    async fn after_delete(
-        &self,
-        h: &BucketHandle,
-        key: &str,
-        r: &DeleteResult,
-        audited: bool,
-        principal: Option<&Principal>,
-    ) {
-        if let Some(old) = &r.removed {
-            self.remove_data(h, old);
-        }
-        // The lock was set between the pre-check and the delete: the entry
-        // comes late but it comes.
-        if r.bypassed && !audited {
-            let ev = bypass_event(h, key, r.version_id.as_deref(), principal, "delete");
-            if let Err(e) = self.platform.audit(ev).await {
-                tracing::error!(bucket = %h.record.name, key, "s3: bypass audit failed: {e}");
-            }
-        }
-    }
-
     /// Before a request with `x-amz-bypass-governance-retention` removes or
     /// weakens a version under active GOVERNANCE retention, the bypass goes
     /// to the main audit log; no entry, no bypass. Returns whether an entry
-    /// was written.
+    /// was written, which is the bypass the writer may then use.
     async fn audit_bypass(
         &self,
         h: &Arc<BucketHandle>,
@@ -982,12 +966,15 @@ impl Engine {
         if retention.is_some_and(|r| r.mode == LockMode::Compliance) {
             self.require_compliance_archive(bucket).await?;
         }
-        if bypass {
+        // As in `delete_one`: only an audited bypass reaches the writer.
+        let audited = if bypass {
             self.audit_bypass(&h, key, version_id.as_deref(), principal, "retention")
-                .await?;
-        }
+                .await?
+        } else {
+            false
+        };
         let ch =
-            h.db.set_retention(key.to_string(), version_id, retention, bypass)
+            h.db.set_retention(key.to_string(), version_id, retention, audited)
                 .await?;
         let ev = AuditEvent {
             action: "s3.retention.change",
@@ -1287,6 +1274,12 @@ impl Engine {
         checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
+        // P4 again at Complete: the archive mark may be gone since Create.
+        if let Some((up, _)) = h.db.get_upload(upload_id.to_string()).await? {
+            if up.lock.wants_compliance() {
+                self.require_compliance_archive(bucket).await?;
+            }
+        }
         // A Complete retried while the first one still runs (the SDK timed
         // out, or the first response was lost) waits for it and then sees
         // its stored result, or runs itself if the first one failed. SDKs do
