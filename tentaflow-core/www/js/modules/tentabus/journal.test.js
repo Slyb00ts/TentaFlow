@@ -266,3 +266,21 @@ test('opening the journal from a card reads the list of journals once', async ()
   assert.equal(listed(), 2);
   assert.equal(m.queries().at(-1).bridgeId, 'b1');
 });
+
+// The maintenance of a journal (`bus/bridge/journal/{postgres,sqlite}.rs`) runs when the
+// bridge starts, which a saved change of its settings does, and then every hour.
+const MAINTENANCE_EVERY = /pub const MAINTENANCE_EVERY: Duration = Duration::from_secs\(3600\);/;
+
+test('the retention of a journal promises the run that actually drops the old days', () => {
+  for (const backend of ['postgres', 'sqlite']) {
+    const source = readFileSync(new URL(`../../../../src/bus/bridge/journal/${backend}.rs`, import.meta.url), 'utf8');
+    assert.match(source, MAINTENANCE_EVERY, backend);
+  }
+  const hour = { pl: /godzin/, en: /hour/, de: /stündlich/, fr: /heures/, es: /hora/ };
+  const daily = /dob|daily|once a day|täglich|Tageslauf|al día|diaria|quotidien|par jour/;
+  for (const [lang, hourly] of Object.entries(hour)) {
+    const texts = JSON.parse(readFileSync(new URL(`../../../i18n/${lang}.json`, import.meta.url), 'utf8')).tentabus_bridges.journal;
+    assert.match(texts.retention_hint, hourly, `${lang} retention_hint`);
+    for (const key of ['retention_hint', 'impact_shorter']) assert.doesNotMatch(texts[key], daily, `${lang} ${key}`);
+  }
+});
