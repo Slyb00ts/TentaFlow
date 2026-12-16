@@ -300,8 +300,8 @@ if os.environ.get("S3_SERVER_KIND") == "tentaflow":
         "Effect": "Allow", "Principal": {"AWS": [os.environ["S3_ALT_ARN"]]},
         "Action": "s3:GetObject", "Resource": f"{arn}/shared/*"}]}
     f = []
-    if (r := refused(lambda: alt.get_object(Bucket=pb, Key="shared/a"))) is None:
-        f.append("ALT read shared/a before the grant")
+    if (r := refused(lambda: alt.get_object(Bucket=pb, Key="shared/a"))) is not None:
+        f.append(f"ALT GET shared/a before the grant: {r}")
     s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(grant))
     if alt.get_object(Bucket=pb, Key="shared/a")["Body"].read() != b"data":
         f.append("ALT GET shared/a through the policy")
