@@ -191,6 +191,34 @@ impl NodeAdapter for ModelCallNode {
     }
 }
 
+/// Stands in for a TentaBus node: passes its input on. What makes a flow's
+/// definition name a topic.
+struct BusStandIn;
+
+#[async_trait]
+impl NodeAdapter for BusStandIn {
+    fn node_type(&self) -> &str {
+        crate::flow_engine::node_adapters::bus_publish::NODE_TYPE
+    }
+    fn input_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("text", FlowDataType::Any)]
+    }
+    fn output_ports(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("text", FlowDataType::Any)]
+    }
+    async fn execute(
+        &self,
+        _node: &FlowNode,
+        inputs: &[NodeInput],
+        ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+    ) -> Result<FlowEnvelope> {
+        Ok(inputs
+            .first()
+            .map(|i| (*i.envelope).clone())
+            .unwrap_or_else(|| (*ctx.initial_envelope).clone()))
+    }
+}
+
 /// What a test feeds a streaming run: a chunk, or a failure.
 type Feed = std::result::Result<LlmStreamChunk, &'static str>;
 
@@ -301,6 +329,7 @@ fn rig() -> Rig {
         fired: AtomicBool::new(false),
     }));
     adapters.register_stream_producer(streams.clone());
+    adapters.register(Arc::new(BusStandIn));
     // Each rig has a registry of its own, so a test never sees the gates of
     // another one running beside it.
     let clock = Arc::new(AtomicU64::new(CLOCK_START_MS));
@@ -592,7 +621,7 @@ async fn a_pinned_run_cannot_spend_an_admission_taken_for_another_flow() {
     let mut meta = api_meta("p1");
     let admission = rig
         .dispatcher
-        .admit_run("other", &mut meta, AdmitOrigin::Request)
+        .admit_run("other", "", &mut meta, AdmitOrigin::Request)
         .await
         .expect("admitted for `other`");
     assert_eq!(stats(&gate).in_flight, 1);
@@ -618,4 +647,36 @@ async fn a_pinned_run_cannot_spend_an_admission_taken_for_another_flow() {
         (0, 0, 0),
         "the refused admission is given back"
     );
+}
+
+/// A run is counted in the traffic statistics under the topics of the
+/// definition that ran (`CompiledFlow::stats_binding`), so who may see it is
+/// decided by those topics and not by whatever the flow reads later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_is_counted_under_the_topics_of_the_definition_that_ran() {
+    use crate::metrics::traffic::{self, TrafficKind};
+    let rig = rig();
+    let flow_id = format!("bound-{}", uuid::Uuid::new_v4());
+    rig.insert_flow(
+        &flow_id,
+        &graph_of(
+            crate::flow_engine::node_adapters::bus_publish::NODE_TYPE,
+            serde_json::json!({"instance_id": " inst-1 ", "topic": "orders"}),
+        ),
+    );
+    rig.dispatcher
+        .dispatch_by_flow_id(flow_id.clone(), input(), api_meta("b1"))
+        .await
+        .expect("the run finishes");
+
+    let binding = traffic::flow_binding([("inst-1", "orders")]);
+    let counted: Vec<String> = traffic::recorder()
+        .snapshot()
+        .into_iter()
+        .filter(|(key, _)| {
+            key.kind == TrafficKind::Flow && key.subject.starts_with(&format!("{flow_id}\u{1f}"))
+        })
+        .map(|(key, _)| key.subject)
+        .collect();
+    assert_eq!(counted, [traffic::subject(&[&flow_id, "api", &binding])]);
 }

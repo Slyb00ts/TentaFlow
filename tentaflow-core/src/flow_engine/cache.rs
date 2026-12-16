@@ -42,6 +42,9 @@ pub struct CompiledFlow {
     /// unit entered at `entry_pos` and exiting at `exit_pos`; the executor runs
     /// the region's internal sub-DAG inline. Empty for flows with no region.
     pub regions: Vec<LoopRegion>,
+    /// What a run of this definition counts its traffic under, next to the
+    /// flow id (`FlowDefinition::stats_binding`), worked out once here.
+    pub stats_binding: Arc<str>,
 }
 
 /// A compiled inline loop region: a marked subgraph with exactly one entry
@@ -179,8 +182,10 @@ impl CompiledFlow {
         }
         let is_streaming = definition.edges.iter().any(|e| e.from_port == "stream");
         let regions = build_regions(&definition, &run_idx_by_id, &execution_order)?;
+        let stats_binding = Arc::from(definition.stats_binding());
         Ok(Self {
             flow_id: flow_id.to_string(),
+            stats_binding,
             definition: Arc::new(definition),
             execution_order,
             incoming_edges_per_pos,

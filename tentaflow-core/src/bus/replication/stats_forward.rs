@@ -31,11 +31,12 @@ use crate::bus::{BusService, NodeForwarding, ReplicationCoordinator};
 use crate::metrics::traffic::cluster::{
     self, LocalStats, NodeMissing, PeerFailure, PeerLink, PeerTarget,
 };
-use crate::metrics::traffic::query::{HistoryBounds, Retention};
+use crate::metrics::traffic::query::HistoryBounds;
 use crate::metrics::traffic::status::ShipState;
 use crate::metrics::traffic::{
-    service as traffic_service, StatsStorage, TrafficQuery, TrafficResult,
+    service as traffic_service, TrafficQuery, TrafficResult, TrafficSettings,
 };
+use tokio_util::sync::CancellationToken;
 
 /// A refusal made by the forwarding layer (`CODE_FORWARD_REFUSED`).
 pub(crate) fn refusal(reason: &str) -> StatsQueryReply {
@@ -96,11 +97,10 @@ impl LocalStats for ProcessStats {
         self.node_id.clone()
     }
 
-    fn settings(&self) -> (StatsStorage, Retention) {
-        let settings = traffic_service::store()
+    fn settings(&self) -> TrafficSettings {
+        traffic_service::store()
             .map(|store| store.settings())
-            .unwrap_or_default();
-        (settings.storage, settings.retention())
+            .unwrap_or_default()
     }
 
     fn traffic(
@@ -156,13 +156,21 @@ struct MeshLink {
 }
 
 impl PeerLink for MeshLink {
-    fn ask(&self, node: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, PeerFailure> {
+    fn ask(
+        &self,
+        node: &str,
+        request: &[u8],
+        timeout: Duration,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>, PeerFailure> {
         let frame = StatsQueryForward {
             instance_id: self.instance_id.clone(),
             environment: self.environment.clone(),
             request: serde_bytes::ByteBuf::from(request.to_vec()),
         };
-        let still_valid = || self.coordinator.node_reachable(node);
+        // Polled while the answer is awaited: a question nobody waits for any
+        // more stops there instead of holding its thread up to `timeout`.
+        let still_valid = || !cancel.is_cancelled() && self.coordinator.node_reachable(node);
         match self
             .coordinator
             .forward_stats_query(node, frame, timeout, &still_valid)
@@ -197,6 +205,7 @@ impl PeerLink for NoMesh {
         _node: &str,
         _request: &[u8],
         _timeout: Duration,
+        _cancel: &CancellationToken,
     ) -> Result<Vec<u8>, PeerFailure> {
         Err(PeerFailure::Unsupported)
     }

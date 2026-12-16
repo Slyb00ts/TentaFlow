@@ -758,6 +758,8 @@ impl StatsStore {
         if query.to_ms <= query.from_ms {
             bail!("statistics query: `to` must be after `from`");
         }
+        // The file's own retention: while the history goes to PostgreSQL the
+        // file keeps its minutes for the buffer only, whatever the database does.
         let settings = self.settings();
         let Plan {
             source,
@@ -767,7 +769,7 @@ impl StatsStore {
             with_live,
             current_minute,
             covered_from,
-        } = plan(query, settings.retention(), now_ms);
+        } = plan(query, settings.file_retention(), now_ms);
         let mut collector = Collector::new(query, width);
         let mut bounds = HistoryBounds::default();
 
@@ -1300,7 +1302,7 @@ mod tests {
             resolution_ms: None,
             per_node: false,
             series_keys: Vec::new(),
-            source: None,
+            cut: None,
         }
     }
 

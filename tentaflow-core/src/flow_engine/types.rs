@@ -231,6 +231,45 @@ pub struct FlowDefinition {
     pub agent_tool: Option<FlowAgentTool>,
 }
 
+impl FlowDefinition {
+    /// `(instance, topic)` of every TentaBus node of the flow (`bus_consume`,
+    /// `bus_publish`), as its configuration names them, trimmed; empty when a
+    /// node names none.
+    pub fn bus_topics(&self) -> Vec<(String, String)> {
+        use crate::flow_engine::node_adapters::{bus_consume, bus_publish};
+        self.nodes
+            .iter()
+            .filter(|node| {
+                node.node_type == bus_consume::NODE_TYPE || node.node_type == bus_publish::NODE_TYPE
+            })
+            .map(|node| {
+                let text = |key: &str| {
+                    node.config
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                (text("instance_id"), text("topic"))
+            })
+            .collect()
+    }
+
+    /// What a run of this definition counts its traffic under, next to the
+    /// flow id (`metrics::traffic::flow_binding` of [`Self::bus_topics`]): who
+    /// may see the measurement is decided by these topics, whatever the flow
+    /// reads later.
+    pub fn stats_binding(&self) -> String {
+        let topics = self.bus_topics();
+        crate::metrics::traffic::flow_binding(
+            topics
+                .iter()
+                .map(|(instance, topic)| (instance.as_str(), topic.as_str())),
+        )
+    }
+}
+
 /// A flow's declaration as an agent tool: the name it is called by, what the
 /// model is told it does, and what it works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

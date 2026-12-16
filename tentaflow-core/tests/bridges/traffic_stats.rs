@@ -139,6 +139,6 @@ pub fn query(from_ms: i64, to_ms: i64, per_node: bool) -> TrafficQuery {
         resolution_ms: None,
         per_node,
         series_keys: Vec::new(),
-        source: None,
+        cut: None,
     }
 }

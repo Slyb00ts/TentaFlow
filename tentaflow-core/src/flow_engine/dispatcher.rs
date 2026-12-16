@@ -498,6 +498,15 @@ pub struct PinnedFlowSnapshot {
     pub graph_sha256: String,
 }
 
+/// What a run of a pinned graph counts its traffic under
+/// (`FlowDefinition::stats_binding`); empty for a graph that does not parse,
+/// which does not run either.
+fn pinned_binding(snapshot: &PinnedFlowSnapshot) -> String {
+    serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&snapshot.graph_json)
+        .map(|definition| definition.stats_binding())
+        .unwrap_or_default()
+}
+
 impl FlowRef {
     /// The flow's current graph.
     pub fn live(flow_id: impl Into<String>) -> Self {
@@ -1900,13 +1909,21 @@ impl FlowDispatcher {
             }
         };
         let admission = self
-            .admit_run(&compiled.flow_id, &mut meta, AdmitOrigin::Background)
+            .admit_run(
+                &compiled.flow_id,
+                &compiled.stats_binding,
+                &mut meta,
+                AdmitOrigin::Background,
+            )
             .await?;
         // A harness flow is named outright by the run manager, so the only
         // descriptor fact this run has is the flow that executes.
-        let ctx = self
-            .ctx_factory
-            .make_context(&meta, RunDescriptor::default().with_flow(&compiled.flow_id));
+        let ctx = self.ctx_factory.make_context(
+            &meta,
+            RunDescriptor::default()
+                .with_flow(&compiled.flow_id)
+                .with_binding(compiled.stats_binding.clone()),
+        );
         let flow_id = compiled.flow_id.clone();
         let run = execute_blocking(
             self.db.clone(),
@@ -2094,12 +2111,20 @@ impl FlowDispatcher {
             &mut initial,
         );
         let admission = self
-            .admit_run(&compiled.flow_id, &mut meta, AdmitOrigin::Request)
+            .admit_run(
+                &compiled.flow_id,
+                &compiled.stats_binding,
+                &mut meta,
+                AdmitOrigin::Request,
+            )
             .await?;
         let flow_id = compiled.flow_id.clone();
-        let ctx = self
-            .ctx_factory
-            .make_context(&meta, descriptor.with_flow(&flow_id));
+        let ctx = self.ctx_factory.make_context(
+            &meta,
+            descriptor
+                .with_flow(&flow_id)
+                .with_binding(compiled.stats_binding.clone()),
+        );
         // The pre-producer nodes run before this returns, so the policy's
         // timeout bounds them too.
         let started = execute_streaming(
@@ -2155,13 +2180,18 @@ impl FlowDispatcher {
     /// the permit around each unit of records it dispatches, owns the call
     /// window, the concurrency count and the pause after a refusal, and records
     /// the unit's outcome (including a timeout) on its own permit.
+    ///
+    /// `binding` is what the run's traffic is counted under next to the flow
+    /// id: the topics of the definition about to run
+    /// (`CompiledFlow::stats_binding`).
     pub async fn admit_run(
         &self,
         flow_id: &str,
+        binding: &str,
         meta: &mut FlowRequestMeta,
         origin: AdmitOrigin,
     ) -> std::result::Result<SlaAdmission, DispatchError> {
-        self.admit(flow_id, meta, origin, true).await
+        self.admit(flow_id, binding, meta, origin, true).await
     }
 
     /// [`Self::admit_run`] that never waits for a slot: a full gate refuses at
@@ -2169,19 +2199,21 @@ impl FlowDispatcher {
     pub async fn try_admit_run(
         &self,
         flow_id: &str,
+        binding: &str,
         meta: &mut FlowRequestMeta,
         origin: AdmitOrigin,
     ) -> std::result::Result<SlaAdmission, DispatchError> {
-        self.admit(flow_id, meta, origin, false).await
+        self.admit(flow_id, binding, meta, origin, false).await
     }
 
     /// Every top-level entry of a run goes through here: [`Self::grant`] decides
     /// the admission and this counts the run in the traffic statistics, under
-    /// (flow, what triggered it). A refusal is a call that failed; an admitted
-    /// run is counted when its admission ends.
+    /// (flow, what triggered it, the topics of the definition). A refusal is a
+    /// call that failed; an admitted run is counted when its admission ends.
     async fn admit(
         &self,
         flow_id: &str,
+        binding: &str,
         meta: &mut FlowRequestMeta,
         origin: AdmitOrigin,
         may_wait: bool,
@@ -2204,6 +2236,8 @@ impl FlowDispatcher {
                 } else {
                     meta.origin.as_str()
                 },
+                // Who may see the run is decided by the topics it read.
+                binding,
             ]),
         );
         let started = std::time::Instant::now();
@@ -2272,8 +2306,13 @@ impl FlowDispatcher {
         snapshot: &PinnedFlowSnapshot,
         meta: &mut FlowRequestMeta,
     ) -> std::result::Result<SlaAdmission, DispatchError> {
-        self.try_admit_run(&snapshot.flow_id, meta, AdmitOrigin::Request)
-            .await
+        self.try_admit_run(
+            &snapshot.flow_id,
+            &pinned_binding(snapshot),
+            meta,
+            AdmitOrigin::Request,
+        )
+        .await
     }
 
     /// `admission` is the permit of a caller that took it already; `None` takes
@@ -2299,17 +2338,25 @@ impl FlowDispatcher {
             }
             Some(admission) => admission,
             None => {
-                self.admit_run(&compiled.flow_id, &mut meta, AdmitOrigin::Request)
-                    .await?
+                self.admit_run(
+                    &compiled.flow_id,
+                    &compiled.stats_binding,
+                    &mut meta,
+                    AdmitOrigin::Request,
+                )
+                .await?
             }
         };
         // The flow id is taken from the flow about to execute, not from the id
         // a caller asked for: the record names what ran. The rest of the
         // descriptor is whatever the caller resolved on - empty for a dispatch
         // by flow id, which went through no model routing key at all.
-        let ctx = self
-            .ctx_factory
-            .make_context(&meta, descriptor.with_flow(&compiled.flow_id));
+        let ctx = self.ctx_factory.make_context(
+            &meta,
+            descriptor
+                .with_flow(&compiled.flow_id)
+                .with_binding(compiled.stats_binding.clone()),
+        );
         let flow_id = compiled.flow_id.clone();
         crate::flow_engine::node_adapters::vector::note_flow_without_tentagraf(
             &compiled.definition.nodes,
