@@ -113,6 +113,17 @@ pub struct StoredRecord {
     pub duration_us: u64,
     pub remote_ip: Option<String>,
     pub user_agent: Option<String>,
+    /// STS session requests: the parent key the session acts for (audit
+    /// D10). The three session fields are absent from records without a
+    /// session, so older chains and archives keep their hashes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_parent: Option<String>,
+    /// `RoleSessionName` of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_name: Option<String>,
+    /// AssumeRole: the session key it issued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_issued: Option<String>,
 }
 
 impl StoredRecord {
@@ -133,6 +144,9 @@ impl StoredRecord {
             duration_us: r.duration_us,
             remote_ip: r.remote_ip.map(|ip| ip.to_string()),
             user_agent: r.user_agent,
+            session_parent: r.session_parent,
+            session_name: r.session_name,
+            session_issued: r.session_issued,
         }
     }
 
@@ -164,6 +178,17 @@ impl StoredRecord {
         out.extend_from_slice(&self.duration_us.to_be_bytes());
         s(out, self.remote_ip.as_deref());
         s(out, self.user_agent.as_deref());
+        // Added with S3-6 (audit D10): only when the request had a session,
+        // so records written before hash as they did.
+        if self.session_parent.is_some()
+            || self.session_name.is_some()
+            || self.session_issued.is_some()
+        {
+            out.push(2);
+            s(out, self.session_parent.as_deref());
+            s(out, self.session_name.as_deref());
+            s(out, self.session_issued.as_deref());
+        }
     }
 }
 
@@ -282,8 +307,23 @@ pub fn open_db(path: &Path) -> Result<Connection> {
          PRAGMA busy_timeout = 5000;",
     )?;
     conn.execute_batch(SCHEMA)?;
+    // S3-6 (audit D10): session columns, added to logs created before.
+    for col in SESSION_COLUMNS {
+        let present: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('records') WHERE name = ?1",
+                [col],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)?;
+        if !present {
+            conn.execute_batch(&format!("ALTER TABLE records ADD COLUMN {col} TEXT"))?;
+        }
+    }
     Ok(conn)
 }
+
+const SESSION_COLUMNS: [&str; 3] = ["session_parent", "session_name", "session_issued"];
 
 fn writer(
     mut conn: Connection,
@@ -392,8 +432,9 @@ pub(super) fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> R
         let mut st = tx.prepare_cached(
             "INSERT INTO records (batch_id, seq, time_ms, node_id, request_id, access_key, \
              principal, operation, bucket, object_key, status, error_code, bytes_in, bytes_out, \
-             duration_us, remote_ip, user_agent) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             duration_us, remote_ip, user_agent, session_parent, session_name, session_issued) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+             ?18, ?19, ?20)",
         )?;
         for (seq, r) in records.iter().enumerate() {
             st.execute(params![
@@ -414,6 +455,9 @@ pub(super) fn append_batch(conn: &mut Connection, records: &[StoredRecord]) -> R
                 r.duration_us as i64,
                 r.remote_ip,
                 r.user_agent,
+                r.session_parent,
+                r.session_name,
+                r.session_issued,
             ])?;
         }
     }
@@ -474,7 +518,8 @@ pub fn verify(conn: &Connection) -> Result<(u64, Option<ChainBreak>)> {
         conn.prepare("SELECT batch_id, records, prev_hash, hash FROM batches ORDER BY batch_id")?;
     let mut rows = conn.prepare(
         "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
-         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent \
+         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent, \
+         session_parent, session_name, session_issued \
          FROM records WHERE batch_id = ?1 ORDER BY seq",
     )?;
     let list: Vec<(i64, i64, Vec<u8>, Vec<u8>)> = batches
@@ -584,7 +629,8 @@ pub fn export_day(
     out.push(b'\n');
     let mut rec_st = conn.prepare(
         "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
-         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent \
+         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent, \
+         session_parent, session_name, session_issued \
          FROM records WHERE batch_id = ?1 ORDER BY seq",
     )?;
     let mut total = 0u64;
@@ -726,6 +772,9 @@ fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRecord> {
         duration_us: r.get::<_, i64>(12)? as u64,
         remote_ip: r.get(13)?,
         user_agent: r.get(14)?,
+        session_parent: r.get(15)?,
+        session_name: r.get(16)?,
+        session_issued: r.get(17)?,
     })
 }
 
@@ -758,6 +807,9 @@ mod tests {
             duration_us: 10,
             remote_ip: None,
             user_agent: None,
+            session_parent: None,
+            session_name: None,
+            session_issued: None,
         }
     }
 
@@ -860,5 +912,105 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(verify(&conn).unwrap(), (1, None));
+    }
+
+    /// Audit D10: a session request records its parent key and session
+    /// name, an AssumeRole the key it issued. A log written before keeps its
+    /// chain (the columns are added, records without a session hash as
+    /// before), and a changed session field breaks the chain and the export.
+    #[test]
+    fn session_requests_are_logged_and_older_logs_still_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("access_log.db");
+        // A log of S3-5: no session columns.
+        {
+            let mut old = Connection::open(&path).unwrap();
+            old.execute_batch(SCHEMA).unwrap();
+            let r = StoredRecord::from_access("n1", rec(1));
+            let hash = batch_hash(&[0u8; 32], std::slice::from_ref(&r));
+            let tx = old.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO batches (created_ms, first_ms, last_ms, records, prev_hash, hash) \
+                 VALUES (1000, ?1, ?1, 1, ?2, ?3)",
+                params![r.time_ms, vec![0u8; 32], hash],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO records (batch_id, seq, time_ms, node_id, request_id, access_key, \
+                 principal, operation, bucket, object_key, status, error_code, bytes_in, \
+                 bytes_out, duration_us, remote_ip, user_agent) \
+                 VALUES (1, 0, ?1, 'n1', 'R1', 'TFKEY', 'user:u1', 'GetObject', 'b', 'k1', 200, \
+                 NULL, 0, 1, 10, NULL, NULL)",
+                params![r.time_ms],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        // Without a session the canonical bytes are those of S3-5: the
+        // session block is only appended when there is one.
+        let plain = StoredRecord::from_access("n1", rec(1));
+        let mut a = Vec::new();
+        plain.canonical(&mut a);
+        assert_eq!(a.last(), Some(&0u8), "ends with the user agent (None)");
+
+        let mut conn = open_db(&path).unwrap();
+        assert_eq!(verify(&conn).unwrap(), (1, None));
+        let mut session = rec(2);
+        session.access_key = Some("TSAAAA00000000000000".into());
+        session.session_parent = Some("TFKEY".into());
+        session.session_name = Some("spark-job".into());
+        let mut assume = rec(3);
+        assume.operation = Some("AssumeRole".into());
+        assume.session_issued = Some("TSAAAA11111111111111".into());
+        append_batch(
+            &mut conn,
+            &[
+                StoredRecord::from_access("n1", session),
+                StoredRecord::from_access("n1", assume),
+            ],
+        )
+        .unwrap();
+        assert_eq!(verify(&conn).unwrap(), (2, None));
+        let stored: Vec<(Option<String>, Option<String>, Option<String>)> = conn
+            .prepare(
+                "SELECT session_parent, session_name, session_issued FROM records \
+                 ORDER BY batch_id, seq",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            stored,
+            vec![
+                (None, None, None),
+                (Some("TFKEY".into()), Some("spark-job".into()), None),
+                (None, None, Some("TSAAAA11111111111111".into())),
+            ]
+        );
+
+        // Both batches on day 0, so one export holds them.
+        conn.execute(
+            "UPDATE batches SET created_ms = 2000 WHERE batch_id = 2",
+            [],
+        )
+        .unwrap();
+        let e = export_day(&conn, "n1", "s3-x", i64::MAX).unwrap().unwrap();
+        assert_eq!(verify_export(&e.ndjson).unwrap().0, 2);
+        let text = String::from_utf8(e.ndjson.clone()).unwrap();
+        assert!(text.contains("\"session_name\":\"spark-job\""), "{text}");
+        let tampered = text.replacen("spark-job", "other-job", 1);
+        assert!(verify_export(tampered.as_bytes()).is_err());
+
+        conn.execute(
+            "UPDATE records SET session_name = 'other-job' WHERE batch_id = 2 AND seq = 0",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            verify(&conn).unwrap().1,
+            Some(ChainBreak::Content { batch_id: 2 })
+        );
     }
 }

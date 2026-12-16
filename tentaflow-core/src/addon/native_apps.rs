@@ -575,7 +575,8 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         teardown_plan: crate::s3::native::native_teardown_plan,
         teardown: crate::s3::native::native_teardown,
         disable_consequences: None,
-        refusable_teardown: false,
+        // Refuses while the volume holds object data (owner decision P9).
+        refusable_teardown: true,
         teardown_node_info: None,
         arm_teardown: None,
         disarm_teardown: None,

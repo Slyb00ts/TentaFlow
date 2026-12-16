@@ -11,7 +11,16 @@ a grant to another key), the bucket's Public Access Block (the gates run with
 the instance switch "Blokuj dostęp publiczny" off, so ceph/s3-tests can set
 policies for everyone), SSE-S3 by default, SSE-C over TLS only, and STS
 sessions (session policy, broken token, no role chaining, presigned URLs).
+
+The S3-6 audit fixes add strict policy validation (W1), no lock bypass
+through a policy (W2), STS only over TLS (W3), session revocation (W5),
+ListParts of an SSE-C upload (W6), key bundles (P9) and the volume
+encryption answer (P10). With S3_PAB=on the run uses the installation
+default (the instance switch on) and checks it instead of the bucket flags.
+Cases that change instance settings while they run use the scratch node's
+API (S3_TF_API, through tests/s3/tentaflow_provision.py).
 """
+import base64
 import datetime
 import hashlib
 import hmac
@@ -32,6 +41,8 @@ from botocore.exceptions import ClientError
 EP = os.environ["S3_ENDPOINT"]
 REGION = os.environ.get("S3_REGION", "us-east-1")
 AK, SK = os.environ["S3_MAIN_AK"], os.environ["S3_MAIN_SK"]
+TENTAFLOW = os.environ.get("S3_SERVER_KIND") == "tentaflow"
+PAB_ON = os.environ.get("S3_PAB", "off") == "on"
 u = urllib.parse.urlparse(EP)
 CTX = ssl.create_default_context(cafile="/certs/ca.pem")
 
@@ -272,27 +283,28 @@ flags = lambda **on: {k: on.get(k, False) for k in  # noqa: E731
                       ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")}
 anon = lambda key: requests.get(f"{EP}/{pb}/{key}", verify="/certs/ca.pem", timeout=30)  # noqa: E731
 f = []
-s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags(BlockPublicPolicy=True))
-if (r := refused(lambda: s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public)))) is not None:
-    f.append(f"public policy under BlockPublicPolicy: {r}")
-s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags())
-s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public))
-if (a := anon("public/a")).status_code != 200 or a.content != b"data":
-    f.append(f"anonymous GET public/a under a public policy: {a.status_code}")
-if (a := anon("x/a")).status_code != 403:
-    f.append(f"anonymous GET x/a outside the policy: {a.status_code}")
-s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags(RestrictPublicBuckets=True))
-if (a := anon("public/a")).status_code != 403:
-    f.append(f"anonymous GET public/a under RestrictPublicBuckets: {a.status_code}")
-got = s3.get_public_access_block(Bucket=pb)["PublicAccessBlockConfiguration"]
-if got != flags(RestrictPublicBuckets=True):
-    f.append(f"GetPublicAccessBlock: {got}")
-s3.delete_public_access_block(Bucket=pb)
-s3.delete_bucket_policy(Bucket=pb)
-report("g5.public-access-block", f,
-       "BlockPublicPolicy refuses the policy, anonymous read only while allowed and not restricted")
+if not PAB_ON:
+    s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags(BlockPublicPolicy=True))
+    if (r := refused(lambda: s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public)))) is not None:
+        f.append(f"public policy under BlockPublicPolicy: {r}")
+    s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags())
+    s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public))
+    if (a := anon("public/a")).status_code != 200 or a.content != b"data":
+        f.append(f"anonymous GET public/a under a public policy: {a.status_code}")
+    if (a := anon("x/a")).status_code != 403:
+        f.append(f"anonymous GET x/a outside the policy: {a.status_code}")
+    s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags(RestrictPublicBuckets=True))
+    if (a := anon("public/a")).status_code != 403:
+        f.append(f"anonymous GET public/a under RestrictPublicBuckets: {a.status_code}")
+    got = s3.get_public_access_block(Bucket=pb)["PublicAccessBlockConfiguration"]
+    if got != flags(RestrictPublicBuckets=True):
+        f.append(f"GetPublicAccessBlock: {got}")
+    s3.delete_public_access_block(Bucket=pb)
+    s3.delete_bucket_policy(Bucket=pb)
+    report("g5.public-access-block", f,
+           "BlockPublicPolicy refuses the policy, anonymous read only while allowed and not restricted")
 
-if os.environ.get("S3_SERVER_KIND") == "tentaflow":
+if TENTAFLOW:
     # ALT has no ACL grant on MAIN's bucket; an Allow naming its key grants
     # exactly that and nothing more (plan 7.4, Grant::NeedsPolicy).
     alt = client(os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"])
@@ -387,7 +399,490 @@ except ClientError as e:
     report("g5.sts-no-chaining", [] if err(e) == (403, "AccessDenied") else [f"{err(e)}"],
            "403 AccessDenied for session credentials")
 
+# ---- S3-6 audit fixes -------------------------------------------------------
+def scenario(sid, ok, fn):
+    """Runs one case; an exception is its failure, not the end of the run."""
+    try:
+        report(sid, fn(), ok)
+    except Exception as e:  # noqa: BLE001
+        print(f"RESULT {sid} FAIL {type(e).__name__}: {str(e)[:300]}")
+
+
+def node_api():
+    """The scratch node's API as its administrator (S3_SERVER=tentaflow)."""
+    sys.path.insert(0, "/gates")
+    from tentaflow_provision import Ws, login  # noqa: PLC0415
+    host, port = os.environ["S3_TF_API"].rsplit(":", 1)
+    jwt, _ = login(host, int(port), "admin", os.environ["S3_TF_ADMIN_PASSWORD"])
+    return Ws(host, int(port), jwt)
+
+
+INST = os.environ.get("S3_TF_INSTANCE", "")
+ROLE = "arn:aws:iam::000000000000:role/g5"
+FAKE_ARN = os.environ["S3_MAIN_ARN"].replace(AK, "TFNOSUCHKEY0000000")
+
+
+def set_security(api, **changes):
+    cur = api.s3("SecurityGetRequest", {"instance_id": INST})["settings"]
+    want = {k: cur[k] for k in ("block_public_access", "sts_enabled", "sts_max_session_secs")}
+    want.update(changes)
+    return api.s3("SecuritySetRequest", {"instance_id": INST, "settings": want})["settings"]
+
+
+def api_error(fn):
+    """The text of the error `fn` gets from the node API, None on success."""
+    try:
+        fn()
+        return None
+    except RuntimeError as e:
+        return str(e)
+
+
+def policy_strict():
+    # W1: what the evaluator would not apply as written is refused at save.
+    stmt = lambda **kw: json.dumps({"Version": "2012-10-17", "Statement": [{  # noqa: E731
+        "Effect": "Allow", "Principal": {"AWS": [os.environ["S3_MAIN_ARN"]]},
+        "Action": "s3:GetObject", "Resource": f"{arn}/x/*", **kw}]})
+    dup = ('{"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Effect": "Allow", '
+           f'"Principal": {{"AWS": ["{os.environ["S3_MAIN_ARN"]}"]}}, "Action": "s3:GetObject", '
+           f'"Resource": "{arn}/x/*"}}]}}')
+    f = []
+    for what, text in (
+            ("a key given twice", dup),
+            ("an unknown action", stmt(Action="s3:GetObjekt")),
+            ("a resource of another bucket", stmt(Resource="arn:aws:s3:::some-other-bucket/*")),
+            ("a malformed principal", stmt(Principal={"AWS": ["arn:aws:iam::"]})),
+            ("a Deny naming no known caller",
+             stmt(Effect="Deny", Principal={"AWS": [FAKE_ARN]})),
+    ):
+        if (r := refused(lambda: s3.put_bucket_policy(Bucket=pb, Policy=text),
+                         want=(400, "MalformedPolicy"))) is not None:
+            f.append(f"{what}: {r}")
+    # A Deny naming a known key is stored.
+    s3.put_bucket_policy(Bucket=pb, Policy=stmt(Effect="Deny", Resource=f"{arn}/locked/*"))
+    s3.delete_bucket_policy(Bucket=pb)
+    return f
+
+
+scenario("g5.policy-strict",
+         "400 MalformedPolicy: duplicate key, unknown action, other bucket, bad principal, unknown Deny",
+         policy_strict)
+
+
+def policy_no_lock_bypass():
+    # W2: a policy grant never reaches object lock operations; only the
+    # core's permissions do (P4: ensure_removable is the single check).
+    lb2 = f"g5-lockpol-{uuid.uuid4().hex[:8]}"
+    s3.create_bucket(Bucket=lb2, ObjectLockEnabledForBucket=True)
+    soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    vid = s3.put_object(Bucket=lb2, Key="g", Body=b"g", ObjectLockMode="GOVERNANCE",
+                        ObjectLockRetainUntilDate=soon)["VersionId"]
+    larn = f"arn:aws:s3:::{lb2}"
+    s3.put_bucket_policy(Bucket=lb2, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Principal": {"AWS": [os.environ["S3_ALT_ARN"]]}, "Action": "s3:*",
+        "Resource": [larn, f"{larn}/*"]}]}))
+    alt = client(os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"])
+    f = []
+    try:
+        if alt.get_object(Bucket=lb2, Key="g")["Body"].read() != b"g":
+            f.append("ALT GET through the policy")
+        earlier = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)
+        for what, fn in (
+                ("DELETE with BypassGovernanceRetention",
+                 lambda: alt.delete_object(Bucket=lb2, Key="g", VersionId=vid, BypassGovernanceRetention=True)),
+                ("PutObjectRetention with the bypass",
+                 lambda: alt.put_object_retention(
+                     Bucket=lb2, Key="g", VersionId=vid, BypassGovernanceRetention=True,
+                     Retention={"Mode": "GOVERNANCE", "RetainUntilDate": earlier})),
+                ("PutObjectLegalHold",
+                 lambda: alt.put_object_legal_hold(Bucket=lb2, Key="g", VersionId=vid,
+                                                   LegalHold={"Status": "ON"})),
+                ("PutObjectLockConfiguration",
+                 lambda: alt.put_object_lock_configuration(
+                     Bucket=lb2, ObjectLockConfiguration={"ObjectLockEnabled": "Enabled"})),
+        ):
+            if (r := refused(fn)) is not None:
+                f.append(f"ALT {what}: {r}")
+        if s3.head_object(Bucket=lb2, Key="g", VersionId=vid).get("ObjectLockMode") != "GOVERNANCE":
+            f.append("the version lost its retention")
+    finally:
+        s3.delete_bucket_policy(Bucket=lb2)
+        s3.delete_object(Bucket=lb2, Key="g", VersionId=vid, BypassGovernanceRetention=True)
+        s3.delete_bucket(Bucket=lb2)
+    return f
+
+
+if TENTAFLOW:
+    scenario("g5.policy-no-lock-bypass",
+             "s3:* for another key reads, but 403 for bypass, retention, legal hold, lock configuration",
+             policy_no_lock_bypass)
+
+
+def sse_c_encoded(key):
+    """ListParts takes the customer key encoded: botocore encodes it only for
+    the operations that read or write data."""
+    return {"SSECustomerAlgorithm": "AES256", "SSECustomerKey": base64.b64encode(key).decode(),
+            "SSECustomerKeyMD5": base64.b64encode(hashlib.md5(key).digest()).decode()}
+
+
+def sse_c_list_parts():
+    # W6: the part checksums of an SSE-C upload are shown only with its key.
+    f = []
+    uid = s3.create_multipart_upload(Bucket=pb, Key="sse/mpu", ChecksumAlgorithm="SHA256",
+                                     **sse_c)["UploadId"]
+    try:
+        part = s3.upload_part(Bucket=pb, Key="sse/mpu", UploadId=uid, PartNumber=1,
+                              Body=b"p" * 1024, ChecksumAlgorithm="SHA256", **sse_c)
+        parts = lambda **kw: s3.list_parts(Bucket=pb, Key="sse/mpu", UploadId=uid, **kw)["Parts"]  # noqa: E731
+        listed = parts()
+        if len(listed) != 1 or listed[0].get("ChecksumSHA256"):
+            f.append(f"without the key: {listed}")
+        listed = parts(**sse_c_encoded(ck))
+        if len(listed) != 1 or listed[0].get("ChecksumSHA256") != part.get("ChecksumSHA256"):
+            f.append(f"with the key: {listed}, uploaded {part.get('ChecksumSHA256')}")
+        if (r := refused(lambda: parts(**sse_c_encoded(os.urandom(32))),
+                         want=(400, "InvalidRequest"))) is not None:
+            f.append(f"with another key: {r}")
+    finally:
+        s3.abort_multipart_upload(Bucket=pb, Key="sse/mpu", UploadId=uid)
+    return f
+
+
+scenario("g5.sse-c-list-parts", "checksums only with the key, 400 with another key", sse_c_list_parts)
+
+
+def sts_plain_http():
+    # W3: the AssumeRole answer carries a secret, so plain HTTP is refused.
+    if not plain:
+        return ["no plain HTTP endpoint to check the TLS rule"]
+    r = refused(lambda: client(AK, SK, endpoint=plain, service="sts").assume_role(
+        RoleArn=ROLE, RoleSessionName="plain"))
+    return [f"AssumeRole over plain HTTP: {r}"] if r else []
+
+
+scenario("g5.sts-plain-http", "403 AccessDenied for AssumeRole over plain HTTP", sts_plain_http)
+
+
+def session(name):
+    c = sts.assume_role(RoleArn=ROLE, RoleSessionName=name, DurationSeconds=900)["Credentials"]
+    return client(c["AccessKeyId"], c["SecretAccessKey"], c["SessionToken"])
+
+
+def reads(cl):
+    """None when the session reads x/a, otherwise (status, code)."""
+    try:
+        cl.get_object(Bucket=pb, Key="x/a")["Body"].read()
+        return None
+    except ClientError as e:
+        return err(e)
+
+
+def policy_rechecks():
+    # The service checks the policy again where one request touches a second
+    # object: the source of a copy, each key of a batch delete; a session
+    # policy without s3:BypassGovernanceRetention keeps the bypass closed.
+    f = []
+    deny = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Deny", "Principal": "*", "Action": ["s3:GetObject", "s3:DeleteObject"],
+        "Resource": f"{arn}/locked/*"}]}
+    s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(deny))
+    try:
+        src = {"Bucket": pb, "Key": "locked/a"}
+        if (r := refused(lambda: s3.copy_object(Bucket=pb, Key="x/copy", CopySource=src))) is not None:
+            f.append(f"CopyObject from a denied source: {r}")
+        uid = s3.create_multipart_upload(Bucket=pb, Key="x/mpu")["UploadId"]
+        try:
+            if (r := refused(lambda: s3.upload_part_copy(Bucket=pb, Key="x/mpu", UploadId=uid, PartNumber=1,
+                                                         CopySource=src))) is not None:
+                f.append(f"UploadPartCopy from a denied source: {r}")
+        finally:
+            s3.abort_multipart_upload(Bucket=pb, Key="x/mpu", UploadId=uid)
+        s3.put_object(Bucket=pb, Key="x/gone", Body=b"x")
+        res = s3.delete_objects(Bucket=pb, Delete={"Objects": [{"Key": "locked/a"}, {"Key": "x/gone"}]})
+        deleted = [d["Key"] for d in res.get("Deleted", [])]
+        errors = [(e["Key"], e["Code"]) for e in res.get("Errors", [])]
+        if deleted != ["x/gone"] or errors != [("locked/a", "AccessDenied")]:
+            f.append(f"DeleteObjects: deleted {deleted}, errors {errors}")
+    finally:
+        s3.delete_bucket_policy(Bucket=pb)
+    if s3.get_object(Bucket=pb, Key="locked/a")["Body"].read() != b"data":
+        f.append("locked/a changed")
+
+    lb3 = f"g5-lockses-{uuid.uuid4().hex[:8]}"
+    s3.create_bucket(Bucket=lb3, ObjectLockEnabledForBucket=True)
+    soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    vid = s3.put_object(Bucket=lb3, Key="g", Body=b"g", ObjectLockMode="GOVERNANCE",
+                        ObjectLockRetainUntilDate=soon)["VersionId"]
+    try:
+        c = sts.assume_role(RoleArn=ROLE, RoleSessionName="no-bypass", DurationSeconds=900,
+                            Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+                                "Effect": "Allow",
+                                "Action": ["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"],
+                                "Resource": f"arn:aws:s3:::{lb3}/*"}]}))["Credentials"]
+        ses = client(c["AccessKeyId"], c["SecretAccessKey"], c["SessionToken"])
+        if (r := refused(lambda: ses.delete_object(Bucket=lb3, Key="g", VersionId=vid,
+                                                   BypassGovernanceRetention=True))) is not None:
+            f.append(f"session without s3:BypassGovernanceRetention deleted with the bypass: {r}")
+    finally:
+        s3.delete_object(Bucket=lb3, Key="g", VersionId=vid, BypassGovernanceRetention=True)
+        s3.delete_bucket(Bucket=lb3)
+    return f
+
+
+scenario("g5.policy-rechecks",
+         "403 for a denied copy source (Copy, UploadPartCopy) and one denied key of DeleteObjects; "
+         "no bypass from a session policy without it", policy_rechecks)
+
+
+def sse_c_plain_reads():
+    # SSE-C keys never travel over plain HTTP, for reads and copies either;
+    # a part of an SSE-C upload needs the key.
+    if not plain:
+        return ["no plain HTTP endpoint to check the TLS rule"]
+    p3 = client(AK, SK, endpoint=plain)
+    f = []
+    for what, fn in (
+            ("GET", lambda: p3.get_object(Bucket=pb, Key="sse/c", **sse_c)),
+            ("HEAD", lambda: p3.head_object(Bucket=pb, Key="sse/c", **sse_c)),
+            ("CopyObject from an SSE-C source", lambda: p3.copy_object(
+                Bucket=pb, Key="sse/copy", CopySource={"Bucket": pb, "Key": "sse/c"},
+                CopySourceSSECustomerAlgorithm="AES256", CopySourceSSECustomerKey=ck)),
+    ):
+        try:
+            fn()
+            f.append(f"{what} with a customer key over plain HTTP succeeded")
+        except ClientError as e:
+            if e.response["ResponseMetadata"]["HTTPStatusCode"] != 400:
+                f.append(f"{what}: {err(e)}")
+    uid = s3.create_multipart_upload(Bucket=pb, Key="x/plain-mpu")["UploadId"]
+    try:
+        p3.upload_part_copy(Bucket=pb, Key="x/plain-mpu", UploadId=uid, PartNumber=1,
+                            CopySource={"Bucket": pb, "Key": "sse/c"},
+                            CopySourceSSECustomerAlgorithm="AES256", CopySourceSSECustomerKey=ck)
+        f.append("UploadPartCopy from an SSE-C source over plain HTTP succeeded")
+    except ClientError as e:
+        if e.response["ResponseMetadata"]["HTTPStatusCode"] != 400:
+            f.append(f"UploadPartCopy from an SSE-C source over plain HTTP: {err(e)}")
+    finally:
+        s3.abort_multipart_upload(Bucket=pb, Key="x/plain-mpu", UploadId=uid)
+    uid = s3.create_multipart_upload(Bucket=pb, Key="sse/mpu2", **sse_c)["UploadId"]
+    try:
+        if (r := refused(lambda: s3.upload_part(Bucket=pb, Key="sse/mpu2", UploadId=uid, PartNumber=1,
+                                                Body=b"x"), want=(400, "InvalidRequest"))) is not None:
+            f.append(f"UploadPart of an SSE-C upload without the key: {r}")
+    finally:
+        s3.abort_multipart_upload(Bucket=pb, Key="sse/mpu2", UploadId=uid)
+    return f
+
+
+scenario("g5.sse-c-plain-reads",
+         "400 for GET, HEAD, CopyObject and UploadPartCopy with a customer key over HTTP, "
+         "and for a part without the key",
+         sse_c_plain_reads)
+
+
+def sts_token_rules():
+    # A token belongs to its session: not to a long-term key, not to another
+    # session.
+    f = []
+    a = sts.assume_role(RoleArn=ROLE, RoleSessionName="token-a", DurationSeconds=900)["Credentials"]
+    b = sts.assume_role(RoleArn=ROLE, RoleSessionName="token-b", DurationSeconds=900)["Credentials"]
+    for what, cl in (
+            ("a long-term key with a session token", client(AK, SK, a["SessionToken"])),
+            ("the token of another session",
+             client(a["AccessKeyId"], a["SecretAccessKey"], b["SessionToken"])),
+    ):
+        if (r := reads(cl)) != (400, "InvalidToken"):
+            f.append(f"{what}: {r}")
+    return f
+
+
+scenario("g5.sts-token-rules", "400 InvalidToken for a long-term key with a token and a swapped token",
+         sts_token_rules)
+
+
+def sts_revoked(api):
+    # W5: switching STS off and on, and revoking, ends older sessions for good.
+    revoked = (400, "InvalidToken")
+    f = []
+    old = session("before-off")
+    if (r := reads(old)) is not None:
+        f.append(f"session before the switch: {r}")
+    set_security(api, sts_enabled=False)
+    try:
+        if (r := reads(old)) != (403, "InvalidAccessKeyId"):
+            f.append(f"session with STS off: {r}")
+    finally:
+        set_security(api, sts_enabled=True)
+    if (r := reads(old)) != revoked:
+        f.append(f"session from before STS off, after STS on again: {r}")
+    # Sessions issued in the millisecond of a cutoff count as before it.
+    time.sleep(0.05)
+    new = session("after-on")
+    if (r := reads(new)) is not None:
+        f.append(f"session after STS on: {r}")
+    api.s3("StsRevokeRequest", {"instance_id": INST, "parent_access_key_id": AK})
+    if (r := reads(new)) != revoked:
+        f.append(f"session of a key whose sessions were revoked: {r}")
+    time.sleep(0.05)
+    newer = session("after-revoke")
+    if (r := reads(newer)) is not None:
+        f.append(f"session made after the revocation: {r}")
+    api.s3("StsRevokeRequest", {"instance_id": INST, "parent_access_key_id": None})
+    if (r := reads(newer)) != revoked:
+        f.append(f"session after revoking all: {r}")
+    time.sleep(0.05)
+    if (r := reads(session("final"))) is not None:
+        f.append(f"session made after revoking all: {r}")
+
+    # Disabling the parent key ends its sessions; enabling it again does not
+    # bring them back.
+    alt_ak, alt_sk = os.environ["S3_ALT_AK"], os.environ["S3_ALT_SK"]
+    c = client(alt_ak, alt_sk, service="sts").assume_role(
+        RoleArn=ROLE, RoleSessionName="alt", DurationSeconds=900)["Credentials"]
+    alt_ses = client(c["AccessKeyId"], c["SecretAccessKey"], c["SessionToken"])
+
+    def lists():
+        try:
+            alt_ses.list_buckets()
+            return None
+        except ClientError as e:
+            return err(e)
+
+    if (r := lists()) is not None:
+        f.append(f"session of ALT: {r}")
+    status = lambda on: api.s3("KeySetStatusRequest", {  # noqa: E731
+        "instance_id": INST, "access_key_id": alt_ak, "active": on})
+    status(False)
+    try:
+        if (r := lists()) is None:
+            f.append("session of a disabled key still works")
+    finally:
+        status(True)
+    if (r := lists()) != revoked:
+        f.append(f"session of ALT after its key was enabled again: {r}")
+    return f
+
+
+def key_bundle(api):
+    # P9: every instance key sealed with a passphrase; the import of the same
+    # bundle finds every key already present; a wrong passphrase, a short one
+    # and a damaged bundle are refused.
+    f = []
+    keys = api.s3("SecurityGetRequest", {"instance_id": INST})["keys"]
+    ids = sorted(f"{k['kind']}:{k['key_id']}" for k in keys)
+    pp = "g5 bundle " + uuid.uuid4().hex
+    if (e := api_error(lambda: api.s3("KeyBundleExportRequest",
+                                      {"instance_id": INST, "passphrase": "short"}))) is None:
+        f.append("a short passphrase was accepted")
+    b = api.s3("KeyBundleExportRequest", {"instance_id": INST, "passphrase": pp})
+    text = b["bundle"]
+    if not text.startswith("-----BEGIN TENTAFLOW S3 KEY BUNDLE-----") or sorted(b["key_ids"]) != ids:
+        f.append(f"export: {text[:60]!r} {b['key_ids']} (instance keys {ids})")
+    if pp in text:
+        f.append("the passphrase is in the bundle")
+    if (e := api_error(lambda: api.s3("KeyBundleImportRequest", {
+            "instance_id": INST, "bundle": text, "passphrase": pp + "x"}))) is None \
+            or "wrong passphrase" not in e:
+        f.append(f"import with a wrong passphrase: {e}")
+    lines = text.splitlines()
+    mid = len(lines) // 2
+    lines[mid] = ("B" if lines[mid][0] != "B" else "C") + lines[mid][1:]
+    if api_error(lambda: api.s3("KeyBundleImportRequest", {
+            "instance_id": INST, "bundle": "\n".join(lines), "passphrase": pp})) is None:
+        f.append("a damaged bundle was imported")
+    r = api.s3("KeyBundleImportRequest", {"instance_id": INST, "bundle": text, "passphrase": pp})
+    if r["imported"] or r["replaced"] or sorted(r["already_present"]) != ids \
+            or r["source_instance_id"] != INST:
+        f.append(f"import into the same instance: {r}")
+    return f
+
+
+def volume_encryption(api):
+    # P10: the bucket security answer says whether the volume is encrypted,
+    # and says `unknown` rather than guess; the KEK shows its data keys.
+    f = []
+    sec = api.s3("BucketSecurityGetRequest", {"instance_id": INST, "bucket": pb})["security"]
+    state = sec.get("volume_encryption")
+    if state not in ("encrypted", "not_encrypted", "unknown") or not sec.get("volume_encryption_detail"):
+        f.append(f"volume encryption {state!r} ({sec.get('volume_encryption_detail')!r})")
+    keys = api.s3("SecurityGetRequest", {"instance_id": INST})["keys"]
+    kek = [k for k in keys if k["kind"] == "kek" and k["current"]]
+    if len(kek) != 1 or not isinstance(kek[0].get("data_keys_here"), int) or kek[0]["data_keys_here"] < 1:
+        f.append(f"data keys under the current KEK: {kek}")
+    sts_keys = [k for k in keys if k["kind"] == "sts"]
+    if any(k.get("data_keys_here") is not None for k in sts_keys):
+        f.append(f"STS keys with data keys: {sts_keys}")
+    if not f:
+        print(f"  volume of the gate: {state} ({sec['volume_encryption_detail']})")
+    return f
+
+
+if TENTAFLOW:
+    api = node_api()
+    scenario("g5.sts-revoked",
+             "old sessions refused after STS off/on, revoking a key's or all sessions, "
+             "and disabling the parent key (also once enabled again)",
+             lambda: sts_revoked(api))
+    scenario("g5.key-bundle",
+             "bundle of every key; same bundle imports as already present; bad passphrase or bundle refused",
+             lambda: key_bundle(api))
+    scenario("g5.volume-encryption", "encrypted | not_encrypted | unknown, data keys per KEK",
+             lambda: volume_encryption(api))
+
+
+def pab_instance_default():
+    # Installation default: the instance switch on. The bucket's own flags
+    # cannot lift it; a policy naming a key is not public and is accepted.
+    f = []
+    s3.put_public_access_block(Bucket=pb, PublicAccessBlockConfiguration=flags())
+    try:
+        if (r := refused(lambda: s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public)))) is not None:
+            f.append(f"public policy with the instance switch on: {r}")
+        if (a := anon("public/a")).status_code != 403:
+            f.append(f"anonymous GET public/a: {a.status_code}")
+        s3.put_bucket_policy(Bucket=pb, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
+            "Effect": "Allow", "Principal": {"AWS": [os.environ["S3_MAIN_ARN"]]},
+            "Action": "s3:GetObject", "Resource": f"{arn}/public/*"}]}))
+        s3.delete_bucket_policy(Bucket=pb)
+    finally:
+        s3.delete_public_access_block(Bucket=pb)
+    return f
+
+
+def pab_existing_policy(api):
+    # A public policy stored while the switch was off is kept but ignored
+    # once it is on (RestrictPublicBuckets follows the switch).
+    f = []
+    set_security(api, block_public_access=False)
+    try:
+        s3.put_bucket_policy(Bucket=pb, Policy=json.dumps(public))
+        if (a := anon("public/a")).status_code != 200:
+            f.append(f"anonymous GET public/a with the switch off: {a.status_code}")
+    finally:
+        set_security(api, block_public_access=True)
+    if (a := anon("public/a")).status_code != 403:
+        f.append(f"anonymous GET public/a after the switch went on: {a.status_code}")
+    if json.loads(s3.get_bucket_policy(Bucket=pb)["Policy"]) != public:
+        f.append("the stored policy changed")
+    sec = api.s3("BucketSecurityGetRequest", {"instance_id": INST, "bucket": pb})["security"]
+    if not sec["policy_is_public"] or not all(sec["effective_public_access_block"].values()):
+        f.append(f"bucket security: {sec}")
+    s3.delete_bucket_policy(Bucket=pb)
+    return f
+
+
+if PAB_ON:
+    scenario("g5.pab-instance-default",
+             "public policy refused (403) whatever the bucket flags, anonymous GET 403", pab_instance_default)
+    if TENTAFLOW:
+        scenario("g5.pab-existing-policy",
+                 "a public policy stored with the switch off is ignored once it is on",
+                 lambda: pab_existing_policy(api))
+
+if TENTAFLOW:
+    api.close()
+
 for v in s3.list_object_versions(Bucket=pb).get("Versions", []):
     s3.delete_object(Bucket=pb, Key=v["Key"], VersionId=v["VersionId"])
 s3.delete_bucket(Bucket=pb)
-

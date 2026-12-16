@@ -209,6 +209,15 @@ pub struct UploadsPage {
     pub next_upload_id_marker: Option<String>,
 }
 
+/// What one [`Engine::rewrap_bucket`] run did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RewrapReport {
+    pub rewrapped: u64,
+    /// Data keys that did not open with the retired KEK (damaged rows),
+    /// left as they are and reported.
+    pub skipped: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct PartsPage {
     pub upload: UploadRecord,
@@ -656,16 +665,50 @@ impl Engine {
         setting: Option<BucketEncryption>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        let cfg = self
-            .change_config(bucket, ConfigChange::Encryption(setting), principal)
-            .await?;
-        self.audit_security(
-            "s3.bucket.encryption",
+        let before = self.bucket(bucket).await?.settings().await?.encryption;
+        self.change_security(
             bucket,
+            ConfigChange::Encryption(setting),
+            ConfigChange::Encryption(before),
+            "s3.bucket.encryption",
             principal,
             serde_json::json!({ "encryption": setting.map(|e| e.as_str()).unwrap_or("default") }),
         )
-        .await?;
+        .await
+    }
+
+    /// Applies a change of a bucket's security settings, then writes its
+    /// main audit entry. When the entry cannot be written the previous value
+    /// is put back and the request fails: a setting never applies
+    /// unrecorded (the client sees the error and may retry).
+    async fn change_security(
+        &self,
+        bucket: &str,
+        change: ConfigChange,
+        undo: ConfigChange,
+        action: &'static str,
+        principal: Option<&Principal>,
+        details: serde_json::Value,
+    ) -> Result<BucketConfig> {
+        let cfg = self.change_config(bucket, change, principal).await?;
+        if let Err(e) = self
+            .audit_security(action, bucket, principal, details)
+            .await
+        {
+            tracing::error!(
+                bucket,
+                action,
+                "s3: security change not audited ({e}), undone"
+            );
+            if let Err(u) = self.change_config(bucket, undo, principal).await {
+                tracing::error!(
+                    bucket,
+                    action,
+                    "s3: undoing an unaudited change failed: {u}"
+                );
+            }
+            return Err(e);
+        }
         Ok(cfg)
     }
 
@@ -702,8 +745,13 @@ impl Engine {
         let policy = match policy {
             None => None,
             Some(text) => {
-                let p = StoredPolicy::parse(text, PolicyKind::Bucket)
+                let p = StoredPolicy::parse(text, PolicyKind::Bucket(bucket))
                     .map_err(Error::MalformedPolicy)?;
+                // A Deny naming a caller this instance does not know would
+                // deny nobody: refused instead of stored as a silent no-op.
+                self.platform
+                    .check_deny_principals(&p.parsed.deny_principals())
+                    .await?;
                 if p.parsed.is_public() {
                     let cfg = self.bucket(bucket).await?.settings().await?;
                     let pab = PublicAccessBlock::effective(
@@ -723,12 +771,16 @@ impl Engine {
         let details = serde_json::json!({
             "policy": policy.as_ref().map(|p| p.text.as_str()),
         });
-        let cfg = self
-            .change_config(bucket, ConfigChange::Policy(policy), principal)
-            .await?;
-        self.audit_security("s3.bucket.policy", bucket, principal, details)
-            .await?;
-        Ok(cfg)
+        let before = self.bucket(bucket).await?.settings().await?.policy.clone();
+        self.change_security(
+            bucket,
+            ConfigChange::Policy(policy),
+            ConfigChange::Policy(before),
+            "s3.bucket.policy",
+            principal,
+            details,
+        )
+        .await
     }
 
     /// PutPublicAccessBlock / DeletePublicAccessBlock.
@@ -738,17 +790,21 @@ impl Engine {
         pab: Option<PublicAccessBlock>,
         principal: Option<&Principal>,
     ) -> Result<BucketConfig> {
-        let cfg = self
-            .change_config(bucket, ConfigChange::PublicAccessBlock(pab), principal)
-            .await?;
-        self.audit_security(
-            "s3.bucket.public_access_block",
+        let before = self
+            .bucket(bucket)
+            .await?
+            .settings()
+            .await?
+            .public_access_block;
+        self.change_security(
             bucket,
+            ConfigChange::PublicAccessBlock(pab),
+            ConfigChange::PublicAccessBlock(before),
+            "s3.bucket.public_access_block",
             principal,
             serde_json::json!({ "public_access_block": pab }),
         )
-        .await?;
-        Ok(cfg)
+        .await
     }
 
     /// The CORS rules of a bucket (cached), for preflight and responses.
@@ -1066,6 +1122,9 @@ impl Engine {
             duration_us: 0,
             remote_ip: None,
             user_agent: Some("tentaflow-s3/lifecycle".into()),
+            session_parent: None,
+            session_name: None,
+            session_issued: None,
         });
     }
 
@@ -1337,11 +1396,12 @@ impl Engine {
         match req {
             SseRequest::Customer(ck) => {
                 let dek = Dek::random()?;
+                let wrapped = ck.wrap(bucket_id, &dek)?;
                 let rec = SseRecord {
                     mode: SseMode::Customer,
-                    wrapped_dek: ck.wrap(bucket_id, &dek)?,
+                    key_check: Some(ck.key_check(bucket_id, &wrapped)),
+                    wrapped_dek: wrapped,
                     kek_id: None,
-                    key_check: Some(ck.key_check(bucket_id)),
                     parts: None,
                 };
                 return Ok(Some((dek, rec)));
@@ -1421,39 +1481,58 @@ impl Engine {
 
     /// Re-wraps the data keys of every SSE-S3 version and upload of a bucket
     /// that a retired KEK wrapped with the current KEK (rotation, plan §7.6).
-    /// Reads no object data. Returns the number of keys re-wrapped.
-    pub async fn rewrap_bucket(&self, bucket: &str, retired_kek: &str) -> Result<u64> {
+    /// Reads no object data. A data key that does not open (a damaged row)
+    /// is skipped and counted, the others are still moved: one bad row never
+    /// keeps a whole bucket under the old KEK.
+    pub async fn rewrap_bucket(&self, bucket: &str, retired_kek: &str) -> Result<RewrapReport> {
         const BATCH: usize = 256;
         let h = self.bucket(bucket).await?;
         let bucket_id = h.record.bucket_id.clone();
         let old = self.platform.kek(Some(retired_kek)).await?;
         let new = self.platform.kek(None).await?;
+        let mut report = RewrapReport::default();
         if new.id == old.id {
-            return Ok(0);
+            return Ok(report);
         }
-        let mut total = 0u64;
+        // Rows at or before the cursor were handled (or skipped) already.
+        let mut after: Option<(String, i64)> = None;
         loop {
             let old_id = old.id.clone();
+            let from = after.clone();
             let rows: Vec<(String, i64, Vec<u8>)> =
                 h.db.read(move |c| {
+                    let (k, q) = match from {
+                        Some((k, q)) => (Some(k), q),
+                        None => (None, 0),
+                    };
                     let mut st = c.prepare_cached(
                         "SELECT key, seq, sse_wrapped_dek FROM versions \
-                         WHERE sse_kek_id = ?1 AND sse_mode = 'sse-s3' LIMIT ?2",
+                         WHERE sse_kek_id = ?1 AND sse_mode = 'sse-s3' \
+                         AND (?2 IS NULL OR key > ?2 OR (key = ?2 AND seq > ?3)) \
+                         ORDER BY key, seq LIMIT ?4",
                     )?;
                     let rows = st
-                        .query_map(rusqlite::params![old_id, BATCH as i64], |r| {
+                        .query_map(rusqlite::params![old_id, k, q, BATCH as i64], |r| {
                             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                         })?
                         .collect::<rusqlite::Result<Vec<_>>>()?;
                     Ok(rows)
                 })
                 .await?;
-            if rows.is_empty() {
+            let Some((last_key, last_seq, _)) = rows.last() else {
                 break;
-            }
+            };
+            after = Some((last_key.clone(), *last_seq));
             let mut items = Vec::with_capacity(rows.len());
             for (key, seq, wrapped) in rows {
-                let dek = sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &wrapped)?;
+                let dek = match sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &wrapped) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        tracing::error!(bucket, key = %key, seq, kek = %old.id, "s3 re-wrap: data key skipped: {e}");
+                        report.skipped += 1;
+                        continue;
+                    }
+                };
                 items.push(super::meta::Rewrap::Version {
                     key,
                     seq,
@@ -1462,12 +1541,10 @@ impl Engine {
                     wrapped: sse::wrap_with_kek(&new.key, &new.id, &bucket_id, &dek)?,
                 });
             }
-            let n = h.db.rewrap(items).await?;
-            if n == 0 {
-                // Every row changed under us; the next round sees the rest.
-                tokio::task::yield_now().await;
+            if !items.is_empty() {
+                // Rows changed meanwhile (overwritten, deleted) are left out.
+                report.rewrapped += h.db.rewrap(items).await?;
             }
-            total += n;
         }
         // Uploads in progress keep their data key in `uploads.sse`.
         let uploads: Vec<UploadRecord> =
@@ -1488,7 +1565,14 @@ impl Engine {
             if rec.mode != SseMode::S3 || rec.kek_id.as_deref() != Some(old.id.as_str()) {
                 continue;
             }
-            let dek = sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &rec.wrapped_dek)?;
+            let dek = match sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &rec.wrapped_dek) {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::error!(bucket, upload = %up.upload_id, kek = %old.id, "s3 re-wrap: data key skipped: {e}");
+                    report.skipped += 1;
+                    continue;
+                }
+            };
             rec.wrapped_dek = sse::wrap_with_kek(&new.key, &new.id, &bucket_id, &dek)?;
             rec.kek_id = Some(new.id.clone());
             items.push(super::meta::Rewrap::Upload {
@@ -1498,9 +1582,34 @@ impl Engine {
             });
         }
         if !items.is_empty() {
-            total += h.db.rewrap(items).await?;
+            report.rewrapped += h.db.rewrap(items).await?;
         }
-        Ok(total)
+        Ok(report)
+    }
+
+    /// How many data keys of the bucket each KEK wraps (versions and uploads
+    /// in progress), for the console's view of a rotation.
+    pub async fn kek_usage(&self, bucket: &str) -> Result<HashMap<String, u64>> {
+        let h = self.bucket(bucket).await?;
+        h.db.read(|c| {
+            let mut out: HashMap<String, u64> = HashMap::new();
+            let mut st = c.prepare_cached(
+                "SELECT sse_kek_id, COUNT(*) FROM versions \
+                 WHERE sse_kek_id IS NOT NULL GROUP BY sse_kek_id",
+            )?;
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (k, n) = row?;
+                *out.entry(k).or_default() += n.max(0) as u64;
+            }
+            let mut st = c.prepare_cached("SELECT sse FROM uploads WHERE sse IS NOT NULL")?;
+            for blob in st.query_map([], |r| r.get::<_, Vec<u8>>(0))? {
+                if let Some(id) = super::meta::cbor_de::<SseRecord>(&blob?).and_then(|r| r.kek_id) {
+                    *out.entry(id).or_default() += 1;
+                }
+            }
+            Ok(out)
+        })
+        .await
     }
 
     /// Does any version or upload of the bucket still use this KEK?
@@ -2438,6 +2547,9 @@ impl Engine {
         Ok(())
     }
 
+    /// ListParts. The parts' checksums of an SSE-C upload are values of
+    /// the plaintext: they are listed only with the upload's key (a wrong
+    /// key is refused), and left out without one.
     pub async fn list_parts(
         &self,
         bucket: &str,
@@ -2445,11 +2557,22 @@ impl Engine {
         upload_id: &str,
         marker: u32,
         max_parts: usize,
+        ck: Option<&CustomerKey>,
     ) -> Result<PartsPage> {
         let h = self.bucket(bucket).await?;
         let upload = match h.db.get_upload(upload_id.to_string()).await? {
             Some((u, _)) if u.key == key => u,
             _ => return Err(Error::NoSuchUpload),
+        };
+        let hide_checksums = match upload.sse.as_ref() {
+            Some(s) if s.mode == SseMode::Customer => match ck {
+                Some(ck) => {
+                    ck.unwrap(&h.record.bucket_id, s)?;
+                    false
+                }
+                None => true,
+            },
+            _ => false,
         };
         let uid = upload_id.to_string();
         let mut parts = h
@@ -2468,6 +2591,11 @@ impl Engine {
             .await?;
         let truncated = parts.len() > max_parts;
         parts.truncate(max_parts);
+        if hide_checksums {
+            for p in &mut parts {
+                p.checksum_value = None;
+            }
+        }
         let next_marker = if truncated {
             parts.last().map(|p| p.part_number)
         } else {
@@ -3193,6 +3321,16 @@ async fn complete_locked(
                             .as_deref()
                             .is_some_and(|d| d.starts_with(&mpu_data_prefix(&upload_id))) =>
                 {
+                    // The retry needs the key of an SSE-C object like the
+                    // first Complete did (and refuses one otherwise).
+                    match (rec.sse.as_ref(), checks.sse_c.as_ref()) {
+                        (Some(s), ck) if s.mode == SseMode::Customer => {
+                            ck.ok_or_else(needs_customer_key)?
+                                .unwrap(&h.record.bucket_id, s)?;
+                        }
+                        (_, Some(_)) => return Err(not_applicable()),
+                        _ => {}
+                    }
                     Ok(PutOutcome {
                         version_id: (rec.version_id != "null").then(|| rec.version_id.clone()),
                         expiration: Engine::expiration_of(

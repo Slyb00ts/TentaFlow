@@ -80,6 +80,20 @@ fn is_policy_operation(operation: &str) -> bool {
     )
 }
 
+/// Operations that weaken or change Object Lock protection. A bucket policy
+/// never grants them (plan decision P4): the caller's own rights must allow
+/// them, a policy can only deny them, so `s3:*` or `s3:PutObject*` for
+/// someone else never reaches the lock.
+fn is_lock_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "BypassGovernanceRetention"
+            | "PutObjectRetention"
+            | "PutObjectLegalHold"
+            | "PutObjectLockConfiguration"
+    )
+}
+
 /// `Ok(())` allows; `Err(Error::AccessDenied)` denies.
 pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Result<()> {
     let platform = engine.platform();
@@ -137,11 +151,21 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
         Some(p) => {
             if p.parsed.needs_existing_tags() && facts.existing_tags.is_none() {
                 if let (Some(b), Some(k)) = (q.bucket, q.key) {
-                    facts.existing_tags = engine
-                        .get_object_tags(b, k, facts.version_id.clone())
-                        .await
-                        .ok()
-                        .map(|(_, t)| t);
+                    // No object: no tags. Any other failure (unreadable
+                    // tags, a database error) refuses the request rather
+                    // than letting a tag-conditioned Deny miss.
+                    facts.existing_tags =
+                        match engine.get_object_tags(b, k, facts.version_id.clone()).await {
+                            Ok((_, t)) => Some(t),
+                            Err(
+                                Error::NoSuchBucket
+                                | Error::NoSuchKey
+                                | Error::NoSuchVersion
+                                | Error::DeleteMarker { .. }
+                                | Error::InvalidArgument(_),
+                            ) => None,
+                            Err(e) => return Err(e),
+                        };
                 }
             }
             p.parsed.evaluate(&Request {
@@ -156,9 +180,12 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
     };
     match decision {
         Decision::Deny => {
-            // Lockout protection: an instance administrator can always
-            // repair a policy that denies everyone.
-            if is_policy_operation(q.operation) {
+            // Lockout protection: an instance administrator whose own
+            // rights allow the policy operation can always repair a policy
+            // that denies everyone. A Deny never gives more than no policy:
+            // an administrator without rights on the bucket uses the
+            // console request (`BucketPolicySet`) instead.
+            if is_policy_operation(q.operation) && grant == Grant::Allowed {
                 if let Some(p) = &caller.principal {
                     if p.session_key.is_none() && platform.is_policy_admin(p).await {
                         return Ok(());
@@ -167,6 +194,9 @@ pub async fn authorize(engine: &Engine, caller: &Caller, q: Question<'_>) -> Res
             }
             Err(denied("Access denied by the bucket policy."))
         }
+        Decision::Allow if grant == Grant::NeedsPolicy && is_lock_operation(q.operation) => Err(
+            denied("A bucket policy cannot grant Object Lock changes or the GOVERNANCE bypass."),
+        ),
         Decision::Allow => Ok(()),
         Decision::NotApplicable => match grant {
             Grant::Allowed => Ok(()),
@@ -224,7 +254,8 @@ mod tests {
             }
         }
         async fn is_policy_admin(&self, p: &Principal) -> bool {
-            p.access_key == "adm"
+            // `adx`: an administrator without rights of its own on the bucket.
+            p.access_key == "adm" || p.access_key == "adx"
         }
         async fn list_buckets(&self) -> Result<Vec<BucketRecord>> {
             self.inner.list_buckets().await
@@ -296,8 +327,18 @@ mod tests {
       {"Effect":"Deny","Principal":"*","Action":"s3:*","Resource":"arn:aws:s3:::b/secure/*",
        "Condition":{"Bool":{"aws:SecureTransport":"false"}}},
       {"Effect":"Deny","Principal":"*","Action":["s3:PutBucketPolicy","s3:DeleteBucketPolicy","s3:GetBucketPolicy"],
-       "Resource":"arn:aws:s3:::b"}
+       "Resource":"arn:aws:s3:::b"},
+      {"Effect":"Allow","Principal":{"AWS":["arn:aws:iam::t:user/oth"]},"Action":"s3:*","Resource":"arn:aws:s3:::b/wide/*"},
+      {"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::t:user/oth"},"Action":"s3:PutObject*","Resource":"arn:aws:s3:::b/put/*"},
+      {"Effect":"Deny","Principal":"*","NotAction":"s3:GetObject","Resource":"arn:aws:s3:::b/ro/*"},
+      {"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::t:user/oth"},"Action":"s3:GetObject",
+       "NotResource":["arn:aws:s3:::b/shared/*","arn:aws:s3:::b/wide/*","arn:aws:s3:::b/put/*"]},
+      {"Effect":"Allow","Principal":{"AWS":"*"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/aws-public/*"}
     ]}"#;
+
+    const SESSION_DENY_SHARED: &str = r#"{"Statement":[
+      {"Effect":"Allow","Action":"s3:*","Resource":"*"},
+      {"Effect":"Deny","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/shared/*"}]}"#;
 
     const SESSION_READ_X: &str = r#"{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::b/x/*"}]}"#;
     const SESSION_ALL: &str =
@@ -311,7 +352,7 @@ mod tests {
     async fn authorization_table_with_policies_and_sts_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let inner = StaticPlatform::new(
-            ["own", "oth", "ro", "adm"].map(|k| (k.to_string(), format!("{k}-secret"))),
+            ["own", "oth", "ro", "adm", "adx"].map(|k| (k.to_string(), format!("{k}-secret"))),
             Some(dir.path().join("registry.json")),
         )
         .unwrap();
@@ -519,6 +560,121 @@ mod tests {
                 Some("shared/1"),
                 true,
             ),
+            // A policy never grants Object Lock changes (W2, decision P4).
+            (
+                "policy s3:* grants a write",
+                caller(Some("oth"), None, true),
+                "PutObject",
+                Some("wide/1"),
+                true,
+            ),
+            (
+                "policy s3:* grants no bypass",
+                caller(Some("oth"), None, true),
+                "BypassGovernanceRetention",
+                Some("wide/1"),
+                false,
+            ),
+            (
+                "policy s3:* grants no retention change",
+                caller(Some("oth"), None, true),
+                "PutObjectRetention",
+                Some("wide/1"),
+                false,
+            ),
+            (
+                "policy s3:PutObject* grants no legal hold",
+                caller(Some("oth"), None, true),
+                "PutObjectLegalHold",
+                Some("put/1"),
+                false,
+            ),
+            (
+                "policy s3:PutObject* grants no retention change",
+                caller(Some("oth"), None, true),
+                "PutObjectRetention",
+                Some("put/1"),
+                false,
+            ),
+            (
+                "owner keeps the retention change",
+                caller(Some("own"), None, true),
+                "PutObjectRetention",
+                Some("wide/1"),
+                true,
+            ),
+            (
+                "owner keeps the bypass",
+                caller(Some("own"), None, true),
+                "BypassGovernanceRetention",
+                Some("wide/1"),
+                true,
+            ),
+            (
+                "session policy without the bypass",
+                caller(Some("own"), Some(SESSION_READ_X), true),
+                "BypassGovernanceRetention",
+                Some("x/1"),
+                false,
+            ),
+            // Lockout protection only for the policy operations, only with
+            // the administrator's own rights (D3).
+            (
+                "admin gets no data under deny",
+                caller(Some("adm"), None, true),
+                "DeleteObject",
+                Some("locked/1"),
+                false,
+            ),
+            (
+                "admin without own rights gets no lockout bypass",
+                caller(Some("adx"), None, true),
+                "PutBucketPolicy",
+                None,
+                false,
+            ),
+            (
+                "deny NotAction refuses writes",
+                caller(Some("own"), None, true),
+                "PutObject",
+                Some("ro/1"),
+                false,
+            ),
+            (
+                "deny NotAction lets reads through",
+                caller(Some("own"), None, true),
+                "GetObject",
+                Some("ro/1"),
+                true,
+            ),
+            (
+                "deny NotResource covers the public object",
+                caller(Some("oth"), None, true),
+                "GetObject",
+                Some("public/1"),
+                false,
+            ),
+            (
+                "deny NotResource leaves the shared object",
+                caller(Some("oth"), None, true),
+                "GetObject",
+                Some("wide/1"),
+                true,
+            ),
+            (
+                "AWS * statement is public",
+                caller(None, None, true),
+                "GetObject",
+                Some("aws-public/1"),
+                true,
+            ),
+            (
+                "session policy deny beats bucket allow",
+                caller(Some("oth"), Some(SESSION_DENY_SHARED), true),
+                "GetObject",
+                Some("shared/1"),
+                false,
+            ),
         ];
         for (what, c, op, key, want) in table {
             let r = authorize(
@@ -570,6 +726,7 @@ mod tests {
             }
         };
         assert!(!ask(caller(None, None, true), "public/1").await);
+        assert!(!ask(caller(None, None, true), "aws-public/1").await);
         assert!(ask(caller(Some("own"), None, true), "public/1").await);
         assert!(ask(caller(Some("oth"), None, true), "shared/1").await);
         // The instance switch acts the same on every bucket.
@@ -580,6 +737,106 @@ mod tests {
         assert!(ask(caller(None, None, true), "public/1").await);
         platform.security.write().block_public_access = true;
         assert!(!ask(caller(None, None, true), "public/1").await);
+        engine.close();
+    }
+    /// A tag-conditioned Deny never misses because the tags could not be
+    /// read (D1): no object means no tags, unreadable tags refuse.
+    #[tokio::test]
+    async fn existing_object_tag_conditions_fail_closed() {
+        use crate::store::engine::{ChecksumRequest, PutParams};
+        use crate::store::meta::{ObjectMeta, WriteCond};
+
+        let dir = tempfile::tempdir().unwrap();
+        let inner = StaticPlatform::new(
+            [("own".to_string(), "s".to_string())],
+            Some(dir.path().join("registry.json")),
+        )
+        .unwrap();
+        let platform = Arc::new(TablePlatform {
+            inner,
+            security: parking_lot::RwLock::new(SecuritySettings::default()),
+        });
+        let engine =
+            Engine::open(EngineConfig::new(dir.path().join("vol")), platform.clone()).unwrap();
+        let rec = engine.create_bucket("t", &who("own"), false).await.unwrap();
+        engine
+            .put_bucket_policy(
+                "t",
+                Some(
+                    r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObject",
+                    "Resource":"arn:aws:s3:::t/*",
+                    "Condition":{"StringEquals":{"s3:ExistingObjectTag/poufne":"tak"}}}]}"#,
+                ),
+                None,
+            )
+            .await
+            .unwrap();
+        for (key, tags) in [
+            ("secret", vec![("poufne".to_string(), "tak".to_string())]),
+            ("plain", Vec::new()),
+            ("broken", vec![("poufne".to_string(), "tak".to_string())]),
+        ] {
+            let stream: crate::store::io::BodyStream = Box::pin(futures::stream::iter([Ok::<
+                _,
+                Box<dyn std::error::Error + Send + Sync>,
+            >(
+                bytes::Bytes::from_static(b"x"),
+            )]));
+            engine
+                .put_object(
+                    "t",
+                    key,
+                    stream,
+                    PutParams {
+                        content_length: Some(1),
+                        content_md5: None,
+                        checksum: ChecksumRequest::default(),
+                        meta: ObjectMeta::default(),
+                        cond: WriteCond::None,
+                        lock: Default::default(),
+                        tags,
+                        actor: None,
+                        sse: Default::default(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let db = engine
+            .volume()
+            .meta_dir()
+            .join(format!("{}.db", rec.bucket_id));
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        conn.execute("UPDATE versions SET tags = x'ff' WHERE key = 'broken'", [])
+            .unwrap();
+        drop(conn);
+
+        let ask = |key: &'static str| {
+            let engine = engine.clone();
+            async move {
+                authorize(
+                    &engine,
+                    &caller(Some("own"), None, true),
+                    Question {
+                        operation: "GetObject",
+                        bucket: Some("t"),
+                        key: Some(key),
+                        ..Default::default()
+                    },
+                )
+                .await
+            }
+        };
+        assert!(matches!(ask("secret").await, Err(Error::AccessDenied(_))));
+        assert!(ask("plain").await.is_ok());
+        assert!(ask("missing").await.is_ok(), "no object, no tags");
+        // Refused (an internal error), never let through.
+        assert!(
+            ask("broken").await.is_err(),
+            "unreadable tags let the tag-conditioned Deny miss"
+        );
         engine.close();
     }
 }

@@ -1213,6 +1213,23 @@ pub fn s3_instance_key_adopt(pool: &DbPool, key: &DbS3InstanceKey) -> Result<boo
     Ok(changed)
 }
 
+/// Replaces the sealed key of a row held here (a copy that does not open
+/// on this node, replaced by the same key from a peer or a key bundle).
+/// Created and retired times stay as held. Returns whether a row changed.
+pub fn s3_instance_key_replace_sealed(pool: &DbPool, key: &DbS3InstanceKey) -> Result<bool> {
+    let n = with_writer_tx(pool, |tx| {
+        Ok(tx.execute(
+            "UPDATE s3_instance_keys SET encrypted_key = ?4 \
+             WHERE instance_id = ?1 AND kind = ?2 AND key_id = ?3",
+            rusqlite::params![key.instance_id, key.kind, key.key_id, key.encrypted_key],
+        )?)
+    })?;
+    if n > 0 {
+        bump_s3_generation();
+    }
+    Ok(n > 0)
+}
+
 /// Makes `new` the current key of its kind: stores it and retires every
 /// other key of that kind still in use, in one transaction. Returns the ids
 /// retired.

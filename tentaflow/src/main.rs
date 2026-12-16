@@ -498,32 +498,34 @@ fn flush_logs() {
     drop(LOG_WORKER.lock().unwrap_or_else(|e| e.into_inner()).take());
 }
 
+// Chcemy widziec tylko NASZE logi (iroh_mesh:, mesh:, meeting:, ...), a nic
+// z samego stacka iroh/netwatch/mdns/wgpu. Wszystko z tych modulow spada do
+// `error` albo `off` - w razie realnego bledu dalej zobaczymy, ale nie ma
+// spamu INFO/WARN na kazdy rediscover/dial/relay-retry.
+const BASE_FILTER: &str = "iroh=error,\
+    iroh_base=error,\
+    iroh_quinn=error,\
+    iroh_quinn_proto=error,\
+    iroh_relay=error,\
+    iroh_metrics=error,\
+    swarm_discovery=error,\
+    netwatch=error,\
+    portmapper=error,\
+    mdns_sd=off,\
+    noq_proto=error,\
+    noq_udp=error,\
+    wgpu_hal=error,\
+    wgpu_core=error,\
+    mainline=error,\
+    rumqttc::v5::state=error,\
+    lapin=warn,\
+    lapin::returned_messages=error,\
+    rskafka=warn,\
+    s3s=info";
+
 fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()> {
     use tracing_subscriber::{fmt, EnvFilter};
 
-    // Chcemy widziec tylko NASZE logi (iroh_mesh:, mesh:, meeting:, ...), a nic
-    // z samego stacka iroh/netwatch/mdns/wgpu. Wszystko z tych modulow spada do
-    // `error` albo `off` - w razie realnego bledu dalej zobaczymy, ale nie ma
-    // spamu INFO/WARN na kazdy rediscover/dial/relay-retry.
-    const BASE_FILTER: &str = "iroh=error,\
-        iroh_base=error,\
-        iroh_quinn=error,\
-        iroh_quinn_proto=error,\
-        iroh_relay=error,\
-        iroh_metrics=error,\
-        swarm_discovery=error,\
-        netwatch=error,\
-        portmapper=error,\
-        mdns_sd=off,\
-        noq_proto=error,\
-        noq_udp=error,\
-        wgpu_hal=error,\
-        wgpu_core=error,\
-        mainline=error,\
-        rumqttc::v5::state=error,\
-        lapin=warn,\
-        lapin::returned_messages=error,\
-        rskafka=warn";
     // `rumqttc::v5::state` warns "UnsubAck ... NoSubscriptionExisted" for every
     // wake-up UNSUBSCRIBE of the MQTT bridge (tf-wake/..., by design). Only
     // that module is lowered; the rest of rumqttc keeps its warnings.
@@ -542,6 +544,10 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
     // rskafka (the Kafka bridge) is held at `warn` the same way: its debug and
     // trace lines carry the cluster metadata, the text of the SASL exchange
     // and the positions of the records that are read.
+    // s3s (the S3 protocol layer) is held at `info`: at debug it prints every
+    // response with its body (`service.rs`: `debug!(?duration, ?resp)`), so an
+    // AssumeRole answer would put a session's secret key and token in the
+    // log, and its signature check prints the expected signature (audit W4).
     // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED
@@ -1063,4 +1069,44 @@ fn run_init_config(output: &PathBuf, bind: Option<&str>, no_mesh: bool, force: b
     std::fs::write(output, toml_str)?;
     println!("Wrote configuration: {}", output.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod log_filter_tests {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::EnvFilter;
+
+    fn enabled(user_level: &str, target_debug: fn() -> bool) -> bool {
+        let filter = EnvFilter::new(format!("{user_level},{}", super::BASE_FILTER));
+        let subscriber = tracing_subscriber::registry().with(filter);
+        tracing::subscriber::with_default(subscriber, target_debug)
+    }
+
+    /// Audit W4: `--verbose` or `RUST_LOG=debug`/`trace` never turns on the
+    /// s3s debug lines that print responses (an AssumeRole answer carries a
+    /// session secret) and expected signatures; s3s keeps its `info` lines.
+    #[test]
+    fn s3s_debug_stays_off_whatever_rust_log_says() {
+        fn service_debug() -> bool {
+            tracing::enabled!(target: "s3s::service", tracing::Level::DEBUG)
+        }
+        fn signature_debug() -> bool {
+            tracing::enabled!(target: "s3s::ops::signature", tracing::Level::DEBUG)
+        }
+        fn s3s_info() -> bool {
+            tracing::enabled!(target: "s3s::service", tracing::Level::INFO)
+        }
+        fn own_debug() -> bool {
+            tracing::enabled!(target: "tentaflow_core::s3", tracing::Level::DEBUG)
+        }
+        // A directive naming a module below `s3s` (`s3s::service=debug`) is
+        // more specific and still wins: that is an operator asking for exactly
+        // those lines, not a general debug level.
+        for level in ["debug", "trace", "s3s=trace", "s3s=debug"] {
+            assert!(!enabled(level, service_debug), "{level}");
+            assert!(!enabled(level, signature_debug), "{level}");
+        }
+        assert!(enabled("info", s3s_info));
+        assert!(enabled("debug", own_debug));
+    }
 }

@@ -19,12 +19,14 @@
 pub mod access_log;
 pub mod archive;
 pub mod events;
+pub mod key_bundle;
 pub mod keys;
 pub mod native;
 pub mod platform;
 pub mod quota;
 pub mod security;
 pub mod templates;
+pub mod volume_crypt;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -588,6 +590,11 @@ fn start_locked(
             db.clone(),
             instance_id.to_string(),
             rewrap.clone(),
+        ));
+        tasks.push(native::spawn_teardown_publisher(
+            db.clone(),
+            instance_id.to_string(),
+            PathBuf::from(&settings.volume_path),
         ));
     }
     Ok(Running {

@@ -22,7 +22,11 @@
 # The fingerprint of a table (same SQL in every engine, exact integers):
 #   count, sum(id), sum(grp), sum(amount), sum(length(name)),
 #   sum(id*7919 + amount*31 + grp)
-# After each step the next engine must see the same fingerprint.
+# After each step the next engine must see the same fingerprint. Every
+# data-changing step (INSERT, MERGE, DELETE, optimize/expire/orphans, rewrite,
+# CTAS, append) must also produce the fingerprint expect.py computes from
+# S3_G3_ROWS and the change rules alone, so engines that agree on a wrong
+# table (say a MERGE that inserts but skips its update) still fail.
 # =============================================================================
 set -uo pipefail
 G="$TFS3_GATES/g3"
@@ -61,12 +65,40 @@ need() {   # <scenario> <dependency scenario>... : FAIL early when a dependency 
     done
 }
 fail() { result "$1" FAIL "${2:-}"; FAILED_DEP+=" $1"; }
+FP_FIELDS=(count "sum(id)" "sum(grp)" "sum(amount)" "sum(length(name))" "sum(id*7919+amount*31+grp)")
+fp_diff() {   # <fp> <fp>: names of the fields that differ
+    local -a a b
+    local i out=""
+    read -r -a a <<<"$1"
+    read -r -a b <<<"$2"
+    for i in 0 1 2 3 4 5; do
+        [[ "${a[i]:-}" != "${b[i]:-}" ]] && out+=", ${FP_FIELDS[i]}"
+    done
+    echo "${out#, }"
+}
+fpf() { echo "$2" | cut -d' ' -f"$1"; }   # <field 1-6> <fp>
 same() {   # <scenario> <expected fp> <got fp> <what>
     if [[ -n "$2" && "$2" == "$3" ]]; then
         return 0
     fi
-    fail "$1" "$4: expected [$2] got [$3]"
+    fail "$1" "$4: expected [$2] got [$3]${2:+ (differs: $(fp_diff "$2" "$3"))}"
     return 1
+}
+
+# Expected fingerprints, computed on the host from S3_G3_ROWS and the change
+# rules alone (expect.py), never from what an engine read.
+EXP="$W/expected.txt"
+# A step without its expectation (expect.py refused this S3_G3_ROWS) fails.
+python3 "$G/expect.py" "$ROWS" >"$EXP" 2>"$W/expect.log" || true
+exp_info() { grep -E "^INFO $1 " "$EXP" | tail -n 1 | cut -d' ' -f3; }
+check() {   # <scenario> <expect.py label> <got fp> <what>: the step produced the computed fingerprint
+    local want
+    want="$(fp_line "$2" "$EXP")"
+    if [[ -z "$want" ]]; then
+        fail "$1" "$4: no computed expectation $2 for S3_G3_ROWS=$ROWS: $(tail -n 1 "$W/expect.log")"
+        return 1
+    fi
+    same "$1" "$want" "$3" "$4 vs computed expectation $2"
 }
 
 # ---- 1. buckets and the Lakekeeper warehouse --------------------------------
@@ -90,43 +122,52 @@ if need $sid g3.lakekeeper-warehouse; then
                   FROM UNNEST(sequence(0, $((outer - 1)))) a(x) CROSS JOIN UNNEST(sequence(0, 9999)) b(y))" \
         >"$W/trino-write.log" 2>&1; then
         FP_W="$(trino_fp t_trino 2>>"$W/trino-write.log")"
-        n=$((outer * 10000))
-        want_count_sum="$n $((n * (n + 1) / 2))"
-        if [[ "$(echo "$FP_W" | cut -d' ' -f1-2)" == "$want_count_sum" ]]; then
-            result $sid PASS "$n rows, fingerprint [$FP_W]"
-        else
-            fail $sid "count/sum(id) [$FP_W], expected [$want_count_sum]"
+        if check $sid write "$FP_W" "Trino read after INSERT"; then
+            result $sid PASS "$((outer * 10000)) rows, fingerprint [$FP_W] as computed"
         fi
     else
         fail $sid "$(tail -n 5 "$W/trino-write.log" | tr '\n' ' ' | cut -c1-400)"
     fi
 fi
 
+# MERGE, DELETE and the maintenance run as separate statements so that each
+# result is checked against its own computed fingerprint.
 sid=g3.trino-maintenance
 FP_T=""
 if need $sid g3.trino-write; then
-    if trino "MERGE INTO iceberg.g3.t_trino t
+    log="$W/trino-maint.log"
+    : >"$log"
+    if ! trino "MERGE INTO iceberg.g3.t_trino t
             USING (SELECT $((ROWS - 49999)) + a.x * 10000 + b.y AS id
                    FROM UNNEST(sequence(0, 9)) a(x) CROSS JOIN UNNEST(sequence(0, 9999)) b(y)) s
             ON t.id = s.id
             WHEN MATCHED THEN UPDATE SET amount = t.amount + 1
-            WHEN NOT MATCHED THEN INSERT VALUES (s.id, CAST(s.id % 16 AS INTEGER), (s.id * 37) % 100003, 'm' || CAST(s.id % 1000 AS VARCHAR));
-        DELETE FROM iceberg.g3.t_trino WHERE id % 97 = 0;
-        ALTER TABLE iceberg.g3.t_trino EXECUTE optimize;
+            WHEN NOT MATCHED THEN INSERT VALUES (s.id, CAST(s.id % 16 AS INTEGER), (s.id * 37) % 100003, 'm' || CAST(s.id % 1000 AS VARCHAR))" \
+        >>"$log" 2>&1; then
+        fail $sid "MERGE: $(tail -n 5 "$log" | tr '\n' ' ' | cut -c1-400)"
+    elif ! check $sid trino.merge "$(trino_fp t_trino 2>>"$log")" "Trino read after MERGE"; then
+        :
+    elif ! trino "DELETE FROM iceberg.g3.t_trino WHERE id % 97 = 0" >>"$log" 2>&1; then
+        fail $sid "DELETE: $(tail -n 5 "$log" | tr '\n' ' ' | cut -c1-400)"
+    elif ! check $sid trino.delete "$(trino_fp t_trino 2>>"$log")" "Trino read after DELETE id % 97 = 0"; then
+        :
+    elif ! trino "ALTER TABLE iceberg.g3.t_trino EXECUTE optimize;
         SET SESSION iceberg.expire_snapshots_min_retention = '0s';
         ALTER TABLE iceberg.g3.t_trino EXECUTE expire_snapshots(retention_threshold => '0s');
         SET SESSION iceberg.remove_orphan_files_min_retention = '0s';
         ALTER TABLE iceberg.g3.t_trino EXECUTE remove_orphan_files(retention_threshold => '0s')" \
-        >"$W/trino-maint.log" 2>&1; then
-        FP_T="$(trino_fp t_trino 2>>"$W/trino-maint.log")"
-        snaps="$(trino 'SELECT count(*) FROM iceberg.g3."t_trino$snapshots"' 2>>"$W/trino-maint.log")"
-        if [[ -n "$FP_T" && "$snaps" == "1" ]]; then
-            result $sid PASS "MERGE, DELETE, optimize, expire_snapshots (1 snapshot left), remove_orphan_files; [$FP_T]"
-        else
-            fail $sid "fingerprint [$FP_T], snapshots after expire [$snaps]"
-        fi
+        >>"$log" 2>&1; then
+        fail $sid "optimize, expire_snapshots, remove_orphan_files: $(tail -n 5 "$log" | tr '\n' ' ' | cut -c1-400)"
     else
-        fail $sid "$(tail -n 5 "$W/trino-maint.log" | tr '\n' ' ' | cut -c1-400)"
+        FP_T="$(trino_fp t_trino 2>>"$log")"
+        snaps="$(trino 'SELECT count(*) FROM iceberg.g3."t_trino$snapshots"' 2>>"$log")"
+        if ! check $sid trino.maintenance "$FP_T" "Trino read after optimize, expire_snapshots, remove_orphan_files"; then
+            :
+        elif [[ "$snaps" != "1" ]]; then
+            fail $sid "snapshots after expire [$snaps], expected 1"
+        else
+            result $sid PASS "MERGE, DELETE, optimize, expire_snapshots (1 snapshot left), remove_orphan_files, each as computed; [$FP_T]"
+        fi
     fi
 fi
 
@@ -137,10 +178,15 @@ if need g3.spark-s3fileio-read g3.trino-maintenance; then
     if same g3.spark-s3fileio-read "$FP_T" "$got" "Spark S3FileIO read of the Trino table"; then
         result g3.spark-s3fileio-read PASS "[$got]"
     fi
+    merged="$(fp_line t_trino.merged "$W/spark1.log")"
     FP_S="$(fp_line t_trino.after "$W/spark1.log")"
     FP_SPARK="$(fp_line t_spark "$W/spark1.log")"
     if grep -qE '^STEP merge-rewrite OK' "$W/spark1.log" && [[ -n "$FP_S" && -n "$FP_SPARK" ]]; then
-        result g3.spark-merge-rewrite PASS "MERGE INTO, rewrite_data_files, CTAS t_spark; [$FP_S]"
+        if check g3.spark-merge-rewrite spark.merge "$merged" "Spark read after MERGE INTO" \
+            && check g3.spark-merge-rewrite spark.rewrite "$FP_S" "Spark read after rewrite_data_files" \
+            && check g3.spark-merge-rewrite t_spark "$FP_SPARK" "Spark read of t_spark (CTAS, grp < 8)"; then
+            result g3.spark-merge-rewrite PASS "MERGE INTO, rewrite_data_files, CTAS t_spark, each as computed; [$FP_S]"
+        fi
     else
         fail g3.spark-merge-rewrite "$(grep -E 'Exception|Error' "$W/spark1.log" | head -n 3 | tr '\n' ' ' | cut -c1-400)"
     fi
@@ -169,7 +215,10 @@ if need g3.pyiceberg-read g3.spark-merge-rewrite; then
     FP_P="$(fp_line t_trino.after "$W/pyiceberg.log")"
     FP_PY="$(fp_line t_py "$W/pyiceberg.log")"
     if grep -qE '^STEP append OK' "$W/pyiceberg.log" && [[ -n "$FP_P" && -n "$FP_PY" ]]; then
-        result g3.pyiceberg-append PASS "append to t_trino, new table t_py; [$FP_P]"
+        if check g3.pyiceberg-append py.append "$FP_P" "pyiceberg read after append to t_trino" \
+            && check g3.pyiceberg-append t_py "$FP_PY" "pyiceberg read of t_py"; then
+            result g3.pyiceberg-append PASS "append to t_trino, new table t_py, both as computed; [$FP_P]"
+        fi
     else
         fail g3.pyiceberg-append "$(grep -E 'Error|Exception' "$W/pyiceberg.log" | tail -n 3 | tr '\n' ' ' | cut -c1-400)"
     fi
@@ -225,6 +274,38 @@ trino_sts_fp() {
     trino "SELECT count(*), sum(id), sum(grp), sum(amount), sum(length(name)), sum(id*7919 + amount*31 + grp) FROM iceberg_sts.g3s.t_sts" \
         | tr '\t' ' '
 }
+# Explicit growth checks of the STS MERGE and append, from the fingerprints
+# observed before and after the step. Called after `check` accepted both, so
+# every field is an integer. The MERGE note lands in STS_MERGE_NOTE.
+STS_MERGE_NOTE=""
+sts_merge_grew() {   # <scenario> <fp before> <fp after>
+    local upd ins ins_amt growth rows amt
+    upd="$(exp_info sts.merge.updated)"
+    ins="$(exp_info sts.merge.inserted)"
+    ins_amt="$(exp_info sts.merge.inserted-amount)"
+    growth="$(exp_info sts.merge.amount-growth)"
+    if [[ -z "$upd" || -z "$ins" || -z "$ins_amt" || -z "$growth" ]]; then
+        fail "$1" "no computed MERGE growth for S3_G3_ROWS=$ROWS"
+        return 1
+    fi
+    rows=$(( $(fpf 1 "$3") - $(fpf 1 "$2") ))
+    # sum(amount) after - before - the computed amounts of the inserted rows
+    amt=$(( $(fpf 4 "$3") - $(fpf 4 "$2") - ins_amt ))
+    if (( rows != ins || amt != growth )); then
+        fail "$1" "MERGE INTO added $rows rows (expected $ins inserted); sum(amount) of the rows that existed before grew by $amt (expected $growth = 7 x $upd updated rows)"
+        return 1
+    fi
+    STS_MERGE_NOTE="$upd updated, sum(amount) of the existing rows +$amt = 7 x $upd; $rows inserted"
+}
+sts_append_grew() {   # <scenario> <fp before> <fp after>
+    local want rows
+    want="$(exp_info sts.append.rows)"
+    rows=$(( $(fpf 1 "$3") - $(fpf 1 "$2") ))
+    if [[ -z "$want" || "$rows" != "$want" ]]; then
+        fail "$1" "append added $rows rows, expected ${want:-?}"
+        return 1
+    fi
+}
 
 sid=g3.sts-warehouse
 if py "python3 /gates/g3/lakekeeper_setup.py sts" >"$W/lakekeeper-sts.log" 2>&1; then
@@ -236,23 +317,26 @@ fi
 sid=g3.sts-trino-write
 FP_STS_T=""
 if need $sid g3.sts-warehouse; then
-    if trino "CREATE SCHEMA IF NOT EXISTS iceberg_sts.g3s;
+    log="$W/trino-sts.log"
+    : >"$log"
+    if ! trino "CREATE SCHEMA IF NOT EXISTS iceberg_sts.g3s;
         CREATE TABLE iceberg_sts.g3s.t_sts (id BIGINT, grp INTEGER, amount BIGINT, name VARCHAR)
             WITH (format = 'PARQUET', partitioning = ARRAY['grp']);
         INSERT INTO iceberg_sts.g3s.t_sts
             SELECT id, CAST(id % 16 AS INTEGER), (id * 37) % 100003, 'n' || CAST(id % 1000 AS VARCHAR)
             FROM (SELECT a.x * 10000 + b.y + 1 AS id
-                  FROM UNNEST(sequence(0, $((STS_OUTER - 1)))) a(x) CROSS JOIN UNNEST(sequence(0, 9999)) b(y));
-        DELETE FROM iceberg_sts.g3s.t_sts WHERE id % 97 = 0" \
-        >"$W/trino-sts.log" 2>&1; then
-        FP_STS_T="$(trino_sts_fp 2>>"$W/trino-sts.log")"
-        if [[ "$(echo "$FP_STS_T" | cut -d' ' -f1)" == "$(( STS_ROWS - STS_ROWS / 97 ))" ]]; then
-            result $sid PASS "vended credentials only: CREATE, INSERT $STS_ROWS rows, DELETE; [$FP_STS_T]"
-        else
-            fail $sid "fingerprint [$FP_STS_T], expected $(( STS_ROWS - STS_ROWS / 97 )) rows"
-        fi
+                  FROM UNNEST(sequence(0, $((STS_OUTER - 1)))) a(x) CROSS JOIN UNNEST(sequence(0, 9999)) b(y))" \
+        >>"$log" 2>&1; then
+        fail $sid "$(tail -n 5 "$log" | tr '\n' ' ' | cut -c1-400)"
+    elif ! check $sid sts.write "$(trino_sts_fp 2>>"$log")" "Trino (vended) read after INSERT"; then
+        :
+    elif ! trino "DELETE FROM iceberg_sts.g3s.t_sts WHERE id % 97 = 0" >>"$log" 2>&1; then
+        fail $sid "DELETE: $(tail -n 5 "$log" | tr '\n' ' ' | cut -c1-400)"
     else
-        fail $sid "$(tail -n 5 "$W/trino-sts.log" | tr '\n' ' ' | cut -c1-400)"
+        FP_STS_T="$(trino_sts_fp 2>>"$log")"
+        if check $sid sts.delete "$FP_STS_T" "Trino (vended) read after DELETE id % 97 = 0"; then
+            result $sid PASS "vended credentials only: CREATE, INSERT $STS_ROWS rows, DELETE $(( STS_ROWS - $(fpf 1 "$FP_STS_T") )), each as computed; [$FP_STS_T]"
+        fi
     fi
 fi
 
@@ -264,7 +348,10 @@ if need $sid g3.sts-trino-write; then
     FP_STS_S="$(fp_line t_sts.after "$W/spark-sts.log")"
     if same $sid "$FP_STS_T" "$got" "Spark (vended) read of the Trino table"; then
         if grep -qE '^STEP merge OK' "$W/spark-sts.log" && [[ -n "$FP_STS_S" ]]; then
-            result $sid PASS "S3FileIO without keys: read, MERGE INTO; [$FP_STS_S]"
+            if check $sid sts.merge "$FP_STS_S" "Spark (vended) read after MERGE INTO" \
+                && sts_merge_grew $sid "$got" "$FP_STS_S"; then
+                result $sid PASS "S3FileIO without keys: read, MERGE INTO ($STS_MERGE_NOTE) as computed; [$FP_STS_S]"
+            fi
         else
             fail $sid "$(grep -E 'Exception|Error' "$W/spark-sts.log" | head -n 3 | tr '\n' ' ' | cut -c1-400)"
         fi
@@ -279,7 +366,10 @@ if need $sid g3.sts-spark-merge; then
     FP_STS_P="$(fp_line t_sts.after "$W/pyiceberg-sts.log")"
     if same $sid "$FP_STS_S" "$got" "pyiceberg (vended) read after Spark"; then
         if grep -qE '^STEP append OK' "$W/pyiceberg-sts.log" && [[ -n "$FP_STS_P" ]]; then
-            result $sid PASS "PyArrowFileIO without keys: read, append; [$FP_STS_P]"
+            if check $sid sts.append "$FP_STS_P" "pyiceberg (vended) read after append" \
+                && sts_append_grew $sid "$got" "$FP_STS_P"; then
+                result $sid PASS "PyArrowFileIO without keys: read, append +$(exp_info sts.append.rows) rows as computed; [$FP_STS_P]"
+            fi
         else
             fail $sid "$(grep -E 'Error|Exception' "$W/pyiceberg-sts.log" | tail -n 3 | tr '\n' ' ' | cut -c1-400)"
         fi

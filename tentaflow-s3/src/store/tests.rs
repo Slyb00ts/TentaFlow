@@ -1369,6 +1369,28 @@ async fn sse_c_needs_the_customer_key() {
         )
         .await
         .unwrap();
+    // ListParts: the parts' checksums are values of the plaintext, listed
+    // only with the upload's key (W6).
+    let listed = e
+        .list_parts("b", "m", &id, 0, 100, Some(&key))
+        .await
+        .unwrap();
+    assert!(listed.parts[0].checksum_value.is_some());
+    let hidden = e.list_parts("b", "m", &id, 0, 100, None).await.unwrap();
+    assert_eq!(hidden.parts.len(), 1);
+    assert!(hidden.parts.iter().all(|p| p.checksum_value.is_none()));
+    assert!(invalid(
+        e.list_parts(
+            "b",
+            "m",
+            &id,
+            0,
+            100,
+            Some(&CustomerKey::from_bytes([8; 32]))
+        )
+        .await
+        .map(|_| ())
+    ));
     for (k, ok) in [
         (None, false),
         (Some(CustomerKey::from_bytes([8; 32])), false),
@@ -1402,6 +1424,36 @@ async fn sse_c_needs_the_customer_key() {
         try_read(&e, "m", with(Some(key.clone()))).await.unwrap(),
         data
     );
+    // A Complete retried after it succeeded needs the key as well (W6).
+    for (k, ok) in [
+        (None, false),
+        (Some(CustomerKey::from_bytes([8; 32])), false),
+        (Some(key.clone()), true),
+    ] {
+        let r = e
+            .complete_multipart(
+                "b",
+                "m",
+                &id,
+                vec![CompletePart {
+                    part_number: 1,
+                    etag: part.etag.clone(),
+                    checksum: None,
+                }],
+                None,
+                WriteCond::None,
+                CompleteChecks {
+                    sse_c: k,
+                    ..Default::default()
+                },
+            )
+            .await;
+        if ok {
+            assert_eq!(r.unwrap().sse, Some(SseMode::Customer));
+        } else {
+            assert!(invalid(r.map(|_| ())), "retried Complete without the key");
+        }
+    }
     e.close();
 }
 
@@ -1558,8 +1610,10 @@ async fn kek_rotation_rewraps_data_keys_without_touching_data() {
         Some(new.clone())
     );
     assert!(e.uses_kek("b", &old).await.unwrap());
-    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 2);
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), Some(&2));
+    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap().rewrapped, 2);
     assert!(!e.uses_kek("b", &old).await.unwrap());
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), None);
     assert_eq!(
         kek_of(
             &e.head_object("b", "a", GetParams::default())
@@ -1596,6 +1650,421 @@ async fn kek_rotation_rewraps_data_keys_without_touching_data() {
     .unwrap();
     assert_eq!(read_all(&e, "b", "m").await, p1);
     // A second run finds nothing more to do.
-    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 0);
+    assert_eq!(
+        e.rewrap_bucket("b", &old).await.unwrap(),
+        super::engine::RewrapReport::default()
+    );
     e.close();
+}
+
+/// One data key that does not open (a damaged row) is skipped and counted;
+/// every other one is still moved to the current KEK, every version stays
+/// readable, and a later run (after another rotation) finishes the rest
+/// (D2).
+#[tokio::test]
+async fn rewrap_skips_a_damaged_row_and_moves_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 64 << 10);
+    let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    let mut data = Vec::new();
+    for (i, k) in ["a", "bad", "c", "d"].iter().enumerate() {
+        let d = pattern(10_000 + i, i as u8);
+        e.put_object("b", k, body(&d), put(&d)).await.unwrap();
+        data.push((*k, d));
+    }
+    let old = e
+        .head_object("b", "a", GetParams::default())
+        .await
+        .unwrap()
+        .record
+        .sse
+        .unwrap()
+        .kek_id
+        .unwrap();
+    let db = e.volume().meta_dir().join(format!("{}.db", rec.bucket_id));
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    conn.execute(
+        "UPDATE versions SET sse_wrapped_dek = zeroblob(60) WHERE key = 'bad'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let k1 = platform.rotate_kek().unwrap();
+    let r = e.rewrap_bucket("b", &old).await.unwrap();
+    assert_eq!((r.rewrapped, r.skipped), (3, 1));
+    for (k, d) in &data {
+        if *k != "bad" {
+            assert_eq!(&read_all(&e, "b", k).await, d, "{k}");
+        }
+    }
+    assert!(try_read(&e, "bad", GetParams::default()).await.is_err());
+    // A second rotation: the moved keys go on to the newest KEK, the
+    // damaged row is reported again and nothing else is left behind.
+    platform.rotate_kek().unwrap();
+    assert_eq!(e.rewrap_bucket("b", &k1).await.unwrap().rewrapped, 3);
+    let again = e.rewrap_bucket("b", &old).await.unwrap();
+    assert_eq!((again.rewrapped, again.skipped), (0, 1));
+    assert_eq!(e.kek_usage("b").await.unwrap().get(&old), Some(&1));
+    for (k, d) in &data {
+        if *k != "bad" {
+            assert_eq!(&read_all(&e, "b", k).await, d, "{k}");
+        }
+    }
+    e.close();
+}
+
+/// A change of a bucket's security settings whose audit entry cannot be
+/// written is undone and fails (D12): it never applies unrecorded.
+#[tokio::test]
+async fn security_changes_are_undone_when_the_audit_fails() {
+    use super::security::{BucketEncryption, PublicAccessBlock};
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    platform.set_security(crate::platform::SecuritySettings {
+        block_public_access: false,
+        ..Default::default()
+    });
+    let policy = r#"{"Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:DeleteObject","Resource":"arn:aws:s3:::b/*"}]}"#;
+    let pab = PublicAccessBlock {
+        block_public_acls: true,
+        ..Default::default()
+    };
+    platform.fail_audit(true);
+    assert!(e.put_bucket_policy("b", Some(policy), None).await.is_err());
+    assert!(e
+        .put_public_access_block("b", Some(pab), None)
+        .await
+        .is_err());
+    assert!(e
+        .put_bucket_encryption("b", Some(BucketEncryption::Off), None)
+        .await
+        .is_err());
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    assert!(cfg.policy.is_none(), "unaudited policy stayed");
+    assert!(cfg.public_access_block.is_none(), "unaudited PAB stayed");
+    assert!(cfg.encryption.is_none(), "unaudited opt-out stayed");
+
+    platform.fail_audit(false);
+    e.put_bucket_policy("b", Some(policy), None).await.unwrap();
+    e.put_public_access_block("b", Some(pab), None)
+        .await
+        .unwrap();
+    // A failing audit of a later change puts the previous value back, not
+    // nothing.
+    platform.fail_audit(true);
+    assert!(e.put_bucket_policy("b", None, None).await.is_err());
+    assert!(e.put_public_access_block("b", None, None).await.is_err());
+    let cfg = e.bucket_settings("b").await.unwrap().unwrap();
+    assert_eq!(cfg.policy.as_ref().map(|p| p.text.as_str()), Some(policy));
+    assert_eq!(cfg.public_access_block, Some(pab));
+    e.close();
+}
+
+/// A Deny naming a caller the instance does not know would deny nobody:
+/// the policy is refused (W1). StaticPlatform's callers are its keys.
+#[tokio::test]
+async fn deny_naming_an_unknown_principal_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let deny = |who: &str| {
+        format!(
+            r#"{{"Statement":[{{"Effect":"Deny","Principal":{{"AWS":"{who}"}},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*"}}]}}"#
+        )
+    };
+    e.put_bucket_policy("b", Some(&deny("arn:aws:iam::ak:root")), None)
+        .await
+        .unwrap();
+    for unknown in [
+        "arn:aws:iam::AK:root",
+        "arn:aws:iam::other:root",
+        "arn:aws:iam::ak:user/ann",
+    ] {
+        assert!(
+            matches!(
+                e.put_bucket_policy("b", Some(&deny(unknown)), None).await,
+                Err(Error::MalformedPolicy(_))
+            ),
+            "{unknown}"
+        );
+    }
+    e.close();
+}
+
+/// Audit S3-6 (missing negative tests): without a readable KEK, a write that
+/// would be SSE-S3 fails and stores nothing - no plain-text fallback - and
+/// an SSE-S3 object is not served; both work again once the KEK opens.
+#[tokio::test]
+async fn an_unreadable_kek_stores_and_serves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, platform) = open_platform(dir.path(), 64 << 10);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let data = pattern(100_000, 5);
+    e.put_object("b", "old", body(&data), put(&data))
+        .await
+        .unwrap();
+    let files = files_under(&e.volume().data_root()).len();
+    let stats = e.bucket_stats("b").await.unwrap();
+
+    platform.fail_keks(true);
+    assert!(e
+        .put_object("b", "new", body(&data), put(&data))
+        .await
+        .is_err());
+    assert!(e
+        .create_multipart(
+            "b",
+            "mpu",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+        )
+        .await
+        .is_err());
+    assert!(try_read(&e, "old", GetParams::default()).await.is_err());
+    assert_eq!(files_under(&e.volume().data_root()).len(), files);
+    assert_eq!(e.bucket_stats("b").await.unwrap(), stats);
+    assert!(e
+        .head_object("b", "new", GetParams::default())
+        .await
+        .is_err());
+
+    platform.fail_keks(false);
+    assert_eq!(read_all(&e, "b", "old").await, data);
+    e.put_object("b", "new", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(read_all(&e, "b", "new").await, data);
+    assert!(e.scan_consistency().await.unwrap().is_empty());
+    e.close();
+}
+
+async fn begin_upload(e: &Engine, key: &str) -> String {
+    e.create_multipart(
+        "b",
+        key,
+        ObjectMeta::default(),
+        None,
+        None,
+        Default::default(),
+        Vec::new(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn send_part(e: &Engine, key: &str, id: &str, n: u32, data: &[u8]) -> String {
+    e.upload_part(
+        "b",
+        key,
+        id,
+        n,
+        body(data),
+        Some(data.len() as u64),
+        None,
+        ChecksumRequest::default(),
+    )
+    .await
+    .unwrap()
+    .etag
+}
+
+async fn finish_upload(e: &Engine, key: &str, id: &str, etags: &[String]) {
+    let parts = etags
+        .iter()
+        .enumerate()
+        .map(|(i, etag)| CompletePart {
+            part_number: i as u32 + 1,
+            etag: format!("\"{etag}\""),
+            checksum: None,
+        })
+        .collect();
+    e.complete_multipart(
+        "b",
+        key,
+        id,
+        parts,
+        None,
+        WriteCond::None,
+        CompleteChecks::default(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn etag_of(e: &Engine, key: &str) -> String {
+    e.head_object("b", key, GetParams::default())
+        .await
+        .unwrap()
+        .record
+        .etag
+}
+
+/// The tables, indexes and columns of a database, for comparing schemas.
+fn schema_shape(c: &rusqlite::Connection) -> Vec<String> {
+    let mut out = Vec::new();
+    let rows: Vec<(String, String, String)> = c
+        .prepare(
+            "SELECT type, name, tbl_name FROM sqlite_master \
+             WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    for (kind, name, table) in rows {
+        out.push(format!("{kind} {name} on {table}"));
+        if kind == "table" {
+            let cols: Vec<String> = c
+                .prepare(&format!("PRAGMA table_info({name})"))
+                .unwrap()
+                .query_map([], |r| {
+                    Ok(format!(
+                        "  {} {} notnull={} default={:?} pk={}",
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?
+                    ))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            out.extend(cols);
+        }
+    }
+    out
+}
+
+/// Review W2 of S3-6: a bucket written before S3-6 (schema v4) reads the
+/// same after the v5 migration - a plain object, a multipart object (also a
+/// range across its part boundary), two versions of a key, the statistics -
+/// and an upload begun under v4 completes under v5 and still reads after a
+/// reopen. The data comes from this engine with SSE off (the only data v4
+/// could hold); the database is then brought back to exactly the v4 schema,
+/// which the test checks column by column against a fresh v4 ladder.
+#[tokio::test]
+async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
+    use super::engine::ByteRange;
+    use super::meta::schema;
+    use super::security::BucketEncryption;
+    let dir = tempfile::tempdir().unwrap();
+    let min: u64 = 64 << 10;
+    let p1 = pattern(min as usize, 2);
+    let p2 = pattern(30_000, 3);
+    let multi: Vec<u8> = [p1.as_slice(), p2.as_slice()].concat();
+    let plain = pattern(150_000, 1);
+
+    let (e, _) = open_platform(dir.path(), min);
+    let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_bucket_encryption("b", Some(BucketEncryption::Off), None)
+        .await
+        .unwrap();
+    e.put_object("b", "plain", body(&plain), put(&plain))
+        .await
+        .unwrap();
+    let id = begin_upload(&e, "multi").await;
+    let etags = vec![
+        send_part(&e, "multi", &id, 1, &p1).await,
+        send_part(&e, "multi", &id, 2, &p2).await,
+    ];
+    finish_upload(&e, "multi", &id, &etags).await;
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    for v in [&b"first"[..], b"second"] {
+        e.put_object("b", "v", body(v), put(v)).await.unwrap();
+    }
+    let open_id = begin_upload(&e, "open").await;
+    let open_etag = send_part(&e, "open", &open_id, 1, &p1).await;
+    let before = (
+        etag_of(&e, "plain").await,
+        etag_of(&e, "multi").await,
+        list_all_versions(&e).await,
+        e.bucket_stats("b").await.unwrap(),
+    );
+    let db = e.volume().meta_dir().join(format!("{}.db", rec.bucket_id));
+    e.close();
+    drop(e);
+
+    // Back to the v4 schema, as a node of S3-5 left it.
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        assert_eq!(schema::user_version(&c).unwrap(), 5);
+        c.execute_batch(
+            "DROP INDEX versions_kek;
+             ALTER TABLE versions DROP COLUMN sse_parts;
+             ALTER TABLE bucket_config DROP COLUMN encryption;
+             ALTER TABLE bucket_config DROP COLUMN policy;
+             ALTER TABLE bucket_config DROP COLUMN public_access_block;
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+        let fresh = rusqlite::Connection::open_in_memory().unwrap();
+        for step in &schema::MIGRATIONS[..4] {
+            fresh.execute_batch(step).unwrap();
+        }
+        assert_eq!(
+            schema_shape(&c),
+            schema_shape(&fresh),
+            "the database is not shaped as v4"
+        );
+    }
+
+    for round in ["after the migration", "after a reopen"] {
+        let (e, _) = open_platform(dir.path(), min);
+        assert_eq!(read_all(&e, "b", "plain").await, plain, "{round}");
+        assert_eq!(read_all(&e, "b", "multi").await, multi, "{round}");
+        let p = GetParams {
+            range: Some(ByteRange::FromTo(min - 100, Some(min + 99))),
+            ..Default::default()
+        };
+        assert_eq!(
+            try_read(&e, "multi", p).await.unwrap(),
+            &multi[(min - 100) as usize..(min + 100) as usize],
+            "{round}: range across the part boundary"
+        );
+        assert_eq!(etag_of(&e, "plain").await, before.0, "{round}");
+        assert_eq!(etag_of(&e, "multi").await, before.1, "{round}");
+        assert_eq!(read_all(&e, "b", "v").await, b"second", "{round}");
+        let versions: Vec<String> = list_all_versions(&e)
+            .await
+            .into_iter()
+            .filter(|(k, _, _)| k == "v")
+            .map(|(_, v, _)| v)
+            .collect();
+        assert_eq!(versions.len(), 2, "{round}");
+        assert_eq!(
+            read_version(&e, "v", &versions[1]).await.unwrap(),
+            b"first",
+            "{round}"
+        );
+        if round == "after the migration" {
+            assert_eq!(list_all_versions(&e).await, before.2, "{round}");
+            assert_eq!(e.bucket_stats("b").await.unwrap(), before.3, "{round}");
+            // The upload begun under v4 completes under v5.
+            send_part(&e, "open", &open_id, 2, &p2).await;
+            let parts = e
+                .list_parts("b", "open", &open_id, 0, 1000, None)
+                .await
+                .unwrap()
+                .parts;
+            assert_eq!(parts.len(), 2, "{round}: parts of the open upload");
+            assert_eq!(parts[0].etag, open_etag);
+            let etags: Vec<String> = parts.iter().map(|p| p.etag.clone()).collect();
+            finish_upload(&e, "open", &open_id, &etags).await;
+            let c = rusqlite::Connection::open(&db).unwrap();
+            assert_eq!(schema::user_version(&c).unwrap(), 5);
+        }
+        assert_eq!(read_all(&e, "b", "open").await, multi, "{round}");
+        assert!(e.scan_consistency().await.unwrap().is_empty(), "{round}");
+        e.close();
+    }
 }

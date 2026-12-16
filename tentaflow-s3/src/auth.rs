@@ -50,8 +50,11 @@ impl S3Auth for PlatformAuth {
     }
 }
 
-/// Largest AssumeRole request body (form fields; the policy is 8 KiB at most).
-pub const ASSUME_ROLE_MAX_BODY: u64 = 64 * 1024;
+/// Largest AssumeRole request body: s3s 0.17.0 hashes an STS body of at
+/// most 8 KiB for SigV4 (`MAX_STS_BODY_SIZE`), so the whole form, the
+/// URL-encoded session policy included, must fit in 8 KiB; a larger one is
+/// refused here with a clear message instead of a signature error.
+pub const ASSUME_ROLE_MAX_BODY: u64 = 8 * 1024;
 
 /// STS `AssumeRole` as an s3s route: `POST /` with a form body, signed with
 /// SigV4 for the service `sts` by a long-lived key of the instance.
@@ -100,20 +103,25 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-fn form_fields(body: &[u8]) -> Vec<(String, String)> {
+/// The fields of a form body. A field given twice is refused (`Err` with
+/// its name): which of two `Policy` fields applies must not be a guess.
+fn form_fields(body: &[u8]) -> Result<Vec<(String, String)>, String> {
     let text = String::from_utf8_lossy(body);
-    text.split('&')
-        .filter(|p| !p.is_empty())
-        .map(|pair| {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let dec = |s: &str| {
-                urlencoding::decode(&s.replace('+', " "))
-                    .map(|c| c.into_owned())
-                    .unwrap_or_default()
-            };
-            (dec(k), dec(v))
-        })
-        .collect()
+    let mut out: Vec<(String, String)> = Vec::new();
+    for pair in text.split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let dec = |s: &str| {
+            urlencoding::decode(&s.replace('+', " "))
+                .map(|c| c.into_owned())
+                .unwrap_or_default()
+        };
+        let (k, v) = (dec(k), dec(v));
+        if out.iter().any(|(seen, _)| *seen == k) {
+            return Err(k);
+        }
+        out.push((k, v));
+    }
+    Ok(out)
 }
 
 fn iso8601(ms: i64) -> String {
@@ -152,6 +160,18 @@ impl S3Route for AssumeRoleRoute {
         use http::StatusCode as S;
         if let Some(slot) = req.extensions.get::<Arc<AccessSlot>>() {
             slot.set_target("AssumeRole", None);
+        }
+        // The answer carries a secret: never over plain HTTP, like SSE-C.
+        let secure = req
+            .extensions
+            .get::<crate::authz::ConnInfo>()
+            .is_some_and(|c| c.secure);
+        if !secure {
+            return Ok(sts_error(
+                S::FORBIDDEN,
+                "AccessDenied",
+                "AssumeRole requires TLS: its answer carries a secret.",
+            ));
         }
         let Some(cred) = req.credentials.clone() else {
             return Ok(sts_error(
@@ -210,7 +230,16 @@ impl S3Route for AssumeRoleRoute {
                 ))
             }
         };
-        let fields = form_fields(&body);
+        let fields = match form_fields(&body) {
+            Ok(f) => f,
+            Err(name) => {
+                return Ok(sts_error(
+                    S::BAD_REQUEST,
+                    "ValidationError",
+                    &format!("The field {name} is given more than once."),
+                ))
+            }
+        };
         let get = |name: &str| {
             fields
                 .iter()
@@ -344,11 +373,102 @@ impl S3Route for AssumeRoleRoute {
             duration,
             "s3 STS session issued"
         );
+        // The access log ties the issued session key to its parent and name
+        // (the record's access key is the parent's).
+        if let Some(slot) = req.extensions.get::<Arc<AccessSlot>>() {
+            slot.set_session(
+                None,
+                Some(session_name.clone()),
+                Some(issued.access_key.clone()),
+            );
+        }
         let mut r = S3Response::new(Body::from(xml));
         r.headers.insert(
             http::header::CONTENT_TYPE,
             http::HeaderValue::from_static("text/xml"),
         );
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::StaticPlatform;
+
+    fn request(body: String, secure: bool) -> S3Request<Body> {
+        let mut extensions = http::Extensions::new();
+        extensions.insert(crate::authz::ConnInfo { ip: None, secure });
+        S3Request {
+            input: Body::from(body),
+            method: http::Method::POST,
+            uri: http::Uri::from_static("/"),
+            headers: http::HeaderMap::new(),
+            extensions,
+            credentials: Some(s3s::auth::Credentials {
+                access_key: "AKPARENT".into(),
+                secret_key: SecretKey::from("s1".to_string()),
+            }),
+            region: None,
+            service: Some("sts".into()),
+            trailing_headers: None,
+        }
+    }
+
+    async fn answer(body: &str, secure: bool) -> (u16, String) {
+        let platform: Arc<dyn Platform> = Arc::new(
+            StaticPlatform::new([("AKPARENT".to_string(), "s1".to_string())], None).unwrap(),
+        );
+        let route = AssumeRoleRoute::new(platform);
+        let r = route.call(request(body.to_string(), secure)).await.unwrap();
+        let status = r.status.map_or(200, |s| s.as_u16());
+        let mut out = r.output;
+        let bytes = out.store_all_limited(1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// W3: the answer of AssumeRole carries a secret, so plain HTTP is
+    /// refused before anything is issued.
+    #[tokio::test]
+    async fn assume_role_needs_tls() {
+        let body = "Action=AssumeRole&RoleSessionName=analyst";
+        let (status, text) = answer(body, false).await;
+        assert_eq!(status, 403, "{text}");
+        assert!(text.contains("AccessDenied"), "{text}");
+        assert!(!text.contains("SecretAccessKey"), "{text}");
+        assert!(!text.contains("SessionToken"), "{text}");
+        let (status, text) = answer(body, true).await;
+        assert_eq!(status, 200, "{text}");
+        assert!(text.contains("<SecretAccessKey>"), "{text}");
+    }
+
+    /// D8: a field given twice is refused (which Policy applies must not
+    /// be a guess); the form is limited to the 8 KiB s3s signs.
+    #[tokio::test]
+    async fn assume_role_refuses_duplicate_fields_and_large_forms() {
+        let allow = urlencoding::encode(
+            r#"{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}"#,
+        )
+        .into_owned();
+        let read = urlencoding::encode(
+            r#"{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}"#,
+        )
+        .into_owned();
+        let dup = format!("Action=AssumeRole&RoleSessionName=a1&Policy={read}&Policy={allow}");
+        let (status, text) = answer(&dup, true).await;
+        assert_eq!(status, 400, "{text}");
+        assert!(
+            text.contains("ValidationError") && text.contains("Policy"),
+            "{text}"
+        );
+        let dup_name = "Action=AssumeRole&RoleSessionName=a1&RoleSessionName=a2";
+        assert_eq!(answer(dup_name, true).await.0, 400);
+        let large = format!(
+            "Action=AssumeRole&RoleSessionName=a1&Padding={}",
+            "x".repeat(ASSUME_ROLE_MAX_BODY as usize)
+        );
+        let (status, text) = answer(&large, true).await;
+        assert_eq!(status, 400, "{text}");
+        assert!(text.contains("too large"), "{text}");
     }
 }

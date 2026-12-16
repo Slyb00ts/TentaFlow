@@ -289,6 +289,9 @@ impl Drop for Finish {
             rec.operation = d.operation;
             rec.bucket = d.bucket;
             rec.key = d.key;
+            rec.session_parent = d.session_parent;
+            rec.session_name = d.session_name;
+            rec.session_issued = d.session_issued;
             rec.bytes_out = self.bytes_out;
             rec.duration_us = self.started.elapsed().as_micros() as u64;
             self.platform.record_access(rec);
@@ -384,6 +387,9 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
                 .get(http::header::USER_AGENT)
                 .and_then(|v| v.to_str().ok())
                 .map(|v| v.chars().take(256).collect()),
+            session_parent: None,
+            session_name: None,
+            session_issued: None,
         };
         req.extensions_mut().insert(slot.clone());
         req.extensions_mut().insert(crate::authz::ConnInfo {

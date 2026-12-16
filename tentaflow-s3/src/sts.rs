@@ -183,13 +183,22 @@ pub fn open_token(key: &InstanceKey, token: &str) -> Option<Claims> {
     ciborium::de::from_reader(plain.as_slice()).ok()
 }
 
-/// Credentials of a new session.
-#[derive(Debug, Clone)]
+/// Credentials of a new session. `Debug` hides the secret and the token.
+#[derive(Clone)]
 pub struct Issued {
     pub access_key: String,
     pub secret: String,
     pub token: String,
     pub expires_ms: i64,
+}
+
+impl std::fmt::Debug for Issued {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Issued")
+            .field("access_key", &self.access_key)
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Makes the credentials of a new session of `parent`.
@@ -280,5 +289,16 @@ mod tests {
         );
         assert!(!is_session_key("AKIAIOSFODNN7EXAMPLE"));
         assert!(!is_session_key("TSab23AAAAAAAAAAAAAA"));
+    }
+
+    /// Debug output (a `{:?}` in a log line) never carries the secret or
+    /// the token of a session.
+    #[test]
+    fn issued_credentials_hide_secret_and_token_in_debug() {
+        let s = issue(&key("AB23", 1), "AKPARENT", 900, None, None, None, 1_000).unwrap();
+        let shown = format!("{s:?} {s:#?}");
+        assert!(shown.contains(&s.access_key));
+        assert!(!shown.contains(&s.secret), "{shown}");
+        assert!(!shown.contains(&s.token), "{shown}");
     }
 }

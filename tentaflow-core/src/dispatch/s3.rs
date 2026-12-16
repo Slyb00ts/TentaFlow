@@ -29,12 +29,16 @@
 //
 // S3-6 security: a bucket's encryption, policy and Public Access Block are
 // read and set by `s3.admin` or the bucket owner with `s3.keys`, except the
-// encryption opt-out (`none`) and the policy, which need `s3.admin` (the
-// policy administrators of lockout protection). The instance settings
-// ("Blokuj dostęp publiczny", STS) and the KEK rotation need `s3.admin` and
-// the organization administrator. Audit: `s3.bucket.encryption`,
-// `s3.bucket.policy`, `s3.bucket.public_access_block` (by the engine, for the
-// S3 API too), `s3.security.set`, `s3.kek.rotate`, `s3.kek.rewrap`.
+// policy, which needs `s3.admin` (the policy administrators of lockout
+// protection), and the encryption opt-out (`none`), which also needs the
+// organization administrator. The instance settings ("Blokuj dostęp
+// publiczny", STS), the KEK and STS key rotations, the session revocation
+// and the key bundles need `s3.admin` and the organization administrator.
+// Audit: `s3.bucket.encryption`, `s3.bucket.policy`,
+// `s3.bucket.public_access_block` (by the engine, for the S3 API too),
+// `s3.security.set`, `s3.kek.rotate`, `s3.kek.rewrap`, `s3.sts.rotate`,
+// `s3.sts.revoke`, `s3.keys.export`, `s3.keys.import`, and from the key
+// store `s3.instance_key.create` and `s3.instance_key.adopt`.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
@@ -446,6 +450,19 @@ fn key_set_status(
         Some(&node),
     )
     .map_err(db_err)?;
+    // Sessions of a disabled key are refused while it is off (the parent is
+    // looked up on every request); revoking them as well keeps a later
+    // enable from bringing them back (audit W5).
+    if !active {
+        app::security::revoke_sessions(
+            &ctx.state.db,
+            instance_id,
+            Some(access_key_id),
+            user_id(ctx)?,
+            &node,
+        )
+        .map_err(db_err)?;
+    }
     Ok(S3Payload::KeySetStatusResponse {
         instance_id: instance_id.to_string(),
         key: keys::to_info(&key),
@@ -1131,6 +1148,9 @@ fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecuri
     let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
     let instance_blocks =
         tentaflow_s3::Platform::security(run.platform.as_ref()).block_public_access;
+    // Plan decision P10: object names, metadata and tags are stored in plain
+    // text, so the console warns when the volume is not known to be encrypted.
+    let volume = app::volume_crypt::detect(run.engine.volume().root());
     Ok(S3BucketSecurity {
         encryption: match cfg.encryption {
             None => "default",
@@ -1145,6 +1165,8 @@ fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecuri
             cfg.public_access_block,
             instance_blocks,
         )),
+        volume_encryption: volume.state.as_str().to_string(),
+        volume_encryption_detail: Some(volume.detail),
     })
 }
 
@@ -1180,7 +1202,10 @@ fn bucket_encryption_set(
         }
     };
     if mode == "none" {
-        require(ctx, instance_id, "s3.admin")?;
+        // Switching SSE-S3 off for a bucket lowers protection below the
+        // instance default: the same bar as the instance security settings
+        // (audit D11).
+        super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
     } else {
         require_bucket_admin(ctx, instance_id, bucket)?;
     }
@@ -1248,6 +1273,7 @@ fn security_to_wire(s: tentaflow_s3::SecuritySettings) -> S3SecuritySettings {
         block_public_access: s.block_public_access,
         sts_enabled: s.sts_enabled,
         sts_max_session_secs: s.sts_max_session_secs,
+        sts_not_before_ms: s.sts_not_before_ms,
     }
 }
 
@@ -1265,6 +1291,18 @@ fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pr
         current(app::security::KIND_KEK),
         current(app::security::KIND_STS),
     );
+    // Data keys wrapped by each KEK on this node's volume (plan decision P9:
+    // a retired KEK with none left may go; one still in use must not).
+    let usage = match app::running(instance_id) {
+        Some(run) => match block_on(app::security::kek_usage(&run.engine))? {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::warn!("s3 dispatch: data key count of {instance_id}: {e:#}");
+                None
+            }
+        },
+        None => None,
+    };
     let keys = rows
         .iter()
         .map(|k| S3InstanceKeyInfo {
@@ -1278,6 +1316,10 @@ fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Pr
                 } else {
                     sts.as_ref()
                 },
+            data_keys_here: match (&usage, k.kind == app::security::KIND_KEK) {
+                (Some(m), true) => Some(m.get(&k.key_id).copied().unwrap_or(0)),
+                _ => None,
+            },
         })
         .collect();
     Ok(S3Payload::SecurityGetResponse {
@@ -1293,12 +1335,15 @@ fn security_set(
     settings: S3SecuritySettings,
 ) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    // `sts_not_before_ms` is not taken from the caller: it moves only when STS
+    // is switched or sessions are revoked (audit W5).
     let s = tentaflow_s3::SecuritySettings {
         block_public_access: settings.block_public_access,
         sts_enabled: settings.sts_enabled,
         sts_max_session_secs: settings.sts_max_session_secs,
+        ..Default::default()
     };
-    app::security::set_settings(
+    let stored = app::security::set_settings(
         &ctx.state.db,
         instance_id,
         &s,
@@ -1308,12 +1353,18 @@ fn security_set(
     .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
     Ok(S3Payload::SecuritySetResponse {
         instance_id: instance_id.to_string(),
-        settings: security_to_wire(s),
+        settings: security_to_wire(stored),
     })
+}
+
+fn rotation_too_soon(e: anyhow::Error) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::RateLimited, format!("{e:#}"))
 }
 
 fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
     super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    app::security::check_rotation_interval(&ctx.state.db, instance_id, app::security::KIND_KEK)
+        .map_err(rotation_too_soon)?;
     let cipher = cipher(ctx)?;
     let (kek_id, retired) = app::security::rotate_kek(
         &ctx.state.db,
@@ -1328,6 +1379,116 @@ fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, Prot
         kek_id,
         retired,
     })
+}
+
+/// A new STS key: every session made with an older one is refused at once
+/// (audit W5).
+fn sts_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    app::security::check_rotation_interval(&ctx.state.db, instance_id, app::security::KIND_STS)
+        .map_err(rotation_too_soon)?;
+    let cipher = cipher(ctx)?;
+    let (sts_key_id, retired) = app::security::rotate_sts(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::StsRotateResponse {
+        instance_id: instance_id.to_string(),
+        sts_key_id,
+        retired,
+    })
+}
+
+/// Ends the STS sessions issued until now: those of one parent key, or all
+/// of the instance (audit W5).
+fn sts_revoke(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    parent: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    if let Some(akid) = parent {
+        key_of_instance(ctx, instance_id, akid)?;
+    }
+    let revoked_before_ms = app::security::revoke_sessions(
+        &ctx.state.db,
+        instance_id,
+        parent,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::StsRevokeResponse {
+        instance_id: instance_id.to_string(),
+        parent_access_key_id: parent.map(str::to_string),
+        revoked_before_ms,
+    })
+}
+
+/// Every KEK and STS key of the instance sealed with the passphrase (plan
+/// decision P9). The answer is marked sensitive: it is never logged.
+fn key_bundle_export(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    passphrase: &tentaflow_protocol::s3::S3Secret,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let (bundle, key_ids) = app::key_bundle::export(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        passphrase.expose(),
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(bundle_err)?;
+    Ok(S3Payload::KeyBundleExportResponse {
+        instance_id: instance_id.to_string(),
+        bundle,
+        key_ids,
+    })
+}
+
+/// Restores the keys of a bundle into this instance (plan decision P9).
+fn key_bundle_import(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bundle: &str,
+    passphrase: &tentaflow_protocol::s3::S3Secret,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let report = app::key_bundle::import(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        bundle,
+        passphrase.expose(),
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(bundle_err)?;
+    if let Some(run) = app::running(instance_id) {
+        run.rewrap.notify_one();
+    }
+    Ok(S3Payload::KeyBundleImportResponse {
+        instance_id: instance_id.to_string(),
+        source_instance_id: report.source_instance_id,
+        imported: report.imported,
+        replaced: report.replaced,
+        already_present: report.already_present,
+    })
+}
+
+/// Bundle errors are the caller's (a wrong passphrase, a damaged bundle, a
+/// key that differs from the one held); their text never carries key bytes.
+fn bundle_err(e: anyhow::Error) -> ProtocolError {
+    ProtocolError::bad_request(format!("{e:#}"))
 }
 
 #[handler(variant = "S3Body", since = (1, 0))]
@@ -1447,6 +1608,20 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
             settings,
         } => security_set(ctx, instance_id, *settings)?,
         P::KekRotateRequest { instance_id } => kek_rotate(ctx, instance_id)?,
+        P::StsRotateRequest { instance_id } => sts_rotate(ctx, instance_id)?,
+        P::StsRevokeRequest {
+            instance_id,
+            parent_access_key_id,
+        } => sts_revoke(ctx, instance_id, parent_access_key_id.as_deref())?,
+        P::KeyBundleExportRequest {
+            instance_id,
+            passphrase,
+        } => key_bundle_export(ctx, instance_id, passphrase)?,
+        P::KeyBundleImportRequest {
+            instance_id,
+            bundle,
+            passphrase,
+        } => key_bundle_import(ctx, instance_id, bundle, passphrase)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -1478,7 +1653,11 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::BucketPublicAccessBlockSetResponse { .. }
         | P::SecurityGetResponse { .. }
         | P::SecuritySetResponse { .. }
-        | P::KekRotateResponse { .. } => {
+        | P::KekRotateResponse { .. }
+        | P::StsRotateResponse { .. }
+        | P::StsRevokeResponse { .. }
+        | P::KeyBundleExportResponse { .. }
+        | P::KeyBundleImportResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -1591,3 +1770,212 @@ s3_handler_entry!(
     "tentaflow_ws_handler_s3_security_set"
 );
 s3_handler_entry!("S3KekRotateRequest", "tentaflow_ws_handler_s3_kek_rotate");
+s3_handler_entry!("S3StsRotateRequest", "tentaflow_ws_handler_s3_sts_rotate");
+s3_handler_entry!("S3StsRevokeRequest", "tentaflow_ws_handler_s3_sts_revoke");
+s3_handler_entry!(
+    "S3KeyBundleExportRequest",
+    "tentaflow_ws_handler_s3_key_bundle_export"
+);
+s3_handler_entry!(
+    "S3KeyBundleImportRequest",
+    "tentaflow_ws_handler_s3_key_bundle_import"
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch::app_gate::test_support;
+    use crate::dispatch::state::AppState;
+    use crate::services::rbac::OrgContext;
+    use std::sync::Arc;
+    use tentaflow_protocol::s3::S3Secret;
+    use tentaflow_protocol::SessionAuth;
+
+    fn ctx(state: &Arc<AppState>, user_id: &str, org_admin: bool) -> HandlerContext {
+        let mut permissions = std::collections::HashSet::new();
+        if org_admin {
+            permissions.insert("org.admin".to_string());
+        }
+        HandlerContext {
+            origin: crate::dispatch::RequestOrigin::Local,
+            session: SessionAuth::UserSession {
+                user_id: [7u8; 16],
+                role: None,
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            org_context: Some(OrgContext {
+                user_id: user_id.to_string(),
+                org_id: "org-1".to_string(),
+                role_id: "role-1".to_string(),
+                permissions,
+            }),
+        }
+    }
+
+    /// An instance with one user holding `s3.admin`.
+    fn instance() -> (Arc<AppState>, String, String) {
+        let state = AppState::for_test();
+        let inst = test_support::install_app_instance(&state, PACKAGE_ID, "a", &[]);
+        let admin =
+            repository::create_user_account(&state.db, "s3-admin", "$test$hash", "s3-admin", "")
+                .expect("test user");
+        test_support::grant(&state, &inst, &admin, "s3.admin");
+        (state, inst, admin)
+    }
+
+    fn audit(state: &Arc<AppState>, prefix: &str) -> Vec<(String, String, String)> {
+        let conn = state.db.read().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT COALESCE(user_id, ''), action, COALESCE(resource, '') FROM audit_log \
+                 WHERE action LIKE ?1 ORDER BY id",
+            )
+            .unwrap();
+        st.query_map([format!("{prefix}%")], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    }
+
+    /// Instance settings, instance keys, sessions, key bundles and switching
+    /// SSE-S3 off for a bucket need `s3.admin` AND organization admin
+    /// (audit W5, D11, plan decision P9); `s3.admin` alone is refused before
+    /// anything is read or changed.
+    #[test]
+    fn instance_security_requests_need_an_organization_admin() {
+        let (state, inst, admin) = instance();
+        let secret = || S3Secret::new("correct horse battery staple");
+        let settings = S3SecuritySettings {
+            block_public_access: true,
+            sts_enabled: true,
+            sts_max_session_secs: 3600,
+            sts_not_before_ms: 0,
+        };
+        let plain = ctx(&state, &admin, false);
+        let refused = [
+            security_set(&plain, &inst, settings).unwrap_err(),
+            kek_rotate(&plain, &inst).unwrap_err(),
+            sts_rotate(&plain, &inst).unwrap_err(),
+            sts_revoke(&plain, &inst, None).unwrap_err(),
+            key_bundle_export(&plain, &inst, &secret()).unwrap_err(),
+            key_bundle_import(&plain, &inst, "bundle", &secret()).unwrap_err(),
+            bucket_encryption_set(&plain, &inst, "b1", "none").unwrap_err(),
+        ];
+        for e in refused {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+            assert_eq!(e.message, "org Admin role required");
+        }
+        // An organization admin without `s3.admin` on the instance is refused
+        // as well, and so is a key holder for the policy and the SSE opt-out.
+        let outsider = ctx(&state, "someone-else", true);
+        assert_eq!(
+            sts_revoke(&outsider, &inst, None).unwrap_err().code,
+            ProtocolErrorCode::PolicyDenied
+        );
+        let holder =
+            repository::create_user_account(&state.db, "s3-user", "$test$hash", "s3-user", "")
+                .expect("test user");
+        test_support::grant(&state, &inst, &holder, "s3.keys");
+        let holder = ctx(&state, &holder, false);
+        for e in [
+            bucket_policy_set(&holder, &inst, "b1", Some("{}")).unwrap_err(),
+            bucket_encryption_set(&holder, &inst, "b1", "none").unwrap_err(),
+        ] {
+            assert_eq!(e.code, ProtocolErrorCode::PolicyDenied, "{e:?}");
+        }
+        assert!(audit(&state, "s3.").is_empty());
+        assert_eq!(
+            app::security::settings(&state.db, &inst).unwrap(),
+            tentaflow_s3::SecuritySettings::default()
+        );
+        // Both: the gate lets the request through (the instance does not run
+        // here, which is the next check).
+        let both = ctx(&state, &admin, true);
+        assert_eq!(
+            bucket_encryption_set(&both, &inst, "b1", "none")
+                .unwrap_err()
+                .code,
+            ProtocolErrorCode::AppUnavailable
+        );
+    }
+
+    /// Switching STS off and on moves the session cutoff each time; a caller
+    /// cannot set it; revoking every session moves it again; each step leaves
+    /// an audit row naming the administrator (audit W5).
+    #[test]
+    fn sts_switches_and_revocations_end_older_sessions_and_are_audited() {
+        let (state, inst, admin) = instance();
+        let c = ctx(&state, &admin, true);
+        let wanted = |on: bool| S3SecuritySettings {
+            block_public_access: true,
+            sts_enabled: on,
+            sts_max_session_secs: 3600,
+            // Ignored: only the server moves the cutoff.
+            sts_not_before_ms: 1,
+        };
+        // STS is on by default: the same state keeps the cutoff at zero.
+        let S3Payload::SecuritySetResponse { settings: same, .. } =
+            security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(same.sts_not_before_ms, 0, "{same:?}");
+        let S3Payload::SecuritySetResponse { settings: off, .. } =
+            security_set(&c, &inst, wanted(false)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(off.sts_not_before_ms > 1, "{off:?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let S3Payload::SecuritySetResponse { settings: on, .. } =
+            security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(on.sts_not_before_ms > off.sts_not_before_ms, "{on:?}");
+        // The same STS state again keeps the cutoff.
+        let S3Payload::SecuritySetResponse {
+            settings: again, ..
+        } = security_set(&c, &inst, wanted(true)).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert_eq!(again.sts_not_before_ms, on.sts_not_before_ms);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let S3Payload::StsRevokeResponse {
+            revoked_before_ms,
+            parent_access_key_id,
+            ..
+        } = sts_revoke(&c, &inst, None).unwrap()
+        else {
+            panic!("wrong answer")
+        };
+        assert!(parent_access_key_id.is_none());
+        assert!(revoked_before_ms > on.sts_not_before_ms);
+        let stored = app::security::settings(&state.db, &inst).unwrap();
+        assert_eq!(stored.sts_not_before_ms, revoked_before_ms);
+        assert!(stored.sts_enabled);
+        // A parent key that is not a key of this instance is refused.
+        assert_eq!(
+            sts_revoke(&c, &inst, Some("AKNOSUCHKEY")).unwrap_err().code,
+            ProtocolErrorCode::NotFound
+        );
+        let resource = format!("s3_instance:{inst}");
+        assert_eq!(
+            audit(&state, "s3."),
+            vec![
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.security.set".into(), resource.clone()),
+                (admin.clone(), "s3.sts.revoke".into(), resource),
+            ]
+        );
+    }
+}
