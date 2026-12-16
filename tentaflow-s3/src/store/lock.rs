@@ -150,6 +150,11 @@ pub struct BucketConfig {
     pub lifecycle: Option<super::lifecycle::LifecycleConfig>,
     pub cors: Option<super::cors::CorsConfig>,
     pub events: Option<super::events::EventsConfig>,
+    /// Default encryption; `None` = the instance default (SSE-S3, P5).
+    pub encryption: Option<super::security::BucketEncryption>,
+    /// Bucket policy (plan §7.4), validated when stored.
+    pub policy: Option<crate::policy::StoredPolicy>,
+    pub public_access_block: Option<super::security::PublicAccessBlock>,
 }
 
 /// Object Lock settings a write asks for (`x-amz-object-lock-*` headers of

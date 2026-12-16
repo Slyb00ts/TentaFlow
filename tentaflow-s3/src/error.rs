@@ -71,6 +71,9 @@ pub enum Error {
     InvalidRetentionPeriod(String),
     #[error("malformed XML: {0}")]
     MalformedXml(String),
+    /// A bucket or session policy that does not validate (400 MalformedPolicy).
+    #[error("malformed policy: {0}")]
+    MalformedPolicy(String),
     #[error("invalid tag: {0}")]
     InvalidTag(String),
     #[error("the tag set does not exist")]

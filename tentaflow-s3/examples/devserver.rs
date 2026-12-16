@@ -5,8 +5,12 @@
 //!     --key AK:SK [--tls-cert cert.pem --tls-key key.pem]
 //!     [--durability strict|relaxed] [--provider ring|aws-lc] [--threads N]
 //!     [--plain-bind 127.0.0.1:9001] [--sweep-interval-secs N] [--sweep-min-age-secs N]
-//!     [--bucket-quota NAME=BYTES]
+//!     [--bucket-quota NAME=BYTES] [--block-public-access on|off] [--sts on|off]
+//!     [--sts-max-session-secs N]
 //! ```
+//!
+//! `--block-public-access off` lets bucket policies open buckets to everyone
+//! (the conformance suites need it; the product default is on).
 //!
 //! `--plain-bind` adds a second, plain-HTTP listener on the same engine (the
 //! S3 gates use it: over HTTP the SDKs send signed aws-chunked bodies, a code
@@ -34,6 +38,7 @@ struct Args {
     sweep_interval: std::time::Duration,
     sweep_min_age: std::time::Duration,
     quotas: Vec<(String, u64)>,
+    security: tentaflow_s3::SecuritySettings,
 }
 
 fn parse() -> Args {
@@ -50,6 +55,7 @@ fn parse() -> Args {
         sweep_interval: std::time::Duration::from_secs(3600),
         sweep_min_age: std::time::Duration::from_secs(24 * 3600),
         quotas: Vec::new(),
+        security: Default::default(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -87,6 +93,11 @@ fn parse() -> Args {
                 a.quotas
                     .push((b.into(), n.parse().expect("--bucket-quota NAME=BYTES")));
             }
+            "--block-public-access" => a.security.block_public_access = on_off(&val()),
+            "--sts" => a.security.sts_enabled = on_off(&val()),
+            "--sts-max-session-secs" => {
+                a.security.sts_max_session_secs = val().parse().expect("--sts-max-session-secs N")
+            }
             other => panic!("unknown flag {other}"),
         }
     }
@@ -95,6 +106,14 @@ fn parse() -> Args {
             .push(("tfs3-dev".into(), "tfs3-dev-secret-key".into()));
     }
     a
+}
+
+fn on_off(v: &str) -> bool {
+    match v {
+        "on" => true,
+        "off" => false,
+        other => panic!("expected on or off, got {other}"),
+    }
 }
 
 fn main() {
@@ -119,6 +138,8 @@ async fn run(args: Args) {
         Some(args.volume.join(".tfs3").join("registry.json")),
     )
     .expect("platform");
+    args.security.validate().expect("security settings");
+    platform = platform.with_security(args.security);
     for (b, bytes) in &args.quotas {
         platform = platform.with_bucket_quota(
             b,

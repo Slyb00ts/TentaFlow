@@ -41,7 +41,10 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-time = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing"] }
+hmac = { workspace = true }
+zeroize = { workspace = true }
+urlencoding = { workspace = true }
 libc = { workspace = true }
 parking_lot = { workspace = true }
 

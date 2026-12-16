@@ -97,6 +97,8 @@ pub struct GuardedService {
     engine: Arc<Engine>,
     platform: Arc<dyn Platform>,
     peer: Option<SocketAddr>,
+    /// The connection is TLS (`aws:SecureTransport`, SSE-C).
+    secure: bool,
 }
 
 impl GuardedService {
@@ -106,7 +108,14 @@ impl GuardedService {
             platform: engine.platform().clone(),
             engine,
             peer,
+            secure: false,
         }
+    }
+
+    /// Marks the connection as TLS.
+    pub fn with_secure(mut self, secure: bool) -> Self {
+        self.secure = secure;
+        self
     }
 }
 
@@ -377,6 +386,10 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
                 .map(|v| v.chars().take(256).collect()),
         };
         req.extensions_mut().insert(slot.clone());
+        req.extensions_mut().insert(crate::authz::ConnInfo {
+            ip: self.peer.map(|p| p.ip()),
+            secure: self.secure,
+        });
         let bucket = path_bucket(req.uri());
         if req.method() == http::Method::OPTIONS {
             slot.set_target("PreflightCORS", bucket.clone());
@@ -501,7 +514,8 @@ pub async fn serve(
             }
         };
         let _ = tcp.set_nodelay(true);
-        let service = GuardedService::new(service.clone(), engine.clone(), Some(peer));
+        let service = GuardedService::new(service.clone(), engine.clone(), Some(peer))
+            .with_secure(acceptor.is_some());
         let acceptor = acceptor.clone();
         let opts = opts.clone();
         let stop = shutdown.clone();

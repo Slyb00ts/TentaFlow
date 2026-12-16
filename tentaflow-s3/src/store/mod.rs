@@ -10,6 +10,8 @@ pub mod list;
 pub mod lock;
 pub mod meta;
 pub mod quota;
+pub mod security;
+pub mod sse;
 pub mod sweep;
 pub mod token;
 pub mod volume;
