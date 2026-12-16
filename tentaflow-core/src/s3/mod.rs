@@ -177,9 +177,8 @@ pub struct Running {
     pub endpoint: String,
     pub plain_endpoint: Option<String>,
     pub events: Arc<events::Delivery>,
-    /// Writes paused for a snapshot, with the task that resumes them at the
-    /// deadline.
-    pause: Mutex<Option<Paused>>,
+    /// Write pause for a snapshot: being set up (draining) or in force.
+    pause: Mutex<Option<Pause>>,
     shutdown: tokio::sync::watch::Sender<bool>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// One message per listener task when it has returned (connections
@@ -188,10 +187,49 @@ pub struct Running {
     listeners: usize,
 }
 
+enum Pause {
+    /// `quiesce` is draining the writes; a resume (or stop) meanwhile sets
+    /// `cancelled`, and the pause then never takes effect.
+    Pending { cancelled: bool },
+    /// In force, with the task that resumes the writes at the deadline.
+    Active(Paused),
+}
+
 struct Paused {
     _guard: tentaflow_s3::store::engine::QuiesceGuard,
     until_ms: i64,
     deadline: tokio::task::JoinHandle<()>,
+}
+
+impl Pause {
+    /// Ends the pause: aborts the deadline of one in force, cancels one
+    /// being set up.
+    fn end(this: &mut Option<Pause>) -> Option<Paused> {
+        match this.take() {
+            Some(Pause::Active(p)) => {
+                p.deadline.abort();
+                Some(p)
+            }
+            Some(Pause::Pending { .. }) => {
+                *this = Some(Pause::Pending { cancelled: true });
+                None
+            }
+            None => None,
+        }
+    }
+}
+
+/// Clears a `Pending` pause left behind when `quiesce` fails or its caller
+/// goes away while draining.
+struct PendingPause<'a>(&'a Mutex<Option<Pause>>);
+
+impl Drop for PendingPause<'_> {
+    fn drop(&mut self) {
+        let mut p = self.0.lock();
+        if matches!(*p, Some(Pause::Pending { .. })) {
+            *p = None;
+        }
+    }
 }
 
 /// Longest write pause (plan §6.8: writes wait at most 30 s each, so a
@@ -224,9 +262,14 @@ pub async fn quiesce(db: &DbPool, instance_id: &str, hold_secs: u32, actor: &str
         bail!("hold_secs must be 1-{MAX_PAUSE_SECS}");
     }
     let run = running(instance_id).ok_or_else(|| anyhow!("not running on this node"))?;
-    if run.pause.lock().is_some() {
-        bail!("writes are already paused");
+    {
+        let mut p = run.pause.lock();
+        if p.is_some() {
+            bail!("writes are already paused");
+        }
+        *p = Some(Pause::Pending { cancelled: false });
     }
+    let pending = PendingPause(&run.pause);
     let guard = run.engine.quiesce(DRAIN_WAIT).await?;
     let until_ms = chrono::Utc::now().timestamp_millis() + i64::from(hold_secs) * 1000;
     let deadline = {
@@ -234,7 +277,11 @@ pub async fn quiesce(db: &DbPool, instance_id: &str, hold_secs: u32, actor: &str
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(u64::from(hold_secs))).await;
             if let Some(run) = running(&id) {
-                if run.pause.lock().take().is_some() {
+                let mut p = run.pause.lock();
+                if matches!(*p, Some(Pause::Active(_))) {
+                    // Dropping the guard resumes the writes.
+                    drop(p.take());
+                    drop(p);
                     tracing::warn!("s3 instance {id}: write pause ended at its deadline");
                     audit_pause(&db, &id, None, "s3.resume", "deadline");
                 }
@@ -243,16 +290,19 @@ pub async fn quiesce(db: &DbPool, instance_id: &str, hold_secs: u32, actor: &str
     };
     {
         let mut p = run.pause.lock();
-        if p.is_some() {
+        if !matches!(*p, Some(Pause::Pending { cancelled: false })) {
             deadline.abort();
-            bail!("writes are already paused");
+            drop(guard);
+            *p = None;
+            bail!("resumed or stopped before the pause took effect");
         }
-        *p = Some(Paused {
+        *p = Some(Pause::Active(Paused {
             _guard: guard,
             until_ms,
             deadline,
-        });
+        }));
     }
+    drop(pending);
     audit_pause(
         db,
         instance_id,
@@ -263,13 +313,29 @@ pub async fn quiesce(db: &DbPool, instance_id: &str, hold_secs: u32, actor: &str
     Ok(until_ms)
 }
 
-/// Resumes paused writes; `false` = they were not paused.
+/// Resumes paused writes, or cancels a pause still draining; `false` =
+/// they were not paused.
 pub fn resume(db: &DbPool, instance_id: &str, actor: &str) -> Result<bool> {
     let run = running(instance_id).ok_or_else(|| anyhow!("not running on this node"))?;
-    let Some(p) = run.pause.lock().take() else {
-        return Ok(false);
+    let ended = {
+        let mut slot = run.pause.lock();
+        let was = slot.is_some();
+        (was, Pause::end(&mut slot))
     };
-    p.deadline.abort();
+    let p = match ended {
+        (false, _) => return Ok(false),
+        (true, None) => {
+            audit_pause(
+                db,
+                instance_id,
+                Some(actor),
+                "s3.resume",
+                "cancelled while draining",
+            );
+            return Ok(true);
+        }
+        (true, Some(p)) => p,
+    };
     let early_ms = p.until_ms - chrono::Utc::now().timestamp_millis();
     drop(p);
     audit_pause(
@@ -539,9 +605,7 @@ fn stop_locked(instance_id: &str) {
         return;
     };
     // Paused writes would hold the requests in flight past the drain.
-    if let Some(p) = run.pause.lock().take() {
-        p.deadline.abort();
-    }
+    drop(Pause::end(&mut run.pause.lock()));
     // Listeners stop accepting, release their ports and let the requests in
     // flight finish; only then the engine and the log close, so no request
     // of a stopped instance runs on a closed log or a closed engine, and a

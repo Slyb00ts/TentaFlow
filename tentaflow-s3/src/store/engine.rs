@@ -360,12 +360,29 @@ impl Engine {
             .ok_or(Error::NoSuchBucket)?;
         let path = self.vol.meta_dir().join(format!("{}.db", record.bucket_id));
         let strict = self.vol.strict();
-        let gate = self.gate.clone();
-        // Opening may migrate the database: a write, so not during a quiesce.
-        let _w = self.write_permit().await?;
-        let db = tokio::task::spawn_blocking(move || MetaDb::open_existing(&path, strict, gate))
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+        // Opening may migrate the database or reset interrupted completes:
+        // writes, so during a quiesce only a database that needs neither
+        // opens at once (reads go on); the others wait for the gate.
+        let open = |may_write: bool| {
+            let (path, gate) = (path.clone(), self.gate.clone());
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    MetaDb::open_existing(&path, strict, gate, may_write)
+                })
+                .await
+                .map_err(|e| Error::Internal(e.to_string()))?
+            }
+        };
+        let db = match self.gate.try_read() {
+            Ok(_w) => open(true).await?,
+            Err(_) => match open(false).await {
+                Err(Error::WritesPaused) => {
+                    let _w = self.write_permit().await?;
+                    open(true).await?
+                }
+                r => r?,
+            },
+        };
         let mut g = self.buckets.lock();
         if self.dead.lock().contains(&record.bucket_id) {
             drop(g);
@@ -450,6 +467,9 @@ impl Engine {
 
     pub async fn delete_bucket(&self, name: &str) -> Result<()> {
         let h = self.bucket(name).await?;
+        // Held from the emptiness check to the removal of the files, so a
+        // quiesce cannot leave a bucket unregistered but not removed.
+        let _w = self.write_permit().await?;
         // Emptiness check and closing are one step in the writer: a write
         // either commits before it (and the delete is refused) or fails after.
         h.db.close_if_empty().await?;
@@ -466,7 +486,6 @@ impl Engine {
             }
         }
         h.db.close();
-        let _w = self.write_permit().await?;
         remove_db_files(&self.vol.meta_dir().join(format!("{id}.db")));
         self.vol.trash_tree(&self.vol.bucket_data_dir(&id))?;
         self.vol.trash_tree(&self.vol.mpu_root().join(&id))?;
@@ -544,6 +563,11 @@ impl Engine {
             .await
             .map_err(|e| Error::Internal(e.to_string()))??;
         Ok(QuiesceGuard { _gate: gate })
+    }
+
+    /// Writes are paused (or a quiesce waits for the writes in flight).
+    pub fn writes_paused(&self) -> bool {
+        self.gate.try_read().is_err()
     }
 
     // ------------------------------------------------- lifecycle, CORS, events
@@ -1867,10 +1891,16 @@ impl Engine {
         checks: CompleteChecks,
     ) -> Result<PutOutcome> {
         let h = self.bucket(bucket).await?;
-        // The parts' bytes are counted already; the object is one version more.
-        let hold = self.reserve(bucket, 0, 1).await?;
+        let upload = h.db.get_upload(upload_id.to_string()).await?;
+        // The parts' bytes are counted already; the object is one version
+        // more. A retry of a Complete that already succeeded (no upload any
+        // more) adds nothing, so it is not refused at the limit.
+        let hold = match &upload {
+            Some(_) => self.reserve(bucket, 0, 1).await?,
+            None => QuotaHold::none(),
+        };
         // P4 again at Complete: the archive mark may be gone since Create.
-        if let Some((up, _)) = h.db.get_upload(upload_id.to_string()).await? {
+        if let Some((up, _)) = &upload {
             if up.lock.wants_compliance() {
                 self.require_compliance_archive(bucket).await?;
             }

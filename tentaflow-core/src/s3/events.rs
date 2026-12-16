@@ -227,6 +227,12 @@ pub fn spawn(
         let mut buckets: Vec<String> = Vec::new();
         let mut scanned: Option<Instant> = None;
         loop {
+            // The acknowledgement is a write: while writes are paused it
+            // would fail and the next tick would publish the batch again.
+            if engine.writes_paused() {
+                tokio::time::sleep(TICK).await;
+                continue;
+            }
             if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
                 buckets = buckets_with_events(&engine).await;
                 scanned = Some(Instant::now());

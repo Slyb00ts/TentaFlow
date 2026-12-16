@@ -392,8 +392,16 @@ impl hyper::service::Service<http::Request<hyper::body::Incoming>> for GuardedSe
         if req.method() == http::Method::OPTIONS {
             let headers = req.headers().clone();
             return Box::pin(async move {
-                let resp = preflight(&engine, bucket.as_deref(), &headers).await;
-                let (mut parts, body) = resp?.into_parts();
+                let resp = match preflight(&engine, bucket.as_deref(), &headers).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if let Some(rec) = finish.rec.as_mut() {
+                            rec.status = 500;
+                        }
+                        return Err(e);
+                    }
+                };
+                let (mut parts, body) = resp.into_parts();
                 if let Ok(v) = http::HeaderValue::from_str(&request_id) {
                     parts.headers.entry("x-amz-request-id").or_insert(v);
                 }

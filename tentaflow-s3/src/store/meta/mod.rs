@@ -213,8 +213,27 @@ fn configure(conn: &Connection, strict: bool) -> Result<()> {
 impl MetaDb {
     /// Opens (creating and migrating if needed) a bucket database.
     pub fn open(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
+        Self::open_with(path, strict, gate, true)
+    }
+
+    /// `may_write = false` (the engine is quiesced) opens only a database
+    /// that needs no migration and no reset of interrupted completes, and
+    /// answers `WritesPaused` otherwise.
+    fn open_with(path: &Path, strict: bool, gate: WriteGate, may_write: bool) -> Result<Arc<Self>> {
         let mut conn = Connection::open(path)?;
         configure(&conn, strict)?;
+        if !may_write {
+            let current = schema::user_version(&conn)? == schema::head();
+            if !current
+                || conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM uploads WHERE state = 1)",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Err(Error::WritesPaused);
+            }
+        }
         schema::migrate(&mut conn)?;
         let usage = Arc::new(Usage::default());
         let (bytes, objects) = writer::read_usage(&conn)?;
@@ -252,11 +271,16 @@ impl MetaDb {
 
     /// Opens the database of a registered bucket; a missing file means the
     /// bucket is gone (never re-created here).
-    pub fn open_existing(path: &Path, strict: bool, gate: WriteGate) -> Result<Arc<Self>> {
+    pub fn open_existing(
+        path: &Path,
+        strict: bool,
+        gate: WriteGate,
+        may_write: bool,
+    ) -> Result<Arc<Self>> {
         if !path.is_file() {
             return Err(Error::NoSuchBucket);
         }
-        Self::open(path, strict, gate)
+        Self::open_with(path, strict, gate, may_write)
     }
 
     pub fn path(&self) -> &Path {
@@ -461,12 +485,16 @@ impl MetaDb {
         }
     }
 
+    /// Ungated: the caller (`Engine::delete_bucket`) already holds a write
+    /// permit, and a second read of the fair gate behind a waiting quiesce
+    /// would deadlock.
     pub async fn close_if_empty(&self) -> Result<()> {
-        self.submit(Op::CloseIfEmpty).await.map(|_| ())
+        self.submit_ungated(Op::CloseIfEmpty).await.map(|_| ())
     }
 
+    /// Ungated for the same reason as `close_if_empty`.
     pub async fn reopen(&self) -> Result<()> {
-        self.submit(Op::Reopen).await.map(|_| ())
+        self.submit_ungated(Op::Reopen).await.map(|_| ())
     }
 
     pub async fn cancel_complete(&self, upload_id: String) -> Result<()> {

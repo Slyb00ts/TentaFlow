@@ -394,6 +394,7 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         limits: S3QuotaLimits,
+        /// `None` keeps the bucket's project, `""` clears it.
         project_id: Option<String>,
     },
     BucketQuotaSetResponse {

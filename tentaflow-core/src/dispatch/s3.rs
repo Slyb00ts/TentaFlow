@@ -24,7 +24,7 @@
 //
 // S3-5: quotas, events, write pause, lifecycle runs and new spaces need
 // `s3.admin` (quota list and templates `s3.read`); audit `s3.bucket.quota`,
-// `s3.quota.set`, `s3.bucket.update` (events), `s3.quiesce`/`s3.resume`,
+// `s3.quota.set`, `s3.bucket.events`, `s3.quiesce`/`s3.resume`,
 // `s3.lifecycle.apply`.
 
 use tentaflow_macros::{handler, observed, policy};
@@ -695,16 +695,18 @@ fn bucket_quota_set(
     project_id: Option<&str>,
 ) -> Result<S3Payload, ProtocolError> {
     require(ctx, instance_id, "s3.admin")?;
-    if project_id.is_some_and(|p| p.is_empty() || p.len() > 128) {
+    if project_id.is_some_and(|p| p.len() > 128) {
         return Err(ProtocolError::bad_request("invalid project id"));
     }
+    // Absent keeps the bucket's project, empty clears it.
+    let project = project_id.map(|p| (!p.is_empty()).then_some(p));
     let row = repo::s3_bucket_set_quota(
         &ctx.state.db,
         instance_id,
         bucket,
         limits.bytes,
         limits.objects,
-        project_id,
+        project,
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
     )
@@ -886,6 +888,31 @@ fn bucket_events_set(
             .put_bucket_events(bucket, config, Some(&principal)),
     )?
     .map_err(engine_err)?;
+    // The bucket database is the source of truth; the core keeps no copy of
+    // the target, so the change is audited here.
+    let details = match events {
+        None => "off".to_string(),
+        Some(e) => serde_json::json!({
+            "bus_instance_id": e.bus_instance_id,
+            "topic": e.topic,
+            "created": e.created,
+            "removed": e.removed,
+            "prefix": e.prefix,
+            "suffix": e.suffix,
+        })
+        .to_string(),
+    };
+    repository::log_audit(
+        &ctx.state.db,
+        Some(user_id(ctx)?),
+        Some(instance_id),
+        "s3.bucket.events",
+        Some(&format!("s3_bucket:{bucket}")),
+        Some(&details),
+        None,
+        Some(&app::local_node_id()),
+    )
+    .map_err(db_err)?;
     run.events.watch(bucket);
     Ok(S3Payload::BucketEventsSetResponse {
         instance_id: instance_id.to_string(),
@@ -1042,7 +1069,7 @@ fn space_setup(
         name,
         quota,
         None,
-        spec.project_id.as_deref(),
+        Some(spec.project_id.as_deref()),
         Some(user_id(ctx)?),
         Some(&app::local_node_id()),
     )
