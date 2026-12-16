@@ -12,7 +12,11 @@ uses:
   5. buckets `warehouse` and `landing` owned by MAIN with read+write ACL
      grants for the lakehouse keys (G3), as an operator would set them up;
   6. bucket `g5-quota` owned by MAIN with a 1 MiB quota (G5 quota);
-  7. writes the S3_* variables as an env file.
+  7. instance security (S3-6): "Blokuj dostęp publiczny" off (ceph/s3-tests
+     and G5 set policies for everyone), STS on; the settings, the instance
+     keys and a bucket's security read back through the same API;
+  8. writes the S3_* variables as an env file (with the policy principal
+     name of each key, `arn:aws:iam::<org>:key/<access key>`).
 
 Standard library only (a minimal CBOR codec and WebSocket client), so it runs
 with the host's python3 next to the node. Secrets go only to the env file
@@ -35,6 +39,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROLES = ["MAIN", "ALT", "TENANT", "IAM", "LK", "TRINO", "SPARK", "PY"]
+# Organization of the scratch node (services::org::DEFAULT_ORG_ID).
+ORG = "org-default"
 LAKEHOUSE_ROLES = ["LK", "TRINO", "SPARK", "PY"]
 
 
@@ -332,6 +338,7 @@ def main():
         # Canonical owner id the server reports for this key (s3-tests checks it).
         env[f"S3_{role}_OWNER"] = r["key"]["subject"]
         env[f"S3_{role}_SK"] = r["secret"]
+        env[f"S3_{role}_ARN"] = f"arn:aws:iam::{ORG}:key/{keys[role]}"
     r = ws.s3("KeyCreateRequest", {"instance_id": inst, "spec": {
         "kind": "service", "name": "gates-disabled", "project_id": None,
         "scope": {"buckets": [], "prefixes": [], "actions": [], "create_buckets": True},
@@ -359,6 +366,20 @@ def main():
                                     "limits": {"bytes": 1 << 20, "objects": None},
                                     "project_id": None})
     print("bucket g5-quota (owner MAIN) with a 1 MiB quota")
+
+    settings = {"block_public_access": False, "sts_enabled": True, "sts_max_session_secs": 43200}
+    r = ws.s3("SecuritySetRequest", {"instance_id": inst, "settings": settings})
+    if r["settings"] != settings:
+        raise RuntimeError(f"security settings: {r}")
+    r = ws.s3("SecurityGetRequest", {"instance_id": inst})
+    if r["settings"] != settings:
+        raise RuntimeError(f"security settings read back: {r['settings']}")
+    r = ws.s3("BucketSecurityGetRequest", {"instance_id": inst, "bucket": "warehouse"})
+    sec = r["security"]
+    if sec["encryption"] != "default" or sec["policy"] is not None:
+        raise RuntimeError(f"bucket security of warehouse: {sec}")
+    print("instance security: public access block off, STS on (gates); "
+          f"warehouse encryption {sec['encryption']} (SSE-S3)")
     ws.close()
 
     fd = os.open(a.env_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

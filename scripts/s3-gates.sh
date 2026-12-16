@@ -250,6 +250,8 @@ start_devserver() {
     for role in MAIN ALT TENANT IAM LK TRINO SPARK PY; do
         local ak="S3_${role}_AK" sk="S3_${role}_SK"
         keys+=(--key "${!ak}:${!sk}")
+        # Policy principal name of the key on StaticPlatform.
+        export "S3_${role}_ARN=arn:aws:iam::${!ak}:root"
     done
     local vol="${S3_VOLUME:-$LOG_DIR/vol}"
     [[ -n "${S3_VOLUME:-}" ]] && S3_VOLUME_GIVEN=1
@@ -259,6 +261,7 @@ start_devserver() {
         --bind "$S3_HOST:$S3_PORT" --plain-bind "$S3_HOST:$S3_PLAIN_PORT" \
         --tls-cert "$TFS3_WORK/certs/server.pem" --tls-key "$TFS3_WORK/certs/server.key" \
         --durability "$S3_DURABILITY" "${keys[@]}" --bucket-quota g5-quota=1048576 \
+        --block-public-access off --sts on \
         >"$LOG_DIR/server.log" 2>&1 &
     SERVER_PID=$!
     export S3_ENDPOINT="https://$S3_HOST:$S3_PORT"

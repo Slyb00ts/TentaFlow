@@ -38,6 +38,9 @@ x-client-env: &client-env
   S3_IAM_OWNER: ${S3_IAM_OWNER:-}
   S3_DISABLED_AK: ${S3_DISABLED_AK:-}
   S3_DISABLED_SK: ${S3_DISABLED_SK:-}
+  S3_MAIN_ARN: ${S3_MAIN_ARN:-}
+  S3_ALT_ARN: ${S3_ALT_ARN:-}
+  S3_LK_ARN: ${S3_LK_ARN:-}
   S3_G3_ROWS: ${S3_G3_ROWS:-10000000}
   S3_G2_BIG_MB: ${S3_G2_BIG_MB:-1024}
   S3_SERVER_KIND: ${S3_SERVER_KIND:-devserver}
@@ -128,6 +131,8 @@ services:
       - ${TFS3_WORK}/certs:/certs:ro
       - ${TFS3_GATES}/g3/trino/jvm.config:/etc/trino/jvm.config:ro
       - ${TFS3_GATES}/g3/trino/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+      # Warehouse tfs3sts: no S3 keys, only vended credentials (STS, S3-6).
+      - ${TFS3_GATES}/g3/trino/iceberg_sts.properties:/etc/trino/catalog/iceberg_sts.properties:ro
       - ${TFS3_GATES}:/gates:ro
     healthcheck:
       test: ["CMD", "/usr/lib/trino/bin/health-check"]
