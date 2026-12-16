@@ -12794,6 +12794,7 @@
       },
       "status_ok": "Running",
       "status_lost": "Connection lost",
+      "status_outdated": "Page newer than the server",
       "status_denied": "No access",
       "status_degraded": "Running without {count} {n|node|nodes}",
       "status_catching_up": "Running, copies catching up",
@@ -12811,7 +12812,8 @@
         "denied": "You may not read instance {name}. Ask the instance administrator for access.",
         "unavailable": "Instance {name} is not running on this node right now. Try again in a moment.",
         "timeout": "The instance did not answer in time. The other tabs work. Try again.",
-        "lost": "The connection to instance {name} was lost. Try again in a moment."
+        "lost": "The connection to instance {name} was lost. Try again in a moment.",
+        "outdated": "This page is newer than the TentaFlow version running on the server, so it cannot read its statistics. Reload the page (F5)."
       }
     },
     "fmt": {
@@ -15119,6 +15121,7 @@
         "network": "The statistics database cannot be reached over the network. Sending will be retried.",
         "table_missing": "The statistics tables are missing in the database. Run the prepared SQL script.",
         "stats_schema_newer": "The statistics tables were made by a newer version. Update this node.",
+        "stats_schema_conflict": "The statistics tables in the database are not in a layout this version moves on its own (for example, an interrupted migration left data under both the old and the new names). Nothing was changed. The SQL script says what to repair.",
         "partition_missing": "The database has no partition for the next day. Run the maintenance script.",
         "stats_maintenance_failed": "Maintenance of the statistics tables in the database failed.",
         "buffer_overrun": "The database was away longer than the buffer can hold. The oldest unsent statistics were lost.",

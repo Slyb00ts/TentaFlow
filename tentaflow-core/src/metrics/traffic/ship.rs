@@ -40,6 +40,9 @@
 //   timeout, network, ...   the database does not answer (class `transient`)
 //   table_missing           `external` schema mode and the script was not run
 //   stats_schema_newer      the schema was made by a newer version
+//   stats_schema_conflict   the schema is not one this version moves on its own (a
+//                           history under both the old and the new names, a partition
+//                           named another way); nothing was changed
 //   partition_missing       `external` mode and tomorrow's partition is missing
 //   stats_maintenance_failed  a step of the hourly maintenance failed
 //   buffer_overrun          the database was away longer than the buffer and rows went unshipped
@@ -452,12 +455,17 @@ impl super::cluster::History for SharedHistory {
         };
         // The bounds of a node hold for the database its marks were made for;
         // this is the one actually read.
-        let (bounds, foreign) = bounds_for(&history.target().identity(), bounds);
+        let database = history.target().identity();
+        let (bounds, foreign) = bounds_for(&database, bounds);
         let answer = history.query(query, retention, now_ms, &bounds);
         match tokio::time::timeout(HISTORY_QUERY_TIMEOUT, answer).await {
             Ok(Ok(result)) => {
                 *self.failed.lock() = None;
-                Ok(HistoryRead { result, foreign })
+                Ok(HistoryRead {
+                    result,
+                    foreign,
+                    database,
+                })
             }
             Ok(Err(e)) => Err(self.give_up(e.code)),
             // The database answers, the question takes too long: another thing

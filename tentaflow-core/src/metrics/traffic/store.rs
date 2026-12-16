@@ -1708,6 +1708,61 @@ mod tests {
         assert_eq!(calls(&read(&store, &rec)), 9);
     }
 
+    /// Two opens of one file of the older layout at once (a restart that
+    /// overlaps the old process, two services on one data directory): both
+    /// read layout 3 while somebody else holds the write lock, then wait for
+    /// it. The one that gets it second reads the layout again and finds the
+    /// tables moved; both open, and the row is kept once.
+    #[test]
+    fn two_opens_of_an_older_file_at_once_both_open_and_move_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let hold = Connection::open(&path).unwrap();
+        hold.busy_timeout(Duration::from_secs(5)).unwrap();
+        hold.query_row("PRAGMA journal_mode = WAL", [], |r| r.get::<_, String>(0))
+            .unwrap();
+        let older: Vec<(i64, String)> = STEPS[..3]
+            .iter()
+            .map(|(v, sql)| (*v, sql.replace("@COLUMNS@", ROW_COLUMNS)))
+            .collect();
+        let older: Vec<(i64, &str)> = older.iter().map(|(v, s)| (*v, s.as_str())).collect();
+        app_db::run_versioned_migrations(&hold, SCHEMA_APP, &older).unwrap();
+        hold.execute(
+            "INSERT INTO traffic_stats_minute (org_id, instance_id, kind, subject, node_id, \
+             bucket_ms, calls, records, errors, bytes, size_max, dur_sum_us, dur_max_us, \
+             size_hist, dur_hist) VALUES (?1, 'inst', 'publish', 'orders', 'node-1', ?2, 3, 3, 0, 0, 0, 0, 0, x'', x'')",
+            params![ORG, H],
+        )
+        .unwrap();
+
+        hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let opens: Vec<_> = (0..2)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || open_file(&path).map(|_| ()))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        hold.execute_batch("COMMIT").unwrap();
+        for open in opens {
+            open.join().unwrap().expect("both opens of the file");
+        }
+
+        let count = |sql: &str| -> i64 { hold.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM traffic_minute"), 1);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM app_schema_version WHERE version = 4"),
+            1
+        );
+        assert_eq!(
+            count(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('traffic_stats_minute', 'traffic_stats_hour')"
+            ),
+            0
+        );
+    }
+
     /// A file the older builds left (steps 1 to 3) keeps its rows under the
     /// new table names, a two-part flow row as it was, and the table names an
     /// older build reads are gone. A file a newer build wrote is refused and

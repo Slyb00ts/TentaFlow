@@ -65,8 +65,11 @@ use crate::bus::bridge::status::BridgeSnapshot;
 /// they belong to (`HistoryBounds::target`) and the answer how much of the
 /// range it covers. 4: the query carries the whole cut of the console
 /// (`TrafficQuery::cut`: rows, end of the buckets, bucket width) instead of
-/// the rows alone.
-pub const WIRE_VERSION: u32 = 4;
+/// the rows alone. 5: the rows are those of file layout 4 (a flow bound to
+/// the topics of the definition that ran, `flow_binding`), so a build that
+/// still names a flow by its definition as it is now (version 4 had both)
+/// neither gets them nor answers.
+pub const WIRE_VERSION: u32 = 5;
 
 /// How long one node gets to answer.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(3);
@@ -268,6 +271,8 @@ pub struct HistoryRead {
     /// The nodes whose bounds belong to another database than the one read:
     /// none of their rows are in `result`.
     pub foreign: Vec<String>,
+    /// Which database was read (`PgTarget::identity`); stays on the server.
+    pub database: String,
 }
 
 /// The shared PostgreSQL history, as far as the query needs it.
@@ -382,6 +387,9 @@ pub struct ClusterAnswer {
     /// The nodes whose marks belong to another database than the one read:
     /// their rows came from their whole files (`whole_files`). Sorted.
     pub foreign: Vec<String>,
+    /// The database `history` was read from when it is `Shared`; for the
+    /// caller to tell two readings apart, not for the client.
+    pub database: Option<String>,
     pub nodes_answered: Vec<String>,
     pub nodes_missing: Vec<NodeMissing>,
     /// Summed over the nodes that answered, in the order of the request.
@@ -706,6 +714,7 @@ pub async fn run(
 
     let mut source = HistorySource::Nodes;
     let mut foreign = Vec::new();
+    let mut database = None;
     let mut base: Option<TrafficResult> = None;
     let mut used = files_query.clone();
     let known_down = shared.as_ref().and_then(|history| history.unavailable());
@@ -756,6 +765,7 @@ pub async fn run(
                     source = HistorySource::Shared;
                     foreign = read.foreign.clone();
                     foreign.sort();
+                    database = Some(read.database.clone());
                     base = Some(read.result);
                     used = Some(tq.clone());
                     break match round {
@@ -797,6 +807,7 @@ pub async fn run(
             traffic_error: Some("local_failed".to_string()),
             history: source,
             foreign,
+            database,
             nodes_answered: Vec::new(),
             nodes_missing: peers
                 .iter()
@@ -881,6 +892,7 @@ pub async fn run(
         traffic_error,
         history: source,
         foreign,
+        database,
         nodes_answered: answered.into_iter().collect(),
         nodes_missing: missing,
         rates: query
@@ -1210,7 +1222,11 @@ pub(crate) mod tests {
             let mut result = collector.finish(query.from_ms, query.to_ms, plan.source, "");
             result.nodes = nodes.into_iter().collect();
             result.covered_from_ms = plan.covered_from;
-            Ok(HistoryRead { result, foreign })
+            Ok(HistoryRead {
+                result,
+                foreign,
+                database: self.identity.clone(),
+            })
         }
     }
 
@@ -1416,6 +1432,35 @@ pub(crate) mod tests {
         reply.traffic.as_mut().unwrap().source = TrafficSource::Minutes;
         reply.traffic.as_mut().unwrap().bucket_ms = 2 * chosen.bucket_ms;
         assert!(!answers_as_asked(&reply, Some(chosen)));
+    }
+
+    /// A build of version 4 still names a flow by its definition as it is
+    /// now: its question gets no rows of this layout (and its answer is not
+    /// taken, `run`).
+    #[test]
+    fn a_request_of_the_version_before_the_bound_flows_is_refused() {
+        let node = Node::new("node-b", 4, 7);
+        let request = |v: u32| {
+            let mut out = Vec::new();
+            ciborium::ser::into_writer(
+                &PeerRequest {
+                    v,
+                    org_id: ORG.into(),
+                    traffic: Some(PeerTraffic {
+                        query: query().traffic.unwrap(),
+                        unshipped: false,
+                    }),
+                    rate_topics: Vec::new(),
+                    bridges: false,
+                    ship: false,
+                },
+                &mut out,
+            )
+            .unwrap();
+            out
+        };
+        assert_eq!(answer(&node, &request(4)), Err("request_version"));
+        assert!(answer(&node, &request(WIRE_VERSION)).is_ok());
     }
 
     /// A peer answers with the traffic of the organisation the request is
