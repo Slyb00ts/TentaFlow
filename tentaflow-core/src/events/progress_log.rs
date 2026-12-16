@@ -410,7 +410,10 @@ impl ScopeState {
     }
 
     /// Counts one finished step (flow node) in the traffic statistics, under
-    /// (flow, node id). The size is what the node reported it received and
+    /// (flow, node id, the topics of the definition that ran - see
+    /// `CompiledFlow::stats_binding`; none for a run whose descriptor names no
+    /// definition, which only an org admin reading every topic then sees). The
+    /// size is what the node reported it received and
     /// returned, so a node that reports no content has none; a run that is not
     /// a flow (a direct capability call) has no key and is not counted. A step
     /// the executor skipped did not run and is not counted either. Taken
@@ -430,7 +433,10 @@ impl ScopeState {
                 .org_id
                 .as_deref()
                 .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
-            &traffic::subject(&[flow_id, step_key(node_id)]),
+            &match provenance.descriptor.flow_binding.as_deref() {
+                Some(binding) => traffic::subject(&[flow_id, step_key(node_id), binding]),
+                None => traffic::subject(&[flow_id, step_key(node_id)]),
+            },
         );
         let reported = self.pending_io.get(node_id).map(|(input, output)| {
             let side = |text: &Option<String>| text.as_ref().map_or(0, |t| t.len() as u64);
@@ -823,8 +829,13 @@ mod tests {
     /// `{model}:{service_type}:{modality}` key onto a user-defined flow, so all
     /// four descriptors are facts the dispatcher held.
     fn descriptor() -> RunDescriptor {
-        RunDescriptor::resolved("qwen3-8b", "llm", "text").with_flow("flow-42")
+        RunDescriptor::resolved("qwen3-8b", "llm", "text")
+            .with_flow("flow-42")
+            .with_binding(std::sync::Arc::from(BINDING))
     }
+
+    /// The topics of the definition of "flow-42" that ran.
+    const BINDING: &str = r#"{"inst":["orders"]}"#;
 
     fn provenance(run_id: &str) -> RunProvenance {
         provenance_with(run_id, descriptor())
@@ -978,7 +989,12 @@ mod tests {
             })
             .collect();
         assert_eq!(ours.len(), 1, "{ours:?}");
-        assert_eq!(ours[0].0.subject, "flow-42\u{1f}blk/ner");
+        // Bound to the topics of the definition that ran, not to whatever the
+        // flow reads when somebody looks.
+        assert_eq!(
+            ours[0].0.subject,
+            format!("flow-42\u{1f}blk/ner\u{1f}{BINDING}")
+        );
         let sample = &ours[0].1;
         assert_eq!((sample.calls, sample.errors), (2, 1));
         assert_eq!(sample.dur_hist.total(), 2);

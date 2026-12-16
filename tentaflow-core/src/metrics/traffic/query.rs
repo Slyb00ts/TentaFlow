@@ -78,11 +78,24 @@ pub struct TrafficQuery {
     /// The keys to draw a series of; empty means no series.
     #[serde(default)]
     pub series_keys: Vec<SeriesKey>,
-    /// The rows to answer from. The console of a cluster query chooses them
-    /// once for every node and the shared database (`cluster::run`), so all of
-    /// them cut the range the same way; `None`: chosen by [`plan`].
+    /// How the range is cut. The console of a cluster query chooses it once
+    /// for every node and the shared database (`cluster::run`), so answers
+    /// measured on other clocks and under other retention settings add up
+    /// bucket by bucket; `None`: chosen by [`plan`] from this node's clock.
     #[serde(default)]
-    pub source: Option<TrafficSource>,
+    pub cut: Option<Cut>,
+}
+
+/// How every part of one answer cuts the range: the rows it is read from,
+/// where the buckets end and how wide a chart bucket is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cut {
+    pub source: TrafficSource,
+    /// Where the buckets end, exclusive: `to_ms`, or the end of the minute in
+    /// progress on the console when the answer includes it.
+    pub end_ms: i64,
+    /// The width of a chart bucket, a whole number of rows of `source`.
+    pub bucket_ms: i64,
 }
 
 /// One key of a chart series: exactly this kind and subject.
@@ -134,6 +147,21 @@ pub enum TrafficSource {
     Minutes,
     Hours,
 }
+
+impl TrafficSource {
+    /// The width of one stored row.
+    pub fn step_ms(self) -> i64 {
+        match self {
+            TrafficSource::Minutes => MINUTE_MS,
+            TrafficSource::Hours => HOUR_MS,
+        }
+    }
+}
+
+/// Why two answers do not add up: they were cut another way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("statistics answers cut another way: {0:?} of {1} ms and {2:?} of {3} ms")]
+pub struct CutMismatch(pub TrafficSource, pub i64, pub TrafficSource, pub i64);
 
 /// Counters and histograms of a set of calls. The histograms are the sparse
 /// blobs of `hist` (version 1).
@@ -229,12 +257,18 @@ pub struct TrafficResult {
 }
 
 impl TrafficResult {
-    /// Adds the answer of another node. Both must come from the same query. The
-    /// series stays on this answer's bucket width: when the widths differ the
-    /// other series is folded into this one's buckets (which only works when its
-    /// buckets are not wider, so a console asks every node for the same
-    /// `resolution_ms`).
-    pub fn merge(&mut self, other: TrafficResult) {
+    /// Adds the answer of another node. Both must come from the same query and
+    /// the same [`Cut`]: an answer of other rows or of other buckets is
+    /// refused and this one is left as it was.
+    pub fn merge(&mut self, other: TrafficResult) -> Result<(), CutMismatch> {
+        if other.source != self.source || other.bucket_ms != self.bucket_ms {
+            return Err(CutMismatch(
+                self.source,
+                self.bucket_ms,
+                other.source,
+                other.bucket_ms,
+            ));
+        }
         // What one part does not cover, the whole does not either.
         self.covered_from_ms = match (self.covered_from_ms, other.covered_from_ms) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -280,6 +314,7 @@ impl TrafficResult {
                 totals: acc.finish(),
             })
             .collect();
+        Ok(())
     }
 }
 
@@ -385,8 +420,12 @@ impl Collector {
         bucket_ms: i64,
     ) -> (&mut Acc, Option<&mut Acc>) {
         let node = self.per_node.then(|| node_id.to_string());
-        let wanted =
-            !self.series_keys.is_empty() && self.series_keys.contains(&(kind, subject.to_string()));
+        // A series of a flow or a step is asked by its first two parts: the
+        // rows of every definition that ran under that name join it.
+        let wanted = !self.series_keys.is_empty()
+            && (self.series_keys.contains(&(kind, subject.to_string()))
+                || super::without_binding(kind, subject)
+                    .is_some_and(|bare| self.series_keys.contains(&(kind, bare.to_string()))));
         let point = wanted.then(|| {
             let at = bucket_ms.div_euclid(self.width) * self.width;
             self.series
@@ -439,17 +478,18 @@ impl Collector {
     }
 }
 
-/// How a query is answered, worked out from the query alone, so every node and
-/// the shared database cut a range into the same buckets.
+/// How a query is answered: its [`Cut`] (chosen here when the query carries
+/// none) and what this node's clock and retention make of it.
 pub(super) struct Plan {
     pub source: TrafficSource,
     /// `from_ms` aligned down to the width of one stored row of `source`.
     pub from: i64,
-    /// Where the buckets end: `to_ms`, or the end of the current minute when the
-    /// answer includes the minute still being counted.
+    /// Where the buckets end ([`Cut::end_ms`]).
     pub to: i64,
     /// The width of a chart bucket.
     pub width: i64,
+    /// Whether this node's minute in progress is part of the answer: only
+    /// when it falls into the buckets of the cut.
     pub with_live: bool,
     pub current_minute: i64,
     /// Where the rows of `source` that are kept begin, when the range starts
@@ -457,12 +497,52 @@ pub(super) struct Plan {
     pub covered_from: Option<i64>,
 }
 
-/// Minute rows answer a range up to [`MINUTE_RANGE_MS`] whose start the minute
-/// retention still reaches, hour rows any other; `query.source` overrides the
-/// choice.
+/// Plans `query` on a node whose clock says `now_ms` and that keeps its rows
+/// for `retention`: the cut of the query, or [`cut`] when it carries none.
 pub(super) fn plan(query: &TrafficQuery, retention: Retention, now_ms: i64) -> Plan {
+    let Cut {
+        source,
+        end_ms,
+        bucket_ms,
+    } = query
+        .cut
+        .unwrap_or_else(|| cut(query, retention, now_ms, None));
+    let step = source.step_ms();
+    let kept_for = match source {
+        TrafficSource::Minutes => retention.minute_ms(),
+        TrafficSource::Hours => retention.hour_ms(),
+    };
+    // The retention deletes the rows before `now - kept_for`: the first whole
+    // bucket after that is the oldest one sure to be there.
+    let kept_from = (now_ms - kept_for + step - 1).div_euclid(step) * step;
+    let covered_from = (query.from_ms < kept_from).then_some(kept_from);
+    let from = query.from_ms.div_euclid(step) * step;
+    let current_minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
+    Plan {
+        source,
+        from,
+        to: end_ms,
+        width: bucket_ms.max(step),
+        with_live: current_minute >= from && current_minute < end_ms,
+        current_minute,
+        covered_from,
+    }
+}
+
+/// How a node whose clock says `now_ms` and that keeps its rows for
+/// `retention` cuts `query`: minute rows for a range up to
+/// [`MINUTE_RANGE_MS`] whose start the minute retention still reaches, hour
+/// rows for any other (`source` forces them); the buckets end with the minute
+/// in progress when the range reaches it, and the chart bucket is as narrow as
+/// [`series_width`] allows.
+pub(super) fn cut(
+    query: &TrafficQuery,
+    retention: Retention,
+    now_ms: i64,
+    source: Option<TrafficSource>,
+) -> Cut {
     let minute_limit = MINUTE_RANGE_MS.min(retention.minute_ms());
-    let source = query.source.unwrap_or(
+    let source = source.unwrap_or(
         if query.to_ms - query.from_ms <= minute_limit
             && query.from_ms >= now_ms - retention.minute_ms()
         {
@@ -471,30 +551,19 @@ pub(super) fn plan(query: &TrafficQuery, retention: Retention, now_ms: i64) -> P
             TrafficSource::Hours
         },
     );
-    let (step, kept_for) = match source {
-        TrafficSource::Minutes => (MINUTE_MS, retention.minute_ms()),
-        TrafficSource::Hours => (HOUR_MS, retention.hour_ms()),
-    };
-    // The retention deletes the rows before `now - kept_for`: the first whole
-    // bucket after that is the oldest one sure to be there.
-    let kept_from = (now_ms - kept_for + step - 1).div_euclid(step) * step;
-    let covered_from = (query.from_ms < kept_from).then_some(kept_from);
+    let step = source.step_ms();
     let from = query.from_ms.div_euclid(step) * step;
     let current_minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
     let with_live = query.to_ms >= now_ms - MINUTE_MS && current_minute >= from;
-    let to = if with_live {
+    let end_ms = if with_live {
         query.to_ms.max(current_minute + MINUTE_MS)
     } else {
         query.to_ms
     };
-    Plan {
+    Cut {
         source,
-        from,
-        to,
-        width: series_width(from, to, step, query.resolution_ms),
-        with_live,
-        current_minute,
-        covered_from,
+        end_ms,
+        bucket_ms: series_width(from, end_ms, step, query.resolution_ms),
     }
 }
 
@@ -536,7 +605,7 @@ mod tests {
             resolution_ms: None,
             per_node: false,
             series_keys: Vec::new(),
-            source: None,
+            cut: None,
         }
     }
 
@@ -572,9 +641,96 @@ mod tests {
         assert!(kept_from < now - 90 * 24 * HOUR_MS + HOUR_MS);
 
         let mut forced = question(week_ago, week_ago + HOUR_MS);
-        forced.source = Some(TrafficSource::Minutes);
+        forced.cut = Some(cut(&forced, RETENTION, now, Some(TrafficSource::Minutes)));
         let forced = plan(&forced, RETENTION, now);
         assert_eq!(forced.source, TrafficSource::Minutes);
         assert!(forced.covered_from.is_some(), "the minutes are gone there");
+    }
+
+    /// From 06:01 to 12:00:59 the console counts the minute in progress up
+    /// to 12:01: 360 minute buckets. A node asked at 12:01:01 would count its
+    /// own minute in progress up to 12:02 and pick buckets of two minutes;
+    /// with the cut of the console it answers on the same buckets, and its
+    /// minute in progress, past the end of them, is not part of the answer.
+    #[test]
+    fn a_node_on_another_clock_answers_on_the_buckets_of_the_console() {
+        let day = 20_000 * 24 * HOUR_MS;
+        let (from, to) = (day + 6 * HOUR_MS + MINUTE_MS, day + 12 * HOUR_MS + 59_000);
+        let console_now = to;
+        let node_now = day + 12 * HOUR_MS + MINUTE_MS + 1_000;
+        let mut asked = question(from, to);
+        let chosen = cut(&asked, RETENTION, console_now, None);
+        assert_eq!(
+            chosen,
+            Cut {
+                source: TrafficSource::Minutes,
+                end_ms: day + 12 * HOUR_MS + MINUTE_MS,
+                bucket_ms: MINUTE_MS,
+            }
+        );
+        let own = plan(&asked, RETENTION, node_now);
+        assert_eq!(own.width, 2 * MINUTE_MS, "the node alone cuts another way");
+
+        asked.cut = Some(chosen);
+        let on_node = plan(&asked, RETENTION, node_now);
+        assert_eq!(
+            (on_node.source, on_node.to, on_node.width),
+            (TrafficSource::Minutes, chosen.end_ms, MINUTE_MS)
+        );
+        assert!(!on_node.with_live, "12:01 is past the last bucket");
+        let on_console = plan(&asked, RETENTION, console_now);
+        assert!(on_console.with_live);
+        assert_eq!(on_console.to, on_node.to);
+    }
+
+    fn answer(source: TrafficSource, bucket_ms: i64, at: i64, calls: u64) -> TrafficResult {
+        let totals = Totals {
+            calls,
+            ..Totals::default()
+        };
+        TrafficResult {
+            from_ms: 0,
+            to_ms: 10 * MINUTE_MS,
+            source,
+            bucket_ms,
+            nodes: vec![format!("node-{calls}")],
+            rows: vec![TrafficRow {
+                kind: TrafficKind::Publish,
+                subject: vec!["orders".to_string()],
+                node_id: None,
+                totals: totals.clone(),
+            }],
+            series: vec![TrafficPoint {
+                t_ms: at,
+                kind: TrafficKind::Publish,
+                subject: vec!["orders".to_string()],
+                node_id: None,
+                totals,
+            }],
+            covered_from_ms: None,
+        }
+    }
+
+    /// Answers of other buckets or other rows do not add up: a merge refuses
+    /// them and leaves the total as it was.
+    #[test]
+    fn answers_cut_another_way_are_not_merged() {
+        let mut total = answer(TrafficSource::Minutes, MINUTE_MS, 2 * MINUTE_MS, 3);
+        let wider = answer(TrafficSource::Minutes, 2 * MINUTE_MS, 2 * MINUTE_MS, 4);
+        assert!(total.merge(wider).is_err());
+        let hours = answer(TrafficSource::Hours, MINUTE_MS, 2 * MINUTE_MS, 4);
+        assert!(total.merge(hours).is_err());
+        assert_eq!(total.rows[0].totals.calls, 3);
+        assert_eq!(total.nodes, ["node-3"]);
+
+        let same = answer(TrafficSource::Minutes, MINUTE_MS, 3 * MINUTE_MS, 4);
+        total.merge(same).unwrap();
+        assert_eq!(total.rows[0].totals.calls, 7);
+        let points: Vec<(i64, u64)> = total
+            .series
+            .iter()
+            .map(|p| (p.t_ms, p.totals.calls))
+            .collect();
+        assert_eq!(points, [(2 * MINUTE_MS, 3), (3 * MINUTE_MS, 4)]);
     }
 }

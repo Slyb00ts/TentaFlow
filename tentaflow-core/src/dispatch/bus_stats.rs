@@ -16,9 +16,14 @@
 //   publish, consume, fetch   the topic of the subject (a `tf-*` group is never
 //                             shown, as in the group list)
 //   flow, step                every `bus_consume`/`bus_publish` node of the
-//                             flow names a topic of this instance the caller
-//                             may read; a flow with none, or unknown, only for
-//                             an org admin who may read every topic
+//                             definition that ran (the binding, the third
+//                             part of the subject) names a topic of this
+//                             instance the caller may read; one with none, or
+//                             counted before runs were bound, only for an org
+//                             admin who may read every topic. Rows of one flow
+//                             (or step) counted under several definitions are
+//                             shown as one, of the definitions the caller may
+//                             see
 //   bridge_out, bridge_in     the topic the route had when the traffic was
 //                             counted (the third part of the subject); a row
 //                             without it only for an org admin who may read
@@ -58,7 +63,7 @@ use crate::dispatch::subscription::{
 };
 use crate::dispatch::{HandlerContext, SessionAuthKind};
 use crate::metrics::traffic::cluster::{ClusterAnswer, ClusterQuery, HistorySource, NodeMissing};
-use crate::metrics::traffic::query::{SeriesKey, Totals, TrafficRow, MAX_POINTS};
+use crate::metrics::traffic::query::{SeriesKey, Totals, TrafficPoint, TrafficRow, MAX_POINTS};
 use crate::metrics::traffic::recorder::OTHER_SUBJECT;
 use crate::metrics::traffic::settings::SettingsError;
 use crate::metrics::traffic::{
@@ -109,8 +114,6 @@ struct FlowInfo {
     name: String,
     /// Node id → label, for the step rows.
     steps: HashMap<String, String>,
-    /// `(instance, topic)` of every bus node of the flow.
-    refs: Vec<(String, String)>,
 }
 
 struct BridgeInfo {
@@ -126,11 +129,12 @@ struct Catalog {
     bridges: HashMap<String, BridgeInfo>,
 }
 
+/// The name and the step labels of a flow as it is now: what its rows are
+/// called, never who may see them (that is the binding the rows carry).
 fn flow_info(flow: &crate::db::models::DbFlow) -> FlowInfo {
     let mut info = FlowInfo {
         name: flow.name.clone(),
         steps: HashMap::new(),
-        refs: Vec::new(),
     };
     let Ok(definition) =
         serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&flow.flow_json)
@@ -145,19 +149,6 @@ fn flow_info(flow: &crate::db::models::DbFlow) -> FlowInfo {
             .filter(|l| !l.is_empty())
             .unwrap_or(&node.node_type)
             .to_string();
-        if node.node_type == crate::flow_engine::node_adapters::bus_consume::NODE_TYPE
-            || node.node_type == crate::flow_engine::node_adapters::bus_publish::NODE_TYPE
-        {
-            let text = |key: &str| {
-                node.config
-                    .get(key)
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            info.refs.push((text("instance_id"), text("topic")));
-        }
         info.steps.insert(node.id, label);
     }
     info
@@ -246,14 +237,17 @@ impl Access {
         self.readable.contains(name) || (!self.existing.contains(name) && self.sees_everything())
     }
 
-    /// Flows belong to the organization, not to an instance: one is shown only
-    /// when every bus node of it names a topic of THIS instance the caller may
-    /// read. One with no bus node, one whose definition is unknown or
-    /// unreadable, only to a caller who sees everything; how many topics of
-    /// this instance the caller reads says nothing about other instances.
-    fn flow(&self, catalog: &Catalog, flow_id: &str) -> bool {
-        match catalog.flows.get(flow_id) {
-            Some(flow) if !flow.refs.is_empty() => flow.refs.iter().all(|(instance, topic)| {
+    /// Flows belong to the organization, not to an instance: a measurement of
+    /// one is shown only when every bus node of the definition that ran (its
+    /// `binding`, `metrics::traffic::flow_binding`) names a topic of THIS
+    /// instance the caller may read - whatever the flow reads now, and whether
+    /// or not it still exists. One with no bus node, or without a binding (a
+    /// row counted before runs were bound, a flow whose topics did not fit),
+    /// only to a caller who sees everything; how many topics of this instance
+    /// the caller reads says nothing about other instances.
+    fn flow(&self, catalog: &Catalog, binding: Option<&str>) -> bool {
+        match binding.and_then(crate::metrics::traffic::binding_refs) {
+            Some(refs) if !refs.is_empty() => refs.iter().all(|(instance, topic)| {
                 *instance == catalog.instance_id && self.readable.contains(topic)
             }),
             _ => self.sees_everything(),
@@ -272,7 +266,9 @@ impl Access {
             TrafficKind::Consume | TrafficKind::Fetch => {
                 !subject.get(1).is_some_and(|group| is_hidden_group(group)) && self.topic(first)
             }
-            TrafficKind::Flow | TrafficKind::Step => self.flow(catalog, first),
+            TrafficKind::Flow | TrafficKind::Step => {
+                self.flow(catalog, subject.get(2).map(String::as_str))
+            }
             // (bridge, route, topic): the topic the route had when the traffic
             // was counted, not the one it has now. A row counted before the
             // topic was part of the key cannot tell which it was.
@@ -557,7 +553,7 @@ impl Scope {
             } else {
                 Vec::new()
             },
-            source: None,
+            cut: None,
         }
     }
 
@@ -568,7 +564,7 @@ impl Scope {
 }
 
 /// The keys of the rows with the most calls, the nodes added up.
-fn top_series(rows: &[&TrafficRow]) -> Vec<SeriesKey> {
+fn top_series(rows: &[TrafficRow]) -> Vec<SeriesKey> {
     let mut calls: BTreeMap<(TrafficKind, &[String]), u64> = BTreeMap::new();
     for row in rows {
         *calls.entry((row.kind, &row.subject)).or_default() += row.totals.calls;
@@ -584,23 +580,88 @@ fn top_series(rows: &[&TrafficRow]) -> Vec<SeriesKey> {
         .collect()
 }
 
-fn visible_rows<'a>(
-    answer: &'a ClusterAnswer,
-    catalog: &'a Catalog,
-    access: &'a Access,
-) -> impl Iterator<Item = &'a TrafficRow> {
-    answer
+/// The subject a row is shown under: a flow or a step by its first two
+/// parts, without the binding of the definition that ran.
+fn shown_subject(kind: TrafficKind, subject: &[String]) -> Vec<String> {
+    match kind {
+        TrafficKind::Flow | TrafficKind::Step if subject.len() > 2 => subject[..2].to_vec(),
+        _ => subject.to_vec(),
+    }
+}
+
+/// The rows of `answer` the caller may see, each under [`shown_subject`]: the
+/// rows of one flow (or step) counted under several definitions add up to one,
+/// of the definitions the caller may see.
+fn visible_rows(answer: &ClusterAnswer, catalog: &Catalog, access: &Access) -> Vec<TrafficRow> {
+    let mut rows: BTreeMap<(TrafficKind, Vec<String>, Option<String>), Totals> = BTreeMap::new();
+    for row in answer
         .traffic
         .iter()
         .flat_map(|t| &t.rows)
-        .filter(move |row| access.row(catalog, row.kind, &row.subject))
+        .filter(|row| access.row(catalog, row.kind, &row.subject))
+    {
+        let key = (
+            row.kind,
+            shown_subject(row.kind, &row.subject),
+            row.node_id.clone(),
+        );
+        match rows.get_mut(&key) {
+            Some(totals) => totals.merge(&row.totals),
+            None => {
+                rows.insert(key, row.totals.clone());
+            }
+        }
+    }
+    rows.into_iter()
+        .map(|((kind, subject, node_id), totals)| TrafficRow {
+            kind,
+            subject,
+            node_id,
+            totals,
+        })
+        .collect()
+}
+
+/// The series points of `answer` the caller may see, as [`visible_rows`].
+fn visible_points(answer: &ClusterAnswer, catalog: &Catalog, access: &Access) -> Vec<TrafficPoint> {
+    type Key = (i64, TrafficKind, Vec<String>, Option<String>);
+    let mut points: BTreeMap<Key, Totals> = BTreeMap::new();
+    for point in answer
+        .traffic
+        .iter()
+        .flat_map(|t| &t.series)
+        .filter(|point| access.row(catalog, point.kind, &point.subject))
+    {
+        let key = (
+            point.t_ms,
+            point.kind,
+            shown_subject(point.kind, &point.subject),
+            point.node_id.clone(),
+        );
+        match points.get_mut(&key) {
+            Some(totals) => totals.merge(&point.totals),
+            None => {
+                points.insert(key, point.totals.clone());
+            }
+        }
+    }
+    points
+        .into_iter()
+        .map(|((t_ms, kind, subject, node_id), totals)| TrafficPoint {
+            t_ms,
+            kind,
+            subject,
+            node_id,
+            totals,
+        })
+        .collect()
 }
 
 async fn cluster_answer(
     g: &Gate,
     db: &DbPool,
     query: TrafficQuery,
-    rate_topics: Vec<String>,
+    cancel: CancellationToken,
 ) -> Result<ClusterAnswer, &'static str> {
     g.svc
         .stats_cluster_query(
@@ -608,10 +669,11 @@ async fn cluster_answer(
             ClusterQuery {
                 org_id: g.org_id.clone(),
                 traffic: Some(query),
-                rate_topics,
+                rate_topics: Vec::new(),
                 bridges: false,
                 ship: true,
                 peer_timeout: None,
+                cancel,
             },
         )
         .await
@@ -739,13 +801,11 @@ fn answer_wire(
     (from_ms, to_ms): (i64, i64),
 ) -> BusStatsAnswerWire {
     let rows = visible_rows(answer, catalog, access)
+        .iter()
         .map(|row| row_wire(catalog, row))
         .collect();
-    let series: Vec<StatsPointWire> = series_from
-        .traffic
-        .iter()
-        .flat_map(|t| &t.series)
-        .filter(|point| access.row(catalog, point.kind, &point.subject))
+    let series: Vec<StatsPointWire> = visible_points(series_from, catalog, access)
+        .into_iter()
         // A live range ends in the minute being counted, so it may straddle one
         // bucket more than a chart draws.
         .take((MAX_POINTS as usize + 1) * MAX_SERIES * scope_nodes(answer))
@@ -884,6 +944,22 @@ async fn caller_view(
     .await
 }
 
+/// The question of the series `picked` from the rows of `ranked`: cut as the
+/// rows were (the same rows, buckets and end, whatever the clock says by
+/// now), so the series add up with the rows. `None` when nothing was picked.
+fn series_question(
+    mut query: TrafficQuery,
+    ranked: &ClusterAnswer,
+    picked: Vec<SeriesKey>,
+) -> Option<TrafficQuery> {
+    if picked.is_empty() {
+        return None;
+    }
+    query.series_keys = picked;
+    query.cut = ranked.cut;
+    Some(query)
+}
+
 pub(super) async fn stats_query_v1(
     ctx: &HandlerContext,
     instance_id: &str,
@@ -897,18 +973,19 @@ pub(super) async fn stats_query_v1(
     }
     let scope = parse_scope(&scope, g.svc.instance_id())?;
     let (catalog, access) = caller_view(ctx, &g).await?;
-    let mut query = scope.query(&g.org_id, from_ms, to_ms);
-    let Ok(mut answer) = cluster_answer(&g, &ctx.state.db, query.clone(), Vec::new()).await else {
+    let query = scope.query(&g.org_id, from_ms, to_ms);
+    let Ok(mut answer) =
+        cluster_answer(&g, &ctx.state.db, query.clone(), CancellationToken::new()).await
+    else {
         return Ok(BusPayload::StatsQueryResponse {
             answer: unknown_membership(&access, (from_ms, to_ms)),
         });
     };
     let mut series_answer = None;
     if scope.wants_top_series() {
-        let rows: Vec<&TrafficRow> = visible_rows(&answer, &catalog, &access).collect();
-        query.series_keys = top_series(&rows);
-        if !query.series_keys.is_empty() {
-            let second = cluster_answer(&g, &ctx.state.db, query, Vec::new()).await;
+        let picked = top_series(&visible_rows(&answer, &catalog, &access));
+        if let Some(query) = series_question(query, &answer, picked) {
+            let second = cluster_answer(&g, &ctx.state.db, query, CancellationToken::new()).await;
             series_answer = second_round(&mut answer, second);
         }
     }
@@ -1110,6 +1187,7 @@ async fn settings_answer(
         bridges: false,
         ship: true,
         peer_timeout: None,
+        cancel: CancellationToken::new(),
     };
     let Ok(answer) = g.svc.stats_cluster_query(ctx.state.db.clone(), asked).await else {
         view.nodes_missing = vec![StatsNodeWire {
@@ -1249,23 +1327,35 @@ struct Wanted {
     live: Option<BusStatsLiveWire>,
 }
 
-/// One round of the hub: everything its watchers need, not yet filtered.
-struct Frame {
+/// The overview as the hub last made it: everything its watchers need of it,
+/// not yet filtered.
+struct OverviewFrame {
     at_ms: i64,
     catalog: Arc<Catalog>,
-    overview: Option<Arc<Overview>>,
+    overview: Arc<Overview>,
     cache: Arc<parking_lot::Mutex<OverviewCache>>,
     /// Nodes that gave no publish rates.
     rates_missing: Vec<NodeMissing>,
-    live: HashMap<BusStatsLiveWire, Arc<LiveAnswer>>,
     labels: HashMap<String, String>,
 }
 
-struct LiveAnswer {
+/// The last answer of one live question, not yet filtered.
+struct LiveFrame {
+    at_ms: i64,
+    catalog: Arc<Catalog>,
     scope: Scope,
     range: (i64, i64),
     /// `None` when the membership of the instance cannot be read.
     answer: Option<ClusterAnswer>,
+    labels: HashMap<String, String>,
+}
+
+/// What a hub has to give: the newest overview and the newest answer of every
+/// live question, each made on its own schedule.
+#[derive(Default, Clone)]
+struct Published {
+    overview: Option<Arc<OverviewFrame>>,
+    live: HashMap<BusStatsLiveWire, Arc<LiveFrame>>,
 }
 
 /// The most different live questions (window and scope) one hub answers in a
@@ -1326,9 +1416,9 @@ impl Watchers {
 /// The one producer of an (organization, instance) while somebody watches it.
 struct Hub {
     watchers: parking_lot::Mutex<Watchers>,
-    frames: watch::Sender<Option<Arc<Frame>>>,
+    published: watch::Sender<Published>,
     changed: Notify,
-    /// Cancelled when the last watcher leaves: a round under way stops there.
+    /// Cancelled when the last watcher leaves: what is being made stops there.
     deserted: CancellationToken,
     /// Cancelled when the hub ends on its own (the instance stopped): the
     /// stream of every watcher ends with it.
@@ -1339,7 +1429,7 @@ impl Hub {
     fn new() -> Self {
         Self {
             watchers: Default::default(),
-            frames: watch::Sender::new(None),
+            published: watch::Sender::new(Published::default()),
             changed: Notify::new(),
             deserted: CancellationToken::new(),
             ended: CancellationToken::new(),
@@ -1432,13 +1522,14 @@ fn join(
     drop(registry);
     match started {
         Some(hub) => {
-            tokio::spawn(run_hub(
-                hub,
-                key.clone(),
-                ctx.clone(),
-                db.clone(),
-                g.clone(),
-            ));
+            let source = Arc::new(LiveSource {
+                key: key.clone(),
+                ctx: ctx.clone(),
+                db: db.clone(),
+                g: parking_lot::Mutex::new(g.clone()),
+                catalog: Default::default(),
+            });
+            tokio::spawn(run_hub(hub, key.clone(), source));
         }
         None => hub.changed.notify_one(),
     }
@@ -1454,24 +1545,32 @@ pub(super) fn watchers_of(org_id: &str, instance_id: &str) -> usize {
         .map_or(0, |hub| hub.watchers.lock().wanted.len())
 }
 
-/// What the watchers want of the next round.
+/// What the watchers want: each part at the shortest interval of the watchers
+/// that want it.
 struct Demand {
-    interval: Duration,
-    overview: bool,
-    /// Every distinct live question with the series its watchers picked.
-    live: HashMap<BusStatsLiveWire, Vec<SeriesKey>>,
+    overview: Option<Duration>,
+    /// Every distinct live question, with its interval and the series its
+    /// watchers picked.
+    live: HashMap<BusStatsLiveWire, (Duration, Vec<SeriesKey>)>,
 }
 
 impl Hub {
+    /// `None` when nobody watches.
     fn demand(&self) -> Option<Demand> {
         let watchers = self.watchers.lock();
-        let interval = watchers.wanted.values().map(|w| w.interval_ms).min()?;
-        let mut live: HashMap<BusStatsLiveWire, Vec<SeriesKey>> = HashMap::new();
+        if watchers.wanted.is_empty() {
+            return None;
+        }
+        let every = |w: &Wanted| Duration::from_millis(u64::from(w.interval_ms));
+        let mut live: HashMap<BusStatsLiveWire, (Duration, Vec<SeriesKey>)> = HashMap::new();
         for (id, wanted) in &watchers.wanted {
             let Some(question) = &wanted.live else {
                 continue;
             };
-            let keys = live.entry(question.clone()).or_default();
+            let (interval, keys) = live
+                .entry(question.clone())
+                .or_insert_with(|| (every(wanted), Vec::new()));
+            *interval = (*interval).min(every(wanted));
             if let Some((asked, picked)) = watchers.series.get(id) {
                 if asked == question {
                     for key in picked {
@@ -1483,8 +1582,12 @@ impl Hub {
             }
         }
         Some(Demand {
-            interval: Duration::from_millis(u64::from(interval)),
-            overview: watchers.wanted.values().any(|w| w.overview),
+            overview: watchers
+                .wanted
+                .values()
+                .filter(|w| w.overview)
+                .map(every)
+                .min(),
             live,
         })
     }
@@ -1495,6 +1598,7 @@ async fn cluster_rates(
     g: &Gate,
     db: &DbPool,
     topics: &[String],
+    cancel: &CancellationToken,
 ) -> (Option<HashMap<String, (u64, u64)>>, Vec<NodeMissing>) {
     use crate::metrics::traffic::cluster::MAX_RATE_TOPICS;
     let mut rates = HashMap::new();
@@ -1511,6 +1615,7 @@ async fn cluster_rates(
                     bridges: false,
                     ship: false,
                     peer_timeout: None,
+                    cancel: cancel.clone(),
                 },
             )
             .await;
@@ -1533,84 +1638,220 @@ async fn cluster_rates(
     (Some(rates), missing)
 }
 
-async fn round(
-    ctx: &HandlerContext,
-    db: &DbPool,
-    g: &Gate,
-    demand: &Demand,
-) -> Result<Frame, ProtocolError> {
-    let (load_db, load_g, overview) = (db.clone(), g.clone(), demand.overview);
-    let (catalog, overview) = run_blocking(move || {
-        let catalog = Catalog::load(&load_db, load_g.svc.instance_id(), &load_g.org_id)?;
-        let overview = overview
-            .then(|| Overview::load(&load_g.svc, &load_db, &load_g.org_id, None))
-            .transpose()?;
-        Ok((catalog, overview))
-    })
-    .await?;
-    let at_ms = bus::now_ms();
-    // The rates of the overview and the live questions are asked together, a
-    // few at a time: a node that does not answer delays the round once, not
-    // once per question.
-    let rates = async move {
-        match overview {
-            Some(mut overview) => {
-                let topics: Vec<String> = overview.topics.iter().map(|t| t.name.clone()).collect();
-                let (rates, missing) = cluster_rates(g, db, &topics).await;
-                overview.rates = rates;
-                (Some(Arc::new(overview)), missing)
+/// Where a hub takes what it publishes from: the instance, its database and
+/// its nodes in production, a stand-in in a test.
+#[async_trait::async_trait]
+trait HubSource: Send + Sync {
+    fn org_id(&self) -> String;
+    fn instance_id(&self) -> String;
+    /// Whether the instance runs on this node now (it may have been restarted
+    /// since the hub began).
+    fn running(&self) -> bool;
+    async fn catalog(&self) -> Result<Arc<Catalog>, ProtocolError>;
+    /// The inputs of the overview with the publish rates of the cluster, and
+    /// the nodes that gave none.
+    async fn overview(
+        &self,
+        cancel: CancellationToken,
+    ) -> Result<(Overview, Vec<NodeMissing>), ProtocolError>;
+    /// The answer of the cluster to `query`; `None` when the membership of
+    /// the instance cannot be read.
+    async fn live(&self, query: TrafficQuery, cancel: CancellationToken) -> Option<ClusterAnswer>;
+    fn labels(&self, node_ids: &[String]) -> HashMap<String, String>;
+}
+
+/// The source of a hub in production. `g` and `ctx` are the first watcher's:
+/// they only name the organization and the instance here, what a watcher may
+/// see is decided in its own task.
+struct LiveSource {
+    key: HubKey,
+    ctx: HandlerContext,
+    db: DbPool,
+    g: parking_lot::Mutex<Gate>,
+    /// Read at most once per [`MIN_GAP`] for every part of the hub.
+    catalog: tokio::sync::Mutex<Option<(tokio::time::Instant, Arc<Catalog>)>>,
+}
+
+impl LiveSource {
+    fn gate(&self) -> Gate {
+        self.g.lock().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl HubSource for LiveSource {
+    fn org_id(&self) -> String {
+        self.key.0.clone()
+    }
+
+    fn instance_id(&self) -> String {
+        self.key.1.clone()
+    }
+
+    fn running(&self) -> bool {
+        let mut g = self.g.lock();
+        match running(&self.key, &g.instance) {
+            Some(svc) => {
+                g.svc = svc;
+                true
             }
-            None => (None, Vec::new()),
+            None => false,
         }
-    };
-    // Owned pairs: a stream over borrowed ones is not `Send` for every
-    // lifetime, which the spawned hub needs.
-    let asked: Vec<_> = demand
-        .live
-        .iter()
-        .map(|(question, picked)| (question.clone(), picked.clone()))
-        .collect();
-    let questions = futures::stream::iter(asked)
-        .map(|(question, picked)| async move {
-            // Validated when the watcher joined.
-            let scope = parse_scope(&question.scope, g.svc.instance_id()).ok()?;
-            let range = (at_ms - question.window_ms, at_ms);
-            let mut query = scope.query(&g.org_id, range.0, range.1);
-            if scope.wants_top_series() {
-                query.series_keys = picked;
+    }
+
+    async fn catalog(&self) -> Result<Arc<Catalog>, ProtocolError> {
+        let mut held = self.catalog.lock().await;
+        if let Some((at, catalog)) = held.as_ref() {
+            if at.elapsed() < MIN_GAP {
+                return Ok(catalog.clone());
             }
-            let answer = cluster_answer(g, db, query, Vec::new()).await.ok();
-            Some((
-                question,
-                Arc::new(LiveAnswer {
+        }
+        let (db, g) = (self.db.clone(), self.gate());
+        let catalog = Arc::new(
+            run_blocking(move || Catalog::load(&db, g.svc.instance_id(), &g.org_id)).await?,
+        );
+        *held = Some((tokio::time::Instant::now(), catalog.clone()));
+        Ok(catalog)
+    }
+
+    async fn overview(
+        &self,
+        cancel: CancellationToken,
+    ) -> Result<(Overview, Vec<NodeMissing>), ProtocolError> {
+        let (db, g) = (self.db.clone(), self.gate());
+        let (load_db, load_g) = (db.clone(), g.clone());
+        let mut overview =
+            run_blocking(move || Overview::load(&load_g.svc, &load_db, &load_g.org_id, None))
+                .await?;
+        let topics: Vec<String> = overview.topics.iter().map(|t| t.name.clone()).collect();
+        let (rates, missing) = cluster_rates(&g, &db, &topics, &cancel).await;
+        overview.rates = rates;
+        Ok((overview, missing))
+    }
+
+    async fn live(&self, query: TrafficQuery, cancel: CancellationToken) -> Option<ClusterAnswer> {
+        cluster_answer(&self.gate(), &self.db, query, cancel)
+            .await
+            .ok()
+    }
+
+    fn labels(&self, node_ids: &[String]) -> HashMap<String, String> {
+        node_labels(&self.ctx.state, node_ids)
+    }
+}
+
+/// One thing a hub makes on its own schedule.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Part {
+    Overview,
+    Live(BusStatsLiveWire),
+}
+
+/// What one making of a part gave.
+enum Made {
+    Overview(Arc<OverviewFrame>),
+    Live(Arc<LiveFrame>),
+}
+
+/// The schedule of one part.
+struct Slot {
+    interval: Duration,
+    /// When a watcher first wanted it: a part never made is due from then, so
+    /// it goes before a part made already that is due again later.
+    wanted_since: tokio::time::Instant,
+    /// When it was last started.
+    started: Option<tokio::time::Instant>,
+    /// The making under way: its number and what cancels it.
+    running: Option<(u64, CancellationToken)>,
+}
+
+impl Slot {
+    /// When it is to be made next; `None` while it is being made.
+    fn due(&self) -> Option<tokio::time::Instant> {
+        if self.running.is_some() {
+            return None;
+        }
+        Some(
+            self.started
+                .map_or(self.wanted_since, |at| at + self.interval),
+        )
+    }
+}
+
+/// Makes `part` once; `None` when it failed or was cancelled. A cancel stops
+/// it at once: the questions under way are told through the same token.
+async fn make(
+    source: Arc<dyn HubSource>,
+    part: Part,
+    picked: Vec<SeriesKey>,
+    cancel: CancellationToken,
+) -> Option<Made> {
+    let token = cancel.clone();
+    let work = async move {
+        let catalog = match source.catalog().await {
+            Ok(catalog) => catalog,
+            Err(e) => {
+                tracing::warn!(error = %e.message, "bus statistics stream: the catalog could not be read");
+                return None;
+            }
+        };
+        let at_ms = bus::now_ms();
+        match part {
+            Part::Overview => {
+                let (overview, rates_missing) = match source.overview(token).await {
+                    Ok(read) => read,
+                    Err(e) => {
+                        tracing::warn!(error = %e.message, "bus statistics stream: the overview could not be read");
+                        return None;
+                    }
+                };
+                let ids: Vec<String> = rates_missing
+                    .iter()
+                    .map(|m| m.node_id.clone())
+                    .filter(|id| !id.is_empty())
+                    .collect();
+                Some(Made::Overview(Arc::new(OverviewFrame {
+                    at_ms,
+                    catalog,
+                    overview: Arc::new(overview),
+                    cache: Default::default(),
+                    labels: source.labels(&ids),
+                    rates_missing,
+                })))
+            }
+            Part::Live(question) => {
+                // Validated when the watcher joined.
+                let scope = parse_scope(&question.scope, &source.instance_id()).ok()?;
+                let range = (at_ms - question.window_ms, at_ms);
+                let mut query = scope.query(&source.org_id(), range.0, range.1);
+                if scope.wants_top_series() {
+                    query.series_keys = picked;
+                }
+                let answer = source.live(query, token).await;
+                let mut ids: HashSet<String> = HashSet::new();
+                if let Some(answer) = &answer {
+                    ids.extend(answer.nodes_answered.iter().cloned());
+                    ids.extend(answer.nodes_missing.iter().map(|m| m.node_id.clone()));
+                }
+                let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+                Some(Made::Live(Arc::new(LiveFrame {
+                    at_ms,
+                    catalog,
                     scope,
                     range,
                     answer,
-                }),
-            ))
-        })
-        .buffer_unordered(LIVE_CONCURRENCY)
-        .filter_map(futures::future::ready)
-        .collect::<HashMap<_, _>>();
-    let ((overview, rates_missing), live) = tokio::join!(rates, questions);
-    let mut ids: HashSet<String> = rates_missing.iter().map(|m| m.node_id.clone()).collect();
-    for answer in live.values().filter_map(|l| l.answer.as_ref()) {
-        ids.extend(answer.nodes_answered.iter().cloned());
-        ids.extend(answer.nodes_missing.iter().map(|m| m.node_id.clone()));
+                    labels: source.labels(&ids),
+                })))
+            }
+        }
+    };
+    tokio::select! {
+        made = work => made,
+        _ = cancel.cancelled() => None,
     }
-    let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
-    Ok(Frame {
-        at_ms,
-        catalog: Arc::new(catalog),
-        overview,
-        cache: Default::default(),
-        rates_missing,
-        live,
-        labels: node_labels(&ctx.state, &ids),
-    })
 }
 
-/// The shortest time between two rounds, also when a new watcher wakes the hub.
+/// The shortest time between two makings of one part.
 const MIN_GAP: Duration = Duration::from_millis(MIN_INTERVAL_MS as u64);
 
 /// How long the hub waits for its instance to come back (a restart) before it
@@ -1639,98 +1880,204 @@ pub(super) fn pretend_gone() -> &'static parking_lot::Mutex<HashSet<(String, Str
     GONE.get_or_init(Default::default)
 }
 
-/// Produces a round per interval until the last watcher leaves, or until the
-/// instance has been gone for [`INSTANCE_GRACE`]. `g` and `ctx` are the first
-/// watcher's: they only name the organization and the instance here, what a
-/// watcher may see is decided in its own task.
-async fn run_hub(hub: Arc<Hub>, key: HubKey, ctx: HandlerContext, db: DbPool, g: Gate) {
+/// Makes what the watchers want until the last of them leaves, or until the
+/// instance has been gone for [`INSTANCE_GRACE`]. Each part - the overview,
+/// every distinct live question - is made at the shortest interval of the
+/// watchers that want it and published as soon as it is made: the overview
+/// never waits for a live question, one slow question never holds up another,
+/// and a part nobody wants any more is cancelled where it stands. The live
+/// questions due are started earliest deadline first, at most
+/// [`LIVE_CONCURRENCY`] at a time.
+async fn run_hub(hub: Arc<Hub>, key: HubKey, source: Arc<dyn HubSource>) {
+    use futures::stream::FuturesUnordered;
+    let mut slots: HashMap<Part, Slot> = HashMap::new();
+    let mut making = FuturesUnordered::new();
+    let mut made_count = 0u64;
     let mut gone_since: Option<tokio::time::Instant> = None;
-    while let Some(demand) = hub.demand() {
-        let started = tokio::time::Instant::now();
-        let mut g = g.clone();
-        // The instance may have been restarted since the hub began.
-        match running(&key, &g.instance) {
-            Some(svc) => {
-                gone_since = None;
-                g.svc = svc;
+    let stop_all = |slots: &HashMap<Part, Slot>| {
+        for (_, cancel) in slots.values().filter_map(|slot| slot.running.as_ref()) {
+            cancel.cancel();
+        }
+    };
+    loop {
+        let Some(demand) = hub.demand() else {
+            stop_all(&slots);
+            return;
+        };
+        let now = tokio::time::Instant::now();
+        if source.running() {
+            gone_since = None;
+        } else {
+            if now - *gone_since.get_or_insert(now) >= INSTANCE_GRACE {
+                stop_all(&slots);
+                hub.end(&key);
+                return;
             }
-            None => {
-                if started - *gone_since.get_or_insert(started) >= INSTANCE_GRACE {
-                    hub.end(&key);
+            tokio::select! {
+                _ = tokio::time::sleep(MIN_GAP) => {}
+                _ = hub.deserted.cancelled() => {
+                    stop_all(&slots);
                     return;
                 }
-                tokio::select! {
-                    _ = tokio::time::sleep(MIN_GAP) => {}
-                    _ = hub.deserted.cancelled() => return,
+            }
+            continue;
+        }
+        let mut wanted: HashMap<Part, (Duration, Vec<SeriesKey>)> = demand
+            .live
+            .into_iter()
+            .map(|(question, wanted)| (Part::Live(question), wanted))
+            .collect();
+        if let Some(interval) = demand.overview {
+            wanted.insert(Part::Overview, (interval, Vec::new()));
+        }
+        // A part nobody wants any more stops where it stands, and what it
+        // published goes with it.
+        slots.retain(|part, slot| {
+            let keep = wanted.contains_key(part);
+            if let (false, Some((_, cancel))) = (keep, &slot.running) {
+                cancel.cancel();
+            }
+            keep
+        });
+        hub.published.send_if_modified(|published| {
+            let before = (published.overview.is_some(), published.live.len());
+            if !wanted.contains_key(&Part::Overview) {
+                published.overview = None;
+            }
+            published
+                .live
+                .retain(|question, _| wanted.contains_key(&Part::Live(question.clone())));
+            before != (published.overview.is_some(), published.live.len())
+        });
+        for (part, (interval, _)) in &wanted {
+            slots
+                .entry(part.clone())
+                .or_insert(Slot {
+                    interval: *interval,
+                    wanted_since: now,
+                    started: None,
+                    running: None,
+                })
+                .interval = *interval;
+        }
+
+        let mut free = LIVE_CONCURRENCY.saturating_sub(
+            slots
+                .iter()
+                .filter(|(part, slot)| matches!(part, Part::Live(_)) && slot.running.is_some())
+                .count(),
+        );
+        let mut due: Vec<(tokio::time::Instant, Part)> = slots
+            .iter()
+            .filter_map(|(part, slot)| slot.due().map(|at| (at, part.clone())))
+            .filter(|(at, _)| *at <= now)
+            .collect();
+        due.sort_by_key(|(at, _)| *at);
+        for (_, part) in due {
+            if matches!(part, Part::Live(_)) {
+                if free == 0 {
+                    continue;
                 }
-                continue;
+                free -= 1;
             }
+            made_count += 1;
+            let cancel = hub.deserted.child_token();
+            let slot = slots.get_mut(&part).expect("a slot of every part due");
+            slot.started = Some(now);
+            slot.running = Some((made_count, cancel.clone()));
+            let picked = wanted
+                .get(&part)
+                .map(|(_, picked)| picked.clone())
+                .unwrap_or_default();
+            let number = made_count;
+            let made = make(Arc::clone(&source), part.clone(), picked, cancel);
+            making.push(async move { (part, number, made.await) });
         }
-        let outcome = tokio::select! {
-            outcome = round(&ctx, &db, &g, &demand) => outcome,
-            // Nobody is left to read what the rest of the round would find.
-            _ = hub.deserted.cancelled() => return,
-        };
-        match outcome {
-            Ok(frame) => {
-                hub.frames.send_replace(Some(Arc::new(frame)));
-            }
-            Err(e) => {
-                tracing::warn!(error = %e.message, "bus statistics stream: a round failed")
-            }
-        }
-        let next = started + demand.interval;
+
+        let wake = slots
+            .values()
+            .filter_map(Slot::due)
+            .min()
+            .unwrap_or_else(|| now + Duration::from_secs(3_600));
         tokio::select! {
-            _ = tokio::time::sleep_until(next) => {}
-            _ = hub.changed.notified() => {
-                tokio::time::sleep_until(started + MIN_GAP).await;
+            Some((part, number, made)) = making.next(), if !making.is_empty() => {
+                // A part cancelled meanwhile, or asked again since, keeps what
+                // it has now.
+                let current = slots
+                    .get_mut(&part)
+                    .filter(|slot| slot.running.as_ref().is_some_and(|(n, _)| *n == number));
+                if let Some(slot) = current {
+                    slot.running = None;
+                    if let Some(made) = made {
+                        hub.published.send_modify(|published| match (made, &part) {
+                            (Made::Overview(frame), _) => published.overview = Some(frame),
+                            (Made::Live(frame), Part::Live(question)) => {
+                                published.live.insert(question.clone(), frame);
+                            }
+                            (Made::Live(_), Part::Overview) => {}
+                        });
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(wake) => {}
+            _ = hub.changed.notified() => {}
+            _ = hub.deserted.cancelled() => {
+                stop_all(&slots);
+                return;
             }
         }
     }
 }
 
-/// The event of `frame` for one watcher, and the series it picks for the next
-/// round. Blocking.
+/// The event of what a hub published for one watcher, and the series it picks
+/// for the next answer of its live question. Blocking.
 fn event_for(
     g: &Gate,
     org_admin: bool,
-    wanted: &Wanted,
-    frame: &Frame,
+    overview: Option<&OverviewFrame>,
+    live: Option<&LiveFrame>,
     seq: u64,
 ) -> (BusPayload, Vec<SeriesKey>) {
     let bctx = bus_ctx(g);
-    let access = Access::of(&g.svc, &bctx, org_admin, &frame.catalog);
-    let snapshot = frame
-        .overview
-        .as_ref()
-        .filter(|_| wanted.overview)
-        .map(|overview| overview.snapshot(&g.svc, &bctx, &access, &mut frame.cache.lock()));
+    let access_of = |catalog: &Catalog| Access::of(&g.svc, &bctx, org_admin, catalog);
+    let live_access = live.map(|frame| access_of(&frame.catalog));
+    let snapshot = overview.map(|frame| {
+        let own;
+        let access = match live.zip(live_access.as_ref()) {
+            Some((made, access)) if Arc::ptr_eq(&made.catalog, &frame.catalog) => access,
+            _ => {
+                own = access_of(&frame.catalog);
+                &own
+            }
+        };
+        frame
+            .overview
+            .snapshot(&g.svc, &bctx, access, &mut frame.cache.lock())
+    });
+    let mut nodes_missing = overview
+        .map(|frame| missing_wire(&frame.rates_missing, &[], &frame.labels))
+        .unwrap_or_default();
     let mut picked = Vec::new();
-    let mut nodes_missing = missing_wire(&frame.rates_missing, &[], &frame.labels);
-    let live = wanted
-        .live
-        .as_ref()
-        .and_then(|question| frame.live.get(question))
-        .map(|live| match &live.answer {
-            None => unknown_membership(&access, live.range),
+    let live_wire = live
+        .zip(live_access.as_ref())
+        .map(|(frame, access)| match &frame.answer {
+            None => unknown_membership(access, frame.range),
             Some(answer) => {
-                if live.scope.wants_top_series() {
-                    let rows: Vec<&TrafficRow> =
-                        visible_rows(answer, &frame.catalog, &access).collect();
-                    picked = top_series(&rows);
+                if frame.scope.wants_top_series() {
+                    picked = top_series(&visible_rows(answer, &frame.catalog, access));
                 }
                 let mut wire = answer_wire(
-                    &live.scope,
+                    &frame.scope,
                     &frame.catalog,
-                    &access,
+                    access,
                     answer,
                     answer,
                     &frame.labels,
-                    live.range,
+                    frame.range,
                 );
-                // The round asked for the series every watcher picked; each gets
+                // The answer has the series every watcher picked; each gets
                 // its own.
-                if live.scope.wants_top_series() {
+                if frame.scope.wants_top_series() {
                     wire.series.retain(|point| {
                         picked.iter().any(|key| {
                             key.kind.as_str() == point.kind && key.subject == point.subject
@@ -1740,30 +2087,34 @@ fn event_for(
                 wire
             }
         });
-    if let Some(live) = &live {
+    if let Some(live) = &live_wire {
         for node in &live.nodes_missing {
             if !nodes_missing.iter().any(|n| n.node_id == node.node_id) {
                 nodes_missing.push(node.clone());
             }
         }
     }
+    let at_ms = live
+        .map(|frame| frame.at_ms)
+        .or(overview.map(|frame| frame.at_ms))
+        .unwrap_or_else(bus::now_ms);
     let event = BusPayload::StatsEvent {
         seq,
-        at_ms: frame.at_ms,
+        at_ms,
         snapshot,
-        live,
+        live: live_wire,
         nodes_missing,
     };
     (event, picked)
 }
 
-/// Rounds that come this much early still count as a whole interval of a
+/// An event that comes this much early still counts as a whole interval of a
 /// watcher (rounds drift by a few milliseconds each).
 const PACE_SLACK_MS: i64 = 250;
 
-/// Whether a watcher of `interval_ms` that last got the round of `last_at_ms`
-/// gets the round of `at_ms`: the hub runs at the shortest interval its
-/// watchers ask for, each watcher gets its own.
+/// Whether a watcher of `interval_ms` that last got an event at `last_at_ms`
+/// gets one at `at_ms`: each part of the hub runs at the shortest interval its
+/// watchers ask for, each watcher gets events at its own.
 fn due(last_at_ms: Option<i64>, at_ms: i64, interval_ms: u32) -> bool {
     last_at_ms.is_none_or(|last| at_ms - last >= i64::from(interval_ms) - PACE_SLACK_MS)
 }
@@ -1786,7 +2137,12 @@ fn org_admin_now(ctx: &HandlerContext) -> Result<bool, ProtocolError> {
 }
 
 /// Sends one watcher its events until the connection goes, the stream is
-/// cancelled, the instance stops or the caller loses the right to read it.
+/// cancelled, the instance stops or the caller loses the right to read it. An
+/// event goes out when a part the watcher wants was made again, at most once
+/// per its interval: the newest overview whenever it wants one (its screen
+/// drops an event without it, so nothing goes out before the first), and a
+/// live answer only once, so the screen of the answer never takes an old one
+/// for a new one.
 async fn serve(
     ctx: HandlerContext,
     instance_id: String,
@@ -1797,9 +2153,14 @@ async fn serve(
     let check_id = instance_id.clone();
     let g = run_blocking(move || gate_read(&check_ctx, &check_id)).await?;
     let seat = join(&ctx.state.db, &ctx, &g, wanted.clone())?;
-    let mut frames = seat.hub.frames.subscribe();
+    let mut published = seat.hub.published.subscribe();
+    // What the hub made before this watcher came is sent at once.
+    published.mark_changed();
     let mut seq = 0u64;
-    let mut last_at_ms = None;
+    // `at_ms` of the parts this watcher got last, and when it got an event.
+    let (mut sent_overview, mut sent_live) = (None::<i64>, None::<i64>);
+    let mut last_event_ms = None;
+    let mut wake: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             // The writer drops the receiver when the client goes away.
@@ -1808,40 +2169,72 @@ async fn serve(
             // full channel.
             _ = sub.cancelled.cancelled() => return Ok(()),
             _ = seat.hub.ended.cancelled() => return Err(instance_gone()),
-            changed = frames.changed() => {
+            changed = published.changed() => {
                 if changed.is_err() {
                     return Ok(());
                 }
             }
+            _ = tokio::time::sleep_until(
+                wake.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(3_600))
+            ), if wake.is_some() => {}
         }
-        let Some(frame) = frames.borrow_and_update().clone() else {
-            continue;
+        wake = None;
+        let (overview, live) = {
+            let held = published.borrow_and_update();
+            (
+                held.overview.clone().filter(|_| wanted.overview),
+                wanted
+                    .live
+                    .as_ref()
+                    .and_then(|question| held.live.get(question).cloned()),
+            )
         };
-        // A watcher that wants a live question joins between rounds: skip the
-        // round that did not ask it.
-        if wanted
-            .live
+        let new_overview = overview
             .as_ref()
-            .is_some_and(|q| !frame.live.contains_key(q))
-        {
+            .is_some_and(|frame| sent_overview != Some(frame.at_ms));
+        let new_live = live
+            .as_ref()
+            .is_some_and(|frame| sent_live != Some(frame.at_ms));
+        if !(new_overview || new_live) || (wanted.overview && overview.is_none()) {
             continue;
         }
-        if !due(last_at_ms, frame.at_ms, wanted.interval_ms) {
+        let now_ms = bus::now_ms();
+        if !due(last_event_ms, now_ms, wanted.interval_ms) {
+            // Sent when the interval is up, with what is newest then.
+            let since = now_ms - last_event_ms.unwrap_or(now_ms);
+            let left = i64::from(wanted.interval_ms) - PACE_SLACK_MS - since;
+            wake = Some(
+                tokio::time::Instant::now()
+                    + Duration::from_millis(u64::try_from(left).unwrap_or(0)),
+            );
             continue;
         }
-        last_at_ms = Some(frame.at_ms);
+        last_event_ms = Some(now_ms);
+        if let Some(frame) = &overview {
+            sent_overview = Some(frame.at_ms);
+        }
+        let live = live.filter(|_| new_live);
+        if let Some(frame) = &live {
+            sent_live = Some(frame.at_ms);
+        }
+        let with_live = live.is_some();
         seq += 1;
-        let (event_ctx, event_id, event_wanted) =
-            (ctx.clone(), instance_id.clone(), wanted.clone());
+        let (event_ctx, event_id) = (ctx.clone(), instance_id.clone());
         let (event, picked) = run_blocking(move || {
             // Asked again every time: a right or a role taken away ends the
             // stream or what it shows.
             let g = gate_read(&event_ctx, &event_id)?;
             let org_admin = org_admin_now(&event_ctx)?;
-            Ok(event_for(&g, org_admin, &event_wanted, &frame, seq))
+            Ok(event_for(
+                &g,
+                org_admin,
+                overview.as_deref(),
+                live.as_deref(),
+                seq,
+            ))
         })
         .await?;
-        if let Some(question) = &wanted.live {
+        if let (Some(question), true) = (&wanted.live, with_live) {
             seat.hub
                 .watchers
                 .lock()
@@ -1852,7 +2245,7 @@ async fn serve(
             instance_id: instance_id.clone(),
             payload: event,
         });
-        // A slow reader loses a round, never delays the others.
+        // A slow reader loses an event, never delays the others.
         if let LossyPush::Closed = push_chunk_lossy(&sub, body) {
             return Ok(());
         }
@@ -1938,27 +2331,29 @@ inventory::submit! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus::bridge::status::BridgeSnapshot;
+    use crate::metrics::traffic::cluster::{self, LocalStats, PeerFailure, PeerLink, PeerTarget};
+    use crate::metrics::traffic::query::{Cut, HistoryBounds};
     use crate::metrics::traffic::recorder::{CellSample, StatsKey};
+    use crate::metrics::traffic::status::ShipState;
     use crate::metrics::traffic::store::{StatsStore, FILE_NAME};
-    use crate::metrics::traffic::{subject, TrafficResult, TrafficSource};
+    use crate::metrics::traffic::{flow_binding, subject, TrafficResult, TrafficSource};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const MINUTE_MS: i64 = 60_000;
     const HOUR_MS: i64 = 3_600_000;
 
-    fn catalog(instance_id: &str, topics: &[&str], flows: &[(&str, &[(&str, &str)])]) -> Catalog {
+    /// An instance with `topics` and the flows `flows` (named by their ids).
+    fn catalog(instance_id: &str, topics: &[&str], flows: &[&str]) -> Catalog {
         Catalog {
             instance_id: instance_id.to_string(),
             topics: topics.iter().map(|t| t.to_string()).collect(),
             flows: flows
                 .iter()
-                .map(|(id, refs)| {
+                .map(|id| {
                     let info = FlowInfo {
                         name: id.to_string(),
                         steps: HashMap::new(),
-                        refs: refs
-                            .iter()
-                            .map(|(instance, topic)| (instance.to_string(), topic.to_string()))
-                            .collect(),
                     };
                     (id.to_string(), info)
                 })
@@ -1990,37 +2385,50 @@ mod tests {
         parts.iter().map(|p| p.to_string()).collect()
     }
 
-    /// Flows belong to the organization and name topics of instances: on an
-    /// instance with no topic in the organization (so the caller "reads every
-    /// topic" of it) a flow of another instance stays hidden, and a flow with
-    /// no bus node is shown to an org admin only.
+    /// Flows belong to the organization and name topics of instances: a
+    /// measurement is shown by the topics of the definition that ran (its
+    /// binding). On an instance with no topic in the organization (so the
+    /// caller "reads every topic" of it) a flow of another instance stays
+    /// hidden, and one with no bus node, or counted before runs were bound,
+    /// is shown to an org admin only.
     #[test]
     fn a_flow_is_shown_only_for_readable_topics_of_this_instance() {
-        let flows: &[(&str, &[(&str, &str)])] = &[
-            ("of-b", &[("inst-b", "orders")]),
-            ("mixed", &[("inst-b", "orders"), ("inst-b", "secret")]),
-            ("no-bus", &[]),
+        let bound = |refs: &[(&str, &str)]| Some(flow_binding(refs.iter().copied()));
+        let rows: Vec<(&str, Option<String>)> = vec![
+            ("of-b", bound(&[("inst-b", "orders")])),
+            (
+                "mixed",
+                bound(&[("inst-b", "orders"), ("inst-b", "secret")]),
+            ),
+            ("no-bus", bound(&[])),
+            ("unbound", None),
+            (OTHER_SUBJECT, None),
         ];
         let shown = |catalog: &Catalog, access: &Access| -> Vec<&str> {
-            ["of-b", "mixed", "no-bus", "unknown", OTHER_SUBJECT]
-                .into_iter()
-                .filter(|id| {
-                    let flow = access.row(catalog, TrafficKind::Flow, &parts(&[*id, "manual"]));
-                    let step = access.row(catalog, TrafficKind::Step, &parts(&[*id, "n1"]));
+            rows.iter()
+                .filter(|(id, binding)| {
+                    let subject = |second: &str| {
+                        let mut subject = parts(&[id, second]);
+                        subject.extend(binding.clone());
+                        subject
+                    };
+                    let flow = access.row(catalog, TrafficKind::Flow, &subject("manual"));
+                    let step = access.row(catalog, TrafficKind::Step, &subject("n1"));
                     assert_eq!(flow, step, "{id}");
                     flow
                 })
+                .map(|(id, _)| *id)
                 .collect()
         };
 
-        let a = catalog("inst-a", &[], flows);
+        let a = catalog("inst-a", &[], &["of-b", "mixed", "no-bus", "unbound"]);
         assert!(shown(&a, &access(&a, &[], false)).is_empty());
         assert_eq!(
             shown(&a, &access(&a, &[], true)),
-            ["no-bus", "unknown", OTHER_SUBJECT]
+            ["no-bus", "unbound", OTHER_SUBJECT]
         );
 
-        let b = catalog("inst-b", &["orders", "secret"], flows);
+        let b = catalog("inst-b", &["orders", "secret"], &[]);
         assert_eq!(shown(&b, &access(&b, &["orders"], false)), ["of-b"]);
         assert_eq!(shown(&b, &access(&b, &["orders"], true)), ["of-b"]);
         assert_eq!(
@@ -2029,7 +2437,154 @@ mod tests {
         );
         assert_eq!(
             shown(&b, &access(&b, &["orders", "secret"], true)),
-            ["of-b", "mixed", "no-bus", "unknown", OTHER_SUBJECT]
+            ["of-b", "mixed", "no-bus", "unbound", OTHER_SUBJECT]
+        );
+    }
+
+    /// The flow `flow-1` read the secret topic; then its definition was
+    /// changed, under the same id, to read the public one. A reader of the
+    /// public topic alone sees the runs of the new definition only - as rows
+    /// and as points of a series, from minutes and after they were folded into
+    /// their hour - and one who reads both sees all of them as one row of the
+    /// flow, under its id and trigger as the console names it.
+    #[test]
+    fn a_flow_is_shown_by_the_topics_of_the_definition_that_ran() {
+        const ORG: &str = "org-stats";
+        let dir = tempfile::tempdir().unwrap();
+        let store = StatsStore::new(dir.path().join(FILE_NAME), "node-1".to_string());
+        let hour = 1_700_000_000_000 / HOUR_MS * HOUR_MS;
+        let definition = |topic: &str| -> crate::flow_engine::types::FlowDefinition {
+            serde_json::from_value(serde_json::json!({
+                "nodes": [
+                    {"id": "in", "type": "bus_consume",
+                     "config": {"instance_id": "inst", "topic": topic}},
+                    {"id": "out", "type": "output", "config": {}}
+                ],
+                "edges": []
+            }))
+            .unwrap()
+        };
+        let before = definition("secret").stats_binding();
+        let after = definition("public").stats_binding();
+        let key = |kind: TrafficKind, second: &str, binding: &str| StatsKey {
+            kind,
+            org_id: ORG.to_string(),
+            instance_id: String::new(),
+            subject: subject(&["flow-1", second, binding]),
+        };
+        for (minute, binding, calls) in [(5, &before, 3), (6, &after, 2)] {
+            store
+                .dump(
+                    &[
+                        (key(TrafficKind::Flow, "manual", binding), sample(calls)),
+                        (key(TrafficKind::Step, "in", binding), sample(calls)),
+                    ],
+                    hour + minute * MINUTE_MS,
+                )
+                .unwrap();
+        }
+        let catalog = catalog("inst", &["public", "secret"], &["flow-1"]);
+        let query = |cut: Option<Cut>| TrafficQuery {
+            org_id: ORG.to_string(),
+            filter: TrafficFilter {
+                kinds: vec![TrafficKind::Flow, TrafficKind::Step],
+                instance_id: Some("inst".to_string()),
+                ..Default::default()
+            },
+            from_ms: hour,
+            to_ms: hour + HOUR_MS,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: vec![SeriesKey {
+                kind: TrafficKind::Flow,
+                subject: parts(&["flow-1", "manual"]),
+            }],
+            cut,
+        };
+        let answer_of = |result: TrafficResult| ClusterAnswer {
+            traffic: Some(result),
+            ..cluster(&["node-1"], &[])
+        };
+        type Seen = (Vec<(TrafficKind, Vec<String>, u64)>, Vec<(i64, u64)>);
+        let seen = |answer: &ClusterAnswer, access: &Access| -> Seen {
+            (
+                visible_rows(answer, &catalog, access)
+                    .into_iter()
+                    .map(|row| (row.kind, row.subject, row.totals.calls))
+                    .collect(),
+                visible_points(answer, &catalog, access)
+                    .into_iter()
+                    .map(|point| (point.t_ms, point.totals.calls))
+                    .collect(),
+            )
+        };
+        let reader = access(&catalog, &["public"], false);
+        let reads_both = access(&catalog, &["public", "secret"], false);
+        let flow = parts(&["flow-1", "manual"]);
+        let step = parts(&["flow-1", "in"]);
+
+        let minutes = answer_of(
+            store
+                .query_at(&query(None), hour + 10 * MINUTE_MS, &[])
+                .unwrap(),
+        );
+        assert_eq!(
+            minutes.traffic.as_ref().unwrap().source,
+            TrafficSource::Minutes
+        );
+        assert_eq!(
+            seen(&minutes, &reader),
+            (
+                vec![
+                    (TrafficKind::Flow, flow.clone(), 2),
+                    (TrafficKind::Step, step.clone(), 2)
+                ],
+                vec![(hour + 6 * MINUTE_MS, 2)]
+            )
+        );
+        assert_eq!(
+            seen(&minutes, &reads_both),
+            (
+                vec![
+                    (TrafficKind::Flow, flow.clone(), 5),
+                    (TrafficKind::Step, step.clone(), 5)
+                ],
+                vec![(hour + 5 * MINUTE_MS, 3), (hour + 6 * MINUTE_MS, 2)]
+            )
+        );
+
+        let later = hour + HOUR_MS + MINUTE_MS;
+        assert!(store.maintain(later).unwrap().hours_rolled > 0);
+        let hours = answer_of(
+            store
+                .query_at(
+                    &query(Some(Cut {
+                        source: TrafficSource::Hours,
+                        end_ms: hour + HOUR_MS,
+                        bucket_ms: HOUR_MS,
+                    })),
+                    later,
+                    &[],
+                )
+                .unwrap(),
+        );
+        assert_eq!(hours.traffic.as_ref().unwrap().source, TrafficSource::Hours);
+        assert_eq!(
+            seen(&hours, &reader),
+            (
+                vec![
+                    (TrafficKind::Flow, flow.clone(), 2),
+                    (TrafficKind::Step, step.clone(), 2)
+                ],
+                vec![(hour, 2)]
+            )
+        );
+        assert_eq!(
+            seen(&hours, &reads_both),
+            (
+                vec![(TrafficKind::Flow, flow, 5), (TrafficKind::Step, step, 5)],
+                vec![(hour, 5)]
+            )
         );
     }
 
@@ -2098,7 +2653,11 @@ mod tests {
             resolution_ms: None,
             per_node: false,
             series_keys: Vec::new(),
-            source: Some(source),
+            cut: Some(Cut {
+                source,
+                end_ms: to_ms,
+                bucket_ms: source.step_ms(),
+            }),
         };
         let reader = access(&catalog, &["public"], false);
         let reads_all = access(&catalog, &["public", "secret"], false);
@@ -2221,6 +2780,7 @@ mod tests {
     fn cluster(answered: &[&str], missing: &[&str]) -> ClusterAnswer {
         ClusterAnswer {
             traffic: None,
+            cut: None,
             traffic_error: None,
             history: HistorySource::Nodes,
             nodes_answered: parts(answered),
@@ -2235,6 +2795,46 @@ mod tests {
             bridges: Vec::new(),
             ship: Vec::new(),
         }
+    }
+
+    /// The series are asked on the cut of the ranking, so they are read from
+    /// the same rows, on the same buckets, up to the same end, even when the
+    /// clock has passed a minute or a retention bound in between
+    /// (`cluster::tests::a_second_question_on_the_cut_of_the_first_reads_its_buckets`).
+    #[test]
+    fn the_series_are_asked_on_the_cut_of_the_ranking() {
+        let ranked = ClusterAnswer {
+            cut: Some(Cut {
+                source: TrafficSource::Minutes,
+                end_ms: 721 * MINUTE_MS,
+                bucket_ms: MINUTE_MS,
+            }),
+            ..cluster(&["a"], &[])
+        };
+        let query = TrafficQuery {
+            org_id: "org-stats".to_string(),
+            filter: TrafficFilter::default(),
+            from_ms: 361 * MINUTE_MS,
+            to_ms: 720 * MINUTE_MS + 59_000,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: Vec::new(),
+            cut: None,
+        };
+        assert!(series_question(query.clone(), &ranked, Vec::new()).is_none());
+        let picked = vec![SeriesKey {
+            kind: TrafficKind::Publish,
+            subject: parts(&["orders"]),
+        }];
+        let asked = series_question(query.clone(), &ranked, picked.clone()).expect("asked");
+        assert_eq!(
+            asked,
+            TrafficQuery {
+                series_keys: picked,
+                cut: ranked.cut,
+                ..query
+            }
+        );
     }
 
     /// The series of a query are a second question: a node that does not
@@ -2252,5 +2852,343 @@ mod tests {
         assert_eq!(first.nodes_missing.len(), 1);
         assert_eq!(first.nodes_missing[0].reason, "membership_unknown");
         assert_eq!(first.traffic_error.as_deref(), Some("membership_unknown"));
+    }
+
+    /// This node in a hub test: nothing of its own to tell.
+    struct Quiet;
+
+    impl LocalStats for Quiet {
+        fn node_id(&self) -> String {
+            "node-a".to_string()
+        }
+        fn settings(&self) -> TrafficSettings {
+            TrafficSettings::default()
+        }
+        fn traffic(
+            &self,
+            _query: &TrafficQuery,
+            _unshipped: bool,
+        ) -> Result<(TrafficResult, Option<HistoryBounds>), String> {
+            Err("stats_not_running".to_string())
+        }
+        fn publish_rates(&self, _org_id: &str, _topic: &str) -> (u64, u64) {
+            (0, 0)
+        }
+        fn bridges(&self, _org_id: &str) -> Vec<BridgeSnapshot> {
+            Vec::new()
+        }
+        fn ship_state(&self) -> ShipState {
+            ShipState::default()
+        }
+    }
+
+    /// The other node of a hub test: it answers each question `delay` after it
+    /// got it (with a refusal), and counts the questions and the waits that
+    /// were called off before.
+    struct SlowPeer {
+        delay: Duration,
+        asked: AtomicUsize,
+        cancelled: AtomicUsize,
+    }
+
+    impl PeerLink for SlowPeer {
+        fn ask(
+            &self,
+            _node: &str,
+            _request: &[u8],
+            _timeout: Duration,
+            cancel: &CancellationToken,
+        ) -> Result<Vec<u8>, PeerFailure> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let until = std::time::Instant::now() + self.delay;
+            while std::time::Instant::now() < until {
+                if cancel.is_cancelled() {
+                    self.cancelled.fetch_add(1, Ordering::SeqCst);
+                    return Err(PeerFailure::NoAnswer("called off".to_string()));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(PeerFailure::Refused("busy".to_string()))
+        }
+    }
+
+    /// The source of a hub in a test: a fixed catalog, an empty overview, and
+    /// live questions asked of one slow peer through the real `cluster::run`.
+    struct TestSource {
+        catalog: Arc<Catalog>,
+        peer: Arc<SlowPeer>,
+        overviews: AtomicUsize,
+        /// The window of every live question asked, in order.
+        asked: parking_lot::Mutex<Vec<i64>>,
+    }
+
+    impl TestSource {
+        fn new(delay: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                catalog: Arc::new(catalog("inst", &[], &[])),
+                peer: Arc::new(SlowPeer {
+                    delay,
+                    asked: AtomicUsize::new(0),
+                    cancelled: AtomicUsize::new(0),
+                }),
+                overviews: AtomicUsize::new(0),
+                asked: Default::default(),
+            })
+        }
+
+        fn asked_of(&self, window_ms: i64) -> usize {
+            self.asked
+                .lock()
+                .iter()
+                .filter(|w| **w == window_ms)
+                .count()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HubSource for TestSource {
+        fn org_id(&self) -> String {
+            "org".to_string()
+        }
+        fn instance_id(&self) -> String {
+            "inst".to_string()
+        }
+        fn running(&self) -> bool {
+            true
+        }
+        async fn catalog(&self) -> Result<Arc<Catalog>, ProtocolError> {
+            Ok(self.catalog.clone())
+        }
+        async fn overview(
+            &self,
+            _cancel: CancellationToken,
+        ) -> Result<(Overview, Vec<NodeMissing>), ProtocolError> {
+            self.overviews.fetch_add(1, Ordering::SeqCst);
+            let overview = Overview {
+                topics: Vec::new(),
+                groups: Vec::new(),
+                keys: KeyGroupNames(HashMap::new()),
+                rates: Some(HashMap::new()),
+            };
+            Ok((overview, Vec::new()))
+        }
+        async fn live(
+            &self,
+            query: TrafficQuery,
+            cancel: CancellationToken,
+        ) -> Option<ClusterAnswer> {
+            self.asked.lock().push(query.to_ms - query.from_ms);
+            let asked = ClusterQuery {
+                org_id: "org".to_string(),
+                traffic: Some(query),
+                rate_topics: Vec::new(),
+                bridges: false,
+                ship: false,
+                // Long enough that only the peer decides when it answers.
+                peer_timeout: Some(self.peer.delay + Duration::from_secs(5)),
+                cancel,
+            };
+            let peers = vec![PeerTarget {
+                node_id: "node-b".to_string(),
+                unavailable: None,
+            }];
+            Some(
+                cluster::run(
+                    Arc::new(Quiet),
+                    self.peer.clone(),
+                    peers,
+                    None,
+                    asked,
+                    bus::now_ms(),
+                )
+                .await,
+            )
+        }
+        fn labels(&self, _node_ids: &[String]) -> HashMap<String, String> {
+            HashMap::new()
+        }
+    }
+
+    fn live_watcher(interval_ms: u32, window_ms: i64) -> Wanted {
+        Wanted {
+            interval_ms,
+            overview: false,
+            live: Some(question(window_ms)),
+        }
+    }
+
+    fn hub_of(watchers: Vec<(u64, Wanted)>) -> Arc<Hub> {
+        let hub = Arc::new(Hub::new());
+        hub.watchers.lock().wanted.extend(watchers);
+        hub
+    }
+
+    fn hub_key() -> HubKey {
+        ("org".to_string(), "inst".to_string())
+    }
+
+    /// Waits up to `within` for `done`.
+    async fn eventually(within: Duration, done: impl Fn() -> bool) -> bool {
+        let until = tokio::time::Instant::now() + within;
+        while tokio::time::Instant::now() < until {
+            if done() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        done()
+    }
+
+    /// Eight live questions, a peer that takes 1.5 s for each: the overview is
+    /// published at once, not after the questions; they are asked a group of
+    /// `LIVE_CONCURRENCY` at a time, and each answer is published by itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_overview_is_published_without_waiting_for_the_live_questions() {
+        let source = TestSource::new(Duration::from_millis(1_500));
+        let mut watchers = vec![(
+            0,
+            Wanted {
+                interval_ms: 1_000,
+                overview: true,
+                live: None,
+            },
+        )];
+        for n in 0..MAX_LIVE_QUESTIONS {
+            watchers.push((
+                n as u64 + 1,
+                live_watcher(1_000, MIN_WINDOW_MS + n as i64 * 1_000),
+            ));
+        }
+        let hub = hub_of(watchers);
+        let mut published = hub.published.subscribe();
+        let started = tokio::time::Instant::now();
+        let task = tokio::spawn(run_hub(hub.clone(), hub_key(), source.clone()));
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            published.wait_for(|p| p.overview.is_some()),
+        )
+        .await
+        .expect("an overview in time")
+        .expect("a hub");
+        assert!(started.elapsed() < Duration::from_millis(1_000));
+        assert!(
+            published.borrow().live.is_empty(),
+            "no question answered yet"
+        );
+        assert!(
+            eventually(Duration::from_secs(1), || source
+                .peer
+                .asked
+                .load(Ordering::SeqCst)
+                == LIVE_CONCURRENCY)
+            .await
+        );
+
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            published.wait_for(|p| p.live.len() == MAX_LIVE_QUESTIONS),
+        )
+        .await
+        .expect("every answer in time")
+        .expect("a hub");
+        assert!(
+            started.elapsed() >= Duration::from_millis(2 * 1_500),
+            "two groups, one after the other"
+        );
+        hub.deserted.cancel();
+        task.await.unwrap();
+    }
+
+    /// A question whose watcher wants it every 10 s is asked once in a few
+    /// seconds, while one wanted every second is asked every second, and so
+    /// is not the overview wanted every 10 s.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn each_part_is_made_at_the_interval_of_its_own_watchers() {
+        let source = TestSource::new(Duration::ZERO);
+        let (often, seldom) = (MIN_WINDOW_MS, MIN_WINDOW_MS + 1_000);
+        let hub = hub_of(vec![
+            (1, live_watcher(1_000, often)),
+            (2, live_watcher(10_000, seldom)),
+            (
+                3,
+                Wanted {
+                    interval_ms: 10_000,
+                    overview: true,
+                    live: None,
+                },
+            ),
+        ]);
+        let task = tokio::spawn(run_hub(hub.clone(), hub_key(), source.clone()));
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        hub.deserted.cancel();
+        task.await.unwrap();
+        assert!(source.asked_of(often) >= 3, "{:?}", source.asked.lock());
+        assert_eq!(source.asked_of(seldom), 1, "{:?}", source.asked.lock());
+        assert_eq!(source.overviews.load(Ordering::SeqCst), 1);
+    }
+
+    /// Eight questions and a peer that takes 4 s: the watchers of the first
+    /// group leave while it waits. Its questions are called off where they
+    /// stand - the waits for the peer end, not at its time - and the second
+    /// group is asked at once. When the last watcher leaves, the rest stop the
+    /// same way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_question_nobody_watches_any_more_is_called_off_where_it_stands() {
+        let source = TestSource::new(Duration::from_secs(4));
+        let window = |n: u64| MIN_WINDOW_MS + n as i64 * 1_000;
+        let hub = hub_of(
+            (0..MAX_LIVE_QUESTIONS as u64)
+                .map(|n| (n, live_watcher(1_000, window(n))))
+                .collect(),
+        );
+        let started = tokio::time::Instant::now();
+        let task = tokio::spawn(run_hub(hub.clone(), hub_key(), source.clone()));
+        assert!(
+            eventually(Duration::from_secs(2), || source
+                .peer
+                .asked
+                .load(Ordering::SeqCst)
+                == LIVE_CONCURRENCY)
+            .await
+        );
+        let first: Vec<i64> = source.asked.lock().clone();
+        assert_eq!(first.len(), LIVE_CONCURRENCY);
+        {
+            let mut watchers = hub.watchers.lock();
+            watchers
+                .wanted
+                .retain(|_, wanted| !first.contains(&wanted.live.as_ref().unwrap().window_ms));
+        }
+        hub.changed.notify_one();
+
+        assert!(
+            eventually(Duration::from_secs(1), || {
+                source.peer.cancelled.load(Ordering::SeqCst) == LIVE_CONCURRENCY
+                    && source.peer.asked.load(Ordering::SeqCst) == MAX_LIVE_QUESTIONS
+            })
+            .await,
+            "asked {}, called off {}",
+            source.peer.asked.load(Ordering::SeqCst),
+            source.peer.cancelled.load(Ordering::SeqCst)
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "before the peer's time"
+        );
+        assert!(hub.published.borrow().live.is_empty());
+
+        hub.watchers.lock().wanted.clear();
+        hub.deserted.cancel();
+        task.await.unwrap();
+        assert!(
+            eventually(Duration::from_secs(1), || source
+                .peer
+                .cancelled
+                .load(Ordering::SeqCst)
+                == MAX_LIVE_QUESTIONS)
+            .await
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }

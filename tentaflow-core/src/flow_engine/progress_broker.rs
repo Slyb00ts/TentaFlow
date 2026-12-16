@@ -134,6 +134,10 @@ pub struct RunDescriptor {
     /// shape of the initial payload (`derive_modality`) or fixed by the caller
     /// (`try_dispatch_with_modality`).
     pub modality: Option<String>,
+    /// The topics of the definition that executed, as the traffic statistics
+    /// bind its steps to them (`CompiledFlow::stats_binding`) - `None` when no
+    /// flow was compiled for the run.
+    pub flow_binding: Option<std::sync::Arc<str>>,
 }
 
 impl RunDescriptor {
@@ -146,6 +150,7 @@ impl RunDescriptor {
             flow_id: None,
             service_type: Some(service_type.to_string()),
             modality: Some(modality.to_string()),
+            flow_binding: None,
         }
     }
 
@@ -154,6 +159,14 @@ impl RunDescriptor {
     /// what ran.
     pub fn with_flow(mut self, flow_id: &str) -> Self {
         self.flow_id = Some(flow_id.to_string());
+        self
+    }
+
+    /// Names the topics of the definition about to execute
+    /// (`CompiledFlow::stats_binding`), which the steps of the run are counted
+    /// under.
+    pub fn with_binding(mut self, binding: std::sync::Arc<str>) -> Self {
+        self.flow_binding = Some(binding);
         self
     }
 }

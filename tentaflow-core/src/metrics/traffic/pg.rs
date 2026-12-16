@@ -664,9 +664,10 @@ impl PgHistory {
     /// The history of the whole cluster for `query`, as the nodes would answer it
     /// together, without what the nodes named in `bounds` add from their own
     /// files (`StatsStore::query_unshipped`): their rows are read up to their
-    /// bound only. `retention` is the setting of the fleet: unless the query
-    /// names its rows, it decides, as on a node, whether a range is answered
-    /// from minute or hour rows, and how much of the range is still kept.
+    /// bound only. `retention` is the setting of the fleet: it decides how much
+    /// of the range is still kept and, unless the query carries the cut of its
+    /// console (`TrafficQuery::cut`), as on a node, whether a range is
+    /// answered from minute or hour rows.
     ///
     /// The database adds the rows up per key, node and chart bucket (one bucket
     /// for the whole range when no series is asked for), so a long range does

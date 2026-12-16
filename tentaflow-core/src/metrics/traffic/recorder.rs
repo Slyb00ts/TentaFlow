@@ -53,11 +53,14 @@ pub enum TrafficKind {
     Consume,
     /// A pull read (REST, addon); subject is `topic`, `group`.
     Fetch,
-    /// A flow run; subject is `flow_id`, `trigger`. A run started from a node of
-    /// another run has the trigger `nested`.
+    /// A flow run; subject is `flow_id`, `trigger`, binding. A run started from
+    /// a node of another run has the trigger `nested`. The binding is
+    /// [`super::flow_binding`] of the definition that ran; a row counted
+    /// before flows were bound has no third part.
     Flow,
     /// One step (node) of a flow run; subject is `flow_id`, `node_id` (the id in
-    /// the flow's definition, without the suffix of a repeated call).
+    /// the flow's definition, without the suffix of a repeated call), binding
+    /// (as for [`TrafficKind::Flow`]).
     Step,
     /// A batch a bridge sent out; subject is `bridge_id`, `route_id`.
     BridgeOut,

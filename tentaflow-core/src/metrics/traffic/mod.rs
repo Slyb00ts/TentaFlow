@@ -59,6 +59,60 @@ pub fn split_subject(subject: &str) -> Vec<String> {
     subject.split(SUBJECT_SEP).map(str::to_string).collect()
 }
 
+/// The most bytes a flow binding takes: the subject is part of the primary key
+/// of the shared history, whose index entries PostgreSQL limits to about 2.7
+/// KB. A flow whose bus topics do not fit is counted with an empty binding,
+/// which shows its rows like rows counted before flows were bound: to an org
+/// admin who reads every topic only.
+const MAX_BINDING_BYTES: usize = 1536;
+
+/// What a flow or step measurement is bound to: the topics of the bus nodes of
+/// the definition that ran, per instance, as JSON (`{"instance":["topic",
+/// ...]}`, sorted, each once). It is the third part of the subject of the flow
+/// and step keys, so who may see a measurement is decided by the topics the
+/// run read, not by what the flow reads now. JSON escapes control characters,
+/// so the binding never holds [`SUBJECT_SEP`].
+pub fn flow_binding<'a>(refs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut topics: std::collections::BTreeMap<&str, std::collections::BTreeSet<&str>> =
+        std::collections::BTreeMap::new();
+    for (instance, topic) in refs {
+        topics.entry(instance).or_default().insert(topic);
+    }
+    match serde_json::to_string(&topics) {
+        Ok(json) if json.len() <= MAX_BINDING_BYTES => json,
+        _ => String::new(),
+    }
+}
+
+/// The `(instance, topic)` pairs of a binding made by [`flow_binding`];
+/// `None` for anything else (a row counted before flows were bound, a flow
+/// whose topics did not fit).
+pub fn binding_refs(binding: &str) -> Option<Vec<(String, String)>> {
+    let topics: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_str(binding).ok()?;
+    Some(
+        topics
+            .into_iter()
+            .flat_map(|(instance, topics)| {
+                topics
+                    .into_iter()
+                    .map(move |topic| (instance.clone(), topic))
+            })
+            .collect(),
+    )
+}
+
+/// The subject of a flow or step key without its binding: its first two
+/// parts, which is what the console shows a row and asks a series by.
+/// `None` for the other kinds and for a subject that has no binding.
+pub fn without_binding(kind: TrafficKind, subject: &str) -> Option<&str> {
+    if !matches!(kind, TrafficKind::Flow | TrafficKind::Step) {
+        return None;
+    }
+    let (second, _) = subject.match_indices(SUBJECT_SEP).nth(1)?;
+    Some(&subject[..second])
+}
+
 /// Microseconds since `since`, saturating.
 #[inline]
 pub fn elapsed_us(since: std::time::Instant) -> u64 {
@@ -211,4 +265,53 @@ pub fn measure_pull<T>(read: impl FnOnce() -> T) -> (T, Option<u64>) {
     let total = elapsed_us(started);
     let (waited, hidden) = PULL_WAIT.with(|wait| wait.replace((0, false)));
     (out, (!hidden).then(|| total.saturating_sub(waited)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A binding names each topic once, in one order whatever the order of the
+    /// nodes, reads back as the pairs it was made of, and never holds the
+    /// separator of the subject; one too long for the key is empty.
+    #[test]
+    fn a_flow_binding_is_canonical_and_reads_back() {
+        let one = flow_binding([("inst", "b"), ("inst", "a"), ("inst", "b")]);
+        let other = flow_binding([("inst", "a"), ("inst", "b")]);
+        assert_eq!(one, other);
+        assert_eq!(
+            binding_refs(&one).unwrap(),
+            [
+                ("inst".to_string(), "a".to_string()),
+                ("inst".to_string(), "b".to_string())
+            ]
+        );
+        assert!(binding_refs(&flow_binding([])).unwrap().is_empty());
+        let odd = flow_binding([("inst", "with\u{1f}separator")]);
+        assert!(!odd.contains(SUBJECT_SEP));
+        assert_eq!(binding_refs(&odd).unwrap()[0].1, "with\u{1f}separator");
+        let many: Vec<String> = (0..200).map(|n| format!("topic-{n:04}")).collect();
+        assert_eq!(flow_binding(many.iter().map(|t| ("inst", t.as_str()))), "");
+        assert_eq!(binding_refs(""), None);
+        assert_eq!(binding_refs("manual"), None);
+    }
+
+    /// The console shows a flow or a step by its first two parts.
+    #[test]
+    fn a_subject_without_its_binding_is_its_first_two_parts() {
+        let bound = subject(&["flow-1", "manual", "{\"inst\":[\"a\"]}"]);
+        assert_eq!(
+            without_binding(TrafficKind::Flow, &bound),
+            Some(subject(&["flow-1", "manual"]).as_str())
+        );
+        assert_eq!(
+            without_binding(TrafficKind::Step, &bound),
+            Some(subject(&["flow-1", "manual"]).as_str())
+        );
+        assert_eq!(
+            without_binding(TrafficKind::Flow, &subject(&["flow-1", "manual"])),
+            None
+        );
+        assert_eq!(without_binding(TrafficKind::BridgeOut, &bound), None);
+    }
 }

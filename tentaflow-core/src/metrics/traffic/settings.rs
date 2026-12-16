@@ -175,6 +175,16 @@ impl TrafficSettings {
         }
     }
 
+    /// How long the node's file keeps its rows: [`Self::retention`] with the
+    /// minutes of [`Self::file_minute_retention_hours`]. What a read of node
+    /// files alone is planned with.
+    pub fn file_retention(&self) -> super::query::Retention {
+        super::query::Retention {
+            minute_hours: self.file_minute_retention_hours(),
+            hour_days: self.hour_retention_days,
+        }
+    }
+
     /// The recording switch as stored: `None` when the row is absent or not a
     /// switch, which leaves recording on.
     pub fn enabled_from_raw(raw: Option<&str>) -> Option<bool> {

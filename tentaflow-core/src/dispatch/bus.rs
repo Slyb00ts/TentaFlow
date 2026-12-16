@@ -8649,16 +8649,26 @@ mod tests {
             ctx,
             sub,
         );
-        let event = tokio::time::timeout(Duration::from_secs(30), rx.recv())
-            .await
-            .expect("an event in time")
-            .expect("open stream");
-        let SubscriptionEvent::Chunk(MessageBody::BusBody(envelope)) = event else {
-            panic!("unexpected {event:?}");
-        };
-        let BusPayload::StatsEvent { snapshot, live, .. } = envelope.payload else {
-            panic!("unexpected payload");
-        };
+        // The overview goes out as soon as it is made, the live answer when
+        // its question is answered: every event has the overview, and one of
+        // the first has both.
+        let (snapshot, live) = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let event = rx.recv().await.expect("open stream");
+                let SubscriptionEvent::Chunk(MessageBody::BusBody(envelope)) = event else {
+                    panic!("unexpected {event:?}");
+                };
+                let BusPayload::StatsEvent { snapshot, live, .. } = envelope.payload else {
+                    panic!("unexpected payload");
+                };
+                assert!(snapshot.is_some(), "an event without the overview");
+                if live.is_some() {
+                    return (snapshot, live);
+                }
+            }
+        })
+        .await
+        .expect("an event with the live answer in time");
         let shown: Vec<String> = snapshot
             .expect("overview")
             .topics
@@ -8696,7 +8706,8 @@ mod tests {
     }
 
     /// A flow with a `bus_consume` node per `(instance, topic)`, and one run of
-    /// it counted for `org_id`. Its id.
+    /// it counted for `org_id` under the binding a run of that definition gets.
+    /// Its id.
     fn flow_with_traffic(db: &DbPool, org_id: &str, refs: &[(&str, &str)]) -> String {
         let nodes: Vec<serde_json::Value> = refs
             .iter()
@@ -8725,12 +8736,15 @@ mod tests {
             },
         )
         .expect("flow");
+        let binding = serde_json::from_str::<crate::flow_engine::types::FlowDefinition>(&flow_json)
+            .expect("definition")
+            .stats_binding();
         crate::metrics::traffic::recorder()
             .cell(
                 crate::metrics::traffic::TrafficKind::Flow,
                 "",
                 org_id,
-                &crate::metrics::traffic::subject(&[&id, "manual"]),
+                &crate::metrics::traffic::subject(&[&id, "manual", &binding]),
             )
             .record_call(1, 10, Some(100), false);
         id
