@@ -9,9 +9,11 @@ use std::sync::Arc;
 use s3s::dto::*;
 use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
-use crate::platform::{AuthzRequest, Principal};
+use crate::authz::{self, Caller, Question};
+use crate::platform::Principal;
+use crate::policy::Facts;
 use crate::store::engine::{
-    CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams,
+    CompleteChecks, CompletePart, CopyParams, GetOutcome, GetParams, PutParams, SseRequest,
 };
 use crate::store::list::{ListEntry, ListPage, ListParams, VersionEntry, VersionParams};
 use crate::store::lock::{
@@ -19,6 +21,8 @@ use crate::store::lock::{
     LockRequest, Retention, Tags, Versioning,
 };
 use crate::store::meta::{ObjectMeta, ObjectRecord};
+use crate::store::security::{BucketEncryption, PublicAccessBlock};
+use crate::store::sse::{CustomerKey, SseMode};
 use crate::store::Engine;
 use convert::*;
 
@@ -43,12 +47,13 @@ impl S3Engine {
 /// access checks come from the engine's platform.
 pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
     let platform = engine.platform().clone();
-    let mut b = s3s::service::S3ServiceBuilder::new(S3Engine::new(engine));
+    let mut b = s3s::service::S3ServiceBuilder::new(S3Engine::new(engine.clone()));
     b.set_config(Arc::new(s3s::config::StaticConfigProvider::new(Arc::new(
         s3_config(),
     ))));
     b.set_auth(crate::auth::PlatformAuth::new(platform.clone()));
-    b.set_access(crate::access::PlatformAccess::new(platform));
+    b.set_access(crate::access::PlatformAccess::new(engine));
+    b.set_route(crate::auth::AssumeRoleRoute::new(platform));
     b.build()
 }
 
@@ -61,6 +66,8 @@ fn s3_config() -> s3s::config::S3Config {
     c.put_object_max_size = Some(5 << 30);
     c.aws_chunked_stream_max_chunk_size = 8 << 20;
     c.xml_max_body_size = 4 << 20;
+    // STS AssumeRole is the only custom route.
+    c.custom_route_max_body_size = Some(crate::auth::ASSUME_ROLE_MAX_BODY);
     c
 }
 
@@ -71,6 +78,119 @@ async fn detached<T: Send + 'static>(
     tokio::spawn(f)
         .await
         .map_err(|e| crate::error::Error::Internal(format!("detached task failed: {e}")))?
+}
+
+/// The caller as the access check established it.
+fn caller<T>(req: &S3Request<T>) -> Caller {
+    req.extensions
+        .get::<Caller>()
+        .cloned()
+        .unwrap_or_else(|| Caller {
+            principal: req.extensions.get::<Principal>().cloned(),
+            session_policy: None,
+            conn: Default::default(),
+        })
+}
+
+/// Did the request come over TLS?
+fn secure(ext: &http::Extensions) -> bool {
+    ext.get::<Caller>().is_some_and(|c| c.conn.secure)
+}
+
+/// The SSE-C headers of a request; SSE-C is accepted over TLS only (the key
+/// travels in the request).
+fn customer_key(
+    alg: Option<&String>,
+    key: Option<&String>,
+    md5: Option<&String>,
+    secure: bool,
+) -> S3Result<Option<CustomerKey>> {
+    let ck = CustomerKey::from_headers(
+        alg.map(String::as_str),
+        key.map(String::as_str),
+        md5.map(String::as_str),
+    )
+    .map_err(s3err)?;
+    if ck.is_some() && !secure {
+        return Err(S3Error::with_message(
+            S3ErrorCode::InvalidRequest,
+            "Requests specifying Server Side Encryption with Customer provided keys must be made over a secure connection.",
+        ));
+    }
+    Ok(ck)
+}
+
+/// The encryption a write asks for. SSE-KMS is not offered (plan §7.6).
+fn sse_request(
+    sse: Option<&ServerSideEncryption>,
+    kms_key_id: Option<&String>,
+    ck: Option<CustomerKey>,
+) -> S3Result<SseRequest> {
+    match (sse.map(|s| s.as_str()), ck) {
+        (Some(_), Some(_)) => Err(invalid_argument(
+            "Server Side Encryption with Customer provided key is incompatible with the encryption method specified",
+        )),
+        (None, Some(ck)) if kms_key_id.is_none() => Ok(SseRequest::Customer(ck)),
+        (Some(ServerSideEncryption::AES256), None) if kms_key_id.is_none() => Ok(SseRequest::S3),
+        (Some(ServerSideEncryption::AWS_KMS | ServerSideEncryption::AWS_KMS_DSSE), None) => {
+            Err(not_implemented("SSE-KMS"))
+        }
+        (None, None) if kms_key_id.is_none() => Ok(SseRequest::Default),
+        (Some(ServerSideEncryption::AES256) | None, _) => Err(invalid_argument(
+            "Server Side Encryption with KMS managed key requires HTTP header x-amz-server-side-encryption : aws:kms",
+        )),
+        (Some(_), None) => Err(invalid_argument(
+            "The encryption method specified is not supported",
+        )),
+    }
+}
+
+/// Encryption response headers of a version or upload.
+struct SseOut {
+    sse: Option<ServerSideEncryption>,
+    alg: Option<String>,
+    key_md5: Option<String>,
+}
+
+fn sse_out(mode: Option<SseMode>, ck: Option<&CustomerKey>) -> SseOut {
+    match mode {
+        Some(SseMode::S3) => SseOut {
+            sse: Some(ServerSideEncryption::from_static(
+                ServerSideEncryption::AES256,
+            )),
+            alg: None,
+            key_md5: None,
+        },
+        Some(SseMode::Customer) => SseOut {
+            sse: None,
+            alg: Some("AES256".into()),
+            key_md5: ck.map(|c| c.key_md5()),
+        },
+        None => SseOut {
+            sse: None,
+            alg: None,
+            key_md5: None,
+        },
+    }
+}
+
+macro_rules! set_sse {
+    ($out:ident, $s:expr) => {{
+        let s: SseOut = $s;
+        $out.server_side_encryption = s.sse;
+        $out.sse_customer_algorithm = s.alg;
+        $out.sse_customer_key_md5 = s.key_md5;
+    }};
+}
+
+/// GET and HEAD take no `x-amz-server-side-encryption` (it is a write header).
+fn reject_sse_on_read(headers: &http::HeaderMap) -> S3Result<()> {
+    if headers.contains_key("x-amz-server-side-encryption") {
+        return Err(invalid_argument(
+            "x-amz-server-side-encryption header is not supported for this operation.",
+        ));
+    }
+    Ok(())
 }
 
 fn principal<T>(req: &S3Request<T>) -> S3Result<Principal> {
@@ -480,7 +600,7 @@ impl S3Engine {
     /// the lock check.
     async fn bypass(
         &self,
-        p: &Principal,
+        c: &Caller,
         bucket: &str,
         key: Option<&str>,
         requested: Option<bool>,
@@ -488,35 +608,52 @@ impl S3Engine {
         if requested != Some(true) {
             return Ok(false);
         }
-        let allowed = self
-            .engine
-            .platform()
-            .authorize(&AuthzRequest {
-                principal: Some(p),
-                operation: "BypassGovernanceRetention",
-                bucket: Some(bucket),
-                key,
-                prefix: None,
-            })
-            .await;
-        match allowed {
+        match self
+            .check(c, "BypassGovernanceRetention", bucket, key, None)
+            .await
+        {
             Ok(()) => Ok(true),
             Err(crate::Error::AccessDenied(_)) => Ok(false),
             Err(e) => Err(s3err(e)),
         }
     }
 
-    /// The destination is checked by `S3Access`; the copy source needs its own read check.
-    async fn authorize_source(&self, p: &Principal, bucket: &str, key: &str) -> S3Result<()> {
-        self.engine
-            .platform()
-            .authorize(&AuthzRequest {
-                principal: Some(p),
-                operation: "GetObject",
+    /// What a request implies beyond its own operation (checked by
+    /// `S3Access`): the same rules, bucket and session policies included.
+    async fn check(
+        &self,
+        c: &Caller,
+        operation: &str,
+        bucket: &str,
+        key: Option<&str>,
+        version_id: Option<&str>,
+    ) -> crate::Result<()> {
+        authz::authorize(
+            &self.engine,
+            c,
+            Question {
+                operation,
                 bucket: Some(bucket),
-                key: Some(key),
-                prefix: None,
-            })
+                key,
+                list_prefix: None,
+                facts: Facts {
+                    version_id: version_id.map(str::to_string),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+    }
+
+    /// The destination is checked by `S3Access`; the copy source needs its own read check.
+    async fn authorize_source(
+        &self,
+        c: &Caller,
+        bucket: &str,
+        key: &str,
+        version_id: Option<&str>,
+    ) -> S3Result<()> {
+        self.check(c, "GetObject", bucket, Some(key), version_id)
             .await
             .map_err(s3err)
     }
@@ -655,9 +792,19 @@ impl S3 for S3Engine {
         } = req;
         let actor = extensions.get::<Principal>().map(|p| p.owner_id.clone());
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            secure(&extensions),
+        )?;
+        let ck_echo = ck.clone();
+        let sse = sse_request(
+            i.server_side_encryption.as_ref(),
+            i.ssekms_key_id.as_ref(),
+            ck,
+        )?;
         unsupported!(
-            i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
-                => "Server-side encryption",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
@@ -713,6 +860,7 @@ impl S3 for S3Engine {
                     lock,
                     tags,
                     actor,
+                    sse,
                 },
             )
             .await
@@ -724,6 +872,7 @@ impl S3 for S3Engine {
             expiration: rules::expiration_header(out.expiration),
             ..Default::default()
         };
+        set_sse!(o, sse_out(out.sse, ck_echo.as_ref()));
         if let Some(c) = out.checksum {
             o.checksum_type = Some(checksum_type_dto(&c));
             set_checksum!(o, c.algorithm.as_str(), c.value);
@@ -735,9 +884,21 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetObjectInput>,
     ) -> S3Result<S3Response<GetObjectOutput>> {
-        let i = req.input;
-        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
+        let S3Request {
+            input: i,
+            headers,
+            extensions,
+            ..
+        } = req;
+        reject_sse_on_read(&headers)?;
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            secure(&extensions),
+        )?;
         let params = GetParams {
+            sse_c: ck.clone(),
             version_id: version_arg(i.version_id.as_ref()),
             cond: read_conditions(
                 i.if_match.as_ref(),
@@ -767,6 +928,10 @@ impl S3 for S3Engine {
             expiration: rules::expiration_header(o.expiration.take()),
             ..Default::default()
         };
+        set_sse!(
+            out,
+            sse_out(o.record.sse.as_ref().map(|s| s.mode), ck.as_ref())
+        );
         fill_object_output!(out, h);
         fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
@@ -781,9 +946,21 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<HeadObjectInput>,
     ) -> S3Result<S3Response<HeadObjectOutput>> {
-        let i = req.input;
-        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
+        let S3Request {
+            input: i,
+            headers,
+            extensions,
+            ..
+        } = req;
+        reject_sse_on_read(&headers)?;
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            secure(&extensions),
+        )?;
         let params = GetParams {
+            sse_c: ck.clone(),
             version_id: version_arg(i.version_id.as_ref()),
             cond: read_conditions(
                 i.if_match.as_ref(),
@@ -813,6 +990,10 @@ impl S3 for S3Engine {
             expiration: rules::expiration_header(o.expiration.clone()),
             ..Default::default()
         };
+        set_sse!(
+            out,
+            sse_out(o.record.sse.as_ref().map(|s| s.mode), ck.as_ref())
+        );
         fill_object_output!(out, h);
         fill_version_output!(out, &o.record, i.version_id.is_some());
         out.storage_class = o.record.meta.storage_class.clone().map(StorageClass::from);
@@ -824,13 +1005,14 @@ impl S3 for S3Engine {
         req: S3Request<DeleteObjectInput>,
     ) -> S3Result<S3Response<DeleteObjectOutput>> {
         let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
         unsupported!(
             i.if_match.is_some() || i.if_match_last_modified_time.is_some() || i.if_match_size.is_some()
                 => "Conditional deletes",
         );
         let bypass = self
-            .bypass(&p, &i.bucket, Some(&i.key), i.bypass_governance_retention)
+            .bypass(&c, &i.bucket, Some(&i.key), i.bypass_governance_retention)
             .await?;
         let out = self
             .engine
@@ -855,6 +1037,7 @@ impl S3 for S3Engine {
         req: S3Request<DeleteObjectsInput>,
     ) -> S3Result<S3Response<DeleteObjectsOutput>> {
         let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
         if i.delete.objects.len() > 1000 {
             return Err(S3Error::with_message(
@@ -864,24 +1047,17 @@ impl S3 for S3Engine {
         }
         let quiet = i.delete.quiet == Some(true);
         let bypass = self
-            .bypass(&p, &i.bucket, None, i.bypass_governance_retention)
+            .bypass(&c, &i.bucket, None, i.bypass_governance_retention)
             .await?;
         let mut errors = Vec::new();
         let mut keys = Vec::new();
         for o in i.delete.objects {
-            // `S3Access` checked DeleteObjects on the bucket; each key is checked as DeleteObject.
-            let allowed = self
-                .engine
-                .platform()
-                .authorize(&AuthzRequest {
-                    principal: Some(&p),
-                    operation: "DeleteObject",
-                    bucket: Some(&i.bucket),
-                    key: Some(&o.key),
-                    prefix: None,
-                })
-                .await;
+            // `S3Access` checked DeleteObjects on the bucket; each key is
+            // checked as DeleteObject (bucket and session policies included).
             let vid = version_arg(o.version_id.as_ref());
+            let allowed = self
+                .check(&c, "DeleteObject", &i.bucket, Some(&o.key), vid.as_deref())
+                .await;
             match allowed {
                 Ok(()) => keys.push((o.key, vid)),
                 Err(e) => {
@@ -1032,11 +1208,22 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<CreateMultipartUploadInput>,
     ) -> S3Result<S3Response<CreateMultipartUploadOutput>> {
+        let is_secure = secure(&req.extensions);
         let i = req.input;
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            is_secure,
+        )?;
+        let ck_echo = ck.clone();
+        let sse = sse_request(
+            i.server_side_encryption.as_ref(),
+            i.ssekms_key_id.as_ref(),
+            ck,
+        )?;
         unsupported!(
-            i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
-                => "Server-side encryption",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
@@ -1070,19 +1257,21 @@ impl S3 for S3Engine {
         // Same defaults as the engine: CRC64NVME, full-object unless stated otherwise.
         let eff_alg = alg.unwrap_or(crate::store::checksum::ChecksumAlgorithm::Crc64Nvme);
         let eff_ty = ty.unwrap_or_else(|| eff_alg.default_multipart_type());
-        let upload_id = self
+        let (upload_id, mode) = self
             .engine
-            .create_multipart(&i.bucket, &i.key, meta, alg, ty, lock, tags)
+            .create_multipart_sse(&i.bucket, &i.key, meta, alg, ty, lock, tags, sse)
             .await
             .map_err(s3err)?;
-        Ok(S3Response::new(CreateMultipartUploadOutput {
+        let mut o = CreateMultipartUploadOutput {
             bucket: Some(i.bucket),
             key: Some(i.key),
             upload_id: Some(upload_id),
             checksum_algorithm: Some(ChecksumAlgorithm::from(eff_alg.as_str().to_string())),
             checksum_type: Some(ChecksumType::from(eff_ty.as_str().to_string())),
             ..Default::default()
-        }))
+        };
+        set_sse!(o, sse_out(mode, ck_echo.as_ref()));
+        Ok(S3Response::new(o))
     }
 
     async fn upload_part(
@@ -1093,12 +1282,18 @@ impl S3 for S3Engine {
             input: i,
             headers,
             trailing_headers,
+            extensions,
             ..
         } = req;
-        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            secure(&extensions),
+        )?;
         let n = part_number(i.part_number)?;
         let len = body_length(i.content_length, &headers)?;
-        let ck = checksum_request(
+        let checksums = checksum_request(
             &headers,
             ChecksumHeaders {
                 crc32: i.checksum_crc32.as_ref(),
@@ -1116,7 +1311,7 @@ impl S3 for S3Engine {
         };
         let out = self
             .engine
-            .upload_part(
+            .upload_part_sse(
                 &i.bucket,
                 &i.key,
                 &i.upload_id,
@@ -1124,7 +1319,8 @@ impl S3 for S3Engine {
                 body,
                 Some(len),
                 i.content_md5,
-                ck,
+                checksums,
+                ck.clone(),
             )
             .await
             .map_err(s3err)?;
@@ -1132,6 +1328,7 @@ impl S3 for S3Engine {
             e_tag: Some(etag(&out.etag)),
             ..Default::default()
         };
+        set_sse!(o, sse_out(out.sse, ck.as_ref()));
         if let Some((alg, v)) = out.checksum {
             set_checksum!(o, alg.as_str(), v);
         }
@@ -1146,8 +1343,16 @@ impl S3 for S3Engine {
             .extensions
             .get::<Principal>()
             .map(|p| p.owner_id.clone());
+        let is_secure = secure(&req.extensions);
         let i = req.input;
-        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
+        // SSE-C headers: required for an SSE-C upload (the engine checks
+        // them against its key), refused for any other.
+        let sse_c = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            is_secure,
+        )?;
         let parts = i
             .multipart_upload
             .and_then(|m| m.parts)
@@ -1202,6 +1407,7 @@ impl S3 for S3Engine {
                     })
                 })
                 .transpose()?,
+            sse_c,
         };
         // Runs to the end even if the client disconnects: an interrupted
         // complete would leave the upload locked until the next restart.
@@ -1220,6 +1426,7 @@ impl S3 for S3Engine {
             e_tag: Some(etag(&out.etag)),
             version_id: out.version_id,
             expiration: rules::expiration_header(out.expiration),
+            server_side_encryption: sse_out(out.sse, None).sse,
             ..Default::default()
         };
         if let Some(c) = out.checksum {
@@ -1376,17 +1583,35 @@ impl S3 for S3Engine {
         req: S3Request<CopyObjectInput>,
     ) -> S3Result<S3Response<CopyObjectOutput>> {
         let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
         acl_ok(i.acl.as_ref().map(|a| a.as_str()))?;
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            c.conn.secure,
+        )?;
+        let ck_echo = ck.clone();
+        let sse = sse_request(
+            i.server_side_encryption.as_ref(),
+            i.ssekms_key_id.as_ref(),
+            ck,
+        )?;
+        let src_ck = customer_key(
+            i.copy_source_sse_customer_algorithm.as_ref(),
+            i.copy_source_sse_customer_key.as_ref(),
+            i.copy_source_sse_customer_key_md5.as_ref(),
+            c.conn.secure,
+        )?;
         unsupported!(
-            i.server_side_encryption.is_some() || i.sse_customer_algorithm.is_some() || i.ssekms_key_id.is_some()
-                || i.copy_source_sse_customer_algorithm.is_some() => "Server-side encryption",
             i.website_redirect_location.is_some() => "Website redirects",
             i.grant_full_control.is_some() || i.grant_read.is_some() || i.grant_read_acp.is_some()
                 || i.grant_write_acp.is_some() => "ACL grants",
         );
         let (src_bucket, src_key, src_version_id) = copy_source(&i.copy_source)?;
-        self.authorize_source(&p, &src_bucket, &src_key).await?;
+        self.authorize_source(&c, &src_bucket, &src_key, src_version_id.as_deref())
+            .await?;
         let lock = lock_request(
             i.object_lock_mode.as_ref(),
             i.object_lock_retain_until_date.as_ref(),
@@ -1437,6 +1662,8 @@ impl S3 for S3Engine {
             replace_tags,
             lock,
             actor: Some(p.owner_id.clone()),
+            sse,
+            src_sse_c: src_ck,
         };
         let (out, src_vid) = self
             .engine
@@ -1452,28 +1679,39 @@ impl S3 for S3Engine {
             r.checksum_type = Some(checksum_type_dto(&c));
             set_checksum!(r, c.algorithm.as_str(), c.value);
         }
-        Ok(S3Response::new(CopyObjectOutput {
+        let mut o = CopyObjectOutput {
             copy_object_result: Some(r),
             expiration: rules::expiration_header(out.expiration),
             version_id: out.version_id,
             copy_source_version_id: (src_version_id.is_some() || src_vid != "null")
                 .then_some(src_vid),
             ..Default::default()
-        }))
+        };
+        set_sse!(o, sse_out(out.sse, ck_echo.as_ref()));
+        Ok(S3Response::new(o))
     }
 
     async fn upload_part_copy(
         &self,
         req: S3Request<UploadPartCopyInput>,
     ) -> S3Result<S3Response<UploadPartCopyOutput>> {
-        let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
-        unsupported!(
-            i.sse_customer_algorithm.is_some() || i.copy_source_sse_customer_algorithm.is_some()
-                => "Server-side encryption",
-        );
+        let ck = customer_key(
+            i.sse_customer_algorithm.as_ref(),
+            i.sse_customer_key.as_ref(),
+            i.sse_customer_key_md5.as_ref(),
+            c.conn.secure,
+        )?;
+        let src_ck = customer_key(
+            i.copy_source_sse_customer_algorithm.as_ref(),
+            i.copy_source_sse_customer_key.as_ref(),
+            i.copy_source_sse_customer_key_md5.as_ref(),
+            c.conn.secure,
+        )?;
         let (src_bucket, src_key, src_version_id) = copy_source(&i.copy_source)?;
-        self.authorize_source(&p, &src_bucket, &src_key).await?;
+        self.authorize_source(&c, &src_bucket, &src_key, src_version_id.as_deref())
+            .await?;
         let n = part_number(i.part_number)?;
         let range = i
             .copy_source_range
@@ -1498,6 +1736,8 @@ impl S3 for S3Engine {
                 &i.key,
                 &i.upload_id,
                 n,
+                src_ck,
+                ck.clone(),
             )
             .await
             .map_err(s3err)?;
@@ -1509,18 +1749,20 @@ impl S3 for S3Engine {
         if let Some((alg, v)) = out.checksum {
             set_checksum!(r, alg.as_str(), v);
         }
-        Ok(S3Response::new(UploadPartCopyOutput {
+        let mut o = UploadPartCopyOutput {
             copy_part_result: Some(r),
             ..Default::default()
-        }))
+        };
+        set_sse!(o, sse_out(out.sse, ck.as_ref()));
+        Ok(S3Response::new(o))
     }
 
     // ------------------------------------------- versions and bucket settings
     //
-    // Buckets have no ACL grants, policy or encryption configuration (the
-    // latter until S3-6). The GET calls answer like AWS does for a bucket
-    // without that setting (clients probe them: s3-tests cleanup, s3cmd
-    // info, mc, SDK helpers).
+    // Buckets have no ACL grants, website, replication or ownership
+    // controls. The GET calls answer like AWS does for a bucket without that
+    // setting (clients probe them: s3-tests cleanup, s3cmd info, mc, SDK
+    // helpers).
 
     async fn list_object_versions(
         &self,
@@ -1734,6 +1976,7 @@ impl S3 for S3Engine {
         req: S3Request<PutObjectRetentionInput>,
     ) -> S3Result<S3Response<PutObjectRetentionOutput>> {
         let p = principal(&req)?;
+        let c = caller(&req);
         let i = req.input;
         let retention = match i.retention {
             None => None,
@@ -1747,7 +1990,7 @@ impl S3 for S3Engine {
             },
         };
         let bypass = self
-            .bypass(&p, &i.bucket, Some(&i.key), i.bypass_governance_retention)
+            .bypass(&c, &i.bucket, Some(&i.key), i.bypass_governance_retention)
             .await?;
         self.engine
             .put_object_retention(
@@ -1968,10 +2211,16 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetObjectAttributesInput>,
     ) -> S3Result<S3Response<GetObjectAttributesOutput>> {
+        let is_secure = secure(&req.extensions);
         let i = req.input;
-        unsupported!(i.sse_customer_algorithm.is_some() => "Server-side encryption");
         let params = GetParams {
             version_id: version_arg(i.version_id.as_ref()),
+            sse_c: customer_key(
+                i.sse_customer_algorithm.as_ref(),
+                i.sse_customer_key.as_ref(),
+                i.sse_customer_key_md5.as_ref(),
+                is_secure,
+            )?,
             ..Default::default()
         };
         let o = self
@@ -2091,22 +2340,68 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetBucketPolicyInput>,
     ) -> S3Result<S3Response<GetBucketPolicyOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::NoSuchBucketPolicy,
-            "The bucket policy does not exist",
-        ))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        match cfg.policy {
+            // The document exactly as it was stored.
+            Some(p) => Ok(S3Response::new(GetBucketPolicyOutput {
+                policy: Some(p.text),
+            })),
+            None => Err(not_configured(
+                S3ErrorCode::NoSuchBucketPolicy,
+                "The bucket policy does not exist",
+            )),
+        }
+    }
+
+    async fn put_bucket_policy(
+        &self,
+        req: S3Request<PutBucketPolicyInput>,
+    ) -> S3Result<S3Response<PutBucketPolicyOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        self.engine
+            .put_bucket_policy(&i.bucket, Some(&i.policy), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutBucketPolicyOutput::default()))
+    }
+
+    async fn delete_bucket_policy(
+        &self,
+        req: S3Request<DeleteBucketPolicyInput>,
+    ) -> S3Result<S3Response<DeleteBucketPolicyOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_bucket_policy(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteBucketPolicyOutput::default()))
     }
 
     async fn get_bucket_policy_status(
         &self,
         req: S3Request<GetBucketPolicyStatusInput>,
     ) -> S3Result<S3Response<GetBucketPolicyStatusOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::NoSuchBucketPolicy,
-            "The bucket policy does not exist",
-        ))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        match cfg.policy {
+            Some(p) => Ok(S3Response::new(GetBucketPolicyStatusOutput {
+                policy_status: Some(PolicyStatus {
+                    is_public: Some(p.parsed.is_public()),
+                }),
+            })),
+            None => Err(not_configured(
+                S3ErrorCode::NoSuchBucketPolicy,
+                "The bucket policy does not exist",
+            )),
+        }
     }
 
     async fn get_bucket_cors(
@@ -2204,15 +2499,86 @@ impl S3 for S3Engine {
         Ok(S3Response::new(DeleteBucketLifecycleOutput::default()))
     }
 
+    /// Only a configuration set by PutBucketEncryption is reported; the
+    /// instance default (SSE-S3 for new objects, P5) is not a configuration.
     async fn get_bucket_encryption(
         &self,
         req: S3Request<GetBucketEncryptionInput>,
     ) -> S3Result<S3Response<GetBucketEncryptionOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::ServerSideEncryptionConfigurationNotFoundError,
-            "The server side encryption configuration was not found",
-        ))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        match cfg.encryption {
+            Some(BucketEncryption::Aes256) => Ok(S3Response::new(GetBucketEncryptionOutput {
+                server_side_encryption_configuration: Some(ServerSideEncryptionConfiguration {
+                    rules: vec![ServerSideEncryptionRule {
+                        apply_server_side_encryption_by_default: Some(
+                            ServerSideEncryptionByDefault {
+                                kms_master_key_id: None,
+                                sse_algorithm: ServerSideEncryption::from_static(
+                                    ServerSideEncryption::AES256,
+                                ),
+                            },
+                        ),
+                        bucket_key_enabled: Some(false),
+                        ..Default::default()
+                    }],
+                }),
+            })),
+            _ => Err(not_configured(
+                S3ErrorCode::ServerSideEncryptionConfigurationNotFoundError,
+                "The server side encryption configuration was not found",
+            )),
+        }
+    }
+
+    async fn put_bucket_encryption(
+        &self,
+        req: S3Request<PutBucketEncryptionInput>,
+    ) -> S3Result<S3Response<PutBucketEncryptionOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let rules = &i.server_side_encryption_configuration.rules;
+        let [rule] = rules.as_slice() else {
+            return Err(malformed_xml());
+        };
+        let by_default = rule
+            .apply_server_side_encryption_by_default
+            .as_ref()
+            .ok_or_else(malformed_xml)?;
+        match by_default.sse_algorithm.as_str() {
+            ServerSideEncryption::AES256 if by_default.kms_master_key_id.is_none() => {}
+            ServerSideEncryption::AES256 => {
+                return Err(invalid_argument(
+                    "a KMS key is not allowed with the AES256 algorithm",
+                ))
+            }
+            ServerSideEncryption::AWS_KMS | ServerSideEncryption::AWS_KMS_DSSE => {
+                return Err(not_implemented("SSE-KMS"))
+            }
+            _ => return Err(malformed_xml()),
+        }
+        self.engine
+            .put_bucket_encryption(&i.bucket, Some(BucketEncryption::Aes256), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutBucketEncryptionOutput::default()))
+    }
+
+    /// Back to the instance default (SSE-S3 for new objects); an
+    /// administrator's opt-out is cleared too.
+    async fn delete_bucket_encryption(
+        &self,
+        req: S3Request<DeleteBucketEncryptionInput>,
+    ) -> S3Result<S3Response<DeleteBucketEncryptionOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_bucket_encryption(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeleteBucketEncryptionOutput::default()))
     }
 
     async fn get_bucket_website(
@@ -2252,10 +2618,56 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetPublicAccessBlockInput>,
     ) -> S3Result<S3Response<GetPublicAccessBlockOutput>> {
-        self.bucket_exists(&req.input.bucket).await?;
-        Err(not_configured(
-            S3ErrorCode::Custom("NoSuchPublicAccessBlockConfiguration".into()),
-            "The public access block configuration was not found",
-        ))
+        let cfg = self
+            .engine
+            .bucket_config(&req.input.bucket)
+            .await
+            .map_err(s3err)?;
+        match cfg.public_access_block {
+            Some(b) => Ok(S3Response::new(GetPublicAccessBlockOutput {
+                public_access_block_configuration: Some(PublicAccessBlockConfiguration {
+                    block_public_acls: Some(b.block_public_acls),
+                    ignore_public_acls: Some(b.ignore_public_acls),
+                    block_public_policy: Some(b.block_public_policy),
+                    restrict_public_buckets: Some(b.restrict_public_buckets),
+                }),
+            })),
+            None => Err(not_configured(
+                S3ErrorCode::Custom("NoSuchPublicAccessBlockConfiguration".into()),
+                "The public access block configuration was not found",
+            )),
+        }
+    }
+
+    async fn put_public_access_block(
+        &self,
+        req: S3Request<PutPublicAccessBlockInput>,
+    ) -> S3Result<S3Response<PutPublicAccessBlockOutput>> {
+        let p = principal(&req)?;
+        let i = req.input;
+        let c = &i.public_access_block_configuration;
+        let pab = PublicAccessBlock {
+            block_public_acls: c.block_public_acls == Some(true),
+            ignore_public_acls: c.ignore_public_acls == Some(true),
+            block_public_policy: c.block_public_policy == Some(true),
+            restrict_public_buckets: c.restrict_public_buckets == Some(true),
+        };
+        self.engine
+            .put_public_access_block(&i.bucket, Some(pab), Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(PutPublicAccessBlockOutput::default()))
+    }
+
+    async fn delete_public_access_block(
+        &self,
+        req: S3Request<DeletePublicAccessBlockInput>,
+    ) -> S3Result<S3Response<DeletePublicAccessBlockOutput>> {
+        let p = principal(&req)?;
+        self.engine
+            .put_public_access_block(&req.input.bucket, None, Some(&p))
+            .await
+            .map_err(s3err)?;
+        Ok(S3Response::new(DeletePublicAccessBlockOutput::default()))
     }
 }

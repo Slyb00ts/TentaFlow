@@ -11,7 +11,9 @@
 //       (`db/repository/s3.rs`). S3-5 adds the daily lifecycle, the
 //       delivery of object events to TentaBus (`events.rs`), quotas
 //       (`quota.rs`), space templates (`templates.rs`) and the write pause
-//       for array snapshots (`quiesce`, plan §6.8).
+//       for array snapshots (`quiesce`, plan §6.8). S3-6 adds the instance
+//       keys (KEK, STS) with the background re-wrap after a KEK rotation and
+//       the instance security settings (`security.rs`).
 // =============================================================================
 
 pub mod access_log;
@@ -21,6 +23,7 @@ pub mod keys;
 pub mod native;
 pub mod platform;
 pub mod quota;
+pub mod security;
 pub mod templates;
 
 use std::collections::HashMap;
@@ -177,6 +180,8 @@ pub struct Running {
     pub endpoint: String,
     pub plain_endpoint: Option<String>,
     pub events: Arc<events::Delivery>,
+    /// Wakes the re-wrap of data keys under retired KEKs (`security.rs`).
+    pub rewrap: Arc<tokio::sync::Notify>,
     /// Write pause for a snapshot: being set up (draining) or in force.
     pause: Mutex<Option<Pause>>,
     shutdown: tokio::sync::watch::Sender<bool>,
@@ -560,6 +565,7 @@ fn start_locked(
     }
     let listeners = tasks.len();
     let events = Arc::new(events::Delivery::default());
+    let rewrap = Arc::new(tokio::sync::Notify::new());
     {
         let _enter = handle.enter();
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
@@ -577,6 +583,12 @@ fn start_locked(
             log_path,
             settings.access_log_archive_days,
         ));
+        tasks.push(security::spawn_rewrap(
+            engine.clone(),
+            db.clone(),
+            instance_id.to_string(),
+            rewrap.clone(),
+        ));
     }
     Ok(Running {
         settings,
@@ -586,6 +598,7 @@ fn start_locked(
         endpoint,
         plain_endpoint,
         events,
+        rewrap,
         pause: Mutex::new(None),
         shutdown,
         tasks: Mutex::new(tasks),

@@ -26,10 +26,13 @@ use super::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
 };
 use super::quota::Usage;
+use super::security::{BucketEncryption, PublicAccessBlock};
+use super::sse::{SseMode, SseRecord};
 use crate::error::{Error, Result};
+use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use writer::{Job, Op, OpResult};
 
-pub use writer::{ConfigChange, LifecycleTarget};
+pub use writer::{ConfigChange, LifecycleTarget, Rewrap};
 
 const MAX_READERS: usize = 8;
 
@@ -85,6 +88,8 @@ pub struct ObjectRecord {
     pub retention: Option<Retention>,
     pub legal_hold: bool,
     pub tags: Tags,
+    /// Encryption of the data (plan §7.6); `None` = stored in plain.
+    pub sse: Option<SseRecord>,
 }
 
 impl ObjectRecord {
@@ -160,6 +165,9 @@ pub struct UploadRecord {
     pub lock: LockRequest,
     /// `x-amz-tagging` of CreateMultipartUpload.
     pub tags: Tags,
+    /// Encryption chosen at CreateMultipartUpload; every part is sealed with
+    /// its data key (column `uploads.sse`, CBOR).
+    pub sse: Option<SseRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,6 +374,15 @@ impl MetaDb {
             .await?
         {
             OpResult::Deleted(r) => Ok(r),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Replaces wrapped data keys after a KEK rotation; returns the number of
+    /// rows changed (rows no longer naming the old KEK are skipped).
+    pub async fn rewrap(&self, items: Vec<Rewrap>) -> Result<u64> {
+        match self.submit(Op::Rewrap(items)).await? {
+            OpResult::Count(n) => Ok(n),
             _ => unreachable!(),
         }
     }
@@ -643,7 +660,7 @@ impl MetaDb {
             c.query_row(
                 &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
                 [&upload_id],
-                |r| Ok((upload_from_row(r)?, r.get::<_, i64>(8)?)),
+                |r| Ok((upload_from_row(r)?, r.get::<_, i64>(9)?)),
             )
             .optional()
             .map_err(Error::from)
@@ -662,10 +679,11 @@ pub(crate) const VERSION_COLS: &str =
     "key, seq, version_id, size, etag, last_modified_ms, data_id, segments, \
     content_type, content_encoding, content_disposition, content_language, cache_control, expires, \
     user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
-    is_latest, is_delete_marker, lock_mode, lock_until_ms, legal_hold, tags";
+    is_latest, is_delete_marker, lock_mode, lock_until_ms, legal_hold, tags, \
+    sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, sse_parts";
 
 pub(crate) const UPLOAD_COLS: &str =
-    "upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags";
+    "upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, sse";
 
 pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
     let sql = format!(
@@ -707,19 +725,26 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
     );
-    let (v, lock, default, tags, lifecycle, cors, events): Row = c.query_row(
-        "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events \
-         FROM bucket_config WHERE id = 1",
+    type Security = (Option<String>, Option<String>, Option<String>);
+    let ((v, lock, default, tags, lifecycle, cors, events), (encryption, policy, pab)): (
+        Row,
+        Security,
+    ) = c.query_row(
+        "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
+         encryption, policy, public_access_block FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
+                (
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ),
+                (r.get(7)?, r.get(8)?, r.get(9)?),
             ))
         },
     )?;
@@ -753,6 +778,20 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
     let events = events
         .map(|j| serde_json::from_str::<EventsConfig>(&j).map_err(|_| unreadable("events")))
         .transpose()?;
+    // Security settings fail closed like the rest: a policy that no longer
+    // parses must not turn into "no policy" (its Deny would be lost).
+    let encryption = encryption
+        .map(|e| BucketEncryption::parse(&e).ok_or_else(|| unreadable("encryption")))
+        .transpose()?;
+    let policy = policy
+        .map(|p| StoredPolicy::parse(&p, PolicyKind::Bucket).map_err(|_| unreadable("policy")))
+        .transpose()?;
+    let public_access_block = pab
+        .map(|j| {
+            serde_json::from_str::<PublicAccessBlock>(&j)
+                .map_err(|_| unreadable("public_access_block"))
+        })
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
@@ -761,6 +800,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         lifecycle,
         cors,
         events,
+        encryption,
+        policy,
+        public_access_block,
     })
 }
 
@@ -783,6 +825,15 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
             )
         })?;
     let tags: Option<Vec<u8>> = r.get(25)?;
+    let sse = sse_from_columns(r.get(26)?, r.get(27)?, r.get(28)?, r.get(29)?, r.get(30)?)
+        .map_err(|m| {
+            tracing::error!("s3: unreadable encryption metadata ({m})");
+            rusqlite::Error::FromSqlConversionFailure(
+                26,
+                rusqlite::types::Type::Text,
+                format!("unreadable encryption metadata: {m}").into(),
+            )
+        })?;
     Ok(ObjectRecord {
         key: r.get(0)?,
         seq: r.get(1)?,
@@ -816,7 +867,44 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
         retention,
         legal_hold,
         tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        sse,
     })
+}
+
+/// The encryption columns of a version. Anything but "no columns at all" or
+/// a complete record is an error: a version is never read as plain because
+/// its key material is damaged (fail closed).
+pub(crate) fn sse_from_columns(
+    mode: Option<String>,
+    wrapped: Option<Vec<u8>>,
+    kek_id: Option<String>,
+    key_check: Option<String>,
+    parts: Option<Vec<u8>>,
+) -> std::result::Result<Option<SseRecord>, &'static str> {
+    let Some(mode) = mode else {
+        if wrapped.is_some() || kek_id.is_some() || key_check.is_some() || parts.is_some() {
+            return Err("key material without a mode");
+        }
+        return Ok(None);
+    };
+    let mode = SseMode::parse(&mode).ok_or("unknown mode")?;
+    let wrapped_dek = wrapped.ok_or("no wrapped data key")?;
+    match mode {
+        SseMode::S3 if kek_id.is_none() => return Err("SSE-S3 without a KEK id"),
+        SseMode::Customer if key_check.is_none() => return Err("SSE-C without a key check"),
+        _ => {}
+    }
+    let parts = match parts {
+        None => None,
+        Some(b) => Some(cbor_de::<Vec<u32>>(&b).ok_or("unreadable part list")?),
+    };
+    Ok(Some(SseRecord {
+        mode,
+        wrapped_dek,
+        kek_id,
+        key_check,
+        parts,
+    }))
 }
 
 /// Columns [`UPLOAD_COLS`]. A stored lock request that does not decode is an
@@ -825,6 +913,18 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
     let meta: Option<Vec<u8>> = r.get(3)?;
     let lock: Option<Vec<u8>> = r.get(6)?;
     let tags: Option<Vec<u8>> = r.get(7)?;
+    let sse: Option<Vec<u8>> = r.get(8)?;
+    let sse = match sse {
+        None => None,
+        Some(b) => Some(cbor_de::<SseRecord>(&b).ok_or_else(|| {
+            tracing::error!("s3: unreadable encryption of a multipart upload");
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Blob,
+                "unreadable encryption of the upload".into(),
+            )
+        })?),
+    };
     let lock = match lock {
         None => LockRequest::default(),
         Some(b) => cbor_de(&b).ok_or_else(|| {
@@ -844,6 +944,7 @@ pub(crate) fn upload_from_row(r: &Row<'_>) -> rusqlite::Result<UploadRecord> {
         checksum_type: r.get(5)?,
         lock,
         tags: tags.and_then(|b| cbor_de(&b)).unwrap_or_default(),
+        sse,
     })
 }
 

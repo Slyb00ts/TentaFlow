@@ -56,6 +56,7 @@ fn record(key: String, i: u64) -> ObjectRecord {
         retention: None,
         legal_hold: false,
         tags: Vec::new(),
+        sse: None,
     }
 }
 

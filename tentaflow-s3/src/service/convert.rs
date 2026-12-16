@@ -64,6 +64,7 @@ pub(crate) fn s3err(e: Error) -> S3Error {
             return e;
         }
         Error::MalformedXml(m) => (C::MalformedXML, Some(m)),
+        Error::MalformedPolicy(m) => (C::MalformedPolicy, Some(m)),
         Error::InvalidTag(m) => (C::InvalidTag, Some(m)),
         Error::NoSuchTagSet => (C::NoSuchTagSet, Some("The TagSet does not exist".into())),
         Error::NotImplemented(m) => (C::NotImplemented, Some(m)),

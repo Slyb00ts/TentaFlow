@@ -68,7 +68,7 @@ handlebars,6.4.2,Silniki szablonów,tentaflow-core,Pozostaje: Handlebars generuj
 hex,0.4.3,Kodowanie tekstowe danych binarnych,forge-cli; forge-formats; forge-server; tentaflow-client-native; tentaflow-coding-agent-bridge; tentaflow-core; tentaflow-hardware; tentaflow-mobile; tentaflow-protocol-wasm; tentaflow-s3; tentaflow-sidecar; tentaflow-teams-bot; tentaflow-transport,Ujednolicono deklaracje wersji. Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 hf-hub,0.5.0,Pobieranie modeli i tokenizacja,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 hkdf,0.13.0,Haszowanie haseł i wyprowadzanie kluczy,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
-hmac,0.13.0,Haszowanie haseł i wyprowadzanie kluczy,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
+hmac,0.13.0,Haszowanie haseł i wyprowadzanie kluczy,tentaflow-core; tentaflow-s3,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 hostname,0.4.2,"Argumenty CLI, procesy i integracja z systemem",tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 hound,3.5,"Przetwarzanie audio, kodeki i transformata Fouriera",forge-whisper,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 http,1.4.2,Serwer HTTP i warstwy transportu HTTP,tentaflow-s3,"Nowa w katalogu: typy żądań i nagłówków wspólne dla hyper i s3s. Była już w Cargo.lock jako zależność przechodnia; s3s 0.17 wymaga co najmniej 1.4.2."
@@ -184,7 +184,7 @@ tray-icon,0.19,Interfejs natywny i zasobnik systemowy,tentaflow-desktop-core,Poz
 unicode-normalization,0.1,Wyrażenia regularne i normalizacja tekstu,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 ureq,3.3.0,Klienci HTTP,tentaflow-core,Pozostaje: aplikacja korzysta z obu klientów; istniejący synchroniczny kod ureq omija wcześniejszy problem z zagnieżdżonym runtime reqwest. Migracja wymaga osobnych testów asynchroniczności.
 url,2,Adresy URL i kodowanie parametrów,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
-urlencoding,2,Adresy URL i kodowanie parametrów,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
+urlencoding,2,Adresy URL i kodowanie parametrów,tentaflow-core; tentaflow-s3,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 uuid,1.23.3,"Daty, strefy czasowe i identyfikatory",tentaflow-client-native; tentaflow-coding-agent-bridge; tentaflow-core; tentaflow-desktop-core; tentaflow-teams-bot,Ujednolicono deklaracje wersji. Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 walkdir,2,Mapowanie pamięci i operacje plikowe,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 wasm-bindgen,=0.2.125,Przeglądarkowe bindingi JavaScript i Web API,tentaflow-protocol-wasm; tentaflow-quantum; tentaflow-voxel-wasm,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
@@ -205,6 +205,6 @@ winresource,0.1,Granice FFI i generowanie bindingów,tentaflow-desktop-windows,P
 wiremock,0.6,"Testy integracyjne, porównania i fuzzing",tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 x25519-dalek,2.0.1,Podpisy i wymiana kluczy,tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 x509-parser,0.18,"TLS, certyfikaty i uwierzytelnianie JWT",tentaflow-core,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
-zeroize,1.9.0,Operacje kryptograficzne o stałym czasie i zerowanie sekretów,tentaflow-core; tentaflow-sdk-spec,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
+zeroize,1.9.0,Operacje kryptograficzne o stałym czasie i zerowanie sekretów,tentaflow-core; tentaflow-s3; tentaflow-sdk-spec,Pozostaje: osobna rola w podanych odbiorcach; wersja i źródło są zarządzane centralnie.
 zip,8.6.0,Archiwa i kompresja,tentaflow-core,"Ujednolicono deklaracje wersji. Pozostaje: formaty kompresji mają różnych odbiorców; LZ4 jest używany na ścieżce danych, archiwa i Zstandard w zasobach oraz cache."
 zstd,0.13.3,Archiwa i kompresja,tentaflow-core,"Pozostaje: formaty kompresji mają różnych odbiorców; LZ4 jest używany na ścieżce danych, archiwa i Zstandard w zasobach oraz cache."

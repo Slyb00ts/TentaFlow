@@ -24,9 +24,12 @@ use super::meta::{
     PartRecord, PutResult, StoredChecksum, UploadRecord, WriteCond, WriteGate,
 };
 use super::quota::{Counted, QuotaBook, QuotaHold};
+use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
+use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
 use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
 use crate::error::{Error, Result};
 use crate::platform::{AccessRecord, AuditEvent, BucketRecord, Platform, Principal};
+use crate::policy::{Kind as PolicyKind, StoredPolicy};
 use rusqlite::types::Value;
 
 pub const MAX_PARTS: u32 = 10_000;
@@ -72,6 +75,18 @@ pub struct ChecksumRequest {
     pub trailer: Option<TrailerFn>,
 }
 
+/// Encryption a write asks for (plan §7.6).
+#[derive(Debug, Clone, Default)]
+pub enum SseRequest {
+    /// The bucket's default: SSE-S3 unless an administrator opted out (P5).
+    #[default]
+    Default,
+    /// `x-amz-server-side-encryption: AES256`.
+    S3,
+    /// The SSE-C headers.
+    Customer(CustomerKey),
+}
+
 pub struct PutParams {
     pub content_length: Option<u64>,
     /// Base64 `Content-MD5` header.
@@ -85,6 +100,7 @@ pub struct PutParams {
     pub tags: Tags,
     /// Who writes (`Principal::owner_id`), for the object event.
     pub actor: Option<String>,
+    pub sse: SseRequest,
 }
 
 #[derive(Debug, Clone)]
@@ -99,6 +115,8 @@ pub struct PutOutcome {
     /// `x-amz-expiration`: when a lifecycle rule expires the new version
     /// (due time, rule id).
     pub expiration: Option<(i64, String)>,
+    /// How the new version is encrypted.
+    pub sse: Option<SseMode>,
 }
 
 /// Result of a delete as S3 reports it.
@@ -133,6 +151,8 @@ pub struct GetParams {
     pub cond: ReadConditions,
     pub range: Option<ByteRange>,
     pub part_number: Option<u32>,
+    /// The SSE-C headers (required for an SSE-C version, refused otherwise).
+    pub sse_c: Option<CustomerKey>,
 }
 
 pub struct GetOutcome {
@@ -166,6 +186,9 @@ pub struct CompleteChecks {
     pub object_size: Option<u64>,
     /// Who completes the upload (`Principal::owner_id`), for the object event.
     pub actor: Option<String>,
+    /// SSE-C headers of the Complete: required for an SSE-C upload and
+    /// checked against its key, refused for any other upload (as in AWS).
+    pub sse_c: Option<CustomerKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +196,8 @@ pub struct PartOutcome {
     pub etag: String,
     pub checksum: Option<(ChecksumAlgorithm, String)>,
     pub last_modified_ms: i64,
+    /// How the upload is encrypted.
+    pub sse: Option<SseMode>,
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +231,10 @@ pub struct CopyParams {
     pub lock: LockRequest,
     /// Who copies (`Principal::owner_id`), for the object event.
     pub actor: Option<String>,
+    /// Encryption of the copy.
+    pub sse: SseRequest,
+    /// SSE-C headers of the source (`x-amz-copy-source-server-side-encryption-customer-*`).
+    pub src_sse_c: Option<CustomerKey>,
 }
 
 pub type CopySourceConditions = ReadConditions;
@@ -608,6 +637,120 @@ impl Engine {
             .await
     }
 
+    // ------------------------------------------------- encryption, policy
+
+    /// The settings of a bucket (cached) for the per-request authorization;
+    /// `None` when the bucket does not exist.
+    pub async fn bucket_settings(&self, bucket: &str) -> Result<Option<Arc<BucketConfig>>> {
+        match self.bucket(bucket).await {
+            Ok(h) => h.settings().await.map(Some),
+            Err(Error::NoSuchBucket) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// PutBucketEncryption / DeleteBucketEncryption / the opt-out.
+    pub async fn put_bucket_encryption(
+        &self,
+        bucket: &str,
+        setting: Option<BucketEncryption>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let cfg = self
+            .change_config(bucket, ConfigChange::Encryption(setting), principal)
+            .await?;
+        self.audit_security(
+            "s3.bucket.encryption",
+            bucket,
+            principal,
+            serde_json::json!({ "encryption": setting.map(|e| e.as_str()).unwrap_or("default") }),
+        )
+        .await?;
+        Ok(cfg)
+    }
+
+    /// Changes of a bucket's security settings go to the host's main audit
+    /// log whichever way they came (S3 API or administration).
+    async fn audit_security(
+        &self,
+        action: &'static str,
+        bucket: &str,
+        principal: Option<&Principal>,
+        details: serde_json::Value,
+    ) -> Result<()> {
+        self.platform
+            .audit(AuditEvent {
+                action,
+                principal: principal.cloned(),
+                bucket: bucket.to_string(),
+                key: None,
+                version_id: None,
+                details,
+            })
+            .await
+    }
+
+    /// PutBucketPolicy / DeleteBucketPolicy. A policy open to everyone is
+    /// refused while public access is blocked (the instance switch or the
+    /// bucket's BlockPublicPolicy).
+    pub async fn put_bucket_policy(
+        &self,
+        bucket: &str,
+        policy: Option<&str>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let policy = match policy {
+            None => None,
+            Some(text) => {
+                let p = StoredPolicy::parse(text, PolicyKind::Bucket)
+                    .map_err(Error::MalformedPolicy)?;
+                if p.parsed.is_public() {
+                    let cfg = self.bucket(bucket).await?.settings().await?;
+                    let pab = PublicAccessBlock::effective(
+                        cfg.public_access_block,
+                        self.platform.security().block_public_access,
+                    );
+                    if pab.block_public_policy {
+                        return Err(Error::AccessDenied(
+                            "Public access is blocked: a policy granting access to everyone (Principal \"*\") is not allowed."
+                                .into(),
+                        ));
+                    }
+                }
+                Some(p)
+            }
+        };
+        let details = serde_json::json!({
+            "policy": policy.as_ref().map(|p| p.text.as_str()),
+        });
+        let cfg = self
+            .change_config(bucket, ConfigChange::Policy(policy), principal)
+            .await?;
+        self.audit_security("s3.bucket.policy", bucket, principal, details)
+            .await?;
+        Ok(cfg)
+    }
+
+    /// PutPublicAccessBlock / DeletePublicAccessBlock.
+    pub async fn put_public_access_block(
+        &self,
+        bucket: &str,
+        pab: Option<PublicAccessBlock>,
+        principal: Option<&Principal>,
+    ) -> Result<BucketConfig> {
+        let cfg = self
+            .change_config(bucket, ConfigChange::PublicAccessBlock(pab), principal)
+            .await?;
+        self.audit_security(
+            "s3.bucket.public_access_block",
+            bucket,
+            principal,
+            serde_json::json!({ "public_access_block": pab }),
+        )
+        .await?;
+        Ok(cfg)
+    }
+
     /// The CORS rules of a bucket (cached), for preflight and responses.
     pub async fn cors_of(&self, bucket: &str) -> Result<Option<CorsConfig>> {
         let h = self.bucket(bucket).await?;
@@ -975,6 +1118,7 @@ impl Engine {
         mut ck: ChecksumRequest,
         default_alg: Option<ChecksumAlgorithm>,
         extra: Option<ChecksumAlgorithm>,
+        seal: Option<SegmentSealer>,
     ) -> Result<WriteOutcome> {
         let res = async {
             let want_md5 = match &content_md5 {
@@ -994,7 +1138,16 @@ impl Engine {
                     return Err(Error::ChecksumMismatch(a.as_str()));
                 }
             }
-            let out = write_body(body, file, alg, extra, content_length, self.vol.strict()).await?;
+            let out = write_body(
+                body,
+                file,
+                alg,
+                extra,
+                content_length,
+                self.vol.strict(),
+                seal,
+            )
+            .await?;
             if let Some(m) = want_md5 {
                 if m != out.md5 {
                     return Err(Error::BadDigest);
@@ -1037,6 +1190,11 @@ impl Engine {
         if p.lock.wants_compliance() {
             self.require_compliance_archive(bucket).await?;
         }
+        let enc = self.new_data_key(&h, &p.sse).await?;
+        let seal = enc
+            .as_ref()
+            .map(|(dek, _)| SegmentSealer::new(dek, 0))
+            .transpose()?;
         let declared = p.content_length.unwrap_or(0);
         let _hold = self.reserve(bucket, declared, 1).await?;
         let (tmp, file) = self.vol.create_tmp()?;
@@ -1050,6 +1208,7 @@ impl Engine {
                 p.checksum,
                 Some(ChecksumAlgorithm::Crc64Nvme),
                 None,
+                seal,
             )
             .await?;
         // A body without a declared length is checked once its size is known.
@@ -1074,7 +1233,7 @@ impl Engine {
             seq: 0,
             version_id: "null".into(),
             size: out.size,
-            etag: checksum::md5_hex(&out.md5),
+            etag: version_etag(enc.as_ref(), &out.md5),
             last_modified_ms: now_ms(),
             data_id: Some(data_id),
             segments: None,
@@ -1090,6 +1249,7 @@ impl Engine {
             retention: None,
             legal_hold: false,
             tags: p.tags,
+            sse: enc.map(|(_, r)| r),
         };
         let origin = Origin::new(Via::Put, p.actor.as_deref());
         self.commit(&h, rec, p.cond, p.lock, origin, Some(dest))
@@ -1115,6 +1275,7 @@ impl Engine {
             version_id: None,
             expiration: Self::expiration_of(h, &rec.key, &rec.tags, rec.size, rec.last_modified_ms)
                 .await,
+            sse: rec.sse.as_ref().map(|s| s.mode),
         };
         #[cfg(test)]
         if failpoints::crash_before_commit() {
@@ -1166,10 +1327,222 @@ impl Engine {
         ))
     }
 
+    /// The data key and its record for a new version or upload (plan §7.6).
+    async fn new_data_key(
+        &self,
+        h: &BucketHandle,
+        req: &SseRequest,
+    ) -> Result<Option<(Dek, SseRecord)>> {
+        let bucket_id = &h.record.bucket_id;
+        match req {
+            SseRequest::Customer(ck) => {
+                let dek = Dek::random()?;
+                let rec = SseRecord {
+                    mode: SseMode::Customer,
+                    wrapped_dek: ck.wrap(bucket_id, &dek)?,
+                    kek_id: None,
+                    key_check: Some(ck.key_check(bucket_id)),
+                    parts: None,
+                };
+                return Ok(Some((dek, rec)));
+            }
+            SseRequest::S3 => {}
+            SseRequest::Default => {
+                if !encrypts_by_default(h.settings().await?.encryption) {
+                    return Ok(None);
+                }
+            }
+        }
+        let kek = self.platform.kek(None).await?;
+        let dek = Dek::random()?;
+        let wrapped = sse::wrap_with_kek(&kek.key, &kek.id, bucket_id, &dek)?;
+        Ok(Some((
+            dek,
+            SseRecord {
+                mode: SseMode::S3,
+                wrapped_dek: wrapped,
+                kek_id: Some(kek.id),
+                key_check: None,
+                parts: None,
+            },
+        )))
+    }
+
+    /// The data key of a stored version or upload: SSE-C needs the
+    /// customer's key, SSE-S3 refuses one.
+    async fn stored_data_key(
+        &self,
+        bucket_id: &str,
+        rec: &SseRecord,
+        ck: Option<&CustomerKey>,
+    ) -> Result<Dek> {
+        match rec.mode {
+            SseMode::Customer => ck.ok_or_else(needs_customer_key)?.unwrap(bucket_id, rec),
+            SseMode::S3 => {
+                if ck.is_some() {
+                    return Err(not_applicable());
+                }
+                let id = rec
+                    .kek_id
+                    .as_deref()
+                    .ok_or_else(|| Error::Internal("an SSE-S3 version names no KEK".into()))?;
+                let kek = self.platform.kek(Some(id)).await?;
+                sse::unwrap_with_kek(&kek.key, id, bucket_id, &rec.wrapped_dek)
+            }
+        }
+    }
+
+    /// The key to read a version with; `None` for one stored in plain.
+    async fn read_key(
+        &self,
+        bucket_id: &str,
+        rec: &ObjectRecord,
+        ck: Option<&CustomerKey>,
+    ) -> Result<Option<Arc<ReadKey>>> {
+        let Some(s) = &rec.sse else {
+            if ck.is_some() {
+                return Err(not_applicable());
+            }
+            return Ok(None);
+        };
+        let dek = self.stored_data_key(bucket_id, s, ck).await?;
+        let parts = match (&s.parts, &rec.segments) {
+            (Some(p), Some(seg)) if p.len() == seg.len() => p.clone(),
+            (None, None) => vec![0],
+            _ => {
+                tracing::error!(key = %rec.key, "s3: encryption metadata does not match the segments");
+                return Err(Error::Internal(
+                    "encryption metadata does not match the object's segments".into(),
+                ));
+            }
+        };
+        Ok(Some(Arc::new(ReadKey { dek, parts })))
+    }
+
+    /// Re-wraps the data keys of every SSE-S3 version and upload of a bucket
+    /// that a retired KEK wrapped with the current KEK (rotation, plan §7.6).
+    /// Reads no object data. Returns the number of keys re-wrapped.
+    pub async fn rewrap_bucket(&self, bucket: &str, retired_kek: &str) -> Result<u64> {
+        const BATCH: usize = 256;
+        let h = self.bucket(bucket).await?;
+        let bucket_id = h.record.bucket_id.clone();
+        let old = self.platform.kek(Some(retired_kek)).await?;
+        let new = self.platform.kek(None).await?;
+        if new.id == old.id {
+            return Ok(0);
+        }
+        let mut total = 0u64;
+        loop {
+            let old_id = old.id.clone();
+            let rows: Vec<(String, i64, Vec<u8>)> =
+                h.db.read(move |c| {
+                    let mut st = c.prepare_cached(
+                        "SELECT key, seq, sse_wrapped_dek FROM versions \
+                         WHERE sse_kek_id = ?1 AND sse_mode = 'sse-s3' LIMIT ?2",
+                    )?;
+                    let rows = st
+                        .query_map(rusqlite::params![old_id, BATCH as i64], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                })
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            let mut items = Vec::with_capacity(rows.len());
+            for (key, seq, wrapped) in rows {
+                let dek = sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &wrapped)?;
+                items.push(super::meta::Rewrap::Version {
+                    key,
+                    seq,
+                    old_kek: old.id.clone(),
+                    new_kek: new.id.clone(),
+                    wrapped: sse::wrap_with_kek(&new.key, &new.id, &bucket_id, &dek)?,
+                });
+            }
+            let n = h.db.rewrap(items).await?;
+            if n == 0 {
+                // Every row changed under us; the next round sees the rest.
+                tokio::task::yield_now().await;
+            }
+            total += n;
+        }
+        // Uploads in progress keep their data key in `uploads.sse`.
+        let uploads: Vec<UploadRecord> =
+            h.db.read(|c| {
+                let mut st = c.prepare_cached(&format!(
+                    "SELECT {} FROM uploads WHERE sse IS NOT NULL",
+                    super::meta::UPLOAD_COLS
+                ))?;
+                let rows = st
+                    .query_map([], super::meta::upload_from_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .await?;
+        let mut items = Vec::new();
+        for up in uploads {
+            let Some(mut rec) = up.sse else { continue };
+            if rec.mode != SseMode::S3 || rec.kek_id.as_deref() != Some(old.id.as_str()) {
+                continue;
+            }
+            let dek = sse::unwrap_with_kek(&old.key, &old.id, &bucket_id, &rec.wrapped_dek)?;
+            rec.wrapped_dek = sse::wrap_with_kek(&new.key, &new.id, &bucket_id, &dek)?;
+            rec.kek_id = Some(new.id.clone());
+            items.push(super::meta::Rewrap::Upload {
+                upload_id: up.upload_id,
+                old_kek: old.id.clone(),
+                sse: rec,
+            });
+        }
+        if !items.is_empty() {
+            total += h.db.rewrap(items).await?;
+        }
+        Ok(total)
+    }
+
+    /// Does any version or upload of the bucket still use this KEK?
+    pub async fn uses_kek(&self, bucket: &str, kek_id: &str) -> Result<bool> {
+        let h = self.bucket(bucket).await?;
+        let id = kek_id.to_string();
+        h.db.read(move |c| {
+            let v: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM versions WHERE sse_kek_id = ?1)",
+                [&id],
+                |r| r.get(0),
+            )?;
+            if v {
+                return Ok(true);
+            }
+            let mut st = c.prepare_cached("SELECT sse FROM uploads WHERE sse IS NOT NULL")?;
+            let blobs = st
+                .query_map([], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(blobs.iter().any(|b| {
+                super::meta::cbor_de::<SseRecord>(b)
+                    .is_none_or(|r| r.kek_id.as_deref() == Some(id.as_str()))
+            }))
+        })
+        .await
+    }
+
     /// Read stream over `start..end` of a version; its data is not unlinked
     /// by a concurrent overwrite or delete until the stream is dropped.
-    fn read_stream(&self, bucket_id: &str, rec: &ObjectRecord, start: u64, end: u64) -> ReadStream {
+    fn read_stream(
+        &self,
+        bucket_id: &str,
+        rec: &ObjectRecord,
+        start: u64,
+        end: u64,
+        key: Option<Arc<ReadKey>>,
+    ) -> ReadStream {
         let stream = ReadStream::new(self.segments_of(bucket_id, rec), start, end);
+        let stream = match key {
+            Some(k) => stream.with_key(k),
+            None => stream,
+        };
         match &rec.data_id {
             Some(id) => stream.with_guard(self.vol.read_guard(self.vol.data_path(
                 bucket_id,
@@ -1220,9 +1593,25 @@ impl Engine {
     ) -> Result<GetOutcome> {
         let h = self.bucket(bucket).await?;
         let rec = self.read_version(&h, key, p.version_id.clone()).await?;
+        let parts_count = rec.segments.as_ref().map(|s| s.len() as u32);
+        // A part number out of range is refused before the SSE-C key is
+        // asked for (as in S3).
+        if let (Some(n), None) = (p.part_number, &p.range) {
+            if n == 0 || n > parts_count.unwrap_or(1) {
+                return Err(part_not_satisfiable());
+            }
+        }
+        // SSE-C needs the customer's key also without a body (HEAD); an
+        // SSE-S3 data key is opened only to read.
+        let read_key = match &rec.sse {
+            Some(s) if s.mode == SseMode::S3 && !with_body && p.sse_c.is_none() => None,
+            _ => {
+                self.read_key(&h.record.bucket_id, &rec, p.sse_c.as_ref())
+                    .await?
+            }
+        };
         evaluate_read_conditions(&p.cond, &rec.etag, rec.last_modified_ms, false)?;
         let size = rec.size;
-        let parts_count = rec.segments.as_ref().map(|s| s.len() as u32);
         let (start, end, partial) = match (p.part_number, p.range) {
             (Some(_), Some(_)) => {
                 return Err(Error::InvalidRequest(
@@ -1232,12 +1621,7 @@ impl Engine {
             (Some(n), None) => {
                 let sizes = rec.segments.clone().unwrap_or_else(|| vec![size]);
                 if n == 0 || n as usize > sizes.len() {
-                    // RGW and ceph/s3-tests answer 400 InvalidPart here
-                    // (AWS uses 416 InvalidPartNumber); no client relies on
-                    // either, the gate suite decides.
-                    return Err(Error::InvalidPart(
-                        "The requested partnumber is not satisfiable".into(),
-                    ));
+                    return Err(part_not_satisfiable());
                 }
                 let start: u64 = sizes[..n as usize - 1].iter().sum();
                 (start, start + sizes[n as usize - 1], rec.segments.is_some())
@@ -1249,7 +1633,7 @@ impl Engine {
             (None, None) => (0, size, false),
         };
         let body = if with_body && end > start {
-            Some(self.read_stream(&h.record.bucket_id, &rec, start, end))
+            Some(self.read_stream(&h.record.bucket_id, &rec, start, end, read_key))
         } else {
             None
         };
@@ -1697,6 +2081,34 @@ impl Engine {
         lock: LockRequest,
         tags: Tags,
     ) -> Result<String> {
+        self.create_multipart_sse(
+            bucket,
+            key,
+            meta,
+            algorithm,
+            checksum_type,
+            lock,
+            tags,
+            SseRequest::Default,
+        )
+        .await
+        .map(|(id, _)| id)
+    }
+
+    /// CreateMultipartUpload with its encryption; returns the upload id and
+    /// how the parts will be encrypted.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_multipart_sse(
+        &self,
+        bucket: &str,
+        key: &str,
+        meta: ObjectMeta,
+        algorithm: Option<ChecksumAlgorithm>,
+        checksum_type: Option<ChecksumType>,
+        lock: LockRequest,
+        tags: Tags,
+        sse: SseRequest,
+    ) -> Result<(String, Option<SseMode>)> {
         validate_key(key)?;
         let h = self.bucket(bucket).await?;
         if lock.wants_compliance() {
@@ -1723,6 +2135,8 @@ impl Engine {
         // (key, upload id) paging order is the listing order.
         let initiated_ms = now_ms();
         let upload_id = format!("{initiated_ms:012x}{}", random_hex(12));
+        let enc = self.new_data_key(&h, &sse).await?.map(|(_, r)| r);
+        let mode = enc.as_ref().map(|r| r.mode);
         h.db.create_upload(UploadRecord {
             upload_id: upload_id.clone(),
             key: key.to_string(),
@@ -1732,9 +2146,27 @@ impl Engine {
             checksum_type: algorithm.map(|_| ty.as_str().into()),
             lock,
             tags,
+            sse: enc,
         })
         .await?;
-        Ok(upload_id)
+        Ok((upload_id, mode))
+    }
+
+    /// The data key of an upload's parts (`None`: stored in plain).
+    async fn upload_data_key(
+        &self,
+        h: &BucketHandle,
+        up: &UploadRecord,
+        ck: Option<&CustomerKey>,
+    ) -> Result<Option<(Dek, SseMode)>> {
+        match &up.sse {
+            None if ck.is_some() => Err(not_applicable()),
+            None => Ok(None),
+            Some(s) => Ok(Some((
+                self.stored_data_key(&h.record.bucket_id, s, ck).await?,
+                s.mode,
+            ))),
+        }
     }
 
     async fn upload_for(
@@ -1762,7 +2194,35 @@ impl Engine {
         body: BodyStream,
         content_length: Option<u64>,
         content_md5: Option<String>,
+        ck: ChecksumRequest,
+    ) -> Result<PartOutcome> {
+        self.upload_part_sse(
+            bucket,
+            key,
+            upload_id,
+            part_number,
+            body,
+            content_length,
+            content_md5,
+            ck,
+            None,
+        )
+        .await
+    }
+
+    /// UploadPart with the SSE-C headers (required for an SSE-C upload).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_part_sse(
+        &self,
+        bucket: &str,
+        key: &str,
+        upload_id: &str,
+        part_number: u32,
+        body: BodyStream,
+        content_length: Option<u64>,
+        content_md5: Option<String>,
         mut ck: ChecksumRequest,
+        sse_c: Option<CustomerKey>,
     ) -> Result<PartOutcome> {
         if !(1..=MAX_PARTS).contains(&part_number) {
             return Err(Error::InvalidArgument(
@@ -1771,6 +2231,11 @@ impl Engine {
         }
         let h = self.bucket(bucket).await?;
         let up = self.upload_for(&h, key, upload_id).await?;
+        let enc = self.upload_data_key(&h, &up, sse_c.as_ref()).await?;
+        let seal = enc
+            .as_ref()
+            .map(|(dek, _)| SegmentSealer::new(dek, part_number))
+            .transpose()?;
         let (up_alg, _, explicit) = upload_checksum(&up);
         let extra = if explicit {
             if let Some(a) = ck.algorithm.filter(|a| *a != up_alg) {
@@ -1801,6 +2266,7 @@ impl Engine {
                 ck,
                 None,
                 extra,
+                seal,
             )
             .await?;
         let _more = match self
@@ -1813,10 +2279,11 @@ impl Engine {
                 return Err(e);
             }
         };
-        self.record_part(&h, upload_id, part_number, path, out, up_alg)
+        self.record_part(&h, upload_id, part_number, path, out, up_alg, enc.as_ref())
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn record_part(
         &self,
         h: &Arc<BucketHandle>,
@@ -1825,6 +2292,7 @@ impl Engine {
         path: PathBuf,
         out: WriteOutcome,
         store_alg: ChecksumAlgorithm,
+        enc: Option<&(Dek, SseMode)>,
     ) -> Result<PartOutcome> {
         // The part file and its (possibly new) upload directory must be
         // durable before the part row is committed and 200 is returned.
@@ -1835,7 +2303,10 @@ impl Engine {
             }
         }
         let now = now_ms();
-        let etag = checksum::md5_hex(&out.md5);
+        let etag = match enc {
+            Some((dek, SseMode::Customer)) => hex::encode(dek.customer_etag(&out.md5)),
+            _ => checksum::md5_hex(&out.md5),
+        };
         let stored = [&out.checksum, &out.extra]
             .into_iter()
             .flatten()
@@ -1870,6 +2341,7 @@ impl Engine {
                     etag,
                     checksum: ck,
                     last_modified_ms: now,
+                    sse: enc.map(|(_, m)| *m),
                 })
             }
             Err(e) => {
@@ -1903,6 +2375,11 @@ impl Engine {
         if let Some((up, _)) = &upload {
             if up.lock.wants_compliance() {
                 self.require_compliance_archive(bucket).await?;
+            }
+            // SSE-C: only the holder of the upload's key may complete it.
+            let customer = up.sse.as_ref().is_some_and(|s| s.mode == SseMode::Customer);
+            if customer || checks.sse_c.is_some() {
+                self.upload_data_key(&h, up, checks.sse_c.as_ref()).await?;
             }
         }
         // A Complete retried while the first one still runs (the SDK timed
@@ -2039,6 +2516,7 @@ impl Engine {
         src_version_id: Option<String>,
         cond: &CopySourceConditions,
         range: Option<ByteRange>,
+        src_ck: Option<&CustomerKey>,
     ) -> Result<(ObjectRecord, BodyStream, u64)> {
         let sh = self.bucket(src_bucket).await?;
         let src = match self.read_version(&sh, src_key, src_version_id).await {
@@ -2056,6 +2534,7 @@ impl Engine {
             }
             r => r?,
         };
+        let read_key = self.read_key(&sh.record.bucket_id, &src, src_ck).await?;
         evaluate_read_conditions(cond, &src.etag, src.last_modified_ms, true)?;
         let (start, end) = match range {
             // A copy range must lie inside the source (no clamping as in GET).
@@ -2065,7 +2544,7 @@ impl Engine {
             Some(r) => resolve_range(r, src.size)?,
             None => (0, src.size),
         };
-        let stream = self.read_stream(&sh.record.bucket_id, &src, start, end);
+        let stream = self.read_stream(&sh.record.bucket_id, &src, start, end, read_key);
         let body: BodyStream = Box::pin(futures::StreamExt::map(stream, |r| {
             r.map_err(|e| Box::new(e) as _)
         }));
@@ -2088,6 +2567,7 @@ impl Engine {
             && p.replace_meta.is_none()
             && p.replace_tags.is_none()
             && p.checksum_algorithm.is_none()
+            && matches!(p.sse, SseRequest::Default)
         {
             return Err(Error::InvalidRequest(
                 "This copy request is illegal because it is trying to copy an object to itself without changing \
@@ -2100,8 +2580,20 @@ impl Engine {
             self.require_compliance_archive(dst_bucket).await?;
         }
         let (src, body, len) = self
-            .open_copy_source(src_bucket, src_key, p.src_version_id, &p.cond, None)
+            .open_copy_source(
+                src_bucket,
+                src_key,
+                p.src_version_id,
+                &p.cond,
+                None,
+                p.src_sse_c.as_ref(),
+            )
             .await?;
+        let enc = self.new_data_key(&dh, &p.sse).await?;
+        let seal = enc
+            .as_ref()
+            .map(|(dek, _)| SegmentSealer::new(dek, 0))
+            .transpose()?;
         let _hold = self.reserve(dst_bucket, len, 1).await?;
         let alg = p
             .checksum_algorithm
@@ -2117,7 +2609,17 @@ impl Engine {
             ..Default::default()
         };
         let out = self
-            .receive(tmp.clone(), file, body, Some(len), None, ck, None, None)
+            .receive(
+                tmp.clone(),
+                file,
+                body,
+                Some(len),
+                None,
+                ck,
+                None,
+                None,
+                seal,
+            )
             .await?;
         let data_id = random_hex(16);
         let dest = self.vol.data_path(&dh.record.bucket_id, &data_id, false);
@@ -2130,7 +2632,7 @@ impl Engine {
             seq: 0,
             version_id: "null".into(),
             size: out.size,
-            etag: checksum::md5_hex(&out.md5),
+            etag: version_etag(enc.as_ref(), &out.md5),
             last_modified_ms: now_ms(),
             data_id: Some(data_id),
             segments: None,
@@ -2147,6 +2649,7 @@ impl Engine {
             retention: None,
             legal_hold: false,
             tags: p.replace_tags.unwrap_or(src.tags),
+            sse: enc.map(|(_, r)| r),
         };
         let origin = Origin::new(Via::Copy, p.actor.as_deref());
         let out = self
@@ -2167,6 +2670,8 @@ impl Engine {
         key: &str,
         upload_id: &str,
         part_number: u32,
+        src_sse_c: Option<CustomerKey>,
+        sse_c: Option<CustomerKey>,
     ) -> Result<PartOutcome> {
         if !(1..=MAX_PARTS).contains(&part_number) {
             return Err(Error::InvalidArgument(
@@ -2175,8 +2680,20 @@ impl Engine {
         }
         let h = self.bucket(bucket).await?;
         let up = self.upload_for(&h, key, upload_id).await?;
+        let enc = self.upload_data_key(&h, &up, sse_c.as_ref()).await?;
+        let seal = enc
+            .as_ref()
+            .map(|(dek, _)| SegmentSealer::new(dek, part_number))
+            .transpose()?;
         let (_, body, len) = self
-            .open_copy_source(src_bucket, src_key, src_version_id, &cond, range)
+            .open_copy_source(
+                src_bucket,
+                src_key,
+                src_version_id,
+                &cond,
+                range,
+                src_sse_c.as_ref(),
+            )
             .await?;
         let _hold = self.reserve(bucket, len, 0).await?;
         let (up_alg, _, _) = upload_checksum(&up);
@@ -2188,11 +2705,48 @@ impl Engine {
             self.vol
                 .create_part_file(&h.record.bucket_id, upload_id, part_number)?;
         let out = self
-            .receive(path.clone(), file, body, Some(len), None, ck, None, None)
+            .receive(
+                path.clone(),
+                file,
+                body,
+                Some(len),
+                None,
+                ck,
+                None,
+                None,
+                seal,
+            )
             .await?;
-        self.record_part(&h, upload_id, part_number, path, out, up_alg)
+        self.record_part(&h, upload_id, part_number, path, out, up_alg, enc.as_ref())
             .await
     }
+}
+
+/// The ETag of a new single-file version: the MD5 of the plaintext, also
+/// under SSE-S3; under SSE-C a keyed value (the MD5 is not revealed).
+fn version_etag(enc: Option<&(Dek, SseRecord)>, md5: &[u8; 16]) -> String {
+    match enc {
+        Some((dek, r)) if r.mode == SseMode::Customer => hex::encode(dek.customer_etag(md5)),
+        _ => checksum::md5_hex(md5),
+    }
+}
+
+fn needs_customer_key() -> Error {
+    Error::InvalidRequest(
+        "The object was stored using a form of Server Side Encryption. The correct parameters must be provided to retrieve the object."
+            .into(),
+    )
+}
+
+/// RGW and ceph/s3-tests answer 400 InvalidPart for a part number out of
+/// range (AWS uses 416 InvalidPartNumber); no client relies on either, the
+/// gate suite decides.
+fn part_not_satisfiable() -> Error {
+    Error::InvalidPart("The requested partnumber is not satisfiable".into())
+}
+
+fn not_applicable() -> Error {
+    Error::InvalidRequest("The encryption parameters are not applicable to this object.".into())
 }
 
 /// Sequence number behind a `version-id-marker`: the hex prefix of our
@@ -2523,6 +3077,12 @@ pub(crate) fn assemble(
         retention: None,
         legal_hold: false,
         tags: up.tags.clone(),
+        // Each segment file names its upload part number; the reader checks
+        // it against this list, so parts cannot be swapped.
+        sse: up.sse.clone().map(|mut s| {
+            s.parts = Some(chosen.iter().map(|p| p.part_number).collect());
+            s
+        }),
     };
     Ok((chosen, rec))
 }
@@ -2643,6 +3203,7 @@ async fn complete_locked(
                             rec.last_modified_ms,
                         )
                         .await,
+                        sse: rec.sse.as_ref().map(|s| s.mode),
                         etag: rec.etag,
                         size: rec.size,
                         checksum: rec.checksum,
@@ -2688,6 +3249,7 @@ async fn complete_locked(
         version_id: None,
         expiration: Engine::expiration_of(&h, &rec.key, &rec.tags, rec.size, rec.last_modified_ms)
             .await,
+        sse: rec.sse.as_ref().map(|s| s.mode),
     };
     let lock = up.lock;
     let origin = Origin::new(Via::Complete, checks.actor.as_deref());

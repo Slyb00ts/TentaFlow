@@ -26,11 +26,21 @@
 // `s3.admin` (quota list and templates `s3.read`); audit `s3.bucket.quota`,
 // `s3.quota.set`, `s3.bucket.events`, `s3.quiesce`/`s3.resume`,
 // `s3.lifecycle.apply`.
+//
+// S3-6 security: a bucket's encryption, policy and Public Access Block are
+// read and set by `s3.admin` or the bucket owner with `s3.keys`, except the
+// encryption opt-out (`none`) and the policy, which need `s3.admin` (the
+// policy administrators of lockout protection). The instance settings
+// ("Blokuj dostęp publiczny", STS) and the KEK rotation need `s3.admin` and
+// the organization administrator. Audit: `s3.bucket.encryption`,
+// `s3.bucket.policy`, `s3.bucket.public_access_block` (by the engine, for the
+// S3 API too), `s3.security.set`, `s3.kek.rotate`, `s3.kek.rewrap`.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::s3::{
-    S3AclGrant, S3BucketEvents, S3BucketInfo, S3LifecycleReport, S3Payload, S3QuotaInfo,
-    S3QuotaLimits, S3SpaceSpec,
+    S3AclGrant, S3BucketEvents, S3BucketInfo, S3BucketSecurity, S3InstanceKeyInfo,
+    S3LifecycleReport, S3Payload, S3PublicAccessBlock, S3QuotaInfo, S3QuotaLimits,
+    S3SecuritySettings, S3SpaceSpec,
 };
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
@@ -72,6 +82,7 @@ fn engine_err(e: tentaflow_s3::Error) -> ProtocolError {
         | E::InvalidArgument(m)
         | E::InvalidRequest(m)
         | E::MalformedXml(m)
+        | E::MalformedPolicy(m)
         | E::InvalidTag(m) => ProtocolError::bad_request(m),
         E::AccessDenied(m) | E::QuotaExceeded(m) => {
             ProtocolError::new(ProtocolErrorCode::PolicyDenied, m)
@@ -140,6 +151,7 @@ fn caller_principal(ctx: &HandlerContext) -> Result<tentaflow_s3::Principal, Pro
         access_key: String::new(),
         owner_id: format!("user:{}", user_id(ctx)?),
         display_name: String::new(),
+        ..Default::default()
     })
 }
 
@@ -298,6 +310,7 @@ fn bucket_create(
         access_key: String::new(),
         owner_id,
         display_name: String::new(),
+        ..Default::default()
     };
     let record =
         block_on(run.engine.create_bucket(name, &principal, false))?.map_err(engine_err)?;
@@ -1093,6 +1106,230 @@ fn space_setup(
     Ok(row)
 }
 
+// ---- security (S3-6) --------------------------------------------------------------
+
+fn pab_to_wire(p: tentaflow_s3::store::security::PublicAccessBlock) -> S3PublicAccessBlock {
+    S3PublicAccessBlock {
+        block_public_acls: p.block_public_acls,
+        ignore_public_acls: p.ignore_public_acls,
+        block_public_policy: p.block_public_policy,
+        restrict_public_buckets: p.restrict_public_buckets,
+    }
+}
+
+fn pab_from_wire(p: S3PublicAccessBlock) -> tentaflow_s3::store::security::PublicAccessBlock {
+    tentaflow_s3::store::security::PublicAccessBlock {
+        block_public_acls: p.block_public_acls,
+        ignore_public_acls: p.ignore_public_acls,
+        block_public_policy: p.block_public_policy,
+        restrict_public_buckets: p.restrict_public_buckets,
+    }
+}
+
+fn bucket_security_of(run: &app::Running, bucket: &str) -> Result<S3BucketSecurity, ProtocolError> {
+    use tentaflow_s3::store::security::{BucketEncryption, PublicAccessBlock};
+    let cfg = block_on(run.engine.bucket_config(bucket))?.map_err(engine_err)?;
+    let instance_blocks =
+        tentaflow_s3::Platform::security(run.platform.as_ref()).block_public_access;
+    Ok(S3BucketSecurity {
+        encryption: match cfg.encryption {
+            None => "default",
+            Some(BucketEncryption::Aes256) => "sse-s3",
+            Some(BucketEncryption::Off) => "none",
+        }
+        .to_string(),
+        policy: cfg.policy.as_ref().map(|p| p.text.clone()),
+        policy_is_public: cfg.policy.as_ref().is_some_and(|p| p.parsed.is_public()),
+        public_access_block: cfg.public_access_block.map(pab_to_wire),
+        effective_public_access_block: pab_to_wire(PublicAccessBlock::effective(
+            cfg.public_access_block,
+            instance_blocks,
+        )),
+    })
+}
+
+fn bucket_security_get(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    Ok(S3Payload::BucketSecurityGetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        security: bucket_security_of(&run, bucket)?,
+    })
+}
+
+fn bucket_encryption_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    mode: &str,
+) -> Result<S3Payload, ProtocolError> {
+    use tentaflow_s3::store::security::BucketEncryption;
+    let setting = match mode {
+        "default" => None,
+        "sse-s3" => Some(BucketEncryption::Aes256),
+        "none" => Some(BucketEncryption::Off),
+        _ => {
+            return Err(ProtocolError::bad_request(
+                "mode must be default, sse-s3 or none",
+            ))
+        }
+    };
+    if mode == "none" {
+        require(ctx, instance_id, "s3.admin")?;
+    } else {
+        require_bucket_admin(ctx, instance_id, bucket)?;
+    }
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let principal = caller_principal(ctx)?;
+    block_on(
+        run.engine
+            .put_bucket_encryption(bucket, setting, Some(&principal)),
+    )?
+    .map_err(engine_err)?;
+    Ok(S3Payload::BucketEncryptionSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        security: bucket_security_of(&run, bucket)?,
+    })
+}
+
+/// Only `s3.admin`: the policy administrators who may always repair a
+/// policy that locks everyone out (plan §7.4).
+fn bucket_policy_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    policy: Option<&str>,
+) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let principal = caller_principal(ctx)?;
+    block_on(
+        run.engine
+            .put_bucket_policy(bucket, policy, Some(&principal)),
+    )?
+    .map_err(engine_err)?;
+    Ok(S3Payload::BucketPolicySetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        security: bucket_security_of(&run, bucket)?,
+    })
+}
+
+fn bucket_public_access_block_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+    block: Option<S3PublicAccessBlock>,
+) -> Result<S3Payload, ProtocolError> {
+    require_bucket_admin(ctx, instance_id, bucket)?;
+    let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
+    let principal = caller_principal(ctx)?;
+    block_on(run.engine.put_public_access_block(
+        bucket,
+        block.map(pab_from_wire),
+        Some(&principal),
+    ))?
+    .map_err(engine_err)?;
+    Ok(S3Payload::BucketPublicAccessBlockSetResponse {
+        instance_id: instance_id.to_string(),
+        bucket: bucket.to_string(),
+        security: bucket_security_of(&run, bucket)?,
+    })
+}
+
+fn security_to_wire(s: tentaflow_s3::SecuritySettings) -> S3SecuritySettings {
+    S3SecuritySettings {
+        block_public_access: s.block_public_access,
+        sts_enabled: s.sts_enabled,
+        sts_max_session_secs: s.sts_max_session_secs,
+    }
+}
+
+fn security_get(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    require(ctx, instance_id, "s3.admin")?;
+    let settings = app::security::settings(&ctx.state.db, instance_id).map_err(db_err)?;
+    let rows = repo::s3_instance_key_list(&ctx.state.db, Some(instance_id)).map_err(db_err)?;
+    let current = |kind: &str| {
+        rows.iter()
+            .filter(|k| k.kind == kind && k.retired_at.is_none())
+            .max_by(|a, b| (a.created_at, &a.key_id).cmp(&(b.created_at, &b.key_id)))
+            .map(|k| k.key_id.clone())
+    };
+    let (kek, sts) = (
+        current(app::security::KIND_KEK),
+        current(app::security::KIND_STS),
+    );
+    let keys = rows
+        .iter()
+        .map(|k| S3InstanceKeyInfo {
+            kind: k.kind.clone(),
+            key_id: k.key_id.clone(),
+            created_at_ms: k.created_at,
+            retired_at_ms: k.retired_at,
+            current: Some(&k.key_id)
+                == if k.kind == app::security::KIND_KEK {
+                    kek.as_ref()
+                } else {
+                    sts.as_ref()
+                },
+        })
+        .collect();
+    Ok(S3Payload::SecurityGetResponse {
+        instance_id: instance_id.to_string(),
+        settings: security_to_wire(settings),
+        keys,
+    })
+}
+
+fn security_set(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    settings: S3SecuritySettings,
+) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let s = tentaflow_s3::SecuritySettings {
+        block_public_access: settings.block_public_access,
+        sts_enabled: settings.sts_enabled,
+        sts_max_session_secs: settings.sts_max_session_secs,
+    };
+    app::security::set_settings(
+        &ctx.state.db,
+        instance_id,
+        &s,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(|e| ProtocolError::bad_request(format!("{e:#}")))?;
+    Ok(S3Payload::SecuritySetResponse {
+        instance_id: instance_id.to_string(),
+        settings: security_to_wire(s),
+    })
+}
+
+fn kek_rotate(ctx: &HandlerContext, instance_id: &str) -> Result<S3Payload, ProtocolError> {
+    super::app_gate::require_instance_admin(ctx, PACKAGE_ID, instance_id, "s3.admin")?;
+    let cipher = cipher(ctx)?;
+    let (kek_id, retired) = app::security::rotate_kek(
+        &ctx.state.db,
+        &cipher,
+        instance_id,
+        user_id(ctx)?,
+        &app::local_node_id(),
+    )
+    .map_err(db_err)?;
+    Ok(S3Payload::KekRotateResponse {
+        instance_id: instance_id.to_string(),
+        kek_id,
+        retired,
+    })
+}
+
 #[handler(variant = "S3Body", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -1185,6 +1422,31 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         } => lifecycle_run(ctx, instance_id, bucket)?,
         P::SpaceTemplateListRequest { instance_id } => space_template_list(ctx, instance_id)?,
         P::SpaceCreateRequest { instance_id, spec } => space_create(ctx, instance_id, spec)?,
+        P::BucketSecurityGetRequest {
+            instance_id,
+            bucket,
+        } => bucket_security_get(ctx, instance_id, bucket)?,
+        P::BucketEncryptionSetRequest {
+            instance_id,
+            bucket,
+            mode,
+        } => bucket_encryption_set(ctx, instance_id, bucket, mode)?,
+        P::BucketPolicySetRequest {
+            instance_id,
+            bucket,
+            policy,
+        } => bucket_policy_set(ctx, instance_id, bucket, policy.as_deref())?,
+        P::BucketPublicAccessBlockSetRequest {
+            instance_id,
+            bucket,
+            block,
+        } => bucket_public_access_block_set(ctx, instance_id, bucket, *block)?,
+        P::SecurityGetRequest { instance_id } => security_get(ctx, instance_id)?,
+        P::SecuritySetRequest {
+            instance_id,
+            settings,
+        } => security_set(ctx, instance_id, *settings)?,
+        P::KekRotateRequest { instance_id } => kek_rotate(ctx, instance_id)?,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -1209,7 +1471,14 @@ pub fn s3_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         | P::ResumeResponse { .. }
         | P::LifecycleRunResponse { .. }
         | P::SpaceTemplateListResponse { .. }
-        | P::SpaceCreateResponse { .. } => {
+        | P::SpaceCreateResponse { .. }
+        | P::BucketSecurityGetResponse { .. }
+        | P::BucketEncryptionSetResponse { .. }
+        | P::BucketPolicySetResponse { .. }
+        | P::BucketPublicAccessBlockSetResponse { .. }
+        | P::SecurityGetResponse { .. }
+        | P::SecuritySetResponse { .. }
+        | P::KekRotateResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "that variant is a reply, not a request",
             ))
@@ -1297,3 +1566,28 @@ s3_handler_entry!(
     "S3SpaceCreateRequest",
     "tentaflow_ws_handler_s3_space_create"
 );
+s3_handler_entry!(
+    "S3BucketSecurityGetRequest",
+    "tentaflow_ws_handler_s3_bucket_security_get"
+);
+s3_handler_entry!(
+    "S3BucketEncryptionSetRequest",
+    "tentaflow_ws_handler_s3_bucket_encryption_set"
+);
+s3_handler_entry!(
+    "S3BucketPolicySetRequest",
+    "tentaflow_ws_handler_s3_bucket_policy_set"
+);
+s3_handler_entry!(
+    "S3BucketPublicAccessBlockSetRequest",
+    "tentaflow_ws_handler_s3_bucket_public_access_block_set"
+);
+s3_handler_entry!(
+    "S3SecurityGetRequest",
+    "tentaflow_ws_handler_s3_security_get"
+);
+s3_handler_entry!(
+    "S3SecuritySetRequest",
+    "tentaflow_ws_handler_s3_security_set"
+);
+s3_handler_entry!("S3KekRotateRequest", "tentaflow_ws_handler_s3_kek_rotate");

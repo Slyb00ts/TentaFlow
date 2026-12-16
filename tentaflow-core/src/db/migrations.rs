@@ -1399,6 +1399,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "s3_bucket_compliance_archive",
             MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
         ),
+        (225, "s3_instance_keys", MigrationStep::Sql(S3_INSTANCE_KEYS)),
     ]
 }
 
@@ -2401,6 +2402,25 @@ CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
 const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
 ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
     CHECK(compliance_archive IN (0,1));
+"#;
+
+/// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
+/// sections 7.5 and 7.6, S3-6): `kek` wraps the data keys of SSE-S3 objects,
+/// `sts` signs the session credentials of STS AssumeRole. Local like
+/// `s3_access_key_secrets`: the key is sealed with this node's settings cipher
+/// and travels sealed per recipient over `SharedSecretsSync`, only to nodes
+/// that host the instance. A rotated KEK gets `retired_at` and is kept (old
+/// data keys are re-wrapped in the background, never deleted with it).
+const S3_INSTANCE_KEYS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_instance_keys (
+    instance_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('kek','sts')),
+    key_id        TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64),
+    encrypted_key TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    retired_at    INTEGER,
+    PRIMARY KEY (instance_id, kind, key_id)
+);
 "#;
 
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
@@ -15675,7 +15695,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 224);
+        assert_eq!(head, 225);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15696,7 +15716,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 45);
+        assert_eq!(applied_after_179.len(), 46);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15730,6 +15750,7 @@ mod tests {
         assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
         assert_eq!(applied_after_179[43], "s3_storage");
         assert_eq!(applied_after_179[44], "s3_bucket_compliance_archive");
+        assert_eq!(applied_after_179[45], "s3_instance_keys");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

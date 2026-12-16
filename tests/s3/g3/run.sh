@@ -14,6 +14,10 @@
 #   5. Spark with S3A (HadoopFileIO): read every table; Parquet through the
 #      S3A magic committer to s3://landing
 #   6. cross reads: every table read by the engines that did not write it.
+#   7. STS (S3-6): warehouse `tfs3sts` with `sts-enabled`; Trino, Spark
+#      (S3FileIO) and pyiceberg hold no S3 key and work on table g3s.t_sts
+#      with the session credentials Lakekeeper vends; the session is refused
+#      outside the table location. Steps 1-6 keep the service-key path.
 #
 # The fingerprint of a table (same SQL in every engine, exact integers):
 #   count, sum(id), sum(grp), sum(amount), sum(length(name)),
@@ -210,6 +214,93 @@ if need $sid g3.pyiceberg-append; then
     fi
 else
     need g3.spark-s3a-magic-committer g3.spark-s3a-read
+fi
+
+# ---- 7. STS: vended credentials (S3-6) ----------------------------------------
+STS_ROWS=$(( ROWS / 1000000 ))
+(( STS_ROWS < 1 )) && STS_ROWS=1
+STS_OUTER=$STS_ROWS
+STS_ROWS=$(( STS_ROWS * 10000 ))
+trino_sts_fp() {
+    trino "SELECT count(*), sum(id), sum(grp), sum(amount), sum(length(name)), sum(id*7919 + amount*31 + grp) FROM iceberg_sts.g3s.t_sts" \
+        | tr '\t' ' '
+}
+
+sid=g3.sts-warehouse
+if py "python3 /gates/g3/lakekeeper_setup.py sts" >"$W/lakekeeper-sts.log" 2>&1; then
+    result $sid PASS "$(grep -E '^OK ' "$W/lakekeeper-sts.log" | tail -n 1 | cut -c4-)"
+else
+    fail $sid "$(tail -n 3 "$W/lakekeeper-sts.log" | tr '\n' ' ' | cut -c1-400)"
+fi
+
+sid=g3.sts-trino-write
+FP_STS_T=""
+if need $sid g3.sts-warehouse; then
+    if trino "CREATE SCHEMA IF NOT EXISTS iceberg_sts.g3s;
+        CREATE TABLE iceberg_sts.g3s.t_sts (id BIGINT, grp INTEGER, amount BIGINT, name VARCHAR)
+            WITH (format = 'PARQUET', partitioning = ARRAY['grp']);
+        INSERT INTO iceberg_sts.g3s.t_sts
+            SELECT id, CAST(id % 16 AS INTEGER), (id * 37) % 100003, 'n' || CAST(id % 1000 AS VARCHAR)
+            FROM (SELECT a.x * 10000 + b.y + 1 AS id
+                  FROM UNNEST(sequence(0, $((STS_OUTER - 1)))) a(x) CROSS JOIN UNNEST(sequence(0, 9999)) b(y));
+        DELETE FROM iceberg_sts.g3s.t_sts WHERE id % 97 = 0" \
+        >"$W/trino-sts.log" 2>&1; then
+        FP_STS_T="$(trino_sts_fp 2>>"$W/trino-sts.log")"
+        if [[ "$(echo "$FP_STS_T" | cut -d' ' -f1)" == "$(( STS_ROWS - STS_ROWS / 97 ))" ]]; then
+            result $sid PASS "vended credentials only: CREATE, INSERT $STS_ROWS rows, DELETE; [$FP_STS_T]"
+        else
+            fail $sid "fingerprint [$FP_STS_T], expected $(( STS_ROWS - STS_ROWS / 97 )) rows"
+        fi
+    else
+        fail $sid "$(tail -n 5 "$W/trino-sts.log" | tr '\n' ' ' | cut -c1-400)"
+    fi
+fi
+
+sid=g3.sts-spark-merge
+FP_STS_S=""
+if need $sid g3.sts-trino-write; then
+    spark "$W/spark-sts.log" vended merge
+    got="$(fp_line t_sts.before "$W/spark-sts.log")"
+    FP_STS_S="$(fp_line t_sts.after "$W/spark-sts.log")"
+    if same $sid "$FP_STS_T" "$got" "Spark (vended) read of the Trino table"; then
+        if grep -qE '^STEP merge OK' "$W/spark-sts.log" && [[ -n "$FP_STS_S" ]]; then
+            result $sid PASS "S3FileIO without keys: read, MERGE INTO; [$FP_STS_S]"
+        else
+            fail $sid "$(grep -E 'Exception|Error' "$W/spark-sts.log" | head -n 3 | tr '\n' ' ' | cut -c1-400)"
+        fi
+    fi
+fi
+
+sid=g3.sts-pyiceberg-append
+FP_STS_P=""
+if need $sid g3.sts-spark-merge; then
+    py "python3 /gates/g3/sts_job.py" >"$W/pyiceberg-sts.log" 2>&1
+    got="$(fp_line t_sts.before "$W/pyiceberg-sts.log")"
+    FP_STS_P="$(fp_line t_sts.after "$W/pyiceberg-sts.log")"
+    if same $sid "$FP_STS_S" "$got" "pyiceberg (vended) read after Spark"; then
+        if grep -qE '^STEP append OK' "$W/pyiceberg-sts.log" && [[ -n "$FP_STS_P" ]]; then
+            result $sid PASS "PyArrowFileIO without keys: read, append; [$FP_STS_P]"
+        else
+            fail $sid "$(grep -E 'Error|Exception' "$W/pyiceberg-sts.log" | tail -n 3 | tr '\n' ' ' | cut -c1-400)"
+        fi
+    fi
+fi
+
+sid=g3.sts-scope
+if need $sid g3.sts-pyiceberg-append; then
+    if grep -qE '^STEP scope OK' "$W/pyiceberg-sts.log"; then
+        result $sid PASS "$(grep -E '^STEP scope OK' "$W/pyiceberg-sts.log" | cut -d' ' -f4-)"
+    else
+        fail $sid "$(grep -E 'STEP scope|Error|Exception' "$W/pyiceberg-sts.log" | tail -n 3 | tr '\n' ' ' | cut -c1-400)"
+    fi
+fi
+
+sid=g3.sts-trino-reads
+if need $sid g3.sts-pyiceberg-append; then
+    got="$(trino_sts_fp 2>"$W/trino-sts-reads.log")"
+    if same $sid "$FP_STS_P" "$got" "Trino (vended) read after pyiceberg"; then
+        result $sid PASS "[$got]"
+    fi
 fi
 
 # Logs of the steps next to the gate logs.

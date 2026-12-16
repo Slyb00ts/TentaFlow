@@ -42,6 +42,7 @@ fn owner() -> Principal {
         access_key: "ak".into(),
         owner_id: "owner".into(),
         display_name: "owner".into(),
+        ..Default::default()
     }
 }
 
@@ -64,6 +65,7 @@ fn put(data: &[u8]) -> PutParams {
         lock: Default::default(),
         tags: Vec::new(),
         actor: None,
+        sse: Default::default(),
     }
 }
 
@@ -1184,5 +1186,416 @@ async fn quiesce_pauses_writes_and_checkpoints() {
     drop(guard);
     write.await.unwrap().unwrap();
     assert_eq!(read_all(&e, "b", "k").await, b"2");
+    e.close();
+}
+
+// ------------------------------------------------- server-side encryption
+
+fn open_platform(dir: &Path, min_part_size: u64) -> (Arc<Engine>, Arc<StaticPlatform>) {
+    let platform = Arc::new(
+        StaticPlatform::new(
+            [("ak".to_string(), "sk".to_string())],
+            Some(dir.join("registry.json")),
+        )
+        .unwrap(),
+    );
+    let mut cfg = EngineConfig::new(dir.join("vol"));
+    cfg.min_part_size = min_part_size;
+    (Engine::open(cfg, platform.clone()).unwrap(), platform)
+}
+
+async fn try_read(e: &Engine, key: &str, p: GetParams) -> crate::error::Result<Vec<u8>> {
+    use futures::StreamExt;
+    let mut o = e.get_object("b", key, p).await?;
+    let mut out = Vec::new();
+    if let Some(mut s) = o.body.take() {
+        while let Some(c) = s.next().await {
+            out.extend_from_slice(&c?);
+        }
+    }
+    Ok(out)
+}
+
+fn md5_hex(d: &[u8]) -> String {
+    use md5::Digest;
+    hex::encode(md5::Md5::digest(d))
+}
+
+/// P5: a new bucket encrypts with SSE-S3; the data at rest is sealed, the
+/// ETag is the MD5 of the plaintext, ranges across package boundaries read
+/// back exactly; an administrator's opt-out stores in plain again.
+#[tokio::test]
+async fn sse_s3_by_default_encrypts_at_rest_and_reads_ranges() {
+    use super::engine::{ByteRange, SseRequest};
+    use super::security::BucketEncryption;
+    use super::sse::{sealed_len, SseMode};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let data = pattern(200_000, 9);
+    let out = e
+        .put_object("b", "k", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(out.sse, Some(SseMode::S3));
+    assert_eq!(out.etag, md5_hex(&data));
+    let files = files_under(&e.volume().data_root());
+    assert_eq!(files.len(), 1);
+    let at_rest = std::fs::read(&files[0]).unwrap();
+    assert_eq!(at_rest.len() as u64, sealed_len(data.len() as u64));
+    assert!(
+        !at_rest.windows(64).any(|w| w == &data[1000..1064]),
+        "plaintext found at rest"
+    );
+    assert_eq!(read_all(&e, "b", "k").await, data);
+    for (first, last) in [
+        (0u64, 0u64),
+        (65_530, 131_080),
+        (131_072, 199_999),
+        (65_536, 65_536),
+    ] {
+        let p = GetParams {
+            range: Some(ByteRange::FromTo(first, Some(last))),
+            ..Default::default()
+        };
+        let got = try_read(&e, "k", p).await.unwrap();
+        assert_eq!(got, &data[first as usize..=last as usize], "{first}-{last}");
+    }
+    let head = e.head_object("b", "k", GetParams::default()).await.unwrap();
+    assert_eq!(head.record.sse.as_ref().map(|s| s.mode), Some(SseMode::S3));
+    assert!(e.scan_consistency().await.unwrap().is_empty());
+
+    // The opt-out stores in plain; a request for SSE-S3 still encrypts.
+    e.put_bucket_encryption("b", Some(BucketEncryption::Off), None)
+        .await
+        .unwrap();
+    let out = e
+        .put_object("b", "plain", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert_eq!(out.sse, None);
+    let asked = PutParams {
+        sse: SseRequest::S3,
+        ..put(&data)
+    };
+    let out = e
+        .put_object("b", "asked", body(&data), asked)
+        .await
+        .unwrap();
+    assert_eq!(out.sse, Some(SseMode::S3));
+    assert_eq!(read_all(&e, "b", "plain").await, data);
+    assert_eq!(read_all(&e, "b", "asked").await, data);
+    assert!(e.scan_consistency().await.unwrap().is_empty());
+    e.close();
+}
+
+/// SSE-C: the key is needed for GET and HEAD, a wrong one is refused before
+/// any data is read, the ETag is not the MD5 of the plaintext, and SSE-C
+/// headers are refused for an object that is not SSE-C.
+#[tokio::test]
+async fn sse_c_needs_the_customer_key() {
+    use super::engine::SseRequest;
+    use super::sse::{CustomerKey, SseMode};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let data = pattern(70_000, 5);
+    let key = CustomerKey::from_bytes([7; 32]);
+    let p = PutParams {
+        sse: SseRequest::Customer(key.clone()),
+        ..put(&data)
+    };
+    let out = e.put_object("b", "c", body(&data), p).await.unwrap();
+    assert_eq!(out.sse, Some(SseMode::Customer));
+    assert_ne!(out.etag, md5_hex(&data));
+    let with = |k: Option<CustomerKey>| GetParams {
+        sse_c: k,
+        ..Default::default()
+    };
+    let invalid = |r: crate::error::Result<()>| matches!(r, Err(Error::InvalidRequest(_)));
+    assert!(invalid(try_read(&e, "c", with(None)).await.map(|_| ())));
+    assert!(invalid(
+        e.head_object("b", "c", with(None)).await.map(|_| ())
+    ));
+    assert!(invalid(
+        try_read(&e, "c", with(Some(CustomerKey::from_bytes([8; 32]))))
+            .await
+            .map(|_| ())
+    ));
+    assert_eq!(
+        try_read(&e, "c", with(Some(key.clone()))).await.unwrap(),
+        data
+    );
+    let head = e
+        .head_object("b", "c", with(Some(key.clone())))
+        .await
+        .unwrap();
+    assert_eq!(head.record.etag, out.etag);
+    // SSE-S3 object with SSE-C headers.
+    e.put_object("b", "s", body(&data), put(&data))
+        .await
+        .unwrap();
+    assert!(invalid(
+        try_read(&e, "s", with(Some(key.clone()))).await.map(|_| ())
+    ));
+
+    // An SSE-C upload is completed only with its key (as in AWS); a
+    // refused Complete leaves the upload as it was.
+    let (id, mode) = e
+        .create_multipart_sse(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+            SseRequest::Customer(key.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mode, Some(SseMode::Customer));
+    let part = e
+        .upload_part_sse(
+            "b",
+            "m",
+            &id,
+            1,
+            body(&data),
+            Some(data.len() as u64),
+            None,
+            Default::default(),
+            Some(key.clone()),
+        )
+        .await
+        .unwrap();
+    for (k, ok) in [
+        (None, false),
+        (Some(CustomerKey::from_bytes([8; 32])), false),
+        (Some(key.clone()), true),
+    ] {
+        let r = e
+            .complete_multipart(
+                "b",
+                "m",
+                &id,
+                vec![CompletePart {
+                    part_number: 1,
+                    etag: part.etag.clone(),
+                    checksum: None,
+                }],
+                None,
+                WriteCond::None,
+                CompleteChecks {
+                    sse_c: k,
+                    ..Default::default()
+                },
+            )
+            .await;
+        if ok {
+            assert_eq!(r.unwrap().sse, Some(SseMode::Customer));
+        } else {
+            assert!(invalid(r.map(|_| ())));
+        }
+    }
+    assert_eq!(
+        try_read(&e, "m", with(Some(key.clone()))).await.unwrap(),
+        data
+    );
+    e.close();
+}
+
+/// A multipart object's segments carry their upload part number: segments
+/// swapped on disk fail to read instead of returning reordered data.
+#[tokio::test]
+async fn encrypted_multipart_binds_segments_to_their_parts() {
+    use super::engine::SseRequest;
+    use super::sse::SseMode;
+    let dir = tempfile::tempdir().unwrap();
+    let min = 64 << 10;
+    let e = open(dir.path(), min);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let p1 = pattern(min as usize + 100, 1);
+    let p2 = pattern(min as usize + 100, 2);
+    let (id, mode) = e
+        .create_multipart_sse(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+            SseRequest::S3,
+        )
+        .await
+        .unwrap();
+    assert_eq!(mode, Some(SseMode::S3));
+    let mut parts = Vec::new();
+    for (n, d) in [(1u32, &p1), (2, &p2)] {
+        let r = e
+            .upload_part(
+                "b",
+                "m",
+                &id,
+                n,
+                body(d),
+                Some(d.len() as u64),
+                None,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.sse, Some(SseMode::S3));
+        assert_eq!(r.etag, md5_hex(d));
+        parts.push(CompletePart {
+            part_number: n,
+            etag: r.etag,
+            checksum: None,
+        });
+    }
+    let out = e
+        .complete_multipart(
+            "b",
+            "m",
+            &id,
+            parts,
+            None,
+            WriteCond::None,
+            CompleteChecks::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.sse, Some(SseMode::S3));
+    let whole: Vec<u8> = [p1.as_slice(), p2.as_slice()].concat();
+    assert_eq!(read_all(&e, "b", "m").await, whole);
+    assert!(e.scan_consistency().await.unwrap().is_empty());
+
+    let head = e.head_object("b", "m", GetParams::default()).await.unwrap();
+    let dir_of = e.volume().data_path(
+        &e.head_bucket("b").await.unwrap().bucket_id,
+        head.record.data_id.as_deref().unwrap(),
+        true,
+    );
+    let (a, b) = (
+        dir_of.join(super::volume::segment_name(0)),
+        dir_of.join(super::volume::segment_name(1)),
+    );
+    let tmp = dir_of.join("swap");
+    std::fs::rename(&a, &tmp).unwrap();
+    std::fs::rename(&b, &a).unwrap();
+    std::fs::rename(&tmp, &b).unwrap();
+    assert!(try_read(&e, "m", GetParams::default()).await.is_err());
+    e.close();
+}
+
+/// KEK rotation (plan §7.6): new data uses the new KEK; the re-wrap moves
+/// existing versions and uploads in progress to it without reading or
+/// rewriting their data; the retired KEK is no longer used afterwards.
+#[tokio::test]
+async fn kek_rotation_rewraps_data_keys_without_touching_data() {
+    use super::engine::SseRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let min = 64 << 10;
+    let (e, platform) = open_platform(dir.path(), min);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    let a = pattern(100_000, 3);
+    e.put_object("b", "a", body(&a), put(&a)).await.unwrap();
+    let kek_of = |r: &super::meta::ObjectRecord| r.sse.as_ref().and_then(|s| s.kek_id.clone());
+    let old = kek_of(
+        &e.head_object("b", "a", GetParams::default())
+            .await
+            .unwrap()
+            .record,
+    )
+    .unwrap();
+    let (id, _) = e
+        .create_multipart_sse(
+            "b",
+            "m",
+            ObjectMeta::default(),
+            None,
+            None,
+            Default::default(),
+            Vec::new(),
+            SseRequest::Default,
+        )
+        .await
+        .unwrap();
+    let p1 = pattern(min as usize, 4);
+    let r1 = e
+        .upload_part(
+            "b",
+            "m",
+            &id,
+            1,
+            body(&p1),
+            Some(p1.len() as u64),
+            None,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let files_before: Vec<(std::path::PathBuf, Vec<u8>)> = files_under(&e.volume().data_root())
+        .into_iter()
+        .map(|p| {
+            let b = std::fs::read(&p).unwrap();
+            (p, b)
+        })
+        .collect();
+
+    let new = platform.rotate_kek().unwrap();
+    assert_ne!(new, old);
+    let b = pattern(1000, 5);
+    e.put_object("b", "b", body(&b), put(&b)).await.unwrap();
+    assert_eq!(
+        kek_of(
+            &e.head_object("b", "b", GetParams::default())
+                .await
+                .unwrap()
+                .record
+        ),
+        Some(new.clone())
+    );
+    assert!(e.uses_kek("b", &old).await.unwrap());
+    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 2);
+    assert!(!e.uses_kek("b", &old).await.unwrap());
+    assert_eq!(
+        kek_of(
+            &e.head_object("b", "a", GetParams::default())
+                .await
+                .unwrap()
+                .record
+        ),
+        Some(new)
+    );
+    for (p, bytes) in files_before {
+        assert_eq!(
+            std::fs::read(&p).unwrap(),
+            bytes,
+            "{} was rewritten",
+            p.display()
+        );
+    }
+    assert_eq!(read_all(&e, "b", "a").await, a);
+    let done = vec![CompletePart {
+        part_number: 1,
+        etag: r1.etag,
+        checksum: None,
+    }];
+    e.complete_multipart(
+        "b",
+        "m",
+        &id,
+        done,
+        None,
+        WriteCond::None,
+        CompleteChecks::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_all(&e, "b", "m").await, p1);
+    // A second run finds nothing more to do.
+    assert_eq!(e.rewrap_bucket("b", &old).await.unwrap(), 0);
     e.close();
 }

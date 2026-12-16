@@ -216,7 +216,7 @@ impl Engine {
                 .db
                 .read(move |c| {
                     let mut st = c.prepare(
-                        "SELECT key, data_id, size, segments FROM versions WHERE data_id IS NOT NULL",
+                        "SELECT key, data_id, size, segments, sse_mode IS NOT NULL FROM versions WHERE data_id IS NOT NULL",
                     )?;
                     let mut out = Vec::new();
                     let rows = st.query_map([], |r| {
@@ -225,16 +225,28 @@ impl Engine {
                             r.get::<_, String>(1)?,
                             r.get::<_, i64>(2)? as u64,
                             r.get::<_, Option<Vec<u8>>>(3)?,
+                            r.get::<_, bool>(4)?,
                         ))
                     })?;
                     for row in rows {
-                        let (key, data_id, size, segs) = row?;
+                        let (key, data_id, size, segs, sealed) = row?;
+                        // An encrypted segment holds its header and one tag
+                        // per package besides the recorded plaintext.
+                        let on_disk = |plain: u64| {
+                            if sealed {
+                                super::sse::sealed_len(plain)
+                            } else {
+                                plain
+                            }
+                        };
                         let ok = match segs.and_then(|b| super::meta::cbor_de::<Vec<u64>>(&b)) {
-                            None => fs::metadata(vol.data_path(&bid, &data_id, false)).is_ok_and(|m| m.len() == size),
+                            None => fs::metadata(vol.data_path(&bid, &data_id, false))
+                                .is_ok_and(|m| m.len() == on_disk(size)),
                             Some(sizes) => {
                                 let dir = vol.data_path(&bid, &data_id, true);
                                 sizes.iter().enumerate().all(|(i, len)| {
-                                    fs::metadata(dir.join(segment_name(i))).is_ok_and(|m| m.len() == *len)
+                                    fs::metadata(dir.join(segment_name(i)))
+                                        .is_ok_and(|m| m.len() == on_disk(*len))
                                 })
                             }
                         };

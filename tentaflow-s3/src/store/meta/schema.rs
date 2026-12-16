@@ -118,6 +118,17 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX uploads_initiated ON uploads(initiated_ms);
     "#,
+    // v5 (S3-6): upload part numbers of the encrypted segments of a version
+    // (the other SSE columns exist since v1); the bucket's default
+    // encryption, policy (the document as given) and Public Access Block as
+    // text; the versions of a KEK for its re-wrap after a rotation.
+    r#"
+    ALTER TABLE versions ADD COLUMN sse_parts BLOB;
+    ALTER TABLE bucket_config ADD COLUMN encryption TEXT;
+    ALTER TABLE bucket_config ADD COLUMN policy TEXT;
+    ALTER TABLE bucket_config ADD COLUMN public_access_block TEXT;
+    CREATE INDEX versions_kek ON versions(sse_kek_id) WHERE sse_kek_id IS NOT NULL;
+    "#,
 ];
 
 pub fn head() -> i64 {

@@ -15365,6 +15365,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "hex",
+ "hmac 0.13.0",
  "http",
  "http-body-util",
  "hyper",
@@ -15386,6 +15387,8 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "urlencoding",
+ "zeroize",
 ]
 
 [[package]]

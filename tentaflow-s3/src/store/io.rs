@@ -9,6 +9,10 @@
 //!
 //! Read: `pread` in blocks of `READ_BLOCK` on the blocking pool, one block in
 //! flight ahead of the consumer. No thread is held while the client is slow.
+//!
+//! Encrypted versions (`sse.rs`): the write thread seals the plaintext into
+//! packages after the CRCs saw it (checksums and MD5 are of the plaintext);
+//! a read block covers whole packages and is decrypted on the blocking pool.
 
 use std::fs::File;
 use std::io::{self, IoSlice, Write};
@@ -24,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::checksum::{ChecksumAlgorithm, Hasher};
+use super::sse::{ReadKey, SegmentOpener, SegmentSealer, HEADER_LEN, PACKAGE};
 use crate::error::{Error, Result};
 
 pub(crate) const BATCH_BYTES: usize = 1 << 20;
@@ -86,8 +91,9 @@ fn outcome(
 
 type Batch = Arc<Vec<Bytes>>;
 
-/// Streams `body` into `file`, hashing on the way, then `fdatasync`s when `sync`.
-/// On error the caller removes the file.
+/// Streams `body` into `file`, hashing on the way (and sealing it when
+/// `seal` is given), then `fdatasync`s when `sync`. On error the caller
+/// removes the file.
 pub(crate) async fn write_body(
     mut body: BodyStream,
     file: File,
@@ -95,6 +101,7 @@ pub(crate) async fn write_body(
     extra: Option<ChecksumAlgorithm>,
     expected_len: Option<u64>,
     sync: bool,
+    seal: Option<SegmentSealer>,
 ) -> Result<WriteOutcome> {
     let extra = extra.filter(|e| Some(*e) != checksum);
     let algs: Vec<ChecksumAlgorithm> = checksum.into_iter().chain(extra).collect();
@@ -124,7 +131,17 @@ pub(crate) async fn write_body(
                     md5.update(p);
                     h.update(p);
                 }
-                write_all_vectored(&mut file, &parts)?;
+                match seal {
+                    Some(mut s) => {
+                        let mut out = Vec::with_capacity(got as usize + HEADER_LEN + 64);
+                        for p in &parts {
+                            s.update(p, &mut out)?;
+                        }
+                        s.finish(&mut out)?;
+                        file.write_all(&out)?;
+                    }
+                    None => write_all_vectored(&mut file, &parts)?,
+                }
                 if sync {
                     file.sync_data()?;
                 }
@@ -149,11 +166,28 @@ pub(crate) async fn write_body(
     let writer: JoinHandle<io::Result<Sums>> = tokio::task::spawn_blocking(move || {
         let mut file = file;
         let mut crc = Hashers::new(crc_algs);
+        let mut seal = seal;
+        let mut sealed = Vec::new();
+        let sealing = |e: Error| io::Error::other(e.to_string());
         while let Some(batch) = wrx.blocking_recv() {
             for b in batch.iter() {
                 crc.update(b);
             }
-            write_all_vectored(&mut file, &batch)?;
+            match seal.as_mut() {
+                Some(s) => {
+                    sealed.clear();
+                    for b in batch.iter() {
+                        s.update(b, &mut sealed).map_err(sealing)?;
+                    }
+                    file.write_all(&sealed)?;
+                }
+                None => write_all_vectored(&mut file, &batch)?,
+            }
+        }
+        if let Some(s) = seal {
+            sealed.clear();
+            s.finish(&mut sealed).map_err(sealing)?;
+            file.write_all(&sealed)?;
         }
         if sync {
             file.sync_data()?;
@@ -326,7 +360,9 @@ pub struct Segment {
     pub len: u64,
 }
 
-type BlockRead = JoinHandle<io::Result<(usize, Arc<File>, Bytes)>>;
+/// An open segment file, with its checked header when the version is encrypted.
+type OpenSegment = (usize, Arc<File>, Option<Arc<SegmentOpener>>);
+type BlockRead = JoinHandle<io::Result<(OpenSegment, Bytes)>>;
 
 /// Stream of `range` over the concatenation of `segments`, one block ahead.
 pub struct ReadStream {
@@ -334,9 +370,11 @@ pub struct ReadStream {
     /// Absolute position of the next block to request, and the end.
     pos: u64,
     end: u64,
-    open: Option<(usize, Arc<File>)>,
+    open: Option<OpenSegment>,
     inflight: Option<BlockRead>,
     sequential_hint: bool,
+    /// Set for an encrypted version.
+    key: Option<Arc<ReadKey>>,
     /// Holds off delayed deletion of the segments while streaming.
     _guard: Option<super::volume::ReadGuard>,
 }
@@ -354,8 +392,15 @@ impl ReadStream {
             open: None,
             inflight: None,
             sequential_hint,
+            key: None,
             _guard: None,
         }
+    }
+
+    /// Decrypts with `key` (an encrypted version).
+    pub fn with_key(mut self, key: Arc<ReadKey>) -> Self {
+        self.key = Some(key);
+        self
     }
 
     pub fn with_guard(mut self, guard: super::volume::ReadGuard) -> Self {
@@ -379,39 +424,87 @@ impl ReadStream {
         }
         let seg_len = self.segments[seg_idx].len;
         let in_seg = self.pos - seg_start;
-        let len = (READ_BLOCK as u64)
+        let mut len = (READ_BLOCK as u64)
             .min(seg_len - in_seg)
             .min(self.end - self.pos) as usize;
-        let open = self.open.take().filter(|(i, _)| *i == seg_idx);
+        if self.key.is_some() {
+            // Blocks after the first start on a package boundary, so no
+            // package is decrypted twice.
+            len = len.min(READ_BLOCK - (in_seg % PACKAGE as u64) as usize);
+        }
+        let open = self.open.take().filter(|(i, _, _)| *i == seg_idx);
         let segments = self.segments.clone();
         let hint = self.sequential_hint;
+        let key = self.key.clone();
         self.pos += len as u64;
         self.inflight = Some(tokio::task::spawn_blocking(move || {
-            let file = match open {
-                Some((_, f)) => f,
+            let (file, opener) = match open {
+                Some((_, f, o)) => (f, o),
                 None => {
                     let f = File::open(&segments[seg_idx].path)?;
                     if hint {
                         advise_sequential(&f);
                     }
-                    Arc::new(f)
+                    let opener = match &key {
+                        None => None,
+                        Some(k) => {
+                            let part = *k.parts.get(seg_idx).ok_or_else(|| {
+                                io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "encrypted object without a part number for a segment",
+                                )
+                            })?;
+                            let mut head = [0u8; HEADER_LEN];
+                            read_exact_at(&f, &mut head, 0)?;
+                            let file_len = f.metadata()?.len();
+                            Some(Arc::new(SegmentOpener::new(
+                                &k.dek,
+                                &head,
+                                part,
+                                segments[seg_idx].len,
+                                file_len,
+                            )?))
+                        }
+                    };
+                    (Arc::new(f), opener)
                 }
             };
-            let mut buf = BytesMut::zeroed(len);
-            let mut done = 0usize;
-            while done < len {
-                let n = pread(&file, &mut buf[done..], in_seg + done as u64)?;
-                if n == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "object data shorter than metadata",
-                    ));
+            let bytes = match &opener {
+                None => {
+                    let mut buf = BytesMut::zeroed(len);
+                    read_exact_at(&file, &mut buf, in_seg)?;
+                    buf.freeze()
                 }
-                done += n;
-            }
-            Ok((seg_idx, file, buf.freeze()))
+                Some(o) => {
+                    let (first, last) = SegmentOpener::span(in_seg, in_seg + len as u64);
+                    let (off, flen) = o.file_range(first, last);
+                    let mut buf = BytesMut::zeroed(flen);
+                    read_exact_at(&file, &mut buf, off)?;
+                    let n = o.open_in_place(first, &mut buf)?;
+                    buf.truncate(n);
+                    let skip = (in_seg - first * PACKAGE as u64) as usize;
+                    buf.freeze().slice(skip..skip + len)
+                }
+            };
+            Ok(((seg_idx, file, opener), bytes))
         }));
     }
+}
+
+/// `pread` of exactly `buf.len()` bytes at `off`.
+fn read_exact_at(file: &File, buf: &mut [u8], off: u64) -> io::Result<()> {
+    let mut done = 0usize;
+    while done < buf.len() {
+        let n = pread(file, &mut buf[done..], off + done as u64)?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "object data shorter than metadata",
+            ));
+        }
+        done += n;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -447,8 +540,8 @@ impl Stream for ReadStream {
                         self.pos = self.end;
                         Poll::Ready(Some(Err(e)))
                     }
-                    Ok(Ok((idx, file, bytes))) => {
-                        self.open = Some((idx, file));
+                    Ok(Ok((open, bytes))) => {
+                        self.open = Some(open);
                         // Read-ahead: the next block is fetched while this one is sent.
                         self.spawn_next();
                         Poll::Ready(Some(Ok(bytes)))

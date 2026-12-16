@@ -10,6 +10,7 @@ use super::{
     ObjectRecord, PartRecord, PutResult, RetentionChange, UploadRecord, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
+use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
 use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
@@ -18,6 +19,8 @@ use crate::store::lock::{
     Versioning,
 };
 use crate::store::quota::Usage;
+use crate::store::security::{BucketEncryption, PublicAccessBlock};
+use crate::store::sse::SseRecord;
 use crate::store::volume::{now_ms, random_hex};
 
 const MAX_BATCH: usize = 256;
@@ -41,6 +44,32 @@ pub enum ConfigChange {
     Cors(Option<CorsConfig>),
     /// Object events; turning them off drops the undelivered ones.
     Events(Option<EventsConfig>),
+    /// PutBucketEncryption / DeleteBucketEncryption, or the administrator's
+    /// opt-out.
+    Encryption(Option<BucketEncryption>),
+    /// PutBucketPolicy / DeleteBucketPolicy (validated by the caller).
+    Policy(Option<StoredPolicy>),
+    /// PutPublicAccessBlock / DeletePublicAccessBlock.
+    PublicAccessBlock(Option<PublicAccessBlock>),
+}
+
+/// One re-wrapped data key (KEK rotation, plan §7.6): the writer replaces it
+/// only while the row still names the old KEK, so a version deleted or
+/// rewritten meanwhile is left alone.
+#[derive(Debug, Clone)]
+pub enum Rewrap {
+    Version {
+        key: String,
+        seq: i64,
+        old_kek: String,
+        new_kek: String,
+        wrapped: Vec<u8>,
+    },
+    Upload {
+        upload_id: String,
+        old_kek: String,
+        sse: SseRecord,
+    },
 }
 
 /// One removal the lifecycle asks for. The writer checks again, inside the
@@ -136,6 +165,9 @@ pub(super) enum Op {
     CloseIfEmpty,
     /// Undoes `CloseIfEmpty` (the bucket could not be unregistered).
     Reopen,
+    /// Replaces wrapped data keys after a KEK rotation; the result counts
+    /// the rows changed.
+    Rewrap(Vec<Rewrap>),
 }
 
 // Results live for one round trip through a oneshot channel; boxing buys nothing.
@@ -151,6 +183,7 @@ pub(super) enum OpResult {
     Upload(UploadRecord, Vec<PartRecord>),
     Parts(Vec<PartRecord>),
     Lifecycle(Option<DeleteResult>),
+    Count(u64),
     Done,
 }
 
@@ -362,12 +395,57 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
         Op::CreateUpload(up) => {
             let lock = (!up.lock.is_empty()).then(|| cbor_ser(&up.lock));
             let tags = (!up.tags.is_empty()).then(|| cbor_ser(&up.tags));
+            let sse = up.sse.as_ref().map(cbor_ser);
             tx.execute(
-                "INSERT INTO uploads (upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, state) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
-                params![up.upload_id, up.key, up.initiated_ms, cbor_ser(&up.meta), up.checksum_alg, up.checksum_type, lock, tags],
+                "INSERT INTO uploads (upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, sse, state) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
+                params![up.upload_id, up.key, up.initiated_ms, cbor_ser(&up.meta), up.checksum_alg, up.checksum_type, lock, tags, sse],
             )?;
             Ok(OpResult::Done)
+        }
+        Op::Rewrap(items) => {
+            let mut n = 0u64;
+            for item in items {
+                n += match item {
+                    Rewrap::Version {
+                        key,
+                        seq,
+                        old_kek,
+                        new_kek,
+                        wrapped,
+                    } => tx.execute(
+                        "UPDATE versions SET sse_wrapped_dek = ?4, sse_kek_id = ?5 \
+                         WHERE key = ?1 AND seq = ?2 AND sse_mode = 'sse-s3' AND sse_kek_id = ?3",
+                        params![key, seq, old_kek, wrapped, new_kek],
+                    )? as u64,
+                    Rewrap::Upload {
+                        upload_id,
+                        old_kek,
+                        sse,
+                    } => {
+                        let cur: Option<Option<Vec<u8>>> = tx
+                            .query_row(
+                                "SELECT sse FROM uploads WHERE upload_id = ?1",
+                                [&upload_id],
+                                |r| r.get(0),
+                            )
+                            .optional()?;
+                        let still_old = cur
+                            .flatten()
+                            .and_then(|b| cbor_de::<SseRecord>(&b))
+                            .is_some_and(|r| r.kek_id.as_deref() == Some(old_kek.as_str()));
+                        if still_old {
+                            tx.execute(
+                                "UPDATE uploads SET sse = ?2 WHERE upload_id = ?1",
+                                params![upload_id, cbor_ser(&sse)],
+                            )? as u64
+                        } else {
+                            0
+                        }
+                    }
+                };
+            }
+            Ok(OpResult::Count(n))
         }
         Op::PutPart { upload_id, part } => {
             upload_state(tx, &upload_id, 0)?;
@@ -403,7 +481,7 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 .query_row(
                     &format!("SELECT {UPLOAD_COLS}, state FROM uploads WHERE upload_id = ?1"),
                     [&upload_id],
-                    |r| Ok((upload_from_row(r)?, r.get::<_, i64>(8)?)),
+                    |r| Ok((upload_from_row(r)?, r.get::<_, i64>(9)?)),
                 )
                 .optional()?;
             let (up, state) = up.ok_or(Error::NoSuchUpload)?;
@@ -738,13 +816,15 @@ fn insert_version(
         ),
         None => (None, None, None),
     };
+    let sse = rec.sse.as_ref();
     tx.prepare_cached(
         "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, etag, last_modified_ms, \
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
-         lock_mode, lock_until_ms, legal_hold, tags) \
+         lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
+         sse_parts) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
     )?
     .execute(params![
         rec.key,
@@ -772,6 +852,11 @@ fn insert_version(
         retention.map(|r| r.until_ms),
         legal_hold as i64,
         (!rec.tags.is_empty()).then(|| cbor_ser(&rec.tags)),
+        sse.map(|e| e.mode.as_str()),
+        sse.map(|e| e.wrapped_dek.as_slice()),
+        sse.and_then(|e| e.kek_id.as_deref()),
+        sse.and_then(|e| e.key_check.as_deref()),
+        sse.and_then(|e| e.parts.as_ref()).map(cbor_ser),
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1084,6 +1169,7 @@ fn delete(
         retention: None,
         legal_hold: false,
         tags: Vec::new(),
+        sse: None,
     };
     insert_version(tx, &marker, None, false)?;
     refresh_latest(tx, key, now)?;
@@ -1231,9 +1317,16 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let pab = cfg
+        .public_access_block
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
-         lifecycle = ?5, cors = ?6, events = ?7 WHERE id = 1",
+         lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10 \
+         WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1241,7 +1334,10 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             cfg.tags.as_ref().map(cbor_ser),
             lifecycle,
             cors,
-            events
+            events,
+            cfg.encryption.map(|e| e.as_str()),
+            cfg.policy.as_ref().map(|p| p.text.as_str()),
+            pab
         ],
     )?;
     Ok(())
@@ -1287,6 +1383,9 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
             }
             cfg.events = e;
         }
+        ConfigChange::Encryption(e) => cfg.encryption = e,
+        ConfigChange::Policy(p) => cfg.policy = p,
+        ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
     }
     store_config(tx, &cfg)?;
     Ok(cfg)
