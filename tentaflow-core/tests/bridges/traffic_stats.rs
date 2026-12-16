@@ -48,6 +48,49 @@ impl TargetSource for Fixed {
     }
 }
 
+/// The connection of a role of its own: the one the script of `external`
+/// mode grants to, or its owner.
+pub struct Login {
+    pub addr: SocketAddr,
+    pub schema: String,
+    pub user: String,
+    pub password: String,
+    pub managed: bool,
+}
+
+#[async_trait]
+impl TargetSource for Login {
+    fn signature(&self, _: &TrafficSettings) -> Result<String, ShipError> {
+        Ok(format!("{}:{}:{}", self.addr, self.schema, self.user))
+    }
+
+    async fn resolve(&self, _: &TrafficSettings) -> Result<Arc<PgTarget>, ShipError> {
+        Ok(Arc::new(target_as(
+            self.addr,
+            &self.schema,
+            &self.user,
+            &self.password,
+            self.managed,
+        )))
+    }
+}
+
+/// `target` for another role and schema mode.
+pub fn target_as(
+    addr: SocketAddr,
+    schema: &str,
+    user: &str,
+    password: &str,
+    managed: bool,
+) -> PgTarget {
+    PgTarget {
+        user: user.to_string(),
+        password: Some(BridgeSecret::new(password.to_string())),
+        managed,
+        ..target(addr, schema)
+    }
+}
+
 pub fn target(addr: SocketAddr, schema: &str) -> PgTarget {
     let tls = TlsSettings::from_json(
         serde_json::json!({"mode": "server", "ca_pem": pg::ca_pem()})
