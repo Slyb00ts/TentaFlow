@@ -112,3 +112,22 @@ pub fn lifecycle(t: &S3SpaceTemplate) -> LifecycleConfig {
     }
     LifecycleConfig { rules }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A template whose lifecycle the engine refuses would fail every
+    /// `S3SpaceCreate` of it.
+    #[test]
+    fn every_template_gives_a_valid_lifecycle() {
+        let all = super::all();
+        let mut ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len(), "duplicate template id");
+        for t in &all {
+            super::lifecycle(t)
+                .validate()
+                .unwrap_or_else(|e| panic!("template {}: {e}", t.id));
+        }
+    }
+}

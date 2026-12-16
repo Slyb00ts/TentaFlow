@@ -1162,8 +1162,16 @@ async fn quiesce_pauses_writes_and_checkpoints() {
     let dir = tempfile::tempdir().unwrap();
     let e = open(dir.path(), 5 << 20);
     let rec = e.create_bucket("b", &owner(), false).await.unwrap();
+    e.create_bucket("cold", &owner(), false).await.unwrap();
+    e.put_object("cold", "k", body(b"c"), put(b"c")).await.unwrap();
+    e.close();
+    // After a restart `cold` is not open yet.
+    let e = open(dir.path(), 5 << 20);
     e.put_object("b", "k", body(b"1"), put(b"1")).await.unwrap();
     let guard = e.quiesce(Duration::from_secs(5)).await.unwrap();
+    // Reads go on, also of a bucket whose database opens during the pause.
+    let cold = tokio::time::timeout(Duration::from_secs(2), read_all(&e, "cold", "k"));
+    assert_eq!(cold.await.expect("a read waited for the quiesce"), b"c");
     let wal = e
         .volume()
         .meta_dir()
