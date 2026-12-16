@@ -1282,9 +1282,11 @@ struct GateWorkload {
     shape: CallShape,
 }
 
-/// Sized so a run of one workload takes roughly 1-4 s on rig26: long enough
-/// that the spread of five runs is not timer noise, short enough that ten
-/// alternating processes fit in a quiet window of a shared host.
+/// What one workload takes on rig26 with the data on tmpfs: P1 0.3-2.2 s, P1-1
+/// `standard` and `Os` about 21 s, P1-1 with 8 producers about 8.5 s, and P1-1
+/// `critical` only about 0.1 s, so its spread is mostly timer and scheduling
+/// noise there (on a disk where `critical` waits for fsync it runs longer).
+/// A run of every workload with P4 takes about 70 s.
 fn gate_workloads() -> Vec<GateWorkload> {
     use topics::DurabilityClass::{Critical, Standard};
     let w = |name, durability, producers, calls, shape| GateWorkload {
