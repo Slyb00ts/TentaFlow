@@ -15139,7 +15139,9 @@
         "shared_unavailable": "Base común no disponible, datos de los nodes.",
         "shared_slow": "La base común tarda demasiado, datos de los nodes.",
         "nodes_missing": "Faltan datos de algunos nodes.",
-        "covered_from": "Datos desde {from}: los más antiguos ya se eliminaron."
+        "covered_from": "Datos desde {from}: los más antiguos ya se eliminaron.",
+        "series_unavailable_title": "Gráfico no disponible",
+        "series_unavailable": "La fuente de los datos cambió entre la lectura de la tabla y la del gráfico (por ejemplo, la base común dejó de responder o volvió), por lo que el gráfico no coincidiría con las cifras. Las cifras de la tabla están completas; actualice para intentarlo de nuevo."
       },
       "other": "Otros",
       "partitions": "{count} {n|partición|particiones}",
@@ -15333,7 +15335,7 @@
         "connection_option": "{name} ({address}, base {database})",
         "elsewhere": "La conexión elegida pertenece a otra instancia u organización. Se conserva hasta que elijas otra.",
         "no_candidates": "Esta instancia no tiene un puente de diario con base PostgreSQL. Añádelo en la pestaña Puentes.",
-        "tables": "Las estadísticas van a las tablas {schema}.traffic_stats_minute y {schema}.traffic_stats_hour.",
+        "tables": "Las estadísticas van a las tablas {schema}.traffic_minute y {schema}.traffic_hour.",
         "outage_title": "Qué pasa si la base deja de funcionar.",
         "outage_text": "Cada nodo escribe primero las estadísticas en su archivo y solo después las envía a la base. Mientras la base no responde, las filas esperan en el archivo y se envían a su vuelta, así que no se pierde nada. El archivo guarda solo un búfer corto (48 horas); el historial largo está en la base.",
         "nodes_title": "Envío a la base",
@@ -15406,7 +15408,8 @@
         "busiest": "El gráfico muestra las más usadas.",
         "chosen": "Filas elegidas para el gráfico: {count}",
         "clear": "Mostrar las más usadas",
-        "full": "El gráfico admite como máximo {max} filas. Quita una para añadir otra."
+        "full": "El gráfico admite como máximo {max} filas. Quita una para añadir otra.",
+        "cut": "Al dividir por node no cupieron {count} líneas (el gráfico admite como máximo {max}). Cada fila elegida conserva al menos una."
       },
       "flow_choose": "Elegir un flujo",
       "flow_choose_title": "Elige un flujo",

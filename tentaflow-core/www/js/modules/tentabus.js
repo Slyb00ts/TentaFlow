@@ -420,7 +420,10 @@ function freshShellState() {
     subjects: null,
     subjectsError: null,
     statsAt: 0,
+    // The overview (header, tabs, Przegląd) and the live question of
+    // Statystyki come and go stale on their own (`stats-stream.js`).
     statsError: null,
+    liveError: null,
     // Nodes whose figures the last statistics event lacks.
     statsMissing: [],
     ratePoints: [],
@@ -1016,7 +1019,7 @@ const statsContext = {
     names: statsNames,
     knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: n.label || '' })),
     canSeeSettings: canAdmin(),
-    stale: Boolean(state.shell.statsError),
+    stale: Boolean(state.shell.liveError),
   }),
   openCsv: ({ answer, filters, flowNames }) => openStatsExport({
     answer,
@@ -1146,7 +1149,8 @@ function startLiveData() {
   state.statsStream = createStatsStream({
     instanceId: requireInstanceId(state.instanceId),
     subscribe: (kind, payload, handlers) => ApiBinary.subscribe(kind, payload, handlers),
-    onEvent: onStatsEvent,
+    onOverview: onStatsOverview,
+    onLive: onStatsLive,
     onError: onStatsError,
   });
   state.statsStream.restart();
@@ -1238,13 +1242,20 @@ function restartStats() {
 }
 
 function onStatsError(err) {
-  state.shell.statsError = err;
+  // A part that fell silent leaves the other one fresh; a broken stream, both stale.
+  if (err?.part !== 'live') state.shell.statsError = err;
+  if (err?.part !== 'overview') state.shell.liveError = err;
   paintShell();
   if (state.tab === 'overview' && !state.view) renderPanel();
 }
 
-function onStatsEvent(event) {
-  if (!event.snapshot) return;
+function onStatsLive(event) {
+  state.shell.liveError = null;
+  state.statsView?.onEvent(event);
+}
+
+/** A new overview: one sample of the rate chart per overview the server made. */
+function onStatsOverview(event) {
   state.stats = event.snapshot;
   state.shell.statsAt = Date.now();
   state.shell.statsError = null;
@@ -1252,7 +1263,6 @@ function onStatsEvent(event) {
   ensureUnprocessed();
   const rate = userRate(state.stats);
   pushRateSample(state.shell.ratePoints, state.shell.statsAt, rate);
-  state.statsView?.onEvent(event);
   paintShell();
   if (state.tab === 'overview' && !state.view) {
     const body = document.querySelector('#tb-panel > [data-tb-view-slot="overview"]');

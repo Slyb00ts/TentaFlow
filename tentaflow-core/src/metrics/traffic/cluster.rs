@@ -379,6 +379,9 @@ pub struct ClusterAnswer {
     /// own part is missing from it.
     pub traffic_error: Option<String>,
     pub history: HistorySource,
+    /// The nodes whose marks belong to another database than the one read:
+    /// their rows came from their whole files (`whole_files`). Sorted.
+    pub foreign: Vec<String>,
     pub nodes_answered: Vec<String>,
     pub nodes_missing: Vec<NodeMissing>,
     /// Summed over the nodes that answered, in the order of the request.
@@ -702,6 +705,7 @@ pub async fn run(
     };
 
     let mut source = HistorySource::Nodes;
+    let mut foreign = Vec::new();
     let mut base: Option<TrafficResult> = None;
     let mut used = files_query.clone();
     let known_down = shared.as_ref().and_then(|history| history.unavailable());
@@ -750,6 +754,8 @@ pub async fn run(
                         continue;
                     }
                     source = HistorySource::Shared;
+                    foreign = read.foreign.clone();
+                    foreign.sort();
                     base = Some(read.result);
                     used = Some(tq.clone());
                     break match round {
@@ -790,6 +796,7 @@ pub async fn run(
             cut: used_cut,
             traffic_error: Some("local_failed".to_string()),
             history: source,
+            foreign,
             nodes_answered: Vec::new(),
             nodes_missing: peers
                 .iter()
@@ -873,6 +880,7 @@ pub async fn run(
         cut: used_cut,
         traffic_error,
         history: source,
+        foreign,
         nodes_answered: answered.into_iter().collect(),
         nodes_missing: missing,
         rates: query
@@ -893,8 +901,10 @@ pub async fn run(
     }
 }
 
+/// The nodes and the database of these tests are also the ones of the
+/// questions of the console (`dispatch::bus_stats`).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::metrics::traffic::query::{plan, Collector, SeriesKey, Totals, TrafficSource};
     use crate::metrics::traffic::recorder::{TrafficKind, TrafficRecorder};
@@ -904,15 +914,15 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
-    const ORG: &str = "org";
+    pub(crate) const ORG: &str = "org";
     const MINUTE: i64 = 60_000;
     const HOUR: i64 = 60 * MINUTE;
 
     /// A node in a test: its own statistics file, its own clock, rates and
     /// bridges.
-    struct Node {
+    pub(crate) struct Node {
         id: String,
-        store: StatsStore,
+        pub(crate) store: StatsStore,
         /// What the node's clock says when it answers.
         at: AtomicI64,
         rates: Vec<(String, u64)>,
@@ -927,7 +937,7 @@ mod tests {
             node
         }
 
-        fn empty(id: &str, rate: u64) -> Self {
+        pub(crate) fn empty(id: &str, rate: u64) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let store = StatsStore::new(dir.path().join("traffic-stats.db"), id.to_string());
             Self {
@@ -943,7 +953,7 @@ mod tests {
         }
 
         /// `calls` publish calls on `orders` in the minute `minute`.
-        fn dump(&self, minute: i64, calls: u64) {
+        pub(crate) fn dump(&self, minute: i64, calls: u64) {
             let recorder = TrafficRecorder::standalone();
             let cell = recorder.cell(TrafficKind::Publish, "inst", ORG, "orders");
             for _ in 0..calls {
@@ -954,7 +964,7 @@ mod tests {
             self.store.dump(&recorder.drain(), minute).unwrap();
         }
 
-        fn set_clock(&self, at: i64) {
+        pub(crate) fn set_clock(&self, at: i64) {
             self.at.store(at, Ordering::SeqCst);
         }
     }
@@ -1129,7 +1139,7 @@ mod tests {
 
     /// What the shippers of the test put into "the database": the minute and
     /// the hour rows they shipped, read as `PgHistory::query` reads them.
-    struct Database {
+    pub(crate) struct Database {
         identity: String,
         minutes: Mutex<Vec<ShipRow>>,
         hours: Mutex<Vec<ShipRow>>,
@@ -1137,7 +1147,7 @@ mod tests {
     }
 
     impl Database {
-        fn named(identity: &str) -> Self {
+        pub(crate) fn named(identity: &str) -> Self {
             Self {
                 identity: identity.to_string(),
                 minutes: Mutex::new(Vec::new()),
@@ -1206,7 +1216,7 @@ mod tests {
 
     /// Ships the rows of `table` before `before` from the node's file into the
     /// database, as the shipper would.
-    fn ship(node: &Node, database: &Database, table: ShipTable, before: i64) {
+    pub(crate) fn ship(node: &Node, database: &Database, table: ShipTable, before: i64) {
         node.store.bind_ship_target(&database.identity).unwrap();
         while let Some(batch) = node.store.next_ship_batch(table, before, 1).unwrap() {
             match table {
@@ -1295,7 +1305,7 @@ mod tests {
             .sum()
     }
 
-    fn postgres(node: &Node, minute_retention_hours: u32) {
+    pub(crate) fn postgres(node: &Node, minute_retention_hours: u32) {
         node.store.set_settings(TrafficSettings {
             storage: StatsStorage::Postgres,
             minute_retention_hours,

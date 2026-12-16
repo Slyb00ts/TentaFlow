@@ -78,17 +78,21 @@ export function foldChosen(chosen, keeps = () => false) {
 
 /**
  * Under the split by node an entry without a node stands for one line per node:
- * names those of `rows`, so that one entry is one line, as many as the chart draws.
+ * names those of `rows`, so that one entry is one line, as many as the chart
+ * draws. `{ chosen, dropped }`: the lines are taken in turns, the busiest node
+ * of every entry first, so each chosen row keeps a line; `dropped` lines did
+ * not fit.
  */
 export function splitChosen(chosen, rows) {
-  const kept = [];
-  const named = [];
-  for (const entry of chosen) {
+  const lines = chosen.map((entry) => {
     const own = entry.nodeId ? [] : rows.filter((row) => row.nodeId && chartKey(row) === chartKey(entry));
-    if (own.length) named.push(...own.map(({ kind, subject, nodeId }) => ({ kind, subject, nodeId })));
-    else kept.push(entry);
+    return own.length ? own.map(({ kind, subject, nodeId }) => ({ kind, subject, nodeId })) : [entry];
+  });
+  const picked = [];
+  for (let turn = 0; picked.length < MAX_CHART_ROWS && lines.some((own) => turn < own.length); turn += 1) {
+    for (const own of lines) if (turn < own.length && picked.length < MAX_CHART_ROWS) picked.push(own[turn]);
   }
-  return [...kept, ...named].slice(0, MAX_CHART_ROWS);
+  return { chosen: picked, dropped: lines.reduce((sum, own) => sum + own.length, 0) - picked.length };
 }
 
 /** The scope (`BusStatsScopeWire` in the builder's names) of the tab's filters; `chosen` = the rows picked for the chart. */

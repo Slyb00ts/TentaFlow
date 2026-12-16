@@ -108,6 +108,8 @@ export function createStatsView(ctx) {
   let refreshedAt = 0;
   let turn = 0;
   let flows = [];
+  /** Lines of the chosen rows split by node that did not fit on the chart. */
+  let chartCut = 0;
   /** What reading the list of flows said about itself: `{ error, missing, coverage }`. */
   let flowListing = null;
   const flowNames = new Map();
@@ -182,7 +184,12 @@ export function createStatsView(ctx) {
     failure = null;
     loading = false;
     refreshedAt = atMs;
-    if (filters.split && filters.chosen.length) filters.chosen = splitChosen(filters.chosen, sortedRows(next));
+    if (filters.split && filters.chosen.length) {
+      const split = splitChosen(filters.chosen, sortedRows(next));
+      filters.chosen = split.chosen;
+      // Said until the reader chooses again: the next answers find the lines already named.
+      if (split.dropped) chartCut = split.dropped;
+    }
     for (const n of [...(next.nodesAnswered || []), ...(next.nodesMissing || [])]) {
       if (n.nodeId) nodesSeen.set(n.nodeId, n.nodeLabel || '');
     }
@@ -190,6 +197,7 @@ export function createStatsView(ctx) {
   }
 
   function onFilter(change, how) {
+    if ('chosen' in change || 'split' in change) chartCut = 0;
     Object.assign(filters, change);
     load(how);
   }
@@ -285,7 +293,8 @@ export function createStatsView(ctx) {
       flow.__tbSig = flowSig;
       flow.setOptions(options, filters.flowId);
     } else if (flow.value !== filters.flowId) flow.value = filters.flowId;
-    setText(q('chosen-note'), filters.chosen.length ? S('chart.chosen', { count: fmtCount(filters.chosen.length), n: filters.chosen.length }) : S('chart.busiest'));
+    const note = filters.chosen.length ? S('chart.chosen', { count: fmtCount(filters.chosen.length), n: filters.chosen.length }) : S('chart.busiest');
+    setText(q('chosen-note'), chartCut ? `${note} ${S('chart.cut', { count: fmtCount(chartCut), n: chartCut, max: MAX_CHART_ROWS })}` : note);
     q('unchoose').hidden = !filters.chosen.length;
   }
 
@@ -314,6 +323,8 @@ export function createStatsView(ctx) {
       alert('warning', S(title, { count: fmtCount(missing.length), n: missing.length }), [...reasons, S('missing_text')].join(' '));
     }
     if (answer?.history === 'shared_unavailable' || answer?.history === 'shared_slow') alert('warning', S(`history.${answer.history}`), '');
+    // The table is complete; the chart was left out rather than drawn from other rows.
+    if (answer?.seriesError) alert('warning', S(`history.${answer.seriesError}_title`), S(`history.${answer.seriesError}`));
     if ((answer?.alarms || []).length) {
       const lines = answer.alarms.map((a) => `${ctx.nodeName(a.nodeId, a.nodeLabel)}: ${ctx.alarmText(a)}`);
       alert('warning', S('alarms_title'), lines.join('; '));
@@ -495,7 +506,8 @@ export function createStatsView(ctx) {
     // The chart is the answer's, whatever the search hides in the table.
     const lines = paintCharts(view, chosenRows(sortedRows(answer), filters.chosen));
     paintTable(view, shownRows(), lines);
-    setClass(body.firstElementChild, 'is-stale', Boolean(view.stale));
+    // Only figures that follow the clock come from the stream and go stale with it.
+    setClass(body.firstElementChild, 'is-stale', following() && Boolean(view.stale));
   }
 
   return {
