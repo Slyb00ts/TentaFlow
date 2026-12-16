@@ -11,20 +11,26 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// Where an alarm comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlarmSource {
     /// Taking the rows into the database.
+    #[default]
     Ship,
     /// The hourly maintenance of the database schema.
     Maintenance,
     /// Rows that went before they were shipped.
     Buffer,
+    /// Rows dumped for a minute that was already closed.
+    Late,
+    /// The database already held rows this node sent for the first time.
+    Conflict,
 }
 
 /// Something that is wrong with the shared history. `detail` holds facts only,
 /// never what the database said or a secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShipAlarm {
     pub source: AlarmSource,
     pub code: String,
@@ -39,6 +45,7 @@ pub struct ShipAlarm {
 
 /// What the console shows about the shared history of this node.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShipState {
     /// `false` while the history is only in the file.
     pub active: bool,
@@ -116,21 +123,28 @@ impl ShipStatus {
         self.update(|state| state.alarms.retain(|a| a.source != source));
     }
 
-    /// The retention removed `rows` minute rows that were not shipped.
-    pub fn note_rows_lost(&self, rows: u64, now: i64) {
-        if rows == 0 {
+    /// Minute rows the retention removed before they were shipped: `total` since
+    /// the file was made, the last of them at `last_ms`. The alarm stays for
+    /// [`LOSS_ALARM_MS`] after the last loss, across restarts.
+    pub fn set_loss(&self, total: u64, first_ms: i64, last_ms: i64, now: i64) {
+        self.update(|state| state.rows_lost_total = total);
+        if now - last_ms >= LOSS_ALARM_MS {
+            self.clear(AlarmSource::Buffer);
             return;
         }
-        self.update(|state| state.rows_lost_total += rows);
+        self.clear(AlarmSource::Buffer);
         self.raise(
             AlarmSource::Buffer,
             "buffer_overrun",
             "local",
-            format!("rows={rows}"),
-            now,
+            format!("rows={total}"),
+            first_ms,
         );
     }
 }
+
+/// How long after the last lost row the loss stays an alarm.
+pub const LOSS_ALARM_MS: i64 = 7 * 24 * 3_600_000;
 
 /// The status of this process, for the console. The dump loop and the shipper
 /// of the process share it.

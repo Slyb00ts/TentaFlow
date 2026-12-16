@@ -15083,6 +15083,44 @@
       "derived_title": "Sous-schéma du modèle {name} ({format}, version {version}) - seulement les champs que la règle affiche",
       "full_title": "Modèle {name} ({format}, version {version})",
       "gone": "Ce modèle ne peut plus être récupéré : le serveur ne remet un sous-schéma que pour la règle de lecture actuelle, et la règle ou le modèle a changé depuis la lecture de ce message. Relisez le message."
+    },
+    "stats": {
+      "alarm": {
+        "pg_bridge_not_set": "Les statistiques doivent être écrites dans une base, mais aucune connexion n’est choisie.",
+        "pg_bridge_missing": "La connexion choisie vers la base de statistiques n’existe plus.",
+        "pg_bridge_unusable": "La connexion choisie ne peut pas servir aux statistiques. Vérifiez ses réglages.",
+        "pg_bridge_disabled": "La connexion à la base de statistiques est désactivée. Les données attendent sur le node.",
+        "pg_bridge_environment_mismatch": "La connexion à la base appartient à un autre environnement que ce node (dev et prod ne se mélangent pas).",
+        "pg_secret_missing": "Ce node n’a pas de mot de passe pour la base de statistiques.",
+        "pg_secret_unreadable": "Le mot de passe enregistré de la base de statistiques est illisible sur ce node. Saisissez-le à nouveau.",
+        "address_unresolved": "L’adresse de la base de statistiques est introuvable.",
+        "address_not_allowed": "L’adresse de la base de statistiques n’est pas autorisée.",
+        "tls_invalid": "La connexion chiffrée à la base de statistiques n’a pas pu être vérifiée. Vérifiez les certificats.",
+        "auth_refused": "La base de statistiques a refusé la connexion.",
+        "timeout": "La base de statistiques ne répond pas à temps. L’envoi sera retenté.",
+        "network": "La base de statistiques est injoignable sur le réseau. L’envoi sera retenté.",
+        "table_missing": "Les tables de statistiques manquent dans la base. Exécutez le script SQL préparé.",
+        "stats_schema_newer": "Les tables de statistiques ont été créées par une version plus récente. Mettez ce node à jour.",
+        "partition_missing": "La partition du jour suivant manque dans la base. Exécutez le script de maintenance.",
+        "stats_maintenance_failed": "La maintenance des tables de statistiques dans la base a échoué.",
+        "buffer_overrun": "La base est restée indisponible plus longtemps que le tampon ne le permet. Les plus anciennes statistiques non envoyées sont perdues.",
+        "file_error": "Le fichier de statistiques du node ne peut pas être lu ou écrit.",
+        "late_rows": "Certaines données ont été enregistrées en retard et comptées dans une minute ultérieure.",
+        "rows_conflicted": "La base contenait déjà des lignes envoyées pour la première fois. Vérifiez que deux nodes n’ont pas le même identifiant."
+      },
+      "node_missing": {
+        "unsupported": "Le node utilise une version plus ancienne et ne fournit pas de statistiques.",
+        "unreachable": "Le node est injoignable.",
+        "no_answer": "Le node n’a pas répondu à temps.",
+        "refused": "Le node a refusé de répondre.",
+        "bad_reply": "La réponse du node est illisible.",
+        "membership_unknown": "La liste des nodes est inconnue : seules les données de ce node sont affichées."
+      },
+      "history": {
+        "shared_unavailable": "Base commune indisponible, données issues des nodes.",
+        "shared_slow": "Base commune trop lente, données issues des nodes.",
+        "nodes_missing": "Les données de certains nodes manquent."
+      }
     }
   },
   "composer": {

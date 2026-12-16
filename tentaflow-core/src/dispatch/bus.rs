@@ -64,13 +64,13 @@ use tentaflow_protocol::{
     BusAclEntryWire, BusBrowsePartitionInfoWire, BusCapabilitiesWire, BusDlqListResultWire,
     BusDlqRecordWire, BusDlqSampleWire, BusFailoverEventWire, BusFieldActionWire,
     BusFieldHashKeyWire, BusFieldPolicyWire, BusGroupDetailWire, BusGroupLagSeriesWire,
-    BusGroupLagSummaryWire, BusGroupPartitionDetailWire, BusGroupStatsWire, BusGroupSummaryWire,
+    BusGroupLagSummaryWire, BusGroupPartitionDetailWire, BusGroupSummaryWire,
     BusHeaderWire, BusLagSampleWire, BusLeaderBlockerWire, BusLeaderLoadWire,
     BusLeaderMoveResultWire, BusLeaderMoveWire, BusMessagePreviewWire, BusMessagesBrowseResultWire,
     BusOffsetResetMode, BusPartitionInfoWire, BusPartitionOffsetWire, BusPartitionReplicaWire,
     BusPayload, BusQuotaWire, BusReplicaLagWire, BusReplicaNodeWire, BusSchemaSubjectWire,
-    BusSchemaVersionWire, BusStatsSnapshotWire, BusSubjectWire, BusTopicAccessWire,
-    BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire, BusTopicStatsWire,
+    BusSchemaVersionWire, BusSubjectWire, BusTopicAccessWire,
+    BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
     BusTopicSummaryWire, MessageBody, ProtocolError, ProtocolErrorCode,
 };
 
@@ -213,6 +213,10 @@ mod bridge;
 /// TB-05 D3: browsing the message journal (`bus.log`).
 #[path = "bus_log.rs"]
 mod log;
+
+/// TB-05 S4: the overview, the cluster statistics query and the live stream.
+#[path = "bus_stats.rs"]
+mod stats;
 
 /// `bus.bridge` in the instance matrix AND the caller's org Admin role (P5):
 /// the owner of a bridge decides where bus data goes, which administering the
@@ -1662,7 +1666,15 @@ pub async fn bus_dispatch(
             )
             .await?
         }
-        BusPayload::StatsSnapshotRequest => stats_snapshot_v1(ctx, instance_id).await?,
+        BusPayload::StatsSnapshotRequest => stats::stats_snapshot_v1(ctx, instance_id).await?,
+        BusPayload::StatsQueryRequest {
+            scope,
+            from_ms,
+            to_ms,
+        } => stats::stats_query_v1(ctx, instance_id, scope.clone(), *from_ms, *to_ms).await?,
+        BusPayload::StatsExternalScriptRequest { schema, role } => {
+            stats::stats_external_script_v1(ctx, instance_id, schema, role).await?
+        }
         BusPayload::CapabilitiesRequest => capabilities_v1(ctx, instance_id).await?,
         BusPayload::QuotaGetRequest => quota_get_v1(ctx, instance_id)?,
         BusPayload::QuotaSetRequest {
@@ -1972,6 +1984,11 @@ pub async fn bus_dispatch(
         | BusPayload::DlqRetryAllResponse { .. }
         | BusPayload::AclListResponse { .. }
         | BusPayload::StatsSnapshotResponse { .. }
+        // The stream is served by its own handler (`bus_stats.rs`).
+        | BusPayload::StatsSubscribeRequest { .. }
+        | BusPayload::StatsEvent { .. }
+        | BusPayload::StatsQueryResponse { .. }
+        | BusPayload::StatsExternalScriptResponse { .. }
         | BusPayload::CapabilitiesResponse { .. }
         | BusPayload::ReplicaListResponse { .. }
         | BusPayload::OffsetResetResponse { .. }
@@ -2097,6 +2114,14 @@ register_bus_variant!(
 register_bus_variant!(
     "BusStatsSnapshotRequest",
     "tentaflow_ws_handler_bus_stats_snapshot"
+);
+register_bus_variant!(
+    "BusStatsQueryRequest",
+    "tentaflow_ws_handler_bus_stats_query"
+);
+register_bus_variant!(
+    "BusStatsExternalScriptRequest",
+    "tentaflow_ws_handler_bus_stats_external_script"
 );
 register_bus_variant!(
     "BusCapabilitiesRequest",
@@ -4984,215 +5009,6 @@ async fn schema_delete_v1(
 }
 
 // =============================================================================
-// Stats snapshot (PLAN §6.2 StatsSubscribe/StatsEvent, delivered as polling
-// instead - see this file's module doc)
-// =============================================================================
-
-/// DLQ figures of one source topic for `StatsSnapshot`: records waiting
-/// (discarded ones excluded - M1-R2 review N-5, coordinator decision 2), how
-/// many of them arrived since `since_ms`, and when the newest arrived. All
-/// zero/`None` when `__dlq.<source_topic>` does not exist yet (the source
-/// topic has never needed its DLQ) - a normal outcome, not an error - and
-/// when this session cannot read the DLQ.
-#[derive(Debug, Default, Clone, Copy)]
-struct DlqStats {
-    depth: u64,
-    arrived_since: u64,
-    last_at_ms: Option<i64>,
-}
-
-fn dlq_stats_for(
-    svc: &bus::BusService,
-    bctx: &BusCallContext,
-    dlq_exists: bool,
-    source_topic: &str,
-    since_ms: i64,
-) -> DlqStats {
-    if !dlq_exists {
-        return DlqStats::default();
-    }
-    match svc.dlq_recency(bctx, &dlq::dlq_topic_name(source_topic), since_ms) {
-        Ok(r) => DlqStats {
-            depth: r.waiting,
-            arrived_since: r.arrived_since,
-            last_at_ms: r.last_arrival_ms,
-        },
-        Err(_) => DlqStats::default(),
-    }
-}
-
-/// "N w ostatniej godzinie" window of `BusTopicStatsWire::dlq_last_hour`.
-const DLQ_RECENT_WINDOW_MS: i64 = 60 * 60 * 1000;
-
-async fn stats_snapshot_v1(
-    ctx: &HandlerContext,
-    instance_id: &str,
-) -> Result<BusPayload, ProtocolError> {
-    let g = gate_read(ctx, instance_id)?;
-    let bctx = bus_ctx(&g);
-    let org_id = g.org_id.clone();
-    let db = ctx.state.db.clone();
-    let svc = g.svc.clone();
-    let instance_id = svc.instance_id().to_string();
-    let bctx_groups = bctx.clone();
-    let main_db = ctx.state.db.clone();
-    let (topics, groups, keys) = run_blocking(move || {
-        let mut topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
-        // The topics of the bridges are the broker's own, not a figure of the
-        // overview.
-        topics.retain(|t| !t.name.starts_with(topics::BRIDGE_TOPIC_PREFIX));
-        // Filtered here, once, exactly like `GroupList` (hidden `tf-*`
-        // groups and groups of topics the caller may not read), so every
-        // KPI/lag figure below derived from `groups` - `group_count`,
-        // `paused_group_count`, and the per-topic lag loop - agrees with
-        // what `GroupList` itself shows (M1-R2 review N-2/N-7, coordinator
-        // decisions 3/7).
-        let groups = visible_groups(&svc, &bctx_groups, &org_id)?;
-        let keys = KeyGroupNames::load(&main_db)?;
-        Ok::<_, ProtocolError>((topics, groups, keys))
-    })
-    .await?;
-    let topic_count = topics.len() as u32;
-    let dlq_topic_count = topics
-        .iter()
-        .filter(|t| t.name.starts_with(dlq::DLQ_TOPIC_PREFIX))
-        .count() as u32;
-    let partition_count_total: u32 = topics.iter().map(|t| t.partitions).sum();
-    let group_count = groups.len() as u32;
-    let paused_group_count = groups.iter().filter(|g| g.paused).count() as u32;
-
-    // Per-topic KPI breakdown (follow-up toru P task 3). Lag is summed once
-    // per GROUP (not per topic × group, `groups` is read once above) to
-    // stay O(groups), not O(topics × groups); rates/disk-bytes/dlq_depth
-    // are cheap per-topic reads (`topic_rates` is an in-memory lookup,
-    // `partition_stats` opens an already-cached `Partition` handle).
-    let org_id2 = g.org_id.clone();
-    let bctx2 = bctx.clone();
-    let svc2 = g.svc.clone();
-    type SnapshotParts = (
-        Vec<BusTopicStatsWire>,
-        Vec<BusGroupStatsWire>,
-        u64,
-        u64,
-        u64,
-    );
-    let (topics_wire, groups_wire, total_lag, total_dlq_depth, total_bytes_on_disk) =
-        run_blocking(move || -> Result<SnapshotParts, ProtocolError> {
-            let svc = svc2;
-            let dlq_since_ms = bus::now_ms() - DLQ_RECENT_WINDOW_MS;
-            let mut lag_by_topic: std::collections::HashMap<String, u64> =
-                std::collections::HashMap::new();
-            let mut groups_wire = Vec::with_capacity(groups.len());
-            for row in &groups {
-                // Read without a consumer session (`BusService::group_lag`):
-                // this handler is polled every few seconds, and opening a
-                // consumer used to overwrite every group's `commit_mode`.
-                // A group this session cannot measure here keeps `None` and
-                // stays out of the per-topic sum.
-                let lag_total = group_lag_total(&svc, &bctx2, &row.group_id, &row.topic);
-                let (key_name, key_gone) = keys.of(&row.group_id);
-                // Nothing reads for a key that is gone: what waits for its
-                // group waits for nobody, so it is no topic's backlog.
-                if let (Some(lag), false) = (lag_total, key_gone) {
-                    *lag_by_topic.entry(row.topic.clone()).or_insert(0) += lag;
-                }
-                // The trend is derived from the same lag, so it is shown
-                // only to a caller allowed to read that lag here - never
-                // "rośnie od …" for a group whose lag the caller may not see.
-                let trend = if lag_total.is_some() {
-                    svc.lag_trend(&org_id2, &row.group_id, &row.topic)
-                } else {
-                    bus::lag_history::LagTrend::default()
-                };
-                groups_wire.push(BusGroupStatsWire {
-                    group: row.group_id.clone(),
-                    topic: row.topic.clone(),
-                    lag_total,
-                    paused: row.paused,
-                    lag_rising_since_ms: trend.rising_since_ms,
-                    consume_rate_per_min: trend.consume_rate_per_min,
-                    key_name,
-                    key_gone,
-                });
-            }
-
-            let mut topics_wire = Vec::new();
-            let mut total_lag = 0u64;
-            let mut total_dlq_depth = 0u64;
-            let mut total_bytes_on_disk = 0u64;
-            // DLQ topics are listed as their own rows too: their bytes are
-            // real disk usage and the UI reconciles the per-topic column with
-            // the org-wide total. A DLQ topic has no DLQ of its own, so its
-            // `dlq_depth` is 0 and it never feeds `total_dlq_depth`.
-            // The DLQs that exist, from the list already in hand - no
-            // per-topic lookup.
-            let existing: std::collections::HashSet<&str> =
-                topics.iter().map(|t| t.name.as_str()).collect();
-            for cfg in topics.iter() {
-                let is_dlq = cfg.name.starts_with(dlq::DLQ_TOPIC_PREFIX);
-                let (msgs_in_per_sec, bytes_in_per_sec) = svc.topic_rates(&org_id2, &cfg.name);
-                let topic_bytes_on_disk: u64 = svc
-                    .topic_partition_stats(&bctx2, &cfg.name)
-                    .map(|parts| parts.iter().map(|s| s.size_bytes).sum())
-                    .unwrap_or(0);
-                let topic_lag = lag_by_topic.get(&cfg.name).copied().unwrap_or(0);
-                let dlq = if is_dlq {
-                    DlqStats::default()
-                } else {
-                    let dlq_exists = existing.contains(dlq::dlq_topic_name(&cfg.name).as_str());
-                    dlq_stats_for(&svc, &bctx2, dlq_exists, &cfg.name, dlq_since_ms)
-                };
-
-                total_lag += topic_lag;
-                total_dlq_depth += dlq.depth;
-                total_bytes_on_disk += topic_bytes_on_disk;
-
-                topics_wire.push(BusTopicStatsWire {
-                    topic: cfg.name.clone(),
-                    msgs_in_per_sec: msgs_in_per_sec.min(u32::MAX as u64) as u32,
-                    bytes_in_per_sec,
-                    total_bytes_on_disk: topic_bytes_on_disk,
-                    total_lag: topic_lag,
-                    dlq_depth: dlq.depth,
-                    dlq_last_hour: dlq.arrived_since,
-                    dlq_last_at_ms: dlq.last_at_ms,
-                });
-            }
-            Ok((
-                topics_wire,
-                groups_wire,
-                total_lag,
-                total_dlq_depth,
-                total_bytes_on_disk,
-            ))
-        })
-        .await?;
-
-    let total_msgs_in_per_sec: u32 = topics_wire
-        .iter()
-        .map(|t| t.msgs_in_per_sec)
-        .fold(0u32, |acc, v| acc.saturating_add(v));
-    let total_bytes_in_per_sec: u64 = topics_wire.iter().map(|t| t.bytes_in_per_sec).sum();
-
-    Ok(BusPayload::StatsSnapshotResponse {
-        snapshot: BusStatsSnapshotWire {
-            topic_count,
-            dlq_topic_count,
-            partition_count_total,
-            group_count,
-            paused_group_count,
-            total_msgs_in_per_sec,
-            total_bytes_in_per_sec,
-            total_bytes_on_disk,
-            total_lag,
-            total_dlq_depth,
-            topics: topics_wire,
-            groups: groups_wire,
-        },
-    })
-}
-
-// =============================================================================
 // Lag / DLQ history (PLAN-UI-20260923 B1b) - the persisted per-minute samples
 // `bus::lag_history` keeps for 24 h on this node.
 // =============================================================================
@@ -6924,7 +6740,7 @@ mod tests {
     }
 
     async fn dlq_depth(ctx: &HandlerContext, topic: &str) -> u64 {
-        match stats_snapshot_v1(ctx, fixture_instance_id().as_str())
+        match stats::stats_snapshot_v1(ctx, fixture_instance_id().as_str())
             .await
             .unwrap()
         {
@@ -7038,6 +6854,7 @@ mod tests {
             source,
             include_str!("bus_bridge.rs"),
             include_str!("bus_log.rs"),
+            include_str!("bus_stats.rs"),
         ] {
             pos = 0;
             while let Some((name, body, end)) = scan_next_v1_handler(handlers, pos) {
@@ -8071,4 +7888,111 @@ mod tests {
     }
 
     // ---- M5-0e review fixes -------------------------------------------------
+
+    // ---- TB-05 S4: traffic statistics ---------------------------------------
+
+    /// The query and the stream show a caller only the topics they may read,
+    /// and a stream whose connection is gone leaves its hub.
+    #[tokio::test]
+    async fn traffic_statistics_hide_unreadable_topics_and_a_stream_ends_with_its_connection() {
+        use crate::dispatch::subscription::{
+            SubscriptionEvent, SubscriptionKey, SubscriptionRegistry,
+        };
+        use std::time::Duration;
+        use tentaflow_protocol::bus::{BusStatsLiveWire, BusStatsScopeWire, StatsRowWire};
+
+        let (_guard, db) = bus_fixture();
+        crate::metrics::traffic::service::install_test_store();
+        let (admin, org_id, user_id) = admin_session(&db);
+        let inst = fixture_instance_id();
+        let open = format!("open.{}", uuid::Uuid::new_v4().simple());
+        let closed = format!("closed.{}", uuid::Uuid::new_v4().simple());
+        for topic in [&open, &closed] {
+            make_topic(&admin, topic).await;
+            publish_records(&admin, topic, vec![("x".to_string(), bus::now_ms())]).await;
+        }
+        acl_set_v1(
+            &admin,
+            inst.as_str(),
+            closed.clone(),
+            "user".to_string(),
+            user_id.clone(),
+            "deny".to_string(),
+            "read".to_string(),
+        )
+        .await
+        .expect("acl set");
+        let ctx = handler_ctx(db, org_context(&org_id, &user_id, &[]));
+        let subjects = |rows: &[StatsRowWire]| -> Vec<String> {
+            rows.iter().map(|r| r.subject[0].clone()).collect()
+        };
+        let scope = BusStatsScopeWire {
+            kinds: vec!["publish".to_string()],
+            series: true,
+            ..Default::default()
+        };
+
+        let now = bus::now_ms();
+        let BusPayload::StatsQueryResponse { answer } = stats::stats_query_v1(
+            &ctx,
+            inst.as_str(),
+            scope.clone(),
+            now - 3_600_000,
+            now + 60_000,
+        )
+        .await
+        .expect("query") else {
+            panic!("unexpected response");
+        };
+        assert_eq!(subjects(&answer.rows), [open.clone()]);
+        assert!(!answer.series.is_empty());
+        assert!(answer.series.iter().all(|p| p.subject[0] == open));
+        assert_eq!((answer.topics_visible, answer.topics_total), (1, 2));
+
+        let registry = SubscriptionRegistry::new();
+        let (sub, mut rx) = registry.create(SubscriptionKey::new(7, 7), None);
+        stats::bus_stats_subscribe_handler(
+            MessageBody::BusBody(tentaflow_protocol::BusEnvelope {
+                instance_id: inst.as_str().to_string(),
+                payload: BusPayload::StatsSubscribeRequest {
+                    interval_ms: 1000,
+                    overview: true,
+                    live: Some(BusStatsLiveWire {
+                        scope,
+                        window_ms: 0,
+                    }),
+                },
+            }),
+            ctx,
+            sub,
+        );
+        let event = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+            .await
+            .expect("an event in time")
+            .expect("open stream");
+        let SubscriptionEvent::Chunk(MessageBody::BusBody(envelope)) = event else {
+            panic!("unexpected {event:?}");
+        };
+        let BusPayload::StatsEvent { snapshot, live, .. } = envelope.payload else {
+            panic!("unexpected payload");
+        };
+        let shown: Vec<String> = snapshot
+            .expect("overview")
+            .topics
+            .into_iter()
+            .map(|t| t.topic)
+            .collect();
+        assert_eq!(shown, [open.clone()]);
+        assert_eq!(subjects(&live.expect("live rows").rows), [open]);
+
+        assert_eq!(stats::watchers_of(&org_id, inst.as_str()), 1);
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while stats::watchers_of(&org_id, inst.as_str()) != 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the stream task ends");
+    }
 }

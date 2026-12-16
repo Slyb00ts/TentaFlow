@@ -151,6 +151,8 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "BusSchemaGetRequest",
     "BusSchemaSubjectListRequest",
     "BusSchemaVersionListRequest",
+    "BusStatsExternalScriptRequest",
+    "BusStatsQueryRequest",
     "BusStatsSnapshotRequest",
     "BusTopicDetailRequest",
     "BusTopicListRequest",

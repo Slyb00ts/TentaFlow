@@ -13376,6 +13376,47 @@ export const encode = {
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+
+  /**
+   * BusPayload::StatsQueryRequest - traffic statistics of the whole cluster over a range.
+   * payload: { instanceId, fromMs, toMs, scope?: { kinds?, subjectPrefix?, nodes?, groupByNode?,
+   * series?, seriesOf?: [{ kind, subject }] } }.
+   */
+  busStatsQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsQueryRequest(
+      encode._busInstanceId(payload),
+      payload.scope,
+      payload.fromMs,
+      payload.toMs,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSubscribeRequest - a stream of `StatsEvent` chunks (use
+   * `ApiBinary.subscribe`; the node the browser is connected to only, it cannot be forwarded).
+   * payload: { instanceId, intervalMs? (1000-10000), overview?, live?: { scope?, windowMs? } }.
+   */
+  busStatsSubscribeRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSubscribeRequest(encode._busInstanceId(payload), payload);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsExternalScriptRequest - the SQL of the shared statistics history for a
+   * database the node does not manage. payload: { instanceId, schema?, role }.
+   */
+  busStatsExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
 };
 
 // =============================================================================

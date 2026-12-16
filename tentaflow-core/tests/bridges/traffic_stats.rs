@@ -65,6 +65,7 @@ pub fn target(addr: SocketAddr, schema: &str) -> PgTarget {
         password: Some(BridgeSecret::new(pg::password())),
         tls: build_client_config(&tls, None).expect("tls config"),
         env: NodeEnvironment::Prod,
+        allow_unencrypted: false,
         schema: schema.to_string(),
         managed: true,
     }
@@ -107,6 +108,7 @@ pub fn dump_minute(store: &StatsStore, bucket_ms: i64, calls: u64) {
         .filter(|(key, _)| key.org_id == ORG)
         .collect();
     store.dump(&drained, bucket_ms).expect("dump");
+    store.seal(bucket_ms).expect("seal");
 }
 
 pub fn shipper(store: &Arc<StatsStore>, addr: SocketAddr, schema: &str) -> Shipper {
@@ -136,5 +138,6 @@ pub fn query(from_ms: i64, to_ms: i64, per_node: bool) -> TrafficQuery {
         to_ms,
         resolution_ms: None,
         per_node,
+        series_keys: Vec::new(),
     }
 }

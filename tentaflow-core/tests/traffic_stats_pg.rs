@@ -16,10 +16,12 @@ mod pg;
 #[path = "bridges/traffic_stats.rs"]
 mod stats;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tentaflow_core::metrics::traffic::pg::PgHistory;
-use tentaflow_core::metrics::traffic::query::{HOUR_MS, MINUTE_MS};
+use tentaflow_core::metrics::traffic::query::{HistoryBounds, SeriesKey, HOUR_MS, MINUTE_MS};
+use tentaflow_core::metrics::traffic::recorder::TrafficKind;
 use tentaflow_core::metrics::traffic::store::now_ms;
 
 use stats::{dump_minute, node, query, rows_in, shipper, target};
@@ -96,7 +98,7 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
         .await
         .unwrap();
     let per_node = history
-        .query(&query(hour - HOUR_MS, now, true), 48, now)
+        .query(&query(hour - HOUR_MS, now, true), 48, now, &BTreeMap::new())
         .await
         .unwrap();
     assert_eq!(
@@ -114,7 +116,12 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
     assert_eq!(calls_of("node-a", "stats.a"), 8 * 3);
     assert_eq!(calls_of("node-b", "stats.c"), 8 * 5);
     let added = history
-        .query(&query(hour - HOUR_MS, now, false), 48, now)
+        .query(
+            &query(hour - HOUR_MS, now, false),
+            48,
+            now,
+            &BTreeMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(added.rows.len(), 3);
@@ -123,10 +130,33 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
     assert!((1_800..=2_200).contains(&added.rows[0].totals.dur_percentile_us(0.5)));
     // A long range is answered from the hour rows (one hour of 3 minutes each).
     let hours = history
-        .query(&query(now - 60 * 24 * HOUR_MS, now, false), 48, now)
+        .query(
+            &query(now - 60 * 24 * HOUR_MS, now, false),
+            48,
+            now,
+            &BTreeMap::new(),
+        )
         .await
         .unwrap();
     assert!(hours.rows.iter().all(|r| r.totals.calls == 3 * 3 + 3 * 5));
+
+    // A node's rows are given only up to the bound it reports: what is past it
+    // comes from the node's own file. The series is added up per bucket in SQL.
+    let mut question = query(recent - MINUTE_MS, now, false);
+    question.series_keys = vec![SeriesKey {
+        kind: TrafficKind::Publish,
+        subject: vec!["stats.a".to_string()],
+    }];
+    let bounds = BTreeMap::from([(
+        "node-a".to_string(),
+        HistoryBounds {
+            minute_ms: Some(recent + MINUTE_MS),
+            hour_ms: None,
+        },
+    )]);
+    let bounded = history.query(&question, 48, now, &bounds).await.unwrap();
+    let points: Vec<u64> = bounded.series.iter().map(|p| p.totals.calls).collect();
+    assert_eq!(points, vec![3 + 5, 3 + 5, 5, 5, 5]);
 
     pg::exec(
         &admin,

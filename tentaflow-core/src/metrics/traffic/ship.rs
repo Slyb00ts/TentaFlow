@@ -13,14 +13,17 @@
 //     is the 48 hour buffer of `TrafficSettings::file_minute_retention_hours`)
 //     and go in order when it is back, so nothing is lost and nothing is
 //     reordered;
-//   * a minute is sent only once it has been over for [`SHIP_LAG_MS`], after the
-//     dump of that minute and of any restart that added to it, so a row never
-//     changes after it was sent.
+//   * only a row that can no longer change is sent: a minute the dump loop has
+//     sealed (`StatsStore::seal`), an hour that was folded; what is counted for
+//     a closed minute later goes to the first open one;
+//   * the marks belong to one database: pointed at another, the whole file is
+//     sent again (`StatsStore::bind_ship_target`).
 //
 // The connection of the database is not a setting of the statistics: the
 // `stats.pg_bridge` setting names a message journal bridge and the connection
 // (hosts, database, role, TLS, the sealed password) is that bridge's
-// (`BridgeSource`), so there is no second place to keep a password.
+// (`BridgeSource`), so there is no second place to keep a password. As for the
+// journal itself, the bridge must be enabled and of the node's environment.
 //
 // What went wrong is in the status (`ShipStatus`, read by the console later) as an
 // alarm with a stable code:
@@ -28,6 +31,8 @@
 //   pg_bridge_not_set       storage is `postgres` and no bridge is chosen
 //   pg_bridge_missing       the bridge is not on this node (or was deleted)
 //   pg_bridge_unusable      the bridge is not a PostgreSQL journal
+//   pg_bridge_disabled      the bridge is switched off
+//   pg_bridge_environment_mismatch   the bridge is of another environment than the node
 //   pg_secret_missing       the bridge logs in with a password and has none here
 //   pg_secret_unreadable    the sealed password cannot be opened on this node
 //   address_unresolved / address_not_allowed / tls_invalid   the address or the TLS settings
@@ -38,11 +43,16 @@
 //   partition_missing       `external` mode and tomorrow's partition is missing
 //   stats_maintenance_failed  a step of the hourly maintenance failed
 //   buffer_overrun          the database was away longer than the buffer and rows went unshipped
+//   late_rows               rows of a closed minute were counted in a later one
+//   rows_conflicted         the database already had rows sent for the first time
+//                           (two nodes with one node id)
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use tentaflow_protocol::environment::NodeEnvironment;
 use tokio::sync::Notify;
 
 use crate::bus::bridge::driver::{DriverError, ErrorClass, ResolvedHost};
@@ -54,17 +64,20 @@ use crate::crypto::SettingsCipher;
 use crate::db::DbPool;
 
 use super::pg::{self, PgHistory, PgTarget};
-use super::query::{HOUR_MS, MINUTE_MS};
+use super::query::{HistoryBounds, HOUR_MS, MINUTE_MS};
 use super::settings::{PgBridgeRef, StatsStorage, TrafficSettings};
 use super::status::{AlarmSource, ShipStatus};
 use super::store::{now_ms, ShipTable, StatsStore};
 
-/// A minute is sent this long after it ended (see the head of the file).
-pub const SHIP_LAG_MS: i64 = 5_000;
 /// About how many rows go in one round trip (whole buckets, so it can be more).
 pub const MAX_BATCH_ROWS: usize = 2_000;
 /// How often the shipper looks when nothing woke it.
 const IDLE_WAIT: Duration = Duration::from_secs(15);
+/// How long a query leaves alone a database that did not answer it.
+const HISTORY_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// How long a query waits to be connected, and then for the rows.
+const HISTORY_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+const HISTORY_QUERY_TIMEOUT: Duration = Duration::from_secs(6);
 const BACKOFF: [Duration; 5] = [
     Duration::from_secs(5),
     Duration::from_secs(10),
@@ -92,6 +105,13 @@ impl ShipError {
             code: code.to_string(),
             class: "local",
             detail: detail.into(),
+        }
+    }
+
+    fn config(code: &str, detail: impl Into<String>) -> Self {
+        Self {
+            class: "config",
+            ..Self::local(code, detail)
         }
     }
 }
@@ -158,9 +178,11 @@ impl TargetSource for BridgeSource {
                 })?;
         let env = crate::services::environment::get_node_environment(&self.pool);
         Ok(format!(
-            "{}:{}:{secrets}:{}",
+            "{}:{}:{secrets}:{}:{}:{}",
             row.generation,
             row.updated_at_ms,
+            row.environment,
+            row.enabled,
             env.as_str()
         ))
     }
@@ -169,14 +191,18 @@ impl TargetSource for BridgeSource {
         let r = Self::reference(settings)?.clone();
         let env = crate::services::environment::get_node_environment(&self.pool);
         let (pool, cipher) = (self.pool.clone(), self.cipher.clone());
-        let read = tokio::task::spawn_blocking(move || read_bridge(&pool, cipher.as_deref(), &r))
-            .await
-            .map_err(|_| ShipError::local("pg_bridge_unusable", "reading the bridge failed"))??;
+        let read =
+            tokio::task::spawn_blocking(move || read_bridge(&pool, cipher.as_deref(), &r, env))
+                .await
+                .map_err(|_| {
+                    ShipError::local("pg_bridge_unusable", "reading the bridge failed")
+                })??;
         let Bridge {
             config,
             journal,
             password,
             client_key,
+            allow_unencrypted,
         } = read;
         let pg_settings = journal.postgres.ok_or_else(|| {
             ShipError::local(
@@ -220,6 +246,7 @@ impl TargetSource for BridgeSource {
             password,
             tls: built,
             env,
+            allow_unencrypted,
             schema: pg_settings.schema,
             managed: pg_settings.managed,
         }))
@@ -231,17 +258,33 @@ struct Bridge {
     journal: JournalSettings,
     password: Option<BridgeSecret>,
     client_key: Option<BridgeSecret>,
+    /// The administrator confirmed an unencrypted connection of this bridge.
+    allow_unencrypted: bool,
 }
 
-/// Blocking: the bridge row and its secrets.
+/// Blocking: the bridge row and its secrets, refused as the journal would refuse
+/// it: a bridge that is off, or of another environment than the node.
 fn read_bridge(
     pool: &DbPool,
     cipher: Option<&SettingsCipher>,
     r: &PgBridgeRef,
+    env: NodeEnvironment,
 ) -> Result<Bridge, ShipError> {
     let row = bridge_store::get(pool, &r.instance_id, &r.org_id, &r.bridge_id)
         .map_err(|_| ShipError::local("pg_bridge_missing", "the bridge cannot be read"))?
         .ok_or_else(|| ShipError::local("pg_bridge_missing", "the bridge is not on this node"))?;
+    if !row.enabled {
+        return Err(ShipError::config(
+            "pg_bridge_disabled",
+            "the bridge is switched off",
+        ));
+    }
+    if NodeEnvironment::parse(&row.environment) != Some(env) {
+        return Err(ShipError::config(
+            "pg_bridge_environment_mismatch",
+            format!("bridge={} node={}", row.environment, env.as_str()),
+        ));
+    }
     let config = BridgeConfig::from_row(&row)
         .map_err(|_| ShipError::local("pg_bridge_unusable", "the bridge row is not readable"))?;
     if config.kind != BridgeKind::MessageLog {
@@ -277,11 +320,16 @@ fn read_bridge(
     } else {
         None
     };
+    // A `prod` bridge without TLS is saved only with the administrator's
+    // confirmation, which is audited (`dispatch/bus_bridge.rs`); a bridge of
+    // another environment never gets here.
+    let allow_unencrypted = NodeEnvironment::parse(&row.environment) == Some(NodeEnvironment::Prod);
     Ok(Bridge {
         config,
         journal,
         password,
         client_key: secret("client_key_pem")?,
+        allow_unencrypted,
     })
 }
 
@@ -294,19 +342,19 @@ fn read_bridge(
 pub struct ShipRound {
     pub sent: u64,
     pub inserted: u64,
-    /// The history is in PostgreSQL and the round ran; `false` for a node that
-    /// keeps its history in the file.
-    pub active: bool,
 }
 
 /// Reads the shared history for the cluster query (`cluster::History`). It keeps
 /// its own connection, apart from the shipper's, so a query never waits for a
 /// round of shipping and the other way round; the connection is remade when the
-/// bridge it comes from changes or when it was closed.
+/// bridge it comes from changes or when it was closed. A database that did not
+/// answer is left alone for a while, so a console that refreshes does not wait
+/// for it again each time.
 pub struct SharedHistory {
     store: Arc<StatsStore>,
     source: Arc<dyn TargetSource>,
     connection: tokio::sync::Mutex<Option<(String, Arc<PgHistory>)>>,
+    failed: parking_lot::Mutex<Option<(Instant, String)>>,
 }
 
 impl SharedHistory {
@@ -315,12 +363,13 @@ impl SharedHistory {
             store,
             source,
             connection: tokio::sync::Mutex::new(None),
+            failed: parking_lot::Mutex::new(None),
         }
     }
 
     async fn connected(&self) -> Result<Arc<PgHistory>, ShipError> {
         let settings = self.store.settings();
-        let signature = self.source.signature(&settings)?;
+        let signature = signature_of(&self.source, &settings).await?;
         let mut held = self.connection.lock().await;
         if let Some((held_signature, history)) = held.as_ref() {
             if *held_signature == signature && !history.is_closed() {
@@ -333,27 +382,61 @@ impl SharedHistory {
         *held = Some((signature, history.clone()));
         Ok(history)
     }
+
+    fn give_up(&self, code: String) -> String {
+        // A broken or busy connection is not kept for the next question.
+        if let Ok(mut held) = self.connection.try_lock() {
+            *held = None;
+        }
+        *self.failed.lock() = Some((Instant::now(), code.clone()));
+        code
+    }
+}
+
+/// The signature reads the database of the node: off the async thread.
+async fn signature_of(
+    source: &Arc<dyn TargetSource>,
+    settings: &TrafficSettings,
+) -> Result<String, ShipError> {
+    let (source, settings) = (source.clone(), settings.clone());
+    tokio::task::spawn_blocking(move || source.signature(&settings))
+        .await
+        .map_err(|_| ShipError::local("pg_bridge_unusable", "reading the bridge failed"))?
 }
 
 #[async_trait]
 impl super::cluster::History for SharedHistory {
+    fn unavailable(&self) -> Option<String> {
+        self.failed
+            .lock()
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < HISTORY_RETRY_AFTER)
+            .map(|(_, code)| code.clone())
+    }
+
     async fn query(
         &self,
         query: &super::query::TrafficQuery,
         minute_retention_hours: u32,
         now_ms: i64,
+        bounds: &BTreeMap<String, HistoryBounds>,
     ) -> Result<super::query::TrafficResult, String> {
-        let history = self.connected().await.map_err(|e| e.code)?;
-        history
-            .query(query, minute_retention_hours, now_ms)
-            .await
-            .map_err(|e| {
-                // A broken connection is not kept for the next question.
-                if let Ok(mut held) = self.connection.try_lock() {
-                    *held = None;
-                }
-                e.code
-            })
+        let history = match tokio::time::timeout(HISTORY_CONNECT_TIMEOUT, self.connected()).await {
+            Ok(Ok(history)) => history,
+            Ok(Err(e)) => return Err(self.give_up(e.code)),
+            Err(_) => return Err(self.give_up("timeout".to_string())),
+        };
+        let answer = history.query(query, minute_retention_hours, now_ms, bounds);
+        match tokio::time::timeout(HISTORY_QUERY_TIMEOUT, answer).await {
+            Ok(Ok(result)) => {
+                *self.failed.lock() = None;
+                Ok(result)
+            }
+            Ok(Err(e)) => Err(self.give_up(e.code)),
+            // The database answers, the question takes too long: another thing
+            // than a database that is away.
+            Err(_) => Err(self.give_up("history_slow".to_string())),
+        }
     }
 }
 
@@ -396,7 +479,8 @@ impl Shipper {
             self.drop_connection();
             self.status.update(|s| {
                 s.active = false;
-                s.alarms.retain(|a| a.source == AlarmSource::Buffer);
+                s.alarms
+                    .retain(|a| matches!(a.source, AlarmSource::Buffer | AlarmSource::Late));
             });
             return Ok(ShipRound::default());
         }
@@ -421,13 +505,20 @@ impl Shipper {
         settings: &TrafficSettings,
         now: i64,
     ) -> Result<ShipRound, ShipError> {
-        let signature = self.source.signature(settings)?;
+        let signature = signature_of(&self.source, settings).await?;
         if self.signature.as_deref() != Some(signature.as_str())
             || self.history.as_ref().is_none_or(|h| h.is_closed())
         {
             self.drop_connection();
             let target = self.source.resolve(settings).await?;
+            let identity = target.identity();
             let history = PgHistory::open(target).await?;
+            let store = self.store.clone();
+            if file(move || store.bind_ship_target(&identity)).await? {
+                tracing::warn!(
+                    "traffic statistics: the shared history moved to another database, sending the whole file again"
+                );
+            }
             self.history = Some(Arc::new(history));
             self.signature = Some(signature);
             // A new connection starts with a look at the schema.
@@ -440,23 +531,20 @@ impl Shipper {
         {
             self.maintain(&history, settings, now).await;
         }
-        let mut round = ShipRound {
-            active: true,
-            ..ShipRound::default()
-        };
+        let mut round = ShipRound::default();
         for table in [ShipTable::Minute, ShipTable::Hour] {
-            let before = (now - SHIP_LAG_MS).div_euclid(table.step_ms()) * table.step_ms();
+            let before = self.ship_before(table, now).await?;
             loop {
                 let store = self.store.clone();
-                let batch = tokio::task::spawn_blocking(move || {
-                    store.next_ship_batch(table, before, MAX_BATCH_ROWS)
-                })
-                .await
-                .map_err(|_| ShipError::local("file_error", "the statistics file did not answer"))?
-                .map_err(|_| {
-                    ShipError::local("file_error", "the statistics file cannot be read")
-                })?;
+                let batch =
+                    file(move || store.next_ship_batch(table, before, MAX_BATCH_ROWS)).await?;
                 let Some(batch) = batch else { break };
+                let store = self.store.clone();
+                let through = batch.through_ms;
+                let tried = file(move || store.note_ship_attempt(table, through)).await?;
+                let first_time = tried.is_some_and(|tried| {
+                    batch.rows.first().is_some_and(|row| row.bucket_ms > tried)
+                });
                 let shipped = match history.ship(&batch).await {
                     Ok(shipped) => shipped,
                     Err(e) => {
@@ -465,25 +553,45 @@ impl Shipper {
                     }
                 };
                 let store = self.store.clone();
-                let through = batch.through_ms;
-                tokio::task::spawn_blocking(move || store.mark_shipped(table, through))
-                    .await
-                    .map_err(|_| {
-                        ShipError::local("file_error", "the statistics file did not answer")
-                    })?
-                    .map_err(|_| {
-                        ShipError::local("file_error", "the statistics file cannot be written")
-                    })?;
+                file(move || store.mark_shipped(table, through)).await?;
                 round.sent += shipped.sent;
                 round.inserted += shipped.inserted;
                 self.status.update(|s| {
                     s.rows_sent_total += shipped.sent;
                     s.rows_inserted_total += shipped.inserted;
                 });
+                if first_time {
+                    let conflicting = shipped.sent.saturating_sub(shipped.inserted);
+                    if conflicting == 0 {
+                        self.status.clear(AlarmSource::Conflict);
+                    } else {
+                        self.status.raise(
+                            AlarmSource::Conflict,
+                            "rows_conflicted",
+                            "config",
+                            format!("rows={conflicting}"),
+                            now,
+                        );
+                    }
+                }
             }
         }
         self.refresh_progress(now).await;
         Ok(round)
+    }
+
+    /// The buckets of `table` before this cannot change any more.
+    async fn ship_before(&self, table: ShipTable, now: i64) -> Result<i64, ShipError> {
+        Ok(match table {
+            ShipTable::Minute => {
+                let store = self.store.clone();
+                file(move || store.sealed_through())
+                    .await?
+                    .map_or(i64::MIN, |sealed| sealed + MINUTE_MS)
+            }
+            // An hour row is written once, when the hour is over.
+            ShipTable::Hour => now.div_euclid(HOUR_MS) * HOUR_MS,
+        })
     }
 
     async fn maintain(&mut self, history: &PgHistory, settings: &TrafficSettings, now: i64) {
@@ -503,19 +611,33 @@ impl Shipper {
         self.status.update(|s| s.last_maintenance_ms = Some(now));
         match report.failed.last() {
             None => self.status.clear(AlarmSource::Maintenance),
-            Some((step, code)) => {
+            Some(last) => {
                 let external = !history.target().managed;
-                let alarm_code =
-                    if external && (code == "partition_missing" || code == "table_missing") {
-                        code.clone()
-                    } else {
-                        "stats_maintenance_failed".to_string()
-                    };
+                let alarm_code = if external
+                    && (last.code == "partition_missing" || last.code == "table_missing")
+                {
+                    last.code.clone()
+                } else {
+                    "stats_maintenance_failed".to_string()
+                };
+                // One step the administrator has to look at outweighs the ones
+                // that will pass by themselves.
+                let class = report
+                    .failed
+                    .iter()
+                    .map(|f| f.class)
+                    .find(|class| *class != "transient")
+                    .unwrap_or("transient");
+                let steps: Vec<String> = report
+                    .failed
+                    .iter()
+                    .map(|f| format!("{}:{}", f.step, f.code))
+                    .collect();
                 self.status.raise(
                     AlarmSource::Maintenance,
                     &alarm_code,
-                    "config",
-                    format!("failed={} step={step} error={code}", report.failed.len()),
+                    class,
+                    format!("steps={}", steps.join(",")),
                     now,
                 );
             }
@@ -524,21 +646,21 @@ impl Shipper {
 
     /// The marks and the backlog, for the status.
     async fn refresh_progress(&self, now: i64) {
+        let Ok(minute_before) = self.ship_before(ShipTable::Minute, now).await else {
+            return;
+        };
         let store = self.store.clone();
-        let progress = tokio::task::spawn_blocking(move || {
-            let minute_before = (now - SHIP_LAG_MS).div_euclid(MINUTE_MS) * MINUTE_MS;
-            let hour_before = (now - SHIP_LAG_MS).div_euclid(HOUR_MS) * HOUR_MS;
-            Some((
-                store.ship_mark(ShipTable::Minute).ok()?,
-                store.ship_mark(ShipTable::Hour).ok()?,
-                store.ship_backlog(ShipTable::Minute, minute_before).ok()?,
-                store.ship_backlog(ShipTable::Hour, hour_before).ok()?,
+        let progress = file(move || {
+            let hour_before = now.div_euclid(HOUR_MS) * HOUR_MS;
+            Ok((
+                store.ship_mark(ShipTable::Minute)?,
+                store.ship_mark(ShipTable::Hour)?,
+                store.ship_backlog(ShipTable::Minute, minute_before)?,
+                store.ship_backlog(ShipTable::Hour, hour_before)?,
             ))
         })
-        .await
-        .ok()
-        .flatten();
-        if let Some((minute, hour, backlog_minute, backlog_hour)) = progress {
+        .await;
+        if let Ok((minute, hour, backlog_minute, backlog_hour)) = progress {
             self.status.update(|s| {
                 s.shipped_through_minute_ms = minute;
                 s.shipped_through_hour_ms = hour;
@@ -549,7 +671,7 @@ impl Shipper {
     }
 
     /// Runs until `shutdown` turns `true`. `wake` is poked after every dump so
-    /// the minute that just ended goes out within seconds; after a failure the
+    /// the minute it sealed goes out at once; after a failure the
     /// backoff rules, not the poke.
     pub async fn run(
         mut self,
@@ -587,4 +709,14 @@ impl Shipper {
             }
         }
     }
+}
+
+/// A read or a write of the node's statistics file, off the async thread.
+async fn file<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ShipError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| ShipError::local("file_error", "the statistics file did not answer"))?
+        .map_err(|_| ShipError::local("file_error", "the statistics file cannot be used"))
 }

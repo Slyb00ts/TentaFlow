@@ -571,6 +571,10 @@ impl Stream for MeteredStream {
             Poll::Pending => Poll::Pending,
         }
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
 }
 
 impl Drop for MeteredStream {

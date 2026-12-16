@@ -18,9 +18,9 @@ use dashmap::DashMap;
 
 use super::hist::{dur_bucket, size_bucket, DurHist, SizeHist, DUR_BUCKETS, SIZE_BUCKETS};
 
-/// Keys one node keeps; the rest of them is counted under [`OTHER_SUBJECT`]. The
-/// publish keys of existing topics do not count against it (see
-/// [`TrafficRecorder::topic_cell`]).
+/// Keys one node keeps; the rest of them is counted under [`OTHER_SUBJECT`].
+/// The publish keys of existing topics (see [`TrafficRecorder::topic_cell`]) and
+/// the `__other` keys themselves do not count against it.
 pub const MAX_KEYS: usize = 10_000;
 
 /// The subject that collects every key past [`MAX_KEYS`] (one per kind, org
@@ -343,6 +343,14 @@ impl StatsCell {
         }
     }
 
+    /// Records and bytes of a call that is counted under another key (a fetch
+    /// that returned records of several topics).
+    pub fn record_records(&self, records: u64, bytes: u64) {
+        let stripe = self.stripe();
+        stripe.records.fetch_add(records, Ordering::Relaxed);
+        stripe.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     /// Records the size of one message of a call.
     #[inline]
     pub fn record_size(&self, bytes: u64) {
@@ -410,10 +418,17 @@ impl StatsCell {
     }
 }
 
+/// Whether a key takes one of the [`MAX_KEYS`] places. Publish keys (only an
+/// existing topic has one) and the `__other` keys do not, so a node with many
+/// topics keeps the whole room for everything else.
+fn counts_against_limit(key: &StatsKey) -> bool {
+    key.kind != TrafficKind::Publish && key.subject != OTHER_SUBJECT
+}
+
 pub struct TrafficRecorder {
     cells: DashMap<StatsKey, Arc<StatsCell>>,
-    /// How many keys `cells` holds, kept next to it so the limit is checked
-    /// without walking the map.
+    /// How many keys of `cells` count against the limit ([`counts_against_limit`]),
+    /// kept next to it so the limit is checked without walking the map.
     keys: AtomicUsize,
     /// How many times a group of keys (a kind of an org of an instance) began to
     /// spill into its `__other` key.
@@ -463,7 +478,7 @@ impl TrafficRecorder {
         if let Some(found) = self.cells.get(&key) {
             return found.clone();
         }
-        match self.insert(key, true) {
+        match self.insert(key) {
             Ok((cell, _)) => cell,
             Err(key) => self.overflow_cell(key),
         }
@@ -484,9 +499,9 @@ impl TrafficRecorder {
         if let Some(found) = self.cells.get(&key) {
             return found.clone();
         }
-        match self.insert(key, false) {
+        match self.insert(key) {
             Ok((cell, _)) => cell,
-            Err(_) => unreachable!("an uncapped insert is never refused"),
+            Err(_) => unreachable!("a publish key is never refused"),
         }
     }
 
@@ -501,16 +516,17 @@ impl TrafficRecorder {
         })
     }
 
-    /// Inserts `key` (when `capped`, unless the node already holds
-    /// [`MAX_KEYS`]); the flag says whether this call created the cell. A
+    /// Inserts `key`, unless it counts against [`MAX_KEYS`] and the node already
+    /// holds that many; the flag says whether this call created the cell. A
     /// refused key is handed back.
-    fn insert(&self, key: StatsKey, capped: bool) -> Result<(Arc<StatsCell>, bool), StatsKey> {
+    fn insert(&self, key: StatsKey) -> Result<(Arc<StatsCell>, bool), StatsKey> {
         let stripes = key.kind.stripes();
         match self.cells.entry(key) {
             Entry::Occupied(found) => Ok((found.get().clone(), false)),
             Entry::Vacant(slot) => {
-                let held = self.keys.fetch_add(1, Ordering::Relaxed);
-                if capped && held >= MAX_KEYS {
+                if counts_against_limit(slot.key())
+                    && self.keys.fetch_add(1, Ordering::Relaxed) >= MAX_KEYS
+                {
                     self.keys.fetch_sub(1, Ordering::Relaxed);
                     return Err(slot.into_key());
                 }
@@ -533,7 +549,7 @@ impl TrafficRecorder {
             return found.clone();
         }
         let kind = other.kind;
-        match self.insert(other, false) {
+        match self.insert(other) {
             Ok((cell, created)) => {
                 if created {
                     let total = self.overflowed.fetch_add(1, Ordering::Relaxed) + 1;
@@ -546,7 +562,7 @@ impl TrafficRecorder {
                 }
                 cell
             }
-            Err(_) => unreachable!("an uncapped insert is never refused"),
+            Err(_) => unreachable!("an __other key is never refused"),
         }
     }
 
@@ -598,7 +614,7 @@ impl TrafficRecorder {
                 out.push((key.clone(), sample));
             }
             let keep = !(idle && Arc::strong_count(cell) == 1);
-            if !keep {
+            if !keep && counts_against_limit(key) {
                 dropped += 1;
             }
             keep
@@ -616,11 +632,41 @@ impl TrafficRecorder {
             let gone = key.org_id == org_id
                 && (key.instance_id == instance_id
                     || matches!(key.kind, TrafficKind::Flow | TrafficKind::Step));
-            if gone {
+            if gone && counts_against_limit(key) {
                 dropped += 1;
             }
             !gone
         });
         self.keys.fetch_sub(dropped, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hard limit of keys, what stays outside it, and that a drain gives the
+    /// room back.
+    #[test]
+    fn the_key_limit_spills_into_other_and_publish_keys_stay_outside_it() {
+        let recorder = TrafficRecorder::standalone();
+        for i in 0..MAX_KEYS {
+            recorder.cell(TrafficKind::Fetch, "inst", "org", &format!("t{i}"));
+        }
+        let call = |cell: Arc<StatsCell>| cell.record_call(1, 1, None, false);
+        call(recorder.cell(TrafficKind::Fetch, "inst", "org", "one-too-many"));
+        call(recorder.topic_cell("inst", "org", "a-topic"));
+        let subjects: Vec<String> = recorder
+            .drain()
+            .into_iter()
+            .map(|(k, _)| k.subject)
+            .collect();
+        assert_eq!(subjects.len(), 2, "{subjects:?}");
+        assert!(subjects.iter().any(|s| s == OTHER_SUBJECT));
+        assert!(subjects.iter().any(|s| s == "a-topic"));
+        assert_eq!(recorder.overflowed_total(), 1);
+        // The idle keys are gone, so a new one has a place again.
+        call(recorder.cell(TrafficKind::Fetch, "inst", "org", "one-too-many"));
+        assert_eq!(recorder.drain()[0].0.subject, "one-too-many");
     }
 }

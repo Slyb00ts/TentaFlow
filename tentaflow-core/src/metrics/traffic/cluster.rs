@@ -17,12 +17,14 @@
 // is not a member of the instance is not "missing" - the caller leaves it out of
 // `peers`.
 //
-// With `stats.storage = postgres` the history comes from the shared database
-// (`History`) and the nodes only add what they have not shipped yet
-// (`PeerTraffic::unshipped`) plus the minute in progress, so a bucket is counted
-// once. When the database cannot be reached the same question is asked again of
-// every node's file, and the answer says so (`HistorySource::SharedUnavailable`):
-// the GUI shows "shared database unavailable, data from the nodes".
+// With `stats.storage = postgres` the nodes are asked first for what they have
+// not shipped yet (`PeerTraffic::unshipped`), the minute in progress and how far
+// the database has their rows (`HistoryBounds`, read together with those rows);
+// then the database (`History`) is asked up to those bounds, so a bucket is
+// counted once even while rows are being shipped. When the database cannot be
+// asked, every node's file is asked instead and the answer says so
+// (`HistorySource::SharedUnavailable`, or `SharedSlow` when it answers but not
+// in time): the GUI shows that the data is from the nodes.
 //
 // The transport is `PeerLink` (the replication layer's `StatsQuery` frame in
 // production, an in-memory map in a test); the node's own data is `LocalStats`.
@@ -37,19 +39,16 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use super::query::{plan, TrafficQuery, TrafficResult};
+use super::query::{plan, HistoryBounds, TrafficQuery, TrafficResult};
 use super::settings::StatsStorage;
 use super::status::ShipState;
 use crate::bus::bridge::status::BridgeSnapshot;
 
 /// Version of `PeerRequest` / `PeerReply`.
-pub const WIRE_VERSION: u32 = 1;
+pub const WIRE_VERSION: u32 = 2;
 
 /// How long one node gets to answer.
 pub const PEER_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// How long the shared database gets to answer before the nodes' files are used.
-pub const HISTORY_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// At most this many topics in one request for rates.
 pub const MAX_RATE_TOPICS: usize = 512;
@@ -84,7 +83,8 @@ pub struct PeerRequest {
     pub ship: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TopicRate {
     pub topic: String,
     pub records_per_s: u64,
@@ -97,6 +97,9 @@ pub struct PeerReply {
     pub node_id: String,
     #[serde(default)]
     pub traffic: Option<TrafficResult>,
+    /// With `unshipped`: up to where the database holds this node's rows.
+    #[serde(default)]
+    pub bounds: Option<HistoryBounds>,
     /// A stable code when the traffic could not be answered
     /// (`stats_not_running`, `query_invalid`, ...).
     #[serde(default)]
@@ -117,8 +120,13 @@ pub trait LocalStats: Send + Sync {
     /// `(storage, minute retention in hours)`: the settings that decide where a
     /// range is answered from.
     fn settings(&self) -> (StatsStorage, u32);
-    /// The node's statistics; `Err` carries a stable code.
-    fn traffic(&self, query: &TrafficQuery, unshipped: bool) -> Result<TrafficResult, String>;
+    /// The node's statistics, with the history bounds when `unshipped`; `Err`
+    /// carries a stable code.
+    fn traffic(
+        &self,
+        query: &TrafficQuery,
+        unshipped: bool,
+    ) -> Result<(TrafficResult, Option<HistoryBounds>), String>;
     /// `(records per second, bytes per second)` this node's leader side saw
     /// published to `topic`.
     fn publish_rates(&self, org_id: &str, topic: &str) -> (u64, u64);
@@ -128,11 +136,11 @@ pub trait LocalStats: Send + Sync {
 
 /// The answer of this node to a request, as a struct.
 pub fn build_reply(local: &dyn LocalStats, request: &PeerRequest) -> PeerReply {
-    let (traffic, traffic_error) = match &request.traffic {
-        None => (None, None),
+    let (traffic, bounds, traffic_error) = match &request.traffic {
+        None => (None, None, None),
         Some(t) => match local.traffic(&t.query, t.unshipped) {
-            Ok(result) => (Some(result), None),
-            Err(code) => (None, Some(code)),
+            Ok((result, bounds)) => (Some(result), bounds, None),
+            Err(code) => (None, None, Some(code)),
         },
     };
     let rates = request
@@ -152,6 +160,7 @@ pub fn build_reply(local: &dyn LocalStats, request: &PeerRequest) -> PeerReply {
         v: WIRE_VERSION,
         node_id: local.node_id(),
         traffic,
+        bounds,
         traffic_error,
         rates,
         bridges: if request.bridges {
@@ -221,13 +230,20 @@ pub struct PeerTarget {
 /// The shared PostgreSQL history, as far as the query needs it.
 #[async_trait]
 pub trait History: Send + Sync {
-    /// The rows of the whole cluster up to what the shippers have moved
-    /// (`PgHistory::query`). `Err` is a stable code.
+    /// `Some(code)` while the database is known not to answer, so it is not
+    /// waited for.
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
+
+    /// The rows of the whole cluster, those of the nodes in `bounds` only up to
+    /// their bound (`PgHistory::query`). `Err` is a stable code.
     async fn query(
         &self,
         query: &TrafficQuery,
         minute_retention_hours: u32,
         now_ms: i64,
+        bounds: &BTreeMap<String, HistoryBounds>,
     ) -> Result<TrafficResult, String>;
 }
 
@@ -255,6 +271,19 @@ pub enum HistorySource {
     /// `stats.storage = postgres`, but the database did not answer: the files of
     /// the nodes were used, which hold only what each node still has.
     SharedUnavailable,
+    /// The database answers but did not finish the question in time: the files
+    /// of the nodes were used.
+    SharedSlow,
+}
+
+impl HistorySource {
+    fn fallback(code: &str) -> Self {
+        if code == "history_slow" {
+            HistorySource::SharedSlow
+        } else {
+            HistorySource::SharedUnavailable
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,15 +311,17 @@ pub struct ClusterAnswer {
 }
 
 struct Round {
-    local: PeerReply,
+    /// `None` when the caller did not want this node's own part.
+    local: Option<PeerReply>,
     peers: Vec<(String, Result<PeerReply, String>)>,
 }
 
-/// Asks every peer at once and answers the local part meanwhile. Blocking. A
+/// Asks every peer at once and answers the local part (when given) meanwhile.
+/// Blocking. A
 /// peer that has not answered by `timeout` plus a short grace is given up on
 /// whatever its link does.
 fn ask_all(
-    local: &dyn LocalStats,
+    local: Option<&dyn LocalStats>,
     link: &Arc<dyn PeerLink>,
     peers: &[PeerTarget],
     request: &PeerRequest,
@@ -336,7 +367,7 @@ fn ask_all(
         });
     }
     drop(tx);
-    let local_reply = build_reply(local, request);
+    let local_reply = local.map(|local| build_reply(local, request));
     let give_up_at = Instant::now() + timeout + Duration::from_millis(500);
     let mut received = 0usize;
     while received < asked {
@@ -368,7 +399,6 @@ fn ask_all(
 /// theirs. Blocking: for a caller that is on a blocking thread already (the
 /// bridge status of the console), which asks no traffic and no rates.
 pub fn bridges_blocking(
-    local: &dyn LocalStats,
     link: &Arc<dyn PeerLink>,
     peers: &[PeerTarget],
     org_id: &str,
@@ -382,8 +412,8 @@ pub fn bridges_blocking(
         bridges: true,
         ship: false,
     };
-    let round = ask_all(local, link, peers, &request, timeout);
-    let mut snapshots = round.local.bridges;
+    let round = ask_all(None, link, peers, &request, timeout);
+    let mut snapshots = Vec::new();
     let mut missing = Vec::new();
     for (node_id, outcome) in round.peers {
         match outcome {
@@ -440,7 +470,7 @@ pub async fn run(
         let (local, link, peers) = (Arc::clone(&local), Arc::clone(&link), peers.clone());
         async move {
             tokio::task::spawn_blocking(move || {
-                ask_all(local.as_ref(), &link, &peers, &request, timeout)
+                ask_all(Some(local.as_ref()), &link, &peers, &request, timeout)
             })
             .await
             .ok()
@@ -449,19 +479,35 @@ pub async fn run(
 
     let mut source = HistorySource::Nodes;
     let mut base: Option<TrafficResult> = None;
-    let round = if let Some(history) = shared {
+    let known_down = shared.as_ref().and_then(|history| history.unavailable());
+    let round = if let Some(code) = known_down {
+        source = HistorySource::fallback(&code);
+        round_of(request(false)).await
+    } else if let Some(history) = shared {
         let tq = traffic_query
             .clone()
             .expect("shared implies a traffic query");
-        let (from_db, round) = tokio::join!(
-            async {
-                tokio::time::timeout(HISTORY_TIMEOUT, history.query(&tq, retention_hours, now_ms))
-                    .await
-                    .unwrap_or_else(|_| Err("timeout".to_string()))
-            },
-            round_of(request(true))
-        );
-        match from_db {
+        // The nodes first: the bounds they report are what the database is then
+        // asked up to.
+        let round = round_of(request(true)).await;
+        let bounds: BTreeMap<String, HistoryBounds> = round
+            .iter()
+            .flat_map(|round| {
+                let local = round
+                    .local
+                    .iter()
+                    .map(|reply| (reply.node_id.clone(), reply.bounds));
+                let peers = round.peers.iter().filter_map(|(node, outcome)| {
+                    outcome
+                        .as_ref()
+                        .ok()
+                        .map(|reply| (node.clone(), reply.bounds))
+                });
+                local.chain(peers)
+            })
+            .filter_map(|(node, bounds)| bounds.map(|bounds| (node, bounds)))
+            .collect();
+        match history.query(&tq, retention_hours, now_ms, &bounds).await {
             Ok(result) => {
                 source = HistorySource::Shared;
                 base = Some(result);
@@ -472,7 +518,7 @@ pub async fn run(
                     code,
                     "traffic statistics: the shared history did not answer, asking the node files"
                 );
-                source = HistorySource::SharedUnavailable;
+                source = HistorySource::fallback(&code);
                 round_of(request(false)).await
             }
         }
@@ -506,7 +552,11 @@ pub async fn run(
     let mut bridges: BTreeMap<(String, String), BridgeSnapshot> = BTreeMap::new();
     let mut ship = Vec::new();
 
-    let mut replies = vec![(round.local.node_id.clone(), round.local)];
+    let mut replies: Vec<(String, PeerReply)> = round
+        .local
+        .into_iter()
+        .map(|reply| (reply.node_id.clone(), reply))
+        .collect();
     for (node, outcome) in round.peers {
         match outcome {
             Ok(mut reply) => {
@@ -577,9 +627,10 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::traffic::recorder::{TrafficKind, TrafficRecorder};
+    use crate::metrics::traffic::query::TrafficSource;
+    use crate::metrics::traffic::recorder::{StatsKey, TrafficKind, TrafficRecorder};
     use crate::metrics::traffic::settings::TrafficSettings;
-    use crate::metrics::traffic::store::StatsStore;
+    use crate::metrics::traffic::store::{ShipRow, ShipTable, StatsStore};
     use parking_lot::Mutex;
     use std::collections::HashMap;
 
@@ -624,12 +675,21 @@ mod tests {
             let s: TrafficSettings = self.store.settings();
             (s.storage, s.minute_retention_hours)
         }
-        fn traffic(&self, query: &TrafficQuery, unshipped: bool) -> Result<TrafficResult, String> {
-            let at = 101 * MINUTE;
+        fn traffic(
+            &self,
+            query: &TrafficQuery,
+            unshipped: bool,
+        ) -> Result<(TrafficResult, Option<HistoryBounds>), String> {
+            // Far enough past the minutes of the test that none is "in progress".
+            let at = 10_000 * MINUTE;
             let result = if unshipped {
-                self.store.query_unshipped_at(query, at, &[])
+                self.store
+                    .query_unshipped_at(query, at, &[])
+                    .map(|(result, bounds)| (result, Some(bounds)))
             } else {
-                self.store.query_at(query, at, &[])
+                self.store
+                    .query_at(query, at, &[])
+                    .map(|result| (result, None))
             };
             result.map_err(|_| "query_failed".to_string())
         }
@@ -680,6 +740,7 @@ mod tests {
                 to_ms: 101 * MINUTE,
                 resolution_ms: None,
                 per_node: false,
+                series_keys: Vec::new(),
             }),
             rate_topics: vec!["orders".into()],
             bridges: true,
@@ -771,5 +832,152 @@ mod tests {
         assert_eq!(total, 3);
         assert_eq!(answer.rates[0].records_per_s, 5);
         assert!(answer.bridges.is_empty());
+    }
+
+    /// What the shippers of the test put into "the database": the rows, kept by
+    /// bucket and node, answered as the real one would be asked.
+    #[derive(Default)]
+    struct Database {
+        rows: Mutex<Vec<ShipRow>>,
+        away: Mutex<bool>,
+    }
+
+    #[async_trait]
+    impl History for Database {
+        async fn query(
+            &self,
+            query: &TrafficQuery,
+            minute_retention_hours: u32,
+            now_ms: i64,
+            bounds: &BTreeMap<String, HistoryBounds>,
+        ) -> Result<TrafficResult, String> {
+            if *self.away.lock() {
+                return Err("network".to_string());
+            }
+            let plan = plan(query, minute_retention_hours, now_ms);
+            let dir = tempfile::tempdir().unwrap();
+            let mut per_node: BTreeMap<String, Vec<ShipRow>> = BTreeMap::new();
+            for row in self.rows.lock().iter() {
+                let bound = bounds.get(&row.node_id).and_then(|b| match plan.source {
+                    TrafficSource::Minutes => b.minute_ms,
+                    TrafficSource::Hours => b.hour_ms,
+                });
+                if bound.is_none_or(|mark| row.bucket_ms <= mark) {
+                    per_node
+                        .entry(row.node_id.clone())
+                        .or_default()
+                        .push(row.clone());
+                }
+            }
+            let mut total: Option<TrafficResult> = None;
+            for (node, rows) in per_node {
+                let file = StatsStore::new(dir.path().join(format!("{node}.db")), node.clone());
+                for row in rows {
+                    let key = StatsKey {
+                        kind: TrafficKind::parse(&row.kind).unwrap(),
+                        org_id: row.org_id.clone(),
+                        instance_id: row.instance_id.clone(),
+                        subject: row.subject.clone(),
+                    };
+                    let recorder = TrafficRecorder::standalone();
+                    let cell = recorder.cell(key.kind, &key.instance_id, &key.org_id, "x");
+                    cell.record_call(row.records as u64, row.bytes as u64, None, false);
+                    let mut sample = recorder.drain().remove(0).1;
+                    sample.calls = row.calls as u64;
+                    file.dump(&[(key, sample)], row.bucket_ms).unwrap();
+                }
+                if plan.source == TrafficSource::Hours {
+                    file.maintain(now_ms).unwrap();
+                }
+                let result = file.query_at(query, now_ms, &[]).unwrap();
+                match &mut total {
+                    Some(total) => total.merge(result),
+                    None => total = Some(result),
+                }
+            }
+            total.ok_or_else(|| "empty".to_string())
+        }
+    }
+
+    /// Writes `minutes` one-call minutes from `from` into the node's file, seals
+    /// them and ships those before `shipped_before` as the shipper would.
+    fn write_and_ship(
+        node: &Node,
+        database: &Database,
+        from: i64,
+        minutes: i64,
+        shipped_before: i64,
+    ) {
+        let recorder = TrafficRecorder::standalone();
+        for m in 0..minutes {
+            let cell = recorder.cell(TrafficKind::Publish, "inst", ORG, "orders");
+            cell.record_call(1, 100, Some(50), false);
+            drop(cell);
+            node.store
+                .dump(&recorder.drain(), from + m * MINUTE)
+                .unwrap();
+        }
+        node.store.seal(from + (minutes - 1) * MINUTE).unwrap();
+        while let Some(batch) = node
+            .store
+            .next_ship_batch(ShipTable::Minute, shipped_before, 1)
+            .unwrap()
+        {
+            database.rows.lock().extend(batch.rows.clone());
+            node.store
+                .mark_shipped(ShipTable::Minute, batch.through_ms)
+                .unwrap();
+        }
+    }
+
+    /// The algorithm of the shared history: with part of each node's rows in the
+    /// database and part only in its file, the answer counts every row once, and
+    /// with the database away the files alone answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_database_and_the_unshipped_rows_count_every_row_once() {
+        let (a, b, mesh) = two_nodes();
+        let database = Arc::new(Database::default());
+        // Nodes start with 3 and 4 calls at minute 100; six more minutes each,
+        // of which node A has shipped half and node B all but one.
+        write_and_ship(&a, &database, 101 * MINUTE, 6, 104 * MINUTE);
+        write_and_ship(&b, &database, 101 * MINUTE, 6, 106 * MINUTE);
+        for node in [&a, &b] {
+            node.store.set_settings(TrafficSettings {
+                storage: StatsStorage::Postgres,
+                ..TrafficSettings::default()
+            });
+        }
+        let mut question = query();
+        let traffic = question.traffic.as_mut().unwrap();
+        traffic.from_ms = 100 * MINUTE;
+        traffic.to_ms = 110 * MINUTE;
+        let calls = |answer: &ClusterAnswer| -> u64 {
+            answer
+                .traffic
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .map(|r| r.totals.calls)
+                .sum()
+        };
+        let ask = || {
+            run(
+                a.clone(),
+                mesh.clone(),
+                peers(),
+                Some(database.clone()),
+                question.clone(),
+                10_000 * MINUTE,
+            )
+        };
+        let answer = ask().await;
+        assert_eq!(answer.history, HistorySource::Shared);
+        assert_eq!(calls(&answer), 3 + 4 + 2 * 6);
+
+        *database.away.lock() = true;
+        let answer = ask().await;
+        assert_eq!(answer.history, HistorySource::SharedUnavailable);
+        assert_eq!(calls(&answer), 3 + 4 + 2 * 6);
     }
 }

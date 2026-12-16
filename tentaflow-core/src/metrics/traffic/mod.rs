@@ -48,6 +48,12 @@ pub fn subject(parts: &[&str]) -> String {
     out
 }
 
+/// [`subject`] of parts that are already owned strings.
+pub fn join_subject(parts: &[String]) -> String {
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    subject(&parts)
+}
+
 /// The parts of a subject built by [`subject`].
 pub fn split_subject(subject: &str) -> Vec<String> {
     subject.split(SUBJECT_SEP).map(str::to_string).collect()
@@ -59,24 +65,51 @@ pub fn elapsed_us(since: std::time::Instant) -> u64 {
     u64::try_from(since.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Whether `group` is one an API key makes up for a single read (`k:<uid>.<name>`):
-/// there is no end to them, so none of them gets a key of its own.
-fn is_ephemeral_group(group: &str) -> bool {
-    group
-        .strip_prefix(crate::bus::API_KEY_GROUP_PREFIX)
-        .is_some_and(|rest| rest.contains('.'))
+/// Whether a pull read got as far as its topic: it worked, or it failed for a
+/// reason that only a read of an existing topic by a caller let in can have.
+/// Everything else (no such topic, no right, a malformed group name, a limit)
+/// is counted under `__other`, so nobody can fill the recorder with names of
+/// their own choosing.
+fn reached_its_topic(error: &crate::bus::BusServiceError) -> bool {
+    use crate::bus::BusServiceError as E;
+    matches!(
+        error,
+        E::OffsetOutOfRange { .. }
+            | E::GroupPaused { .. }
+            | E::NotLeader { .. }
+            | E::PartitionUnavailable { .. }
+            | E::PartitionPoisoned { .. }
+            | E::ForwardOutcomeUnknown { .. }
+            | E::KeyNeedsTopicWideRule { .. }
+            | E::FieldPolicyChanged { .. }
+            | E::FieldPolicyPayloadMalformed { .. }
+    )
+}
+
+/// The cell of a pull read: its own (`topic`, `group`) when the read named a
+/// topic it reached, `__other` otherwise.
+fn fetch_cell(
+    instance_id: &str,
+    org_id: &str,
+    topic: Option<&str>,
+    group: &str,
+) -> std::sync::Arc<StatsCell> {
+    match topic {
+        Some(topic) => recorder().cell(
+            TrafficKind::Fetch,
+            instance_id,
+            org_id,
+            &subject(&[topic, group]),
+        ),
+        None => recorder().other_cell(TrafficKind::Fetch, instance_id, org_id),
+    }
 }
 
 /// Records one pull read (REST, addon) of `topic` by `group`. `work_us` is the
 /// time the read took without the time it waited for data (see
 /// [`measure_pull`]); `None` when that cannot be told. `sizes` are the payloads
-/// of the records it returned, or the error that failed it.
-///
-/// A read gets a key of its own (`topic`, `group`) only when it found the
-/// topic and was let in: what names no topic (`topic` is `None`), a topic that
-/// does not exist, a caller who may not read it and a group an API key made up
-/// for the occasion are counted under `__other`, so nobody can fill the
-/// recorder with names of their own choosing.
+/// of the records it returned, or the error that failed it. `topic` is `None`
+/// for a read that names no single topic.
 pub fn record_pull(
     instance_id: &str,
     org_id: &str,
@@ -88,32 +121,61 @@ pub fn record_pull(
     if !enabled() {
         return;
     }
-    use crate::bus::BusServiceError;
-    let unknown = matches!(
-        &sizes,
-        Err(BusServiceError::TopicNotFound { .. } | BusServiceError::PermissionDenied { .. })
-    );
-    let cell = match topic {
-        Some(topic) if !unknown && !is_ephemeral_group(group) => recorder().cell(
-            TrafficKind::Fetch,
-            instance_id,
-            org_id,
-            &subject(&[topic, group]),
-        ),
-        _ => recorder().other_cell(TrafficKind::Fetch, instance_id, org_id),
-    };
+    let topic = topic.filter(|_| {
+        sizes
+            .as_ref()
+            .map_or_else(|e| reached_its_topic(e), |_| true)
+    });
+    let cell = fetch_cell(instance_id, org_id, topic, group);
     match sizes {
         Ok(sizes) => {
-            let (mut tally, mut records, mut bytes) = (SizeTally::new(), 0u64, 0u64);
-            for size in sizes {
-                tally.add(size);
-                records += 1;
-                bytes += size;
-            }
-            cell.record_sizes(&tally);
-            cell.record_call(records, bytes, work_us, false);
+            let mut pulled = PulledTopic::default();
+            sizes.for_each(|size| pulled.add(size));
+            cell.record_sizes(&pulled.sizes);
+            cell.record_call(pulled.records, pulled.bytes, work_us, false);
         }
         Err(_) => cell.record_call(0, 0, work_us, true),
+    }
+}
+
+/// What one fetch returned from one topic.
+#[derive(Default)]
+pub struct PulledTopic {
+    sizes: SizeTally,
+    records: u64,
+    bytes: u64,
+}
+
+impl PulledTopic {
+    pub fn add(&mut self, size: u64) {
+        self.sizes.add(size);
+        self.records += 1;
+        self.bytes += size;
+    }
+}
+
+/// Records one fetch that returned records of several topics. It is one call
+/// with one duration, counted under the topic with the most records; the other
+/// topics get only their records, bytes and sizes.
+pub fn record_pull_topics(
+    instance_id: &str,
+    org_id: &str,
+    group: &str,
+    work_us: Option<u64>,
+    topics: &[(&str, PulledTopic)],
+) {
+    if !enabled() {
+        return;
+    }
+    let primary = (0..topics.len()).max_by_key(|i| topics[*i].1.records);
+    for (i, (topic, pulled)) in topics.iter().enumerate() {
+        let cell = fetch_cell(instance_id, org_id, Some(topic), group);
+        cell.record_sizes(&pulled.sizes);
+        if Some(i) == primary {
+            cell.record_call(pulled.records, pulled.bytes, work_us, false);
+        } else {
+            cell.record_records(pulled.records, pulled.bytes);
+        }
     }
 }
 

@@ -18,9 +18,9 @@
 // forwarded request), and a node that is not a member of the instance is left
 // out altogether.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::bus::bridge::status::BridgeSnapshot;
 use crate::bus::replication::forward::{ForwardUnavailable, CODE_FORWARD_REFUSED};
@@ -28,7 +28,10 @@ use crate::bus::replication::frames::{
     ForwardError, StatsQueryForward, StatsQueryReply, BUS_FEATURE_STATS_QUERY,
 };
 use crate::bus::{BusService, NodeForwarding, ReplicationCoordinator};
-use crate::metrics::traffic::cluster::{self, LocalStats, PeerFailure, PeerLink, PeerTarget};
+use crate::metrics::traffic::cluster::{
+    self, LocalStats, NodeMissing, PeerFailure, PeerLink, PeerTarget,
+};
+use crate::metrics::traffic::query::HistoryBounds;
 use crate::metrics::traffic::status::ShipState;
 use crate::metrics::traffic::{
     service as traffic_service, StatsStorage, TrafficQuery, TrafficResult,
@@ -53,6 +56,23 @@ const PROBE_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long the bridge status waits for a node's live snapshots.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long the answers of the other nodes about their bridges are reused: the
+/// status is read by several requests of one screen, again and again.
+const STATUS_FRESH: Duration = Duration::from_secs(2);
+
+/// The live snapshots of the bridges of the other nodes, and the nodes that did
+/// not give theirs.
+#[derive(Debug, Clone, Default)]
+pub struct PeerBridges {
+    pub snapshots: Vec<BridgeSnapshot>,
+    pub missing: Vec<NodeMissing>,
+}
+
+/// Per org; the inner lock makes one reader ask the nodes while the others wait
+/// for its answer.
+pub(crate) type PeerBridgeCache =
+    parking_lot::Mutex<HashMap<String, Arc<parking_lot::Mutex<Option<(Instant, PeerBridges)>>>>>;
 
 /// This node's statistics, as the cluster query sees them: the file and the
 /// recorder of the process, the rates of the instance, the bridges its
@@ -83,12 +103,22 @@ impl LocalStats for ProcessStats {
         })
     }
 
-    fn traffic(&self, query: &TrafficQuery, unshipped: bool) -> Result<TrafficResult, String> {
+    fn traffic(
+        &self,
+        query: &TrafficQuery,
+        unshipped: bool,
+    ) -> Result<(TrafficResult, Option<HistoryBounds>), String> {
         let store = traffic_service::store().ok_or_else(|| "stats_not_running".to_string())?;
+        // A question is about the instance it was sent for, whatever its filter
+        // says: the console checked the caller's right on that instance only.
+        let mut query = query.clone();
+        query.filter.instance_id = Some(self.instance_id.clone());
         let result = if unshipped {
-            store.query_unshipped(query)
+            store
+                .query_unshipped(&query)
+                .map(|(result, bounds)| (result, Some(bounds)))
         } else {
-            store.query(query)
+            store.query(&query).map(|result| (result, None))
         };
         result.map_err(|e| {
             tracing::warn!(error = %e, "traffic statistics: the node file could not be read");
@@ -205,35 +235,41 @@ impl BusService {
 
     /// What the other nodes of the instance say about their bridges now, asked
     /// of each node instead of read from `__bus.bridge-status` (a topic with
-    /// replication factor 1, gone with the node that leads it). Nodes that did
-    /// not answer are left out; the caller keeps what the topic last held for
-    /// them. Blocking.
-    pub fn peer_bridge_snapshots(
-        &self,
-        db: &crate::db::DbPool,
-        org_id: &str,
-    ) -> Vec<BridgeSnapshot> {
+    /// replication factor 1, gone with the node that leads it). The nodes that
+    /// did not answer are named; the caller keeps what the topic last held for
+    /// them. Answers are reused for [`STATUS_FRESH`]. Blocking.
+    pub fn peer_bridge_snapshots(&self, db: &crate::db::DbPool, org_id: &str) -> PeerBridges {
         let Some(link) = self.stats_link() else {
-            return Vec::new();
+            return PeerBridges::default();
         };
+        let slot = self
+            .stats_peer_bridges
+            .lock()
+            .entry(org_id.to_string())
+            .or_default()
+            .clone();
+        let mut held = slot.lock();
+        if let Some((at, read)) = held.as_ref() {
+            if at.elapsed() < STATUS_FRESH {
+                return read.clone();
+            }
+        }
         let Ok(peers) = self.stats_peers(db, org_id) else {
-            return Vec::new();
+            return PeerBridges::default();
         };
-        if peers.is_empty() {
-            return Vec::new();
-        }
-        let local = ProcessStats::new(self.instance_id(), "");
-        let (snapshots, missing) =
-            cluster::bridges_blocking(&local, &link, &peers, org_id, STATUS_TIMEOUT);
-        for node in &missing {
-            tracing::debug!(node = %node.node_id, reason = %node.reason, "bridge status: a node gave no live snapshot");
-        }
-        // The local snapshots were asked of `local` only to fill the round; this
-        // node's own are read by the caller from its supervisor.
-        snapshots
-            .into_iter()
-            .filter(|s| peers.iter().any(|p| p.node_id == s.node_id))
-            .collect()
+        let read = if peers.is_empty() {
+            PeerBridges::default()
+        } else {
+            let (mut snapshots, missing) =
+                cluster::bridges_blocking(&link, &peers, org_id, STATUS_TIMEOUT);
+            snapshots.retain(|s| peers.iter().any(|p| p.node_id == s.node_id));
+            for node in &missing {
+                tracing::debug!(node = %node.node_id, reason = %node.reason, "bridge status: a node gave no live snapshot");
+            }
+            PeerBridges { snapshots, missing }
+        };
+        *held = Some((Instant::now(), read.clone()));
+        read
     }
 
     /// Asks the nodes of this instance for their statistics and merges the
