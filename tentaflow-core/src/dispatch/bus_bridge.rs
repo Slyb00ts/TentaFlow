@@ -646,20 +646,14 @@ pub(super) fn content_rule(
     }
 }
 
-/// Audits every change of what a journal route writes, after it was stored:
+/// The audit rows of every change of what a journal route writes:
 /// `bus.bridge.content_mode` when the mode changes or a route in the content
 /// mode is moved to another topic, and `bus.bridge.full_content_confirmed` /
 /// `_withdrawn` for the confirmation "store the full content" (decision 12),
-/// which is for one topic. A move adds `previous_topic`. Best effort: the change
-/// is already made.
-async fn audit_content_modes(
-    ctx: &HandlerContext,
-    g: &Gate,
-    bridge_id: &str,
-    old: &[BridgeRoute],
-    new: &BridgeConfig,
-) {
-    let mut changes: Vec<(&'static str, String)> = Vec::new();
+/// which is for one topic. A move adds `previous_topic`. The store writes them
+/// in the transaction of the change: a change is never stored without them.
+fn content_audits(old: &[BridgeRoute], new: &BridgeConfig) -> Vec<(String, String)> {
+    let mut changes: Vec<(String, String)> = Vec::new();
     for (route, before, after) in route_changes(old, new) {
         let before = before.unwrap_or(RouteContent {
             topic: after.topic,
@@ -681,7 +675,7 @@ async fn audit_content_modes(
         if before.mode != after.mode || (moved && after.mode == journal::ContentMode::ContentMasked)
         {
             changes.push((
-                "bus.bridge.content_mode",
+                "bus.bridge.content_mode".to_string(),
                 format!(
                     "{} from={} to={}",
                     facts(after.topic),
@@ -691,31 +685,18 @@ async fn audit_content_modes(
             ));
         }
         if after.full && (!before.full || moved) {
-            changes.push(("bus.bridge.full_content_confirmed", facts(after.topic)));
+            changes.push((
+                "bus.bridge.full_content_confirmed".to_string(),
+                facts(after.topic),
+            ));
         } else if before.full && !after.full {
-            changes.push(("bus.bridge.full_content_withdrawn", facts(before.topic)));
+            changes.push((
+                "bus.bridge.full_content_withdrawn".to_string(),
+                facts(before.topic),
+            ));
         }
     }
-    if changes.is_empty() {
-        return;
-    }
-    let (ctx2, user, bridge_id) = (ctx.clone(), g.user_id.clone(), bridge_id.to_string());
-    let _ = run_blocking(move || {
-        for (action, details) in changes {
-            let _ = repository::log_audit(
-                &ctx2.state.db,
-                Some(&user),
-                None,
-                action,
-                Some(&format!("bridge:{bridge_id}")),
-                Some(&details),
-                None,
-                Some(&ctx2.state.local_node_id),
-            );
-        }
-        Ok(())
-    })
-    .await;
+    changes
 }
 
 // -----------------------------------------------------------------------------
@@ -1534,27 +1515,13 @@ pub(super) async fn bridge_get_v1(
     })
 }
 
-async fn audit_unencrypted(ctx: &HandlerContext, g: &Gate, bridge_id: &str, name: &str) {
-    let (ctx2, user, bridge_id, name) = (
-        ctx.clone(),
-        g.user_id.clone(),
-        bridge_id.to_string(),
-        name.to_string(),
-    );
-    let _ = run_blocking(move || {
-        let _ = repository::log_audit(
-            &ctx2.state.db,
-            Some(&user),
-            None,
-            "bus.bridge.unencrypted_confirmed",
-            Some(&format!("bridge:{bridge_id}")),
-            Some(&format!("name={name} environment=prod")),
-            None,
-            Some(&ctx2.state.local_node_id),
-        );
-        Ok(())
-    })
-    .await;
+/// The audit row of the confirmation "connect unencrypted" of a `prod` bridge,
+/// stored with the change it confirms.
+fn unencrypted_audit(name: &str) -> (String, String) {
+    (
+        "bus.bridge.unencrypted_confirmed".to_string(),
+        format!("name={name} environment=prod"),
+    )
 }
 
 pub(super) async fn bridge_create_v1(
@@ -1581,6 +1548,10 @@ pub(super) async fn bridge_create_v1(
     let kind = config.kind;
     run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE, kind)).await?;
 
+    let mut decisions = content_audits(&[], &config);
+    if confirmed {
+        decisions.push(unencrypted_audit(&config.name));
+    }
     let (ctx2, g2, config2) = (ctx.clone(), g.clone(), config.clone());
     let created = run_blocking(move || {
         store::create_bridge(
@@ -1589,6 +1560,7 @@ pub(super) async fn bridge_create_v1(
             &g2.org_id,
             &config2,
             actor(&g2, &ctx2),
+            &decisions,
         )
         .map_err(map_store_error)
     })
@@ -1625,10 +1597,6 @@ pub(super) async fn bridge_create_v1(
     })
     .await?;
     reconciled?;
-    audit_content_modes(ctx, &g, &created.bridge_id, &[], &config).await;
-    if confirmed {
-        audit_unencrypted(ctx, &g, &created.bridge_id, &config.name).await;
-    }
     Ok(BusPayload::BridgeCreateResponse {
         bridge: detail_response(ctx, &g, created.bridge_id).await?,
     })
@@ -1658,6 +1626,8 @@ fn endpoint_targets(config: &BridgeConfig) -> Vec<String> {
 /// the committed routes need. A connection that now names other hosts first
 /// loses its stored secrets (audited as `bus.bridge.secret_clear` with reason
 /// `hosts_changed`): a secret must never follow an endpoint somebody redirected.
+/// The decisions the change carries (what journal routes store, an unencrypted
+/// connection `unencrypted_confirmed`) are audited in its transaction.
 /// Answers the stored row and whether secrets were cleared.
 async fn apply_config(
     ctx: &HandlerContext,
@@ -1665,8 +1635,13 @@ async fn apply_config(
     row: &DbBusBridge,
     config: BridgeConfig,
     expected_updated_at_ms: i64,
+    unencrypted_confirmed: bool,
 ) -> Result<(DbBusBridge, bool), ProtocolError> {
     let old_config = config_of_row(row)?;
+    let mut decisions = content_audits(&old_config.routes, &config);
+    if unencrypted_confirmed {
+        decisions.push(unencrypted_audit(&config.name));
+    }
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
     require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
     let hosts_changed = endpoint_targets(&old_config) != endpoint_targets(&config);
@@ -1709,6 +1684,7 @@ async fn apply_config(
             &config2,
             expected_updated_at_ms,
             actor(&g2, &ctx2),
+            &decisions,
         )
         .map_err(map_store_error)?;
         Ok((updated, cleared))
@@ -1718,7 +1694,6 @@ async fn apply_config(
         super::push_shared_secrets(ctx);
     }
     reconcile_after_commit(ctx, g, &updated).await?;
-    audit_content_modes(ctx, g, &row.bridge_id, &old_config.routes, &config).await;
     Ok((updated, cleared))
 }
 
@@ -1746,10 +1721,7 @@ pub(super) async fn bridge_update_v1(
     let confirmed =
         check_unencrypted_confirmed(&config, Some(&config_of_row(&row)?), confirm_unencrypted)?;
     let (_, secrets_cleared) =
-        apply_config(ctx, &g, &row, config.clone(), expected_updated_at_ms).await?;
-    if confirmed {
-        audit_unencrypted(ctx, &g, &bridge_id, &config.name).await;
-    }
+        apply_config(ctx, &g, &row, config, expected_updated_at_ms, confirmed).await?;
     Ok(BusPayload::BridgeUpdateResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         secrets_cleared,
@@ -1774,7 +1746,7 @@ pub(super) async fn bridge_route_set_v1(
         None => config.routes.push(route),
     }
     check_config(&config)?;
-    apply_config(ctx, &g, &row, config, expected_updated_at_ms).await?;
+    apply_config(ctx, &g, &row, config, expected_updated_at_ms, false).await?;
     Ok(BusPayload::BridgeRouteSetResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         route_id,
@@ -1798,7 +1770,7 @@ pub(super) async fn bridge_route_remove_v1(
         return Err(ProtocolError::not_found("bus.bridge_route_not_found"));
     }
     let consumers = route_consumer_groups(&g.svc, &row.key_uid, Some(&route_id)).await?;
-    apply_config(ctx, &g, &row, config, expected_updated_at_ms).await?;
+    apply_config(ctx, &g, &row, config, expected_updated_at_ms, false).await?;
     Ok(BusPayload::BridgeRouteRemoveResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         consumers_removed: consumers,

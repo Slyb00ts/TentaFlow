@@ -15110,7 +15110,8 @@
         "buffer_overrun": "La base estuvo inaccesible más tiempo del que cabe en el búfer. Las estadísticas más antiguas sin enviar se perdieron.",
         "file_error": "No se puede leer ni escribir el archivo de estadísticas del node.",
         "late_rows": "Parte de los datos se guardó con retraso y se contó en un minuto posterior.",
-        "rows_conflicted": "La base ya tenía filas que se enviaban por primera vez. Compruebe que dos nodes no tengan el mismo identificador."
+        "rows_conflicted": "La base ya tenía filas que se enviaban por primera vez. Compruebe que dos nodes no tengan el mismo identificador.",
+        "environment_unreadable": "No se puede leer el entorno de este node, por lo que las estadísticas no se envían a la base."
       },
       "node_missing": {
         "unsupported": "El node usa una versión anterior y no da estadísticas.",
@@ -15123,7 +15124,8 @@
       "history": {
         "shared_unavailable": "Base común no disponible, datos de los nodes.",
         "shared_slow": "La base común tarda demasiado, datos de los nodes.",
-        "nodes_missing": "Faltan datos de algunos nodes."
+        "nodes_missing": "Faltan datos de algunos nodes.",
+        "covered_from": "Datos desde {from}: los más antiguos ya se eliminaron."
       },
       "other": "Otros",
       "partitions": "{count} {n|partición|particiones}",
@@ -15365,7 +15367,12 @@
           "hour_retention": "La retención de datos por hora está fuera de rango."
         }
       },
-      "this_node": "Este nodo"
+      "this_node": "Este nodo",
+      "errors": {
+        "stats_too_many_live": "Hay demasiadas vistas en directo distintas de esta instancia abiertas. Cierre alguna o elija el mismo intervalo y filtros que otra vista.",
+        "stats_instance_gone": "La instancia ya no se ejecuta en este node, por lo que las estadísticas en directo se detuvieron.",
+        "stats_membership_revoked": "Ya no es miembro de esta organización, por lo que las estadísticas en directo se detuvieron."
+      }
     },
     "journal": {
       "title": "Registro de mensajes",
@@ -20623,7 +20630,11 @@
       "log_journal_config": "La configuración del diario del puente no es válida.",
       "log_node_timeout": "El nodo no respondió a tiempo.",
       "log_key_unavailable": "No se puede buscar por la clave del mensaje: ningún nodo consultado tiene la clave de búsqueda. Busque sin la clave.",
-      "log_topic_denied": "No tiene permiso para leer este topic, así que no puede ver sus mensajes en el diario."
+      "log_topic_denied": "No tiene permiso para leer este topic, así que no puede ver sus mensajes en el diario.",
+      "log_environment_mismatch": "El diario pertenece a otro entorno que este nodo, así que el nodo no se conecta a su base.",
+      "log_node_unsupported": "Este nodo tiene una versión anterior y no puede mostrar el diario. Elija otro nodo o actualice este.",
+      "log_audit_failed": "No se pudo registrar la lectura del diario en la auditoría, así que el diario no se muestra. Inténtelo de nuevo.",
+      "log_rights_mismatch": "Los nodos respondieron con filas de topics que no puede leer, así que sus respuestas se descartaron. Actualice los nodos o inténtelo más tarde."
     },
     "form": {
       "adv": {

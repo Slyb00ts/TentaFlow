@@ -15110,7 +15110,8 @@
         "buffer_overrun": "The database was away longer than the buffer can hold. The oldest unsent statistics were lost.",
         "file_error": "The statistics file on the node cannot be read or written.",
         "late_rows": "Some data was saved late and counted in a later minute.",
-        "rows_conflicted": "The database already had rows that were sent for the first time. Check that two nodes do not share one identifier."
+        "rows_conflicted": "The database already had rows that were sent for the first time. Check that two nodes do not share one identifier.",
+        "environment_unreadable": "The environment of this node cannot be read, so the statistics are not sent to the database."
       },
       "node_missing": {
         "unsupported": "The node runs an older version and gives no statistics.",
@@ -15123,7 +15124,8 @@
       "history": {
         "shared_unavailable": "Shared database unavailable, data from the nodes.",
         "shared_slow": "Shared database is too slow, data from the nodes.",
-        "nodes_missing": "Data from some nodes is missing."
+        "nodes_missing": "Data from some nodes is missing.",
+        "covered_from": "Data from {from}: older data has already been deleted."
       },
       "other": "Other",
       "partitions": "{count} {n|partition|partitions}",
@@ -15365,7 +15367,12 @@
           "hour_retention": "The retention of hourly data is out of range."
         }
       },
-      "this_node": "This node"
+      "this_node": "This node",
+      "errors": {
+        "stats_too_many_live": "Too many different live views of this instance are open. Close one, or pick the same range and filters as another view.",
+        "stats_instance_gone": "The instance no longer runs on this node, so the live statistics stopped.",
+        "stats_membership_revoked": "You are no longer a member of this organization, so the live statistics stopped."
+      }
     },
     "journal": {
       "title": "Message journal",
@@ -20623,7 +20630,11 @@
       "log_journal_config": "The journal settings of the bridge are not valid.",
       "log_node_timeout": "The node did not answer in time.",
       "log_key_unavailable": "Cannot search by message key: no node that was asked holds the search key. Search without the key.",
-      "log_topic_denied": "You have no right to read this topic, so you cannot see its messages in the journal."
+      "log_topic_denied": "You have no right to read this topic, so you cannot see its messages in the journal.",
+      "log_environment_mismatch": "The journal belongs to another environment than this node, so the node does not connect to its database.",
+      "log_node_unsupported": "This node runs an older version and cannot show the journal. Choose another node or update this one.",
+      "log_audit_failed": "The journal read could not be recorded in the audit log, so the journal is not shown. Try again.",
+      "log_rights_mismatch": "The nodes answered with rows of topics you may not read, so their answers were left out. Update the nodes or try again later."
     },
     "form": {
       "adv": {

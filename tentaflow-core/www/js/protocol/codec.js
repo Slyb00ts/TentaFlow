@@ -13341,7 +13341,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::LogQueryRequest (bus.log in the instance matrix; an org Admin does not get it for free) - one page of the message journal of a bridge. payload: { instanceId, bridgeId, topic, fromMs, toMs, partition, offset, correlationId, key, payloadState, limit, direction: 'older' | 'newer', cursor, includeContent } - no range = the last hour; limit 0 = 25, at most 100; `key` is the key in clear (the server hashes it, nothing of it is stored or audited); `cursor` is the older/newer cursor of the previous answer (required for 'newer'); payloadState one of none, masked, full, truncated, omitted_binary, omitted_error (full: content the route stores with nothing hidden, masked or hashed). Rows of a topic the caller may not read are not returned; a key is searched among the rows written since the last rotation of the organisation's hash key. Answers { rows: [{ publishedAtMs, topic, generation, partition, offset, sourceId, loggedBy, nodeLabel, keyHash (hex), sizeBytes, contentType, schemaId, correlationId, traceId, producer, headers (JSON text), payloadState, content, contentHidden, contentCut }], older, newer (cursors; null = no further page that way), backend: 'postgres' | 'sqlite', nodesAnswered, nodesMissing: [{ nodeId, nodeLabel, reason }] (SQLite: a non-empty list means a partial answer; reason one of unsupported, unreachable, no_answer, refused, query_failed, key_unavailable, membership_unknown), duplicatesRemoved, fromMs, toMs }. Refused with bus.log_secret_unavailable (no node can open the password of the database), bus.log_key_unavailable (no node asked has the key that hashes message keys), bus.log_topic_denied (the topic filter names a topic the caller may not read), bus.log_timeout, bus.log_backend_error, bus.log_journal_config, bus.log_node_timeout, bus.log_not_a_journal, bus.log_invalid_query.
+   * BusPayload::LogQueryRequest (bus.log in the instance matrix; an org Admin does not get it for free) - one page of the message journal of a bridge. payload: { instanceId, bridgeId, topic, fromMs, toMs, partition, offset, correlationId, key, payloadState, limit, direction: 'older' | 'newer', cursor, includeContent } - no range = the last hour; limit 0 = 25, at most 100; `key` is the key in clear (the server hashes it, nothing of it is stored or audited); `cursor` is the older/newer cursor of the previous answer (required for 'newer'); payloadState one of none, masked, full, truncated, omitted_binary, omitted_error (full: content the route stores with nothing hidden, masked or hashed). Rows of a topic the caller may not read are not returned; a key is searched among the rows written since the last rotation of the organisation's hash key. Answers { rows: [{ publishedAtMs, topic, generation, partition, offset, sourceId, loggedBy, nodeLabel, keyHash (hex), sizeBytes, contentType, schemaId, correlationId, traceId, producer, headers (JSON text), payloadState, content, contentHidden, contentCut }], older, newer (cursors; null = no further page that way), backend: 'postgres' | 'sqlite', nodesAnswered, nodesMissing: [{ nodeId, nodeLabel, reason }] (SQLite: a non-empty list means a partial answer; reason one of unsupported, unreachable, no_answer, refused, query_failed, key_unavailable, membership_unknown, rights_mismatch (the node answered rows the caller may not read here: its page is left out)), duplicatesRemoved, fromMs, toMs }. Refused with bus.log_environment_mismatch (the journal is of another environment than the node asked), bus.log_node_unsupported (an explicit forward to a node whose build does not vet the rows), bus.log_audit_failed (the browse could not be audited: no page), bus.log_rights_mismatch (PostgreSQL: every node answered rows the caller may not read here), bus.log_secret_unavailable (no node can open the password of the database), bus.log_key_unavailable (no node asked has the key that hashes message keys), bus.log_topic_denied (the topic filter names a topic the caller may not read), bus.log_timeout, bus.log_backend_error, bus.log_journal_config, bus.log_node_timeout, bus.log_not_a_journal, bus.log_invalid_query.
    */
   busLogQueryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -13393,7 +13393,8 @@ export const encode = {
   /**
    * BusPayload::StatsQueryRequest - traffic statistics of the whole cluster over a range.
    * payload: { instanceId, fromMs, toMs, scope?: { kinds?, subjectPrefix?, nodes?, groupByNode?,
-   * series?, seriesOf?: [{ kind, subject }] } }.
+   * series?, seriesOf?: [{ kind, subject }] } }. The answer's coveredFromMs is null when the
+   * whole range is kept, else where the kept rows of the range start (older ones are deleted).
    */
   busStatsQueryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -13410,6 +13411,9 @@ export const encode = {
    * BusPayload::StatsSubscribeRequest - a stream of `StatsEvent` chunks (use
    * `ApiBinary.subscribe`; the node the browser is connected to only, it cannot be forwarded).
    * payload: { instanceId, intervalMs? (1000-10000), overview?, live?: { scope?, windowMs? } }.
+   * Refused with bus.stats_too_many_live (the instance answers 8 different live questions at a
+   * time); ends with bus.stats_instance_gone (the instance stopped on this node) or
+   * bus.stats_membership_revoked (the caller left the organization).
    */
   busStatsSubscribeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();

@@ -20,11 +20,19 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tentaflow_core::metrics::traffic::pg::PgHistory;
-use tentaflow_core::metrics::traffic::query::{HistoryBounds, SeriesKey, HOUR_MS, MINUTE_MS};
+use tentaflow_core::metrics::traffic::query::{
+    HistoryBounds, Retention, SeriesKey, HOUR_MS, MINUTE_MS,
+};
 use tentaflow_core::metrics::traffic::recorder::TrafficKind;
 use tentaflow_core::metrics::traffic::store::now_ms;
 
 use stats::{dump_minute, node, query, rows_in, shipper, target};
+
+/// The default retention of the statistics: 48 hours of minutes, 90 days of hours.
+const RETENTION: Retention = Retention {
+    minute_hours: 48,
+    hour_days: 90,
+};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the PostgreSQL of tests/bridges (scripts/bus-bridge-gates.sh)"]
@@ -98,7 +106,12 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
         .await
         .unwrap();
     let per_node = history
-        .query(&query(hour - HOUR_MS, now, true), 48, now, &BTreeMap::new())
+        .query(
+            &query(hour - HOUR_MS, now, true),
+            RETENTION,
+            now,
+            &BTreeMap::new(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -118,7 +131,7 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
     let added = history
         .query(
             &query(hour - HOUR_MS, now, false),
-            48,
+            RETENTION,
             now,
             &BTreeMap::new(),
         )
@@ -132,7 +145,7 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
     let hours = history
         .query(
             &query(now - 60 * 24 * HOUR_MS, now, false),
-            48,
+            RETENTION,
             now,
             &BTreeMap::new(),
         )
@@ -152,9 +165,13 @@ async fn the_rows_of_two_nodes_land_once_however_often_they_are_sent() {
         HistoryBounds {
             minute_ms: Some(recent + MINUTE_MS),
             hour_ms: None,
+            target: None,
         },
     )]);
-    let bounded = history.query(&question, 48, now, &bounds).await.unwrap();
+    let bounded = history
+        .query(&question, RETENTION, now, &bounds)
+        .await
+        .unwrap();
     let points: Vec<u64> = bounded.series.iter().map(|p| p.totals.calls).collect();
     assert_eq!(points, vec![3 + 5, 3 + 5, 5, 5, 5]);
 

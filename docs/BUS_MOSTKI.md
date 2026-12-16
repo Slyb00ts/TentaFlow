@@ -1416,7 +1416,9 @@ klienta” bez zabezpieczenia „Szyfrowane z certyfikatem klienta”.
 
 Eksport Zabbix (szablon `tentaflow-core/assets/zabbix-template.xml`, grupa szablonów „Templates/Applications”)
 ma 14 metryk mostków. To agregaty na instancję busa z etykietą `bus_instance`, bez
-etykiet mostka ani trasy (bez LLD per mostek).
+etykiet mostka ani trasy (bez LLD per mostek). Reguła wykrywania „TentaBus instances”
+znajduje instancje busa działające na nodzie i tworzy dla każdej osobny zestaw pozycji
+(klucz `tentaflow_bus_...[<instancja>]`), który czyta tylko próbkę swojej instancji.
 
 Stan:
 
@@ -1461,11 +1463,10 @@ Wszystkie wartości są lokalne dla noda: opisują trasy, które ten node obsłu
 Node, który nie prowadzi partycji trasy, nie zwiększa jej liczników. Obraz całej
 siatki to suma po nodach, którą Zabbix liczy per host.
 
-Wyzwalacz w szablonie: „TentaBus bridge not running for more than 5 minutes”
-(priorytet wysoki), wyrażenie `min(/TentaFlow Node/tentaflow_bus_bridges_failing,5m)>0`.
-Przy więcej niż jednej instancji busa na nodzie pozycje szablonu nie rozróżniają
-instancji (tak jak pozostałe metryki busa). Szczegóły pojedynczego mostka są
-w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku” i audycie.
+Wyzwalacz w szablonie, osobny dla każdej instancji busa: „TentaBus <instancja>: bridge
+not running for more than 5 minutes” (priorytet wysoki), wyrażenie
+`min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],5m)>0`. Szczegóły
+pojedynczego mostka są w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku” i audycie.
 
 ## Wydajność i gwarancje (pomiary)
 

@@ -157,6 +157,14 @@ impl TrafficSettings {
         }
     }
 
+    /// How long the rows of the history are kept, as the settings say.
+    pub fn retention(&self) -> super::query::Retention {
+        super::query::Retention {
+            minute_hours: self.minute_retention_hours,
+            hour_days: self.hour_retention_days,
+        }
+    }
+
     /// The minute retention of the node's file: what the setting says, or, while
     /// the history goes to PostgreSQL, the fixed buffer (the setting then rules
     /// the database).

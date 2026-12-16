@@ -18,8 +18,11 @@
 //   flow, step                every `bus_consume`/`bus_publish` node of the
 //                             flow names a topic of this instance the caller
 //                             may read; a flow with none, or unknown, only for
-//                             a caller who may read every topic
-//   bridge_out, bridge_in     the topic of the route
+//                             an org admin who may read every topic
+//   bridge_out, bridge_in     the topic the route had when the traffic was
+//                             counted (the third part of the subject); a row
+//                             without it only for an org admin who may read
+//                             every topic
 //   `__other`, deleted topics only for an org admin who may read every topic
 //
 // Totals and series are made of the visible rows only.
@@ -28,6 +31,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures::StreamExt;
 use tentaflow_protocol::bus::{
     BusGroupStatsWire, BusPayload, BusStatsAnswerWire, BusStatsLiveWire, BusStatsPgBridgeWire,
     BusStatsScopeWire, BusStatsSettingsWire, BusStatsShipNodeWire, BusStatsSnapshotWire,
@@ -37,6 +41,7 @@ use tentaflow_protocol::bus::{
 use tentaflow_protocol::environment::NodeEnvironment;
 use tentaflow_protocol::{BusEnvelope, MessageBody, ProtocolError, ProtocolErrorCode};
 use tokio::sync::{watch, Notify};
+use tokio_util::sync::CancellationToken;
 
 use super::{
     bus_ctx, db_err, gate_admin, gate_bridge, gate_read, group_lag_total, is_hidden_group,
@@ -110,8 +115,6 @@ struct FlowInfo {
 
 struct BridgeInfo {
     name: String,
-    /// Route id → topic.
-    routes: HashMap<String, String>,
 }
 
 /// The names and topics the rows refer to; the same for every caller.
@@ -180,15 +183,9 @@ impl Catalog {
         let bridges = crate::bus::bridge::store::list(db, instance_id, org_id)
             .map_err(|e| db_err("bus_bridge_list", e.into()))?
             .iter()
-            .filter_map(|row| {
-                let config = crate::bus::bridge::model::BridgeConfig::from_row(row).ok()?;
-                let routes = config
-                    .routes
-                    .into_iter()
-                    .map(|r| (r.route_id, r.topic))
-                    .collect();
-                let name = config.name;
-                Some((row.bridge_id.clone(), BridgeInfo { name, routes }))
+            .map(|row| {
+                let name = row.name.clone();
+                (row.bridge_id.clone(), BridgeInfo { name })
             })
             .collect();
         Ok(Self {
@@ -246,16 +243,18 @@ impl Access {
         self.readable.contains(name) || (!self.existing.contains(name) && self.sees_everything())
     }
 
+    /// Flows belong to the organization, not to an instance: one is shown only
+    /// when every bus node of it names a topic of THIS instance the caller may
+    /// read. One with no bus node, one whose definition is unknown or
+    /// unreadable, only to a caller who sees everything; how many topics of
+    /// this instance the caller reads says nothing about other instances.
     fn flow(&self, catalog: &Catalog, flow_id: &str) -> bool {
-        if self.all_visible {
-            return true;
+        match catalog.flows.get(flow_id) {
+            Some(flow) if !flow.refs.is_empty() => flow.refs.iter().all(|(instance, topic)| {
+                *instance == catalog.instance_id && self.readable.contains(topic)
+            }),
+            _ => self.sees_everything(),
         }
-        catalog.flows.get(flow_id).is_some_and(|flow| {
-            !flow.refs.is_empty()
-                && flow.refs.iter().all(|(instance, topic)| {
-                    *instance == catalog.instance_id && self.readable.contains(topic)
-                })
-        })
     }
 
     fn row(&self, catalog: &Catalog, kind: TrafficKind, subject: &[String]) -> bool {
@@ -263,10 +262,7 @@ impl Access {
             return false;
         };
         if first == OTHER_SUBJECT {
-            return match kind {
-                TrafficKind::Flow | TrafficKind::Step => self.all_visible,
-                _ => self.sees_everything(),
-            };
+            return self.sees_everything();
         }
         match kind {
             TrafficKind::Publish => self.topic(first),
@@ -274,11 +270,13 @@ impl Access {
                 !subject.get(1).is_some_and(|group| is_hidden_group(group)) && self.topic(first)
             }
             TrafficKind::Flow | TrafficKind::Step => self.flow(catalog, first),
-            TrafficKind::BridgeOut | TrafficKind::BridgeIn => catalog
-                .bridges
-                .get(first)
-                .and_then(|bridge| subject.get(1).and_then(|route| bridge.routes.get(route)))
-                .map_or_else(|| self.sees_everything(), |topic| self.topic(topic)),
+            // (bridge, route, topic): the topic the route had when the traffic
+            // was counted, not the one it has now. A row counted before the
+            // topic was part of the key cannot tell which it was.
+            TrafficKind::BridgeOut | TrafficKind::BridgeIn => match subject.get(2) {
+                Some(topic) => self.topic(topic),
+                None => self.sees_everything(),
+            },
         }
     }
 }
@@ -556,6 +554,7 @@ impl Scope {
             } else {
                 Vec::new()
             },
+            source: None,
         }
     }
 
@@ -635,16 +634,11 @@ fn row_wire(catalog: &Catalog, row: &TrafficRow) -> StatsRowWire {
                 .flatten();
             (flow.map(|f| f.name.clone()), step.cloned())
         }
-        TrafficKind::BridgeOut | TrafficKind::BridgeIn => {
-            let bridge = catalog.bridges.get(first);
-            (
-                bridge.map(|b| b.name.clone()),
-                bridge
-                    .zip(second)
-                    .and_then(|(b, id)| b.routes.get(id))
-                    .cloned(),
-            )
-        }
+        // The detail is the topic the traffic was counted on.
+        TrafficKind::BridgeOut | TrafficKind::BridgeIn => (
+            catalog.bridges.get(first).map(|b| b.name.clone()),
+            row.subject.get(2).cloned(),
+        ),
         _ => (None, None),
     };
     StatsRowWire {
@@ -794,6 +788,7 @@ fn answer_wire(
         topics_visible: access.topics_visible,
         topics_total: access.topics_total,
         error: answer.traffic_error.clone(),
+        covered_from_ms: answer.traffic.as_ref().and_then(|t| t.covered_from_ms),
     }
 }
 
@@ -817,6 +812,56 @@ fn unknown_membership(access: &Access, (from_ms, to_ms): (i64, i64)) -> BusStats
         topics_total: access.topics_total,
         error: Some("membership_unknown".to_string()),
         ..Default::default()
+    }
+}
+
+/// Adds `more` to the nodes an answer misses, each node once.
+fn add_missing(missing: &mut Vec<NodeMissing>, more: Vec<NodeMissing>) {
+    for node in more {
+        if !missing.iter().any(|m| m.node_id == node.node_id) {
+            missing.push(node);
+        }
+    }
+}
+
+/// Folds the second question of a query (the series of the top rows) into the
+/// answer of the first: a node that did not answer it is missing from the
+/// whole answer, not listed as answered, and a second question that could not
+/// be asked at all makes the answer incomplete. The series' answer, when
+/// there is one.
+fn second_round(
+    first: &mut ClusterAnswer,
+    second: Result<ClusterAnswer, &'static str>,
+) -> Option<ClusterAnswer> {
+    match second {
+        Ok(second) => {
+            add_missing(&mut first.nodes_missing, second.nodes_missing.clone());
+            if first.traffic_error.is_none() {
+                first.traffic_error = second.traffic_error.clone();
+            }
+            let missing: HashSet<&str> = first
+                .nodes_missing
+                .iter()
+                .map(|m| m.node_id.as_str())
+                .collect();
+            first
+                .nodes_answered
+                .retain(|node| !missing.contains(node.as_str()));
+            Some(second)
+        }
+        Err(reason) => {
+            add_missing(
+                &mut first.nodes_missing,
+                vec![NodeMissing {
+                    node_id: String::new(),
+                    reason: reason.to_string(),
+                }],
+            );
+            first
+                .traffic_error
+                .get_or_insert_with(|| reason.to_string());
+            None
+        }
     }
 }
 
@@ -850,7 +895,7 @@ pub(super) async fn stats_query_v1(
     let scope = parse_scope(&scope, g.svc.instance_id())?;
     let (catalog, access) = caller_view(ctx, &g).await?;
     let mut query = scope.query(&g.org_id, from_ms, to_ms);
-    let Ok(answer) = cluster_answer(&g, &ctx.state.db, query.clone(), Vec::new()).await else {
+    let Ok(mut answer) = cluster_answer(&g, &ctx.state.db, query.clone(), Vec::new()).await else {
         return Ok(BusPayload::StatsQueryResponse {
             answer: unknown_membership(&access, (from_ms, to_ms)),
         });
@@ -860,9 +905,8 @@ pub(super) async fn stats_query_v1(
         let rows: Vec<&TrafficRow> = visible_rows(&answer, &catalog, &access).collect();
         query.series_keys = top_series(&rows);
         if !query.series_keys.is_empty() {
-            series_answer = cluster_answer(&g, &ctx.state.db, query, Vec::new())
-                .await
-                .ok();
+            let second = cluster_answer(&g, &ctx.state.db, query, Vec::new()).await;
+            series_answer = second_round(&mut answer, second);
         }
     }
     let labels = labels_of(ctx, &answer);
@@ -1212,6 +1256,36 @@ struct LiveAnswer {
     answer: Option<ClusterAnswer>,
 }
 
+/// The most different live questions (window and scope) one hub answers in a
+/// round: each is a question to every node of the instance, so they are not
+/// left to the number of open screens. A watcher asking one more is refused.
+const MAX_LIVE_QUESTIONS: usize = 8;
+/// How many of the live questions of a round are asked at the same time.
+const LIVE_CONCURRENCY: usize = 4;
+
+fn too_many_live() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::RateLimited,
+        format!(
+            "bus.stats_too_many_live: at most {MAX_LIVE_QUESTIONS} different live questions are watched at a time"
+        ),
+    )
+}
+
+fn instance_gone() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::NotAvailable,
+        "bus.stats_instance_gone: the instance is no longer running on this node",
+    )
+}
+
+fn membership_revoked() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        "bus.stats_membership_revoked: the caller is no longer a member of the organization",
+    )
+}
+
 #[derive(Default)]
 struct Watchers {
     next_id: u64,
@@ -1220,11 +1294,58 @@ struct Watchers {
     series: HashMap<u64, (BusStatsLiveWire, Vec<SeriesKey>)>,
 }
 
+impl Watchers {
+    /// Whether one more watcher wanting `wanted` fits: a live question nobody
+    /// asks yet is one more question of every round.
+    fn admits(&self, wanted: &Wanted) -> bool {
+        let Some(question) = &wanted.live else {
+            return true;
+        };
+        let mut distinct: HashSet<&BusStatsLiveWire> = self
+            .wanted
+            .values()
+            .filter_map(|w| w.live.as_ref())
+            .collect();
+        distinct.insert(question);
+        distinct.len() <= MAX_LIVE_QUESTIONS
+    }
+}
+
 /// The one producer of an (organization, instance) while somebody watches it.
 struct Hub {
     watchers: parking_lot::Mutex<Watchers>,
     frames: watch::Sender<Option<Arc<Frame>>>,
     changed: Notify,
+    /// Cancelled when the last watcher leaves: a round under way stops there.
+    deserted: CancellationToken,
+    /// Cancelled when the hub ends on its own (the instance stopped): the
+    /// stream of every watcher ends with it.
+    ended: CancellationToken,
+}
+
+impl Hub {
+    fn new() -> Self {
+        Self {
+            watchers: Default::default(),
+            frames: watch::Sender::new(None),
+            changed: Notify::new(),
+            deserted: CancellationToken::new(),
+            ended: CancellationToken::new(),
+        }
+    }
+
+    /// Ends the hub for every watcher; a later watcher starts a new one.
+    fn end(self: &Arc<Self>, key: &HubKey) {
+        let mut registry = hubs().lock();
+        if registry
+            .get(key)
+            .is_some_and(|held| Arc::ptr_eq(held, self))
+        {
+            registry.remove(key);
+        }
+        drop(registry);
+        self.ended.cancel();
+    }
 }
 
 type HubKey = (String, String);
@@ -1251,12 +1372,14 @@ impl Drop for Seat {
             watchers.series.remove(&self.id);
             watchers.wanted.is_empty()
         };
-        if empty
-            && registry
+        if empty {
+            if registry
                 .get(&self.key)
                 .is_some_and(|held| Arc::ptr_eq(held, &self.hub))
-        {
-            registry.remove(&self.key);
+            {
+                registry.remove(&self.key);
+            }
+            self.hub.deserted.cancel();
         }
         drop(registry);
         self.hub.changed.notify_one();
@@ -1265,18 +1388,24 @@ impl Drop for Seat {
 
 /// Takes a place in the hub of `g`'s organization and instance, starting it
 /// when this is the first watcher.
-fn join(db: &DbPool, ctx: &HandlerContext, g: &Gate, wanted: Wanted) -> Seat {
+fn join(
+    db: &DbPool,
+    ctx: &HandlerContext,
+    g: &Gate,
+    wanted: Wanted,
+) -> Result<Seat, ProtocolError> {
     let key = (g.org_id.clone(), g.svc.instance_id().to_string());
     let mut registry = hubs().lock();
+    if let Some(hub) = registry.get(&key) {
+        if !hub.watchers.lock().admits(&wanted) {
+            return Err(too_many_live());
+        }
+    }
     let mut started = None;
     let hub = registry
         .entry(key.clone())
         .or_insert_with(|| {
-            let hub = Arc::new(Hub {
-                watchers: Default::default(),
-                frames: watch::Sender::new(None),
-                changed: Notify::new(),
-            });
+            let hub = Arc::new(Hub::new());
             started = Some(hub.clone());
             hub
         })
@@ -1291,11 +1420,17 @@ fn join(db: &DbPool, ctx: &HandlerContext, g: &Gate, wanted: Wanted) -> Seat {
     drop(registry);
     match started {
         Some(hub) => {
-            tokio::spawn(run_hub(hub, ctx.clone(), db.clone(), g.clone()));
+            tokio::spawn(run_hub(
+                hub,
+                key.clone(),
+                ctx.clone(),
+                db.clone(),
+                g.clone(),
+            ));
         }
         None => hub.changed.notify_one(),
     }
-    Seat { key, hub, id }
+    Ok(Seat { key, hub, id })
 }
 
 /// How many watchers the hub of an (organization, instance) has; 0 with no hub.
@@ -1379,7 +1514,9 @@ async fn cluster_rates(
         for rate in answer.rates {
             rates.insert(rate.topic, (rate.records_per_s, rate.bytes_per_s));
         }
-        missing = answer.nodes_missing;
+        // A node that gave the rates of one chunk and not of another is missing
+        // from the whole overview.
+        add_missing(&mut missing, answer.nodes_missing);
     }
     (Some(rates), missing)
 }
@@ -1399,41 +1536,55 @@ async fn round(
         Ok((catalog, overview))
     })
     .await?;
-    let mut rates_missing = Vec::new();
-    let overview = match overview {
-        Some(mut overview) => {
-            let topics: Vec<String> = overview.topics.iter().map(|t| t.name.clone()).collect();
-            (overview.rates, rates_missing) = cluster_rates(g, db, &topics).await;
-            Some(Arc::new(overview))
-        }
-        None => None,
-    };
     let at_ms = bus::now_ms();
-    let mut live = HashMap::new();
+    // The rates of the overview and the live questions are asked together, a
+    // few at a time: a node that does not answer delays the round once, not
+    // once per question.
+    let rates = async move {
+        match overview {
+            Some(mut overview) => {
+                let topics: Vec<String> = overview.topics.iter().map(|t| t.name.clone()).collect();
+                let (rates, missing) = cluster_rates(g, db, &topics).await;
+                overview.rates = rates;
+                (Some(Arc::new(overview)), missing)
+            }
+            None => (None, Vec::new()),
+        }
+    };
+    // Owned pairs: a stream over borrowed ones is not `Send` for every
+    // lifetime, which the spawned hub needs.
+    let asked: Vec<_> = demand
+        .live
+        .iter()
+        .map(|(question, picked)| (question.clone(), picked.clone()))
+        .collect();
+    let questions = futures::stream::iter(asked)
+        .map(|(question, picked)| async move {
+            // Validated when the watcher joined.
+            let scope = parse_scope(&question.scope, g.svc.instance_id()).ok()?;
+            let range = (at_ms - question.window_ms, at_ms);
+            let mut query = scope.query(&g.org_id, range.0, range.1);
+            if scope.wants_top_series() {
+                query.series_keys = picked;
+            }
+            let answer = cluster_answer(g, db, query, Vec::new()).await.ok();
+            Some((
+                question,
+                Arc::new(LiveAnswer {
+                    scope,
+                    range,
+                    answer,
+                }),
+            ))
+        })
+        .buffer_unordered(LIVE_CONCURRENCY)
+        .filter_map(futures::future::ready)
+        .collect::<HashMap<_, _>>();
+    let ((overview, rates_missing), live) = tokio::join!(rates, questions);
     let mut ids: HashSet<String> = rates_missing.iter().map(|m| m.node_id.clone()).collect();
-    for (question, picked) in &demand.live {
-        // Validated when the watcher joined.
-        let Ok(scope) = parse_scope(&question.scope, g.svc.instance_id()) else {
-            continue;
-        };
-        let range = (at_ms - question.window_ms, at_ms);
-        let mut query = scope.query(&g.org_id, range.0, range.1);
-        if scope.wants_top_series() {
-            query.series_keys = picked.clone();
-        }
-        let answer = cluster_answer(g, db, query, Vec::new()).await.ok();
-        if let Some(answer) = &answer {
-            ids.extend(answer.nodes_answered.iter().cloned());
-            ids.extend(answer.nodes_missing.iter().map(|m| m.node_id.clone()));
-        }
-        live.insert(
-            question.clone(),
-            Arc::new(LiveAnswer {
-                scope,
-                range,
-                answer,
-            }),
-        );
+    for answer in live.values().filter_map(|l| l.answer.as_ref()) {
+        ids.extend(answer.nodes_answered.iter().cloned());
+        ids.extend(answer.nodes_missing.iter().map(|m| m.node_id.clone()));
     }
     let ids: Vec<String> = ids.into_iter().filter(|id| !id.is_empty()).collect();
     Ok(Frame {
@@ -1450,23 +1601,65 @@ async fn round(
 /// The shortest time between two rounds, also when a new watcher wakes the hub.
 const MIN_GAP: Duration = Duration::from_millis(MIN_INTERVAL_MS as u64);
 
-/// Produces a round per interval until the last watcher leaves. `g` and `ctx`
-/// are the first watcher's: they only name the organization and the instance
-/// here, what a watcher may see is decided in its own task.
-async fn run_hub(hub: Arc<Hub>, ctx: HandlerContext, db: DbPool, g: Gate) {
+/// How long the hub waits for its instance to come back (a restart) before it
+/// ends the stream of every watcher.
+#[cfg(not(test))]
+const INSTANCE_GRACE: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const INSTANCE_GRACE: Duration = Duration::from_secs(2);
+
+/// The running engine of `id`, for the hub of `key`.
+fn running(key: &HubKey, id: &bus::instance::BusInstanceId) -> Option<Arc<bus::BusService>> {
+    #[cfg(test)]
+    if pretend_gone().lock().contains(key) {
+        return None;
+    }
+    #[cfg(not(test))]
+    let _ = key;
+    bus::instance(id)
+}
+
+/// Hubs a test says have lost their instance, while the engine stays for the
+/// other tests.
+#[cfg(test)]
+pub(super) fn pretend_gone() -> &'static parking_lot::Mutex<HashSet<(String, String)>> {
+    static GONE: OnceLock<parking_lot::Mutex<HashSet<HubKey>>> = OnceLock::new();
+    GONE.get_or_init(Default::default)
+}
+
+/// Produces a round per interval until the last watcher leaves, or until the
+/// instance has been gone for [`INSTANCE_GRACE`]. `g` and `ctx` are the first
+/// watcher's: they only name the organization and the instance here, what a
+/// watcher may see is decided in its own task.
+async fn run_hub(hub: Arc<Hub>, key: HubKey, ctx: HandlerContext, db: DbPool, g: Gate) {
+    let mut gone_since: Option<tokio::time::Instant> = None;
     while let Some(demand) = hub.demand() {
         let started = tokio::time::Instant::now();
         let mut g = g.clone();
         // The instance may have been restarted since the hub began.
-        match bus::instance(&g.instance) {
-            Some(svc) => g.svc = svc,
+        match running(&key, &g.instance) {
+            Some(svc) => {
+                gone_since = None;
+                g.svc = svc;
+            }
             None => {
-                // Watchers notice it at their own permission check.
-                tokio::time::sleep(demand.interval).await;
+                if started - *gone_since.get_or_insert(started) >= INSTANCE_GRACE {
+                    hub.end(&key);
+                    return;
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(MIN_GAP) => {}
+                    _ = hub.deserted.cancelled() => return,
+                }
                 continue;
             }
         }
-        match round(&ctx, &db, &g, &demand).await {
+        let outcome = tokio::select! {
+            outcome = round(&ctx, &db, &g, &demand) => outcome,
+            // Nobody is left to read what the rest of the round would find.
+            _ = hub.deserted.cancelled() => return,
+        };
+        match outcome {
             Ok(frame) => {
                 hub.frames.send_replace(Some(Arc::new(frame)));
             }
@@ -1552,8 +1745,36 @@ fn event_for(
     (event, picked)
 }
 
+/// Rounds that come this much early still count as a whole interval of a
+/// watcher (rounds drift by a few milliseconds each).
+const PACE_SLACK_MS: i64 = 250;
+
+/// Whether a watcher of `interval_ms` that last got the round of `last_at_ms`
+/// gets the round of `at_ms`: the hub runs at the shortest interval its
+/// watchers ask for, each watcher gets its own.
+fn due(last_at_ms: Option<i64>, at_ms: i64, interval_ms: u32) -> bool {
+    last_at_ms.is_none_or(|last| at_ms - last >= i64::from(interval_ms) - PACE_SLACK_MS)
+}
+
+/// Whether the caller holds the org Admin role NOW: a stream outlives the
+/// request that opened it, so the role is read again, not taken from the
+/// connection's snapshot. `Err` when the caller is no member any more.
+/// Blocking.
+fn org_admin_now(ctx: &HandlerContext) -> Result<bool, ProtocolError> {
+    let org = ctx.org_context.as_ref().ok_or_else(|| {
+        ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
+    })?;
+    use crate::services::rbac::OrgContextError;
+    match crate::services::rbac::resolve_org_context(&ctx.state.db, &org.user_id, Some(&org.org_id))
+    {
+        Ok(fresh) => Ok(fresh.has("org.admin")),
+        Err(OrgContextError::Db(e)) => Err(db_err("org_membership", anyhow::anyhow!(e))),
+        Err(_) => Err(membership_revoked()),
+    }
+}
+
 /// Sends one watcher its events until the connection goes, the stream is
-/// cancelled or the caller loses the right to read the instance.
+/// cancelled, the instance stops or the caller loses the right to read it.
 async fn serve(
     ctx: HandlerContext,
     instance_id: String,
@@ -1563,14 +1784,18 @@ async fn serve(
     let check_ctx = ctx.clone();
     let check_id = instance_id.clone();
     let g = run_blocking(move || gate_read(&check_ctx, &check_id)).await?;
-    let seat = join(&ctx.state.db, &ctx, &g, wanted.clone());
+    let seat = join(&ctx.state.db, &ctx, &g, wanted.clone())?;
     let mut frames = seat.hub.frames.subscribe();
     let mut seq = 0u64;
+    let mut last_at_ms = None;
     loop {
         tokio::select! {
-            // The writer drops the receiver when the client cancels the stream
-            // or goes away.
+            // The writer drops the receiver when the client goes away.
             _ = sub.tx.closed() => return Ok(()),
+            // A cancel ends the stream even when its notice did not fit into a
+            // full channel.
+            _ = sub.cancelled.cancelled() => return Ok(()),
+            _ = seat.hub.ended.cancelled() => return Err(instance_gone()),
             changed = frames.changed() => {
                 if changed.is_err() {
                     return Ok(());
@@ -1589,19 +1814,19 @@ async fn serve(
         {
             continue;
         }
+        if !due(last_at_ms, frame.at_ms, wanted.interval_ms) {
+            continue;
+        }
+        last_at_ms = Some(frame.at_ms);
         seq += 1;
         let (event_ctx, event_id, event_wanted) =
             (ctx.clone(), instance_id.clone(), wanted.clone());
         let (event, picked) = run_blocking(move || {
-            // Asked again every time: a right taken away ends the stream.
+            // Asked again every time: a right or a role taken away ends the
+            // stream or what it shows.
             let g = gate_read(&event_ctx, &event_id)?;
-            Ok(event_for(
-                &g,
-                is_org_admin(&event_ctx),
-                &event_wanted,
-                &frame,
-                seq,
-            ))
+            let org_admin = org_admin_now(&event_ctx)?;
+            Ok(event_for(&g, org_admin, &event_wanted, &frame, seq))
         })
         .await?;
         if let Some(question) = &wanted.live {
@@ -1695,5 +1920,325 @@ inventory::submit! {
         variant_name: "BusStatsSubscribeRequest",
         required_auth: SessionAuthKind::UserSession,
         handler_fn: bus_stats_subscribe_handler,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metrics::traffic::recorder::{CellSample, StatsKey};
+    use crate::metrics::traffic::store::{StatsStore, FILE_NAME};
+    use crate::metrics::traffic::{subject, TrafficResult, TrafficSource};
+
+    const MINUTE_MS: i64 = 60_000;
+    const HOUR_MS: i64 = 3_600_000;
+
+    fn catalog(instance_id: &str, topics: &[&str], flows: &[(&str, &[(&str, &str)])]) -> Catalog {
+        Catalog {
+            instance_id: instance_id.to_string(),
+            topics: topics.iter().map(|t| t.to_string()).collect(),
+            flows: flows
+                .iter()
+                .map(|(id, refs)| {
+                    let info = FlowInfo {
+                        name: id.to_string(),
+                        steps: HashMap::new(),
+                        refs: refs
+                            .iter()
+                            .map(|(instance, topic)| (instance.to_string(), topic.to_string()))
+                            .collect(),
+                    };
+                    (id.to_string(), info)
+                })
+                .collect(),
+            bridges: HashMap::from([(
+                "bridge-1".to_string(),
+                BridgeInfo {
+                    name: "bridge".to_string(),
+                },
+            )]),
+        }
+    }
+
+    /// What `Access::of` builds for a caller who may read `readable`.
+    fn access(catalog: &Catalog, readable: &[&str], org_admin: bool) -> Access {
+        let readable: HashSet<String> = readable.iter().map(|t| t.to_string()).collect();
+        let existing: HashSet<String> = catalog.topics.iter().cloned().collect();
+        Access {
+            all_visible: readable.len() == existing.len(),
+            topics_visible: readable.len() as u32,
+            topics_total: existing.len() as u32,
+            readable,
+            existing,
+            org_admin,
+        }
+    }
+
+    fn parts(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|p| p.to_string()).collect()
+    }
+
+    /// Flows belong to the organization and name topics of instances: on an
+    /// instance with no topic in the organization (so the caller "reads every
+    /// topic" of it) a flow of another instance stays hidden, and a flow with
+    /// no bus node is shown to an org admin only.
+    #[test]
+    fn a_flow_is_shown_only_for_readable_topics_of_this_instance() {
+        let flows: &[(&str, &[(&str, &str)])] = &[
+            ("of-b", &[("inst-b", "orders")]),
+            ("mixed", &[("inst-b", "orders"), ("inst-b", "secret")]),
+            ("no-bus", &[]),
+        ];
+        let shown = |catalog: &Catalog, access: &Access| -> Vec<&str> {
+            ["of-b", "mixed", "no-bus", "unknown", OTHER_SUBJECT]
+                .into_iter()
+                .filter(|id| {
+                    let flow = access.row(catalog, TrafficKind::Flow, &parts(&[*id, "manual"]));
+                    let step = access.row(catalog, TrafficKind::Step, &parts(&[*id, "n1"]));
+                    assert_eq!(flow, step, "{id}");
+                    flow
+                })
+                .collect()
+        };
+
+        let a = catalog("inst-a", &[], flows);
+        assert!(shown(&a, &access(&a, &[], false)).is_empty());
+        assert_eq!(
+            shown(&a, &access(&a, &[], true)),
+            ["no-bus", "unknown", OTHER_SUBJECT]
+        );
+
+        let b = catalog("inst-b", &["orders", "secret"], flows);
+        assert_eq!(shown(&b, &access(&b, &["orders"], false)), ["of-b"]);
+        assert_eq!(shown(&b, &access(&b, &["orders"], true)), ["of-b"]);
+        assert_eq!(
+            shown(&b, &access(&b, &["orders", "secret"], false)),
+            ["of-b", "mixed"]
+        );
+        assert_eq!(
+            shown(&b, &access(&b, &["orders", "secret"], true)),
+            ["of-b", "mixed", "no-bus", "unknown", OTHER_SUBJECT]
+        );
+    }
+
+    fn sample(calls: u64) -> CellSample {
+        CellSample {
+            calls,
+            records: calls,
+            errors: 0,
+            bytes: calls * 10,
+            size_max: 0,
+            dur_sum_us: 0,
+            dur_max_us: 0,
+            size_hist: Default::default(),
+            dur_hist: Default::default(),
+        }
+    }
+
+    /// A route moved from a secret topic to a public one within one minute:
+    /// the traffic of each topic stays a row of its own, also in the hour it
+    /// is folded into, and a reader of the public topic sees only its part.
+    /// A row counted before the topic was part of the key is shown only to an
+    /// org admin who reads every topic.
+    #[test]
+    fn bridge_traffic_is_shown_by_the_topic_it_was_counted_on() {
+        const ORG: &str = "org-stats";
+        let dir = tempfile::tempdir().unwrap();
+        let store = StatsStore::new(dir.path().join(FILE_NAME), "node-1".to_string());
+        let hour = 1_700_000_000_000 / HOUR_MS * HOUR_MS;
+        let minute = hour + 5 * MINUTE_MS;
+        let key = |route: &[&str]| StatsKey {
+            kind: TrafficKind::BridgeOut,
+            org_id: ORG.to_string(),
+            instance_id: "inst".to_string(),
+            subject: subject(route),
+        };
+        store
+            .dump(
+                &[
+                    (key(&["bridge-1", "route-1", "secret"]), sample(3)),
+                    (key(&["bridge-1", "route-1", "public"]), sample(2)),
+                    (key(&["bridge-1", "route-1"]), sample(7)),
+                ],
+                minute,
+            )
+            .unwrap();
+        let catalog = catalog("inst", &["public", "secret"], &[]);
+        let shown = |result: &TrafficResult, access: &Access| -> Vec<(Vec<String>, u64)> {
+            let mut rows: Vec<_> = result
+                .rows
+                .iter()
+                .filter(|row| access.row(&catalog, row.kind, &row.subject))
+                .map(|row| (row.subject.clone(), row.totals.calls))
+                .collect();
+            rows.sort();
+            rows
+        };
+        let query = |from_ms: i64, to_ms: i64, source: TrafficSource| TrafficQuery {
+            org_id: ORG.to_string(),
+            filter: TrafficFilter {
+                kinds: vec![TrafficKind::BridgeOut],
+                instance_id: Some("inst".to_string()),
+                ..Default::default()
+            },
+            from_ms,
+            to_ms,
+            resolution_ms: None,
+            per_node: false,
+            series_keys: Vec::new(),
+            source: Some(source),
+        };
+        let reader = access(&catalog, &["public"], false);
+        let reads_all = access(&catalog, &["public", "secret"], false);
+        let admin = access(&catalog, &["public", "secret"], true);
+        let public = (parts(&["bridge-1", "route-1", "public"]), 2);
+        let secret = (parts(&["bridge-1", "route-1", "secret"]), 3);
+        let old = (parts(&["bridge-1", "route-1"]), 7);
+
+        let minutes = store
+            .query_at(
+                &query(minute, minute + MINUTE_MS, TrafficSource::Minutes),
+                minute + 2 * MINUTE_MS,
+                &[],
+            )
+            .unwrap();
+        assert_eq!(shown(&minutes, &reader), [public.clone()]);
+        assert_eq!(
+            shown(&minutes, &reads_all),
+            [public.clone(), secret.clone()]
+        );
+        assert_eq!(
+            shown(&minutes, &admin),
+            [old.clone(), public.clone(), secret.clone()]
+        );
+
+        let later = hour + HOUR_MS + MINUTE_MS;
+        assert!(store.maintain(later).unwrap().hours_rolled > 0);
+        let hours = store
+            .query_at(
+                &query(hour, hour + HOUR_MS, TrafficSource::Hours),
+                later,
+                &[],
+            )
+            .unwrap();
+        assert_eq!(hours.source, TrafficSource::Hours);
+        assert_eq!(shown(&hours, &reader), [public.clone()]);
+        assert_eq!(shown(&hours, &admin), [old, public, secret]);
+    }
+
+    fn wanted(live: Option<BusStatsLiveWire>) -> Wanted {
+        Wanted {
+            interval_ms: 1_000,
+            overview: true,
+            live,
+        }
+    }
+
+    fn question(window_ms: i64) -> BusStatsLiveWire {
+        BusStatsLiveWire {
+            scope: BusStatsScopeWire::default(),
+            window_ms,
+        }
+    }
+
+    /// Each distinct live question is a question to every node per round:
+    /// the hub answers a bounded number of them, while one more watcher of a
+    /// question already asked, or of the overview only, costs nothing.
+    #[test]
+    fn a_hub_answers_a_bounded_number_of_live_questions() {
+        let mut watchers = Watchers::default();
+        for n in 0..MAX_LIVE_QUESTIONS {
+            let one = wanted(Some(question(MIN_WINDOW_MS + n as i64)));
+            assert!(watchers.admits(&one));
+            watchers.wanted.insert(n as u64, one);
+        }
+        assert!(!watchers.admits(&wanted(Some(question(MAX_WINDOW_MS)))));
+        assert!(watchers.admits(&wanted(Some(question(MIN_WINDOW_MS)))));
+        assert!(watchers.admits(&wanted(None)));
+    }
+
+    /// The hub runs at the shortest interval of its watchers, a little late
+    /// each round; a slower watcher still gets one event per its own interval.
+    #[test]
+    fn every_watcher_gets_the_rounds_of_its_own_interval() {
+        let rounds: Vec<i64> = (0..12).map(|n| n * 1_007).collect();
+        let delivered = |interval_ms: u32| -> Vec<i64> {
+            let mut last = None;
+            rounds
+                .iter()
+                .copied()
+                .filter(|at| {
+                    let send = due(last, *at, interval_ms);
+                    if send {
+                        last = Some(*at);
+                    }
+                    send
+                })
+                .collect()
+        };
+        assert_eq!(delivered(1_000), rounds);
+        assert_eq!(delivered(5_000), [0, 5_035, 10_070]);
+        assert!(due(Some(0), 4_800, 5_000), "a round a little early counts");
+        assert!(!due(Some(0), 4_700, 5_000));
+    }
+
+    /// When the last watcher leaves, the hub leaves the registry and the round
+    /// under way is told to stop.
+    #[test]
+    fn the_last_watcher_leaving_stops_the_hub() {
+        let key = (format!("org-{}", uuid::Uuid::new_v4()), "inst".to_string());
+        let hub = Arc::new(Hub::new());
+        hubs().lock().insert(key.clone(), hub.clone());
+        let seat = |id: u64| {
+            hub.watchers.lock().wanted.insert(id, wanted(None));
+            Seat {
+                key: key.clone(),
+                hub: hub.clone(),
+                id,
+            }
+        };
+        let (first, second) = (seat(1), seat(2));
+        drop(first);
+        assert!(!hub.deserted.is_cancelled());
+        assert!(hubs().lock().contains_key(&key));
+        drop(second);
+        assert!(hub.deserted.is_cancelled());
+        assert!(!hubs().lock().contains_key(&key));
+    }
+
+    fn cluster(answered: &[&str], missing: &[&str]) -> ClusterAnswer {
+        ClusterAnswer {
+            traffic: None,
+            traffic_error: None,
+            history: HistorySource::Nodes,
+            nodes_answered: parts(answered),
+            nodes_missing: missing
+                .iter()
+                .map(|node| NodeMissing {
+                    node_id: node.to_string(),
+                    reason: "no_answer".to_string(),
+                })
+                .collect(),
+            rates: Vec::new(),
+            bridges: Vec::new(),
+            ship: Vec::new(),
+        }
+    }
+
+    /// The series of a query are a second question: a node that does not
+    /// answer it is missing from the whole answer, and a second question that
+    /// cannot be asked makes the answer incomplete.
+    #[test]
+    fn a_node_missing_from_the_second_question_is_missing_from_the_answer() {
+        let mut first = cluster(&["a", "b", "c"], &[]);
+        assert!(second_round(&mut first, Ok(cluster(&["a", "c"], &["b"]))).is_some());
+        assert_eq!(first.nodes_answered, ["a", "c"]);
+        assert_eq!(first.nodes_missing, cluster(&[], &["b"]).nodes_missing);
+
+        let mut first = cluster(&["a"], &[]);
+        assert!(second_round(&mut first, Err("membership_unknown")).is_none());
+        assert_eq!(first.nodes_missing.len(), 1);
+        assert_eq!(first.nodes_missing[0].reason, "membership_unknown");
+        assert_eq!(first.traffic_error.as_deref(), Some("membership_unknown"));
     }
 }

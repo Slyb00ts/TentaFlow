@@ -64,8 +64,9 @@ use crate::crypto::SettingsCipher;
 use crate::db::repository::bus_bridges::DbBusBridge;
 use crate::db::DbPool;
 
+use super::cluster::{bounds_for, HistoryRead};
 use super::pg::{self, PgHistory, PgTarget};
-use super::query::{HistoryBounds, HOUR_MS, MINUTE_MS};
+use super::query::{HistoryBounds, Retention, HOUR_MS, MINUTE_MS};
 use super::settings::{PgBridgeRef, StatsStorage, TrafficSettings};
 use super::status::{AlarmSource, ShipStatus};
 use super::store::{now_ms, ShipTable, StatsStore};
@@ -177,7 +178,7 @@ impl TargetSource for BridgeSource {
                 .map_err(|_| {
                     ShipError::local("pg_secret_unreadable", "the secrets cannot be read")
                 })?;
-        let env = crate::services::environment::get_node_environment(&self.pool);
+        let env = node_environment(&self.pool)?;
         Ok(format!(
             "{}:{}:{secrets}:{}:{}:{}",
             row.generation,
@@ -190,14 +191,13 @@ impl TargetSource for BridgeSource {
 
     async fn resolve(&self, settings: &TrafficSettings) -> Result<Arc<PgTarget>, ShipError> {
         let r = Self::reference(settings)?.clone();
-        let env = crate::services::environment::get_node_environment(&self.pool);
         let (pool, cipher) = (self.pool.clone(), self.cipher.clone());
-        let read =
-            tokio::task::spawn_blocking(move || read_bridge(&pool, cipher.as_deref(), &r, env))
-                .await
-                .map_err(|_| {
-                    ShipError::local("pg_bridge_unusable", "reading the bridge failed")
-                })??;
+        let (read, env) = tokio::task::spawn_blocking(move || {
+            let env = node_environment(&pool)?;
+            read_bridge(&pool, cipher.as_deref(), &r, env).map(|read| (read, env))
+        })
+        .await
+        .map_err(|_| ShipError::local("pg_bridge_unusable", "reading the bridge failed"))??;
         let Bridge {
             config,
             journal,
@@ -252,6 +252,18 @@ impl TargetSource for BridgeSource {
             managed: pg_settings.managed,
         }))
     }
+}
+
+/// The node's environment, read from the database: blocking. A setting that
+/// cannot be read is an error, not `prod`: the connection would be checked
+/// against an environment nobody chose.
+fn node_environment(pool: &DbPool) -> Result<NodeEnvironment, ShipError> {
+    crate::services::environment::try_node_environment(pool).map_err(|_| {
+        ShipError::local(
+            "environment_unreadable",
+            "the environment of the node cannot be read",
+        )
+    })
 }
 
 struct Bridge {
@@ -429,20 +441,23 @@ impl super::cluster::History for SharedHistory {
     async fn query(
         &self,
         query: &super::query::TrafficQuery,
-        minute_retention_hours: u32,
+        retention: Retention,
         now_ms: i64,
         bounds: &BTreeMap<String, HistoryBounds>,
-    ) -> Result<super::query::TrafficResult, String> {
+    ) -> Result<HistoryRead, String> {
         let history = match tokio::time::timeout(HISTORY_CONNECT_TIMEOUT, self.connected()).await {
             Ok(Ok(history)) => history,
             Ok(Err(e)) => return Err(self.give_up(e.code)),
             Err(_) => return Err(self.give_up("timeout".to_string())),
         };
-        let answer = history.query(query, minute_retention_hours, now_ms, bounds);
+        // The bounds of a node hold for the database its marks were made for;
+        // this is the one actually read.
+        let (bounds, foreign) = bounds_for(&history.target().identity(), bounds);
+        let answer = history.query(query, retention, now_ms, &bounds);
         match tokio::time::timeout(HISTORY_QUERY_TIMEOUT, answer).await {
             Ok(Ok(result)) => {
                 *self.failed.lock() = None;
-                Ok(result)
+                Ok(HistoryRead { result, foreign })
             }
             Ok(Err(e)) => Err(self.give_up(e.code)),
             // The database answers, the question takes too long: another thing
@@ -554,9 +569,7 @@ impl Shipper {
                 let store = self.store.clone();
                 let through = batch.through_ms;
                 let tried = file(move || store.note_ship_attempt(table, through)).await?;
-                let first_time = tried.is_some_and(|tried| {
-                    batch.rows.first().is_some_and(|row| row.bucket_ms > tried)
-                });
+                let first_time = sent_first_time(tried, &batch);
                 let shipped = match history.ship(&batch).await {
                     Ok(shipped) => shipped,
                     Err(e) => {
@@ -723,6 +736,18 @@ impl Shipper {
     }
 }
 
+/// Whether no shipment of `batch` was tried before: then the database cannot
+/// hold its rows yet, and a row it already has is another node's (two nodes
+/// with one node id). `tried` is how far one was tried before; `None` for a
+/// file that never tried (a file bound to a database it may have written to
+/// before has a mark of the attempt, `StatsStore::bind_ship_target`).
+fn sent_first_time(tried: Option<i64>, batch: &super::store::ShipBatch) -> bool {
+    batch
+        .rows
+        .first()
+        .is_some_and(|row| tried.is_none_or(|tried| row.bucket_ms > tried))
+}
+
 /// A read or a write of the node's statistics file, off the async thread.
 async fn file<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -731,4 +756,76 @@ async fn file<T: Send + 'static>(
         .await
         .map_err(|_| ShipError::local("file_error", "the statistics file did not answer"))?
         .map_err(|_| ShipError::local("file_error", "the statistics file cannot be used"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::settings::PgBridgeRef;
+    use super::super::store::{ShipBatch, ShipRow};
+    use super::*;
+
+    fn batch(first_bucket_ms: i64) -> ShipBatch {
+        ShipBatch {
+            table: ShipTable::Minute,
+            rows: vec![ShipRow {
+                org_id: "org".to_string(),
+                instance_id: "inst".to_string(),
+                kind: "publish".to_string(),
+                subject: "t".to_string(),
+                node_id: "node-1".to_string(),
+                bucket_ms: first_bucket_ms,
+                calls: 1,
+                records: 1,
+                errors: 0,
+                bytes: 1,
+                size_max: 1,
+                dur_sum_us: 0,
+                dur_max_us: 0,
+                size_hist: Vec::new(),
+                dur_hist: Vec::new(),
+                hist_version: 1,
+            }],
+            through_ms: first_bucket_ms,
+        }
+    }
+
+    /// The first batch of a file that never tried a shipment is sent for the
+    /// first time: a row the database already has then raises the conflict
+    /// alarm. A batch tried before is not.
+    #[test]
+    fn the_first_batch_of_a_fresh_file_is_sent_for_the_first_time() {
+        assert!(sent_first_time(None, &batch(10 * MINUTE_MS)));
+        assert!(sent_first_time(Some(9 * MINUTE_MS), &batch(10 * MINUTE_MS)));
+        assert!(!sent_first_time(
+            Some(10 * MINUTE_MS),
+            &batch(10 * MINUTE_MS)
+        ));
+    }
+
+    /// An environment setting that cannot be read is an error of its own, not
+    /// `prod`, and it is read with the bridge, off the async thread.
+    #[tokio::test]
+    async fn a_node_environment_that_cannot_be_read_is_no_environment() {
+        let pool = crate::db::init(std::path::Path::new(":memory:")).expect("db");
+        pool.write()
+            .expect("db")
+            .execute_batch("DROP TABLE settings;")
+            .expect("drop settings");
+        let source = BridgeSource { pool, cipher: None };
+        let settings = TrafficSettings {
+            storage: StatsStorage::Postgres,
+            pg_bridge: Some(PgBridgeRef {
+                instance_id: "inst".to_string(),
+                org_id: "org".to_string(),
+                bridge_id: "bridge".to_string(),
+            }),
+            ..TrafficSettings::default()
+        };
+        let refused = source
+            .resolve(&settings)
+            .await
+            .err()
+            .expect("no environment");
+        assert_eq!(refused.code, "environment_unreadable");
+    }
 }

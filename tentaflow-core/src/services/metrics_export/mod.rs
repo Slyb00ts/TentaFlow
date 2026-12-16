@@ -79,18 +79,12 @@
 // relabeling (`host:port` of the target), and a metric shipping its own
 // `instance` label collides with that convention. See `collect_bus_metrics`
 // for how the per-instance rollups are built and `format_zabbix` for how the
-// label is rendered. OPERATIONAL IMPACT: the shipped `assets/zabbix-
-// template.xml` still declares one static `PROMETHEUS_PATTERN` dependent
-// item per bare metric name (no label filter) for backward compatibility -
-// with exactly zero or one instance running that keeps working exactly as
-// before (zero instances: item goes "not supported", no matching series,
-// instead of the old fabricated zero; one instance: single unambiguous
-// match). With two or more instances running, EVERY `tentaflow_bus_*`
-// dependent item in that template becomes ambiguous (multiple label
-// combinations match the same bare pattern) and Zabbix reports the item as
-// failing rather than picking one arbitrarily. Making the template itself
-// instance-aware (per-instance dependent items, which need Zabbix low-level
-// discovery keyed off the dynamic instance set) is not part of this change.
+// label is rendered. The shipped `assets/zabbix-template.xml` finds the
+// instances with a low-level discovery rule over the lines of
+// `tentaflow_bus_topic_count` (one per running instance, `{#BUS_INSTANCE}`
+// from the label) and declares every `tentaflow_bus_*` metric as an item
+// prototype `name[{#BUS_INSTANCE}]` whose `PROMETHEUS_PATTERN` reads only the
+// line of its instance (`name{bus_instance="{#BUS_INSTANCE}"}`).
 
 use crate::metrics::traffic::TrafficKind;
 use hyper::StatusCode;
@@ -1356,13 +1350,9 @@ mod tests {
     /// Every metric key `format_zabbix` can emit has a matching Zabbix item
     /// `<key>` in the shipped template (P3.4) - this is exactly the class of
     /// bug that shipped once already (P1.1): a template whose preprocessing
-    /// parameters silently matched nothing. The label suffix on a
-    /// `tentaflow_bus_*` sample (`{bus_instance="..."}`, plan-app-platform
-    /// §3.7) is stripped before comparison: the shipped template still
-    /// declares one static, label-less `PROMETHEUS_PATTERN` dependent item
-    /// per bus metric NAME (see the module header's operational-impact
-    /// note) - this test only guards the metric-name contract, not the
-    /// template's ability to disambiguate multiple running instances.
+    /// parameters silently matched nothing. A `tentaflow_bus_*` metric
+    /// (`{bus_instance="..."}`, plan-app-platform §3.7) is an item prototype
+    /// of the instance discovery, never a plain item.
     #[test]
     fn template_item_keys_match_format_zabbix_keys() {
         let all_present = ExportedMetrics {
@@ -1375,18 +1365,102 @@ mod tests {
             .map(|l| l.split(' ').next().unwrap().split('{').next().unwrap())
             .collect();
 
-        let template_keys = template_item_keys();
+        let template = template_parts();
+        assert!(
+            template
+                .items
+                .iter()
+                .all(|k| !k.starts_with("tentaflow_bus_")),
+            "a bus metric must be a prototype per instance"
+        );
         // The master (raw scrape) item's own key is not an exported metric.
-        let template_keys: std::collections::HashSet<&str> = template_keys
+        let template_keys: std::collections::HashSet<&str> = template
+            .items
             .iter()
             .map(String::as_str)
             .filter(|k| *k != "tentaflow_metrics_raw")
+            .chain(template.prototypes.iter().map(|(key, _)| {
+                key.strip_suffix("[{#BUS_INSTANCE}]")
+                    .expect("a prototype is keyed by its instance")
+            }))
             .collect();
 
         assert_eq!(
             emitted, template_keys,
             "format_zabbix keys and template dependent-item keys must match exactly"
         );
+    }
+
+    /// One scraped line: the metric name, its labels, the value.
+    fn sample(line: &str) -> (&str, std::collections::BTreeMap<&str, &str>, &str) {
+        let (key, value) = line.rsplit_once(' ').expect("key value");
+        let (name, labels) = key.split_once('{').unwrap_or((key, "}"));
+        let labels = labels
+            .strip_suffix('}')
+            .expect("closed labels")
+            .split(',')
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                let (k, v) = l.split_once('=').expect("label=value");
+                (k, v.trim_matches('"'))
+            })
+            .collect();
+        (name, labels, value)
+    }
+
+    /// TB-05 S4-fix W9: two bus instances with different figures are two sets
+    /// of items in Zabbix. The discovery finds both instances, and the item of
+    /// each instance reads exactly its own line.
+    #[test]
+    fn every_bus_instance_gets_its_own_items_from_the_template() {
+        let second = BusInstanceId::parse("tentabus-5e6f7a8b").expect("valid test instance id");
+        let rollup = |p95: u64| BusMetricsRollup {
+            publish_latency_p95_us: p95,
+            ..BusMetricsRollup::default()
+        };
+        let metrics = ExportedMetrics {
+            bus_instances: vec![
+                (sample_bus_instance_id(), rollup(1_200)),
+                (second.clone(), rollup(3_400)),
+            ],
+            ..zeroed_metrics()
+        };
+        let body = format_zabbix(&metrics);
+        let lines: Vec<_> = body.lines().map(sample).collect();
+        let template = template_parts();
+
+        assert_eq!(template.discovery_path, "$.labels.bus_instance");
+        let discovered: std::collections::BTreeSet<&str> = lines
+            .iter()
+            .filter(|(name, ..)| *name == template.discovery_pattern)
+            .map(|(_, labels, _)| labels["bus_instance"])
+            .collect();
+        let both = [sample_bus_instance_id().to_string(), second.to_string()];
+        assert_eq!(
+            discovered,
+            both.iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            "one discovered instance per running one"
+        );
+
+        for (instance, p95) in both.iter().zip(["1200", "3400"]) {
+            for (key, pattern) in &template.prototypes {
+                let line = format!("{} 0", pattern.replace("{#BUS_INSTANCE}", instance));
+                let (name, wanted, _) = sample(&line);
+                let found: Vec<&str> = lines
+                    .iter()
+                    .filter(|(n, labels, _)| {
+                        *n == name && wanted.iter().all(|(k, v)| labels.get(k) == Some(v))
+                    })
+                    .map(|(.., value)| *value)
+                    .collect();
+                assert_eq!(found.len(), 1, "{key} of {instance}: {found:?}");
+                if name == "tentaflow_bus_publish_latency_p95_us" {
+                    assert_eq!(found[0], p95, "{instance}");
+                }
+            }
+        }
     }
 
     fn zeroed_metrics() -> ExportedMetrics {
@@ -1439,32 +1513,70 @@ mod tests {
         }
     }
 
-    /// Extracts every `<key>...</key>` text value in the template (master +
-    /// dependent items alike - a set naturally collapses the master key's
-    /// repeated appearances inside each dependent item's `<master_item>`).
-    fn template_item_keys() -> std::collections::HashSet<String> {
+    /// What the template declares.
+    #[derive(Default)]
+    struct TemplateParts {
+        /// `<key>` of every plain item (the master item included).
+        items: std::collections::HashSet<String>,
+        /// `(key, PROMETHEUS_PATTERN)` of every item prototype.
+        prototypes: Vec<(String, String)>,
+        /// The `PROMETHEUS_TO_JSON` pattern of the discovery rule.
+        discovery_pattern: String,
+        /// The LLD path of `{#BUS_INSTANCE}`.
+        discovery_path: String,
+    }
+
+    fn template_parts() -> TemplateParts {
         use quick_xml::events::Event;
         use quick_xml::Reader;
 
         let xml = std::str::from_utf8(ZABBIX_TEMPLATE_XML).expect("template is utf8");
         let mut reader = Reader::from_str(xml);
         let mut buf = Vec::new();
-        let mut keys = std::collections::HashSet::new();
-        let mut in_key = false;
+        let mut path: Vec<String> = Vec::new();
+        let mut parts = TemplateParts::default();
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Eof) => break,
-                Ok(Event::Start(e)) if e.name().as_ref() == b"key" => in_key = true,
-                Ok(Event::End(e)) if e.name().as_ref() == b"key" => in_key = false,
-                Ok(Event::Text(t)) if in_key => {
-                    keys.insert(t.decode().expect("valid text").into_owned());
+                Ok(Event::Start(e)) => {
+                    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                    if name == "item_prototype" {
+                        parts.prototypes.push((String::new(), String::new()));
+                    }
+                    path.push(name);
+                }
+                Ok(Event::End(_)) => {
+                    path.pop();
+                }
+                Ok(Event::Text(t)) => {
+                    let text = t.decode().expect("valid text").into_owned();
+                    let at = path.join("/");
+                    let prototype = parts.prototypes.last_mut();
+                    if at.ends_with("/item/key") {
+                        parts.items.insert(text);
+                    } else if at.ends_with("/item_prototype/key") {
+                        prototype.expect("in a prototype").0 = text;
+                    } else if at
+                        .ends_with("/item_prototype/preprocessing/step/parameters/parameter")
+                    {
+                        let prototype = prototype.expect("in a prototype");
+                        if prototype.1.is_empty() {
+                            prototype.1 = text;
+                        }
+                    } else if at
+                        .ends_with("/discovery_rule/preprocessing/step/parameters/parameter")
+                    {
+                        parts.discovery_pattern = text;
+                    } else if at.ends_with("/lld_macro_path/path") {
+                        parts.discovery_path = text;
+                    }
                 }
                 Err(e) => panic!("template xml parse error: {e}"),
                 _ => {}
             }
             buf.clear();
         }
-        keys
+        parts
     }
 
     #[test]

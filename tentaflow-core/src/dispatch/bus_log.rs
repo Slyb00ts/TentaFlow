@@ -36,10 +36,21 @@
 // handler asking its peers) is recorded with `via=<that node>`, which comes
 // from the assertion the request arrived with: a client cannot leave a browse
 // without a row. A relayed request does not fan out again. A row carries the
-// filters, never the content and never the key.
+// filters, never the content and never the key. No page leaves a node whose
+// audit row was not written.
+//
+// Only a node of a build that keeps these rules is asked, or reached by an
+// explicit forward (`BUS_FEATURE_JOURNAL_BROWSE`), and what a peer answers is
+// checked against the topics THIS node lets the caller read before it is
+// merged: a peer whose rights differ is named as incomplete, never trimmed in
+// silence (a trimmed page would still show its cursor and its "more").
+//
+// A bridge of another environment than the node is refused before its secret,
+// its file or its database is touched: a dev node must never read prod data
+// because the configuration of a prod bridge reached it.
 // =============================================================================
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -59,6 +70,7 @@ use crate::bus::bridge::journal::browse::{
 use crate::bus::bridge::journal::{self, Backend, JournalSettings};
 use crate::bus::bridge::model::{BridgeConfig, BridgeKind, BridgeSecret, SECRET_NAMES};
 use crate::bus::bridge::store::{self, BridgeStoreError};
+use crate::bus::replication::frames::BUS_FEATURE_JOURNAL_BROWSE;
 use crate::bus::{self, BusCallContext};
 use crate::code_studio::remote_proxy;
 use crate::db::repository;
@@ -131,6 +143,40 @@ fn topic_denied(topic: &str) -> ProtocolError {
 }
 
 const NODE_TIMEOUT: &str = "bus.log_node_timeout";
+
+const RIGHTS_MISMATCH: &str = "bus.log_rights_mismatch";
+
+/// A peer answered rows of a topic this node does not let the caller read: its
+/// rights differ from ours (or its build predates the filter). Its page is not
+/// used at all.
+fn rights_mismatch() -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::NotAvailable,
+        format!("{RIGHTS_MISMATCH}: the node answered rows the caller may not read here"),
+    )
+}
+
+fn environment_mismatch(bridge: &str, node: &str) -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::PolicyDenied,
+        format!(
+            "bus.log_environment_mismatch: the journal is of the environment '{bridge}', this node of '{node}'"
+        ),
+    )
+}
+
+fn node_unsupported(node_id: &str) -> ProtocolError {
+    ProtocolError::new(
+        ProtocolErrorCode::NotAvailable,
+        format!(
+            "bus.log_node_unsupported: node '{node_id}' cannot browse the journal on behalf of another node"
+        ),
+    )
+}
+
+fn audit_failed() -> ProtocolError {
+    ProtocolError::internal("bus.log_audit_failed: the browse could not be audited")
+}
 
 fn browse_error(e: BrowseError) -> ProtocolError {
     if e.code == "secret_unavailable" {
@@ -495,12 +541,12 @@ async fn ask_file(
 // Peers
 // -----------------------------------------------------------------------------
 
-/// The other nodes of the instance, each with why it cannot be asked (the list
-/// the statistics of the cluster are asked from, `stats_cluster_query`; a node
-/// that is no member is not on it). `Err` when the membership cannot be read.
+/// The other nodes of the instance, each with why it cannot be asked (a node
+/// that is no member is not on the list, one whose build lacks the rules of
+/// this browser is `unsupported`). `Err` when the membership cannot be read.
 async fn peers(ctx: &HandlerContext, g: &Gate) -> Result<Vec<PeerTarget>, &'static str> {
     let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
-    tokio::task::spawn_blocking(move || svc.stats_peers(&db, &org))
+    tokio::task::spawn_blocking(move || svc.peers_supporting(&db, &org, BUS_FEATURE_JOURNAL_BROWSE))
         .await
         .map_err(|_| "membership_unknown")?
 }
@@ -566,6 +612,8 @@ fn node_wire(ctx: &HandlerContext, node_id: &str, reason: Option<&str>) -> BusLo
 fn missing_reason(e: &ProtocolError) -> &'static str {
     if e.message.starts_with(KEY_UNAVAILABLE) {
         "key_unavailable"
+    } else if e.message.starts_with(RIGHTS_MISMATCH) {
+        "rights_mismatch"
     } else if e.message.starts_with(NODE_TIMEOUT) {
         "no_answer"
     } else if e.message.starts_with("bus.log_") {
@@ -582,7 +630,68 @@ fn missing_reason(e: &ProtocolError) -> &'static str {
     }
 }
 
-async fn audit_browse(ctx: &HandlerContext, g: &Gate, params: &Params) {
+/// Whether every row of a page is one the caller may read here: of the
+/// instance asked, of a topic in `readable`.
+fn page_is_readable(rows: &[BusLogRowWire], instance_id: &str, readable: &HashSet<String>) -> bool {
+    rows.iter()
+        .all(|row| row.source_id == instance_id && readable.contains(&row.topic))
+}
+
+/// A page of a peer, refused whole when it holds a row the caller may not read
+/// here.
+fn vetted(
+    answer: Result<NodeAnswer, ProtocolError>,
+    instance_id: &str,
+    readable: &HashSet<String>,
+) -> Result<NodeAnswer, ProtocolError> {
+    let answer = answer?;
+    if page_is_readable(&answer.rows, instance_id, readable) {
+        Ok(answer)
+    } else {
+        Err(rights_mismatch())
+    }
+}
+
+/// An explicit forward of a journal browse (`Routing::Forward` of a client)
+/// goes only to a node whose build keeps the rules of this one: an older node
+/// would answer rows of every topic and leave no audit row. Called by
+/// `app_route::forward_to_node` for every forwarded body; anything that is not
+/// a browse passes.
+pub(crate) async fn check_forward_target(
+    node_id: &str,
+    body: &MessageBody,
+) -> Result<(), ProtocolError> {
+    let MessageBody::BusBody(BusEnvelope {
+        instance_id,
+        payload: BusPayload::LogQueryRequest { .. },
+    }) = body
+    else {
+        return Ok(());
+    };
+    let instance = bus::instance::BusInstanceId::parse(instance_id)
+        .map_err(|_| ProtocolError::bad_request("bus.log_invalid_query: instance"))?;
+    let Some(svc) = bus::instance(&instance) else {
+        return Err(node_unsupported(node_id));
+    };
+    let node = node_id.to_string();
+    let supported =
+        tokio::task::spawn_blocking(move || svc.node_supports(&node, BUS_FEATURE_JOURNAL_BROWSE))
+            .await
+            .unwrap_or(false);
+    if supported {
+        Ok(())
+    } else {
+        Err(node_unsupported(node_id))
+    }
+}
+
+/// The audit row of a browse; `Err` when it could not be written, and then no
+/// page is answered.
+async fn audit_browse(
+    ctx: &HandlerContext,
+    g: &Gate,
+    params: &Params,
+) -> Result<(), ProtocolError> {
     let via = match &ctx.origin {
         RequestOrigin::Forwarded { origin_node_id } => Some(origin_node_id.as_str()),
         RequestOrigin::Local => None,
@@ -593,8 +702,8 @@ async fn audit_browse(ctx: &HandlerContext, g: &Gate, params: &Params) {
         params.bridge_id.clone(),
         params.audit_details(via),
     );
-    let _ = run_blocking(move || {
-        let _ = repository::log_audit(
+    run_blocking(move || {
+        repository::log_audit(
             &ctx2.state.db,
             Some(&user),
             None,
@@ -603,10 +712,13 @@ async fn audit_browse(ctx: &HandlerContext, g: &Gate, params: &Params) {
             Some(&details),
             None,
             Some(&ctx2.state.local_node_id),
-        );
-        Ok(())
+        )
+        .map_err(|e| {
+            tracing::error!(error = %e, "tentabus journal browser: the browse could not be audited");
+            audit_failed()
+        })
     })
-    .await;
+    .await
 }
 
 pub(super) async fn log_query_v1(
@@ -634,14 +746,15 @@ pub(super) async fn log_query_at(
     let on_behalf = remote_proxy::current_remote_origin_id().is_some();
 
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), params.bridge_id.clone());
-    let config = run_blocking(move || {
+    let (config, environment) = run_blocking(move || {
         let row = store::get(&ctx2.state.db, g2.instance.as_str(), &g2.org_id, &id)
             .map_err(store_error)?
             .ok_or_else(|| ProtocolError::not_found("bus.bridge_not_found"))?;
-        BridgeConfig::from_row(&row).map_err(|e| {
+        let config = BridgeConfig::from_row(&row).map_err(|e| {
             tracing::warn!(bridge = %row.bridge_id, error = %e, "stored bridge configuration is unreadable");
             ProtocolError::internal("bus.bridge_corrupt")
-        })
+        })?;
+        Ok((config, row.environment))
     })
     .await?;
     if config.kind != BridgeKind::MessageLog {
@@ -649,10 +762,21 @@ pub(super) async fn log_query_at(
             "bus.log_not_a_journal: the bridge is not a message journal",
         ));
     }
+    // Before anything of the journal is opened: the secret, the file, the
+    // connection (the supervisor refuses to run such a bridge the same way).
+    let node_environment = g.svc.node_environment();
+    if tentaflow_protocol::environment::NodeEnvironment::parse(&environment)
+        != Some(node_environment)
+    {
+        return Err(environment_mismatch(
+            &environment,
+            node_environment.as_str(),
+        ));
+    }
     let settings = JournalSettings::parse(&config.endpoint, &config.auth)
         .map_err(|e| ProtocolError::bad_request(format!("bus.log_journal_config: {}", e.code)))?;
 
-    audit_browse(ctx, &g, &params).await;
+    audit_browse(ctx, &g, &params).await?;
 
     let mut response = LogAnswer {
         backend: match settings.backend {
@@ -677,6 +801,7 @@ pub(super) async fn log_query_at(
     if readable.is_empty() {
         return Ok(response.finish(&params, Vec::new(), 0, false));
     }
+    let allowed: HashSet<String> = readable.iter().cloned().collect();
 
     // The key is searched by its keyed hash; without the hash key this node has
     // no query of its own to run.
@@ -719,6 +844,8 @@ pub(super) async fn log_query_at(
                             }
                         },
                         e,
+                        g.instance.as_str(),
+                        &allowed,
                     )
                     .await?
                 }
@@ -761,8 +888,12 @@ pub(super) async fn log_query_at(
                     let params = &params;
                     async move { ask_peer(ctx, instance_id, &node, params, PEER_TIMEOUT).await }
                 },
-                params.limit,
-                params.newer,
+                Page {
+                    limit: params.limit,
+                    newer: params.newer,
+                    instance_id: g.instance.as_str(),
+                    readable: &allowed,
+                },
             )
             .await;
             left_out.extend(
@@ -808,12 +939,15 @@ fn askable(peers: Vec<PeerTarget>) -> (Vec<String>, Vec<(String, String)>) {
 }
 
 /// PostgreSQL: the database is one, so the peers are asked all at once and the
-/// first answer wins. `own` is why this node did not answer itself; of the
-/// failures, the one of a node that reached the database says the most.
+/// first answer the caller may read here wins. `own` is why this node did not
+/// answer itself; of the failures, the one of a node that reached the database
+/// says the most.
 async fn first_answer<F, Fut>(
     peers: Vec<String>,
     ask: F,
     own: ProtocolError,
+    instance_id: &str,
+    readable: &HashSet<String>,
 ) -> Result<(String, NodeAnswer), ProtocolError>
 where
     F: Fn(String) -> Fut,
@@ -824,7 +958,10 @@ where
             || e.message.starts_with("bus.log_backend_error")
         {
             3
-        } else if e.message.starts_with(KEY_UNAVAILABLE) || e.message.starts_with(NODE_TIMEOUT) {
+        } else if e.message.starts_with(KEY_UNAVAILABLE)
+            || e.message.starts_with(NODE_TIMEOUT)
+            || e.message.starts_with(RIGHTS_MISMATCH)
+        {
             2
         } else if e.message.starts_with(SECRET_UNAVAILABLE) {
             1
@@ -841,7 +978,7 @@ where
         .collect();
     let mut cause = own;
     while let Some((node, result)) = asks.next().await {
-        match result {
+        match vetted(result, instance_id, readable) {
             Ok(answer) => return Ok((node, answer)),
             Err(e) if tells(&e) > tells(&cause) => cause = e,
             Err(_) => {}
@@ -857,15 +994,24 @@ struct Gathered {
     missing: Vec<(String, &'static str)>,
 }
 
+/// What a merged page is, and what its rows may be.
+struct Page<'a> {
+    limit: usize,
+    newer: bool,
+    instance_id: &'a str,
+    readable: &'a HashSet<String>,
+}
+
 /// SQLite: the page of this node and, in parallel, the page of every peer
 /// (`ask`, which carries its own time limit). A node that fails or is too
-/// slow is `missing`: the answer is partial and says so.
+/// slow is `missing`: the answer is partial and says so. So is a node whose
+/// page holds a row the caller may not read here: its page is dropped whole,
+/// before anything of it reaches the merge, the cursors or `more`.
 async fn gather<F, Fut>(
     own: (String, Result<NodeAnswer, ProtocolError>),
     peers: Vec<String>,
     ask: F,
-    limit: usize,
-    newer: bool,
+    page: Page<'_>,
 ) -> Gathered
 where
     F: Fn(String) -> Fut,
@@ -873,7 +1019,11 @@ where
 {
     let mut pages = Vec::new();
     let (mut answered, mut missing) = (Vec::new(), Vec::new());
-    let mut take = |node: String, result: Result<NodeAnswer, ProtocolError>| match result {
+    let mut take = |node: String, result: Result<NodeAnswer, ProtocolError>| match vetted(
+        result,
+        page.instance_id,
+        page.readable,
+    ) {
         Ok(answer) => {
             answered.push(node);
             pages.push(NodePage {
@@ -892,7 +1042,7 @@ where
         take(node, result);
     }
     Gathered {
-        merged: browse::merge(pages, limit, newer),
+        merged: browse::merge(pages, page.limit, page.newer),
         answered,
         missing,
     }
@@ -1042,8 +1192,12 @@ pub(super) async fn log_external_script_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::bridge::journal::browse_tests::{query, seed_file, Seed};
+    use crate::bus::bridge::journal::browse_tests::{query, seed_file, Seed, SOURCE};
     use crate::bus::bridge::journal::sqlite::file_path;
+
+    fn readable(topics: &[&str]) -> HashSet<String> {
+        topics.iter().map(|t| t.to_string()).collect()
+    }
 
     fn answer_of(dir: &Path, limit: usize) -> Result<NodeAnswer, ProtocolError> {
         let page = browse::query_file(&file_path(dir, "b1"), &query(limit), STATEMENT_TIMEOUT)
@@ -1093,6 +1247,7 @@ mod tests {
 
         let own = answer_of(dir_a.path(), 25);
         let dir_b_path = dir_b.path().to_path_buf();
+        let orders = readable(&["orders"]);
         let gathered = gather(
             ("node-a".to_string(), own),
             vec!["node-b".to_string(), "node-c".to_string()],
@@ -1109,8 +1264,12 @@ mod tests {
                     }
                 }
             },
-            25,
-            false,
+            Page {
+                limit: 25,
+                newer: false,
+                instance_id: SOURCE,
+                readable: &orders,
+            },
         )
         .await;
 
@@ -1120,5 +1279,134 @@ mod tests {
         assert!(!gathered.merged.more);
         assert_eq!(gathered.answered, vec!["node-a", "node-b"]);
         assert_eq!(gathered.missing, vec![("node-c".to_string(), "no_answer")]);
+    }
+
+    /// A peer whose rights differ from this node's (or of a build before the
+    /// topic filter) answers a page whose last row, the one the cursor would
+    /// be made of, is of a topic the caller may not read here. Its page is
+    /// dropped whole and the node is named, for SQLite and for PostgreSQL.
+    #[tokio::test]
+    async fn a_peer_page_with_a_row_the_caller_may_not_read_is_dropped_and_named() {
+        let now = crate::bus::now_ms();
+        let row = |topic: &str, offset: i64| BusLogRowWire {
+            published_at_ms: now - 5_000 + offset,
+            topic: topic.to_string(),
+            generation: 1,
+            partition: 0,
+            offset,
+            source_id: SOURCE.to_string(),
+            logged_by: "node-b".to_string(),
+            node_label: String::new(),
+            key_hash: String::new(),
+            size_bytes: 10,
+            content_type: None,
+            schema_id: None,
+            correlation_id: None,
+            trace_id: None,
+            producer: None,
+            headers: None,
+            payload_state: "none".to_string(),
+            content: None,
+            content_hidden: false,
+            content_cut: false,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        seed_file(
+            dir.path(),
+            "b1",
+            (0..3)
+                .map(|n| Seed::new("orders", 0, n, now - 10_000 + n))
+                .collect(),
+        )
+        .await;
+        let orders = readable(&["orders"]);
+        // A full page of two with more behind it: the boundary row is secret.
+        let peer_page = || {
+            Ok(NodeAnswer {
+                rows: vec![row("orders", 50), row("secret", 40)],
+                more: true,
+            })
+        };
+        let gathered = gather(
+            ("node-a".to_string(), answer_of(dir.path(), 2)),
+            vec!["node-b".to_string()],
+            |_| async move { peer_page() },
+            Page {
+                limit: 2,
+                newer: false,
+                instance_id: SOURCE,
+                readable: &orders,
+            },
+        )
+        .await;
+        assert!(gathered
+            .merged
+            .rows
+            .iter()
+            .all(|r| r.topic == "orders" && r.offset < 3));
+        assert_eq!(gathered.merged.rows.len(), 2);
+        assert_eq!(gathered.answered, vec!["node-a"]);
+        assert_eq!(
+            gathered.missing,
+            vec![("node-b".to_string(), "rights_mismatch")]
+        );
+        let params = Params::resolve(&BusPayload::LogQueryRequest {
+            bridge_id: "b1".to_string(),
+            topic: None,
+            from_ms: None,
+            to_ms: None,
+            partition: None,
+            offset: None,
+            correlation_id: None,
+            key: None,
+            payload_state: None,
+            limit: 2,
+            direction: String::new(),
+            cursor: None,
+            include_content: false,
+        })
+        .unwrap();
+        let BusPayload::LogQueryResponse { older, .. } = LogAnswer::default().finish(
+            &params,
+            gathered.merged.rows,
+            gathered.merged.duplicates,
+            gathered.merged.more,
+        ) else {
+            panic!("a journal answer");
+        };
+        assert_eq!(older.map(|c| c.topic), Some("orders".to_string()));
+
+        // PostgreSQL: such an answer does not win; the next one does.
+        let (node, answer) = first_answer(
+            vec!["node-b".to_string(), "node-c".to_string()],
+            |node| async move {
+                if node == "node-b" {
+                    peer_page()
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Ok(NodeAnswer {
+                        rows: vec![row("orders", 7)],
+                        more: false,
+                    })
+                }
+            },
+            secret_unavailable(),
+            SOURCE,
+            &orders,
+        )
+        .await
+        .expect("the readable answer");
+        assert_eq!((node.as_str(), answer.rows.len()), ("node-c", 1));
+        let only_secret = first_answer(
+            vec!["node-b".to_string()],
+            |_| async move { peer_page() },
+            secret_unavailable(),
+            SOURCE,
+            &orders,
+        )
+        .await
+        .err()
+        .expect("no readable answer");
+        assert!(only_secret.message.starts_with(RIGHTS_MISMATCH));
     }
 }
