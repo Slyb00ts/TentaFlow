@@ -47,8 +47,8 @@ use std::time::Duration;
 use futures::StreamExt;
 
 use tentaflow_protocol::{
-    BusBridgeSecretValue, BusEnvelope, BusLogCursorWire, BusLogNodeWire, BusLogRowWire, BusPayload,
-    MessageBody, ProtocolError, ProtocolErrorCode,
+    BusBridgeSecretValue, BusEnvelope, BusLogCursorWire, BusLogNodeWire, BusLogRowWire,
+    BusLogSourceWire, BusPayload, MessageBody, ProtocolError, ProtocolErrorCode,
 };
 
 use super::{gate, gate_bridge, run_blocking, Gate, HandlerContext};
@@ -944,6 +944,65 @@ impl LogAnswer {
             to_ms: params.to_ms,
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// The journals the screens can choose from
+// -----------------------------------------------------------------------------
+
+/// Without a topic: for a reader of the journal, who may not list bridges. With
+/// a topic: for the settings of that topic, with whether each bridge may keep
+/// its content.
+pub(super) async fn log_sources_v1(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    topic: Option<&str>,
+) -> Result<BusPayload, ProtocolError> {
+    let g = match topic {
+        Some(_) => gate_bridge(ctx, instance_id)?,
+        None => gate_log(ctx, instance_id)?,
+    };
+    let db = ctx.state.db.clone();
+    let topic = topic.map(str::to_string);
+    let sources = run_blocking(move || {
+        let (instance, org) = (g.instance.as_str(), g.org_id.as_str());
+        let mut sources = Vec::new();
+        for row in store::list(&db, instance, org).map_err(store_error)? {
+            // An unreadable configuration is reported by the bridge list; it
+            // must not hide the other journals.
+            let Ok(config) = BridgeConfig::from_row(&row) else {
+                continue;
+            };
+            if config.kind != BridgeKind::MessageLog {
+                continue;
+            }
+            let Ok(settings) = JournalSettings::parse(&config.endpoint, &config.auth) else {
+                continue;
+            };
+            let content_rule = match &topic {
+                Some(topic) => Some(
+                    super::bridge::content_rule(&db, instance, org, topic, Some(&row.key_uid))?
+                        .as_str()
+                        .to_string(),
+                ),
+                None => None,
+            };
+            sources.push(BusLogSourceWire {
+                bridge_id: row.bridge_id,
+                name: row.name,
+                backend: match settings.backend {
+                    Backend::Postgres => "postgres",
+                    Backend::Sqlite => "sqlite",
+                }
+                .to_string(),
+                enabled: row.enabled,
+                content_rule,
+            });
+        }
+        Ok(sources)
+    })
+    .await?;
+    Ok(BusPayload::LogSourcesResponse { sources })
 }
 
 // -----------------------------------------------------------------------------

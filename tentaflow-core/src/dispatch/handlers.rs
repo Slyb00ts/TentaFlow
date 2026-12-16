@@ -4041,6 +4041,19 @@ pub fn settings_update(
 
     refuse_system_managed_settings(&payload.entries)?;
 
+    // The statistics settings are checked together (the PostgreSQL connection
+    // must be usable) and saved by the TentaBus statistics settings request.
+    if let Some(entry) = payload
+        .entries
+        .iter()
+        .find(|entry| crate::metrics::traffic::settings::KEYS.contains(&entry.key.as_str()))
+    {
+        return Err(ProtocolError::bad_request(format!(
+            "setting '{}' is saved by the statistics settings of TentaBus",
+            entry.key
+        )));
+    }
+
     // Walidacja PRZED zapisem: niepusta sciezka musi byc tworzalna. Inaczej
     // odrzucamy caly request, zeby nie zapisac nieuzywalnej lokalizacji.
     for entry in &payload.entries {

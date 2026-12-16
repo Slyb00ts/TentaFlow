@@ -324,6 +324,15 @@ pub struct Maintenance {
     pub unshipped_minute_rows_dropped: usize,
 }
 
+/// What the file of the node holds at the moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub minute_rows: u64,
+    pub hour_rows: u64,
+    /// The database file and its write-ahead log.
+    pub file_bytes: u64,
+}
+
 pub struct StatsStore {
     path: PathBuf,
     node_id: String,
@@ -377,6 +386,29 @@ impl StatsStore {
         }
         let conn = guard.as_ref().expect("connection opened above");
         f(conn).map(Some)
+    }
+
+    /// Rows and bytes of the file; all zero before the first dump.
+    pub fn usage(&self) -> Result<Usage> {
+        let rows = self.with_conn(false, |conn| {
+            let count = |table: &str| -> Result<u64> {
+                let n: i64 =
+                    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+                Ok(n.max(0) as u64)
+            };
+            Ok((count("traffic_stats_minute")?, count("traffic_stats_hour")?))
+        })?;
+        let Some((minute_rows, hour_rows)) = rows else {
+            return Ok(Usage::default());
+        };
+        let mut wal = self.path.as_os_str().to_owned();
+        wal.push("-wal");
+        let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+        Ok(Usage {
+            minute_rows,
+            hour_rows,
+            file_bytes: size(&self.path) + size(Path::new(&wal)),
+        })
     }
 
     /// Writes what the recorder drained as the minute starting at `bucket_ms`,

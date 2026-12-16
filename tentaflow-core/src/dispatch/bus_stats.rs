@@ -1,6 +1,7 @@
 // ===== File: dispatch/bus_stats.rs - statistics of a TentaBus instance: overview, cluster query, live stream =====
 //
-// TB-05 S4. Three ways in, one set of rules for what a caller sees:
+// TB-05 S4. Three ways in, one set of rules for what a caller sees (the
+// settings of the statistics are read and saved here too):
 //
 //   * `StatsSnapshotRequest` - the overview of this node (polled);
 //   * `StatsQueryRequest` - traffic statistics of the whole cluster over a
@@ -28,18 +29,24 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tentaflow_protocol::bus::{
-    BusGroupStatsWire, BusPayload, BusStatsAnswerWire, BusStatsLiveWire, BusStatsScopeWire,
-    BusStatsSnapshotWire, BusTopicStatsWire, StatsAlarmWire, StatsNodeWire, StatsPointWire,
-    StatsRowWire, StatsSeriesKeyWire,
+    BusGroupStatsWire, BusPayload, BusStatsAnswerWire, BusStatsLiveWire, BusStatsPgBridgeWire,
+    BusStatsScopeWire, BusStatsSettingsWire, BusStatsShipNodeWire, BusStatsSnapshotWire,
+    BusTopicStatsWire, StatsAlarmWire, StatsNodeWire, StatsPointWire, StatsRowWire,
+    StatsSeriesKeyWire,
 };
+use tentaflow_protocol::environment::NodeEnvironment;
 use tentaflow_protocol::{BusEnvelope, MessageBody, ProtocolError, ProtocolErrorCode};
 use tokio::sync::{watch, Notify};
 
 use super::{
-    bus_ctx, db_err, gate_bridge, gate_read, group_lag_total, is_hidden_group, is_org_admin,
-    map_bus_error, node_labels, run_blocking, Gate, KeyGroupNames, TopicAccessCache,
+    bus_ctx, db_err, gate_admin, gate_bridge, gate_read, group_lag_total, is_hidden_group,
+    is_org_admin, map_bus_error, node_labels, run_blocking, Gate, KeyGroupNames, TopicAccessCache,
 };
+use crate::bus::bridge::journal::{JournalSettings, PgSettings};
+use crate::bus::bridge::model::{BridgeConfig, BridgeKind};
+use crate::bus::bridge::{store as bridge_store, supervisor};
 use crate::bus::{self, dlq, topics};
+use crate::db::repository::bus_bridges::DbBusBridge;
 use crate::db::{repository, DbPool};
 use crate::dispatch::subscription::{
     push_chunk_lossy, push_end, LossyPush, StreamEndGuard, StreamHandlerMeta, Subscription,
@@ -48,7 +55,12 @@ use crate::dispatch::{HandlerContext, SessionAuthKind};
 use crate::metrics::traffic::cluster::{ClusterAnswer, ClusterQuery, HistorySource, NodeMissing};
 use crate::metrics::traffic::query::{SeriesKey, Totals, TrafficRow, MAX_POINTS};
 use crate::metrics::traffic::recorder::OTHER_SUBJECT;
-use crate::metrics::traffic::{TrafficFilter, TrafficKind, TrafficQuery};
+use crate::metrics::traffic::settings::{SettingsError, ENABLED_KEY};
+use crate::metrics::traffic::{
+    service, PgBridgeRef, ShipAlarm, StatsStorage, TrafficFilter, TrafficKind, TrafficQuery,
+    TrafficSettings,
+};
+use crate::services::environment::get_node_environment;
 
 /// DLQ figures of one source topic for `StatsSnapshot`: records waiting
 /// (discarded ones excluded - M1-R2 review N-5, coordinator decision 2), how
@@ -701,6 +713,22 @@ fn labels_of(ctx: &HandlerContext, answer: &ClusterAnswer) -> HashMap<String, St
     node_labels(&ctx.state, &ids)
 }
 
+fn alarm_wire(node: &str, labels: &HashMap<String, String>, alarm: &ShipAlarm) -> StatsAlarmWire {
+    StatsAlarmWire {
+        node_id: node.to_string(),
+        node_label: labels.get(node).cloned().unwrap_or_default(),
+        source: serde_json::to_value(alarm.source)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default(),
+        code: alarm.code.clone(),
+        class: alarm.class.clone(),
+        detail: alarm.detail.clone(),
+        since_ms: alarm.since_ms,
+        failures: alarm.failures,
+    }
+}
+
 /// The answer of the cluster as `access` may see it. `series_from` carries the
 /// series when they took a second question.
 #[allow(clippy::too_many_arguments)]
@@ -744,19 +772,7 @@ fn answer_wire(
             .ship
             .iter()
             .flat_map(|(node, state)| state.alarms.iter().map(move |alarm| (node, alarm)))
-            .map(|(node, alarm)| StatsAlarmWire {
-                node_id: node.clone(),
-                node_label: labels.get(node).cloned().unwrap_or_default(),
-                source: serde_json::to_value(alarm.source)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_string))
-                    .unwrap_or_default(),
-                code: alarm.code.clone(),
-                class: alarm.class.clone(),
-                detail: alarm.detail.clone(),
-                since_ms: alarm.since_ms,
-                failures: alarm.failures,
-            })
+            .map(|(node, alarm)| alarm_wire(node, labels, alarm))
             .collect()
     } else {
         Vec::new()
@@ -888,6 +904,281 @@ pub(super) async fn stats_external_script_v1(
         let _ = (schema, role);
         Err(ProtocolError::bad_request("bus.stats_unsupported_platform"))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// What a save asks for.
+pub(super) struct SettingsChange {
+    pub enabled: bool,
+    pub storage: String,
+    pub pg_bridge_id: Option<String>,
+    pub minute_retention_hours: u32,
+    pub hour_retention_days: u32,
+}
+
+/// The settings hold for every organization and the shared database receives
+/// the rows of all of them, so changing them is the platform's business.
+fn is_platform_admin(ctx: &HandlerContext) -> bool {
+    SessionAuthKind::Admin.session_satisfies(&ctx.session)
+}
+
+/// Why `row` cannot carry the shared history, as an alarm code of the shipper.
+fn pg_problem(row: &DbBusBridge, env: NodeEnvironment) -> Option<String> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        crate::metrics::traffic::ship::pg_journal(row, env)
+            .err()
+            .map(|e| e.code)
+    }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = (row, env);
+        Some("pg_bridge_unusable".to_string())
+    }
+}
+
+/// The configuration and the PostgreSQL settings of a journal bridge on
+/// PostgreSQL; `None` for every other bridge.
+fn pg_journal_of(row: &DbBusBridge) -> Option<(BridgeConfig, PgSettings)> {
+    let config = BridgeConfig::from_row(row).ok()?;
+    if config.kind != BridgeKind::MessageLog {
+        return None;
+    }
+    let journal = JournalSettings::parse(&config.endpoint, &config.auth).ok()?;
+    Some((config, journal.postgres?))
+}
+
+fn pg_bridge_wire(row: &DbBusBridge, env: NodeEnvironment) -> BusStatsPgBridgeWire {
+    let mut wire = BusStatsPgBridgeWire {
+        bridge_id: row.bridge_id.clone(),
+        name: row.name.clone(),
+        environment: row.environment.clone(),
+        enabled: row.enabled,
+        problem: pg_problem(row, env),
+        ..Default::default()
+    };
+    if let Some((config, pg)) = pg_journal_of(row) {
+        wire.address = supervisor::parse_hosts(&config.endpoint)
+            .ok()
+            .and_then(|hosts| hosts.first().map(|(host, port)| format!("{host}:{port}")))
+            .unwrap_or_default();
+        wire.database = pg.database;
+        wire.schema = pg.schema;
+    }
+    wire
+}
+
+fn bridge_row(db: &DbPool, chosen: &PgBridgeRef) -> Result<Option<DbBusBridge>, ProtocolError> {
+    bridge_store::get(db, &chosen.instance_id, &chosen.org_id, &chosen.bridge_id)
+        .map_err(|e| db_err("bus.stats_settings", e.into()))
+}
+
+/// What is wrong with taking the shared history's connection from `chosen`, as
+/// a stable code.
+fn check_pg_bridge(db: &DbPool, chosen: Option<&PgBridgeRef>) -> Result<(), ProtocolError> {
+    let refused = |code: &str| {
+        Err(ProtocolError::bad_request(format!(
+            "bus.stats_invalid_settings: {code}"
+        )))
+    };
+    let Some(chosen) = chosen else {
+        return refused("pg_bridge_not_set");
+    };
+    let Some(row) = bridge_row(db, chosen)? else {
+        return refused("pg_bridge_missing");
+    };
+    match pg_problem(&row, get_node_environment(db)) {
+        Some(code) => refused(&code),
+        None => Ok(()),
+    }
+}
+
+/// The stored settings with what the database and this node's file say. The
+/// state of the nodes is filled in by the caller.
+fn settings_view(db: &DbPool, g: &Gate) -> Result<BusStatsSettingsWire, ProtocolError> {
+    let stored = TrafficSettings::load(db);
+    let env = get_node_environment(db);
+    let instance = g.svc.instance_id();
+    let pg_bridge = match &stored.pg_bridge {
+        None => None,
+        Some(chosen) if chosen.instance_id != instance || chosen.org_id != g.org_id => {
+            Some(BusStatsPgBridgeWire {
+                elsewhere: true,
+                ..Default::default()
+            })
+        }
+        Some(chosen) => Some(match bridge_row(db, chosen)? {
+            Some(row) => pg_bridge_wire(&row, env),
+            None => BusStatsPgBridgeWire {
+                bridge_id: chosen.bridge_id.clone(),
+                problem: Some("pg_bridge_missing".to_string()),
+                ..Default::default()
+            },
+        }),
+    };
+    let candidates = bridge_store::list(db, instance, &g.org_id)
+        .map_err(|e| db_err("bus.stats_settings", e.into()))?
+        .iter()
+        .filter(|row| pg_journal_of(row).is_some())
+        .map(|row| pg_bridge_wire(row, env))
+        .collect();
+    let usage = service::store()
+        .map(|store| store.usage())
+        .transpose()
+        .map_err(|e| db_err("bus.stats_settings", e))?
+        .unwrap_or_default();
+    Ok(BusStatsSettingsWire {
+        enabled: TrafficSettings::load_enabled(db).unwrap_or(true),
+        storage: stored.storage.as_str().to_string(),
+        minute_retention_hours: stored.minute_retention_hours,
+        hour_retention_days: stored.hour_retention_days,
+        pg_bridge,
+        candidates,
+        minute_rows: usage.minute_rows,
+        hour_rows: usage.hour_rows,
+        file_bytes: usage.file_bytes,
+        environment: env.as_str().to_string(),
+        ..Default::default()
+    })
+}
+
+/// [`settings_view`] with how far every node got with PostgreSQL.
+async fn settings_answer(
+    ctx: &HandlerContext,
+    g: Gate,
+) -> Result<BusStatsSettingsWire, ProtocolError> {
+    let (db, view_g) = (ctx.state.db.clone(), g.clone());
+    let mut view = run_blocking(move || settings_view(&db, &view_g)).await?;
+    view.can_edit = is_platform_admin(ctx);
+    if view.storage != StatsStorage::Postgres.as_str() {
+        return Ok(view);
+    }
+    let asked = ClusterQuery {
+        org_id: g.org_id.clone(),
+        traffic: None,
+        rate_topics: Vec::new(),
+        bridges: false,
+        ship: true,
+        peer_timeout: None,
+    };
+    let Ok(answer) = g.svc.stats_cluster_query(ctx.state.db.clone(), asked).await else {
+        view.nodes_missing = vec![StatsNodeWire {
+            node_id: String::new(),
+            node_label: String::new(),
+            reason: Some("membership_unknown".to_string()),
+        }];
+        return Ok(view);
+    };
+    let labels = labels_of(ctx, &answer);
+    view.nodes = answer
+        .ship
+        .iter()
+        .map(|(node, state)| BusStatsShipNodeWire {
+            node_id: node.clone(),
+            node_label: labels.get(node).cloned().unwrap_or_default(),
+            active: state.active,
+            shipped_through_ms: state.shipped_through_minute_ms,
+            backlog_rows: state.backlog_minute_rows + state.backlog_hour_rows,
+            rows_lost: state.rows_lost_total,
+            alarms: state
+                .alarms
+                .iter()
+                .map(|alarm| alarm_wire(node, &labels, alarm))
+                .collect(),
+        })
+        .collect();
+    view.nodes_missing = missing_wire(&answer.nodes_missing, &[], &labels);
+    Ok(view)
+}
+
+pub(super) async fn stats_settings_get_v1(
+    ctx: &HandlerContext,
+    instance_id: &str,
+) -> Result<BusPayload, ProtocolError> {
+    let g = gate_admin(ctx, instance_id)?;
+    let settings = settings_answer(ctx, g).await?;
+    Ok(BusPayload::StatsSettingsGetResponse { settings })
+}
+
+pub(super) async fn stats_settings_set_v1(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    change: SettingsChange,
+) -> Result<BusPayload, ProtocolError> {
+    let g = gate_admin(ctx, instance_id)?;
+    if !is_platform_admin(ctx) {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            "platform Admin role required: these settings hold for every organization",
+        ));
+    }
+    let storage = StatsStorage::parse(&change.storage).ok_or_else(|| {
+        ProtocolError::bad_request("bus.stats_invalid_settings: storage".to_string())
+    })?;
+    let (db, save_g) = (ctx.state.db.clone(), g.clone());
+    let actor = g.user_id.clone();
+    let node_id = ctx.state.local_node_id.clone();
+    run_blocking(move || {
+        let mut settings = TrafficSettings::load(&db);
+        settings.storage = storage;
+        settings.minute_retention_hours = change.minute_retention_hours;
+        settings.hour_retention_days = change.hour_retention_days;
+        let chosen = change.pg_bridge_id.is_some();
+        if let Some(bridge_id) = change.pg_bridge_id {
+            settings.pg_bridge = Some(PgBridgeRef {
+                instance_id: save_g.svc.instance_id().to_string(),
+                org_id: save_g.org_id.clone(),
+                bridge_id,
+            });
+        }
+        // Checked when it is chosen, and again when the history is switched to
+        // it: a kept choice may have gone since.
+        if chosen || storage == StatsStorage::Postgres {
+            check_pg_bridge(&db, settings.pg_bridge.as_ref())?;
+        }
+        settings.save(&db).map_err(|e| match e {
+            SettingsError::MinuteRetention => {
+                ProtocolError::bad_request("bus.stats_invalid_settings: minute_retention")
+            }
+            SettingsError::HourRetention => {
+                ProtocolError::bad_request("bus.stats_invalid_settings: hour_retention")
+            }
+            SettingsError::PgBridgeMissing => {
+                ProtocolError::bad_request("bus.stats_invalid_settings: pg_bridge_not_set")
+            }
+            SettingsError::Store(e) => db_err("bus.stats_settings", e),
+        })?;
+        let switch = if change.enabled { "on" } else { "off" };
+        repository::set_setting(&db, ENABLED_KEY, switch)
+            .map_err(|e| db_err("bus.stats_settings", e))?;
+        let bridge = settings
+            .pg_bridge
+            .as_ref()
+            .map_or("none", |chosen| chosen.bridge_id.as_str());
+        let _ = repository::log_audit(
+            &db,
+            Some(&actor),
+            None,
+            "bus.stats.settings_update",
+            Some("stats"),
+            Some(&format!(
+                "enabled={switch} storage={} minute_retention_hours={} hour_retention_days={} \
+                 pg_bridge={bridge}",
+                settings.storage.as_str(),
+                settings.minute_retention_hours,
+                settings.hour_retention_days,
+            )),
+            None,
+            Some(&node_id),
+        );
+        Ok(())
+    })
+    .await?;
+    let settings = settings_answer(ctx, g).await?;
+    Ok(BusPayload::StatsSettingsSetResponse { settings })
 }
 
 // ---------------------------------------------------------------------------

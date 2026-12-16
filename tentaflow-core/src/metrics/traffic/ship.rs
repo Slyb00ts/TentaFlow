@@ -61,6 +61,7 @@ use crate::bus::bridge::model::{BridgeConfig, BridgeKind, BridgeSecret};
 use crate::bus::bridge::tls::{self, TlsSettings};
 use crate::bus::bridge::{addr_guard, store as bridge_store, supervisor};
 use crate::crypto::SettingsCipher;
+use crate::db::repository::bus_bridges::DbBusBridge;
 use crate::db::DbPool;
 
 use super::pg::{self, PgHistory, PgTarget};
@@ -262,6 +263,38 @@ struct Bridge {
     allow_unencrypted: bool,
 }
 
+/// The PostgreSQL journal a bridge row describes, when it can carry the shared
+/// history: of the node's environment, a message journal, on PostgreSQL. What
+/// is checked before a bridge is chosen is what is checked before every use.
+pub fn pg_journal(
+    row: &DbBusBridge,
+    env: NodeEnvironment,
+) -> Result<(BridgeConfig, JournalSettings), ShipError> {
+    if NodeEnvironment::parse(&row.environment) != Some(env) {
+        return Err(ShipError::config(
+            "pg_bridge_environment_mismatch",
+            format!("bridge={} node={}", row.environment, env.as_str()),
+        ));
+    }
+    let config = BridgeConfig::from_row(row)
+        .map_err(|_| ShipError::local("pg_bridge_unusable", "the bridge row is not readable"))?;
+    if config.kind != BridgeKind::MessageLog {
+        return Err(ShipError::local(
+            "pg_bridge_unusable",
+            "the bridge is not a message journal",
+        ));
+    }
+    let journal = JournalSettings::parse(&config.endpoint, &config.auth)
+        .map_err(|e| ShipError::local("pg_bridge_unusable", format!("field={}", e.field)))?;
+    if journal.backend != Backend::Postgres {
+        return Err(ShipError::local(
+            "pg_bridge_unusable",
+            "the bridge writes to a file, not to PostgreSQL",
+        ));
+    }
+    Ok((config, journal))
+}
+
 /// Blocking: the bridge row and its secrets, refused as the journal would refuse
 /// it: a bridge that is off, or of another environment than the node.
 fn read_bridge(
@@ -279,28 +312,7 @@ fn read_bridge(
             "the bridge is switched off",
         ));
     }
-    if NodeEnvironment::parse(&row.environment) != Some(env) {
-        return Err(ShipError::config(
-            "pg_bridge_environment_mismatch",
-            format!("bridge={} node={}", row.environment, env.as_str()),
-        ));
-    }
-    let config = BridgeConfig::from_row(&row)
-        .map_err(|_| ShipError::local("pg_bridge_unusable", "the bridge row is not readable"))?;
-    if config.kind != BridgeKind::MessageLog {
-        return Err(ShipError::local(
-            "pg_bridge_unusable",
-            "the bridge is not a message journal",
-        ));
-    }
-    let journal = JournalSettings::parse(&config.endpoint, &config.auth)
-        .map_err(|e| ShipError::local("pg_bridge_unusable", format!("field={}", e.field)))?;
-    if journal.backend != Backend::Postgres {
-        return Err(ShipError::local(
-            "pg_bridge_unusable",
-            "the bridge writes to a file, not to PostgreSQL",
-        ));
-    }
+    let (config, journal) = pg_journal(&row, env)?;
     let secret = |name: &str| -> Result<Option<BridgeSecret>, ShipError> {
         let Some(cipher) = cipher else {
             return Ok(None);

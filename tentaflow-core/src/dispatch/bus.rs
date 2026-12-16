@@ -1675,6 +1675,25 @@ pub async fn bus_dispatch(
         BusPayload::StatsExternalScriptRequest { schema, role } => {
             stats::stats_external_script_v1(ctx, instance_id, schema, role).await?
         }
+        BusPayload::StatsSettingsGetRequest => {
+            stats::stats_settings_get_v1(ctx, instance_id).await?
+        }
+        BusPayload::StatsSettingsSetRequest {
+            enabled,
+            storage,
+            pg_bridge_id,
+            minute_retention_hours,
+            hour_retention_days,
+        } => {
+            let change = stats::SettingsChange {
+                enabled: *enabled,
+                storage: storage.clone(),
+                pg_bridge_id: pg_bridge_id.clone(),
+                minute_retention_hours: *minute_retention_hours,
+                hour_retention_days: *hour_retention_days,
+            };
+            stats::stats_settings_set_v1(ctx, instance_id, change).await?
+        }
         BusPayload::CapabilitiesRequest => capabilities_v1(ctx, instance_id).await?,
         BusPayload::QuotaGetRequest => quota_get_v1(ctx, instance_id)?,
         BusPayload::QuotaSetRequest {
@@ -1871,6 +1890,9 @@ pub async fn bus_dispatch(
             table,
             role,
         } => log::log_external_script_v1(ctx, instance_id, schema, table, role).await?,
+        BusPayload::LogSourcesRequest { topic } => {
+            log::log_sources_v1(ctx, instance_id, topic.as_deref()).await?
+        }
         BusPayload::BridgeSecretSetRequest {
             bridge_id,
             name,
@@ -1989,6 +2011,8 @@ pub async fn bus_dispatch(
         | BusPayload::StatsEvent { .. }
         | BusPayload::StatsQueryResponse { .. }
         | BusPayload::StatsExternalScriptResponse { .. }
+        | BusPayload::StatsSettingsGetResponse { .. }
+        | BusPayload::StatsSettingsSetResponse { .. }
         | BusPayload::CapabilitiesResponse { .. }
         | BusPayload::ReplicaListResponse { .. }
         | BusPayload::OffsetResetResponse { .. }
@@ -2032,7 +2056,8 @@ pub async fn bus_dispatch(
         | BusPayload::BridgeKeySetActiveResponse { .. }
         | BusPayload::BridgeCursorResetResponse { .. }
         | BusPayload::LogQueryResponse { .. }
-        | BusPayload::LogExternalScriptResponse { .. } => {
+        | BusPayload::LogExternalScriptResponse { .. }
+        | BusPayload::LogSourcesResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "variant is not routed through bus_dispatch (UserSession tier)",
             ))
@@ -2122,6 +2147,14 @@ register_bus_variant!(
 register_bus_variant!(
     "BusStatsExternalScriptRequest",
     "tentaflow_ws_handler_bus_stats_external_script"
+);
+register_bus_variant!(
+    "BusStatsSettingsGetRequest",
+    "tentaflow_ws_handler_bus_stats_settings_get"
+);
+register_bus_variant!(
+    "BusStatsSettingsSetRequest",
+    "tentaflow_ws_handler_bus_stats_settings_set"
 );
 register_bus_variant!(
     "BusCapabilitiesRequest",
@@ -2244,6 +2277,10 @@ register_bus_variant!("BusLogQueryRequest", "tentaflow_ws_handler_bus_log_query"
 register_bus_variant!(
     "BusLogExternalScriptRequest",
     "tentaflow_ws_handler_bus_log_external_script"
+);
+register_bus_variant!(
+    "BusLogSourcesRequest",
+    "tentaflow_ws_handler_bus_log_sources"
 );
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
@@ -7532,6 +7569,35 @@ mod tests {
         let blind_id = format!("u-blind-{}", uuid::Uuid::new_v4());
         seed_bus_permissions(&db, &blind_id, &["bus.log"]);
         let blind = handler_ctx(db.clone(), org_context(&org, &blind_id, &[]));
+        // The list of journals: a reader of the journal needs no bridge right,
+        // the Admin of the bridge needs `bus.log` for it, and only the settings
+        // of a topic (the Admin's) learn whether its content may be stored.
+        let sources = |response: BusPayload| match response {
+            BusPayload::LogSourcesResponse { sources } => sources
+                .into_iter()
+                .find(|s| s.bridge_id == bridge_id)
+                .expect("the journal is listed"),
+            other => panic!("unexpected {other:?}"),
+        };
+        let listed = sources(
+            log::log_sources_v1(&reader, inst, None)
+                .await
+                .expect("bus.log lists the journals"),
+        );
+        assert_eq!(listed.backend, "sqlite");
+        assert_eq!(listed.content_rule, None);
+        for (who, topic) in [(&admin, None), (&reader, Some(topic.as_str()))] {
+            let denied = log::log_sources_v1(who, inst, topic)
+                .await
+                .expect_err("each list has its own permission");
+            assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
+        }
+        let of_topic = sources(
+            log::log_sources_v1(&admin, inst, Some(&topic))
+                .await
+                .expect("the settings of a topic"),
+        );
+        assert_eq!(of_topic.content_rule.as_deref(), Some("needs_rule"));
         // The reader's own rule hides `secret` from them.
         crate::bus::field_policies::set_policy(
             &db,
@@ -7658,6 +7724,141 @@ mod tests {
     /// Decision 12 at the save: a journal route that stores content needs a
     /// read rule that hides something, or the confirmation "store the full
     /// content", which is audited.
+    /// TB-05 G1: the PostgreSQL connection of the shared statistics history is
+    /// a journal bridge that exists, is on PostgreSQL and is of this node's
+    /// environment; only a platform administrator saves it, the generic
+    /// settings write cannot, and a save is audited.
+    #[tokio::test]
+    async fn the_statistics_settings_accept_only_a_usable_postgres_journal() {
+        let (_guard, db) = bus_fixture();
+        let inst = fixture_instance_id();
+        let inst = inst.as_str();
+        let (admin, _org, _user) = bridge_session(&db);
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let topic = format!("t.{tag}");
+        make_topic(&admin, &topic).await;
+        let journal = |name: String, endpoint: &str, auth: &str| {
+            let mut wire = bridge_wire(&name, &topic);
+            wire.kind = "message_log".to_string();
+            wire.endpoint_json = endpoint.to_string();
+            wire.auth_json = auth.to_string();
+            wire.routes[0].external_json = "{}".to_string();
+            wire
+        };
+        let file = journal(format!("sf-{}", &tag[..8]), r#"{"backend":"sqlite"}"#, "");
+        let file = detail_of_response(
+            bridge::bridge_create_v1(&admin, inst, file, false)
+                .await
+                .expect("create the file journal"),
+        )
+        .bridge_id;
+        let postgres = journal(
+            format!("sp-{}", &tag[..8]),
+            r#"{"backend":"postgres","hosts":["db.example"],"port":5432,"database":"logs"}"#,
+            r#"{"mechanism":"scram_sha_256","username":"journal"}"#,
+        );
+        let postgres = detail_of_response(
+            bridge::bridge_create_v1(&admin, inst, postgres, false)
+                .await
+                .expect("create the PostgreSQL journal"),
+        )
+        .bridge_id;
+        let save = |storage: &str, bridge: Option<&str>| stats::SettingsChange {
+            enabled: true,
+            storage: storage.to_string(),
+            pg_bridge_id: bridge.map(str::to_string),
+            minute_retention_hours: 48,
+            hour_retention_days: 90,
+        };
+        let refused = |result: Result<BusPayload, ProtocolError>, code: &str| {
+            let error = result.expect_err(code);
+            assert_eq!(error.message, format!("bus.stats_invalid_settings: {code}"));
+        };
+
+        // Both bridges start in the environment of the node, so that only what
+        // each case changes can refuse them.
+        let node = crate::services::environment::get_node_environment(&db).as_str();
+        let other = if node == "dev" { "prod" } else { "dev" };
+        let set_environment = |bridge: &str, environment: &str| {
+            db.write()
+                .unwrap()
+                .execute(
+                    "UPDATE bus_bridges SET environment = ?1 WHERE bridge_id = ?2",
+                    rusqlite::params![environment, bridge],
+                )
+                .unwrap();
+        };
+        set_environment(&file, node);
+        set_environment(&postgres, node);
+
+        refused(
+            stats::stats_settings_set_v1(&admin, inst, save("postgres", Some("gone"))).await,
+            "pg_bridge_missing",
+        );
+        refused(
+            stats::stats_settings_set_v1(&admin, inst, save("postgres", Some(&file))).await,
+            "pg_bridge_unusable",
+        );
+        refused(
+            stats::stats_settings_set_v1(&admin, inst, save("sqlite", Some(&file))).await,
+            "pg_bridge_unusable",
+        );
+        set_environment(&postgres, other);
+        refused(
+            stats::stats_settings_set_v1(&admin, inst, save("postgres", Some(&postgres))).await,
+            "pg_bridge_environment_mismatch",
+        );
+        set_environment(&postgres, node);
+        assert!(audit_rows(&db, "bus.stats.settings_update", "stats").is_empty());
+
+        let (mut org_admin, _org, _user) = bridge_session(&db);
+        org_admin.session = SessionAuth::UserSession {
+            user_id: *uuid::Uuid::new_v4().as_bytes(),
+            role: Some("user".to_string()),
+        };
+        let denied = stats::stats_settings_set_v1(&org_admin, inst, save("sqlite", None))
+            .await
+            .expect_err("these settings hold for every organization");
+        assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
+
+        let saved = stats::stats_settings_set_v1(&admin, inst, save("postgres", Some(&postgres)))
+            .await
+            .expect("save the shared history");
+        let BusPayload::StatsSettingsSetResponse { settings } = saved else {
+            panic!("unexpected {saved:?}");
+        };
+        assert_eq!(settings.storage, "postgres");
+        let chosen = settings.pg_bridge.expect("the chosen bridge");
+        assert_eq!(chosen.bridge_id, postgres);
+        assert_eq!(chosen.problem, None);
+        assert_eq!(chosen.database, "logs");
+        assert_eq!(
+            settings.candidates.len(),
+            1,
+            "the file journal is no candidate"
+        );
+        let audit = audit_rows(&db, "bus.stats.settings_update", "stats");
+        assert_eq!(audit.len(), 1);
+        assert!(audit[0].as_deref().unwrap_or_default().contains(&postgres));
+
+        // The generic settings write cannot go around the checks.
+        let write =
+            MessageBody::SettingsUpdateRequestBody(tentaflow_protocol::SettingsUpdateRequest {
+                entries: vec![tentaflow_protocol::SettingEntry {
+                    key: crate::metrics::traffic::settings::PG_BRIDGE_KEY.to_string(),
+                    value: String::new(),
+                    is_secret: false,
+                }],
+            });
+        let refused_write = crate::dispatch::handlers::settings_update(&write, &admin)
+            .expect_err("written by its own request only");
+        assert!(refused_write.message.contains("stats.pg_bridge"));
+
+        stats::stats_settings_set_v1(&admin, inst, save("sqlite", None))
+            .await
+            .expect("back to the files");
+    }
+
     #[tokio::test]
     async fn a_journal_route_that_stores_content_needs_a_rule_or_the_confirmation() {
         let (_guard, db) = bus_fixture();

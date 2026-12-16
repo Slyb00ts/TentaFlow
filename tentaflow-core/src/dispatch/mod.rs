@@ -2617,12 +2617,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Bp::LogQueryResponse { .. } => "BusLogQueryResponse",
                 Bp::LogExternalScriptRequest { .. } => "BusLogExternalScriptRequest",
                 Bp::LogExternalScriptResponse { .. } => "BusLogExternalScriptResponse",
+                Bp::LogSourcesRequest { .. } => "BusLogSourcesRequest",
+                Bp::LogSourcesResponse { .. } => "BusLogSourcesResponse",
                 Bp::StatsQueryRequest { .. } => "BusStatsQueryRequest",
                 Bp::StatsQueryResponse { .. } => "BusStatsQueryResponse",
                 Bp::StatsSubscribeRequest { .. } => "BusStatsSubscribeRequest",
                 Bp::StatsEvent { .. } => "BusStatsEvent",
                 Bp::StatsExternalScriptRequest { .. } => "BusStatsExternalScriptRequest",
                 Bp::StatsExternalScriptResponse { .. } => "BusStatsExternalScriptResponse",
+                Bp::StatsSettingsGetRequest => "BusStatsSettingsGetRequest",
+                Bp::StatsSettingsGetResponse { .. } => "BusStatsSettingsGetResponse",
+                Bp::StatsSettingsSetRequest { .. } => "BusStatsSettingsSetRequest",
+                Bp::StatsSettingsSetResponse { .. } => "BusStatsSettingsSetResponse",
             }
         }
         MessageBody::TentaNasBody(p) => {
