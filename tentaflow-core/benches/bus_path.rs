@@ -72,7 +72,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, Criterion};
 
 use tentaflow_core::bus::{
     dlq, groups, topics, BusCallContext, BusService, BusServiceError, ConsumerConfig, PublishBatch,
@@ -574,7 +574,165 @@ fn gate_p1(_c: &mut Criterion) {
         );
     }
 
+    // -- P1-1: one 256 B record per call, single producer, both classes. --
+    for (class, measure) in [
+        (topics::DurabilityClass::Standard, 100_000),
+        (topics::DurabilityClass::Critical, 2_000),
+    ] {
+        let durability = GateDurability::Class(class);
+        let topic = format!("p1-1-single-{}", durability.label());
+        let cfg = world
+            .svc
+            .create_topic(&world.ctx, &topic, durability.topic_options(1))
+            .expect("create_topic p1-1");
+        let run = run_calls(&world, &topic, 1, measure, CallShape::SingleRecord);
+        eprintln!(
+            "[P1-1] service single-producer, 1 x {P1_1_RECORD_SIZE}B per call  class={} durability={}  n={measure}  calls/s={:>10.0}  p50={:>7.2?} p99={:>7.2?}",
+            class.as_str(),
+            cfg.durability.to_wire_string(),
+            run.records_per_sec,
+            run.latency.p50,
+            run.latency.p99,
+        );
+    }
+
     let _ = std::fs::remove_dir_all(engine_root.path());
+}
+
+// =============================================================================
+// P1-1 - one 256 B record per publish call (TB-05 §4.1): the shape in which
+// what a call pays once - authorization, the topic config cache, the traffic
+// statistics of the call - weighs the most against the bytes it moves.
+// =============================================================================
+
+const P1_1_RECORD_SIZE: usize = 256;
+
+/// Prebuilt batches a producer cycles through, so the measured loop publishes
+/// and does not also generate payloads (`make_batch` fills 1 MiB of
+/// pseudo-random bytes per call, a cost that would dilute the difference the
+/// statistics gate looks for).
+const BATCH_POOL: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallShape {
+    /// `RECORDS_PER_BATCH` x `RECORD_SIZE` (P1).
+    Batch,
+    /// One `P1_1_RECORD_SIZE` record (P1-1).
+    SingleRecord,
+}
+
+impl CallShape {
+    fn records(self) -> usize {
+        match self {
+            CallShape::Batch => RECORDS_PER_BATCH,
+            CallShape::SingleRecord => 1,
+        }
+    }
+
+    fn pool(self, producer: usize, partition: u32) -> Vec<PublishBatch> {
+        (0..BATCH_POOL)
+            .map(|i| {
+                let seed = (producer * BATCH_POOL + i) as u64 + 1;
+                match self {
+                    CallShape::Batch => make_batch(RECORDS_PER_BATCH, seed, Some(partition), false),
+                    CallShape::SingleRecord => PublishBatch {
+                        partition: Some(partition),
+                        producer: None,
+                        records: vec![PublishRecord {
+                            key: None,
+                            headers: Vec::new(),
+                            payload: Bytes::from(pseudo_random_bytes(P1_1_RECORD_SIZE, seed)),
+                            timestamp_ms: now_ms(),
+                            schema_id: 0,
+                            seq: None,
+                        }],
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+/// The durability a gate topic is created with: one of owner decision B's
+/// classes, or `Os` (no fsync at all), under which only CPU is measured.
+#[derive(Clone, Copy)]
+enum GateDurability {
+    Class(topics::DurabilityClass),
+    Os,
+}
+
+impl GateDurability {
+    fn label(self) -> &'static str {
+        match self {
+            GateDurability::Class(class) => class.as_str(),
+            GateDurability::Os => "os",
+        }
+    }
+
+    fn topic_options(self, partitions: u32) -> topics::TopicOptions {
+        match self {
+            GateDurability::Class(class) => byte_accounting_topic_options(partitions, class),
+            GateDurability::Os => topics::TopicOptions {
+                partitions: Some(partitions),
+                durability: Some(topics::DurabilityPolicy::Os),
+                compression: Some(topics::CompressionPolicy::None),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+struct CallsRun {
+    records_per_sec: f64,
+    latency: LatencyReport,
+}
+
+/// `producers` threads, producer `p` writing partition `p` of `topic` (one
+/// topic, so every producer records into the same statistics cell), `calls`
+/// publish calls each of prebuilt batches after a short warm-up.
+fn run_calls(
+    world: &support::BenchWorld,
+    topic: &str,
+    producers: usize,
+    calls: usize,
+    shape: CallShape,
+) -> CallsRun {
+    let warmup = (calls / 20).clamp(5, 1_000);
+    let barrier = Arc::new(std::sync::Barrier::new(producers + 1));
+    let handles: Vec<_> = (0..producers)
+        .map(|p| {
+            let svc = Arc::clone(&world.svc);
+            let ctx = world.ctx.clone();
+            let topic = topic.to_string();
+            let barrier = Arc::clone(&barrier);
+            thread::spawn(move || {
+                let pool = shape.pool(p, p as u32);
+                for i in 0..warmup {
+                    publish_with_retry(&svc, &ctx, &topic, &pool[i % BATCH_POOL]);
+                }
+                barrier.wait();
+                let mut latencies = Vec::with_capacity(calls);
+                for i in 0..calls {
+                    let t0 = Instant::now();
+                    publish_with_retry(&svc, &ctx, &topic, &pool[i % BATCH_POOL]);
+                    latencies.push(t0.elapsed());
+                }
+                latencies
+            })
+        })
+        .collect();
+    barrier.wait();
+    let start = Instant::now();
+    let mut latencies: Vec<Duration> = Vec::with_capacity(producers * calls);
+    for h in handles {
+        latencies.extend(h.join().unwrap());
+    }
+    let elapsed = start.elapsed();
+    latencies.sort_unstable();
+    CallsRun {
+        records_per_sec: (producers * calls * shape.records()) as f64 / elapsed.as_secs_f64(),
+        latency: LatencyReport::from_sorted(&latencies),
+    }
 }
 
 // =============================================================================
@@ -1074,5 +1232,355 @@ fn gate_p13(_c: &mut Criterion) {
     }
 }
 
+// =============================================================================
+// Statistics cost gate (TB-05 §4.1: < 2% on the publish path)
+//
+// One process measures ONE side once: `TENTABUS_STATS_GATE=on|off` runs every
+// workload below with traffic statistics recording on or off and prints one
+// `[STATS-GATE]` line per workload. The A/B protocol (ABABABABAB, medians,
+// spread) lives in the driver that starts the processes, so the same driver
+// also compares this binary against one built from the tree before the
+// recorder existed (`RateCounter` path), where only `set_stats_recording` and
+// `fetch_counted` differ. `TENTABUS_STATS_GATE=micro` measures the recorder
+// alone. `TENTABUS_STATS_GATE_ONLY=p1_1/os,...` restricts a run to the named
+// workloads (an instructions-per-call count under `perf stat` wants exactly
+// one).
+// =============================================================================
+
+fn set_stats_recording(on: bool) {
+    tentaflow_core::metrics::traffic::set_enabled(on);
+}
+
+/// A pull read as the REST and addon reads do it: the read measured without
+/// its wait for data and recorded under (`topic`, `group`).
+fn fetch_counted(
+    world: &support::BenchWorld,
+    handle: &tentaflow_core::bus::ConsumerHandle,
+    topic: &str,
+    group: &str,
+) -> tentaflow_core::bus::FetchedBatch {
+    use tentaflow_core::metrics::traffic;
+    let (fetched, work_us) = traffic::measure_pull(|| handle.fetch(4 * 1024 * 1024, 0));
+    traffic::record_pull(
+        world.svc.instance_id(),
+        &world.ctx.org_id,
+        Some(topic),
+        group,
+        work_us,
+        fetched
+            .as_ref()
+            .map(|batch| batch.records.iter().map(|r| r.payload.len() as u64)),
+    );
+    fetched.expect("fetch p4 gate")
+}
+
+struct GateWorkload {
+    name: &'static str,
+    durability: GateDurability,
+    producers: usize,
+    calls: usize,
+    shape: CallShape,
+}
+
+/// Sized so a run of one workload takes roughly 1-4 s on rig26: long enough
+/// that the spread of five runs is not timer noise, short enough that ten
+/// alternating processes fit in a quiet window of a shared host.
+fn gate_workloads() -> Vec<GateWorkload> {
+    use topics::DurabilityClass::{Critical, Standard};
+    let w = |name, durability, producers, calls, shape| GateWorkload {
+        name,
+        durability,
+        producers,
+        calls,
+        shape,
+    };
+    vec![
+        w(
+            "p1/standard",
+            GateDurability::Class(Standard),
+            1,
+            600,
+            CallShape::Batch,
+        ),
+        w(
+            "p1/critical",
+            GateDurability::Class(Critical),
+            1,
+            150,
+            CallShape::Batch,
+        ),
+        w("p1/os", GateDurability::Os, 1, 600, CallShape::Batch),
+        w("p1-8p/os", GateDurability::Os, 8, 120, CallShape::Batch),
+        w(
+            "p1_1/standard",
+            GateDurability::Class(Standard),
+            1,
+            300_000,
+            CallShape::SingleRecord,
+        ),
+        w(
+            "p1_1/critical",
+            GateDurability::Class(Critical),
+            1,
+            1_500,
+            CallShape::SingleRecord,
+        ),
+        w(
+            "p1_1/os",
+            GateDurability::Os,
+            1,
+            300_000,
+            CallShape::SingleRecord,
+        ),
+        w(
+            "p1_1-8p/os",
+            GateDurability::Os,
+            8,
+            80_000,
+            CallShape::SingleRecord,
+        ),
+    ]
+}
+
+/// P4 with microsecond resolution: the producer stamps every record with the
+/// nanoseconds since a shared start (the first 8 bytes of its payload) right
+/// before it publishes, and the consumer polls without waiting
+/// (`max_wait_ms = 0`), so the latency is the path's and not the poll
+/// interval's or the millisecond timestamp's (`run_p4`).
+fn run_p4_gate(
+    world: &support::BenchWorld,
+    durability: GateDurability,
+    batches: usize,
+) -> LatencyReport {
+    const BATCH_RECORDS: usize = 20;
+    let topic = format!("p4-gate-{}", durability.label());
+    let group = "p4-gate-consumer";
+    world
+        .svc
+        .create_topic(&world.ctx, &topic, durability.topic_options(1))
+        .expect("create_topic p4 gate");
+    let handle = world
+        .svc
+        .open_consumer(
+            &world.ctx,
+            group,
+            &[topic.clone()],
+            ConsumerConfig {
+                commit_mode: groups::CommitMode::Explicit,
+            },
+        )
+        .expect("open_consumer p4 gate");
+    let origin = Instant::now();
+    let template = pseudo_random_bytes(RECORD_SIZE, 4);
+
+    let svc = Arc::clone(&world.svc);
+    let ctx = world.ctx.clone();
+    let producer_topic = topic.clone();
+    let producer_template = template.clone();
+    let producer = thread::spawn(move || {
+        for _ in 0..batches {
+            let stamp = (origin.elapsed().as_nanos() as u64).to_le_bytes();
+            let records = (0..BATCH_RECORDS)
+                .map(|_| {
+                    let mut payload = producer_template.clone();
+                    payload[..8].copy_from_slice(&stamp);
+                    PublishRecord {
+                        key: None,
+                        headers: Vec::new(),
+                        payload: Bytes::from(payload),
+                        timestamp_ms: now_ms(),
+                        schema_id: 0,
+                        seq: None,
+                    }
+                })
+                .collect();
+            let batch = PublishBatch {
+                partition: Some(0),
+                producer: None,
+                records,
+            };
+            publish_with_retry(&svc, &ctx, &producer_topic, &batch);
+            thread::sleep(Duration::from_millis(1));
+        }
+    });
+
+    let expected = batches * BATCH_RECORDS;
+    let mut latencies: Vec<Duration> = Vec::with_capacity(expected);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while latencies.len() < expected && Instant::now() < deadline {
+        let fetched = fetch_counted(world, &handle, &topic, group);
+        let now = origin.elapsed().as_nanos() as u64;
+        for rec in &fetched.records {
+            let sent = u64::from_le_bytes(rec.payload[..8].try_into().expect("stamped payload"));
+            latencies.push(Duration::from_nanos(now.saturating_sub(sent)));
+        }
+    }
+    producer.join().unwrap();
+    assert_eq!(latencies.len(), expected, "p4 gate: every record consumed");
+    latencies.sort_unstable();
+    LatencyReport::from_sorted(&latencies)
+}
+
+fn stats_gate_selected(name: &str) -> bool {
+    match std::env::var("TENTABUS_STATS_GATE_ONLY") {
+        Ok(only) => only.split(',').any(|w| w.trim() == name),
+        Err(_) => true,
+    }
+}
+
+fn stats_gate(side: &str) {
+    let on = match side {
+        "on" => true,
+        "off" => false,
+        "micro" => return recorder_micro(),
+        other => panic!("TENTABUS_STATS_GATE must be on, off or micro, not '{other}'"),
+    };
+    set_stats_recording(on);
+    let world = bench_world("stats-gate");
+    for w in gate_workloads() {
+        if !stats_gate_selected(w.name) {
+            continue;
+        }
+        let topic = format!("gate-{}", w.name.replace(['/', '_'], "-"));
+        world
+            .svc
+            .create_topic(
+                &world.ctx,
+                &topic,
+                w.durability.topic_options(w.producers as u32),
+            )
+            .expect("create_topic stats gate");
+        let run = run_calls(&world, &topic, w.producers, w.calls, w.shape);
+        println!(
+            "[STATS-GATE] side={side} workload={} records_per_sec={:.0} calls={} producers={} p50_us={:.2} p99_us={:.2}",
+            w.name,
+            run.records_per_sec,
+            w.calls,
+            w.producers,
+            run.latency.p50.as_secs_f64() * 1e6,
+            run.latency.p99.as_secs_f64() * 1e6,
+        );
+    }
+    for (name, durability) in [
+        ("p4/os", GateDurability::Os),
+        (
+            "p4/standard",
+            GateDurability::Class(topics::DurabilityClass::Standard),
+        ),
+    ] {
+        if !stats_gate_selected(name) {
+            continue;
+        }
+        let r = run_p4_gate(&world, durability, 3_000);
+        println!(
+            "[STATS-GATE] side={side} workload={name} n={} p50_us={:.2} p95_us={:.2} p99_us={:.2} mean_us={:.2}",
+            r.n,
+            r.p50.as_secs_f64() * 1e6,
+            r.p95.as_secs_f64() * 1e6,
+            r.p99.as_secs_f64() * 1e6,
+            r.mean.as_secs_f64() * 1e6,
+        );
+    }
+}
+
+/// The recorder alone, ns per operation per thread, 1 and 8 threads on ONE key:
+/// - `publish_call`: what the publish path adds to a one-record call (two clock
+///   reads, the size tally, its sizes and the call into the topic's cell);
+/// - `record_call`: the call into the cell alone;
+/// - `record_call_unstriped`: the same into a cell of a kind that is not
+///   striped (`Consume`), which is what striping saves under contention;
+/// - `cell_lookup`: finding a key by name (a reactor cycle, a pull read).
+fn recorder_micro() {
+    use tentaflow_core::metrics::traffic::{self, SizeTally, TrafficKind};
+    const OPS: usize = 2_000_000;
+    let instance = "tentabus-00000001";
+    let org = tentaflow_core::services::org::DEFAULT_ORG_ID;
+    type Op = fn(&traffic::StatsCell, &str, &str);
+    let ops: [(&str, TrafficKind, Op); 4] = [
+        ("publish_call", TrafficKind::Publish, |cell, _, _| {
+            let started = Instant::now();
+            let mut sizes = SizeTally::new();
+            sizes.add(P1_1_RECORD_SIZE as u64);
+            cell.record_sizes(&sizes);
+            cell.record_call(
+                1,
+                P1_1_RECORD_SIZE as u64,
+                Some(traffic::elapsed_us(started)),
+                false,
+            );
+        }),
+        ("record_call", TrafficKind::Publish, |cell, _, _| {
+            cell.record_call(1, P1_1_RECORD_SIZE as u64, Some(3), false);
+        }),
+        (
+            "record_call_unstriped",
+            TrafficKind::Consume,
+            |cell, _, _| {
+                cell.record_call(1, P1_1_RECORD_SIZE as u64, Some(3), false);
+            },
+        ),
+        ("cell_lookup", TrafficKind::Consume, |_, instance, org| {
+            let cell = traffic::recorder().cell(
+                TrafficKind::Consume,
+                instance,
+                org,
+                &traffic::subject(&["micro-topic", "micro-group"]),
+            );
+            std::hint::black_box(cell);
+        }),
+    ];
+    for (name, kind, op) in ops {
+        for threads in [1usize, 8] {
+            let cell = match kind {
+                TrafficKind::Publish => {
+                    traffic::recorder().topic_cell(instance, org, "micro-topic")
+                }
+                _ => traffic::recorder().cell(
+                    kind,
+                    instance,
+                    org,
+                    &traffic::subject(&["micro-topic", "micro-group"]),
+                ),
+            };
+            let barrier = Arc::new(std::sync::Barrier::new(threads + 1));
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let cell = Arc::clone(&cell);
+                    let barrier = Arc::clone(&barrier);
+                    thread::spawn(move || {
+                        for _ in 0..OPS / 10 {
+                            op(&cell, instance, org);
+                        }
+                        barrier.wait();
+                        let t0 = Instant::now();
+                        for _ in 0..OPS {
+                            op(&cell, instance, org);
+                        }
+                        t0.elapsed()
+                    })
+                })
+                .collect();
+            barrier.wait();
+            let slowest = handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .max()
+                .unwrap();
+            println!(
+                "[STATS-MICRO] op={name} threads={threads} ns_per_op={:.2}",
+                slowest.as_nanos() as f64 / OPS as f64,
+            );
+        }
+    }
+}
+
 criterion_group!(benches, gate_p1, gate_p5, gate_p4, gate_p10, gate_p13);
-criterion_main!(benches);
+
+fn main() {
+    if let Ok(side) = std::env::var("TENTABUS_STATS_GATE") {
+        stats_gate(&side);
+        return;
+    }
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
