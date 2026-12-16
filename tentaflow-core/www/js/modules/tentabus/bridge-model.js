@@ -15,7 +15,7 @@ import { I18n } from '/js/i18n.js';
 export const TB = (key, params) => I18n.t(`tentabus_bridges.${key}`, params);
 
 const KIND_LABELS = { mqtt: 'MQTT', kafka: 'Kafka', amqp: 'RabbitMQ' };
-export const kindLabel = (kind) => KIND_LABELS[kind] || String(kind || '');
+export const kindLabel = (kind) => (kind === 'message_log' ? TB('kind.message_log') : KIND_LABELS[kind] || String(kind || ''));
 
 /** `model::MAX_NAME_CHARS`. */
 export const BRIDGE_NAME_MAX = 48;
@@ -103,6 +103,8 @@ export function filterBridges(bridges, { filter = 'all', query = '' } = {}) {
 
 /** "mqtt.szpital.local:8883 +2" - the first host as the server sends it, the others counted. */
 export function addressText(b) {
+  // A journal that writes to a file of every node has no server to name.
+  if (b.kind === 'message_log' && !b.address) return TB('journal.file_address');
   const extra = num(b.extraHosts);
   return `${b.address || '-'}${extra > 0 ? ` +${extra}` : ''}`;
 }
@@ -164,6 +166,9 @@ export const KNOWN_ERRORS = new Set([
   'driver_unavailable', 'topic_missing', 'topic', 'offset_gap', 'access_denied', 'environment', 'open_consumer', 'fetch', 'send', 'delivery', 'delivery_failure', 'publish',
   'topic_not_found', 'partition_not_found', 'too_many_partitions', 'source_gap', 'source_reset', 'cursor_lost', 'cursor_read', 'cursor_write', 'sasl_mechanism',
   'clock_skew', 'topic_required', 'invalid_topic_name', 'epoch_regressed', 'stream_id_collision',
+  // A message journal (PostgreSQL or a file of the node).
+  'file_busy', 'file_corrupt', 'file_error', 'file_unavailable', 'journal_file_limit', 'journal_maintenance_failed', 'journal_rule_conceals_nothing',
+  'journal_schema_newer', 'maintenance_permission_denied', 'partition_missing', 'permission_denied', 'table_missing',
 ]);
 
 /** A short stable token the runtime reports, in words; an unknown token degrades to the generic line. */
@@ -379,7 +384,13 @@ export const MQTT_VERSIONS = ['auto', 'v5', 'v3'];
 /** `tls.min_version`: not set (TLS 1.2 or 1.3), "1.2" (the same, written out) or "1.3" (TLS 1.3 only). */
 export const TLS_MIN_VERSIONS = ['', '1.2', '1.3'];
 /** The logins a kind offers: AMQP has no "bez logowania" (`none` is refused by the server); Kafka has no certificate login (mutual TLS goes with any of its logins). */
-export const LOGIN_MODES = { mqtt: ['none', 'plain', 'external'], amqp: ['plain', 'external'], kafka: ['none', 'plain', 'scram256', 'scram512'] };
+export const LOGIN_MODES = { mqtt: ['none', 'plain', 'external'], amqp: ['plain', 'external'], kafka: ['none', 'plain', 'scram256', 'scram512'], message_log: ['plain', 'external'] };
+/** The defaults and limits of a message journal (`journal::JournalSettings`). */
+export const JOURNAL_DEFAULTS = { schema: 'tentabus', table: 'message_log', retentionDays: 30, maxFileMb: 1024 };
+export const JOURNAL_LIMITS = { retentionDays: 3650, maxFileMb: 100 * 1024 * 1024 };
+const JOURNAL_IDENTIFIER = /^[a-z_][a-z0-9_]{0,39}$/;
+/** A journal that writes to a file of each node: no server, no login, no encryption to choose. */
+export const isFileJournal = (draft) => draft.kind === 'message_log' && draft.backend === 'sqlite';
 /** The `auth.mechanism` of a Kafka login, and back. */
 const KAFKA_MECHANISMS = { none: 'none', plain: 'plain', scram256: 'scram_sha_256', scram512: 'scram_sha_512' };
 const KAFKA_LOGINS = Object.fromEntries(Object.entries(KAFKA_MECHANISMS).map(([login, mechanism]) => [mechanism, login]));
@@ -394,6 +405,7 @@ export const ADVANCED_ENDPOINT = {
     ['request_timeout_ms', 'requestTimeoutMs', 1000, 300_000, 30_000],
     ['max_inflight', 'maxInflight', 1, 10_000, 1000],
   ],
+  message_log: [],
   amqp: [
     ['heartbeat_s', 'keepaliveS', 5, 1200, 30],
     ['connect_timeout_ms', 'connectTimeoutMs', 1000, 120_000, 10_000],
@@ -411,7 +423,7 @@ export const ADVANCED_ENDPOINT = {
 export const loginModes = (kind) => LOGIN_MODES[kind] || LOGIN_MODES.mqtt;
 export const advancedEndpoint = (kind) => ADVANCED_ENDPOINT[kind] || ADVANCED_ENDPOINT.mqtt;
 /** The default ports of a kind: encrypted first, then plain. */
-const DEFAULT_PORTS = { mqtt: ['8883', '1883'], amqp: ['5671', '5672'], kafka: ['9093', '9092'] };
+const DEFAULT_PORTS = { mqtt: ['8883', '1883'], amqp: ['5671', '5672'], kafka: ['9093', '9092'], message_log: ['5432', '5432'] };
 /** The port a new connection of a kind starts on for a security choice. */
 export const defaultPort = (kind, security) => (DEFAULT_PORTS[kind] || DEFAULT_PORTS.mqtt)[security === 'off' ? 1 : 0];
 /** The port a security choice moves a default port to: 8883 <-> 1883, 5671 <-> 5672, 9093 <-> 9092; `null` when the port is not a default. */
@@ -466,6 +478,14 @@ export function newConnectionDraft(kind = 'mqtt') {
     maxInflightBytes: '',
     maxInflightMsgs: '',
     maxMsgBytes: '',
+    // A message journal only (`endpoint.backend` and what follows it).
+    backend: 'postgres',
+    database: '',
+    schema: JOURNAL_DEFAULTS.schema,
+    table: JOURNAL_DEFAULTS.table,
+    schemaMode: 'managed',
+    retentionDays: String(JOURNAL_DEFAULTS.retentionDays),
+    maxFileMb: String(JOURNAL_DEFAULTS.maxFileMb),
     confirmPlain: false,
     secrets: { password: '', clientKeyPem: '', clientKeyPassword: '' },
   };
@@ -490,6 +510,17 @@ const advancedNumber = (raw, min, max) => {
  */
 export function connectionProblems(draft, { secretsSet = [] } = {}) {
   const out = {};
+  if (draft.kind === 'message_log') {
+    if (advancedNumber(draft.retentionDays, 1, JOURNAL_LIMITS.retentionDays).value == null) out.retentionDays = 'range';
+    if (isFileJournal(draft)) {
+      if (advancedNumber(draft.maxFileMb, 1, JOURNAL_LIMITS.maxFileMb).value == null) out.maxFileMb = 'range';
+      return out;
+    }
+    if (!String(draft.database || '').trim()) out.database = 'empty';
+    if (!JOURNAL_IDENTIFIER.test(draft.schema)) out.schema = 'invalid';
+    if (!JOURNAL_IDENTIFIER.test(draft.table)) out.table = 'invalid';
+    if (!String(draft.username || '').trim()) out.username = 'empty';
+  }
   const host = hostProblem(draft.host, draft.kind);
   if (host) out.host = host;
   const extras = extraHostProblems(draft);
@@ -513,8 +544,27 @@ export function connectionProblems(draft, { secretsSet = [] } = {}) {
   return out;
 }
 
+function journalEndpoint(draft, base) {
+  const out = { ...object(base), backend: draft.backend, retention_days: Number(draft.retentionDays) };
+  if (draft.backend === 'sqlite') {
+    for (const key of ['hosts', 'port', 'database', 'schema', 'table', 'schema_mode']) delete out[key];
+    out.max_file_mb = Number(draft.maxFileMb);
+    return out;
+  }
+  delete out.max_file_mb;
+  out.hosts = [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim());
+  out.port = portValue(draft.port);
+  if (out.port == null) delete out.port;
+  out.database = String(draft.database).trim();
+  out.schema = draft.schema;
+  out.table = draft.table;
+  out.schema_mode = draft.schemaMode === 'external' ? 'external' : 'managed';
+  return out;
+}
+
 /** `endpoint` of the config: only what the draft sets, over what the server already holds (`base`). */
 export function buildEndpoint(draft, base = {}) {
+  if (draft.kind === 'message_log') return journalEndpoint(draft, base);
   const out = { ...object(base), hosts: [draft.host, ...(draft.extraHosts || [])].map((h) => String(h).trim()), port: portValue(draft.port) };
   if (out.port == null) delete out.port;
   // The AMQP and Kafka endpoints are strict: AMQP has a virtual host and no protocol version, Kafka has neither.
@@ -534,6 +584,7 @@ export function buildEndpoint(draft, base = {}) {
 
 /** `tls` of the config. A key and its password are secrets: not here. */
 export function buildTls(draft, base = {}) {
+  if (isFileJournal(draft)) return { mode: 'off' };
   const out = { ...object(base) };
   out.mode = draft.security;
   for (const key of ['ca_pem', 'client_cert_pem', 'server_name', 'pin_sha256', 'min_version']) delete out[key];
@@ -548,6 +599,10 @@ export function buildTls(draft, base = {}) {
 
 /** `auth` of the config: the mechanism, and the name when the login has one. */
 export function buildAuth(draft, base = {}) {
+  if (draft.kind === 'message_log') {
+    if (isFileJournal(draft)) return {};
+    return { ...object(base), mechanism: draft.login === 'external' ? 'certificate' : 'scram_sha_256', username: String(draft.username).trim() };
+  }
   const out = { ...object(base) };
   delete out.username;
   out.mechanism = draft.kind === 'kafka' ? KAFKA_MECHANISMS[draft.login] || 'none' : draft.login;
@@ -581,7 +636,15 @@ export function connectionDraftFromConfig(config) {
   draft.host = embedded ? first.slice(0, at) : first;
   draft.extraHosts = hosts.slice(1);
   draft.port = embedded ? first.slice(at + 1) : port != null ? String(port) : '';
-  if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
+  if (draft.kind === 'message_log') {
+    draft.backend = endpoint.backend === 'sqlite' ? 'sqlite' : 'postgres';
+    draft.database = String(endpoint.database || '');
+    draft.schema = String(endpoint.schema || JOURNAL_DEFAULTS.schema);
+    draft.table = String(endpoint.table || JOURNAL_DEFAULTS.table);
+    draft.schemaMode = endpoint.schema_mode === 'external' ? 'external' : 'managed';
+    draft.retentionDays = String(endpoint.retention_days ?? JOURNAL_DEFAULTS.retentionDays);
+    draft.maxFileMb = String(endpoint.max_file_mb ?? JOURNAL_DEFAULTS.maxFileMb);
+  } else if (draft.kind === 'amqp') draft.vhost = typeof endpoint.vhost === 'string' && endpoint.vhost ? endpoint.vhost : '/';
   else if (draft.kind === 'kafka') {
     draft.clientId = typeof endpoint.client_id === 'string' ? endpoint.client_id : '';
     draft.compression = COMPRESSIONS.includes(endpoint.compression) ? endpoint.compression : DEFAULT_COMPRESSION;
@@ -592,7 +655,8 @@ export function connectionDraftFromConfig(config) {
   draft.serverName = String(tls.server_name || '');
   draft.pin = String(tls.pin_sha256 || '');
   draft.minVersion = ['1.2', '1.3'].includes(tls.min_version) ? tls.min_version : '';
-  const mechanism = draft.kind === 'kafka' ? KAFKA_LOGINS[auth.mechanism] || 'none' : auth.mechanism || (auth.username || draft.kind === 'amqp' ? 'plain' : 'none');
+  let mechanism = draft.kind === 'kafka' ? KAFKA_LOGINS[auth.mechanism] || 'none' : auth.mechanism || (auth.username || draft.kind === 'amqp' ? 'plain' : 'none');
+  if (draft.kind === 'message_log') mechanism = auth.mechanism === 'certificate' ? 'external' : 'plain';
   const modes = loginModes(draft.kind);
   draft.login = modes.includes(mechanism) ? mechanism : modes.includes('none') ? 'none' : 'plain';
   draft.username = String(auth.username || '');
@@ -613,7 +677,7 @@ export function connectionSections(draft, base = {}) {
 }
 
 /** Whether a draft's connection has no TLS: the case that needs the owner's confirmation in `prod`. */
-export const isUnencrypted = (draft) => draft.security === 'off';
+export const isUnencrypted = (draft) => draft.security === 'off' && !isFileJournal(draft);
 /** The same for a config as the server holds it (`tls.mode` absent or `off`). */
 export function configUnencrypted(config) {
   const tls = object(parseJson(config?.tlsJson));
@@ -625,6 +689,7 @@ export function configUnencrypted(config) {
  * for the `BridgeSecretSet` calls after a create. Empty values are left out.
  */
 export function draftSecrets(draft) {
+  if (isFileJournal(draft)) return [];
   const s = draft.secrets || {};
   const out = [];
   if (loginHasPassword(draft.login) && s.password) out.push({ name: 'password', value: s.password });
@@ -1268,12 +1333,19 @@ export function storedWireRoute(route) {
   };
 }
 
+/** What a journal route keeps: the metadata only, or also the content after masking. */
+export const journalContentMode = (route) => (object(parseJson(route.externalJson ?? JSON.stringify(route.external || {}))).content_mode === 'content_masked' ? 'content_masked' : 'metadata');
+export const journalModeText = (route) => TB(`journal.mode_${journalContentMode(route)}`);
+const JOURNAL_ROUTE_KEYS = new Set(['content_mode', 'store_full_content_topic', 'max_payload_bytes']);
+
 /**
  * The place a route names outside, as a line: "szpital/wyniki" or the filters. A destination expression replaces the
  * MQTT topic and the routing key of an out route (they are never used then), so the line names the expression instead.
  */
 export function routePlace(route) {
   const external = object(parseJson(route.externalJson ?? JSON.stringify(route.external || {})));
+  // A journal route names no place outside: it holds journal keys only, or none.
+  if (route.direction !== 'in' && Object.keys(external).every((key) => JOURNAL_ROUTE_KEYS.has(key))) return journalModeText(route);
   const mapping = object(parseJson(route.mappingJson ?? JSON.stringify(route.mapping || {})));
   const byExpression = route.direction !== 'in' && mapping.destination ? TB('route.by_destination') : '';
   if (isKafkaExternal(external)) return route.direction === 'in' ? (Array.isArray(external.topics) ? external.topics : []).join(', ') : byExpression || String(external.topic || '');
@@ -1881,11 +1953,13 @@ export function asStored(route) {
   };
 }
 
-/** "MQTT 5" / "MQTT 3.1.1" / "AMQP 0-9-1" / "Kafka" from what a node reports for the live connection; `null` when none. */
+/** "MQTT 5" / "MQTT 3.1.1" / "AMQP 0-9-1" / "Kafka" / "SQLite" / "PostgreSQL" from what a node reports for the live connection; `null` when none. */
 export function protocolLabel(protocol) {
   if (!protocol) return null;
   if (/amqp/i.test(String(protocol))) return 'AMQP 0-9-1';
   if (/kafka/i.test(String(protocol))) return 'Kafka';
+  if (/sqlite/i.test(String(protocol))) return 'SQLite';
+  if (/postgres/i.test(String(protocol))) return 'PostgreSQL';
   return /3/.test(String(protocol)) ? 'MQTT 3.1.1' : 'MQTT 5';
 }
 

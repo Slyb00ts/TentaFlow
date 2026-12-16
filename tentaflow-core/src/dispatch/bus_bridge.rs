@@ -537,76 +537,113 @@ async fn require_content_rules(
     );
     run_blocking(move || {
         for (topic, confirmed) in checks {
-            let (content_type, schema_id) =
-                match bus::topics::get_topic(&db, &instance, &org, &topic) {
-                    Ok(Some(cfg)) => (cfg.content_type, cfg.schema_id),
-                    Ok(None) => (String::new(), None),
-                    Err(e) => return Err(super::map_bus_error(e)),
-                };
-            match bus::field_policies::topic_kind(
-                &db,
-                &instance,
-                &org,
-                &content_type,
-                schema_id.as_deref(),
-            ) {
-                Ok(
-                    bus::field_policies::TopicKind::Binary { .. }
-                    | bus::field_policies::TopicKind::BinaryUnbound,
-                ) => continue,
-                Ok(bus::field_policies::TopicKind::Text(_)) => {}
-                Err(e) => return Err(super::map_bus_error(e)),
-            }
-            let subject = match key.as_deref() {
-                Some(key) => bus::field_policies::PolicySubject::Actor(
-                    crate::auth::actor::ActorKind::ApiKey,
-                    key,
-                ),
-                None => bus::field_policies::PolicySubject::Any,
-            };
-            let needs_rule = || {
-                ProtocolError::bad_request(format!(
-                    "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
-                     (hide, mask or hash) for the key of this bridge"
-                ))
-            };
-            match bus::field_policies::resolve(
-                &db,
-                &instance,
-                &org,
-                &topic,
-                subject,
-                bus::field_policies::Direction::Read,
-            ) {
-                Ok(Some(policy)) => {
-                    if !confirmed
-                        && !bus::field_policies::conceals_anything(
-                            &db,
-                            &instance,
-                            &org,
-                            &content_type,
-                            schema_id.as_deref(),
-                            &policy,
-                        )
-                        .map_err(super::map_bus_error)?
-                    {
-                        return Err(ProtocolError::bad_request(format!(
-                            "bus.bridge_content_conceals_nothing: the read rule of the key of \
-                             this bridge on topic '{topic}' hides, masks and hashes nothing; \
-                             confirm that the route stores the full content"
-                        )));
-                    }
+            match content_rule(&db, &instance, &org, &topic, key.as_deref())? {
+                ContentRule::Ok | ContentRule::Binary => {}
+                ContentRule::NeedsRule | ContentRule::ConcealsNothing if confirmed => {}
+                ContentRule::NeedsRule | ContentRule::KeyRefused => {
+                    return Err(ProtocolError::bad_request(format!(
+                        "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
+                         (hide, mask or hash) for the key of this bridge"
+                    )));
                 }
-                Ok(None) if confirmed => {}
-                Ok(None) | Err(bus::BusServiceError::KeyNeedsTopicWideRule { .. }) => {
-                    return Err(needs_rule());
+                ContentRule::ConcealsNothing => {
+                    return Err(ProtocolError::bad_request(format!(
+                        "bus.bridge_content_conceals_nothing: the read rule of the key of \
+                         this bridge on topic '{topic}' hides, masks and hashes nothing; \
+                         confirm that the route stores the full content"
+                    )));
                 }
-                Err(e) => return Err(super::map_bus_error(e)),
             }
         }
         Ok(())
     })
     .await
+}
+
+/// Whether the content of a topic may go into a journal for one bridge key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContentRule {
+    /// A read rule conceals at least one field.
+    Ok,
+    /// Binary messages: their content is never written.
+    Binary,
+    /// No rule for this key; the confirmation "store the full content" allows it.
+    NeedsRule,
+    /// Rules on the topic, none this key can use: refused even with the
+    /// confirmation.
+    KeyRefused,
+    /// The rule conceals nothing; the confirmation allows it.
+    ConcealsNothing,
+}
+
+impl ContentRule {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            ContentRule::Ok => "ok",
+            ContentRule::Binary => "binary",
+            ContentRule::NeedsRule => "needs_rule",
+            ContentRule::KeyRefused => "key_refused",
+            ContentRule::ConcealsNothing => "conceals_nothing",
+        }
+    }
+}
+
+/// The verdict on `topic` for the key of a bridge (`None`: the bridge has no key
+/// yet, so only a topic-wide rule counts). Blocking: reads the database.
+pub(super) fn content_rule(
+    db: &crate::db::DbPool,
+    instance: &str,
+    org: &str,
+    topic: &str,
+    key_uid: Option<&str>,
+) -> Result<ContentRule, ProtocolError> {
+    let (content_type, schema_id) = match bus::topics::get_topic(db, instance, org, topic) {
+        Ok(Some(cfg)) => (cfg.content_type, cfg.schema_id),
+        Ok(None) => (String::new(), None),
+        Err(e) => return Err(super::map_bus_error(e)),
+    };
+    match bus::field_policies::topic_kind(db, instance, org, &content_type, schema_id.as_deref()) {
+        Ok(
+            bus::field_policies::TopicKind::Binary { .. }
+            | bus::field_policies::TopicKind::BinaryUnbound,
+        ) => return Ok(ContentRule::Binary),
+        Ok(bus::field_policies::TopicKind::Text(_)) => {}
+        Err(e) => return Err(super::map_bus_error(e)),
+    }
+    let subject = match key_uid {
+        Some(key) => {
+            bus::field_policies::PolicySubject::Actor(crate::auth::actor::ActorKind::ApiKey, key)
+        }
+        None => bus::field_policies::PolicySubject::Any,
+    };
+    match bus::field_policies::resolve(
+        db,
+        instance,
+        org,
+        topic,
+        subject,
+        bus::field_policies::Direction::Read,
+    ) {
+        Ok(Some(policy)) => {
+            let conceals = bus::field_policies::conceals_anything(
+                db,
+                instance,
+                org,
+                &content_type,
+                schema_id.as_deref(),
+                &policy,
+            )
+            .map_err(super::map_bus_error)?;
+            Ok(if conceals {
+                ContentRule::Ok
+            } else {
+                ContentRule::ConcealsNothing
+            })
+        }
+        Ok(None) => Ok(ContentRule::NeedsRule),
+        Err(bus::BusServiceError::KeyNeedsTopicWideRule { .. }) => Ok(ContentRule::KeyRefused),
+        Err(e) => Err(super::map_bus_error(e)),
+    }
 }
 
 /// Audits every change of what a journal route writes, after it was stored:

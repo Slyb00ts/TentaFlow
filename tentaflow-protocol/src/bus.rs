@@ -1072,6 +1072,94 @@ pub struct BusStatsAnswerWire {
     pub error: Option<String>,
 }
 
+/// A message journal bridge the shared statistics history can take its
+/// PostgreSQL connection from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsPgBridgeWire {
+    pub bridge_id: String,
+    #[serde(default)]
+    pub name: String,
+    /// `host:port` of the first address.
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub database: String,
+    #[serde(default)]
+    pub schema: String,
+    #[serde(default)]
+    pub environment: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// Why it cannot carry the history (`pg_bridge_missing`,
+    /// `pg_bridge_unusable`, `pg_bridge_environment_mismatch`); absent when it
+    /// can. A bridge that is switched off can be chosen: nothing is sent
+    /// while it is off.
+    #[serde(default)]
+    pub problem: Option<String>,
+    /// The bridge belongs to another instance or organization; nothing else
+    /// about it is told.
+    #[serde(default)]
+    pub elsewhere: bool,
+}
+
+/// How far one node got with sending its statistics to PostgreSQL.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsShipNodeWire {
+    pub node_id: String,
+    #[serde(default)]
+    pub node_label: String,
+    /// `false` while the node keeps the history in its file only.
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub shipped_through_ms: Option<i64>,
+    /// Rows that ended and wait in the file.
+    #[serde(default)]
+    pub backlog_rows: u64,
+    /// Rows the buffer dropped before they were sent.
+    #[serde(default)]
+    pub rows_lost: u64,
+    #[serde(default)]
+    pub alarms: Vec<StatsAlarmWire>,
+}
+
+/// The settings of the traffic statistics (they hold for every node) and what
+/// they amount to at the moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusStatsSettingsWire {
+    pub enabled: bool,
+    /// `sqlite` or `postgres`.
+    pub storage: String,
+    pub minute_retention_hours: u32,
+    pub hour_retention_days: u32,
+    /// The chosen connection.
+    #[serde(default)]
+    pub pg_bridge: Option<BusStatsPgBridgeWire>,
+    /// The journal bridges of this instance with a PostgreSQL backend.
+    #[serde(default)]
+    pub candidates: Vec<BusStatsPgBridgeWire>,
+    /// Empty unless the history goes to PostgreSQL.
+    #[serde(default)]
+    pub nodes: Vec<BusStatsShipNodeWire>,
+    #[serde(default)]
+    pub nodes_missing: Vec<StatsNodeWire>,
+    /// Rows and bytes of the statistics file of the node that answered.
+    #[serde(default)]
+    pub minute_rows: u64,
+    #[serde(default)]
+    pub hour_rows: u64,
+    #[serde(default)]
+    pub file_bytes: u64,
+    /// The caller may save: these settings hold for every organization, so
+    /// only a platform administrator changes them.
+    #[serde(default)]
+    pub can_edit: bool,
+    /// The environment of the node that answered; a PostgreSQL connection must
+    /// be of the same one.
+    #[serde(default)]
+    pub environment: String,
+}
+
 fn stats_default_true() -> bool {
     true
 }
@@ -2290,6 +2378,38 @@ pub enum BusPayload {
     StatsExternalScriptResponse {
         script: String,
     },
+    /// TB-05 G1: the statistics settings (`bus.admin` + `org.admin`).
+    StatsSettingsGetRequest,
+    StatsSettingsGetResponse {
+        settings: BusStatsSettingsWire,
+    },
+    /// TB-05 G1: saves the statistics settings for every node. Platform
+    /// administrator, on top of `bus.admin` + `org.admin`.
+    StatsSettingsSetRequest {
+        enabled: bool,
+        /// `sqlite` or `postgres`.
+        storage: String,
+        /// A journal bridge of this instance; absent keeps the stored choice.
+        #[serde(default)]
+        pg_bridge_id: Option<String>,
+        minute_retention_hours: u32,
+        hour_retention_days: u32,
+    },
+    StatsSettingsSetResponse {
+        settings: BusStatsSettingsWire,
+    },
+    /// TB-05 G2: the journal bridges of this instance. Without a topic it
+    /// serves the journal browser (`bus.log`, as a reader of the journal cannot
+    /// list bridges); with one it serves the topic's journal settings
+    /// (`bus.bridge` + `org.admin`) and says whether each bridge may keep that
+    /// topic's content.
+    LogSourcesRequest {
+        #[serde(default)]
+        topic: Option<String>,
+    },
+    LogSourcesResponse {
+        sources: Vec<BusLogSourceWire>,
+    },
 }
 
 // =============================================================================
@@ -2681,6 +2801,20 @@ pub struct BusLogCursorWire {
     pub partition: i32,
     pub offset: i64,
     pub source_id: String,
+}
+
+/// A message journal bridge as the journal screens choose it.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct BusLogSourceWire {
+    pub bridge_id: String,
+    pub name: String,
+    /// `postgres` or `sqlite`.
+    pub backend: String,
+    pub enabled: bool,
+    /// Only for a topic's settings: `ok`, `needs_rule`, `conceals_nothing`,
+    /// `key_refused` or `binary` - whether the content of the topic may be kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_rule: Option<String>,
 }
 
 /// A node of the cluster that took part in a journal query.
@@ -3259,6 +3393,12 @@ mod tests {
             "StatsEvent",
             "StatsExternalScriptRequest",
             "StatsExternalScriptResponse",
+            "StatsSettingsGetRequest",
+            "StatsSettingsGetResponse",
+            "StatsSettingsSetRequest",
+            "StatsSettingsSetResponse",
+            "LogSourcesRequest",
+            "LogSourcesResponse",
         ];
         assert_eq!(
             live, pinned,

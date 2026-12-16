@@ -26,6 +26,10 @@
 // Property `fill`: boolean - wypełnienie pod linią (domyślnie true).
 // Property `tooltip`/`legend`/`height`/`locale`/`animate`: jak w bazie.
 //
+// Metoda `replace(pointsById, endMs)`: podmienia punkty istniejących serii
+// (Map id → [{x, y}]) i przesuwa ustalony prawy brzeg; linie są przerysowane
+// w miejscu.
+//
 // Metoda `push(x, values)`: `x` epoch ms, `values` = { [seriesId]: y }.
 // Serie nieobecne w `values` nie dostają próbki. Punkty starsze niż okno
 // (plus jedna próbka zapasu, żeby linia dochodziła do lewej krawędzi) są
@@ -273,6 +277,36 @@ class TfStreamChart extends TfCartesianChart {
   }
 
   // ---- streaming ------------------------------------------------------------------
+
+  /**
+   * New points for the series already drawn, for a feed that answers with the
+   * whole window every time. `endMs` moves the fixed right edge. The lines are
+   * re-projected in place; the plot is drawn again only when the scale changes
+   * or the right edge enters another minute (the time labels).
+   */
+  replace(pointsById, endMs = null) {
+    for (const s of this._series) s.points = (pointsById.get(s.id) || []).map((p) => ({ x: p.x, y: p.y }));
+    const newest = this._series.map((s) => s.points[s.points.length - 1]?.x).filter(Number.isFinite);
+    this._lastX = newest.length ? Math.max(...newest) : null;
+    this._prevX = null;
+    const minute = (ms) => Math.floor(Number(ms) / 60_000);
+    const relabel = endMs != null && minute(endMs) !== minute(this._xAxis.endMs);
+    if (endMs != null) this._xAxis.endMs = endMs;
+    if (!this._svg || !this._lastPlotBox || !this._layer) return;
+
+    const box = this._lastPlotBox;
+    const xs = this._xDomain();
+    const ys = this._yDomain(this._visibleSeries(), xs);
+    this._cancelSlide();
+    if (relabel || ys.max !== this._usedYMax || ys.min !== this._lastDomain?.ys.min) {
+      this._animPending = false;
+      this._renderPlot(true);
+      return;
+    }
+    this._lastDomain = { xs, ys, categories: null };
+    this._project(box, xs, ys);
+    this._hideHover();
+  }
 
   push(x, values) {
     if (typeof x !== 'number' || !Number.isFinite(x) || !values) return;

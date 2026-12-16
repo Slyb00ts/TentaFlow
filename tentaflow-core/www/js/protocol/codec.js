@@ -13378,6 +13378,19 @@ export const encode = {
   },
 
   /**
+   * BusPayload::LogSourcesRequest - the journal bridges of the instance. payload: { instanceId,
+   * topic? }. Without a topic it needs bus.log; with one bus.bridge + org Admin, and each source
+   * then says in contentRule whether the topic's content may be stored: ok, needs_rule,
+   * conceals_nothing, key_refused or binary. Answers { sources: [{ bridgeId, name,
+   * backend: 'postgres' | 'sqlite', enabled, contentRule? }] }.
+   */
+  busLogSourcesRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogSourcesRequest(encode._busInstanceId(payload), payload.topic);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
    * BusPayload::StatsQueryRequest - traffic statistics of the whole cluster over a range.
    * payload: { instanceId, fromMs, toMs, scope?: { kinds?, subjectPrefix?, nodes?, groupByNode?,
    * series?, seriesOf?: [{ kind, subject }] } }.
@@ -13415,6 +13428,26 @@ export const encode = {
       payload.schema,
       encode._busBridgeRequired(payload, 'role'),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsGetRequest - where the traffic statistics are kept and how the
+   * sending to PostgreSQL goes (bus.admin + org.admin). payload: { instanceId }.
+   */
+  busStatsSettingsGetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsGetRequest(encode._busInstanceId(payload));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsSetRequest - saves them for every node (platform administrator).
+   * payload: { instanceId, enabled, storage, pgBridgeId?, minuteRetentionHours, hourRetentionDays }.
+   */
+  busStatsSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsSetRequest(encode._busInstanceId(payload), payload);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 };

@@ -24,6 +24,16 @@ pub const MINUTE_RETENTION_KEY: &str = "stats.retention_minute_hours";
 /// Days the per-hour rows are kept.
 pub const HOUR_RETENTION_KEY: &str = "stats.retention_hour_days";
 
+/// The rows of the statistics settings. They are checked together and written
+/// by their own request, never by the generic settings write.
+pub const KEYS: [&str; 5] = [
+    ENABLED_KEY,
+    STORAGE_KEY,
+    PG_BRIDGE_KEY,
+    MINUTE_RETENTION_KEY,
+    HOUR_RETENTION_KEY,
+];
+
 pub const MINUTE_RETENTION_HOURS: std::ops::RangeInclusive<u32> = 6..=168;
 pub const HOUR_RETENTION_DAYS: std::ops::RangeInclusive<u32> = 7..=400;
 pub const DEFAULT_MINUTE_RETENTION_HOURS: u32 = 48;

@@ -16,6 +16,7 @@ import { BRIDGE_SECTIONS } from '/js/modules/tentabus/routes.js';
 import * as M from '/js/modules/tentabus/bridge-model.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import { labelCells } from '/js/modules/tentabus/bridge-forms.js';
+import { isJournal, journalSections, paintJournalTable, paintJournalTopics, journalFile } from '/js/modules/tentabus/journal-bridge.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-button.js';
@@ -31,9 +32,15 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 const chip = (tone, label) => `<span class="tf-chip tf-chip--outline ${tone}">${escapeHtml(label)}</span>`;
 const HISTORY_WINDOW_SECS = 86_400;
 
-const SECTION_ICONS = { state: 'gauge', connection: 'network', routes: 'share', access: 'shield', dlq: 'inbox', log: 'file-text', advanced: 'settings' };
+const SECTION_ICONS = { state: 'gauge', connection: 'network', table: 'database', topics: 'list', routes: 'share', access: 'shield', dlq: 'inbox', log: 'file-text', advanced: 'settings' };
+/** The sections a bridge of another kind has: the journal's two are not among them. */
+const sectionsOf = (detail) => (isJournal(detail) ? journalSections(detail) : BRIDGE_SECTIONS.filter((id) => id !== 'table' && id !== 'topics'));
 
-function sectionLabel(id) { return TB(`detail.section.${id}`); }
+function sectionLabel(id, detail) {
+  // A file journal has a file where the others have a table.
+  if (id === 'table' && M.connectionDraftFromConfig(detail.config).backend === 'sqlite') return TB('detail.section.file');
+  return TB(`detail.section.${id}`);
+}
 
 const skeleton = (view) => `
   <div class="tb-detail">
@@ -49,10 +56,10 @@ const skeleton = (view) => `
     <tf-select class="tb-section-pick" data-role="pick" aria-label="${escapeAttr(TB('detail.sections'))}"></tf-select>
     <div class="tb-drill">
       <tf-tabs class="tb-section-nav" orientation="vertical" data-role="nav" value="${escapeAttr(view.section)}">
-        ${BRIDGE_SECTIONS.map((id) => `<tf-tab id="${id}" icon="${SECTION_ICONS[id]}">${escapeHtml(sectionLabel(id))}</tf-tab>`).join('')}
+        ${sectionsOf(view.detail).map((id) => `<tf-tab id="${id}" icon="${SECTION_ICONS[id]}">${escapeHtml(sectionLabel(id, view.detail))}</tf-tab>`).join('')}
       </tf-tabs>
       <div class="tb-section">
-        ${BRIDGE_SECTIONS.map((id) => `<div data-section="${id}" ${id === view.section ? '' : 'hidden'}></div>`).join('')}
+        ${sectionsOf(view.detail).map((id) => `<div data-section="${id}" ${id === view.section ? '' : 'hidden'}></div>`).join('')}
       </div>
     </div>
   </div>`;
@@ -81,6 +88,7 @@ export function subtitleText(view) {
   // The first server and how many more, as the list row says it ("127.0.0.1:1 +2"): the card names them all.
   const addresses = M.draftAddresses(c);
   const address = addresses.length > 1 ? `${addresses[0]} +${addresses.length - 1}` : M.hostPort(c.host, c.port);
+  if (isJournal(d)) return [M.kindLabel(d.config.kind), c.backend === 'sqlite' ? TB('journal.file_address') : `PostgreSQL · ${address}`, TB('journal.subtitle_topics', { count: routes, n: routes })].join(' · ');
   return [M.kindLabel(d.config.kind), address, TB('detail.subtitle_routes', { count: routes, n: routes })].filter(Boolean).join(' · ');
 }
 
@@ -106,6 +114,8 @@ export function attentionAlerts(view, nodeName = (id) => id) {
   const state = view.summary?.state;
   const since = view.summary?.stateSinceMs ? fmtDayTime(view.summary.stateSinceMs, view.nowMs) : '';
   const coded = M.detailSentence(view.summary?.stateDetailCode, view.summary?.stateDetail);
+  // A journal's routes are its topics, and its page calls them so.
+  const routesAction = TB(isJournal(d) ? 'attention.act_topics' : 'attention.act_routes');
   // A state that has no start time yet is said without "od ...", and a free-text detail is never printed (only a coded sentence).
   const add = (tone, key, params = {}, actions = []) => out.push({ tone, title: TB(`attention.${key}_title`, params), text: TB(`attention.${key}_text${'since' in params && !params.since ? '_now' : ''}`, params).trim(), actions });
   if (state === 'access_refused' && view.summary?.stateDetailCode === 'secret_missing') add('danger', 'secret_missing', { detail: coded }, [['password', TB('attention.act_password')]]);
@@ -113,13 +123,13 @@ export function attentionAlerts(view, nodeName = (id) => id) {
   else if (state === 'key_disabled') add('danger', 'key_disabled', {}, [['key-enable', TB('attention.act_enable_key')]]);
   else if (state === 'key_missing') add('danger', 'key_missing', {}, []);
   else if (state === 'reconnecting') add('warning', 'reconnecting', { since, detail: coded || '' }, [['test', TB('detail.act_test')]]);
-  else if (state === 'config_invalid' && routePlaceRefused(view.figures)) add('danger', 'config_route', {}, [['goto-routes', TB('attention.act_routes')]]);
+  else if (state === 'config_invalid' && routePlaceRefused(view.figures)) add('danger', 'config_route', {}, [['goto-routes', routesAction]]);
   else if (state === 'config_invalid') add('danger', 'config_invalid', {}, [['connection', TB('attention.act_connection')]]);
   else if (state === 'driver_unavailable') add('danger', 'driver', {}, []);
   else if (state === 'environment_mismatch') {
     // A route's topic of another environment stops that route only; a bridge of another environment does not start at all.
     const topicOnly = view.summary?.stateDetailCode === 'topic_environment_mismatch';
-    add('warning', topicOnly ? 'environment_topic' : 'environment', {}, topicOnly ? [['goto-routes', TB('attention.act_routes')]] : []);
+    add('warning', topicOnly ? 'environment_topic' : 'environment', {}, topicOnly ? [['goto-routes', routesAction]] : []);
     if (coded) out[out.length - 1].text = `${out[out.length - 1].text} ${coded}`;
   }
   else if (state === 'waiting_for_replication') add('info', 'replication', {}, []);
@@ -135,7 +145,7 @@ export function attentionAlerts(view, nodeName = (id) => id) {
       const what = [f.lastError ? M.errorText(f.lastError.code) : '', f.rejected > 0 ? TB('state.routes_rejected', { count: fmtCount(f.rejected), n: f.rejected }) : ''].filter(Boolean).join(', ');
       return `${route ? M.routeLine(route) : f.topic}: ${what}`;
     });
-    out.push({ tone: 'warning', title: TB('attention.routes_title', { count: sick.length, n: sick.length }), text: lines.join('; '), actions: [['goto-routes', TB('attention.act_routes')]] });
+    out.push({ tone: 'warning', title: TB('attention.routes_title', { count: sick.length, n: sick.length }), text: lines.join('; '), actions: [['goto-routes', routesAction]] });
   }
   if (view.unprocessedTotal > 0) {
     out.push({ tone: 'info', title: TB('attention.unprocessed_title'), text: TB('attention.unprocessed_text', { count: fmtCount(view.unprocessedTotal), n: view.unprocessedTotal }), actions: [['goto-dlq', TB('attention.act_dlq')]] });
@@ -196,7 +206,8 @@ function paintState(root, view) {
   paintStatCards(root.querySelector('[data-role="kpi"]'), [
     { key: 'rate', attrs: { label: TB('state.kpi_rate'), icon: 'activity', value: running && rate != null ? (rate < 10 ? rate.toFixed(1).replace('.', ',') : fmtCount(Math.round(rate))) : '-', suffix: TB('state.kpi_rate_suffix'), delta: running ? TB('state.kpi_rate_running') : TB('state.kpi_rate_stopped') } },
     { key: 'lag', attrs: { label: TB('state.kpi_lag'), icon: 'clock', value: fmtCount(lag), delta: lag ? TB('state.kpi_lag_some') : TB('state.kpi_lag_none'), accent: lag > 1000 ? 'warning' : null } },
-    { key: 'dlq', attrs: { label: TB('state.kpi_dlq'), icon: 'inbox', value: unprocessed == null ? '-' : fmtCount(unprocessed), delta: unprocessed ? TB('state.kpi_dlq_topics') : TB('state.kpi_dlq_none'), accent: unprocessed ? 'warning' : null } },
+    // A journal keeps every record: it has no unprocessed messages of its own.
+    ...(isJournal(d) ? [] : [{ key: 'dlq', attrs: { label: TB('state.kpi_dlq'), icon: 'inbox', value: unprocessed == null ? '-' : fmtCount(unprocessed), delta: unprocessed ? TB('state.kpi_dlq_topics') : TB('state.kpi_dlq_none'), accent: unprocessed ? 'warning' : null } }]),
     { key: 'conn', attrs: { label: TB('state.kpi_conn'), icon: 'network', value: M.stateLabel(s.state), delta: [view.protocolText, s.stateSinceMs ? TB('list.since', { when: fmtDayTime(s.stateSinceMs, view.nowMs) }) : ''].filter(Boolean).join(' · '), accent: M.stateTone(s.state) === 'err' ? 'danger' : null } },
   ]);
   // The tables are drawn again only when their rows change (a node or a route came or went); a poll only rewrites the cells.
@@ -216,7 +227,7 @@ function paintState(root, view) {
   }
   const routes = d.config.routes || [];
   const routesEl = root.querySelector('[data-role="routes"]');
-  patchHtml(routesEl, card('share', TB('state.routes_title'), routes.length
+  patchHtml(routesEl, card('share', TB(isJournal(d) ? 'journal.topics_title' : 'state.routes_title'), routes.length
     ? `<table class="tb-table tb-table--cards"><thead><tr><th>${escapeHtml(TB('state.routes_route'))}</th><th>${escapeHtml(TB('state.routes_state'))}</th><th class="num">${escapeHtml(TB('state.routes_msgs'))}</th><th class="num">${escapeHtml(TB('state.routes_lag'))}</th><th>${escapeHtml(TB('state.routes_error'))}</th></tr></thead><tbody>${routes.map((r) => `
       <tr data-route="${escapeAttr(r.routeId)}"><td class="mono">${escapeHtml(M.routeLine(r))}</td><td data-cell="state"></td><td class="num" data-cell="msgs"></td><td class="num" data-cell="lag"></td><td data-cell="error"></td></tr>`).join('')}</tbody></table>`
     : `<div class="muted">${escapeHtml(TB('state.routes_none'))}</div>`));
@@ -311,6 +322,14 @@ function paintChart(root, view) {
   }
 }
 
+/** The kind-specific line under the address: where in the server the journal (or the protocol) lives. */
+function connectionExtraRows(d, c, protocol) {
+  if (d.config.kind === 'amqp') return vrow(TB('form.vhost'), `<span class="mono">${escapeHtml(c.vhost)}</span>`, protocol ? TB('connection.row_version_running', { protocol }) : '');
+  if (d.config.kind === 'kafka') return '';
+  if (d.config.kind === 'message_log') return vrow(TB('form.database'), `<span class="mono">${escapeHtml(c.database)}</span>`) + vrow(TB('form.schema'), `<span class="mono">${escapeHtml(c.schema)}</span>`);
+  return vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : '');
+}
+
 function paintConnection(root, view) {
   const d = view.detail;
   const c = M.connectionDraftFromConfig(d.config);
@@ -322,10 +341,7 @@ function paintConnection(root, view) {
     vrow(TB('connection.row_kind'), escapeHtml(M.kindLabel(d.config.kind))),
     // Every server of the connection, in the order the bridge tries them.
     vrow(TB(addresses.length > 1 ? 'connection.row_addresses' : 'connection.row_address'), addresses.map((a) => `<div class="mono">${escapeHtml(a)}</div>`).join(''), TB(addresses.length > 1 ? 'connection.row_addresses_hint' : 'connection.row_address_hint')),
-    d.config.kind === 'amqp'
-      ? vrow(TB('form.vhost'), `<span class="mono">${escapeHtml(c.vhost)}</span>`, protocol ? TB('connection.row_version_running', { protocol }) : '')
-      : d.config.kind === 'kafka' ? ''
-        : vrow(TB('connection.row_version'), escapeHtml(TB(`form.version_${c.version}`)), protocol ? TB('connection.row_version_running', { protocol }) : ''),
+    connectionExtraRows(d, c, protocol),
     vrow(TB('connection.row_security'), escapeHtml(TB(`form.security_${c.security}`)), c.security === 'off' ? TB('connection.row_security_plain') : ''),
     vrow(TB('connection.row_login'), escapeHtml(M.loginText(c))),
     c.security !== 'off' && c.serverName ? vrow(TB('form.server_name'), `<span class="mono">${escapeHtml(c.serverName)}</span>`) : '',
@@ -336,7 +352,7 @@ function paintConnection(root, view) {
     advancedPairs(c).length ? '' : vrow(TB('connection.row_advanced'), escapeHtml(TB('connection.advanced_default'))),
   ].join('');
   const secretRows = [
-    M.loginHasPassword(c.login) ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
+    M.loginHasPassword(c.login) && d.config.kind !== 'message_log' || d.config.kind === 'message_log' && c.login === 'plain' ? vrow(TB('form.password'), escapeHtml(M.secretLine(secrets.get('password'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('password', TB('connection.change_secret')) : '') : '',
     c.security === 'mutual' ? vrow(TB('connection.row_cert'), escapeHtml(c.certPem ? TB('connection.cert_set') : TB('connection.cert_missing')), '', '') : '',
     c.security === 'mutual' ? vrow(TB('form.key'), escapeHtml(M.secretLine(secrets.get('client_key_pem'), (ms) => fmtDate(ms))), TB('connection.secret_hint'), w ? button('certificate', TB('connection.change_secret')) : '') : '',
     c.security !== 'off' && c.caPem ? vrow(TB('form.ca'), escapeHtml(TB('connection.ca_set')), '', w ? button('certificate', TB('connection.change_secret')) : '') : '',
@@ -496,7 +512,7 @@ function paintCursor(host, view) {
   }
 }
 
-const PAINTERS = { state: paintState, connection: paintConnection, routes: paintRoutes, access: paintAccess, dlq: paintDlq, log: paintLog, advanced: paintAdvanced };
+const PAINTERS = { state: paintState, connection: paintConnection, table: paintJournalTable, topics: paintJournalTopics, routes: paintRoutes, access: paintAccess, dlq: paintDlq, log: paintLog, advanced: paintAdvanced };
 
 // ---------------------------------------------------------------------------
 // The page
@@ -529,9 +545,9 @@ export function drawBridgeDetail(body, ctx) {
     body.__tbMode = 'detail';
     body.__tbBridge = key;
     body.innerHTML = skeleton(view);
-    for (const id of BRIDGE_SECTIONS) body.querySelector(`[data-section="${id}"]`).__built = false;
+    for (const id of sectionsOf(view.detail)) body.querySelector(`[data-section="${id}"]`).__built = false;
     const pick = body.querySelector('[data-role="pick"]');
-    pick.setOptions(BRIDGE_SECTIONS.map((id) => ({ value: id, label: sectionLabel(id) })), view.section);
+    pick.setOptions(sectionsOf(view.detail).map((id) => ({ value: id, label: sectionLabel(id, view.detail) })), view.section);
     pick.addEventListener('change', (e) => ctx.go({ kind: 'section', section: e.detail.value }));
     body.querySelector('[data-role="nav"]').addEventListener('change', (e) => { if (e.detail?.value) ctx.go({ kind: 'section', section: e.detail.value }); });
     wire(body, ctx);
@@ -541,13 +557,16 @@ export function drawBridgeDetail(body, ctx) {
   patchHtml(body.querySelector('[data-role="state"]'), chip(M.stateTone(view.summary?.state), M.stateLabel(view.summary?.state)));
   patchHtml(body.querySelector('[data-role="actions"]'), titleActions(view));
   patchHtml(body.querySelector('[data-role="notice"]'), view.notice ? `<tf-alert tone="${escapeAttr(view.notice.tone || 'success')}" title="${escapeAttr(view.notice.title)}" message="${escapeAttr(view.notice.text || '')}"></tf-alert>` : '');
+  const sections = sectionsOf(view.detail);
+  // An address may ask for a section this kind of bridge does not have.
+  const section = sections.includes(view.section) ? view.section : sections[0];
   const nav = body.querySelector('[data-role="nav"]');
-  if (nav.getAttribute('value') !== view.section) nav.setAttribute('value', view.section);
-  setAttr(body.querySelector('[data-role="pick"]'), 'value', view.section);
-  for (const id of BRIDGE_SECTIONS) {
+  if (nav.getAttribute('value') !== section) nav.setAttribute('value', section);
+  setAttr(body.querySelector('[data-role="pick"]'), 'value', section);
+  for (const id of sections) {
     const el = body.querySelector(`[data-section="${id}"]`);
-    el.hidden = id !== view.section;
-    if (id === view.section) { PAINTERS[id](el, view); labelCells(el); }
+    el.hidden = id !== section;
+    if (id === section) { PAINTERS[id](el, view); labelCells(el); }
   }
 }
 

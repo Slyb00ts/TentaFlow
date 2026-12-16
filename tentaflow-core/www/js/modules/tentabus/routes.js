@@ -7,15 +7,16 @@
 // screen: it opens that topic's message preview on a record, and is not written back.
 // Pure functions: the screen owns the state, this file only translates it.
 
-export const MAIN_TABS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'replication', 'bridges'];
+export const MAIN_TABS = ['overview', 'stats', 'topics', 'groups', 'dlq', 'schemas', 'replication', 'bridges', 'journal'];
 export const DEFAULT_TAB = 'overview';
 /** The sections of a topic's page, in the order of its menu. */
-export const TOPIC_SECTIONS = ['state', 'settings', 'access', 'hiding', 'dlq', 'partitions'];
+export const TOPIC_SECTIONS = ['state', 'settings', 'access', 'hiding', 'journal', 'dlq', 'partitions'];
 export const DEFAULT_SECTION = 'state';
 /** The sections of a consumer's page, in the order of its menu; it opens on the first. */
 export const CONSUMER_SECTIONS = ['state', 'position', 'settings'];
 /** The sections of a bridge's page, in the order of its menu; it opens on the first. */
-export const BRIDGE_SECTIONS = ['state', 'connection', 'routes', 'access', 'dlq', 'log', 'advanced'];
+// A message journal has its own two (`journal-bridge.js`) and no routes or unprocessed messages of its own.
+export const BRIDGE_SECTIONS = ['state', 'connection', 'table', 'topics', 'routes', 'access', 'dlq', 'log', 'advanced'];
 
 /**
  * The view a hash names. An unknown tab falls back to the overview; a topic

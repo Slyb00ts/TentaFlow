@@ -5,15 +5,16 @@
 // carries and checks), "Podgląd
 // wiadomości" on the right, then a vertical section menu (tf-tabs
 // orientation="vertical"; a "Sekcja: …" list on a phone) beside exactly one
-// section: Stan, Ustawienia, Dostęp, Ukrywanie danych, Nieprzetworzone,
-// Partycje i kopie.
+// section: Stan, Ustawienia, Dostęp, Ukrywanie danych, Dziennik w bazie,
+// Nieprzetworzone, Partycje i kopie.
 // Sections are read views; every change goes through a window
 // (topic-settings.js, topic-access.js, unprocessed-windows.js, partitions.js)
+// or, for the journal, in the card itself (topic-journal.js)
 // and comes back as a note over the section it changed.
 //
 // Rights come from `TopicDetailResponse.access`: without administration the
 // page shows no change buttons and says who can change the topic
-// (`adminLabels`), and Dostęp and Ukrywanie danych are not in the menu at all; without read access
+// (`adminLabels`), and Dostęp, Ukrywanie danych and Dziennik w bazie are not in the menu at all; without read access
 // the sections that show messages and their numbers are unavailable with the
 // reason, and so is the preview.
 //
@@ -33,6 +34,7 @@ import { partitionRows, transferBlocker, copyChipHtml, nodeNameHtml, preferredLe
 import { paintUnprocessedSection } from '/js/modules/tentabus/unprocessed.js';
 import { paintAccessSection, accessCount } from '/js/modules/tentabus/topic-access.js';
 import { paintHidingSection, hidingCount } from '/js/modules/tentabus/topic-hiding.js';
+import { paintJournalSection } from '/js/modules/tentabus/topic-journal.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-select.js';
 import '/js/components/tf-button.js';
@@ -43,11 +45,11 @@ import '/js/components/tf-spinner.js';
 
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
-const SECTION_ICONS = { state: 'gauge', settings: 'settings', access: 'lock', hiding: 'shield', dlq: 'inbox', partitions: 'layers' };
+const SECTION_ICONS = { state: 'gauge', settings: 'settings', access: 'lock', hiding: 'shield', journal: 'database', dlq: 'inbox', partitions: 'layers' };
 /** Sections that show messages or their numbers: closed to a reader without read access. */
 const READ_SECTIONS = new Set(['state', 'dlq', 'partitions']);
 /** Sections only the topic's administrators see: absent from the menu for everyone else. */
-const ADMIN_SECTIONS = new Set(['access', 'hiding']);
+const ADMIN_SECTIONS = new Set(['access', 'hiding', 'journal']);
 
 /**
  * Loads a topic's page data so that only the newest answer lands: a poll
@@ -262,6 +264,7 @@ function paintPage(body, view, ctx) {
   else if (section === 'settings') patchHtml(host, settingsHtml(sectionView));
   else if (section === 'access') paintAccessSection(host, sectionView, ctx);
   else if (section === 'hiding') paintHidingSection(host, sectionView, ctx);
+  else if (section === 'journal') paintJournalSection(host, sectionView, ctx);
   else if (section === 'dlq') paintUnprocessedSection(host, sectionView, ctx);
   else paintPartitionsSection(host, sectionView, ctx);
 }

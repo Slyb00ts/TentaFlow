@@ -1080,6 +1080,8 @@ class TfTable extends HTMLElement {
     const key = this._sortKey;
     const dir = this._sortDir === 'asc' ? 1 : -1;
     return this._rows.slice().sort((a, b) => {
+      // A `_pinned` row (a total) stays under the rows it sums, whatever the order.
+      if (a?._pinned || b?._pinned) return Number(Boolean(a?._pinned)) - Number(Boolean(b?._pinned));
       const unwrap = (v) => (v && typeof v === 'object' && 'display' in v && 'value' in v ? v.value : v);
       const va = unwrap(a[key]);
       const vb = unwrap(b[key]);
